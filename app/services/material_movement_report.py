@@ -75,7 +75,11 @@ def warehouse_material_balances(filters, *, category_filter=None, load_category=
         if not batch:
             break
         last_id = batch[-1].id
-        batch = m._filter_txn_list_by_warehouse_scope(batch, loc_names, wid)
+        batch = m._filter_txn_list_by_warehouse_scope(
+            batch, loc_names, wid,
+            verify_transfer_scope=(set(loc_names) | {warehouse.name, warehouse.code}) if net_corrections else None,
+            end_date=end,
+        )
         dates = m._ledger_document_date_map(batch)
         for transaction in batch:
             mid = transaction.material_id

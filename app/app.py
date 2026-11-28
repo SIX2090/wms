@@ -30320,6 +30320,9 @@ def _warehouse_monthly_columns():
         {'field': 'price', 'title': '单价', 'type': 'money'},
         {'field': 'in_amount', 'title': '入库金额', 'type': 'money'},
         {'field': 'out_amount', 'title': '出库金额', 'type': 'money'},
+        {'field': 'price_status', 'title': '原价状态'},
+        {'field': 'in_reference_amount', 'title': '入库缺价参考估值', 'type': 'money'},
+        {'field': 'out_reference_amount', 'title': '出库缺价参考估值', 'type': 'money'},
         {'field': 'subcontract_in_estimate_amount', 'title': '其中：委外收货参考估值', 'type': 'money'},
         {'field': 'subcontract_out_estimate_amount', 'title': '其中：委外收货冲回参考估值', 'type': 'money'},
         {'field': 'inventory_amount', 'title': '库存金额', 'type': 'money'},
@@ -32210,6 +32213,9 @@ def _is_inbound_transaction(transaction_type, quantity):
     return _safe_float(quantity) >= 0
 
 
+WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES = ('in_order', 'out_order', 'after_sale_out_order')
+
+
 def _monthly_txn_price_map(transactions):
     """批量解析月报流水的实际单价 {txn_id: unit_price}（BUG-2026-09-07-005）。
 
@@ -32217,12 +32223,12 @@ def _monthly_txn_price_map(transactions):
     有实际单价的来源单据按单据明细加权价（sum(amount)/sum(quantity)，
     同单同物料多行合并）：in_order / out_order / after_sale_out_order；
     无单价语义的类型（transfer/adjustment/check/opening/requisition 等）
-    与解析不到的行不出现在返回表，由调用方用物料当前价兜底。
+    与解析不到的行不出现在返回表。调用方区分预期有原价和无单据价语义的流水。
     同一张单只发起一次分组聚合查询，避免逐行 N+1。
     """
     ref_groups = {}
     for t in transactions:
-        if t.reference_type in ('in_order', 'out_order', 'after_sale_out_order') and t.reference_id:
+        if t.reference_type in WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and t.reference_id:
             ref_groups.setdefault(t.reference_type, set()).add(t.reference_id)
     price_maps = {}
     if ref_groups.get('in_order'):
@@ -32231,7 +32237,8 @@ def _monthly_txn_price_map(transactions):
             func.coalesce(func.sum(InOrderItem.amount), 0),
             func.coalesce(func.sum(InOrderItem.quantity), 0),
         ).filter(InOrderItem.in_order_id.in_(ref_groups['in_order']))\
-         .group_by(InOrderItem.in_order_id, InOrderItem.material_id).all()
+         .group_by(InOrderItem.in_order_id, InOrderItem.material_id)\
+         .having(func.count(InOrderItem.amount) == func.count()).all()
         price_maps['in_order'] = {
             (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
             for oid, mid, amt, qty in rows
@@ -32242,7 +32249,8 @@ def _monthly_txn_price_map(transactions):
             func.coalesce(func.sum(OutOrderItem.amount), 0),
             func.coalesce(func.sum(OutOrderItem.quantity), 0),
         ).filter(OutOrderItem.out_order_id.in_(ref_groups['out_order']))\
-         .group_by(OutOrderItem.out_order_id, OutOrderItem.material_id).all()
+         .group_by(OutOrderItem.out_order_id, OutOrderItem.material_id)\
+         .having(func.count(OutOrderItem.amount) == func.count()).all()
         price_maps['out_order'] = {
             (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
             for oid, mid, amt, qty in rows
@@ -32253,7 +32261,8 @@ def _monthly_txn_price_map(transactions):
             func.coalesce(func.sum(AfterSaleOutOrderItem.amount), 0),
             func.coalesce(func.sum(AfterSaleOutOrderItem.quantity), 0),
         ).filter(AfterSaleOutOrderItem.after_sale_out_order_id.in_(ref_groups['after_sale_out_order']))\
-         .group_by(AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id).all()
+         .group_by(AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id)\
+         .having(func.count(AfterSaleOutOrderItem.amount) == func.count()).all()
         price_maps['after_sale_out_order'] = {
             (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
             for oid, mid, amt, qty in rows

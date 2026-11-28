@@ -61,7 +61,8 @@ def build_warehouse_monthly_report(filters):
     def _new_bucket():
         return dict(in_quantity=Decimal(0), out_quantity=Decimal(0), in_amount=Decimal(0),
                     out_amount=Decimal(0), subcontract_in_estimate_amount=Decimal(0),
-                    subcontract_out_estimate_amount=Decimal(0), transaction_count=0, document_keys=set())
+                    subcontract_out_estimate_amount=Decimal(0), transaction_count=0, document_keys=set(),
+                    in_without_price=defaultdict(Decimal), out_without_price=defaultdict(Decimal))
     buckets = defaultdict(_new_bucket)
     last_id = 0
     cutoff = m._month_end(end)
@@ -70,7 +71,11 @@ def build_warehouse_monthly_report(filters):
         if not batch:
             break
         last_id = batch[-1].id
-        batch = [t for t in m._filter_txn_list_by_warehouse_scope(batch, names, wid) if t.material_id in materials]
+        batch = m._filter_txn_list_by_warehouse_scope(
+            [txn for txn in batch if txn.material_id in materials], names, wid,
+            verify_transfer_scope=set(names) | {warehouse.name, warehouse.code},
+            end_date=cutoff,
+        )
         dates = m._ledger_document_date_map(batch)
         prices = m._monthly_txn_price_map(batch)
         for txn in batch:
@@ -85,6 +90,14 @@ def build_warehouse_monthly_report(filters):
             incoming, outgoing = stock_report_flow(txn, original_document_known=txn.id in dates)
             bucket['in_quantity'] += incoming
             bucket['out_quantity'] += outgoing
+            document_key = ((txn.reference_type, txn.reference_id) if txn.reference_type and txn.reference_id
+                            else ('stock_transaction', txn.id))
+            bucket['transaction_count'] += 1
+            bucket['document_keys'].add(document_key)
+            if txn.reference_type in m.WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and txn.id not in prices:
+                bucket['in_without_price'][document_key] += incoming
+                bucket['out_without_price'][document_key] += outgoing
+                continue
             price = prices.get(txn.id, materials[txn.material_id].price or 0)
             unit_price = Decimal(str(price))
             bucket['in_amount'] += incoming * unit_price
@@ -92,8 +105,6 @@ def build_warehouse_monthly_report(filters):
             if txn.reference_type == 'subcontract_receive':
                 bucket['subcontract_in_estimate_amount'] += incoming * unit_price
                 bucket['subcontract_out_estimate_amount'] += outgoing * unit_price
-            bucket['transaction_count'] += 1
-            bucket['document_keys'].add((txn.reference_type, txn.reference_id) if txn.reference_type and txn.reference_id else ('stock_transaction', txn.id))
     totals = defaultdict(lambda: {field: Decimal(0) for field in FIELDS})
     rows = []
     for mid, material in sorted(materials.items(), key=lambda pair: (pair[1].code or '', pair[0])):
@@ -115,10 +126,20 @@ def build_warehouse_monthly_report(filters):
                    price=float(material.price or 0),
                    inventory_amount=round(float(balance * Decimal(str(material.price or 0))), 2),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
-                   remark='出入库金额按来源单据实际单价。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。无单据价及期末金额按当前单价参考估值。可追溯的出入库错单更正计入原业务期间及原方向。',
+                   remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。可追溯的出入库错单更正计入原业务期间及原方向。',
                    ledger_url='/report/view/ledger?' + urlencode(params))
         row.update({key: float(bucket[key]) for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
                                                      'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})
+        pending_labels = []
+        for direction, label in (('in', '入库'), ('out', '出库')):
+            pending = bucket[f'{direction}_without_price'].values()
+            estimate = None
+            if any(pending):
+                row[f'{direction}_amount'] = None
+                estimate = float(sum(pending) * Decimal(str(material.price or 0)))
+                pending_labels.append(f'{label}原价待核')
+            row[f'{direction}_reference_amount'] = estimate
+        row['price_status'] = '、'.join(pending_labels)
         rows.append(row)
         totals[unit]['beginning_quantity'] += beginning
         totals[unit]['ending_quantity'] += balance

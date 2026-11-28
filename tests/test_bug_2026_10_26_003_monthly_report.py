@@ -76,6 +76,76 @@ def query(case, **changes):
 def rows_for(data, code): return [r for r in data['data'] if r['material_code'] == 'MONTH-' + code]
 
 
+def test_late_recorded_opening_balance_carries_into_first_operating_month(monthly):
+    with m.app.app_context():
+        material_id = monthly['mats']['A']
+        warehouse_id = monthly['a']
+        original_date = date(2026, 9, 30)
+        document = m.OpeningStockDoc(doc_no='O-QA', date=original_date, warehouse_id=warehouse_id)
+        line = m.OpeningStock(doc=document, date=original_date, warehouse_id=warehouse_id,
+                              material_id=material_id, quantity=3, price=2, amount=6)
+        m.db.session.add(line)
+        m.db.session.flush()
+        for quantity, recorded_day in [(5, 3), (-2, 4)]:
+            m.db.session.add(m.StockTransaction(
+                material_id=material_id, warehouse_id=warehouse_id, quantity=quantity,
+                transaction_type='opening_stock', reference_type='opening_stock', reference_id=line.id,
+                created_at=datetime(2026, 10, recorded_day)))
+        m.db.session.commit()
+
+    base = dict(warehouse_id=monthly['a'], material_code='MONTH-A',
+                start_date='2026-10-01', end_date='2026-10-31')
+    for report in ('ledger', 'material_movement', 'warehouse_monthly'):
+        response = monthly['client'].get(f'/report/api/{report}', query_string=base)
+        assert response.status_code == 200, response.get_data(as_text=True)
+        rows = response.get_json()['data']
+        row = rows[-1] if report == 'ledger' else rows[0]
+        if report == 'warehouse_monthly':
+            assert (row['beginning_quantity'], row['ending_quantity']) == (93, 88)
+        else:
+            assert (row['opening_quantity'], row['balance_quantity']) == (93, 88)
+        assert (row['in_quantity'], row['out_quantity']) == (5, 10)
+
+
+def test_monthly_missing_document_prices_are_separate_from_actual_amounts(monthly):
+    with m.app.app_context():
+        m.db.session.add_all([
+            m.StockTransaction(material_id=monthly['mats']['A'], transaction_type='in', quantity=4,
+                               warehouse_id=monthly['a'], reference_type='in_order',
+                               reference_id=9876, created_at=datetime(2026, 10, 14)),
+            m.StockTransaction(material_id=monthly['mats']['A'], transaction_type='out', quantity=-3,
+                               warehouse_id=monthly['a'], reference_type='out_order',
+                               reference_id=9877, created_at=datetime(2026, 10, 15)),
+        ])
+        m.db.session.commit()
+
+    params = {'warehouse_id': monthly['a'], 'start_month': '2026-10', 'end_month': '2026-10'}
+    data = query(monthly, **params)
+    row = rows_for(data, 'A')[0]
+    assert (row['in_quantity'], row['out_quantity'], row['ending_quantity']) == (9, 13, 86)
+    assert row['in_amount'] is None and row['out_amount'] is None
+    assert (row['in_reference_amount'], row['out_reference_amount']) == (396, 297)
+    assert row['price_status'] == '入库原价待核、出库原价待核'
+    free = rows_for(data, 'FREE')[0]
+    assert free['in_amount'] == 0 and free['in_reference_amount'] is None
+    assert free['price_status'] == ''
+
+    for endpoint, extra in (('/report/api/warehouse_monthly', {'export': 'excel'}),
+                            ('/report/warehouse_monthly/print_excel', {})):
+        response = monthly['client'].get(endpoint, query_string={**params, **extra})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        workbook = load_workbook(io.BytesIO(response.data), read_only=True)
+        try:
+            values = list(workbook.active.values)
+            header = next(item for item in values if '原价状态' in item)
+            result = next(item for item in values if item and item[0] == 'MONTH-A')
+            assert result[header.index('原价状态')] == row['price_status']
+            assert result[header.index('入库缺价参考估值')] == 396
+            assert result[header.index('入库金额')] is None
+        finally:
+            workbook.close()
+
+
 def test_warehouse_membership_and_empty_warehouse(monthly):
     codes = {r['material_code'] for r in query(monthly)['data']}
     assert codes == {'MONTH-' + x for x in ['A', 'CARRY', 'ZERO', 'METRE', 'LEGACY', 'FREE']}

@@ -161,6 +161,37 @@ def test_historical_name_code_collision_rejects_ambiguous_document_scope(reports
             assert response.status_code == 400 and '归属待核' in response.get_json()['msg']
 
 
+@pytest.mark.parametrize('report', ['ledger', 'material_movement', 'warehouse_monthly'])
+def test_stock_reports_block_only_affected_legacy_transfer(reports, report):
+    client, ids = reports
+    with m.app.app_context():
+        b = m.Warehouse.query.filter_by(code='WB').one()
+        c = m.Warehouse(name='丙仓', code='WC', status='active')
+        transfer = m.TransferOrder(transfer_no='T-PENDING-OWNERSHIP', date=date(2026, 10, 2),
+                                   from_warehouse='甲仓', to_warehouse='乙仓',
+                                   from_location='', to_location='', status='pending')
+        m.db.session.add_all([c, transfer])
+        m.db.session.flush()
+        m.db.session.add(m.StockTransaction(material_id=ids['material_id'], transaction_type='transfer_out',
+                                           quantity=-4, reference_type='transfer', reference_id=transfer.id))
+        b_id, c_id = b.id, c.id
+        m.db.session.commit()
+
+    params = dict(material_code='M01', start_date='2026-10-01', end_date='2026-10-31')
+    for wid in (ids['warehouse_id'], b_id):
+        for url, extra in ((f'/report/api/{report}', {}), (f'/report/api/{report}', {'export': 'excel'}),
+                           (f'/report/{report}/print_excel', {})):
+            response = client.get(url, query_string={**params, **extra, 'warehouse_id': wid})
+            assert response.status_code == 400
+            assert 'T-PENDING-OWNERSHIP' in response.get_json()['msg']
+
+    for changes in ({'warehouse_id': c_id}, {'material_code': 'M010'},
+                    {'start_date': '2026-09-01', 'end_date': '2026-09-30'}):
+        response = client.get(f'/report/api/{report}',
+                              query_string={**params, 'warehouse_id': ids['warehouse_id'], **changes})
+        assert response.status_code == 200, response.get_data(as_text=True)
+
+
 def test_source_numbers_loaded_in_batches(reports):
     client, ids = reports
     with m.app.app_context():
