@@ -43,13 +43,12 @@ class HelperCandidateTests(unittest.TestCase):
         class Session:
             def __enter__(self): return self
             def __exit__(self, *_a): pass
-            def get(self, url, **kwargs):
-                test.calls.append(('get', url, kwargs))
-                if url.endswith('/tasks'):
-                    return Response(body={'status': 'success', 'tasks': [test.task]})
-                return Response(status=test.image_status)
             def post(self, url, **kwargs):
                 test.calls.append(('post', url, kwargs))
+                if url.endswith('/tasks'):
+                    return Response(body={'status': 'success', 'tasks': [test.task]})
+                if url.endswith('/image'):
+                    return Response(status=test.image_status)
                 if test.lost_report: raise RuntimeError('synthetic lost reply')
                 return Response(body={'status':'success'})
         self.env = {'_WmsSession': Session, 'WMS_BASE_URL': 'https://synthetic.invalid',
@@ -77,13 +76,13 @@ class HelperCandidateTests(unittest.TestCase):
         self.lost_report = True
         with self.assertRaises(self.env['_WmsReportUncertain']): self.env['poll_once']()
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(sum(call[0] == 'post' for call in self.calls), 1)
+        self.assertEqual(sum(call[1].endswith('/report') for call in self.calls), 1)
 
     def test_image_redirect_is_not_followed_or_delivered(self):
         self.image_status = 307
         self.assertEqual(self.env['poll_once'](), 0)
         self.assertEqual(self.sent, [])
-        self.assertEqual(sum(call[0] == 'get' for call in self.calls), 2)
+        self.assertEqual(sum(call[1].endswith(('/tasks', '/image')) for call in self.calls), 2)
         self.assertEqual(self.calls[-1][2]['json']['status'], 'failed')
 
     def test_old_response_without_claim_token_fails_closed(self):

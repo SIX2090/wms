@@ -252,7 +252,7 @@ def test_mobile_scan_submit_no_route_picked_by_desktop_station(client):
     assert resp.status_code == 200, resp.get_data(as_text=True)
     order_no = resp.get_json()["data"]["order_no"]
     # 桌面端拉取
-    next_resp = client.get("/print_queue/next")
+    next_resp = client.post("/print_queue/next")
     data = next_resp.get_json()
     assert data["status"] == "success"
     with app_module.app.app_context():
@@ -311,7 +311,7 @@ def test_mobile_label_print_job_unassigned(client):
         assert job.workstation_id is None
         assert job.printer_id is None
     # 桌面打印工作站可认领
-    data = client.get("/print_queue/next").get_json()
+    data = client.post("/print_queue/next").get_json()
     assert data["status"] == "success"
     assert data["job"]["job_type"] == "label"
     assert data["job"]["print_url"] == f'/label/batch_print?ids={mat_id}'

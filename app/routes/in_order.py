@@ -3132,10 +3132,7 @@ def register_in_order_routes(app):
                         if not is_stock_sufficient(current_stock, quantity):
                             # 已加锁（BEGIN IMMEDIATE），错误出口必须先 rollback 释放写锁
                             db.session.rollback()
-                            return jsonify({
-                                'status': 'error',
-                                'msg': f'物料 {material.code if material else "-"} 库存不足，不能反提交'
-                            })
+                            return api_error(f'物料 {material.code if material else "-"} 库存不足，不能反提交', 409)
 
             affected_purchase_order_ids = set()
             for item in order.items:

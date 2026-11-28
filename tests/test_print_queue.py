@@ -223,19 +223,23 @@ def test_next_returns_oldest_pending(client):
                      headers={'X-CSRFToken': csrf}).get_json()
     r2 = client.post('/print_queue/jobs', json={'job_type': 'in_order', 'target_id': 1},
                      headers={'X-CSRFToken': csrf}).get_json()
+    for method in ('GET', 'HEAD'):
+        assert client.open('/print_queue/next', method=method).status_code == 405
+    with app_module.app.app_context():
+        assert [job.status for job in PrintJob.query.order_by(PrintJob.id)] == ['pending', 'pending']
     # next 应返回第一条
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert data['status'] == 'success'
     assert data['job']['id'] == r1['job_id']
     assert data['job']['job_type'] == 'out_order'
     assert data['job']['print_url'] == '/out_order/1/print'
     # 再 next 返回第二条
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert data['job']['id'] == r2['job_id']
     # 再 next 队列空
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     assert resp.get_json()['status'] == 'empty'
     # 数据库状态确认
     with app_module.app.app_context():
@@ -245,7 +249,7 @@ def test_next_returns_oldest_pending(client):
 
 
 def test_next_no_pending_returns_empty(client):
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     assert resp.status_code == 200
     assert resp.get_json()['status'] == 'empty'
 
@@ -255,7 +259,7 @@ def test_label_print_url(client):
         csrf = sess.get('csrf_token', '')
     client.post('/print_queue/jobs', json={'job_type': 'label', 'target_ids': '1'},
                 headers={'X-CSRFToken': csrf})
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert data['job']['print_url'] == '/label/batch_print?ids=1'
 
@@ -266,7 +270,7 @@ def test_material_archive_print_url(client):
         csrf = sess.get('csrf_token', '')
     client.post('/print_queue/jobs', json={'job_type': 'material_archive', 'target_id': 1},
                 headers={'X-CSRFToken': csrf})
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert data['job']['job_type'] == 'material_archive'
     assert data['job']['print_url'] == '/material_archive/1/print'
@@ -351,7 +355,7 @@ def test_copies_in_url(client):
         csrf = sess.get('csrf_token', '')
     client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1, 'copies': 3},
                 headers={'X-CSRFToken': csrf})
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert 'copies=3' in data['job']['print_url']
 
@@ -363,7 +367,7 @@ def test_complete_job(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.get('/print_queue/next')  # 拉取并置 printing
+    client.post('/print_queue/next')  # 拉取并置 printing
     resp = client.post(f'/print_queue/jobs/{r["job_id"]}/complete', json={},
                        headers={'X-CSRFToken': csrf})
     assert resp.status_code == 200
@@ -378,7 +382,7 @@ def test_fail_job(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.get('/print_queue/next')
+    client.post('/print_queue/next')
     resp = client.post(f'/print_queue/jobs/{r["job_id"]}/fail',
                        json={'error_msg': '打印机离线'},
                        headers={'X-CSRFToken': csrf})
@@ -394,7 +398,7 @@ def test_fail_job(client):
 def test_result_database_busy_is_retryable_without_losing_claim(client, monkeypatch, outcome):
     from sqlalchemy.exc import OperationalError
     result = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1}).get_json()
-    claim = client.get('/print_queue/next').get_json()['job']
+    claim = client.post('/print_queue/next').get_json()['job']
     def locked_commit():
         raise OperationalError('UPDATE print_job', {}, Exception('database is locked'))
     monkeypatch.setattr(db.session, 'commit', locked_commit)
@@ -416,7 +420,7 @@ def test_stale_printing_job_recycled_to_pending(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.get('/print_queue/next')  # 置 printing
+    client.post('/print_queue/next')  # 置 printing
     with app_module.app.app_context():
         job = PrintJob.query.get(r['job_id'])
         # 模拟 6 分钟前认领（BUG-2026-08-19-010：按 printing_started_at 判定）
@@ -424,7 +428,7 @@ def test_stale_printing_job_recycled_to_pending(client):
         job.attempts = 1
         db.session.commit()
     # 再次 next 应回收并重新拉取
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     data = resp.get_json()
     assert data['status'] == 'success'
     assert data['job']['id'] == r['job_id']
@@ -441,13 +445,13 @@ def test_stale_printing_job_failed_after_max_attempts(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.get('/print_queue/next')
+    client.post('/print_queue/next')
     with app_module.app.app_context():
         job = PrintJob.query.get(r['job_id'])
         job.printing_started_at = datetime.now() - timedelta(minutes=6)
         job.attempts = MAX_ATTEMPTS
         db.session.commit()
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     assert resp.get_json()['status'] == 'empty'  # 已 failed，不再返回
     with app_module.app.app_context():
         job = PrintJob.query.get(r['job_id'])
@@ -470,10 +474,10 @@ def test_stale_pending_job_not_recycled_after_claim(client):
         job.created_at = datetime.now() - timedelta(minutes=10)  # 模拟长期积压
         db.session.commit()
     # 第一次 next：认领成功
-    resp = client.get('/print_queue/next')
+    resp = client.post('/print_queue/next')
     assert resp.get_json()['job']['id'] == r['job_id']
     # 第二次 next：任务 printing 中且认领时间新鲜，不得回收 → 队列空
-    assert client.get('/print_queue/next').get_json()['status'] == 'empty'
+    assert client.post('/print_queue/next').get_json()['status'] == 'empty'
     with app_module.app.app_context():
         job = PrintJob.query.get(r['job_id'])
         assert job.status == 'printing'
@@ -488,8 +492,8 @@ def test_no_duplicate_pull(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    first = client.get('/print_queue/next').get_json()
-    second = client.get('/print_queue/next').get_json()
+    first = client.post('/print_queue/next').get_json()
+    second = client.post('/print_queue/next').get_json()
     assert first['status'] == 'success'
     assert second['status'] == 'empty'
     assert first['job']['id'] == r['job_id']
@@ -510,7 +514,7 @@ def test_stats(client):
                 headers={'X-CSRFToken': csrf})
     client.post('/print_queue/jobs', json={'job_type': 'in_order', 'target_id': 1},
                 headers={'X-CSRFToken': csrf})
-    client.get('/print_queue/next')  # 一条变 printing
+    client.post('/print_queue/next')  # 一条变 printing
     resp = client.get('/print_queue/stats')
     data = resp.get_json()
     assert data['status'] == 'success'
@@ -595,11 +599,11 @@ def test_routed_job_can_only_be_claimed_by_target_workstation(client):
         assert job.printer_id == printer_id
         assert job.route_rule_id is not None
 
-    denied = client.get(f'/print_queue/workstations/{other_id}/next')
+    denied = client.post(f'/print_queue/workstations/{other_id}/next')
     assert denied.status_code == 200
     assert denied.get_json()['status'] == 'empty'
 
-    claimed = client.get(f'/print_queue/workstations/{target_id}/next')
+    claimed = client.post(f'/print_queue/workstations/{target_id}/next')
     assert claimed.status_code == 200
     assert claimed.get_json()['job']['id'] == created['job_id']
     assert claimed.get_json()['job']['printer_id'] == printer_id
@@ -616,7 +620,7 @@ def test_workstation_queue_requires_admin(client):
         db.session.commit()
     c = app_module.app.test_client()
     _login(c, username='warehouse-user')
-    response = c.get('/print_queue/workstations/1/next', headers={
+    response = c.post('/print_queue/workstations/1/next', headers={
         'X-Requested-With': 'XMLHttpRequest',
     })
     assert response.status_code == 403

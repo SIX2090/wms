@@ -192,7 +192,7 @@ class ClaimPrototypeTests(unittest.TestCase):
         token = self.env['claim'](self.anchor, 1, 'v2')
         class Session:
             def __init__(self, status): self.status, self.calls = status, []
-            def get(self, url, **kwargs):
+            def post(self, url, **kwargs):
                 self.calls.append((url, kwargs))
                 return type('Response', (), {'status_code': self.status, 'content': b'synthetic'})()
         for status in (301, 302, 303, 307, 308):

@@ -161,7 +161,7 @@ def fetch_claimed_image(session, base_url, task_id, token):
             or not isinstance(task_id, int) or isinstance(task_id, bool) or task_id <= 0
             or token_hash(token) is None):
         raise ValueError('模拟任务目标无效')
-    response = session.get(base_url + '/api/wechat_helper/task/' + str(task_id) + '/image',
+    response = session.post(base_url + '/api/wechat_helper/task/' + str(task_id) + '/image',
                            headers={'X-WMS-Task-Claim': token}, allow_redirects=False)
     if response.status_code < 200 or response.status_code >= 300:
         raise ValueError('模拟图片获取失败，保持领取占位')

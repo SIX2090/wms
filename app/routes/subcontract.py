@@ -1197,14 +1197,17 @@ def register_subcontract_routes(app):
     @login_required
     def complete_subcontract_order(id):
         """完结委外单"""
-        from app import SubcontractOrder, api_error, log_operation
+        from app import SubcontractOrder, _acquire_order_write_lock, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status == 'completed':
-            return api_error('该委外单已完结')
+            return api_error('该委外单已完结', 409)
         if order.status == 'cancelled':
             return api_error('已取消的委外单不能完结')
-        
+
         try:
+            order, ok = _acquire_order_write_lock(SubcontractOrder, id, order.status)
+            if not ok:
+                return api_error('该委外单状态已变更，请刷新后重试', 409)
             order.status = 'completed'
             db.session.commit()
             
@@ -1220,12 +1223,14 @@ def register_subcontract_routes(app):
     @login_required
     def revert_subcontract_order(id):
         """反完结委外单"""
-        from app import SubcontractOrder, api_error, log_operation
+        from app import SubcontractOrder, SubcontractProgress, _acquire_order_write_lock, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'completed':
-            return api_error('只有已完结的委外单可以反完结')
+            return api_error('只有已完结的委外单可以反完结', 409)
         try:
-            from app import SubcontractProgress
+            order, ok = _acquire_order_write_lock(SubcontractOrder, id, 'completed')
+            if not ok:
+                return api_error('该委外单状态已变更，请刷新后重试', 409)
             SubcontractProgress.query.filter_by(subcontract_order_id=id, process_type='auto_receipt_close').delete()
             order.status = 'processing' if any(issue.status == 'completed' for issue in order.issue_orders) or any(receive.status == 'completed' for receive in order.receive_orders) else 'pending'
             db.session.commit()

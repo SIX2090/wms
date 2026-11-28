@@ -804,10 +804,10 @@ def register_out_order_routes(app):
                 return api_error('日期格式不正确，请重新选择日期')
             if is_future_date(order_date):
                 return jsonify({'status': 'error', 'msg': '出库日期不能晚于今天'}), 400
-            if business_type == '生产出库':
+            if business_type in ('', '生产出库'):
                 business_type = '领料单'
             if business_type not in ('领料单', '销售出库', '其他出库', '采购退货出库'):
-                business_type = '领料单'
+                return api_error('出库业务类型无效，请重新选择')
             department_id = data.get('department_id')
             if department_id is None or str(department_id).strip().lower() in ('', 'none', 'null'):
                 department_id = None

@@ -430,8 +430,9 @@ def register_sales_routes(app):
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
-                         STOCK_COMPARE_EPSILON, generate_order_no, log_operation,
-                         parse_float_value, recalculate_order_total, round_to_2_decimals,
+                         STOCK_COMPARE_EPSILON, find_pending_sales_outbound_by_source_line,
+                         generate_order_no, log_operation, parse_float_value,
+                         recalculate_order_total, round_to_2_decimals,
                          validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
         selected_items = payload.get('items') or []
@@ -494,11 +495,7 @@ def register_sales_routes(app):
             remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
             if quantity - remaining > STOCK_COMPARE_EPSILON:
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 的下推数量不能超过未发货数量'}), 400
-            pending = OutOrder.query.filter(
-                db.or_(OutOrder.source_sales_order_id == order.id, OutOrder.purpose == f'来源销售订单 {order.order_no}'),
-                OutOrder.status == 'pending',
-            ).first()
-            if pending:
+            if order.id not in order_ids and find_pending_sales_outbound_by_source_line(order):
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 已存在待处理销售出库草稿，请先处理'}), 400
             order_ids.add(order.id)
             customer_ids.add(order.customer_id)

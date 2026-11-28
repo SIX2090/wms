@@ -3905,15 +3905,13 @@ register_approval_routes(app)
 # 手机端扫码域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_mobile_routes(app)
 
-# BUG-2026-08-10-001: /mobile/api/ 路由使用 Bearer Token 认证，不携带 CSRF token，
-# 但 CSRFProtect 全局启用后所有 POST 请求都需要 CSRF token，导致移动端识物等接口
-# 返回 "请求已过期或缺少安全令牌"。
-# 修复：批量豁免 /mobile/api/ 路由的 CSRF 检查（与 native_api.py 各路由 @csrf.exempt 一致）。
-for _ep, _view_func in list(app.view_functions.items()):
-    for _rule in app.url_map.iter_rules(_ep):
-        if _rule.rule.startswith('/mobile/api/'):
-            csrf.exempt(_view_func)
-            break
+# 这些端点接受不携带 CSRF 的 Bearer 请求，双通道鉴权会另行验证网页会话的 CSRF。
+for _endpoint in (
+    'mobile_scan_submit', 'mobile_check_scan_void', 'mobile_scan_batch_draft',
+    'mobile_scan_draft_confirm', 'mobile_recognize_material', 'mobile_asr',
+    'mobile_material_archive_upload', 'mobile_material_archive_delete_image',
+):
+    csrf.exempt(app.view_functions[_endpoint])
 # 微信分享域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_wechat_share_routes(app)
 # 期初库存域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
@@ -5954,30 +5952,29 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
 
     STOCK-TRUTH / P1-6（D1 决策：审批通过后占用）：
     - 口径 = status='confirmed'（已审批确认）且 shipment_status != 'shipped'
-      的销售订单，行级 (quantity - shipped_quantity) 之和，按订单仓库过滤。
+      的销售订单，行级 max(0, quantity - shipped_quantity) 之和，按订单仓库过滤。
       与 api_sales_order_selectable 的"可选订单"口径一致（confirmed 未发完）。
     - 草稿（draft）不占用：下单是意向，审批才是承诺（D1）。
     - 派生值不落库，避免制造第四套库存口径（INVENTORY_TRUTH.md 三账铁律）；
       可用量 = get_warehouse_stock_quantities(wh) - 本函数。
     - exclude_sales_order_id：改单/下推场景排除自身（可传 int 或 id 集合），
       避免把本单旧量算进占用。
-    - shipped_quantity 历史行可能为 NULL，用 coalesce 归零；聚合后 <= 0 的
-      物料不计入（超发行自然抵消，不应产生负占用）。
+    - shipped_quantity 历史行可能为 NULL，用 coalesce 归零。超发行不抵扣其他行。
     """
-    if not warehouse_id:
+    warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
+    if warehouse is None:
         return {}
+    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
     rows = (
         db.session.query(
             SalesOrderItem.material_id,
-            func.coalesce(func.sum(
-                SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
-            ), 0),
+            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
         )
         .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
         .filter(
             SalesOrder.status == 'confirmed',
             SalesOrder.shipment_status != 'shipped',
-            SalesOrder.warehouse_id == warehouse_id,
+            warehouse_id_or_legacy_text(SalesOrder, warehouse),
         )
     )
     if exclude_sales_order_id:
@@ -26733,7 +26730,9 @@ def _wechat_helper_task_payload(log):
         'report_url': url_for('wechat_helper_report_task', log_id=log.id),
     }
 
-@app.route('/api/wechat_helper/tasks')
+# route-in-app:reason=现有助手领取入口仅调整请求方法。
+@app.route('/api/wechat_helper/tasks', methods=['POST'])  # pydantic:reason=无请求体，固定领取一条。
+@csrf.exempt
 def wechat_helper_tasks():
     if not _wechat_helper_authorized():
         return jsonify({'status': 'error', 'msg': 'unauthorized'}), 401
@@ -26741,15 +26740,13 @@ def wechat_helper_tasks():
         return jsonify({'status': 'error', 'msg': '请升级微信助手后再领取任务'}), 426
     from services.wechat_poll_claim import claim_log
 
-    limit = request.args.get('limit', 5, type=int)
     # 一次只领取一条，回报或进程中断时不会把其他任务一并占死。
-    limit = 1
     logs = WechatShareLog.query.options(joinedload(WechatShareLog.config)).filter(
         # PRINT-ROUTING-F01-P7：print_alert 告警图片同样走轮询通道（云服务器拓扑）
         WechatShareLog.module_key.in_(['in_order', 'print_alert']),
         WechatShareLog.status == 'queued_v2',
         WechatShareLog.image_path.isnot(None),
-    ).order_by(WechatShareLog.created_at.asc()).limit(limit).all()
+    ).order_by(WechatShareLog.created_at.asc()).limit(1).all()
     tasks = []
     try:
         for log in logs:
@@ -26766,7 +26763,9 @@ def wechat_helper_tasks():
     response.headers['Cache-Control'] = 'no-store'
     return response
 
-@app.route('/api/wechat_helper/task/<int:log_id>/image')
+# route-in-app:reason=现有助手图片入口仅调整请求方法。
+@app.route('/api/wechat_helper/task/<int:log_id>/image', methods=['POST'])  # pydantic:reason=无请求体，路由转换 log_id。
+@csrf.exempt
 def wechat_helper_task_image(log_id):
     if not _wechat_helper_authorized():
         return jsonify({'status': 'error', 'msg': 'unauthorized'}), 401
@@ -36017,7 +36016,7 @@ def api_ai_acceptance_daily_snapshots():
         })
     except Exception as e:
         app.logger.error(f'AI-R17-F02 查询每日快照失败: {e}')
-        return jsonify({'status': 'error', 'msg': str(e)}), 500
+        return api_error('查询每日快照失败，请稍后重试', 500)
 
 @app.route('/api/ai/acceptance/evidence_package', methods=['POST'])
 @login_required
@@ -36163,7 +36162,7 @@ def api_ai_acceptance_evidence_package_detail(package_id):
         })
     except Exception as e:
         app.logger.error(f'AI-R17-F02 查询证据包失败: {e}')
-        return jsonify({'status': 'error', 'msg': str(e)}), 500
+        return api_error('查询证据包失败，请稍后重试', 500)
 
 @app.route('/api/ai/acceptance/go_no_go', methods=['POST'])
 @login_required
@@ -36263,7 +36262,7 @@ def api_ai_acceptance_go_no_go():
     except Exception as e:
         db.session.rollback()
         app.logger.error(f'AI-R17-F02 签字 go/no-go 失败: {e}')
-        return jsonify({'status': 'error', 'msg': str(e)}), 500
+        return api_error('保存验收结论失败，请稍后重试', 500)
 
 @app.route('/ai/supplier_evaluation')
 @login_required
@@ -37380,13 +37379,7 @@ def purchase_return_remaining_check(out_order):
 
 def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     # 优先通过外键查找待完成草稿，兜底 purpose 字符串
-    pending_draft = OutOrder.query.filter(
-        db.or_(
-            OutOrder.source_sales_order_id == order.id,
-            OutOrder.purpose == f'来源销售订单 {order.order_no}',
-        ),
-        OutOrder.status == 'pending',
-    ).order_by(OutOrder.id.desc()).first()
+    pending_draft = find_pending_sales_outbound_by_source_line(order)
     if pending_draft:
         return pending_draft, 'existing'
     remaining_by_id = {
@@ -37434,6 +37427,18 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
 
 
 
+
+def find_pending_sales_outbound_by_source_line(order):
+    """同一销售订单只保留一张待处理草稿，兼容表头和跨单选单明细来源。"""
+    return OutOrder.query.filter(
+        OutOrder.status == 'pending',
+        db.or_(
+            OutOrder.source_sales_order_id == order.id,
+            OutOrder.purpose == f'来源销售订单 {order.order_no}',
+            OutOrder.items.any(OutOrderItem.source_sales_order_item.has(
+                SalesOrderItem.sales_order_id == order.id)),
+        ),
+    ).order_by(OutOrder.id.desc()).first()
 
 @app.route('/api/sales_order/selectable')
 @require_role('warehouse', 'purchase', 'sales')

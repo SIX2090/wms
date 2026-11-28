@@ -124,10 +124,10 @@
 
 | 函数 | 位置 | 作用 | 同步库位账？ |
 |---|---|---|---|
-| `deduct_stock_atomic` | `app/app.py:5194` | 原子扣减总账 + 写 `out`/`adjustment_out` 等流水 | ❌ 由调用方负责 |
-| `add_stock` | `app/app.py:5262` | 原子增加总账 + 写 `in`/`adjustment_in` 等流水 | ❌ 由调用方负责 |
-| `_apply_opening_stock_balance` | `app/app.py:8855` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
-| `add_stock_transaction` | `app/app.py:5535` | **只写流水，不动总账**（调拨/审计用） | ❌ 由调用方负责 |
+| `deduct_stock_atomic` | `app/app.py:5192` | 原子扣减总账 + 写 `out`/`adjustment_out` 等流水 | ❌ 由调用方负责 |
+| `add_stock` | `app/app.py:5260` | 原子增加总账 + 写 `in`/`adjustment_in` 等流水 | ❌ 由调用方负责 |
+| `_apply_opening_stock_balance` | `app/app.py:8842` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
+| `add_stock_transaction` | `app/app.py:5533` | **只写流水，不动总账**（调拨/审计用） | ❌ 由调用方负责 |
 
 **新代码不要直接调上面这些原语**（P1-7，2026-09-25）。三账写入已收敛到
 `app/services/warehouse_stock_service.py` 的三个入口，按语义选：
@@ -147,9 +147,9 @@ BUG-2026-09-20-008 型静默账实分裂的温床，`tests/test_p1_7_convergence
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `add_location_inventory_atomic` | `app/app.py:5392` | 原子增加库位数量（自动建账） |
-| `deduct_location_inventory_atomic` | `app/app.py:5477` | 原子扣减库位数量 |
-| `update_location_inventory` | `app/app.py:5330` | 分发器：按 delta 正负调用上面两个 |
+| `add_location_inventory_atomic` | `app/app.py:5390` | 原子增加库位数量（自动建账） |
+| `deduct_location_inventory_atomic` | `app/app.py:5475` | 原子扣减库位数量 |
+| `update_location_inventory` | `app/app.py:5328` | 分发器：按 delta 正负调用上面两个 |
 
 > 📌 **行号会漂移**：本文件里的 `app/app.py:NNNN` 只是定位提示，
 > 以**函数名**为准。`tests/test_inventory_truth_line_refs.py` 会自动校验本文件的
@@ -316,7 +316,7 @@ Excel 导入时按盘点单所属仓库冻结系统账面。文件中的账面�
 | **库存查询/报表** | 仓库级 | 同上 | 仓库必选。库存报表可按物料分类及其下级筛选明细，汇总、导出及打印使用同一仓和分类条件。 |
 | **物料列表展示** | 全局 | `material.stock` | 仅用于"全系统合计"展示 |
 | **反提交兜底校验** | 仓库级 → 全局兜底 | `_material_stock_unattributed` | 见 §4 |
-| **销售可承诺量**（STOCK-TRUTH-P16） | 仓库级派生 | `get_warehouse_stock_quantities(wh) − get_committed_quantities(wh.id)` | 占用账是**派生查询不是状态**：不落库、不加第四套口径字段。占用 = `status='confirmed'` 且未发完订单的行级 `quantity−shipped_quantity` 之和（D1：审批通过后占用，草稿不占）。下单/改单软校验（warning），下推硬校验（400/skipped） |
+| **销售可承诺量**（STOCK-TRUTH-P16） | 仓库级派生 | `get_warehouse_stock_quantities(wh) − get_committed_quantities(wh.id)` | 占用账是**派生查询不是状态**：不落库、不加第四套口径字段。占用 = `status='confirmed'` 且未发完订单的行级 `max(0, quantity−coalesce(shipped_quantity, 0))` 之和。按仓库 ID 归属，历史空 ID 仅接受唯一仓库名称或编码（D1：审批通过后占用，草稿不占）。下单/改单软校验（warning），下推硬校验（400/skipped） |
 | **采购在途量**（P2-9） | 单据口径（与仓库无关） | `get_purchase_in_transit(...)` / `get_purchase_in_transit_by_material(ids)` | 在途 = Σ **行级** `max(quantity − coalesce(received_quantity,0), 0)`，默认仅 `status in ('pending','partial')`。行级 max(0)：超收行不得以负数抵消其他行的在途；`case` 表达式跨库（MySQL 无标量 `MAX(a,b)`）。**禁止再内联 `sum(quantity − received_quantity)` 聚合**（历史上 6 处消费点三种截断层次同数据不同值，已全部收口；供应商档案卡显式传 `statuses=('pending','partial','completed')` 保留尾差语义） |
 
 ---
@@ -335,7 +335,7 @@ warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))  # Warehouse
 
 - **B1（已做）**：新增 `warehouse_id` 外键列 + 索引 `idx_stock_txn_warehouse_id`。
 - **B2（已做）**：写入端（`add_stock` / `deduct_stock_atomic` / `add_stock_transaction`）统一落 `warehouse_id`。
-- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:31341`）幂等回填历史行。
+- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:31330`）幂等回填历史行。
 - **兼容读取**：优先使用 `warehouse_id`。对外键为空的流水，旧文本同时按仓库名、编码和库位名核对，只有全部匹配都指向同一仓库时才纳入该仓。兼容读取和回填共用这条判据。空位置仍按可核实的来源单据解析。
 - **每日巡检**：对仓库外键为空、位置有旧文本且有明确来源单据仓库的流水，按物料、单据和旧位置汇总净额。位置无法唯一匹配，或匹配仓库与当前来源单据仓不同，月报显示待核对的组数，并列出示例单号、旧位置和仓库 ID。结果供人工核对。
 
@@ -351,7 +351,7 @@ warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))  # Warehouse
 
 这两处是当前系统里**唯一**允许口径切换的地方，改动前必须理解其条件：
 
-**(a) 单仓库短路**（`app/app.py:5819`，`get_warehouse_stock_quantities` 内）
+**(a) 单仓库短路**（`app/app.py:5817`，`get_warehouse_stock_quantities` 内）
 
 ```python
 if Warehouse.query.count() == 1:
@@ -361,7 +361,7 @@ if Warehouse.query.count() == 1:
 > ⚠️ **这是定时炸弹**：一旦系统新增第二个仓库，所有历史 NULL-location 流水的归属语义**瞬间改变**。
 > 新增仓库前必须先在测试库验证该分支退出后的库存数值是否连续。
 
-**(b) 全不可归属回退**（`_material_stock_unattributed`，`app/app.py:6025`）
+**(b) 全不可归属回退**（`_material_stock_unattributed`，`app/app.py:6022`）
 
 仅当"该物料**全部**流水都无法归属"时，才允许回退全局 `material.stock` 口径；
 只要存在**任意一条**可归属流水，就必须保持仓库级严格校验。
@@ -499,8 +499,8 @@ return 1 if (summary["mismatch_ledger_vs_location"]        # ①≠②
 ```
 
 > 注：用 CLI 跑真库时不易复现，因为未强禁用数据库初始化时，app 启动的 `backfill_stock_txn_warehouse_id`
-> （`app/app.py:31341`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
-> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:31341`，符合 §3.2）——
+> （`app/app.py:31330`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
+> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:31330`，符合 §3.2）——
 > 这些行永远落在双重盲区里。
 
 ### 为什么这是缺陷而不是有意设计

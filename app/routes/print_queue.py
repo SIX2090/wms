@@ -5,7 +5,7 @@
 # 用于「手机扫码出库 → 本地电脑打印机出纸」场景：
 #   - 手机端：POST /print_queue/jobs  写入一条打印任务
 #   - 桌面端：GET  /print_queue/station  打开守护页面（轮询 + 自动 window.print()）
-#   - 桌面端：GET  /print_queue/next  拉取下一条 pending 任务
+#   - 桌面端：POST /print_queue/next  拉取下一条 pending 任务
 #   - 桌面端：POST /print_queue/jobs/<id>/complete  标记完成
 #   - 桌面端：POST /print_queue/jobs/<id>/fail     标记失败
 #
@@ -656,7 +656,8 @@ def register_print_queue_routes(app):
             'job_id': job.id,
         })
 
-    @app.route('/print_queue/next', methods=['GET'])
+    # pydantic:reason=无请求体参数，工作站通过当前会话识别。
+    @app.route('/print_queue/next', methods=['POST'])
     @login_required
     @require_role('warehouse')
     def print_queue_next():
@@ -695,7 +696,8 @@ def register_print_queue_routes(app):
             }
         })
 
-    @app.route('/print_queue/workstations/<int:workstation_id>/next', methods=['GET'])
+    # pydantic:reason=无请求体参数，工作站 ID 由路由转换器验证。
+    @app.route('/print_queue/workstations/<int:workstation_id>/next', methods=['POST'])
     @login_required
     @require_role('admin')
     def print_queue_workstation_next(workstation_id):

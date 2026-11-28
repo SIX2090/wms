@@ -24,7 +24,7 @@ DEFAULT_TEMPLATE = ROOT / 'app' / 'templates' / 'wechat_share.html'
 
 BLOCKED = [
     ('/print_queue/jobs', 'POST'), ('/print_queue/api/v1/claim', 'POST'),
-    ('/print_queue/next', 'GET'), ('/print_queue/workstations/2/next', 'GET'),
+    ('/print_queue/next', 'POST'), ('/print_queue/workstations/2/next', 'POST'),
     ('/print_agent/heartbeat', 'POST'), ('/wechat_share/save', 'POST'),
     ('/wechat_share/run', 'POST'), ('/wechat_share/run_now', 'POST'),
     ('/wechat_share/log/3/resend', 'POST'),

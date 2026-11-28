@@ -756,7 +756,7 @@ def poll_once() -> int:
     with _WmsSession() as session:
         tasks_url = f"{WMS_BASE_URL}/api/wechat_helper/tasks"
         poll_headers = {**helper_headers(), 'X-Wechat-Helper-Protocol': '2'}
-        response = session.get(tasks_url, headers=poll_headers, params={"limit": 3}, timeout=20, proxies=_LOOPBACK_NO_PROXY, allow_redirects=False)
+        response = session.post(tasks_url, headers=poll_headers, params={"limit": 3}, timeout=20, proxies=_LOOPBACK_NO_PROXY, allow_redirects=False)
         _require_wms_response(response)
         payload = response.json()
         if payload.get("status") != "success":
@@ -774,7 +774,7 @@ def poll_once() -> int:
             report_url = absolute_wms_url(f"/api/wechat_helper/task/{task_id}/report")
             try:
                 image_url = absolute_wms_url(f"/api/wechat_helper/task/{task_id}/image")
-                image_response = session.get(image_url, headers=claim_headers, timeout=30, proxies=_LOOPBACK_NO_PROXY, allow_redirects=False)
+                image_response = session.post(image_url, headers=claim_headers, timeout=30, proxies=_LOOPBACK_NO_PROXY, allow_redirects=False)
                 _require_wms_response(image_response)
                 status, code, message = send_image_task(image_response.content, task)
             except Exception as exc:

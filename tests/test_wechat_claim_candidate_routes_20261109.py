@@ -95,8 +95,8 @@ def main():
            'send_file': lambda *_a, **_kw: Response(b'synthetic-image'),
            'app': types.SimpleNamespace(logger=types.SimpleNamespace(error=lambda *_a: None))}
     exec(compile(ast.fix_missing_locations(ast.Module(body=funcs, type_ignores=[])), '<copied-wechat-routes>', 'exec'), env)
-    app.add_url_rule('/api/wechat_helper/tasks', 'wechat_helper_tasks', env['wechat_helper_tasks'])
-    app.add_url_rule('/api/wechat_helper/task/<int:log_id>/image', 'wechat_helper_task_image', env['wechat_helper_task_image'])
+    app.add_url_rule('/api/wechat_helper/tasks', 'wechat_helper_tasks', env['wechat_helper_tasks'], methods=['POST'])
+    app.add_url_rule('/api/wechat_helper/task/<int:log_id>/image', 'wechat_helper_task_image', env['wechat_helper_task_image'], methods=['POST'])
     app.add_url_rule('/api/wechat_helper/task/<int:log_id>/report', 'wechat_helper_report_task',
                      env['wechat_helper_report_task'], methods=['POST'])
 
@@ -113,13 +113,13 @@ def main():
             self.client = app.test_client()
 
         def test_old_helper_is_rejected_and_historical_pending_never_claimed(self):
-            response = self.client.get('/api/wechat_helper/tasks')
+            response = self.client.post('/api/wechat_helper/tasks')
             self.assertEqual(response.status_code, 426)
             self.assertEqual(session.get(Log, 1).status, 'queued_v2')
             self.assertEqual(session.get(Log, 2).status, 'pending')
 
         def test_claim_token_binds_image_and_receipt_and_no_replay(self):
-            response = self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'})
+            response = self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'})
             self.assertEqual(response.status_code, 200)
             tasks = response.get_json()['tasks']
             self.assertEqual([t['id'] for t in tasks], [1])
@@ -127,11 +127,11 @@ def main():
             self.assertEqual(len(token), 64)
             self.assertNotIn(token, session.get(Log, 1).message)
             self.assertEqual(session.get(Log, 1).status, 'sending')
-            self.assertEqual(self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
+            self.assertEqual(self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
             image = '/api/wechat_helper/task/1/image'
-            self.assertEqual(self.client.get(image).status_code, 404)
-            self.assertEqual(self.client.get(image, headers={'X-Wechat-Task-Claim': token}).status_code, 200)
-            self.assertEqual(self.client.get(image, headers={'X-Wechat-Task-Claim': token}).status_code, 404)
+            self.assertEqual(self.client.post(image).status_code, 404)
+            self.assertEqual(self.client.post(image, headers={'X-Wechat-Task-Claim': token}).status_code, 200)
+            self.assertEqual(self.client.post(image, headers={'X-Wechat-Task-Claim': token}).status_code, 404)
             report = '/api/wechat_helper/task/1/report'
             self.assertEqual(self.client.post(report, json={'status':'sent'}).status_code, 409)
             self.assertEqual(self.client.post(report, headers={'X-Wechat-Task-Claim': token}, json={'status':'ready','msg':'合成'}).status_code, 200)
@@ -153,7 +153,7 @@ def main():
                     session.commit()
                     env['db'].session = FaultSession(after)
                     try:
-                        response = self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'})
+                        response = self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'})
                     finally:
                         env['db'].session = session
                     self.assertEqual(response.status_code, 503)
@@ -161,7 +161,7 @@ def main():
                     session.expire_all()
                     self.assertEqual(session.get(Log, 1).status, 'sending' if after else 'queued_v2')
                     if after:
-                        self.assertEqual(self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
+                        self.assertEqual(self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
 
         def test_receipt_commit_failure_keeps_sending_or_committed_result(self):
             class FaultSession:
@@ -174,8 +174,8 @@ def main():
                 with self.subTest(after_commit=after):
                     session.query(Log).filter_by(id=1).update({'status':'queued_v2','message':'原诊断'})
                     session.commit()
-                    token = self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'][0]['claim_token']
-                    self.assertEqual(self.client.get('/api/wechat_helper/task/1/image',
+                    token = self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'][0]['claim_token']
+                    self.assertEqual(self.client.post('/api/wechat_helper/task/1/image',
                                      headers={'X-Wechat-Task-Claim': token}).status_code, 200)
                     env['db'].session = FaultSession(after)
                     try:
@@ -186,7 +186,7 @@ def main():
                     self.assertEqual(response.status_code, 500)
                     session.expire_all()
                     self.assertEqual(session.get(Log, 1).status, 'uncertain' if after else 'delivery_started')
-                    self.assertEqual(self.client.get('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
+                    self.assertEqual(self.client.post('/api/wechat_helper/tasks', headers={'X-Wechat-Helper-Protocol': '2'}).get_json()['tasks'], [])
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(CandidateRoutes)
     if suite.countTestCases() != 4: raise SystemExit('synthetic test list incomplete')

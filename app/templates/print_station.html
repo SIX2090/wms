@@ -174,16 +174,16 @@
         function pollNext() {
             if (!polling) return;
             if (currentJob) { scheduleNext(POLL_INTERVAL); return; }  // 上一个还没打完
-            $.getJSON('/print_queue/next').done(function(res) {
+            WMS.api.postRaw('/print_queue/next').then(function(res) {
                 setConn(true);
                 if (res.status === 'success' && res.job) {
                     handleJob(res.job);
                 }
                 refreshStats();
-            }).fail(function() {
+            }).catch(function() {
                 setConn(false);
-                log('轮询失败：网络错误', 'error');
-            }).always(function() {
+                log('轮询失败，请检查连接或刷新页面', 'error');
+            }).finally(function() {
                 scheduleNext(POLL_INTERVAL);
             });
         }

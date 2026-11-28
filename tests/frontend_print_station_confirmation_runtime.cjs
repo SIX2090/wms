@@ -31,14 +31,17 @@ $.ajaxSetup = () => {};
 const job = {id: 7, job_type: 'in_order', copies: scenario === 'two-copies' ? 2 : 1,
     print_url: '/in_order/3/print', lease_token: 'test-lease'};
 $.getJSON = url => {
-    const result = url.endsWith('/stats') ? {status:'success',stats:{pending:0,printing:1,done:0,failed:0}}
-        : (++polls === 1 ? {status:'success',job} : {status:'empty'});
+    assert.equal(url, '/print_queue/stats');
+    const result = {status:'success',stats:{pending:0,printing:1,done:0,failed:0}};
     const chain = {done(fn) {fn(result); return chain;}, fail() {return chain;},
         always(fn) {fn(); return chain;}};
     return chain;
 };
 const ctx = {$, Date, Promise, Error, document: {getElementById: node,
-    querySelector: () => ({content:'test-csrf'})}, WMS:{api:{post(url, body) {
+    querySelector: () => ({content:'test-csrf'})}, WMS:{api:{postRaw(url) {
+        assert.equal(url, '/print_queue/next');
+        return Promise.resolve(++polls === 1 ? {status:'success',job} : {status:'empty'});
+    }, post(url, body) {
         posts.push({url,body});
         return rejectPost ? Promise.reject(new Error('打印队列忙，请稍后重试')) : Promise.resolve({status:'success'});
     }}}, setTimeout(fn, delay) {const id = ++timerId; timers.set(id, {fn,delay}); return id;},
@@ -52,7 +55,7 @@ function timer(delay) {
 function afterPrint() {const fn = events.get('afterprint'); if (fn) fn();}
 const flush = () => new Promise(resolve => setImmediate(resolve));
 async function run() {
-    timer(500); frame.load.call(frame);
+    timer(500); await flush(); frame.load.call(frame);
     assert.equal(printCalls, 1);
     if (scenario === 'timeout') timer(8000); else afterPrint();
     if (scenario === 'closed' || scenario === 'timeout') {

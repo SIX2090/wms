@@ -134,6 +134,7 @@ class TestRevertInOrderWarehouseLevel:
             tid = order.id
         resp = client.post(f"/in_order/{tid}/revert")
         data = resp.get_json()
+        assert resp.status_code == 409, data
         assert data.get("status") == "error", data
         assert "库存不足" in (data.get("msg") or ""), data
         with app_module.app.app_context():

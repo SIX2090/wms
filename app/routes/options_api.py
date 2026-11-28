@@ -381,8 +381,8 @@ def register_options_routes(app):
     def api_options(entity):
         entity = (entity or '').strip().lower()
         if entity not in ENTITY_CONFIG and entity not in TEXT_SOURCES:
-            return jsonify({'status': 'error', 'message': '未知实体: %s' % entity,
-                            'data': []}), 404
+            message = '未知实体: %s' % entity
+            return jsonify({'status': 'error', 'msg': message, 'message': message, 'data': []}), 404
 
         kw = (request.values.get('kw')
               or request.values.get('keyword')
@@ -421,10 +421,10 @@ def register_options_routes(app):
                 'cached': cached,
                 'pinyin': _HAS_PINYIN,
             })
-        except Exception as exc:
-            current_app.logger.exception('[options] 候选查询失败 entity=%s kw=%s',
-                                         entity, kw)
-            return jsonify({'status': 'error', 'message': str(exc), 'data': []}), 500
+        except Exception:
+            current_app.logger.exception('[options] 候选查询失败 entity=%s', entity)
+            message = '候选查询失败，请稍后重试'
+            return jsonify({'status': 'error', 'msg': message, 'message': message, 'data': []}), 500
 
     # 与 /mobile/api/ 一致：API 调用不携带 CSRF token，需豁免
     try:

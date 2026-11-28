@@ -26,7 +26,7 @@ def sample_app(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('path,method', [
     ('/print_queue/jobs', 'POST'), ('/print_queue/api/v1/claim', 'POST'),
-    ('/print_queue/next', 'GET'), ('/print_queue/workstations/2/next', 'GET'),
+    ('/print_queue/next', 'POST'), ('/print_queue/workstations/2/next', 'POST'),
     ('/print_agent/heartbeat', 'POST'), ('/wechat_share/save', 'POST'),
     ('/wechat_share/run', 'POST'), ('/wechat_share/run_now', 'POST'), ('/wechat_share/log/3/resend', 'POST'),
     ('/wechat_share/logs/clear', 'POST'), ('/wechat_share/logs/cleanup', 'POST'),

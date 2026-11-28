@@ -230,9 +230,11 @@ def test_result_validation_then_reclaim_cannot_overwrite_new_lease(
     second_client = w.app.test_client()
     with client.session_transaction() as session:
         user_id = session['_user_id']
+        raw_csrf = session['csrf_token']
     with second_client.session_transaction() as session:
         session['_user_id'] = user_id
         session['_fresh'] = True
+        session['csrf_token'] = raw_csrf
     original = queue._claim_result_matches
     fired = []
     next_claim = []
@@ -251,7 +253,7 @@ def test_result_validation_then_reclaim_cannot_overwrite_new_lease(
                     response = second_client.post('/print_queue/api/v1/claim', json={}, headers={
                         'Authorization': 'Bearer cas-synthetic-workstation-token'})
                 else:
-                    response = second_client.get('/print_queue/next')
+                    response = second_client.post('/print_queue/next', headers={'X-CSRFToken': csrf})
                 assert response.status_code == 200, response.get_data(as_text=True)
                 body = response.get_json()
                 assert body['status'] == 'success' and body['job']['id'] == job_id

@@ -112,6 +112,23 @@ def test_unknown_entity_returns_404():
     assert r.status_code == 404
     assert r.get_json()["status"] == "error"
     assert r.get_json()["data"] == []
+    assert r.get_json()["msg"] == r.get_json()["message"]
+
+
+def test_options_query_error_uses_public_message(monkeypatch):
+    client = _make_client()
+
+    def query_failure(*args):
+        raise RuntimeError('synthetic internal database detail')
+
+    monkeypatch.setattr(options_api, '_get_pool', query_failure)
+    response = _get(client, 'supplier')
+    assert response.status_code == 500
+    assert response.json == {
+        'status': 'error', 'data': [],
+        'msg': '候选查询失败，请稍后重试',
+        'message': '候选查询失败，请稍后重试',
+    }
 
 
 def test_returns_unified_structure():

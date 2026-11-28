@@ -82,6 +82,20 @@ def test_saved_incomplete_snapshots_never_display_four_zero(acceptance_client, c
     assert response.json['snapshots'][0]['all_absolute_zero'] is False
 
 
+def test_acceptance_snapshot_query_error_uses_public_message(acceptance_client, monkeypatch):
+    client, _ = acceptance_client
+
+    class Unavailable:
+        @property
+        def query(self):
+            raise RuntimeError('synthetic internal database detail')
+
+    monkeypatch.setattr(m, 'AIAcceptanceDailySnapshot', Unavailable())
+    response = client.get('/api/ai/acceptance/daily_snapshots')
+    assert response.status_code == 500
+    assert response.json == {'status': 'error', 'msg': '查询每日快照失败，请稍后重试'}
+
+
 def test_empty_audit_collection_is_diagnostic_not_role_coverage(acceptance_client):
     client, _ = acceptance_client
     response = client.post('/api/ai/acceptance/daily_snapshot', json={'date':'2026-11-01'})
