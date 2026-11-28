@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import joinedload
 
+from services.stock_report_flow import stock_report_flow
 FIELDS = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity')
 
 
@@ -81,13 +82,16 @@ def build_warehouse_monthly_report(filters):
                 opening[txn.material_id] += qty
                 continue
             bucket = buckets[txn.material_id]
-            direction = 'in' if qty >= 0 else 'out'
-            bucket[direction + '_quantity'] += abs(qty)
+            incoming, outgoing = stock_report_flow(txn, original_document_known=txn.id in dates)
+            bucket['in_quantity'] += incoming
+            bucket['out_quantity'] += outgoing
             price = prices.get(txn.id, materials[txn.material_id].price or 0)
-            amount = abs(qty) * Decimal(str(price))
-            bucket[direction + '_amount'] += amount
+            unit_price = Decimal(str(price))
+            bucket['in_amount'] += incoming * unit_price
+            bucket['out_amount'] += outgoing * unit_price
             if txn.reference_type == 'subcontract_receive':
-                bucket[f'subcontract_{direction}_estimate_amount'] += amount
+                bucket['subcontract_in_estimate_amount'] += incoming * unit_price
+                bucket['subcontract_out_estimate_amount'] += outgoing * unit_price
             bucket['transaction_count'] += 1
             bucket['document_keys'].add((txn.reference_type, txn.reference_id) if txn.reference_type and txn.reference_id else ('stock_transaction', txn.id))
     totals = defaultdict(lambda: {field: Decimal(0) for field in FIELDS})
@@ -99,7 +103,7 @@ def build_warehouse_monthly_report(filters):
         unit = material.unit.name if material.unit else '未设单位'
         # 显式按完整物料编码核对时允许显示零行；常规浏览不铺开其他仓物料。
         exact_requested = filters.get('material_code') == material.code
-        if not any((beginning, bucket['in_quantity'], bucket['out_quantity'], balance)) and not exact_requested:
+        if not (beginning or bucket['transaction_count'] or exact_requested):
             continue
         if filters.get('hide_zero') and balance == 0:
             continue
@@ -111,7 +115,7 @@ def build_warehouse_monthly_report(filters):
                    price=float(material.price or 0),
                    inventory_amount=round(float(balance * Decimal(str(material.price or 0))), 2),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
-                   remark='出入库金额按来源单据实际单价；委外收货及其冲回按物料当前参考价估值，加工费单列在收货单；无单据价及期末金额按当前单价参考估值，非成本核算；本期入库/本期出库含反冲流水，如需净额口径请按 revert_* 配对抵销后查看',
+                   remark='出入库金额按来源单据实际单价。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。无单据价及期末金额按当前单价参考估值。可追溯的出入库错单更正计入原业务期间及原方向。',
                    ledger_url='/report/view/ledger?' + urlencode(params))
         row.update({key: float(bucket[key]) for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
                                                      'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})

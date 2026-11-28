@@ -29195,7 +29195,7 @@ REPORT_DEFINITIONS = {
     },
     'warehouse_monthly': {
         'title': '仓库月报表',
-        'description': '按所选月份期间汇总，每种物料一行，核对期间期初、收发及期末结存（本期入库/本期出库含反冲流水，如需净额口径请按 revert_* 配对抵销后查看）。',
+        'description': '按所选月份期间汇总，每种物料一行，核对期间期初、收发及期末结存。可追溯的出入库错单更正计入原业务期间及原方向。',
         'icon': 'bi-calendar3',
         'accent': 'primary',
         'summary_labels': {
@@ -31559,6 +31559,7 @@ def _collect_ledger_rows(filters):
 
     # 先取全历史以建立期初。显示上限只作用于按业务日期和实际归属筛出的期间明细。
     from decimal import Decimal
+    from services.stock_report_flow import stock_report_flow
     rows = []
     opening_balances = {}
     period_opening = {}
@@ -31610,6 +31611,7 @@ def _collect_ledger_rows(filters):
                 documents[('material_initial', material_id)] = material
             quantity = _safe_float(transaction.quantity)
             is_opening = (transaction.transaction_type or '').lower() in {'opening', 'opening_stock'}
+            incoming, outgoing = stock_report_flow(transaction, original_document_known=transaction.id in dates)
             reference_no, reference_url = _report_reference_info(
                 transaction.reference_type, transaction.reference_id,
                 f"{transaction.reference_type or 'txn'}-{transaction.reference_id or transaction.id}",
@@ -31627,8 +31629,8 @@ def _collect_ledger_rows(filters):
                 # 委外/期初等）为空串，页面留空而非显示 "-"，避免与「未填」混淆。
                 'contract_no': contract_no_map.get(transaction.id, ''),
                 'opening_quantity': quantity if is_opening else 0.0,
-                'in_quantity': quantity if quantity > 0 and not is_opening else 0.0,
-                'out_quantity': abs(quantity) if quantity < 0 and not is_opening else 0.0,
+                'in_quantity': float(incoming) if not is_opening else 0.0,
+                'out_quantity': float(outgoing) if not is_opening else 0.0,
                 'balance_quantity': 0,
                 'material_id': material_id,
                 'material_code': material.code or '',
@@ -31654,10 +31656,9 @@ def _collect_ledger_rows(filters):
         row['balance_quantity'] = float(balances[mid])
         if row['opening_quantity']:
             period_opening[mid] = period_opening.get(mid, Decimal(0)) + quantity
-        elif quantity >= 0:
-            period_in[mid] = period_in.get(mid, Decimal(0)) + quantity
         else:
-            period_out[mid] = period_out.get(mid, Decimal(0)) - quantity
+            period_in[mid] = period_in.get(mid, Decimal(0)) + Decimal(str(row['in_quantity']))
+            period_out[mid] = period_out.get(mid, Decimal(0)) + Decimal(str(row['out_quantity']))
 
     def _ledger_marker_row(mid, marker_date, ref_label, opening, in_qty, out_qty, balance, remark, ts, txn_id):
         material = material_map[mid]

@@ -3088,12 +3088,15 @@ def register_native_api_routes(app):
 
         items = []
         for row in page_rows:
+            # Installed Android clients render nonnegative movement magnitudes.
+            # The period totals above already use the original business direction.
+            quantity = 0.0 if row.get('opening_quantity') else (row.get('quantity') or 0.0)
             items.append({
                 'date': row.get('date') or '',
                 'reference_type': row.get('reference_type') or '',
                 'reference_no': row.get('reference_no') or '',
-                'in_quantity': round(row.get('in_quantity') or 0, 4),
-                'out_quantity': round(row.get('out_quantity') or 0, 4),
+                'in_quantity': round(max(quantity, 0), 4),
+                'out_quantity': round(max(-quantity, 0), 4),
                 'balance_quantity': round(row.get('balance_quantity') or 0, 4),
                 'operator': row.get('operator') or '',
                 'location': row.get('location') or '',

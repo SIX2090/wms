@@ -487,7 +487,7 @@ def test_fix5_transfer_removes_dead_cancelled_and_adjustment_keeps_active_withdr
 
 
 def test_fix6_revert_flow_footnote_preserves_ending_balance(env):
-    """修复 6：造一张反提交入库单，月报与收发存明确标注含反冲流水，且期末结存与底层流水不变。"""
+    """入库与反提交流水各自保留，月报与收发存的净入、净出均为零。"""
     wms, ctx = env
     wh1, mat, user, supplier = ctx["wh1"], ctx["mat"], ctx["user"], ctx["supplier"]
     mat.stock = 100.0
@@ -535,7 +535,7 @@ def test_fix6_revert_flow_footnote_preserves_ending_balance(env):
     ]
     assert wms.db.session.get(wms.Material, mat.id).stock == pytest.approx(100.0)
 
-    footnote = "含反冲流水，如需净额口径请按 revert_* 配对抵销后查看"
+    footnote = "可追溯的出入库错单更正计入原业务期间及原方向"
     for report_type in ("warehouse_monthly", "material_movement"):
         page_html = ctx["client"].get(f"/report/view/{report_type}").get_data(as_text=True)
         assert footnote in page_html, f"{report_type} 页面缺少反冲流水说明"
@@ -546,8 +546,8 @@ def test_fix6_revert_flow_footnote_preserves_ending_balance(env):
     ).get_json()
     m_row = next(r for r in monthly["data"] if r["material_code"] == mat.code)
     assert m_row["beginning_quantity"] == pytest.approx(100.0)
-    assert m_row["in_quantity"] == pytest.approx(20.0)
-    assert m_row["out_quantity"] == pytest.approx(20.0)
+    assert m_row["in_quantity"] == pytest.approx(0.0)
+    assert m_row["out_quantity"] == pytest.approx(0.0)
     assert m_row["ending_quantity"] == pytest.approx(100.0)
     assert footnote in m_row["remark"]
 
@@ -561,8 +561,8 @@ def test_fix6_revert_flow_footnote_preserves_ending_balance(env):
     ).get_json()
     mv_row = next(r for r in movement["data"] if r["material_code"] == mat.code)
     assert mv_row["opening_quantity"] == pytest.approx(100.0)
-    assert mv_row["in_quantity"] == pytest.approx(20.0)
-    assert mv_row["out_quantity"] == pytest.approx(20.0)
+    assert mv_row["in_quantity"] == pytest.approx(0.0)
+    assert mv_row["out_quantity"] == pytest.approx(0.0)
     assert mv_row["balance_quantity"] == pytest.approx(100.0)
 
 

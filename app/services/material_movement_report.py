@@ -6,11 +6,12 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import joinedload
 
+from services.stock_report_flow import stock_report_flow
 
 QUANTITY_FIELDS = ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity')
 DEFINITION = {
     'title': '物料收发存汇总表',
-    'description': '按物料查看期初、本期入库、本期出库及期末结存（本期入库/本期出库含反冲流水，如需净额口径请按 revert_* 配对抵销后查看），可联查库存台账。',
+    'description': '按物料查看期初、本期入库、本期出库及期末结存，可联查库存台账。可追溯的出入库错单更正计入原业务期间及原方向。',
     'icon': 'bi-clipboard-data', 'accent': 'warning',
     'summary_labels': {'count': '物料数', 'opening_quantity': '期初数量',
                        'in_quantity': '本期入库', 'out_quantity': '本期出库',
@@ -31,7 +32,7 @@ def _columns():
     ]
 
 
-def warehouse_material_balances(filters, *, category_filter=None, load_category=False):
+def warehouse_material_balances(filters, *, category_filter=None, load_category=False, net_corrections=False):
     """按仓库及业务日期归集每种物料的期初、入库和发出数量。"""
     import app as m
 
@@ -87,6 +88,10 @@ def warehouse_material_balances(filters, *, category_filter=None, load_category=
             quantity = Decimal(str(transaction.quantity or 0))
             if start and day < start:
                 bucket[0] += quantity
+            elif net_corrections:
+                incoming, outgoing = stock_report_flow(transaction, original_document_known=transaction.id in dates)
+                bucket[1] += incoming
+                bucket[2] += outgoing
             elif quantity >= 0:
                 bucket[1] += quantity
             else:
@@ -101,7 +106,7 @@ def _sql_paged_material_movement_report(filters):
 
     columns = _columns()
     start, end = filters.get('start_date'), filters.get('end_date')
-    warehouse, materials, balances = warehouse_material_balances(filters)
+    warehouse, materials, balances = warehouse_material_balances(filters, net_corrections=True)
     rows = []
     totals = defaultdict(lambda: {key: Decimal(0) for key in QUANTITY_FIELDS})
     for mid, (opening, incoming, outgoing) in balances.items():

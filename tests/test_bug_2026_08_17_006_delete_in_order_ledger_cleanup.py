@@ -2,6 +2,7 @@
 """BUG-2026-08-17-006 回归：删除已反提交的采购入库单不得留下库存台账流水。"""
 from __future__ import annotations
 
+from datetime import date
 import os
 import re
 import sys
@@ -72,7 +73,7 @@ def test_delete_in_order_cleans_stock_transactions_and_ledger(client):
         user = User.query.filter_by(username="admin").first()
         order = InOrder(
             order_no="IN-DELETE-LEDGER", business_type="采购入库", warehouse=warehouse.name,
-            status="completed", operator_id=user.id,
+            status="completed", operator_id=user.id, date=date(2026, 10, 10),
         )
         db.session.add(order)
         db.session.flush()
@@ -98,6 +99,13 @@ def test_delete_in_order_cleans_stock_transactions_and_ledger(client):
     reverted = client.post(f"/in_order/{order_id}/revert")
     assert reverted.get_json()["status"] == "success", reverted.get_json()
 
+    filters = dict(warehouse_id=warehouse_id, warehouse=warehouse_name, warehouse_code=warehouse_code,
+                   material_code="M001", start_date=date(2026, 10, 1), end_date=date(2026, 10, 31))
+    with app_module.app.app_context():
+        before_delete = _collect_ledger_rows(filters)[-1]
+        assert before_delete["reference_type"] == "本期合计"
+        assert [before_delete[key] for key in ("in_quantity", "out_quantity", "balance_quantity")] == [0, 0, 0]
+
     deleted = client.post(f"/in_order/{order_id}/delete")
     assert deleted.get_json()["status"] == "success", deleted.get_json()
 
@@ -110,3 +118,6 @@ def test_delete_in_order_cleans_stock_transactions_and_ledger(client):
             "warehouse_code": warehouse_code,
         })
         assert ledger_rows == []
+        assert _collect_ledger_rows(filters) == []
+        audit = app_module.OperationAudit.query.filter_by(operation="delete_in_order", target_id=order_id).one()
+        assert audit.target_name == "IN-DELETE-LEDGER"
