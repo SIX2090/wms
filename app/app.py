@@ -7201,9 +7201,7 @@ def ensure_bootstrap_admin_user():
         role='admin',
         status='normal',
         created_at=datetime.now(),
-        # F2.1：未显式设置 WMS_BOOTSTRAP_PASSWORD（即用默认弱密码 'admin'）时
-        # 强制首次登录改密；显式设置了则视为可信，不强制。
-        must_change_password=not bool(os.environ.get('WMS_BOOTSTRAP_PASSWORD')),
+        must_change_password=(password == 'admin'),
     )
     db.session.add(user)
     try:
@@ -7219,16 +7217,9 @@ def ensure_admin_user_exists():
     """Ensure admin user exists; create if missing, unlock only if disabled."""
     user = User.query.filter_by(username='admin').first()
     if user:
-        # F2.1：默认弱密码强制改密（幂等）。
-        # - 管理员显式设置 WMS_BOOTSTRAP_PASSWORD → 视为可信，清除强制标记；
-        # - 否则（仍用默认 'admin'）若密码未被修改过（仍匹配 'admin'），置位强制改密。
-        #   check_password_hash 保证改密后不再被重复置位（避免每次启动都强制）。
+        # 已有账号按持久化口令判断，保留密码重置流程设置的强制改密标记。
         try:
-            if os.environ.get('WMS_BOOTSTRAP_PASSWORD'):
-                if user.must_change_password:
-                    user.must_change_password = False
-                    db.session.commit()
-            elif not user.must_change_password and check_password_hash(user.password_hash, 'admin'):
+            if not user.must_change_password and check_password_hash(user.password_hash, 'admin'):
                 user.must_change_password = True
                 db.session.commit()
         except Exception as e:
@@ -7273,8 +7264,7 @@ def ensure_admin_user_exists():
         role='admin',
         status='normal',
         created_at=datetime.now(),
-        # F2.1：默认弱密码 'admin' 强制首次登录改密；显式设 WMS_BOOTSTRAP_PASSWORD 则不强制。
-        must_change_password=not bool(os.environ.get('WMS_BOOTSTRAP_PASSWORD')),
+        must_change_password=(bootstrap_password == 'admin'),
     )
     db.session.add(user)
     try:

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """F2.1 回归：admin 默认弱密码强制改密。
 
-- 未设 WMS_BOOTSTRAP_PASSWORD 且 admin 密码仍为默认 'admin' → must_change_password 置位。
-- 已显式设置 WMS_BOOTSTRAP_PASSWORD（可信密码）→ 不强制。
+- 实际口令仍为默认 'admin' 时强制改密，包括显式配置默认值的新账号。
+- 已有账号的强制改密标记在初始化时保留。
 - 已自行改过密码 → 幂等，不再被重复置位。
 - 置位后登录被强制导向改密页（/user/change_password）。
 """
@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "app"
@@ -70,6 +72,39 @@ def test_already_changed_password_is_idempotent(monkeypatch):
         app_module.ensure_admin_user_exists()
         u = User.query.filter_by(username="admin").first()
         assert u.must_change_password is False
+
+
+@pytest.mark.parametrize(("password", "already_required"), [
+    ("admin", False),
+    ("admin", True),
+    ("SyntheticReset-123!", True),
+])
+def test_existing_admin_keeps_password_change_requirement(monkeypatch, password, already_required):
+    monkeypatch.setenv("WMS_BOOTSTRAP_PASSWORD", "SyntheticSetup-123!")
+    with app_module.app.app_context():
+        _seed_admin(password, already_required)
+        original_hash = User.query.filter_by(username="admin").one().password_hash
+        app_module.ensure_admin_user_exists()
+        db.session.remove()
+        admin = User.query.filter_by(username="admin").one()
+        assert admin.must_change_password is True
+        assert admin.password_hash == original_hash
+
+
+@pytest.mark.parametrize("initializer", [
+    app_module.ensure_bootstrap_admin_user,
+    app_module.ensure_admin_user_exists,
+])
+@pytest.mark.parametrize(("password", "expected"), [("admin", True), ("SyntheticSetup-123!", False)])
+def test_new_admin_password_change_requirement(monkeypatch, initializer, password, expected):
+    monkeypatch.setenv("WMS_BOOTSTRAP_PASSWORD", password)
+    with app_module.app.app_context():
+        db.drop_all()
+        db.create_all()
+        user_id = initializer().id
+        db.session.remove()
+        admin = db.session.get(User, user_id)
+        assert admin.must_change_password is expected
 
 
 def test_login_redirects_to_change_password_when_forced(monkeypatch):
