@@ -2,7 +2,7 @@
 # 共享辅助函数（_opening_stock_payload_from_request / _apply_opening_stock_balance 等）仍留在 app.py，
 # 各路由函数内部延迟导入，避免模块加载期循环导入。
 from flask import abort, g
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from services.document_stock_audit import stage_order_audit
 from services.web_document_idempotency import stage_document_response, web_document_idempotent
@@ -1006,7 +1006,7 @@ def register_opening_stock_routes(app):
     #   db.session.delete(line) + commit + log_operation('删除期初库存明细行', ...)
 
     @app.route('/opening_stock/delete_all', methods=['POST'])
-    @require_role('warehouse')
+    @require_role('admin')
     @login_required
     def delete_all_opening_stock():
         """一键删除全部期初库存（物理删除全部明细行 + 全部单据头，逐行回冲库存）。
@@ -1028,6 +1028,9 @@ def register_opening_stock_routes(app):
             request,
         )
         from pydantic import BaseModel, ValidationError
+
+        if current_user.username != 'admin':
+            return jsonify({'status': 'error', 'msg': '仅 admin 账号可以清空全部期初库存'}), 403
 
         class OpeningStockDeleteAllRequest(BaseModel):
             """全量删除入参：显式 confirm=true + 手输确认短语（防误触，A8）。

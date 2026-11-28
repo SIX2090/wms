@@ -28,7 +28,7 @@ def source_scene(monkeypatch):
         hooks=dict(w.app.before_request_funcs)
         hooks[None]=[fresh_user,*hooks.get(None,[])]
         monkeypatch.setattr(w.app,'before_request_funcs',hooks)
-        user=w.User(username='synthetic-sources',password_hash='non-login-test-value',
+        user=w.User(username='admin',password_hash='non-login-test-value',
                     role='admin',must_change_password=False)
         a=w.Warehouse(code='SYN-A',name='合成甲仓',status='active',is_default=True)
         b=w.Warehouse(code='SYN-B',name='合成乙仓',status='active')

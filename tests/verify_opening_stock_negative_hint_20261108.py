@@ -163,6 +163,7 @@ def main():
                        'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'math': math,
                        'datetime': datetime,
                        'OPENING_STOCK_PURGE_PHRASE': PURGE_PHRASE,
+                       'current_user': types.SimpleNamespace(username='admin', role='admin'),
                        'stage_order_audit': lambda operation, _doc, **kwargs: self.staged_audits.append(
                            (operation, kwargs['new']['reversed_lines']))}
             self.ns['OPENING_STOCK_AUDIT_SAMPLE_SIZE'] = next(

@@ -17,6 +17,15 @@ from tests.test_web_stock_posting_audit import fail_audit, posting_actors
 ])
 def test_opening_stock_delete_audit_rolls_back_deletion_and_stock(posting_actors, scope, operation):
     creator, poster, ids = posting_actors
+    poster_name = 'web-stock-poster'
+    if scope == 'all':
+        poster_name = 'admin'
+        with wms.app.app_context():
+            actor = wms.db.session.get(wms.User, ids['poster'])
+            actor.username, actor.role = poster_name, 'admin'
+            wms.db.session.commit()
+        page = poster.get('/opening_stock')
+        assert page.status_code == 200 and b'id="btnPurgeOpeningStock"' in page.data
     doc_ids = []
     for warehouse_id, material_id, quantity in zip((ids['a'], ids['b']), ids['mats'], (3, 7)):
         response = creator.post('/opening_stock/save', json={
@@ -51,7 +60,7 @@ def test_opening_stock_delete_audit_rolls_back_deletion_and_stock(posting_actors
     with wms.app.app_context():
         audit = wms.OperationAudit.query.filter_by(operation=operation, target_type='opening_stock').one()
         audit_id, target_name = audit.id, audit.target_name
-        assert audit.username == 'web-stock-poster' and audit.user_id == ids['poster']
+        assert audit.username == poster_name and audit.user_id == ids['poster']
         assert audit.target_id == (None if scope == 'all' else doc_id)
         assert target_name == ('全部期初库存' if scope == 'all' else doc_number)
         old, new = json.loads(audit.old_data), json.loads(audit.new_data)
@@ -70,7 +79,31 @@ def test_opening_stock_delete_audit_rolls_back_deletion_and_stock(posting_actors
     assert detail.status_code == 200
     page = detail.get_data(as_text=True)
     assert f'影响 {count} 行' in page and f'已回冲 {count} 行' in page
-    assert 'web-stock-poster' in page and 'DC-M1' in page and ids['names'][0] in page
+    assert poster_name in page and 'DC-M1' in page and ids['names'][0] in page
+
+
+@pytest.mark.parametrize('account', ['other_admin', 'warehouse'])
+def test_only_named_admin_can_purge_opening_stock(posting_actors, account):
+    other_admin, warehouse, ids = posting_actors
+    saved = warehouse.post('/opening_stock/save', json={
+        'warehouse_id': ids['a'], 'date': '2026-11-01',
+        'items': [{'material_id': ids['mats'][0], 'quantity': 3, 'warehouse_id': ids['a']}],
+    })
+    assert saved.status_code == 200 and saved.json['status'] == 'success', saved.json
+    client = other_admin if account == 'other_admin' else warehouse
+    page = client.get('/opening_stock')
+    assert page.status_code == 200
+    models = (wms.OpeningStockDoc, wms.OpeningStock, wms.Material, wms.StockTransaction,
+              wms.LocationInventory, wms.OperationAudit)
+    with wms.app.app_context():
+        before = [rows(model) for model in models]
+    response = client.post('/opening_stock/delete_all', json={
+        'confirm': True, 'confirm_phrase': OPENING_STOCK_PURGE_PHRASE,
+    })
+    assert response.status_code == 403
+    assert b'id="btnPurgeOpeningStock"' not in page.data
+    with wms.app.app_context():
+        assert [rows(model) for model in models] == before
 
 
 def test_opening_stock_deleted_lines_audit_marks_truncated_sample():

@@ -206,6 +206,8 @@ def test_opening_delete_query_driver_error_does_not_undo_valid_reversal(audit_sc
         response = document_post(audit_scene['client'], f'/opening_stock/{doc_id}/lines/delete', json={'line_ids': [line_id]})
     else:
         from routes.opening_stock import OPENING_STOCK_PURGE_PHRASE
+        audit_scene['user'].username = 'admin'
+        w.db.session.commit()
         response = document_post(audit_scene['client'], '/opening_stock/delete_all',
                                  json={'confirm': True, 'confirm_phrase': OPENING_STOCK_PURGE_PHRASE})
     assert calls, 'A real driver failure must run inside the post-reversal hint savepoint'
