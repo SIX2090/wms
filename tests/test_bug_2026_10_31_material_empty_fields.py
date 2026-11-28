@@ -86,7 +86,8 @@ def test_registry_repair_preserves_access_control(material_client,role):
     else:
         wms.User.query.one().role=role; wms.db.session.commit()
     response=material_client.post('/material/fix_empty_fields',json={})
-    assert response.status_code in (302,403)
+    assert response.status_code == (401 if role == "anonymous" else 403)
+    assert response.get_json()["status"] == "error"
     assert material.unit_id is None and material.category_id is None and stock_snapshot()==before
 
 

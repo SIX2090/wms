@@ -255,7 +255,10 @@ def test_requires_login_and_post(case):
     assert case.client.get(f'/out_order/{case.order_id}/batch_add_items').status_code == 405
     from flask import g
     g.pop('_login_user', None)  # A separate client must not inherit this app-context login cache.
-    assert document_post(case.app.test_client(),f'/out_order/{case.order_id}/batch_add_items', json={'content': 'M1,1'}).status_code == 302
+    response = document_post(case.app.test_client(), f'/out_order/{case.order_id}/batch_add_items',
+                             json={'content': 'M1,1'})
+    assert response.status_code == 401
+    assert response.json['status'] == 'error'
     assert document_snapshot(case) == before
 
 
