@@ -3159,16 +3159,22 @@ def register_native_api_routes(app):
 
         鉴权策略——**不强制登录**：崩溃可能发生在登录前或 token 失效后，若强制
         鉴权，恰恰是"登录页就崩、用户完全进不去"这类最高价值崩溃会丢。有合法
-        Bearer 则记录用户名，没有则记为 anonymous。内部仓库局域网部署 + 下方
-        尺寸上限约束下，放开匿名写入的风险可控。
+        Bearer 则记录用户名，没有则记为 anonymous。处理请求前按可信来源 IP
+        和进程总量分配配额，超限返回 429。
 
         存储：追加写入 logs/crash_reports.log（见 _append_crash_report），
         不入业务库、不做 schema 迁移，管理员经既有日志通道即可查看。
 
         A8：新增 POST 路由用 pydantic 输入校验；任一字段超限一律 400，不写盘。
         """
-        from pydantic import BaseModel, Field
-        from app import api_json_error, api_json_success, get_bearer_user
+        from pydantic import BaseModel, Field, ValidationError
+        from app import api_json_error, api_json_success, get_bearer_user, get_request_ip
+        from rate_limit import CRASH_REPORT_WINDOW_SECONDS, allow_crash_report
+
+        if not allow_crash_report(get_request_ip()):
+            response, status = api_json_error('崩溃报告提交过于频繁，请稍后重试', 429)
+            response.headers['Retry-After'] = str(CRASH_REPORT_WINDOW_SECONDS)
+            return response, status
 
         class CrashReportRequest(BaseModel):
             app_version: str = Field(..., min_length=1, max_length=40)
@@ -3183,8 +3189,8 @@ def register_native_api_routes(app):
         payload = request.get_json(silent=True) or {}
         try:
             req = CrashReportRequest.model_validate(payload)
-        except Exception as exc:
-            return api_json_error(f'崩溃报告格式错误：{exc}', 400)
+        except ValidationError:
+            return api_json_error('崩溃报告格式错误', 400)
 
         user = get_bearer_user()
         username = user.username if user else 'anonymous'

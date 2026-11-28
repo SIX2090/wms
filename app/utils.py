@@ -870,7 +870,7 @@ def require_role(*roles):
     allowed = set(roles or ())
 
     def wants_json_response():
-        if request.path.startswith('/api/'):
+        if request.is_json or request.path.startswith(('/api/', '/mobile/api/', '/report/api/')):
             return True
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return True

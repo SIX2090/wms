@@ -60,3 +60,18 @@ def test_reset():
     rate_limit.record_failure(k, 60, now=0.0)
     rate_limit.reset(k)
     assert not rate_limit.is_rate_limited(k, 1, 60, now=0.0)
+
+
+def test_allow_crash_report():
+    for index in range(60):
+        assert rate_limit.allow_crash_report(f"client-{index}", now=0)
+    assert not rate_limit.allow_crash_report("new-client", now=59)
+    assert rate_limit.allow_crash_report("new-client", now=60)
+
+
+def test_crash_report_slot_is_atomic_under_concurrency():
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        admitted = list(pool.map(lambda _: rate_limit.allow_crash_report("same-client", now=0), range(24)))
+    assert admitted.count(True) == 10

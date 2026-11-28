@@ -121,3 +121,22 @@ def test_crash_report_empty_body_400(client, crash_capture):
     resp = client.post("/api/mobile/crash_report", json={})
     assert resp.status_code == 400
     assert crash_capture == []
+
+
+def test_crash_report_rate_limit_preserves_other_clients(client, crash_capture, monkeypatch):
+    monkeypatch.setitem(wms.app.config, "TRUSTED_PROXIES", [])
+    path = "/api/mobile/crash_report"
+    source = {"REMOTE_ADDR": "192.0.2.10"}
+    for _ in range(10):
+        assert client.post(path, json=_payload(), environ_overrides=source).status_code == 200
+    limited = client.post(
+        path, json=_payload(), environ_overrides=source,
+        headers={"X-Forwarded-For": "192.0.2.21"},
+    )
+    assert limited.status_code == 429
+    assert limited.headers["Retry-After"] == "60"
+    assert len(crash_capture) == 10
+
+    other = client.post(path, json=_payload(), environ_overrides={"REMOTE_ADDR": "192.0.2.11"})
+    assert other.status_code == 200
+    assert len(crash_capture) == 11

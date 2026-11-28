@@ -17,6 +17,11 @@ from collections import deque
 _LOCK = threading.Lock()
 _BUCKETS: "dict[str, deque]" = {}
 
+CRASH_REPORT_WINDOW_SECONDS = 60
+_CRASH_REPORT_IP_LIMIT = 10
+_CRASH_REPORT_TOTAL_LIMIT = 60
+_CRASH_REPORTS: deque[tuple[float, str]] = deque()
+
 
 def _prune(bucket: deque, cutoff: float) -> None:
     """丢弃窗口外（<= cutoff）的时间戳。"""
@@ -47,10 +52,26 @@ def record_failure(key: str, window_seconds: float, now: float | None = None) ->
         return len(bucket)
 
 
+def allow_crash_report(client_ip: str, now: float | None = None) -> bool:
+    """Reserve one slot atomically across the client and process quotas."""
+    with _LOCK:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - CRASH_REPORT_WINDOW_SECONDS
+        while _CRASH_REPORTS and _CRASH_REPORTS[0][0] <= cutoff:
+            _CRASH_REPORTS.popleft()
+        if len(_CRASH_REPORTS) >= _CRASH_REPORT_TOTAL_LIMIT:
+            return False
+        if sum(ip == client_ip for _, ip in _CRASH_REPORTS) >= _CRASH_REPORT_IP_LIMIT:
+            return False
+        _CRASH_REPORTS.append((ts, client_ip))
+        return True
+
+
 def reset(key: str | None = None) -> None:
     """清空限流状态（测试 / 运维用）。"""
     with _LOCK:
         if key is None:
             _BUCKETS.clear()
+            _CRASH_REPORTS.clear()
         else:
             _BUCKETS.pop(key, None)
