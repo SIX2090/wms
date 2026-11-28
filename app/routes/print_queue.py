@@ -656,7 +656,6 @@ def register_print_queue_routes(app):
             'job_id': job.id,
         })
 
-    # pydantic:reason=无请求体参数，工作站通过当前会话识别。
     @app.route('/print_queue/next', methods=['POST'])
     @login_required
     @require_role('warehouse')
@@ -667,6 +666,13 @@ def register_print_queue_routes(app):
         按 printing_started_at 判定，不再按 created_at 误回收积压任务）。
         """
         from app import PrintJob
+        from pydantic import ValidationError
+        from request_input import EmptyActionInput
+
+        try:
+            EmptyActionInput.model_validate_json(request.get_data() or b'{}')
+        except ValidationError:
+            return jsonify({'status': 'error', 'msg': '领取打印任务不接受额外参数'}), 400
         # 缺列时（服务端未重启迁移）给 503 明确提示，而非冒泡成 500
         try:
             _recover_zombie_printing_jobs()
@@ -696,12 +702,18 @@ def register_print_queue_routes(app):
             }
         })
 
-    # pydantic:reason=无请求体参数，工作站 ID 由路由转换器验证。
     @app.route('/print_queue/workstations/<int:workstation_id>/next', methods=['POST'])
     @login_required
     @require_role('admin')
     def print_queue_workstation_next(workstation_id):
         from app import PrintJob, PrintWorkstation
+        from pydantic import ValidationError
+        from request_input import EmptyActionInput
+
+        try:
+            EmptyActionInput.model_validate_json(request.get_data() or b'{}')
+        except ValidationError:
+            return jsonify({'status': 'error', 'msg': '领取打印任务不接受额外参数'}), 400
         workstation = db.session.get(PrintWorkstation, workstation_id)
         if not workstation or not workstation.enabled or workstation.status != 'online':
             return jsonify({'status': 'empty', 'msg': '工作站不可用'})

@@ -34,6 +34,7 @@ def test_two_helpers_do_not_receive_same_task(claim_case):
     clients = [c.w.app.test_client(), c.w.app.test_client()]
     for method in ('GET', 'HEAD'):
         assert clients[0].open('/api/wechat_helper/tasks', method=method, headers=c.claim_headers).status_code == 405
+    assert clients[0].post('/api/wechat_helper/tasks', headers=c.claim_headers, json=[1]).status_code == 400
     replies = [client.post('/api/wechat_helper/tasks', headers=c.claim_headers) for client in clients]
     assert all(reply.status_code == 200 for reply in replies)
     tasks = [reply.json['tasks'][0] for reply in replies]
@@ -46,6 +47,7 @@ def test_two_helpers_do_not_receive_same_task(claim_case):
     headers = {**c.claim_headers, 'X-Wechat-Task-Claim': task['claim_token']}
     assert clients[0].get(url, headers=headers).status_code == 405
     assert clients[0].head(url, headers=headers).status_code == 405
+    assert clients[0].post(url, headers=headers, json={'other': 1}).status_code == 400
     delivered = clients[0].post(url, headers=headers)
     assert delivered.status_code == 200 and delivered.data == b'synthetic-image-content'
     assert clients[1].post(url, headers=headers).status_code == 404

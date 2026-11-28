@@ -74,7 +74,8 @@ class SalesProgressMoneyContract(unittest.TestCase):
                         localcontext=localcontext, math=math, re=re, STOCK_COMPARE_EPSILON=1e-6)
         nodes = [function('app/utils.py', name) for name in ('round_to_2_decimals', 'round_money_product')]
         nodes += [function('app/app.py', name) for name in
-                  ('recalculate_sales_order', 'sync_sales_order_shipment', 'build_sales_outbound_draft')]
+                  ('recalculate_sales_order', 'sync_sales_order_shipment', 'build_sales_outbound_draft',
+                   'find_pending_sales_outbound_by_source_line')]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-sales-progress-functions>', 'exec'), self.env)
 
@@ -156,19 +157,42 @@ class SalesProgressMoneyContract(unittest.TestCase):
         order, line = self.order(Decimal('7.77'), shipped=1.2)
         before = self.snapshot(order, line)
 
-        class Query:
-            def filter(self, *args):
-                return self
+        class Field:
+            def __init__(self, name):
+                self.name = name
 
-            def order_by(self, *args):
-                return self
+            def __eq__(self, value):
+                return lambda row: getattr(row, self.name) == value
+
+        class Query:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def filter(self, *conditions):
+                return Query([row for row in self.rows if all(condition(row) for condition in conditions)])
+
+            def order_by(self, key):
+                return Query(sorted(self.rows, key=key, reverse=True))
 
             def first(self):
-                return None
+                return self.rows[0] if self.rows else None
 
-        self.env.update(OutOrder=SimpleNamespace(query=Query(), source_sales_order_id=1, purpose='',
-                                                status='', id=SimpleNamespace(desc=lambda: None)),
-                        db=SimpleNamespace(or_=lambda *args: None))
+        rows = [
+            SimpleNamespace(id=1, status='completed', source_sales_order_id=order.id, purpose='', items=[]),
+            SimpleNamespace(id=2, status='pending', source_sales_order_id=None, purpose='选单生成销售出库',
+                            items=[SimpleNamespace(source_sales_order_item=SimpleNamespace(sales_order_id=99))]),
+        ]
+        self.env.update(
+            OutOrder=SimpleNamespace(
+                query=Query(rows), source_sales_order_id=Field('source_sales_order_id'), purpose=Field('purpose'),
+                status=Field('status'), id=SimpleNamespace(desc=lambda: lambda row: row.id),
+                items=SimpleNamespace(any=lambda condition: lambda row: any(condition(item) for item in row.items)),
+            ),
+            OutOrderItem=SimpleNamespace(source_sales_order_item=SimpleNamespace(
+                has=lambda condition: lambda row: condition(row.source_sales_order_item))),
+            SalesOrderItem=SimpleNamespace(sales_order_id=Field('sales_order_id')),
+            db=SimpleNamespace(or_=lambda *conditions: lambda row: any(condition(row) for condition in conditions)),
+        )
         self.assertEqual(self.env['build_sales_outbound_draft'](order), (None, 'completed'))
         self.assertEqual(self.snapshot(order, line), before)
         self.assertEqual((line.shipped_quantity, order.status, order.shipment_status), (1.15, 'closed', 'shipped'))

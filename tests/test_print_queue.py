@@ -225,6 +225,7 @@ def test_next_returns_oldest_pending(client):
                      headers={'X-CSRFToken': csrf}).get_json()
     for method in ('GET', 'HEAD'):
         assert client.open('/print_queue/next', method=method).status_code == 405
+    assert client.post('/print_queue/next', json={'job_id': r2['job_id']}).status_code == 400
     with app_module.app.app_context():
         assert [job.status for job in PrintJob.query.order_by(PrintJob.id)] == ['pending', 'pending']
     # next 应返回第一条

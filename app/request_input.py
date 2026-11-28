@@ -4,7 +4,7 @@ import math
 import json
 
 from flask import jsonify, request
-from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator, model_validator
 
 STOCK_FIELD_LABELS = {
     'id': '明细标识', 'order_id': '单据标识', 'material_id': '物料标识',
@@ -42,6 +42,12 @@ def json_object_body():
     if not request.get_data(cache=True):
         return {}
     raise ValueError('JSON object required')
+
+
+class EmptyActionInput(BaseModel):
+    """State-changing actions whose inputs come from the URL or headers."""
+
+    model_config = ConfigDict(extra='forbid')
 
 
 class StockDocumentItemInput(BaseModel):

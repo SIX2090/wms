@@ -26731,15 +26731,21 @@ def _wechat_helper_task_payload(log):
     }
 
 # route-in-app:reason=现有助手领取入口仅调整请求方法。
-@app.route('/api/wechat_helper/tasks', methods=['POST'])  # pydantic:reason=无请求体，固定领取一条。
+@app.route('/api/wechat_helper/tasks', methods=['POST'])
 @csrf.exempt
 def wechat_helper_tasks():
     if not _wechat_helper_authorized():
         return jsonify({'status': 'error', 'msg': 'unauthorized'}), 401
     if request.headers.get('X-Wechat-Helper-Protocol') != '2':
         return jsonify({'status': 'error', 'msg': '请升级微信助手后再领取任务'}), 426
+    from pydantic import ValidationError
+    from request_input import EmptyActionInput
     from services.wechat_poll_claim import claim_log
 
+    try:
+        EmptyActionInput.model_validate_json(request.get_data() or b'{}')
+    except ValidationError:
+        return api_error('领取微信任务不接受额外参数')
     # 一次只领取一条，回报或进程中断时不会把其他任务一并占死。
     logs = WechatShareLog.query.options(joinedload(WechatShareLog.config)).filter(
         # PRINT-ROUTING-F01-P7：print_alert 告警图片同样走轮询通道（云服务器拓扑）
@@ -26764,12 +26770,18 @@ def wechat_helper_tasks():
     return response
 
 # route-in-app:reason=现有助手图片入口仅调整请求方法。
-@app.route('/api/wechat_helper/task/<int:log_id>/image', methods=['POST'])  # pydantic:reason=无请求体，路由转换 log_id。
+@app.route('/api/wechat_helper/task/<int:log_id>/image', methods=['POST'])
 @csrf.exempt
 def wechat_helper_task_image(log_id):
     if not _wechat_helper_authorized():
         return jsonify({'status': 'error', 'msg': 'unauthorized'}), 401
+    from pydantic import ValidationError
+    from request_input import EmptyActionInput
 
+    try:
+        EmptyActionInput.model_validate_json(request.get_data() or b'{}')
+    except ValidationError:
+        return api_error('领取微信任务图片不接受额外参数')
     log = WechatShareLog.query.get_or_404(log_id)
     from services.wechat_poll_claim import claimed_message
     if log.status != 'sending' or claimed_message(log, request.headers.get('X-Wechat-Task-Claim')) is None or not log.image_path:

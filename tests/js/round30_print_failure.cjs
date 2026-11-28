@@ -2,10 +2,10 @@
 // Reuse the existing real-template harness, add failure branches without changing it.
 const fs=require('node:fs'),vm=require('node:vm');
 let fixture=fs.readFileSync(process.argv[2]+'/tests/frontend_print_station_confirmation_runtime.cjs','utf8');
-const anchor='    timer(500); frame.load.call(frame);';
+const anchor='    timer(500); await flush(); frame.load.call(frame);';
 if(!fixture.includes(anchor))throw Error('base harness anchor changed');
 fixture=fixture.replace(anchor,`
-    timer(500);
+    timer(500); await flush();
     if(scenario==='missing-frame')frame.contentWindow=null;
     else frame.contentWindow.print=()=>{printCalls++;throw Error('synthetic print unavailable');};
     rejectPost=scenario==='print-throw-offline';

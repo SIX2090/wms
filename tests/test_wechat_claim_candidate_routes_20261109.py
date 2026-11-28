@@ -78,8 +78,12 @@ def main():
     package.__path__ = []
     sys.modules['services'] = package
     sys.modules['services.wechat_poll_claim'] = service
+    # The extracted handlers import the same request schema as the real routes.
+    # The synthetic process still refuses imports of the WMS application.
+    sys.path.insert(0, str(CANDIDATE / 'app'))
     source = ast.parse((CANDIDATE / 'app/app.py').read_text(encoding='utf-8-sig'))
-    names = {'_wechat_helper_task_payload', 'wechat_helper_tasks', 'wechat_helper_task_image', 'wechat_helper_report_task'}
+    names = {'api_error', '_wechat_helper_task_payload', 'wechat_helper_tasks',
+             'wechat_helper_task_image', 'wechat_helper_report_task'}
     funcs = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
     if {n.name for n in funcs} != names: raise AssertionError('copied source list incomplete')
     for fn in funcs: fn.decorator_list = []
