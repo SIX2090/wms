@@ -14,6 +14,18 @@ python tools/run_scheduled_backup.py --source 'C:\wms-lab\synthetic.db' --direct
 
 `WMS_BACKUP_DIR/.daily-backup-status.json` 保存最近执行状态和最近成功时间，失败保留之前的成功时间及备份。管理页面展示实际成功、失败、超过36小时未成功或无有效记录。记录缺失、损坏、不可读和未来时间不作为成功。文件目录都不可写时，任务非零退出和标准错误日志仍是失败证据。
 
+## 恢复现有任务的程序入口（2026-11-28）
+
+从任务定义核对解释器、已注册入口和所在运维目录，从原上线记录确认完整来源 SHA。计划任务引用的运维目录属于现役程序依赖，清理发布目录前按已注册的动作路径核对，包含当前主服务和独立备份任务。
+
+`tools/restore_scheduled_operations.py` 按固定提交仅恢复缺失的备份、监护程序及其运行依赖，并输出逐文件 SHA256。目标目录须预先建立并保留原访问权限。已有不同内容、路径链接或提交缩写会拒绝执行。恢复程序文件即可让原定时任务下次使用原参数运行。人工触发生产备份是独立操作。
+
+```powershell
+python tools/restore_scheduled_operations.py --repository 'C:\wms' --source-sha c6048a0976d0c5ab987901ebc856a679d2187e2f --destination 'C:\wms_releases\operations_c6048a09'
+```
+
+恢复后用原解释器对合成库验证，再核对生产任务仍引用已恢复的入口。是否已备份成功以该任务实际执行结果为准。
+
 ## Windows 任务预览和安装
 
 工具默认只读预览。以下是**合成环境示例**，`WMS-Lab` 必须是已存在的测试任务：
