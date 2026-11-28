@@ -28,7 +28,7 @@ def source_scene(monkeypatch):
         hooks=dict(w.app.before_request_funcs)
         hooks[None]=[fresh_user,*hooks.get(None,[])]
         monkeypatch.setattr(w.app,'before_request_funcs',hooks)
-        user=w.User(username='admin',password_hash='non-login-test-value',
+        user=w.User(username='synthetic-sources',password_hash='non-login-test-value',
                     role='admin',must_change_password=False)
         a=w.Warehouse(code='SYN-A',name='合成甲仓',status='active',is_default=True)
         b=w.Warehouse(code='SYN-B',name='合成乙仓',status='active')
@@ -95,6 +95,9 @@ def _remove(case, mode):
         return document_post(client,f"/opening_stock/{case['doc_id']}/lines/delete",json={'line_ids':[case['line_id']]})
     if mode=='all':
         from routes.opening_stock import OPENING_STOCK_PURGE_PHRASE
+        actor = w.User.query.filter_by(username='synthetic-sources').one()
+        actor.username = 'admin'
+        w.db.session.commit()
         return document_post(client,'/opening_stock/delete_all',
             json={'confirm':True,'confirm_phrase':OPENING_STOCK_PURGE_PHRASE})
     return document_post(client,'/opening_stock/'+mode,json={

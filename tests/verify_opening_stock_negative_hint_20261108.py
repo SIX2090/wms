@@ -163,7 +163,6 @@ def main():
                        'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'math': math,
                        'datetime': datetime,
                        'OPENING_STOCK_PURGE_PHRASE': PURGE_PHRASE,
-                       'current_user': types.SimpleNamespace(username='admin', role='admin'),
                        'stage_order_audit': lambda operation, _doc, **kwargs: self.staged_audits.append(
                            (operation, kwargs['new']['reversed_lines']))}
             self.ns['OPENING_STOCK_AUDIT_SAMPLE_SIZE'] = next(
@@ -512,6 +511,8 @@ def main():
                 connection.set_authorizer(None)
 
         def route_with_lookup_failure(self, name):
+            if name == 'delete_all_opening_stock':
+                self.ns['current_user'] = types.SimpleNamespace(username='admin', role='admin')
             lines = self.seed([(1, 10)], [(1, -3), (2, 7)])
             self.session.add(OpeningStockDoc(id=1, doc_no='QS-SYNTH'))
             lines[0].doc_id = 1
@@ -556,6 +557,8 @@ def main():
             self.route_with_lookup_failure('delete_all_opening_stock')
 
         def route_with_many_hints(self, name):
+            if name == 'delete_all_opening_stock':
+                self.ns['current_user'] = types.SimpleNamespace(username='admin', role='admin')
             lines = self.seed([(1, 10), (2, 20)], [(1, -3), (2, -5)])
             self.session.add_all([OpeningStockDoc(id=1, doc_no='QS-SYNTH'),
                                   Material(id=2, code='SYNTH-N', stock=1),
