@@ -49,7 +49,7 @@ def _get(case, **params):
         'warehouse_id': case['ids']['warehouse'], **params})
 
 
-def _template(case, *, name='定制报表', target='report_in_detail', formula=False):
+def _template(case, *, name='定制报表', target='report_in_detail', formula=False, paper=9, custom_size=None):
     workbook = Workbook()
     sheet = workbook.active
     sheet.merge_cells('A1:B1')
@@ -58,7 +58,9 @@ def _template(case, *, name='定制报表', target='report_in_detail', formula=F
     sheet['A1'].fill = PatternFill('solid', fgColor='FFEEDD')
     sheet.column_dimensions['A'].width = 22
     sheet.page_setup.orientation = 'landscape'
-    sheet.page_setup.paperSize = '9'
+    sheet.page_setup.paperSize = paper
+    if custom_size:
+        sheet.page_setup.paperWidth, sheet.page_setup.paperHeight = custom_size
     sheet.page_margins.left = .4
     sheet['A2'], sheet['B2'] = '{item.code}', '{item.name}'
     sheet['A3'] = '=SUM(A2:A2)' if formula else '{print_date}'
@@ -110,6 +112,19 @@ def test_actual_selected_template_styles_merges_paper_and_values(preview_case):
     assert 'width:297mm;min-height:210mm' in html
     assert '10.16mm' in html
     assert '{item.' not in html
+
+
+@pytest.mark.parametrize(('paper', 'custom_size', 'page_size'), [
+    (13, None, '257mm 182mm'),
+    (None, ('120mm', '190mm'), '190.0mm 120.0mm'),
+])
+def test_selected_report_uses_physical_sizes_for_jis_b5_and_custom_paper(preview_case, paper, custom_size, page_size):
+    template_id = _template(preview_case, paper=paper, custom_size=custom_size)
+    response = _get(preview_case, template_id=template_id)
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert f'size: {page_size};' in html
+    assert '定制报表' in html and 'ROW-24' in html
 
 
 @pytest.mark.parametrize('chosen', ['99999', 'bad', '0', '-2', '9' * 30])

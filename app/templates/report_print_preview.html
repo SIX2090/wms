@@ -18,7 +18,10 @@
     .builtin-sheet td { padding: 3px; }
     .preview-error { padding: 24px; background: #fff4ec; border: 1px solid #ebc4a7; margin: 24px; line-height: 1.8; }
     {% for sheet in sheets %}
-    @page {{ sheet.page_name }} { size: {{ sheet.page_width }}mm {{ sheet.page_height }}mm; margin: {{ sheet.margins.top }} {{ sheet.margins.right }} {{ sheet.margins.bottom }} {{ sheet.margins.left }}; }
+    @page {{ sheet.page_name }} {
+      size: {% if sheet.paper in ('B5', 'custom') %}{{ sheet.page_width }}mm {{ sheet.page_height }}mm{% else %}{{ sheet.paper }} {{ sheet.orientation }}{% endif %};
+      margin: {{ sheet.margins.top }} {{ sheet.margins.right }} {{ sheet.margins.bottom }} {{ sheet.margins.left }};
+    }
     .{{ sheet.page_name }} { page: {{ sheet.page_name }}; }
     {% endfor %}
     @media print {
