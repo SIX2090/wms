@@ -29,6 +29,7 @@ import com.factory.wms.data.repository.WmsRepository
 import com.factory.wms.ui.navigation.*
 import com.factory.wms.ui.theme.WmsTheme
 import com.factory.wms.ui.viewmodel.ai.*
+import com.factory.wms.ui.viewmodel.archive.MaterialArchiveViewModel
 import com.factory.wms.ui.viewmodel.auth.*
 import com.factory.wms.ui.viewmodel.scan.*
 import com.google.gson.Gson
@@ -69,7 +70,7 @@ class NativeAuditNavigationRegressionTest {
             val path = request.requestUrl?.encodedPath
             if (request.method == "DELETE" && path != null && path.startsWith("/mobile/api/material_archive/images/")) {
                 archiveDeletePaths.add(path)
-                if (archiveDeletePaths.size == 1) {
+                if (path.endsWith("/102") && archiveDeletePaths.size == 1) {
                     return MockResponse().setHeader("Content-Type", "application/json")
                         .setBody("""{"status":"error","msg":"图片删除暂时失败"}""")
                 }
@@ -91,8 +92,13 @@ class NativeAuditNavigationRegressionTest {
                     """{"material":{"id":17,"code":"ARCH-17","name":"档案详情记录"},"images":[]}"""
                 path == "/mobile/api/material_archive/18/images" -> {
                     val first = """{"id":101}"""
-                    val images = if (archiveDeletePaths.size < 2) "$first,{\"id\":102}" else first
+                    val images = if (archiveDeletePaths.count { it.endsWith("/102") } < 2) "$first,{\"id\":102}" else first
                     """{"material":{"id":18,"code":"ARCH-18","name":"带图片的合成档案"},"images":[$images]}"""
+                }
+                path == "/mobile/api/material_archive/19/images" -> {
+                    val first = """{"id":201}"""
+                    val images = if (archiveDeletePaths.none { it.endsWith("/202") }) "$first,{\"id\":202}" else first
+                    """{"material":{"id":19,"code":"ARCH-19","name":"可删除图片的合成档案"},"images":[$images]}"""
                 }
                 else -> "{}"
             }
@@ -190,18 +196,38 @@ class NativeAuditNavigationRegressionTest {
         compose.onNodeWithText("1", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
 
-        compose.waitUntil(10_000) {
-            main.scheduler.runCurrent()
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            deleteTargets.fetchSemanticsNodes().size == 2
+        // 独立验证失败后删除锁释放及原图片可重试，避免受错误提示覆盖的点击区域影响。
+        compose.runOnIdle {
+            val owner = checkNotNull(nav.currentBackStackEntry)
+            val model = ViewModelProvider(owner)[MaterialArchiveViewModel::class.java]
+            assertNull(model.uiState.value.deletingId)
+            model.deleteImage(18, 102)
         }
-        // Snackbar 可能盖住图片区域，直接执行可访问的删除按钮动作。
-        deleteTargets[1].performScrollTo().assertIsEnabled()
-            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
-        compose.onNodeWithText("确认删除").performClick()
         waitForText("物料图片 1/5")
         assertEquals(List(2) { "/mobile/api/material_archive/images/102" }, archiveDeletePaths.toList())
         thumbnails.assertCountEquals(1)
+        compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun archivePictureConfirmationDeletesOnlyTheSelectedPicture() {
+        compose.runOnIdle { nav.navigate("${Screen.MaterialArchiveDetail.route}/19") }
+        waitForText("物料图片 2/5")
+        val deleteTargets = compose.onAllNodes(
+            hasClickAction() and hasAnyDescendant(hasContentDescription("删除")),
+            useUnmergedTree = true
+        )
+        val thumbnails = compose.onAllNodesWithContentDescription("图片加载失败", useUnmergedTree = true)
+        thumbnails.assertCountEquals(2)
+        deleteTargets.assertCountEquals(2)
+
+        deleteTargets[1].performScrollTo().performClick()
+        compose.onNodeWithText("确定删除「可删除图片的合成档案」的第 2 张图片吗？").assertIsDisplayed()
+        assertTrue(archiveDeletePaths.isEmpty())
+        compose.onNodeWithText("确认删除").performClick()
+        waitForText("物料图片 1/5")
+        assertEquals(listOf("/mobile/api/material_archive/images/202"), archiveDeletePaths.toList())
+        thumbnails.assertCountEquals(1)
+        compose.onNodeWithText("1", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
     }
 

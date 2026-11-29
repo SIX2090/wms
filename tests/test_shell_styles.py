@@ -27,8 +27,10 @@ def test_shell_styles_preserve_every_rule_and_order():
     body_start = 'body{background-color:#f8f9fa;'
     body_rules = body_start + '-webkit-text-size-adjust:100%;'
     document_link = 'tbodytda[href]{-webkit-user-select:text;user-select:text;-webkit-user-drag:none;}'
+    tab_focus = '.tab-title:focus-visible{outline:2pxsolid#4f46e5;outline-offset:2px;}'
     assert normalized.count(body_rules) == 1
     assert normalized.count(document_link) == 1
+    assert normalized.count(tab_focus) == 1
     # Reconstruct the pre-change shell to verify every other rule and its order.
     original = normalized.replace(selector + confirmation_rules, selector, 1)
     original = original.replace(body_rules, body_start + 'touch-action:manipulation;-webkit-text-size-adjust:100%;', 1)
@@ -36,6 +38,7 @@ def test_shell_styles_preserve_every_rule_and_order():
         '*{-webkit-touch-callout:none;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;}'
         'input,textarea{-webkit-user-select:auto;-moz-user-select:auto;-ms-user-select:auto;user-select:auto;}'
     ), 1)
+    original = original.replace(tab_focus, '', 1)
     assert hashlib.sha256(original.encode()).hexdigest() == '04b9a0c0f13a44ec6336fa374a107c1f56a03596c709a60aad0291d9fe4bad23'
     assert '{{' not in css and '{%' not in css
     assert 'url(' not in css  # No relative resource paths to change meaning after extraction.
