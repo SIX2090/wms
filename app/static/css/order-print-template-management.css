@@ -1,0 +1,77 @@
+body {
+    background: #f5f7fa;
+}
+
+.template-page {
+    max-width: 1100px;
+    margin-inline: auto;
+    padding: 1.25rem clamp(0.75rem, 3vw, 1.75rem) 2rem;
+}
+
+.template-page-header,
+.template-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.template-page-header,
+.template-panel {
+    margin-bottom: 0.75rem;
+}
+
+.template-panel {
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 0.65rem;
+}
+
+.template-section-heading,
+.template-card,
+.template-empty,
+.template-disclosure > summary,
+.template-disclosure-body {
+    padding: 0.8rem 1rem;
+}
+
+.template-card {
+    border-top: 1px solid #edf0f3;
+    overflow-wrap: anywhere;
+}
+
+.template-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.template-filter {
+    padding: 0 1rem 0.75rem;
+    font-size: 0.875rem;
+}
+
+.template-panel summary {
+    cursor: pointer;
+}
+
+.template-disclosure-body {
+    border-top: 1px solid #edf0f3;
+}
+
+.upload-area {
+    display: block;
+    width: 100%;
+    padding: 0.65rem 1rem;
+    border: 1px dashed #9daabd;
+    border-radius: 0.5rem;
+    background: #f8f9fa;
+    color: #25426a;
+}
+
+.upload-area:hover,
+.upload-area.dragover {
+    border-color: #0d6efd;
+    background-color: #e7f1ff;
+}

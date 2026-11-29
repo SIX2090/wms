@@ -9,6 +9,7 @@
 覆盖：
 - /in_order_print_template 200 且字段表含全量关键占位符、无页面导航浮窗
 - /out_order_print_template 200 且字段表含全量关键占位符
+- 两页默认优先显示现有模板，保留默认、上传、筛选、字段说明和原有权限操作
 """
 from __future__ import annotations
 
@@ -18,7 +19,12 @@ require_isolated_test_runtime()
 
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "app"
@@ -48,6 +54,11 @@ OUT_ORDER_TOKENS = (
     '{item.quantity}', '{item.price}', '{item.amount}',
     '{item.contract_no}', '{item.project_name}', '{item.remark}',
     '{total_quantity}', '{total_amount}', '{print_date}',
+)
+
+TEMPLATE_PAGES = (
+    ('/in_order', m.InOrderPrintTemplate, '入库单', False),
+    ('/out_order', m.OutOrderPrintTemplate, '领料单', True),
 )
 
 
@@ -93,3 +104,101 @@ def test_out_order_template_page_full_field_list():
     html = resp.data.decode('utf-8')
     for token in OUT_ORDER_TOKENS:
         assert token in html, f'领料单模板页字段表缺 {token}'
+
+
+@pytest.mark.parametrize('order_url, model, document_label, can_delete_default', TEMPLATE_PAGES)
+def test_template_management_shows_available_templates_before_secondary_controls(
+    order_url, model, document_label, can_delete_default,
+):
+    client = _client()
+    with m.app.app_context():
+        m.db.session.add_all([
+            model(id=1, name='已设默认的合成模板', template_type='excel', is_default=True,
+                  excel_template_path='/static/uploads/print_templates/default-fixture.xlsx'),
+            model(id=2, name='普通的合成模板', template_type='excel', is_default=False,
+                  excel_template_path='/static/uploads/print_templates/ordinary-fixture.xlsx'),
+        ])
+        m.db.session.commit()
+
+    url = f'{order_url}_print_template'
+    response = client.get(url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.data, 'html.parser')
+    assert page.select_one('#currentTemplateName').get_text(strip=True) == '已设默认的合成模板'
+    assert [element['id'] for element in page.select(
+        'section#template-list, details#template-upload, details#template-help',
+    )][0] == 'template-list'
+    for panel_id in ('template-filters', 'template-upload', 'template-help'):
+        panel = page.select_one(f'details#{panel_id}')
+        assert panel is not None and not panel.has_attr('open')
+        assert panel.find('summary', recursive=False) is not None
+
+    upload = page.select_one('details#template-upload form#addTemplateForm')
+    assert upload['enctype'] == 'multipart/form-data'
+    assert upload.select_one('input[name="csrf_token"]')['value']
+    assert upload.select_one('input[name="template_type"]')['value'] == 'excel'
+    assert upload.select_one('input[name="name"][required]')
+    assert upload.select_one('input[name="is_default"][type="checkbox"]')
+    assert upload.select_one('input#excelFile[name="excel_file"][type="file"]')['accept'] == '.xlsx'
+    assert upload.select_one('#dropZone')
+    assert upload.select_one('button[type="submit"]')
+
+    help_panel = page.select_one('details#template-help')
+    assert help_panel.select_one('table')
+    assert '{order.order_no}' in help_panel.get_text()
+    assert help_panel.select_one(f'a[href="/static/templates/{document_label}打印模板示例.xlsx"]')
+    assert page.find('a', href=lambda href: href and urlsplit(href).path == order_url)
+
+    for template_id, label in ((1, 'default'), (2, 'ordinary')):
+        card = page.select_one(f'#template-list .template-card[data-template-id="{template_id}"]')
+        assert card.select_one(f'a[href="{url}/{template_id}/edit"]')
+        assert card.select_one(f'a[href="/static/uploads/print_templates/{label}-fixture.xlsx"]')
+        assert len(card.select('button[onclick^="setDefault("]')) == (1 if template_id == 2 else 0)
+        assert bool(card.select_one('button[onclick^="deleteTemplate("]')) == (
+            template_id == 2 or can_delete_default
+        )
+
+    response = client.get(url, query_string={
+        'search': '普通', 'status': 'normal', 'sort': 'name', 'order': 'asc', 'embedded': 1,
+    })
+    assert response.status_code == 200
+    filtered = BeautifulSoup(response.data, 'html.parser')
+    filters = filtered.select_one('details#template-filters')
+    assert filters.has_attr('open')
+    assert filters.select_one('input[name="search"]')['value'] == '普通'
+    assert filters.select_one('select[name="status"] option[selected]')['value'] == 'normal'
+    for field, value in (('sort', 'name'), ('order', 'asc'), ('embedded', '1')):
+        assert filters.select_one(f'input[name="{field}"]')['value'] == value
+    assert filters.select_one(f'a[href="{url}?embedded=1"]')
+    assert filtered.select_one(f'a[href="{order_url}?embedded=1"]')
+    assert [card['data-template-id'] for card in filtered.select('#template-list .template-card')] == ['2']
+    assert filtered.select_one('#currentTemplateName').get_text(strip=True) == '已设默认的合成模板'
+
+    switched = client.post(f'{url}/2/set_default')
+    assert switched.status_code == 200 and switched.json['status'] == 'success'
+    refreshed = BeautifulSoup(client.get(url).data, 'html.parser')
+    assert refreshed.select_one('#currentTemplateName').get_text(strip=True) == '普通的合成模板'
+    with m.app.app_context():
+        assert [row.id for row in model.query.filter_by(is_default=True).all()] == [2]
+
+
+@pytest.mark.parametrize('order_url, model', [(case[0], case[1]) for case in TEMPLATE_PAGES])
+def test_template_management_identifies_empty_and_most_recent_fallback(order_url, model):
+    client = _client()
+    url = f'{order_url}_print_template'
+    empty = BeautifulSoup(client.get(url).data, 'html.parser')
+    assert empty.select_one('#currentTemplateName').get_text(strip=True) == '未设置'
+
+    with m.app.app_context():
+        m.db.session.add_all([
+            model(name='较早的合成模板', is_default=False, updated_at=datetime(2026, 1, 1)),
+            model(name='较新的合成模板', is_default=False, updated_at=datetime(2026, 1, 2)),
+        ])
+        m.db.session.commit()
+    fallback = BeautifulSoup(client.get(url).data, 'html.parser')
+    name = fallback.select_one('#currentTemplateName')
+    assert name.get_text(strip=True) == '较新的合成模板'
+    assert '未设默认' in fallback.get_text(' ', strip=True)
+    assert '最近更新' in fallback.get_text(' ', strip=True)
+    with m.app.app_context():
+        assert model.query.filter_by(is_default=True).count() == 0

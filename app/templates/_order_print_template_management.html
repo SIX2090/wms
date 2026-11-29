@@ -1,0 +1,120 @@
+{% set embedded = request.args.get('embedded') == '1' %}
+{% set has_filters = filters.type or filters.status or filters.search %}
+<header class="template-page-header">
+    <h1 class="h4 mb-0">{{ document_label }}打印模板</h1>
+    <a href="{{ document_list }}{% if embedded %}?embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> 返回{{ document_label }}
+    </a>
+</header>
+
+<section class="template-panel" id="template-list" aria-labelledby="templateListTitle">
+    <div class="template-section-heading">
+        <h2 class="h6 mb-1" id="templateListTitle">现有模板</h2>
+        <div class="small text-muted">
+            {{ '默认模板' if not default_template or default_template.is_default else '未设默认，最近更新' }}
+            <strong class="text-body" id="currentTemplateName">{{ default_template.name if default_template else '未设置' }}</strong>
+        </div>
+    </div>
+    <details class="template-filter" id="template-filters"{% if has_filters or request.args.get('sort') %} open{% endif %}>
+        <summary>筛选和排序{% if has_filters %} <span class="text-muted">（已筛选）</span>{% endif %}</summary>
+        <form method="get" class="row g-2 align-items-end mt-1">
+            {% if embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+            {% if request.args.get('sort') %}
+            <input type="hidden" name="sort" value="{{ sort_by }}">
+            <input type="hidden" name="order" value="{{ sort_order }}">
+            {% endif %}
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small mb-1" for="templateFilterType">格式</label>
+                <select name="type" class="form-select form-select-sm" id="templateFilterType">
+                    <option value="">全部</option>
+                    <option value="excel"{% if filters.type == 'excel' %} selected{% endif %}>Excel</option>
+                </select>
+            </div>
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small mb-1" for="templateFilterStatus">默认状态</label>
+                <select name="status" class="form-select form-select-sm" id="templateFilterStatus">
+                    <option value="">全部</option>
+                    <option value="default"{% if filters.status == 'default' %} selected{% endif %}>默认</option>
+                    <option value="normal"{% if filters.status == 'normal' %} selected{% endif %}>非默认</option>
+                </select>
+            </div>
+            <div class="col-sm-8 col-lg-5">
+                <label class="form-label small mb-1" for="templateFilterSearch">模板名称</label>
+                <input class="form-control form-control-sm" name="search" id="templateFilterSearch" value="{{ filters.search }}">
+            </div>
+            <div class="col-sm-4 col-lg-3 d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-sm btn-primary">筛选</button>
+                {% if has_filters or request.args.get('sort') %}
+                <a href="{{ manager_path }}{% if embedded %}?embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">清除</a>
+                {% endif %}
+            </div>
+        </form>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+            <span class="small text-muted">排序</span>
+            {% for field, label in [('name', '模板名称'), ('template_type', '格式'), ('is_default', '默认状态'), ('created_at', '创建时间')] %}
+            <button type="button" class="btn btn-sm btn-outline-secondary sortable-header" data-sortable="{{ field }}">{{ label }}{% if sort_by == field %} {{ '↑' if sort_order == 'asc' else '↓' }}{% endif %}</button>
+            {% endfor %}
+        </div>
+    </details>
+
+    {% for template in templates %}
+    <article class="template-card" data-template-id="{{ template.id }}">
+        <div>
+            <h3 class="h6 mb-1">{{ template.name }}{% if template.is_default %} <span class="badge text-bg-primary">默认</span>{% endif %}</h3>
+            <div class="small text-muted">
+                {% if template.template_type != 'excel' %}旧版 HTML · {% endif %}
+                {% if template.created_at %}创建于 {{ template.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}
+            </div>
+        </div>
+        <div class="template-actions">
+            {% if template.template_type == 'excel' and template.excel_template_path %}
+            <a href="{{ manager_path }}/{{ template.id }}/edit" class="btn btn-sm btn-outline-primary">在线编辑</a>
+            <a href="{{ template.excel_template_path }}" class="btn btn-sm btn-outline-secondary" download>下载</a>
+            {% endif %}
+            {% if not template.is_default %}
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>
+            {% endif %}
+            {% if not template.is_default or allow_delete_default %}
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteTemplate({{ template.id }})">删除</button>
+            {% endif %}
+        </div>
+    </article>
+    {% else %}
+    <p class="template-empty text-muted mb-0">{{ '没有符合筛选条件的模板' if has_filters else '还没有模板，可上传 Excel 文件。' }}</p>
+    {% endfor %}
+</section>
+
+<details class="template-panel template-disclosure" id="template-upload">
+    <summary>上传 Excel 模板</summary>
+    <form id="addTemplateForm" enctype="multipart/form-data" class="template-disclosure-body">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="template_type" value="excel">
+        <div class="row g-3 align-items-end mb-3">
+            <div class="col-sm-8">
+                <label class="form-label" for="templateName">模板名称</label>
+                <input type="text" class="form-control" name="name" id="templateName" required>
+            </div>
+            <div class="col-sm-4">
+                <div class="form-check mb-2">
+                    <input type="checkbox" class="form-check-input" name="is_default" id="isDefault">
+                    <label class="form-check-label" for="isDefault">设为默认模板</label>
+                </div>
+            </div>
+        </div>
+        <button type="button" class="upload-area" id="dropZone" onclick="document.getElementById('excelFile').click()"
+                ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)">
+            <i class="bi bi-upload" aria-hidden="true"></i> 选择或拖入 .xlsx 文件
+        </button>
+        <input type="file" class="d-none" id="excelFile" name="excel_file" accept=".xlsx" onchange="handleFileSelect(this)">
+        <div id="fileInfo" class="mt-2" style="display: none;">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span id="fileName"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearFile()">移除所选文件</button>
+            </div>
+        </div>
+        <div class="d-flex gap-2 mt-3">
+            <button type="submit" class="btn btn-primary">保存模板</button>
+            {% if document_list == '/in_order' %}<button type="button" class="btn btn-outline-secondary" onclick="resetForm()">重置</button>{% endif %}
+        </div>
+    </form>
+</details>

@@ -2,549 +2,224 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>入库单打印模板管理</title>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script src="{{ url_for('static', filename='js/api.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='cdn/bootstrap-icons-1.10.0.css') }}">
-    <style>
-        /* 确保页面可以正常滚动 */
-        html, body {
-            height: 100%;
-            margin: 0;
-            padding: 0;
-            overflow-y: auto;
-            overflow-x: hidden;
-        }
-        
-        .container-fluid.py-4 {
-            min-height: 100vh;
-            padding: 2rem 1rem;
-        }
-        
-        /* 滚动条样式 */
-        ::-webkit-scrollbar {
-            width: 8px;
-        }
-        ::-webkit-scrollbar-track {
-            background: #f1f1f1;
-            border-radius: 4px;
-        }
-        ::-webkit-scrollbar-thumb {
-            background: #888;
-            border-radius: 4px;
-        }
-        ::-webkit-scrollbar-thumb:hover {
-            background: #555;
-        }
-        
-        .template-card {
-            border: 1px solid #dee2e6;
-            border-radius: 8px;
-            padding: 20px;
-            margin-bottom: 20px;
-            transition: all 0.3s;
-        }
-        .template-card:hover {
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-            transform: translateY(-2px);
-        }
-        .template-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 15px;
-        }
-        .template-type-badge {
-            font-size: 12px;
-            padding: 3px 8px;
-            border-radius: 12px;
-        }
-        .template-actions {
-            display: flex;
-            gap: 8px;
-        }
-        .upload-area {
-            border: 2px dashed #ccc;
-            border-radius: 8px;
-            padding: 40px;
-            text-align: center;
-            cursor: pointer;
-            transition: all 0.3s;
-        }
-        .upload-area:hover {
-            border-color: #0d6efd;
-            background-color: #f8f9fa;
-        }
-        .upload-area.dragover {
-            border-color: #0d6efd;
-            background-color: #e7f1ff;
-        }
-        
-        /* 确保页面内容完全可见 */
-        .card {
-            margin-bottom: 1.5rem;
-        }
-        
-        /* 添加向下滚动提示 */
-        .scroll-hint {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            background: #0d6efd;
-            color: white;
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 3px 10px rgba(0,0,0,0.2);
-            cursor: pointer;
-            z-index: 1000;
-            opacity: 0.8;
-            transition: opacity 0.3s;
-            animation: bounce 2s infinite;
-        }
-        .scroll-hint:hover {
-            opacity: 1;
-        }
-        
-        .scroll-hint-top {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            color: #0d6efd;
-            animation: pulse 2s infinite;
-        }
-        
-        @keyframes bounce {
-            0%, 20%, 50%, 80%, 100% {
-                transform: translateY(0);
-            }
-            40% {
-                transform: translateY(-10px);
-            }
-            60% {
-                transform: translateY(-5px);
-            }
-        }
-        
-        @keyframes pulse {
-            0% {
-                opacity: 0.6;
-            }
-            50% {
-                opacity: 1;
-            }
-            100% {
-                opacity: 0.6;
-            }
-        }
-        
-        /* 添加导航提示 */
-        .section-anchor {
-            position: relative;
-            top: -80px;
-            visibility: hidden;
-        }
-
-        .sortable-header {
-            cursor: pointer;
-            user-select: none;
-            white-space: nowrap;
-        }
-
-        .sortable-header:hover {
-            background-color: rgba(13, 110, 253, 0.08);
-        }
-
-        .sortable-header:not([data-sort-active])::after {
-            content: '⇅';
-            font-size: 0.72em;
-            margin-left: 4px;
-            opacity: 0.42;
-        }
-    </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/order-print-template-management.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
     {% include '_button_theme.html' %}
 </head>
 <body>
-    <div class="container-fluid py-4">
-        <div class="d-flex justify-content-between align-items-center mb-4">
-            <div>
-                <h2><i class="bi bi-printer"></i> 入库单打印模板管理</h2>
-                <p class="text-muted mb-0">页面包含三部分内容，请向下滚动查看：<br>1. 模板管理 2. 字段说明 3. Excel模板下载</p>
-            </div>
-            <div class="text-end">
-                <a href="/in_order" class="btn btn-secondary">
-                    <i class="bi bi-arrow-left"></i> 返回入库单
-                </a>
-                <div class="scroll-hint-top mt-2">
-                    <i class="bi bi-chevron-double-down text-primary"></i>
-                    <small class="text-muted">向下滚动</small>
-                </div>
-            </div>
-        </div>
+    <main class="template-page">
+        {% set document_label = '入库单' %}
+        {% set document_list = '/in_order' %}
+        {% set manager_path = '/in_order_print_template' %}
+        {% set allow_delete_default = false %}
+        {% include '_order_print_template_management.html' %}
 
-        <!-- 添加模板卡片 -->
-        <div id="section-templates" class="section-anchor"></div>
-        <div class="card mb-4">
-            <div class="card-header bg-primary text-white">
-                <h5 class="mb-0"><i class="bi bi-plus-circle"></i> 添加新模板</h5>
-            </div>
-            <div class="card-body">
-                <form id="addTemplateForm" enctype="multipart/form-data">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label">模板名称 *</label>
-                                <input type="text" class="form-control" name="name" required placeholder="例如：标准入库单模板">
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label">模板类型</label>
-                                <input type="hidden" name="template_type" value="excel">
-                                <select class="form-select" disabled>
-                                    <option value="excel" selected>Excel模板</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3 form-check">
-                                <input type="checkbox" class="form-check-input" name="is_default" id="isDefault">
-                                <label class="form-check-label" for="isDefault">设为默认模板</label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Excel模板上传区域 -->
-                    <div id="excelUploadArea" class="mb-3">
-                        <label class="form-label">Excel模板文件 *</label>
-                        <div class="upload-area" onclick="document.getElementById('excelFile').click()" 
-                             ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)"
-                             id="dropZone">
-                            <i class="bi bi-cloud-arrow-up fs-1 text-muted"></i>
-                            <p class="mt-2">点击或拖拽Excel文件到这里</p>
-                            <small class="text-muted">仅支持 .xlsx 格式（不支持 .xls）</small>
-                            <input type="file" class="d-none" id="excelFile" name="excel_file" accept=".xlsx" onchange="handleFileSelect(this)">
-                        </div>
-                        <div id="fileInfo" class="mt-2" style="display: none;">
-                            <div class="alert alert-info d-flex justify-content-between align-items-center">
-                                <span><i class="bi bi-file-earmark-excel"></i> <span id="fileName"></span></span>
-                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="clearFile()">
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="d-flex justify-content-end">
-                        <button type="button" class="btn btn-secondary me-2" onclick="resetForm()">重置</button>
-                        <button type="submit" class="btn btn-primary">
-                            <i class="bi bi-save"></i> 保存模板
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- 模板列表 -->
-        <div class="card">
-            <div class="card-header bg-light">
-                <h5 class="mb-0"><i class="bi bi-list"></i> 模板列表</h5>
-            </div>
-            <div class="card-body">
-                <form method="get" class="row g-2 align-items-end mb-3">
-                    <div class="col-md-2">
-                        <label class="form-label small text-muted mb-1">模板类型</label>
-                        <select name="type" class="form-select form-select-sm">
-                            <option value="" {% if not filters.type %}selected{% endif %}>全部类型</option>
-                            <option value="excel" {% if filters.type == 'excel' %}selected{% endif %}>Excel模板</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label small text-muted mb-1">默认状态</label>
-                        <select name="status" class="form-select form-select-sm">
-                            <option value="" {% if not filters.status %}selected{% endif %}>全部模板</option>
-                            <option value="default" {% if filters.status == 'default' %}selected{% endif %}>默认</option>
-                            <option value="normal" {% if filters.status == 'normal' %}selected{% endif %}>非默认</option>
-                        </select>
-                    </div>
+        <details class="template-panel template-disclosure" id="template-help">
+            <summary>字段说明与模板示例</summary>
+            <div class="template-disclosure-body">
+                <div class="row g-3">
                     <div class="col-md-6">
-                        <label class="form-label small text-muted mb-1">关键词</label>
-                        <input type="text" name="search" class="form-control form-control-sm" placeholder="搜索模板名称、Excel、HTML、默认" value="{{ filters.search }}">
-                    </div>
-                    <div class="col-md-2 d-flex gap-2">
-                        <button type="submit" class="btn btn-primary btn-sm flex-fill">筛选</button>
-                        {% if filters.search or filters.status or filters.type %}
-                        <a href="/in_order_print_template" class="btn btn-outline-secondary btn-sm">清除</a>
-                        {% endif %}
-                    </div>
-                </form>
-                <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
-                    <span class="sortable-header" data-sortable="name">模板名称 {% if sort_by == 'name' %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}</span>
-                    <span class="sortable-header" data-sortable="template_type">类型 {% if sort_by == 'template_type' %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}</span>
-                    <span class="sortable-header" data-sortable="is_default">默认 {% if sort_by == 'is_default' %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}</span>
-                    <span class="sortable-header" data-sortable="created_at">创建时间 {% if sort_by == 'created_at' %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}</span>
-                </div>
-                {% if templates %}
-                <div class="row">
-                    {% for template in templates %}
-                    <div class="col-md-6 col-lg-4">
-                        <div class="template-card">
-                            <div class="template-header">
-                                <div>
-                                    <h6 class="mb-0">{{ template.name }}</h6>
-                                    {% if template.is_default %}
-                                    <span class="badge bg-success">默认</span>
-                                    {% endif %}
+                        <div class="card">
+                            <div class="card-header bg-light">
+                                <h5 class="mb-0"><i class="bi bi-card-text"></i> 字段代码说明</h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="card-text">在模板中使用以下展示字段。未支持的字段会提示具体占位符，请按提示调整模板；打印不会修改单据。</p>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>字段代码</th>
+                                                <th>说明</th>
+                                                <th>示例</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr class="table-secondary"><td colspan="3"><strong>单据字段</strong>（每张单填充一次）</td></tr>
+                                            <tr>
+                                                <td><code>{order.order_no}</code></td>
+                                                <td>入库单号</td>
+                                                <td>IN26040001</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.date}</code></td>
+                                                <td>入库日期</td>
+                                                <td>2026-04-12</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.supplier.name}</code></td>
+                                                <td>供应商名称</td>
+                                                <td>ABC科技有限公司</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.supplier.contact}</code></td>
+                                                <td>供应商联系人</td>
+                                                <td>张三</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.supplier.phone}</code></td>
+                                                <td>供应商电话</td>
+                                                <td>13800000000</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.supplier.address}</code></td>
+                                                <td>供应商地址</td>
+                                                <td>深圳市南山区</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.warehouse}</code></td>
+                                                <td>仓库</td>
+                                                <td>主仓库</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.purpose}</code></td>
+                                                <td>用途</td>
+                                                <td>生产备料</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.remark}</code></td>
+                                                <td>备注</td>
+                                                <td>加急入库</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{order.operator.username}</code></td>
+                                                <td>操作员</td>
+                                                <td>admin</td>
+                                            </tr>
+                                            <tr class="table-secondary"><td colspan="3"><strong>明细字段</strong>（按物料逐行填充，写在同一行）</td></tr>
+                                            <tr>
+                                                <td><code>{item.material.code}</code></td>
+                                                <td>物料编码</td>
+                                                <td>MAT-001</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.material.name}</code></td>
+                                                <td>物料名称</td>
+                                                <td>螺丝刀</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.material.brand}</code></td>
+                                                <td>品牌</td>
+                                                <td>博世</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.material.spec}</code></td>
+                                                <td>规格型号</td>
+                                                <td>十字，6mm</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.material.unit.name}</code></td>
+                                                <td>单位</td>
+                                                <td>个</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.quantity}</code></td>
+                                                <td>数量</td>
+                                                <td>100.00</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.price}</code></td>
+                                                <td>单价</td>
+                                                <td>5.00</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.amount}</code></td>
+                                                <td>金额</td>
+                                                <td>500.00</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.contract_no}</code></td>
+                                                <td>合同编号（明细级）</td>
+                                                <td>HT-2026-001</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.project_name}</code></td>
+                                                <td>工程名称（明细级）</td>
+                                                <td>一期厂房</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{item.remark}</code></td>
+                                                <td>明细备注</td>
+                                                <td>检验合格</td>
+                                            </tr>
+                                            <tr class="table-secondary"><td colspan="3"><strong>合计与其他</strong></td></tr>
+                                            <tr>
+                                                <td><code>{total_quantity}</code></td>
+                                                <td>数量合计</td>
+                                                <td>180.00</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{total_amount}</code></td>
+                                                <td>金额合计</td>
+                                                <td>1260.00</td>
+                                            </tr>
+                                            <tr>
+                                                <td><code>{print_date}</code></td>
+                                                <td>打印日期</td>
+                                                <td>2026-08-22</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
                                 </div>
-                                <span class="template-type-badge {% if template.template_type == 'excel' %}bg-info{% else %}bg-warning{% endif %}">
-                                    {{ 'Excel' if template.template_type == 'excel' else 'HTML' }}
-                                </span>
-                            </div>
-                            
-                            <div class="mb-3">
-                                <small class="text-muted">创建时间：{{ template.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
-                            </div>
-                            
-                            <div class="template-actions">
-                                {% if template.template_type == 'excel' and template.excel_template_path %}
-                                <a href="{{ template.excel_template_path }}" class="btn btn-sm btn-outline-success" download>
-                                    <i class="bi bi-download"></i> 下载
-                                </a>
-                                <a href="/in_order_print_template/{{ template.id }}/edit" class="btn btn-sm btn-outline-primary">
-                                    <i class="bi bi-pencil-square"></i> 在线编辑
-                                </a>
-                                {% endif %}
-                                <button class="btn btn-sm btn-outline-secondary" onclick="useTemplate({{ template.id }})">
-                                    <i class="bi bi-printer"></i> 使用
-                                </button>
-                                {% if not template.is_default %}
-                                <button class="btn btn-sm btn-outline-warning" onclick="setAsDefault({{ template.id }})">
-                                    <i class="bi bi-star"></i> 设默认
-                                </button>
-                                <button class="btn btn-sm btn-outline-danger" onclick="deleteTemplate({{ template.id }})">
-                                    <i class="bi bi-trash"></i> 删除
-                                </button>
-                                {% endif %}
+                                <div class="mt-3">
+                                    <a href="/static/入库单打印模板字段说明.md" class="btn btn-outline-info btn-sm" download>
+                                        <i class="bi bi-download"></i> 下载完整字段说明
+                                    </a>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    {% endfor %}
-                </div>
-                {% else %}
-                <div class="text-center py-5">
-                    <i class="bi bi-printer fs-1 text-muted"></i>
-                    <p class="text-muted mt-3">暂无打印模板，请添加一个模板</p>
-                </div>
-                {% endif %}
-            </div>
-        </div>
 
-        <!-- 字段说明和模板下载 -->
-        <div id="section-fields" class="section-anchor"></div>
-        <div class="row mt-4">
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header bg-info text-white">
-                        <h5 class="mb-0"><i class="bi bi-card-text"></i> 字段代码说明</h5>
-                    </div>
-                    <div class="card-body">
-                        <p class="card-text">在模板中使用以下展示字段。未支持的字段会提示具体占位符，请按提示调整模板；打印不会修改单据。</p>
-                        <div class="table-responsive">
-                            <table class="table table-sm table-bordered">
-                                <thead class="table-light">
-                                    <tr>
-                                        <th>字段代码</th>
-                                        <th>说明</th>
-                                        <th>示例</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr class="table-secondary"><td colspan="3"><strong>单据字段</strong>（每张单填充一次）</td></tr>
-                                    <tr>
-                                        <td><code>{order.order_no}</code></td>
-                                        <td>入库单号</td>
-                                        <td>IN26040001</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.date}</code></td>
-                                        <td>入库日期</td>
-                                        <td>2026-04-12</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.supplier.name}</code></td>
-                                        <td>供应商名称</td>
-                                        <td>ABC科技有限公司</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.supplier.contact}</code></td>
-                                        <td>供应商联系人</td>
-                                        <td>张三</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.supplier.phone}</code></td>
-                                        <td>供应商电话</td>
-                                        <td>13800000000</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.supplier.address}</code></td>
-                                        <td>供应商地址</td>
-                                        <td>深圳市南山区</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.warehouse}</code></td>
-                                        <td>仓库</td>
-                                        <td>主仓库</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.purpose}</code></td>
-                                        <td>用途</td>
-                                        <td>生产备料</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.remark}</code></td>
-                                        <td>备注</td>
-                                        <td>加急入库</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{order.operator.username}</code></td>
-                                        <td>操作员</td>
-                                        <td>admin</td>
-                                    </tr>
-                                    <tr class="table-secondary"><td colspan="3"><strong>明细字段</strong>（按物料逐行填充，写在同一行）</td></tr>
-                                    <tr>
-                                        <td><code>{item.material.code}</code></td>
-                                        <td>物料编码</td>
-                                        <td>MAT-001</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.material.name}</code></td>
-                                        <td>物料名称</td>
-                                        <td>螺丝刀</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.material.brand}</code></td>
-                                        <td>品牌</td>
-                                        <td>博世</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.material.spec}</code></td>
-                                        <td>规格型号</td>
-                                        <td>十字，6mm</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.material.unit.name}</code></td>
-                                        <td>单位</td>
-                                        <td>个</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.quantity}</code></td>
-                                        <td>数量</td>
-                                        <td>100.00</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.price}</code></td>
-                                        <td>单价</td>
-                                        <td>5.00</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.amount}</code></td>
-                                        <td>金额</td>
-                                        <td>500.00</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.contract_no}</code></td>
-                                        <td>合同编号（明细级）</td>
-                                        <td>HT-2026-001</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.project_name}</code></td>
-                                        <td>工程名称（明细级）</td>
-                                        <td>一期厂房</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{item.remark}</code></td>
-                                        <td>明细备注</td>
-                                        <td>检验合格</td>
-                                    </tr>
-                                    <tr class="table-secondary"><td colspan="3"><strong>合计与其他</strong></td></tr>
-                                    <tr>
-                                        <td><code>{total_quantity}</code></td>
-                                        <td>数量合计</td>
-                                        <td>180.00</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{total_amount}</code></td>
-                                        <td>金额合计</td>
-                                        <td>1260.00</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>{print_date}</code></td>
-                                        <td>打印日期</td>
-                                        <td>2026-08-22</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                        <div class="mt-3">
-                            <a href="/static/入库单打印模板字段说明.md" class="btn btn-outline-info btn-sm" download>
-                                <i class="bi bi-download"></i> 下载完整字段说明
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header bg-success text-white">
-                        <h5 class="mb-0"><i class="bi bi-file-earmark-excel"></i> Excel模板下载</h5>
-                    </div>
-                    <div class="card-body">
-                        <p class="card-text">下载示例Excel模板，然后根据需要进行修改：</p>
-                        <div class="d-grid gap-2 mb-2">
-                            {% if default_template and default_template.excel_template_path %}
-                            <a href="/in_order_print_template/{{ default_template.id }}/download" class="btn btn-primary">
-                                <i class="bi bi-download"></i> 下载当前默认打印模板 ({{ default_template.name }})
-                            </a>
-                            {% endif %}
-                            <a href="/static/templates/入库单打印模板示例.xlsx" class="btn btn-success" download>
-                                <i class="bi bi-download"></i> 下载示例Excel模板文件 (.xlsx)
-                            </a>
-                            <a href="/static/templates/Excel模板使用指南.md" class="btn btn-outline-success" download>
-                                <i class="bi bi-file-text"></i> 下载模板使用指南
-                            </a>
-                        </div>
-                        <div class="mt-3">
-                            <h6>Excel模板使用说明：</h6>
-                            <ol class="small">
-                                <li>下载Excel模板文件</li>
-                                <li>使用Excel打开模板文件</li>
-                                <li>在模板中使用 <code>{变量名}</code> 格式插入字段</li>
-                                <li>保存模板后上传到系统</li>
-                                <li>在入库单页面选择该模板进行打印</li>
-                            </ol>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 使用示例 -->
-        <div id="section-examples" class="section-anchor"></div>
-        <div class="card mt-4">
-            <div class="card-header bg-warning">
-                <h5 class="mb-0"><i class="bi bi-lightbulb"></i> 使用示例</h5>
-            </div>
-            <div class="card-body">
-                <div class="row">
                     <div class="col-md-6">
-                        <h6>Excel模板示例（与内置默认模板版式一致）：</h6>
-                        <pre class="bg-light p-3"><code>A1: 采购入库单（A1:I1 合并居中）
+                        <div class="card">
+                            <div class="card-header bg-light">
+                                <h5 class="mb-0"><i class="bi bi-file-earmark-excel"></i> Excel模板下载</h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="card-text">下载示例Excel模板，然后根据需要进行修改：</p>
+                                <div class="d-grid gap-2 mb-2">
+                                    {% if default_template and default_template.excel_template_path %}
+                                    <a href="/in_order_print_template/{{ default_template.id }}/download" class="btn btn-primary">
+                                        <i class="bi bi-download"></i> 下载当前模板（{{ default_template.name }}）
+                                    </a>
+                                    {% endif %}
+                                    <a href="/static/templates/入库单打印模板示例.xlsx" class="btn btn-success" download>
+                                        <i class="bi bi-download"></i> 下载示例Excel模板文件 (.xlsx)
+                                    </a>
+                                    <a href="/static/templates/Excel模板使用指南.md" class="btn btn-outline-success" download>
+                                        <i class="bi bi-file-text"></i> 下载模板使用指南
+                                    </a>
+                                </div>
+                                <div class="mt-3">
+                                    <h6>Excel模板使用说明：</h6>
+                                    <ol class="small">
+                                        <li>下载Excel模板文件</li>
+                                        <li>使用Excel打开模板文件</li>
+                                        <li>在模板中使用 <code>{变量名}</code> 格式插入字段</li>
+                                        <li>保存模板后上传到系统</li>
+                                        <li>在入库单页面选择该模板进行打印</li>
+                                    </ol>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 使用示例 -->
+                <div class="card mt-4">
+                    <div class="card-header bg-light">
+                        <h5 class="mb-0"><i class="bi bi-lightbulb"></i> 使用示例</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <h6>Excel模板示例（与内置默认模板版式一致）：</h6>
+                                <pre class="bg-light p-3"><code>A1: 采购入库单（A1:I1 合并居中）
 A2: 供应商：{order.supplier.name}    D2: 采购入库单号：{order.order_no}    G2: 日期：{order.date}
 
 第3行表头：物料编码 | 品牌 | 物料名称 | 规格 | 单位 | 数量 | 单价 | 金额 | 合同编号
@@ -552,11 +227,13 @@ A2: 供应商：{order.supplier.name}    D2: 采购入库单号：{order.order_n
           {item.material.unit.name} {item.quantity} {item.price} {item.amount} {item.contract_no}
 
 G12: 收货：（起点对齐"单价"列，G:I 合并留签字空间）</code></pre>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
-        </div>
-    </div>
+        </details>
+    </main>
 
     <script>
         // 轻量 toast 提示（本页为独立页，未加载 app.js 的全局 showToast）
@@ -669,21 +346,7 @@ G12: 收货：（起点对齐"单价"列，G:I 合并留签字空间）</code></
         }
 
         // 模板操作函数
-        async function useTemplate(templateId) {
-            try {
-                const result = await WMS.api.postRaw(`/in_order_print_template/${templateId}/set_default`);
-                if (result && result.status === 'success') {
-                    alert('模板已启用，入库单模板打印将使用该模板'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                    location.reload();
-                } else {
-                    showToast('启用失败：' + ((result && result.msg) || '操作失败'), 'danger');
-                }
-            } catch (error) {
-                showToast('请求失败：' + error.message, 'danger');
-            }
-        }
-
-        async function setAsDefault(templateId) {
+        async function setDefault(templateId) {
             if (!confirm('确定设为默认模板？')) return;
             
             try {
@@ -715,39 +378,10 @@ G12: 收货：（起点对齐"单价"列，G:I 合并留签字空间）</code></
             }
         }
         
-        // 添加向下滚动提示
-        function addScrollHint() {
-            const hint = document.createElement('div');
-            hint.className = 'scroll-hint';
-            hint.innerHTML = '<i class="bi bi-chevron-down"></i>';
-            hint.title = '向下滚动查看更多内容';
-            hint.onclick = function() {
-                window.scrollTo({
-                    top: document.body.scrollHeight,
-                    behavior: 'smooth'
-                });
-            };
-            document.body.appendChild(hint);
-            
-            // 当用户滚动时隐藏提示
-            window.addEventListener('scroll', function() {
-                if (window.scrollY > 100) {
-                    hint.style.opacity = '0.3';
-                } else {
-                    hint.style.opacity = '0.8';
-                }
-            });
-        }
-        
-        // 页面加载完成后添加滚动提示
-        document.addEventListener('DOMContentLoaded', function() {
-            addScrollHint();
-        });
-
         // 确保键盘滚动正常（PC-P1-13：焦点在输入框或可编辑区域时不劫持空格/方向键）
         document.addEventListener('keydown', function(e) {
             const target = e.target;
-            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest?.('summary, button, a'))) {
                 return;
             }
             if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
@@ -782,11 +416,6 @@ G12: 收货：（起点对齐"单价"列，G:I 合并留签字空间）</code></
             }
         });
         
-        // 鼠标滚轮滚动
-        document.addEventListener('wheel', function(e) {
-            // 确保滚轮事件正常
-        }, { passive: true });
-
         document.querySelectorAll('.sortable-header[data-sortable]').forEach(function(item) {
             item.addEventListener('click', function() {
                 const url = new URL(window.location.href);
