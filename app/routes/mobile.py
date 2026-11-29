@@ -1002,22 +1002,25 @@ def register_mobile_routes(app):
             return jsonify({'status': 'error', 'success': False, 'msg': f'参数校验失败：{exc}'}), 400
 
         # 仓库必填（未传时默认仓库兜底），库位独立解析
-        resolve_data = dict(payload)
-        if not resolve_data.get('warehouse') and not resolve_data.get('warehouse_code'):
-            # 无法从 lines 推断仓库，保持原样由 resolve_request_warehouse 兜底
-            pass
-        warehouse, wh_error = resolve_request_warehouse(resolve_data)
+        warehouse, wh_error = resolve_request_warehouse(payload)
         if wh_error:
             return jsonify({'status': 'error', 'success': False, 'msg': wh_error}), 400
         # BUG-2026-08-20-011：位置字段与 scan_submit 采用同一套规范化，保持一致。
         # 未开启库位管理时，库位应等于仓库名；若客户端传的是仓库编号，
         # 检查是否匹配当前仓库的 code，是则替换为仓库名。
         location = (req.location or '').strip()
-        if not location:
-            location = (warehouse.name or '').strip()
-        elif not location_management_enabled():
-            if (warehouse.code or '').strip() and location == (warehouse.code or '').strip():
-                location = (warehouse.name or '').strip()
+        if location_management_enabled():
+            locations = {(line.location or '').strip() for line in req.lines} - {''}
+            if location:
+                locations.add(location)
+            if len(locations) > 1:
+                return jsonify(status='error', success=False, msg='同一批明细必须使用同一库位，请按库位分别提交'), 400
+            location = next(iter(locations), '')
+            if not location and location_required_on_save():
+                return jsonify(status='error', success=False, msg='请填写批量扫码的库位'), 400
+        elif location == (warehouse.code or '').strip():
+            location = ''
+        location = location or (warehouse.name or '').strip()
 
         # 解析物料
         resolved = []

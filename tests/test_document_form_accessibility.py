@@ -13,6 +13,54 @@ TEMPLATES = ['document_table_form', 'adjustment_add', 'purchase_order_add',
              'transfer', 'check', 'requisition', 'in_order_add', 'out_order_add']
 
 
+@pytest.mark.parametrize('template,fields', [
+    ('purchase_order', ('purchaseFilterStatus', 'purchaseFilterSupplier', 'purchaseFilterStartDate', 'purchaseFilterSearch')),
+    ('after_sale_out_add', ('afterSaleDate', 'afterSaleWarehouse', 'afterSaleLocation', 'afterSaleRemark')),
+])
+def test_form_labels_reference_existing_controls(template, fields):
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup((ROOT / 'app/templates' / (template + '.html')).read_text(encoding='utf-8'), 'html.parser')
+    for field in fields:
+        assert len(page.select('input#' + field + ', select#' + field + ', textarea#' + field)) == 1
+        assert page.select_one('label[for="' + field + '"]').get_text(strip=True)
+
+
+@pytest.mark.parametrize('variant', ['altInput', 'mobileInput'])
+def test_date_picker_relinks_label_and_preserves_submitted_field(variant):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required')
+    script = r'''
+const {strict: assert} = require('node:assert');
+const vm = require('node:vm');
+const label = {htmlFor:'stockDate'}, visible = {attributes:{}, setAttribute(k,v){this.attributes[k]=v;}};
+const original = {
+    id:'stockDate', name:'stock_date', type:'date', labels:[label],
+    hasAttribute:k=>k==='aria-describedby', getAttribute:()=> 'dateTip'
+};
+const document = {querySelectorAll:()=>[original]};
+let options;
+function flatpickr(input, config) {
+    input.type='hidden';
+    config.onReady?.([], '', {[process.argv[1]]:visible});
+    options=config;
+}
+vm.runInNewContext(require('node:fs').readFileSync(0,'utf8'),{document,flatpickr,window:{flatpickr}});
+assert.equal(label.htmlFor,visible.id);
+assert.equal(visible.attributes['aria-describedby'],'dateTip');
+assert.equal(original.id,'stockDate');
+assert.equal(original.name,'stock_date');
+assert.equal(options.dateFormat,'Y-m-d');
+options.onDestroy();
+assert.equal(label.htmlFor,'stockDate');
+'''
+    source = (ROOT / 'app/static/js/pages/flatpickr-dates.js').read_text(encoding='utf-8')
+    result = subprocess.run([node, '-e', script, variant], input=source, capture_output=True,
+                            text=True, encoding='utf-8', timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize('template', TEMPLATES)
 def test_form_accessibility_consumer(template):
     source = page_source(ROOT / 'app/templates' / (template + '.html'))

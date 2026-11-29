@@ -63,8 +63,8 @@
             <input type="hidden" name="embedded" value="1">
             {% endif %}
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">状态</label>
-                <select name="status" class="form-select form-select-sm">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterStatus">状态</label>
+                <select id="purchaseFilterStatus" name="status" class="form-select form-select-sm">
                     <option value="" {% if not filters.status %}selected{% endif %}>全部状态</option>
                     <option value="open" {% if filters.status == 'open' %}selected{% endif %}>待入库+部分入库</option>
                     <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>未入库</option>
@@ -74,8 +74,8 @@
                 </select>
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">供应商</label>
-                <select name="supplier_id" class="form-select form-select-sm">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterSupplier">供应商</label>
+                <select id="purchaseFilterSupplier" name="supplier_id" class="form-select form-select-sm">
                     <option value="" {% if not filters.supplier_id %}selected{% endif %}>全部供应商</option>
                     {% for supplier in suppliers %}
                     <option value="{{ supplier.id }}" {% if filters.supplier_id == supplier.id %}selected{% endif %}>{{ supplier.name }}</option>
@@ -83,24 +83,24 @@
                 </select>
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">开始日期</label>
-                <input type="date" name="date_start" class="form-control form-control-sm" value="{{ filters.date_start }}">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterStartDate">开始日期</label>
+                <input id="purchaseFilterStartDate" type="date" name="date_start" class="form-control form-control-sm" value="{{ filters.date_start }}">
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">结束日期</label>
-                <input type="date" name="date_end" class="form-control form-control-sm" value="{{ filters.date_end }}">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterEndDate">结束日期</label>
+                <input id="purchaseFilterEndDate" type="date" name="date_end" class="form-control form-control-sm" value="{{ filters.date_end }}">
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">关键词</label>
-                <input type="text" name="search" class="form-control form-control-sm" placeholder="采购单号/供应商/备注" value="{{ filters.search }}" data-ks="supplier" data-ks-put="code" data-ks-submit="1">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterSearch">关键词</label>
+                <input id="purchaseFilterSearch" type="text" name="search" class="form-control form-control-sm" placeholder="采购单号/供应商/备注" value="{{ filters.search }}" data-ks="supplier" data-ks-put="code" data-ks-submit="1">
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">合同编号</label>
-                <input type="text" name="contract_no" class="form-control form-control-sm" placeholder="合同编号" value="{{ filters.contract_no or '' }}" data-ks="contract_no" data-ks-put="code" data-ks-submit="1">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterContract">合同编号</label>
+                <input id="purchaseFilterContract" type="text" name="contract_no" class="form-control form-control-sm" placeholder="合同编号" value="{{ filters.contract_no or '' }}" data-ks="contract_no" data-ks-put="code" data-ks-submit="1">
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">工程名称</label>
-                <input type="text" name="project_name" class="form-control form-control-sm" placeholder="工程名称" value="{{ filters.project_name or '' }}" data-ks="project" data-ks-put="label" data-ks-submit="1">
+                <label class="form-label small text-muted mb-1" for="purchaseFilterProject">工程名称</label>
+                <input id="purchaseFilterProject" type="text" name="project_name" class="form-control form-control-sm" placeholder="工程名称" value="{{ filters.project_name or '' }}" data-ks="project" data-ks-put="label" data-ks-submit="1">
             </div>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 筛选</button>

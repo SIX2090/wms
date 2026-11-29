@@ -77,7 +77,7 @@ const bar=element(),wrap=element();const ctx={URL,URLSearchParams,Map,setTimeout
  location:{origin:'http://fixture.test',pathname:'/check',search:'',hash:''}};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext(require('node:fs').readFileSync(0,'utf8'),ctx);
 ctx.WmsTabs.open('/check/add','新增');assert.equal(frames.length,1);
-frames[0].contentDocument={title:'查看盘点单',getElementById:()=>null};frames[0].contentWindow={location:{href:'http://fixture.test/check/8?embedded=1'}};frames[0].load();
+frames[0].contentDocument={title:'查看盘点单',getElementById:()=>null,addEventListener(){}};frames[0].contentWindow={location:{href:'http://fixture.test/check/8?embedded=1'}};frames[0].load();
 assert.equal(ctx.WmsTabs.getActiveContext().url,'/check/8','saved detail replaces stale new-document URL');
 assert.equal(JSON.parse(stored.wms_open_tabs).tabs[0].url,'/check/8');
 ctx.WmsTabs.open('/check/8?embedded=1','详情');assert.equal(frames.length,1,'current detail reuses its tab');

@@ -223,19 +223,19 @@
             <div class="row mb-3">
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">单据编号</label>
-                        <input type="text" class="form-control" value="{{ order_no }}" readonly>
+                        <label class="form-label" for="afterSaleOrderNo">单据编号</label>
+                        <input id="afterSaleOrderNo" type="text" class="form-control" value="{{ order_no }}" readonly>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">日期</label>
-                        <input type="date" class="form-control" name="date" value="{{ order_date }}" required>
+                        <label class="form-label" for="afterSaleDate">日期</label>
+                        <input id="afterSaleDate" type="date" class="form-control" name="date" value="{{ order_date }}" required>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">客户名称</label>
+                        <label class="form-label" for="customerSearch">客户名称</label>
                         <div class="customer-input" style="position:relative;">
                             <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或输入客户名称" autocomplete="off" value="{{ order.customer if order else '' }}" required>
                             <div id="customerDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;min-width:100%;max-height:200px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
@@ -244,21 +244,21 @@
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">联系人</label>
-                        <input type="text" class="form-control" name="contact" placeholder="请输入联系人" value="{{ order.contact if order else '' }}">
+                        <label class="form-label" for="afterSaleContact">联系人</label>
+                        <input id="afterSaleContact" type="text" class="form-control" name="contact" placeholder="请输入联系人" value="{{ order.contact if order else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">联系电话</label>
-                        <input type="text" class="form-control" name="phone" placeholder="请输入联系电话" value="{{ order.phone if order else '' }}">
+                        <label class="form-label" for="afterSalePhone">联系电话</label>
+                        <input id="afterSalePhone" type="text" class="form-control" name="phone" placeholder="请输入联系电话" value="{{ order.phone if order else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">仓库 <span class="text-danger">*</span></label>
+                        <label class="form-label" for="afterSaleWarehouse">仓库 <span class="text-danger">*</span></label>
                         {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
-                        <select class="form-select" name="warehouse_id" required>
+                        <select id="afterSaleWarehouse" class="form-select" name="warehouse_id" required>
                             <option value="">请选择仓库</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if (order and (order.warehouse_id == warehouse.id or order.warehouse == warehouse.name)) or (not order or not order.warehouse) and default_warehouse and default_warehouse.id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -275,16 +275,16 @@
                 {% if location_management_enabled %}
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">库位 <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="location" maxlength="100"
+                        <label class="form-label" for="afterSaleLocation">库位 <span class="text-danger">*</span></label>
+                        <input id="afterSaleLocation" type="text" class="form-control" name="location" maxlength="100"
                                value="{{ order.location if order and order.location else '' }}" placeholder="请输入库位" required>
                     </div>
                 </div>
                 {% endif %}
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">售后原因</label>
-                        <input type="text" class="form-control" name="reason" placeholder="请输入售后原因" value="{{ order.reason if order else '' }}">
+                        <label class="form-label" for="afterSaleReason">售后原因</label>
+                        <input id="afterSaleReason" type="text" class="form-control" name="reason" placeholder="请输入售后原因" value="{{ order.reason if order else '' }}">
                     </div>
                 </div>
                 {% for kind, field, label, source in [('sales', 'source_sales_order_id', '原销售订单', source_sales_order|default(none)), ('out', 'source_out_order_id', '原销售出库单', source_out_order|default(none))] %}
@@ -304,8 +304,8 @@
                 </div>
                 <div class="col-md-6">
                     <div class="mb-2">
-                        <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2">{{ order.remark if order else '' }}</textarea>
+                        <label class="form-label" for="afterSaleRemark">备注</label>
+                        <textarea id="afterSaleRemark" class="form-control" name="remark" rows="2">{{ order.remark if order else '' }}</textarea>
                     </div>
                 </div>
             </div>

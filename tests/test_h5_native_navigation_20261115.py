@@ -42,6 +42,20 @@ def test_mobile_home(http_case):
     assert http_case[2]() == before
 
 
+@pytest.mark.parametrize('path', ['/mobile', '/mobile/scan?mode=in', '/mobile/scan?mode=out'])
+def test_finance_h5_shows_only_available_work_tabs(http_case, path):
+    from bs4 import BeautifulSoup
+
+    response = http_case[0](role='finance').get(path)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+    assert [item['data-mobile-tab'] for item in page.select('.h5-app-nav a')] == ['home', 'query', 'me']
+    if 'scan' in path:
+        assert page.select_one('#submitBtn').has_attr('disabled')
+        assert page.select_one('#batchMode') is None
+        assert [item.get_text(strip=True) for item in page.select('.mobile-scan-tabs a')] == ['查库存', '待确认']
+
+
 def test_mobile_profile(http_case):
     response = http_case[0]().get('/mobile/me')
     assert response.status_code == 200

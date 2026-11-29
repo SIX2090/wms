@@ -7,6 +7,7 @@
 {% block content %}
 <div class="mobile-scan-shell" data-mode="{{ mode }}" data-can-write="{{ '1' if can_write else '0' }}" data-location-enabled="{{ '1' if location_management_enabled else '0' }}">
     <nav class="mobile-scan-tabs" aria-label="扫码功能">
+        {% if can_write %}
         <a class="mobile-scan-tab {% if mode == 'in' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='in') }}">
             <i class="bi bi-box-arrow-in-down"></i>
             <span>入库</span>
@@ -15,14 +16,17 @@
             <i class="bi bi-box-arrow-up"></i>
             <span>出库</span>
         </a>
+        {% endif %}
         <a class="mobile-scan-tab {% if mode == 'query' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='query') }}">
             <i class="bi bi-search"></i>
             <span>查库存</span>
         </a>
+        {% if can_write %}
         <a class="mobile-scan-tab {% if mode == 'check' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='check') }}">
             <i class="bi bi-clipboard-check"></i>
             <span>盘点</span>
         </a>
+        {% endif %}
         <a class="mobile-scan-tab {% if mode == 'confirm' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='confirm') }}">
             <i class="bi bi-inbox"></i>
             <span>待确认</span>
@@ -226,7 +230,7 @@
                 <i class="bi {{ mode_config.icon }}"></i>
                 <span>{% if mode == 'query' %}查询库存{% elif mode == 'check' %}保存盘点{% elif mode == 'out' %}确认出库{% else %}确认入库{% endif %}</span>
             </button>
-            {% if mode in ('in', 'out') %}
+            {% if can_write and mode in ('in', 'out') %}
             <label class="mobile-batch-toggle" for="batchMode">
                 <input type="checkbox" id="batchMode">
                 <span>连续批量扫码</span>
@@ -241,6 +245,7 @@
                     <i class="bi bi-check2-all"></i> 提交待处理明细
                 </button>
             </div>
+            <p id="batchContext" class="small text-muted mb-2" aria-live="polite"></p>
             <div id="batchList"></div>
         </section>
         {% endif %}
@@ -322,8 +327,10 @@
     var batchPanel = document.getElementById('batchPanel');
     var batchList = document.getElementById('batchList');
     var batchCount = document.getElementById('batchCount');
+    var batchContext = document.getElementById('batchContext');
     var batchSubmitBtn = document.getElementById('batchSubmitBtn');
     var batchQueue = [];
+    var batchSubmitting = false;
     var pendingScanRequestId = null;
     var pendingBatchRequestId = null;
 
@@ -695,18 +702,31 @@
 
     function renderBatchQueue() {
         if (!batchPanel || !batchList || !batchCount) return;
-        batchPanel.hidden = !batchQueue.length;
+        var first = batchQueue[0];
+        var hasLines = Boolean(first);
+        batchPanel.hidden = !hasLines;
         batchCount.textContent = String(batchQueue.length);
-        if (batchSubmitBtn) batchSubmitBtn.disabled = !batchQueue.length;
+        batchContext.textContent = hasLines
+            ? '仓库：' + first.warehouse + (first.location ? ' · 库位：' + first.location : '')
+                + '。提交或移除全部明细后可更换。'
+            : '';
+        if (batchSubmitBtn) batchSubmitBtn.disabled = !hasLines || batchSubmitting || !canWrite;
+        if (batchMode) batchMode.disabled = hasLines;
+        if (warehouseInput) warehouseInput.readOnly = hasLines;
+        if (locationInput) locationInput.readOnly = hasLines;
+        submitBtn.disabled = batchSubmitting || !canWrite;
         batchList.innerHTML = '';
-        batchQueue.forEach(function(item, index) {
+        batchQueue.forEach(function(line, index) {
             var row = document.createElement('div');
             row.className = 'mobile-batch-row';
             row.innerHTML = '<span class="mobile-batch-row-index"></span><strong></strong><span></span><button type="button" class="btn-close-sm" title="移除"><i class="bi bi-x-lg"></i></button>';
             row.querySelector('.mobile-batch-row-index').textContent = String(index + 1);
-            row.querySelector('strong').textContent = item.payload.code || '-';
-            row.querySelector('span:nth-of-type(2)').textContent = '数量 ' + item.payload.quantity;
-            row.querySelector('button').addEventListener('click', function() {
+            row.querySelector('strong').textContent = line.code;
+            row.querySelector('span:nth-of-type(2)').textContent = '数量 ' + line.quantity;
+            var removeBtn = row.querySelector('button');
+            removeBtn.disabled = batchSubmitting;
+            removeBtn.setAttribute('aria-label', '移除第 ' + (index + 1) + ' 行 ' + line.code);
+            removeBtn.addEventListener('click', function() {
                 batchQueue.splice(index, 1);
                 renderBatchQueue();
             });
@@ -715,16 +735,16 @@
     }
 
     function submitBatchQueue() {
-        if (!batchQueue.length || !batchSubmitBtn) return;
-        batchSubmitBtn.disabled = true;
-        if (submitBtn) submitBtn.disabled = true;
-
-        var lines = batchQueue.map(function(item) {
+        if (!canWrite || !batchQueue.length || batchSubmitting) return;
+        var first = batchQueue[0];
+        batchSubmitting = true;
+        renderBatchQueue();
+        var lines = batchQueue.map(function(line) {
             return {
-                material_code: item.payload.code,
-                quantity: item.payload.quantity,
-                location: item.payload.location || '',
-                target: item.payload.target || ''
+                material_code: line.code,
+                quantity: line.quantity,
+                location: line.location,
+                target: line.target
             };
         });
 
@@ -733,21 +753,21 @@
             request_id: pendingBatchRequestId || (pendingBatchRequestId = newRequestId()),
             mode: mode,
             lines: lines,
-            warehouse: warehouseInput ? warehouseInput.value : '',
+            warehouse: first.warehouse,
+            location: first.location,
             remark: remarkInput ? remarkInput.value : ''
         }).then(function(data) {
             if (data.status !== 'success') throw data;
             pendingBatchRequestId = null;
             batchQueue = [];
-            renderBatchQueue();
             setStatus((data.msg || '已生成待确认草稿') + '，请到「待确认」页确认后正式入库/出库', 'success');
             addHistory(data.msg || '已生成待确认草稿', null);
         }).catch(function(error) {
+            if ([400, 403, 404, 422].includes(error && error.status)) pendingBatchRequestId = null;
             setStatus((error && (error.msg || error.message)) || '批量提交失败，明细已保留', 'error');
-            renderBatchQueue();
         }).finally(function() {
-            if (submitBtn && !batchQueue.length) submitBtn.disabled = false;
-            if (batchSubmitBtn && batchQueue.length) batchSubmitBtn.disabled = false;
+            batchSubmitting = false;
+            renderBatchQueue();
         });
     }
 
@@ -961,10 +981,11 @@
 
     scanForm.addEventListener('submit', function(event) {
         event.preventDefault();
+        if (submitBtn.disabled) return;
         var originalDisabled = submitBtn.disabled;
         var ensureMaterial = selectedMaterial ? Promise.resolve(selectedMaterial) : lookupMaterial();
         ensureMaterial.then(function(material) {
-            if (!material) return;
+            if (!material || submitBtn.disabled) return;
             if (mode !== 'query' && !canWrite) {
                 setStatus('当前账号不能提交仓库单据', 'error');
                 return;
@@ -1016,8 +1037,18 @@
                 remark: remarkInput ? remarkInput.value : '',
                 check_id: mode === 'check' && checkOrderSelect ? checkOrderSelect.value : undefined
             };
-            if (batchMode && batchMode.checked) {
-                batchQueue.push({payload: payload, material: material});
+            if (batchMode && (batchMode.checked || batchQueue.length)) {
+                payload.warehouse = payload.warehouse.trim();
+                payload.location = payload.location.trim();
+                var first = batchQueue[0];
+                if ((locationManagementEnabled && !payload.location)
+                    || (first && (payload.warehouse !== first.warehouse || payload.location !== first.location))) {
+                    setStatus(first ? '同一批明细必须使用同一仓库和库位' : '请填写批量扫码的库位', 'error');
+                    submitBtn.disabled = false;
+                    if (!first && locationInput) locationInput.focus();
+                    return;
+                }
+                batchQueue.push(payload);
                 pendingScanRequestId = null;
                 renderBatchQueue();
                 setStatus('已加入待提交清单，可继续扫码', 'success');

@@ -110,6 +110,7 @@ ctx.WmsTabs.open('/in_order', '全部入库');
 frames[1].contentWindow = {location: {href: ctx.location.origin + p.url + '&embedded=1'}};
 frames[1].contentDocument = {
     title: '单据详情',
+    addEventListener() {},
     getElementById(id) {
         assert.equal(id, 'wmsDocumentMenu');
         return {content: p.menuUrl};

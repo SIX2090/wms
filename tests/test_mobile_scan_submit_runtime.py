@@ -9,6 +9,82 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("mode", ["in", "out"])
+def test_batch_submit_preserves_context_and_recovers_after_failure(mode):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js required")
+    source = (ROOT / "app/templates/mobile_scan.html").read_text(encoding="utf-8")
+    batch = source[source.index("    function renderBatchQueue()"):source.index("    function resetForNextScan(")]
+    program = r'''
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+function element() {
+    return {children: [], listeners: {}, attributes: {},
+        set innerHTML(value) { this.children = []; },
+        appendChild(child) { this.children.push(child); },
+        querySelector(selector) { return this[selector] ??= element(); },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, handler) { this.listeners[name] = handler; }};
+}
+const requests = [];
+const ctx = {
+    mode: process.argv[1], canWrite: true, batchQueue: [
+        {code: 'SYN-1', quantity: '3', warehouse: '甲仓', location: 'A-07', target: ''}
+    ], batchSubmitting: false, pendingBatchRequestId: null,
+    newRequestId: () => 'batch-' + requests.length, setStatus() {}, addHistory() {},
+    document: {createElement: element},
+    WMS: {api: {postRaw(url, payload) {
+        return new Promise((resolve, reject) => requests.push({url, payload, resolve, reject}));
+    }}}
+};
+for (const name of ['batchCount', 'batchPanel', 'batchList', 'batchContext', 'batchMode',
+    'batchSubmitBtn', 'warehouseInput', 'locationInput', 'remarkInput', 'submitBtn']) ctx[name] = element();
+ctx.warehouseInput.value = '乙仓';
+ctx.locationInput.value = 'B-02';
+ctx.remarkInput.value = '';
+vm.runInNewContext(fs.readFileSync(0, 'utf8'), ctx);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+(async () => {
+    ctx.renderBatchQueue();
+    assert.equal(ctx.warehouseInput.readOnly, true);
+    assert.equal(ctx.locationInput.readOnly, true);
+    assert.match(ctx.batchContext.textContent, /甲仓.*A-07/);
+    ctx.submitBatchQueue();
+    ctx.submitBatchQueue();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].payload.warehouse, '甲仓');
+    assert.equal(requests[0].payload.location, 'A-07');
+    assert.equal(ctx.submitBtn.disabled, true);
+    assert.equal(ctx.batchList.children[0].querySelector('button').disabled, true);
+    requests[0].reject(Error('network'));
+    await tick();
+    assert.equal(ctx.submitBtn.disabled, false);
+    ctx.submitBatchQueue();
+    assert.equal(requests[1].payload.request_id, requests[0].payload.request_id);
+    requests[1].reject({status: 400, message: '校验失败'});
+    await tick();
+    ctx.batchList.children[0].querySelector('button').listeners.click();
+    assert.equal(ctx.batchQueue.length, 0);
+    assert.equal(ctx.submitBtn.disabled, false);
+    assert.equal(ctx.warehouseInput.readOnly, false);
+    assert.equal(ctx.locationInput.readOnly, false);
+    ctx.batchQueue.push({code: 'SYN-2', quantity: '2', warehouse: '乙仓', location: 'B-02'});
+    ctx.submitBatchQueue();
+    assert.notEqual(requests[2].payload.request_id, requests[0].payload.request_id);
+    assert.equal(requests[2].payload.warehouse, '乙仓');
+    requests[2].resolve({status: 'success'});
+    await tick();
+    assert.equal(ctx.batchCount.textContent, '0');
+    assert.equal(ctx.submitBtn.disabled, false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+    result = subprocess.run([node, "-e", program, mode], input=batch, capture_output=True,
+                            text=True, encoding="utf-8", timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("mode", ["in", "out", "query", "check"])
 @pytest.mark.parametrize("scenario", ["success", "network", "prepare", "batch", "http", "html", "expired401", "expired419", "business"])
 def test_scan_submit_runtime(mode, scenario):

@@ -98,6 +98,36 @@ def _stock_of(material_id):
 class TestScanBatchDraft:
     """批量提交生成 pending 草稿，不动库存。"""
 
+    @pytest.mark.parametrize("mode,model_name", [("in", "InOrder"), ("out", "OutOrder")])
+    @pytest.mark.parametrize(
+        "header,locations,status",
+        [(None, ["A-07", " A-07 "], 200), ("A-07", ["A-07", ""], 200),
+         (None, ["A-07", "B-02"], 400), ("B-02", ["A-07", ""], 400),
+         (None, ["", ""], 400)],
+    )
+    def test_batch_draft_uses_one_location(self, client, mode, model_name, header, locations, status):
+        from app import SystemSetting
+
+        with app_module.app.app_context():
+            _seed_material("LOC", "测试库位")
+            db.session.add(SystemSetting(key="location_management_enabled", value="1"))
+            db.session.commit()
+
+        response = client.post("/mobile/api/scan_batch_draft", json={
+            "mode": mode, "warehouse": "默认仓", "location": header,
+            "lines": [{"material_code": "LOC", "quantity": 1, "location": loc} for loc in locations],
+        })
+        assert response.status_code == status
+        with app_module.app.app_context():
+            orders = getattr(app_module, model_name).query.all()
+            if status == 200:
+                order, = orders
+                assert (order.warehouse, order.location, order.status) == ("默认仓", "A-07", "pending")
+                assert len(order.items) == 2
+            else:
+                assert not orders
+            assert app_module.StockTransaction.query.count() == 0
+
     def test_batch_draft_in_generates_single_pending_order(self, client):
         with app_module.app.app_context():
             m1 = _seed_material("M001", "物料A", stock=0)

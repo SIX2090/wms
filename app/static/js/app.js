@@ -502,6 +502,8 @@ window.WmsTabs = (function() {
         tabs.forEach(function(tab, tabKey) {
             const active = tabKey === key;
             tab.button.classList.toggle('active', active);
+            tab.trigger.setAttribute('aria-selected', String(active));
+            tab.trigger.tabIndex = active ? 0 : -1;
             tab.frame.classList.toggle('active', active);
         });
         const activeTab = tabs.get(key);
@@ -514,9 +516,10 @@ window.WmsTabs = (function() {
         return tab ? { key: tab.key, url: tab.url, title: tab.title } : null;
     }
 
-    function close(key) {
+    function removeTab(key) {
         const tab = tabs.get(key);
         if (!tab) return;
+        const restoreFocus = tab.button.contains(document.activeElement);
         const keys = Array.from(tabs.keys());
         const index = keys.indexOf(key);
         tab.button.remove();
@@ -533,6 +536,26 @@ window.WmsTabs = (function() {
         } else {
             persistTabs();
         }
+        if (restoreFocus) {
+            if (tabs.has(activeKey)) tabs.get(activeKey).trigger.focus();
+            else document.getElementById('tabBar').focus();
+        }
+    }
+
+    function confirmClose(keys) {
+        const openKeys = keys.filter(function(key) { return tabs.has(key); });
+        if (openKeys.some(function(key) { return tabs.get(key).dirty; })) {
+            return confirmDialog('要关闭的页面有未保存的录入。确定关闭？', {
+                okText: '关闭页面'
+            }).then(function(confirmed) {
+                if (confirmed) openKeys.forEach(removeTab);
+            });
+        }
+        openKeys.forEach(removeTab);
+    }
+
+    function close(key) {
+        return confirmClose([key]);
     }
 
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
@@ -555,17 +578,21 @@ window.WmsTabs = (function() {
         let key = makeKey(normalizedUrl);
         while (tabs.has(key)) key += '_new';
 
-        // BUG-015 修复：超过 MAX_TABS 自动关闭最早的 Tab
-        while (tabs.size >= MAX_TABS) {
-            const oldestKey = tabs.keys().next().value;
-            if (!oldestKey) break;
-            close(oldestKey);
+        if (tabs.size >= MAX_TABS) {
+            const replaceable = Array.from(tabs.values()).find(function(tab) {
+                return !tab.dirty;
+            });
+            if (!replaceable) {
+                showToast('已打开 ' + MAX_TABS + ' 个页面，请保存或关闭一个页面后再打开。', 'warning');
+                return;
+            }
+            removeTab(replaceable.key);
         }
 
         const tabTitle = (title || normalizedUrl || '页面').replace(/\s+/g, ' ').trim();
         const button = document.createElement('div');
         button.className = 'tab-item';
-        button.setAttribute('role', 'tab');
+        button.setAttribute('role', 'presentation');
         const safeTabTitle = (typeof escapeHtml === 'function')
             ? escapeHtml(tabTitle)
             : String(tabTitle == null ? '' : tabTitle)
@@ -575,34 +602,71 @@ window.WmsTabs = (function() {
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
         button.innerHTML =
-            '<span class="tab-title">' + safeTabTitle + '</span>' +
+            '<span class="tab-title" role="tab">' + safeTabTitle + '</span>' +
             '<button type="button" class="tab-close" aria-label="关闭"><i class="bi bi-x"></i></button>';
+        const trigger = button.querySelector('.tab-title');
+        const closeButton = button.querySelector('.tab-close');
+        closeButton.setAttribute('aria-label', '关闭 ' + tabTitle);
 
         const frame = document.createElement('iframe');
         frame.className = 'tab-frame';
+        frame.id = 'wms-tab-frame-' + key;
+        frame.title = tabTitle;
         frame.src = embeddedUrl(normalizedUrl);
+        trigger.setAttribute('aria-controls', frame.id);
 
         button.addEventListener('click', function(event) {
             if (event.target.closest('.tab-close')) return;
             activate(key);
         });
-        button.querySelector('.tab-close').addEventListener('click', function(event) {
+        trigger.addEventListener('keydown', function(event) {
+            const keys = Array.from(tabs.keys());
+            const index = keys.indexOf(key);
+            let nextKey;
+            switch (event.key) {
+                case 'ArrowLeft': nextKey = keys[(index + keys.length - 1) % keys.length]; break;
+                case 'ArrowRight': nextKey = keys[(index + 1) % keys.length]; break;
+                case 'Home': nextKey = keys[0]; break;
+                case 'End': nextKey = keys[keys.length - 1]; break;
+                case 'Enter':
+                case ' ': nextKey = key; break;
+                default: return;
+            }
+            event.preventDefault();
+            activate(nextKey);
+            tabs.get(nextKey).trigger.focus();
+        });
+        closeButton.addEventListener('click', function(event) {
             event.preventDefault();
             event.stopPropagation();
             close(key);
         });
 
-        tabs.set(key, { key: key, url: normalizedUrl, title: tabTitle, button: button, frame: frame });
+        tabs.set(key, { key: key, url: normalizedUrl, title: tabTitle, button: button, trigger: trigger, frame: frame, dirty: false });
         frame.addEventListener('load', function() {
             try {
                 const tab = tabs.get(key);
                 const frameTitle = frame.contentDocument && frame.contentDocument.title;
                 if (!tab) return;
+                tab.dirty = false;
                 if (frameTitle) {
                     tab.title = frameTitle.replace(/\s+/g, ' ').trim();
-                    button.querySelector('.tab-title').textContent = tab.title;
+                    trigger.textContent = tab.title;
                     button.title = tab.title;
+                    frame.title = tab.title;
+                    closeButton.setAttribute('aria-label', '关闭 ' + tab.title);
                 }
+                const trackEdit = function(event) {
+                    const field = event.target.closest?.('input, select, textarea, [contenteditable="true"]');
+                    if (!field || (!event.isTrusted && !field._flatpickr)) return;
+                    if (!field.form && field.matches('[type="checkbox"], [type="radio"]')) return;
+                    if (field.matches('[type="hidden"], [readonly]') && !field._flatpickr) return;
+                    const form = field.closest('form');
+                    if (form && (form.getAttribute('method') || '').toLowerCase() === 'get') return;
+                    tab.dirty = true;
+                };
+                frame.contentDocument?.addEventListener('input', trackEdit, true);
+                frame.contentDocument?.addEventListener('change', trackEdit, true);
                 try {
                     const loadedHref = frame.contentWindow?.location?.href;
                     if (loadedHref) {
@@ -653,17 +717,11 @@ window.WmsTabs = (function() {
 
     // BUG-2026-07-28-015 修复：关闭其他/全部关闭
     function closeOthers(keepKey) {
-        const keys = Array.from(tabs.keys());
-        keys.forEach(function(k) {
-            if (k !== keepKey) close(k);
-        });
+        return confirmClose(Array.from(tabs.keys()).filter(function(key) { return key !== keepKey; }));
     }
 
     function closeAll() {
-        const keys = Array.from(tabs.keys());
-        keys.forEach(function(k) { close(k); });
-        activeKey = '';
-        persistTabs();
+        return confirmClose(Array.from(tabs.keys()));
     }
 
     // BUG-2026-07-28-015 修复：右键菜单

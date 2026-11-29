@@ -10,6 +10,7 @@ body.mobile-app-page { --h5-blue:#205bcc; --h5-text:#18283f; --h5-muted:#53647b;
 .h5-app-page-title { flex:1; min-width:0; font-size:14px; overflow-wrap:anywhere; }
 .h5-app-account { display:grid; place-items:center; color:#fff; width:44px; min-height:44px; font-size:24px; text-decoration:none; }
 .h5-app-nav { position:fixed; bottom:0; left:0; right:0; z-index:1030; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:5px max(6px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left)); background:#fff; border-top:1px solid #dce3ef; box-shadow:0 -3px 16px #16325b0a; }
+.h5-app-nav-readonly { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .h5-app-nav-item { min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:4px 2px; color:#526078; text-decoration:none; font-size:12px; line-height:1.35; }
 .h5-app-nav-item i { font-size:23px; line-height:1.2; }
 .h5-app-nav-item.active { color:#174fac; font-weight:700; }
