@@ -455,7 +455,7 @@ textarea.form-control {
         </a>
     </div>
     {% else %}
-    <div class="d-flex gap-2 flex-wrap">
+    <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
         {% if production_draft_only %}
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存草稿
@@ -469,7 +469,7 @@ textarea.form-control {
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存
         </button>
-        <button type="button" class="btn btn-success" onclick="submitForm(true)">
+        <button type="button" class="btn btn-success" data-wms-save-new onclick="submitForm(true)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
         {% endif %}
@@ -1226,10 +1226,6 @@ function handleOtherOrderToolbar(action, ev) {
         exportDetailRows();
         return;
     }
-    if (action === 'import-export-template') {
-        showImportTemplateHint();
-        return;
-    }
     if (action === 'smart-share') {
         // BUG-2026-09-15-002：原提示引导用户去列表页找分享入口，但列表页并无该按钮。
         // 真实能力：①单据详情页全局操作栏「智能分享」生成图片；
@@ -1273,10 +1269,6 @@ function exportDetailRows() {
     a.download = '其他出库单明细.csv';
     a.click();
     URL.revokeObjectURL(url);
-}
-
-function showImportTemplateHint() {
-    showToast('当前支持粘贴导入：物料编码、数量、单价（从 Excel 复制后点击「导入」粘贴）', 'info', 3600);
 }
 
 let outOrderSubmitting = false;
@@ -1436,7 +1428,9 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
             if (saved.order_no) document.querySelector('[name="order_no"]').value = saved.order_no;
             if (!completeAfterSave) {
                 showToast('草稿保存成功', 'success');
-                window.location.href = saveAndNew ? returnAddUrl : `/out_order/${saved.id}`;
+                const destination = saveAndNew ? (saved.return_add_url || returnAddUrl) : `/out_order/${saved.id}`;
+                window.location.href = typeof preserveEmbeddedUrl === 'function'
+                    ? preserveEmbeddedUrl(destination) : destination;
                 return;
             }
             return WMS.api.postRaw(`/out_order/${saved.id}/complete`, {}).then(done => {
@@ -1447,7 +1441,9 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
                             ? preserveEmbeddedUrl(returnAddUrl) : returnAddUrl;
                         return;
                     }
-                    window.location.href = `/out_order/${saved.id}`;
+                    const detailUrl = `/out_order/${saved.id}`;
+                    window.location.href = typeof preserveEmbeddedUrl === 'function'
+                        ? preserveEmbeddedUrl(detailUrl) : detailUrl;
                 } else {
                     // Keep the saved ID and write lock until the operator opens the recovery link.
                     showDocumentCompletionIssue(`/out_order/${saved.id}`, done);
@@ -1831,7 +1827,7 @@ function showPasteModal() {
     modal.innerHTML = `
         <div style="background:white;border-radius:8px;padding:24px;width:600px;max-width:90%;max-height:80vh;display:flex;flex-direction:column;">
             <h5 style="margin:0 0 16px 0;font-size:16px;font-weight:600;">Excel粘贴导入</h5>
-            <p style="color:#666;font-size:13px;margin:0 0 12px 0;">从Excel复制多行数据（格式：物料编码  数量  单价），粘贴到下方：</p>
+            <p style="color:#666;font-size:13px;margin:0 0 12px 0;">从 Excel 复制数据后粘贴到下方，可以带模板表头。列顺序为物料编码、数量、单价，单价可留空。</p>
             <textarea id="pasteArea" style="flex:1;min-height:200px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:monospace;resize:vertical;" placeholder="示例：\nM001    100    5.50\nM002    200    3.00\nM003    50     10.00"></textarea>
             <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
                 <button type="button" class="btn btn-secondary" onclick="document.getElementById('pasteModal').remove()">取消</button>
@@ -1853,14 +1849,21 @@ async function parsePastedData() {
     if (!warehouseContext || WMS.materialCache.isRefreshing(materials)) {
         showToast('请先选择仓库并等待库存刷新完成，再导入', 'warning'); return;
     }
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    const splitRow = line => (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/)).map(s => s.trim());
+    const headers = ['物料编码', '数量', '单价'];
+    const firstRow = splitRow(lines[0]);
+    const hasHeader = firstRow.length === headers.length && headers.every((label, index) => label === firstRow[index]);
+    if (hasHeader && lines.length === 1) {
+        showToast('请填写物料明细后再粘贴', 'warning');
+        return;
+    }
     if (button) button.disabled = true;
     pasteArea.readOnly = true;
-    const lines = text.split(/\r?\n/).filter(line => line.trim());
     const failedLines = [];
     const failList = [];
     const parsed = [];
     let successCount = 0;
-    const splitRow = line => (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/)).map(s => s.trim());
 
     const reject = (line, idx, message) => {
         failedLines.push(line);
@@ -1868,6 +1871,7 @@ async function parsePastedData() {
     };
     try {
         lines.forEach((line, idx) => {
+            if (idx === 0 && hasHeader) return;
             const parts = splitRow(line);
             if (parts.length < 2 || !parts[0]) { reject(line, idx, '请填写物料编码和数量'); return; }
             const code = parts[0];

@@ -2244,7 +2244,7 @@ function openAdd(module) {
     var addTypes = module.key === 'in_order'
         ? { '采购入库': 'purchase_in', '产品入库': 'product', '其他入库': 'other_in', '销售退货入库': 'sales_return' }
         : module.key === 'out_order'
-            ? { '领料单': 'requisition', '销售出库': 'sale', '其他出库': 'other_out', '采购退货出库': 'purchase_return' }
+            ? { '销售出库': 'sale', '其他出库': 'other_out', '采购退货出库': 'purchase_return' }
             : {};
     if (addTypes[businessType]) {
         openUrl(preserveEmbeddedUrl(module.addUrl + '?type=' + addTypes[businessType]));
@@ -2386,6 +2386,14 @@ async function deleteCurrent(module) {
     // Preserve the exact confirmed target even if the page changes its selection/module.
     var target = { deleteUrl: module.deleteUrl, detailDeleteUrl: module.detailDeleteUrl };
     var rawListUrl = module.listUrl || window.location.pathname;
+    if (module.key === 'in_order' || module.key === 'out_order') {
+        if (isWmsListPage(module)) {
+            rawListUrl = window.location.pathname + window.location.search;
+        } else {
+            var backLink = document.querySelector('a[data-wms-back]');
+            if (backLink) rawListUrl = backLink.getAttribute('href');
+        }
+    }
     var listUrl = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(rawListUrl) : rawListUrl;
     return runWmsDeleteAction(async function(navigate) {
         var confirmed = await showConfirm('确定删除选中的 ' + ids.length + ' 条记录吗？', { title: '删除确认' });
@@ -2494,7 +2502,7 @@ function showImportModalForModule(module) {
         '<div class="modal fade" id="cbGlobalImportModal" tabindex="-1">' +
         '<div class="modal-dialog"><div class="modal-content">' +
         '<div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> 导入</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>' +
-        '<div class="modal-body"><input type="file" class="form-control" id="cbGlobalImportFile" accept=".xlsx,.xls"><div class="form-text mt-2">建议先下载导入模板，按模板格式填写后导入。</div></div>' +
+        '<div class="modal-body"><input type="file" class="form-control" id="cbGlobalImportFile" accept=".xlsx"><div class="form-text mt-2">请按模板填写 .xlsx 文件。旧版 .xls 请另存为 .xlsx 后导入。</div></div>' +
         '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" id="cbGlobalImportSubmit">导入</button></div>' +
         '</div></div></div>';
     document.body.insertAdjacentHTML('beforeend', html);

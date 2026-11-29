@@ -26,7 +26,7 @@
             </button>
             <form id="checkImportForm" action="/check/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" id="checkImportFile" name="file" accept=".xlsx,.xls" onchange="submitDocumentImport('checkImportForm', 'checkImportFile')">
+                <input type="file" id="checkImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('checkImportForm', 'checkImportFile')">
             </form>
         </div>
         {% endif %}

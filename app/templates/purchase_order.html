@@ -26,7 +26,7 @@
             <a href="/purchase_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购单</a>
             <form id="importForm" action="/purchase_order/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" id="importFile" name="file" accept=".xlsx,.xls" onchange="submitImportForm()">
+                <input type="file" id="importFile" name="file" accept=".xlsx" onchange="submitImportForm()">
             </form>
             {% endif %}
         </div>

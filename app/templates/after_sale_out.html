@@ -23,7 +23,7 @@
             </button>
             <form id="afterSaleOutImportForm" action="/after_sale_out/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" id="afterSaleOutImportFile" aria-label="导入售后出库单Excel文件" name="file" accept=".xlsx,.xls" data-document-list-change="import">
+                <input type="file" id="afterSaleOutImportFile" aria-label="导入售后出库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
             </form>
         </div>
         {% endif %}

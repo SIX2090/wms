@@ -22,6 +22,28 @@ from flask_login import login_required
 from utils import require_role
 
 
+def _other_order_paste_template(*, inbound):
+    from openpyxl import Workbook
+    from app import get_system_setting_bool
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = '其他入库粘贴模板' if inbound else '其他出库粘贴模板'
+    columns = ['物料编码', '数量', '单价']
+    sheet.column_dimensions['A'].number_format = '@'
+    if inbound:
+        if get_system_setting_bool('batch_management_enabled'):
+            columns.append('批次号')
+            sheet.column_dimensions['D'].number_format = '@'
+        columns.append('有效期')
+    sheet.append(columns)
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    filename = 'other_in_order_paste_template.xlsx' if inbound else 'other_out_order_paste_template.xlsx'
+    return send_file(output, download_name=filename, as_attachment=True)
+
+
 # no-test:reason=路由注册辅助函数，能力由 export_* 各路由测试覆盖
 def register_export_routes(app):
     @app.route('/export/template/bom')
@@ -422,6 +444,8 @@ def register_export_routes(app):
     @app.route('/export/template/in_order')
     @login_required
     def export_in_order_template():
+        if request.args.get('view') == 'detail_paste':
+            return _other_order_paste_template(inbound=True)
         from openpyxl import Workbook
         wb = Workbook()
         ws = wb.active
@@ -436,6 +460,8 @@ def register_export_routes(app):
     @app.route('/export/template/out_order')
     @login_required
     def export_out_order_template():
+        if request.args.get('view') == 'detail_paste':
+            return _other_order_paste_template(inbound=False)
         from openpyxl import Workbook
         wb = Workbook()
         ws = wb.active

@@ -39,6 +39,14 @@ from utils import get_default_print_template, print_token_or_login_required, req
 from utils import round_money_product
 
 
+_OUT_ORDER_URLS = {
+    '领料单': ('/out_order/add', '/out_order'),
+    '销售出库': ('/out_order/add?type=sale', '/out_order?type=sale'),
+    '其他出库': ('/other_out_order/add', '/other_out_order'),
+    '采购退货出库': ('/out_order/add?type=purchase_return', '/out_order?type=purchase_return'),
+}
+
+
 def _load_out_order_for_print(order_id):
     """预加载出库单打印/导出常用关联对象，避免逐行触发 N+1 查询。"""
     from sqlalchemy.orm import joinedload, selectinload
@@ -533,7 +541,9 @@ def register_out_order_routes(app):
                 source_order = item.source_sales_order_item.sales_order
                 source_sales_orders[source_order.id] = source_order
         push_source = _active_outbound_allocations(order).first()
-        return render_template('out_order_detail.html', order=order, box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
+        return render_template('out_order_detail.html', order=order,
+                               return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
+                               box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order/<int:id>/update', methods=['POST'])
@@ -709,6 +719,7 @@ def register_out_order_routes(app):
                 prefill_warehouse = stock_warehouse.name
         stock_map = get_warehouse_stock_quantities(stock_warehouse) if stock_warehouse else None
         entry_type = '其他出库' if is_other_out else ('销售出库' if is_sale_order else ('采购退货出库' if is_purchase_return else '领料单'))
+        return_add_url, return_list_url = _OUT_ORDER_URLS[entry_type]
         return render_template('out_order_add.html',
                              materials=[serialize_material_with_stock(material, stock_warehouse, stock_map)
                                         for material in materials],
@@ -729,8 +740,8 @@ def register_out_order_routes(app):
                              # 原本 page_title="新增销售单"会让用户误以为是新建销售订单，改为"新增销售出库单"
                              page_title=('编辑' if order else '新增') + _out_order_title(entry_type),
                              party_label='客户/领用单位' if is_other_out else ('客户名称' if is_sale_order else ('退货供应商' if is_purchase_return else '领料部门')),
-                             return_list_url='/other_out_order' if is_other_out else '/out_order',
-                             return_add_url='/other_out_order/add' if is_other_out else ('/out_order/add?type=purchase_return' if is_purchase_return else '/out_order/add'),
+                             return_list_url=return_list_url,
+                             return_add_url=return_add_url,
                              prefill={
                                  'warehouse': prefill_warehouse,
                                  'location': order.location if order else (request.args.get('location') or '').strip(),
@@ -1167,7 +1178,11 @@ def register_out_order_routes(app):
                     return jsonify({'status': 'error', 'msg': '采购退货必须关联来源采购入库单（如需免关联，请在系统设置关闭「采购退货必须关联订单」）'}), 400
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+                result = {
+                    'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no,
+                    'return_add_url': _OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[0],
+                }
+                stage_document_response(result)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
@@ -1176,7 +1191,7 @@ def register_out_order_routes(app):
 
             log_operation(f'保存{order.business_type or "领料单"}', f'出库单：{order_no}', 'out_order', order.id)
             app.logger.info(f'领料单创建成功：{order.order_no}')
-            return jsonify({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+            return jsonify(result)
         except Exception as e:
             db.session.rollback()
             app.logger.exception(f'保存出库单失败: {e}')

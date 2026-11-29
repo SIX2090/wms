@@ -25,7 +25,7 @@
                 <a href="/subcontract/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
                 <form id="subcontractImportForm" action="/subcontract/import" method="post" enctype="multipart/form-data" class="d-none">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="file" id="subcontractImportFile" name="file" accept=".xlsx,.xls" onchange="submitDocumentImport('subcontractImportForm', 'subcontractImportFile')">
+                    <input type="file" id="subcontractImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractImportForm', 'subcontractImportFile')">
                 </form>
             </div>
             {% endif %}

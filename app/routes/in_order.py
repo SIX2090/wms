@@ -50,6 +50,14 @@ from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
 
 
+_IN_ORDER_LIST_URLS = {
+    '采购入库': '/in_order?type=purchase_in',
+    '产品入库': '/in_order?type=product_in',
+    '其他入库': '/other_in_order',
+    '销售退货入库': '/in_order?type=sales_return',
+}
+
+
 def _load_in_order_for_print(order_id):
     """预加载入库单打印/导出常用关联对象，避免逐行触发 N+1 查询。"""
     from sqlalchemy.orm import joinedload, selectinload
@@ -723,6 +731,7 @@ def register_in_order_routes(app):
         return render_template(
             'in_order_detail.html',
             order=order,
+            return_list_url=_IN_ORDER_LIST_URLS.get(order.business_type, '/in_order'),
             is_reverted_draft=is_reverted_draft,
             has_purchase_reservation=has_purchase_reservation,
             suppliers=suppliers,
@@ -1188,7 +1197,7 @@ def register_in_order_routes(app):
                              supplier_required=not (is_product_in or is_other_in),
                              party_field='customer_id' if (is_other_in or is_sales_return) else 'supplier_id',
                              party_label='退货客户' if is_sales_return else ('客户' if is_other_in else ('生产来源' if is_product_in else '供应商')),
-                             return_list_url='/other_in_order' if is_other_in else '/in_order',
+                             return_list_url=_IN_ORDER_LIST_URLS[business_type],
                              return_add_url='/other_in_order/add' if is_other_in else ('/in_order/add?type=product' if is_product_in else ('/in_order/add?type=sales_return' if is_sales_return else '/in_order/add')),
                              source_purchase_order_id=source_purchase_order_id,
                              source_sales_order_id=source_sales_order_id,

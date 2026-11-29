@@ -582,10 +582,6 @@ function handleOtherOrderToolbar(action, ev) {
         exportDetailRows();
         return;
     }
-    if (action === 'import-export-template') {
-        showImportTemplateHint();
-        return;
-    }
     if (action === 'smart-share') {
         // BUG-2026-09-15-002：原提示引导用户去列表页找分享入口，但列表页并无该按钮。
         // 真实能力：①单据详情页全局操作栏「智能分享」生成图片；
@@ -643,10 +639,6 @@ function exportDetailRows() {
     a.download = businessType + '单明细.csv';
     a.click();
     URL.revokeObjectURL(url);
-}
-
-function showImportTemplateHint() {
-    showToast('粘贴导入支持：物料编码、数量、单价、' + (receiptPage.batchManagementEnabled ? '批次号、' : '') + '有效期（从 Excel / WPS 复制后粘贴）', 'info', 3600);
 }
 
 function clearInOrderValidation() {
@@ -877,7 +869,9 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         if (!completeAfterSave) {
             showToast('草稿保存成功', 'success');
             if (typeof clearDraft === 'function') clearDraft();
-            window.location.href = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
+            const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
+            window.location.href = typeof preserveEmbeddedUrl === 'function'
+                ? preserveEmbeddedUrl(destination) : destination;
             return;
         }
 
@@ -886,8 +880,10 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
                 if (completeRes && completeRes.status === 'success') {
                     showToast(completeRes.auto_requisition_id ? completeRes.msg : '完成入库成功，库存已更新', 'success');
                     if (typeof clearDraft === 'function') clearDraft();
-                    window.location.href = businessType === '采购入库' ? '/in_order/add' :
+                    const destination = businessType === '采购入库' ? '/in_order/add' :
                         (saveAndNew ? returnAddUrl : `/in_order/${data.id}`);
+                    window.location.href = typeof preserveEmbeddedUrl === 'function'
+                        ? preserveEmbeddedUrl(destination) : destination;
                 } else {
                     showDocumentCompletionIssue(`/in_order/${data.id}`, completeRes);
                 }
@@ -1206,7 +1202,7 @@ function showPasteModal() {
     modal.innerHTML = `
         <div style="background:white;border-radius:8px;padding:24px;width:600px;max-width:90%;max-height:80vh;display:flex;flex-direction:column;">
             <h5 style="margin:0 0 16px 0;font-size:16px;font-weight:600;">Excel / WPS 粘贴导入</h5>
-            <p style="color:#666;font-size:13px;margin:0 0 8px 0;">在 Excel / WPS 中选中单元格区域复制，粘贴到下方即可（列顺序：<b>物料编码　数量　单价　${receiptPage.batchManagementEnabled ? '批次号　' : ''}有效期</b>，单价及后续列可留空）：</p>
+            <p style="color:#666;font-size:13px;margin:0 0 8px 0;">从 Excel / WPS 复制数据后粘贴到下方，可以带模板表头。列顺序为 <b>物料编码　数量　单价　${receiptPage.batchManagementEnabled ? '批次号　' : ''}有效期</b>，单价及后续列可留空。</p>
             <p style="color:#999;font-size:12px;margin:0 0 12px 0;">有效期兼容 2026-09-01、2026/9/1、2026.9.1、2026年9月1日，以及带时间的「2026/9/1 0:00」。</p>
             <textarea id="pasteArea" style="flex:1;min-height:200px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:monospace;resize:vertical;"></textarea>
             <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
@@ -1221,9 +1217,9 @@ function showPasteModal() {
     const pasteArea = document.getElementById('pasteArea');
     pasteArea.placeholder = [
         '从 Excel 复制后直接在此粘贴，例如：',
-        ['M001', '100', '5.50', 'B20260901', '2027/6/30'].join('\t'),
+        ['M001', '100', '5.50', ...(receiptPage.batchManagementEnabled ? ['B20260901'] : []), '2027/6/30'].join('\t'),
         ['M002', '200', '3.00'].join('\t'),
-        ['M003', '50', '10.00', 'B20260903', '2026年12月31日'].join('\t'),
+        ['M003', '50', '10.00', ...(receiptPage.batchManagementEnabled ? ['B20260903'] : []), '2026年12月31日'].join('\t'),
     ].join('\n');
     WmsFormAccessibility.openPasteDialog(modal);
 }
@@ -1238,14 +1234,22 @@ async function parsePastedData() {
     if (!warehouseContext || WMS.materialCache.isRefreshing(materials)) {
         showToast('请先选择仓库并等待库存刷新完成，再导入', 'warning'); return;
     }
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    const splitRow = line => (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/)).map(s => s.trim());
+    const batchEnabled = document.documentElement?.dataset?.batchManagement !== 'off';
+    const headers = ['物料编码', '数量', '单价', ...(batchEnabled ? ['批次号'] : []), '有效期'];
+    const firstRow = splitRow(lines[0]);
+    const hasHeader = firstRow.length === headers.length && headers.every((label, index) => label === firstRow[index]);
+    if (hasHeader && lines.length === 1) {
+        showToast('请填写物料明细后再粘贴', 'warning');
+        return;
+    }
     if (button) button.disabled = true;
     pasteArea.readOnly = true;
-    const lines = text.split(/\r?\n/).filter(line => line.trim());
     const failedLines = [];
     const failList = [];
     const parsed = [];
     let successCount = 0;
-    const splitRow = line => (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/)).map(s => s.trim());
     const normalizeExpiry = (raw) => {
         let s = String(raw || '').trim();
         if (!s) return '';
@@ -1268,6 +1272,7 @@ async function parsePastedData() {
     };
     try {
         lines.forEach((line, idx) => {
+            if (idx === 0 && hasHeader) return;
             const parts = splitRow(line);
             if (parts.length < 2 || !parts[0]) { reject(line, idx, '请填写物料编码和数量'); return; }
             const code = parts[0];
@@ -1280,7 +1285,6 @@ async function parsePastedData() {
             if (price !== null && (!decimal.test(parts[2]) || !Number.isFinite(price) || price < 0)) {
                 reject(line, idx, '单价必须不小于0，最多两位小数'); return;
             }
-            const batchEnabled = document.documentElement?.dataset?.batchManagement !== 'off';
             if (!batchEnabled && parts.length > 4) { reject(line, idx, '当前列为物料编码、数量、单价、有效期'); return; }
             const batchNo = batchEnabled ? (parts[3] || '') : '';
             const expiry = normalizeExpiry(parts[batchEnabled ? 4 : 3] || '');

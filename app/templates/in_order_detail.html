@@ -232,7 +232,8 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="columnSettingsBtn" data-field-settings-table="itemTable" title="显示/隐藏及调整明细字段">
                     <i class="bi bi-layout-three-columns"></i> 栏目设置
                 </button>
-                <a href="/in_order{% if order.business_type %}?business_type={{ order.business_type|urlencode }}{% endif %}" class="btn btn-sm btn-outline-secondary">
+                {% set back_base = return_list_url or '/in_order' %}
+                <a data-wms-back href="{{ back_base }}{% if request.args.get('embedded') == '1' %}{{ '&' if '?' in back_base else '?' }}embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
                     <i class="bi bi-arrow-left"></i> 返回
                 </a>
             </div>
@@ -1490,11 +1491,7 @@ function doDeleteIn(id, showToastFn) {
         if (res.status === 'success') {
             if (showToastFn) showToastFn('删除成功', 'success');
             setTimeout(function() {
-                if (window.parent && window.parent.WmsTabs) {
-                    window.parent.WmsTabs.open('/in_order', '采购入库');
-                } else {
-                    location.href = '/in_order';
-                }
+                location.href = preserveEmbeddedUrl(document.querySelector('a[data-wms-back]').getAttribute('href'));
             }, 600);
         } else {
             if (showToastFn) showToastFn(res.msg || '删除失败', 'danger');

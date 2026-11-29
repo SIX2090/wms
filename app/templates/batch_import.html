@@ -19,6 +19,7 @@
     </div>
     {% endif %}
 </div>
+<p class="text-muted small">请上传 .xlsx 文件。旧版 .xls 请另存为 .xlsx 后导入。</p>
 
 {% if current_user.role in ['admin', 'warehouse'] %}
 <div class="row">
@@ -32,7 +33,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入物料</button>
                     <a href="/export/template/material" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -57,7 +58,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入入库单</button>
                     <a href="/export/template/in_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -82,7 +83,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入领料单</button>
                     <a href="/export/template/out_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -102,7 +103,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入分类</button>
                     <a href="/category/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -122,7 +123,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <!-- P1-B 两段式：先预检（不落库），看清结果再确认导入 -->
                     <button type="button" class="btn btn-outline-primary btn-sm" id="openingStockPrecheckBtn" onclick="precheckOpeningStock()">
@@ -158,7 +159,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入单位</button>
                     <a href="/unit/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -178,7 +179,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入供应商</button>
                     <a href="/supplier/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -203,7 +204,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入员工</button>
                     <a href="/employee/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -223,7 +224,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入BOM</button>
                     <a href="/export/template/bom" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -243,7 +244,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入仓库</button>
                     <a href="/warehouse/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -268,7 +269,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入部门</button>
                     <a href="/department/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
@@ -288,7 +289,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入客户</button>
                     <a href="/customer/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>

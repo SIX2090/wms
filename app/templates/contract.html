@@ -223,11 +223,12 @@
             </div>
             <div class="modal-body">
                 <p class="text-muted small mb-2">合同编号、工程名称必填。状态和备注为选填列，更新时未提供的列保留原值。</p>
+                <p class="text-muted small mb-2">请上传 .xlsx 文件。旧版 .xls 请另存为 .xlsx 后导入。</p>
                 <form id="importForm" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
-                        <input type="file" class="form-control" name="file" accept=".xlsx,.xls" required>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <a href="/contract/download_template" class="btn btn-sm btn-outline-secondary">
                         <i class="bi bi-download"></i> 下载模板

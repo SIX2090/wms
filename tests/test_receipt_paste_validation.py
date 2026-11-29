@@ -91,7 +91,7 @@ function showToast(){} function alert(){} function calcAmount(){} function calcT
 
 
 def _run_paste(page, text, fail=False, repeat=False, cancel=False, doc_type='requisition',
-               warehouse='仓库A', switch=False, refreshing=False):
+               warehouse='仓库A', switch=False, refreshing=False, batch_enabled=True, material_code='M1'):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js required')
@@ -107,9 +107,10 @@ const pasteArea={value:TEXT,isConnected:true,readOnly:false};
 const warehouseField={value:WAREHOUSE,selectedOptions:[{textContent:WAREHOUSE}]};
 const button={disabled:false}; const result={textContent:'',style:{}};
 const modal={remove(){removed=true;},appendChild(){}};
-const document={getElementById(id){return {pasteArea,pasteModal:modal,pasteImportResult:result}[id];},
+const document={documentElement:{dataset:{batchManagement:BATCH_ENABLED ? 'on' : 'off'}},
+ getElementById(id){return {pasteArea,pasteModal:modal,pasteImportResult:result}[id];},
  querySelector(s){return s.startsWith('[name="warehouse') ? warehouseField : s.includes('last-child') ? rows.at(-1) : button;},createElement(){return result;}};
-const materials=[{code:'M1',price:12}];
+const materials=[{code:MATERIAL_CODE,price:12}];
 const docType=DOC_TYPE;
 const WMS={api:{get:async url=>{calls.push(url);if(FAIL)throw new Error('network');if(CANCEL)pasteArea.isConnected=false;
  const stock=new URL('http://fixture'+url).searchParams.get('warehouse')==='仓库A' ? 10 : new URL('http://fixture'+url).searchParams.get('warehouse')==='仓库B' ? 90 : 100;
@@ -124,10 +125,10 @@ function createRow(){return addNewRow();}
 function calcAmount(){} function calcTotal(){} function calcRow(){} function updateCheckDiff(){}
 function formatQtyTrim(q){return String(Number(q.toFixed(2)));}
 function formatQty(q){return String(Number(q.toFixed(2)));}
-''' .replace('TEXT', json.dumps(text)).replace('FAIL', json.dumps(fail)).replace('CANCEL',json.dumps(cancel)).replace('DOC_TYPE',json.dumps(doc_type)).replace('WAREHOUSE',json.dumps(warehouse)).replace('SWITCH',json.dumps(switch)) + '\nconst window={WMS};\n' + (ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8') + '\nWMS.materialCache.isRefreshing=()=>'+json.dumps(refreshing)+';\n' + function + r'''
+''' .replace('TEXT', json.dumps(text)).replace('FAIL', json.dumps(fail)).replace('CANCEL',json.dumps(cancel)).replace('DOC_TYPE',json.dumps(doc_type)).replace('WAREHOUSE',json.dumps(warehouse)).replace('SWITCH',json.dumps(switch)).replace('BATCH_ENABLED', json.dumps(batch_enabled)).replace('MATERIAL_CODE', json.dumps(material_code)) + '\nconst window={WMS};\n' + (ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8') + '\nWMS.materialCache.isRefreshing=()=>'+json.dumps(refreshing)+';\n' + function + r'''
 const first=parsePastedData();
 Promise.all([first,REPEAT ? parsePastedData() : Promise.resolve()]).then(()=>process.stdout.write(JSON.stringify({
- rows:rows.map(r=>({code:r.querySelector('.material-code').value,qty:r.querySelector('.material-qty').value||r.querySelector('.line-qty').value||r.querySelector('.adjust-qty').value||r.querySelector('.actual-stock').value,price:r.querySelector('.material-price').value,stock:r.querySelector('.material-stock').value})),
+ rows:rows.map(r=>({code:r.querySelector('.material-code').value,qty:r.querySelector('.material-qty').value||r.querySelector('.line-qty').value||r.querySelector('.adjust-qty').value||r.querySelector('.actual-stock').value,price:r.querySelector('.material-price').value,stock:r.querySelector('.material-stock').value,batch:r.querySelector('.material-batch-no').value,expiry:r.querySelector('.material-expiry').value})),
  calls,removed,text:pasteArea.value,disabled:button.disabled,cachedCodes:materials.map(m=>m.code)
 }))).catch(err=>{process.stderr.write(String(err));process.exitCode=1;});
 '''.replace('REPEAT',json.dumps(repeat))

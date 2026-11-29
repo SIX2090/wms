@@ -23,7 +23,7 @@
                 </button>
                 <form id="subcontractIssueImportForm" action="/subcontract_issue/import" method="post" enctype="multipart/form-data" class="d-none">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="file" id="subcontractIssueImportFile" name="file" accept=".xlsx,.xls" onchange="submitDocumentImport('subcontractIssueImportForm', 'subcontractIssueImportFile')">
+                    <input type="file" id="subcontractIssueImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractIssueImportForm', 'subcontractIssueImportFile')">
                 </form>
                 {% endif %}
             </div>

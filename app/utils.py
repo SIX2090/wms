@@ -312,8 +312,8 @@ def recalculate_order_total(order):
 
 
 # ==================== 打印模板工具 ====================
-# Excel 导入允许的文件扩展名白名单
-ALLOWED_EXCEL_EXTENSIONS = {'.xlsx', '.xls'}
+# 服务端 Excel 导入使用 openpyxl。
+ALLOWED_EXCEL_EXTENSIONS = {'.xlsx'}
 
 
 def validate_excel_extension(filename):
@@ -326,8 +326,10 @@ def validate_excel_extension(filename):
     if not filename:
         return False, '请选择要导入的文件'
     ext = os.path.splitext(filename)[1].lower()
+    if ext == '.xls':
+        return False, '旧版 .xls 文件请用 Excel 或 WPS 另存为 .xlsx 后重新导入'
     if ext not in ALLOWED_EXCEL_EXTENSIONS:
-        return False, f'仅支持 Excel 文件（.xlsx 或 .xls），当前文件类型：{ext or "未知"}'
+        return False, f'仅支持 .xlsx 格式，当前文件类型：{ext or "未知"}'
     return True, ''
 
 

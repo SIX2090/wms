@@ -1368,8 +1368,8 @@ body.wms-doc-entry .embedded-content {
     letter-spacing: 0 !important;
 }
 
-body.cb-form-actionbar .wms-entry-header.page-header > .d-flex:last-child,
-body.cb-form-actionbar .wms-entry-header.page-header > div:last-child {
+body.cb-form-actionbar .wms-entry-header.page-header > div:last-child:not(.wms-entry-secondary-actions),
+body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new]) {
     display: none !important;
 }
 

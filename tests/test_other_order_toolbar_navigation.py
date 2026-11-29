@@ -34,7 +34,7 @@ def test_unimplemented_navigation_is_disabled_with_guidance(mode, order_id):
         assert 'disabled' in controls.buttons[action]
         assert '查找单据' in controls.buttons[action]['title']
     assert 'disabled' not in controls.buttons['save']
-    assert controls.links[0]['href'] == '/other_' + mode + '_order'
+    assert [link['href'] for link in controls.links if 'data-wms-back' in link] == ['/other_' + mode + '_order']
 
 
 @pytest.mark.parametrize('mode', ['in', 'out'])
@@ -44,4 +44,4 @@ def test_explicit_return_url_keeps_its_filter_query(mode):
     url = '/other_' + mode + '_order?warehouse_id=2&search=M8'
     controls = Controls(env.get_template('_other_order_toolbar.html').render(
         toolbar_mode=mode, order_id=7, return_list_url=url))
-    assert controls.links[0]['href'] == url
+    assert [link['href'] for link in controls.links if 'data-wms-back' in link] == [url]

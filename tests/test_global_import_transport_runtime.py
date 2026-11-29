@@ -26,7 +26,7 @@ const file={name:'synthetic.xlsx'},input={disabled:false,files:mode==='no_file'?
 const submit={disabled:false,addEventListener:(e,fn)=>handlers.click=fn};
 const modalEl={remove(){removed++;}};
 const document={querySelector:()=>({content:'fixture-csrf'}),getElementById:id=>id==='cbGlobalImportModal'?(inserted?modalEl:null):id==='cbGlobalImportFile'?input:submit,
-body:{insertAdjacentHTML:(pos,html)=>{inserted++;assert(html.includes('data-bs-dismiss="modal"'),'manual dismiss remains available');assert(html.includes('accept=".xlsx,.xls"'));}}};
+body:{insertAdjacentHTML:(pos,html)=>{inserted++;assert(html.includes('data-bs-dismiss="modal"'),'manual dismiss remains available');assert(html.includes('accept=".xlsx"')&&html.includes('旧版 .xls 请另存为 .xlsx'));}}};
 class TestFormData{constructor(){if(mode==='form_error')throw Error('synthetic FormData error');this.values=[];}append(k,v){assert.equal(input.disabled,false,'capture file before disabling input');this.values.push([k,v]);}}
 const ctx={URL,URLSearchParams,Headers,FormData:TestFormData,document,showToast:(m,t)=>messages.push({m,t}),confirm:()=>false,
 bootstrap:{Modal:class{show(){shown++;}hide(){hidden++;}}},location:{pathname:p.path,href:'original',reload(){reloads++;}},setTimeout:(fn,delay)=>timers.push({fn,delay}),
