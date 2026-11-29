@@ -1799,6 +1799,23 @@ function batchDelete(url, tableId) {
     }, '操作失败');
 }
 
+function setupColumnResizeClickGuard() {
+    const resizeHandle = 'thead th .cb-col-resizer, thead th .col-resize, thead th .resize-handle';
+    let pressedResizeHandle = false;
+    document.addEventListener('mousedown', function(event) {
+        if (event.button === 0) {
+            pressedResizeHandle = Boolean(event.target.closest?.(resizeHandle));
+        }
+    }, true);
+    document.addEventListener('click', function(event) {
+        // Resizing can move the handle, so the browser may dispatch the click to the header.
+        if (!pressedResizeHandle || event.detail === 0) return;
+        pressedResizeHandle = false;
+        event.preventDefault();
+        event.stopPropagation();
+    }, true);
+}
+
 function setupSortableHeaders() {
     document.querySelectorAll('.sortable-header[data-sortable]').forEach(function(th) {
         if (th.querySelector('.bi-caret-up-fill, .bi-caret-down-fill')) {
@@ -4048,6 +4065,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // 刷新下拉框
     if (window.WmsRefreshDropdowns) window.WmsRefreshDropdowns();
 
+    setupColumnResizeClickGuard();
     setupSortableHeaders();
     document.querySelectorAll('table[data-detail-sort]').forEach(setupDetailRowSorting);
     insertGlobalActionBar();
