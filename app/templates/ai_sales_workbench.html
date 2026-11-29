@@ -9,7 +9,9 @@
             <div class="text-muted small">7 类销售履约跟进队列整合：待发货、逾期未发货、部分停滞、缺货待核对、客户催发货话术、合并发货候选、客户跟进清单。只读展示，不自动发送催发货话术或执行写操作。</div>
         </div>
         <div class="d-flex gap-2">
-            <a class="btn btn-outline-secondary btn-sm" href="/ai/ops">返回运维看板</a>
+            {% if current_user.role == 'admin' %}
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ai_ops_dashboard') }}">返回运维看板</a>
+            {% endif %}
             <button class="btn btn-outline-primary btn-sm" onclick="loadWorkbench()">
                 <i class="bi bi-arrow-clockwise"></i> 刷新
             </button>

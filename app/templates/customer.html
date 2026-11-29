@@ -1,13 +1,16 @@
 {% extends "base.html" %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
+{% set can_manage_customers = current_user.role in ('admin', 'warehouse') %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}客户管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_customers %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-people"></i> 客户管理</h2>
     <div class="d-flex gap-2">
+        {% if can_manage_customers %}
         <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
             <i class="bi bi-plus-lg"></i> 新增客户
         </button>
@@ -17,6 +20,7 @@
         <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
             <i class="bi bi-upload"></i> 导入
         </button>
+        {% endif %}
         <a href="/customer/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
             <i class="bi bi-download"></i> 导出
         </a>
@@ -73,7 +77,7 @@
         <table class="table table-bordered table-hover" id="customerTable">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll"></th>
+                    {% if can_manage_customers %}<th width="50"><input type="checkbox" id="checkAll"></th>{% endif %}
                     {{ sort_th('ID', 'id', sort_by, sort_order) }}
                     {{ sort_th('客户编号', 'code', sort_by, sort_order) }}
                     {{ sort_th('客户名称', 'name', sort_by, sort_order) }}
@@ -81,13 +85,13 @@
                     {{ sort_th('电话', 'phone', sort_by, sort_order) }}
                     <th>地址</th>
                     {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                    <th>操作</th>
+                    {% if can_manage_customers %}<th>操作</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
                 {% for customer in customers %}
                 <tr>
-                    <td><input type="checkbox" class="check-item" value="{{ customer.id }}"></td>
+                    {% if can_manage_customers %}<td><input type="checkbox" class="check-item" value="{{ customer.id }}"></td>{% endif %}
                     <td>{{ customer.id }}</td>
                     <td>{{ customer.code }}</td>
                     <td>{{ customer.name }}</td>
@@ -95,6 +99,7 @@
                     <td>{{ customer.phone or '-' }}</td>
                     <td>{{ customer.address or '-' }}</td>
                     <td>{{ customer.created_at.strftime('%Y-%m-%d') if customer.created_at else '-' }}</td>
+                    {% if can_manage_customers %}
                     <td>
                         <button class="btn btn-sm btn-outline-primary me-1" onclick="editCustomer({{ customer.id }})" aria-label="编辑客户 {{ customer.name }}" title="编辑客户">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
@@ -103,15 +108,17 @@
                             <i class="bi bi-trash" aria-hidden="true"></i>
                         </button>
                     </td>
+                    {% endif %}
                 </tr>
                 {% else %}
-                <tr><td colspan="9" class="text-center text-muted">暂无数据，请添加客户</td></tr>
+                <tr><td colspan="{{ 9 if can_manage_customers else 7 }}" class="text-center text-muted">暂无客户数据</td></tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
 </div>
 
+{% if can_manage_customers %}
 <div class="modal fade" id="addModal">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -192,9 +199,11 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
+{% if can_manage_customers %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     initCheckAll('customerTable');
@@ -313,4 +322,5 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 </script>
+{% endif %}
 {% endblock %}

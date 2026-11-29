@@ -93,11 +93,13 @@ def register_report_routes(app):
     @login_required
     def report():
         from app import REPORT_DEFINITIONS, REPORT_TYPE_ORDER, get_default_warehouse, _get_report_definition
+        can_view_purchase_reports = current_user.role in _PURCHASE_REPORT_ALLOWED_ROLES
         report_cards = [
             {'report_type': 'material_movement', **_get_report_definition('material_movement')}
             if report_type == 'summary' else
             {'report_type': report_type, **REPORT_DEFINITIONS[report_type]}
             for report_type in REPORT_TYPE_ORDER
+            if can_view_purchase_reports or report_type not in _PURCHASE_ONLY_REPORTS
         ]
         # BUG-2026-09-07-009：卡片「导出」需要默认仓库上下文——
         # 显式带 warehouse_id 导出（与报表仓库必填规则一致），
