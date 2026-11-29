@@ -175,6 +175,10 @@
                     <option value="销售退货入库">销售退货入库</option>
                 </select>
             </div>
+            <div class="col-md-3">
+                <label for="batch_no" class="form-label">批次号</label>
+                <input id="batch_no" name="batch_no" type="text" class="form-control" maxlength="50" placeholder="输入完整批次号">
+            </div>
             {% endif %}
 
             {% if report_type == 'out_detail' %}

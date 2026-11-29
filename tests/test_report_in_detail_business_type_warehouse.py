@@ -15,9 +15,11 @@ from __future__ import annotations
 import os
 import sys
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "app"
@@ -135,6 +137,54 @@ def test_in_detail_report_includes_all_business_types_and_wh_code(client):
     assert ("IN-002", "产品入库") in types
     assert ("IN-003", "其他入库") in types
     assert data.get("total") == 3, f"期望3条记录，实际 {data.get('total')}"
+
+
+def test_in_detail_traces_exact_batch_and_recorded_expiry(client):
+    batch = 'LOT_10%'
+    expiry = date(2027, 6, 30)
+    with app_module.app.app_context():
+        warehouse = Warehouse.query.filter_by(code='WH001').one()
+        other = Warehouse(code='WH002', name='二号仓库', status='active')
+        db.session.add(other)
+        for order_no, recorded_batch in [('IN-001', batch + '1'), ('IN-002', batch), ('IN-003', batch)]:
+            order = InOrder.query.filter_by(order_no=order_no).one()
+            item = InOrderItem.query.filter_by(in_order_id=order.id).one()
+            item.batch_no = recorded_batch
+            if order_no == 'IN-002':
+                item.expiry_date = expiry
+            elif order_no == 'IN-003':
+                order.warehouse = other.name
+        db.session.commit()
+        query = {'warehouse_id': warehouse.id, 'batch_no': ' ' + batch + ' '}
+        other_query = {**query, 'warehouse_id': other.id}
+
+    page = client.get('/report/view/in_detail')
+    assert page.status_code == 200 and 'name="batch_no"' in page.text
+    for options in ({}, {'web_print': '1'}):
+        response = client.get('/report/api/in_detail', query_string={**query, **options})
+        assert response.status_code == 200 and response.json['total'] == 1
+        row = response.json['data'][0]
+        assert (row['order_no'], row['warehouse'], row['batch_no'], row['expiry_date']) == (
+            'IN-002', 'WH001', batch, expiry.isoformat(),
+        )
+        assert client.get(row['order_url']).status_code == 200
+
+    other_rows = client.get('/report/api/in_detail', query_string=other_query).json['data']
+    assert [(row['order_no'], row['expiry_date']) for row in other_rows] == [('IN-003', '')]
+    preview = client.get('/report/in_detail/print_preview', query_string=query)
+    assert preview.status_code == 200 and '有效期' in preview.text and expiry.isoformat() in preview.text
+    assert 'IN-002' in preview.text and 'IN-001' not in preview.text and 'IN-003' not in preview.text
+
+    export = client.get('/report/api/in_detail', query_string={**query, 'export': 'excel'})
+    assert export.status_code == 200
+    book = load_workbook(BytesIO(export.data), read_only=True)
+    try:
+        titles, row = book.active.values
+        assert [row[titles.index(title)] for title in ('入库单号', '批次号', '有效期')] == [
+            'IN-002', batch, expiry.isoformat(),
+        ]
+    finally:
+        book.close()
 
 
 def test_in_detail_report_business_type_filter(client):

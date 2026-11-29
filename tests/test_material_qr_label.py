@@ -56,6 +56,38 @@ def material_fixture(monkeypatch):
         db.drop_all()
 
 
+def test_material_code_change_prompts_label_replacement_and_allows_code_reuse(material_fixture):
+    client, material_id = material_fixture
+    material = client.get(f'/material/{material_id}').json['material']
+    old_code = material['code']
+    page = client.get('/material')
+    assert page.status_code == 200 and '旧编码可分配给其他物料' in page.text
+
+    def edit_code(mid, code, name, revision):
+        response = client.post(f'/material/edit/{mid}', data={
+            'code': code, 'name': name, 'edit_revision': revision,
+        })
+        assert response.status_code == 200 and response.json['status'] == 'success', response.json
+        return response.json
+
+    changed = edit_code(material_id, 'QR-NEW', material['name'], material['edit_revision'])
+    assert '请换用新编码的物料标签' in changed['msg']
+    assert client.get('/mobile/material', query_string={'code': old_code}).status_code == 404
+    updated = client.get(f'/material/{material_id}').json['material']
+    same = edit_code(material_id, 'QR-NEW', updated['name'], updated['edit_revision'])
+    assert '请换用新编码的物料标签' not in same['msg']
+
+    with app.app_context():
+        other = Material(code='QR-OTHER', name='另一物料', stock=0)
+        db.session.add(other)
+        db.session.commit()
+        other_id = other.id
+    revision = client.get(f'/material/{other_id}').json['material']['edit_revision']
+    edit_code(other_id, old_code, '另一物料', revision)
+    page = client.get('/mobile/material', query_string={'code': old_code})
+    assert page.status_code == 200 and '另一物料' in page.text
+
+
 def test_batch_label_serializes_brand_and_one_live_qr_identity(material_fixture):
     client, mid = material_fixture
     response = client.get(f'/label/batch_print?ids={mid}')

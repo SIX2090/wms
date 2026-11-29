@@ -29818,6 +29818,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'contract_no': (request.args.get('contract_no') or '').strip(),
         'project_name': (request.args.get('project_name') or '').strip(),
         'material_code': (request.args.get('material_code') or '').strip(),
+        **({'batch_no': (request.args.get('batch_no') or '').strip()} if inbound_detail else {}),
         'material_id': material_id,
         'department_id': department_id,
         'picker': (request.args.get('picker') or '').strip(),
@@ -30173,6 +30174,8 @@ def _in_detail_columns():
         {'field': 'material_code', 'title': '物料编码'},
         {'field': 'material_name', 'title': '物料名称'},
         {'field': 'spec', 'title': '规格型号'},
+        {'field': 'batch_no', 'title': '批次号'},
+        {'field': 'expiry_date', 'title': '有效期'},
         {'field': 'unit', 'title': '单位'},
         {'field': 'quantity', 'title': '数量'},
         {'field': 'price', 'title': '单价', 'type': 'money'},
@@ -30743,6 +30746,8 @@ def _in_detail_row(item):
         'material_code': material.code or '',
         'material_name': material.name or '',
         'spec': material.spec or '',
+        'batch_no': item.batch_no or '',
+        'expiry_date': item.expiry_date.isoformat() if item.expiry_date else '',
         'unit': material.unit.name if material.unit else '',
         'quantity': _safe_float(item.quantity),
         'price': _safe_float(item.price),
@@ -30801,6 +30806,8 @@ def _filtered_in_detail_query(filters):
         query = query.filter(InOrder.status == filters['status'])
     if filters.get('material_id'):
         query = query.filter(InOrderItem.material_id == filters['material_id'])
+    if filters.get('batch_no'):
+        query = query.filter(InOrderItem.batch_no == filters['batch_no'])
     material_clause = _material_filter_clause(filters.get('material_code'))
     if material_clause is not None:
         query = query.filter(material_clause)
@@ -32413,6 +32420,8 @@ _IN_DETAIL_SORT_MAP = {
     'material_code': Material.code,
     'material_name': Material.name,
     'spec': Material.spec,
+    'batch_no': InOrderItem.batch_no,
+    'expiry_date': InOrderItem.expiry_date,
     'unit': Unit.name,
     'quantity': InOrderItem.quantity,
     'price': InOrderItem.price,

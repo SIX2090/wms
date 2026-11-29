@@ -970,6 +970,8 @@ def register_material_routes(app):
         msg = '物料更新成功'
         if cascade_info:
             msg += f'，已同步更新：{"、".join(cascade_info)}'
+        if code_changed:
+            msg += '。请换用新编码的物料标签，撤下仍带旧编码的标签。'
         return jsonify({'status': 'success', 'msg': msg})
 
     @app.route('/material/batch_edit', methods=['POST'])

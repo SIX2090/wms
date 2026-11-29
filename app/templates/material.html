@@ -757,7 +757,11 @@
                             <div class="mb-3">
                                 <label class="form-label" for="edit_code">物料编码 *</label>
                                 <input type="text" class="form-control" name="code" maxlength="50" id="edit_code" required {% if not material_code_editable %}readonly{% endif %}>
-                                {% if not material_code_editable %}<div class="form-text text-muted">系统参数已禁止修改物料编码</div>{% endif %}
+                                {% if material_code_editable %}
+                                <div class="form-text">改码后请更换物料上的旧标签。旧编码可分配给其他物料。</div>
+                                {% else %}
+                                <div class="form-text text-muted">系统参数已禁止修改物料编码</div>
+                                {% endif %}
                             </div>
                         </div>
                         <div class="col-md-6">
