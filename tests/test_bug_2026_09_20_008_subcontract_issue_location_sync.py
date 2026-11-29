@@ -37,9 +37,10 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 import app as app_module  # noqa: E402
 from app import (  # noqa: E402
     LocationInventory, Material, MaterialCategory, StockTransaction,
-    SubcontractIssue, SubcontractOrder, Supplier, Unit, User, Warehouse, db,
+    SubcontractIssue, SubcontractIssueItem, SubcontractOrder, Supplier, Unit, User, Warehouse, db,
     set_system_setting,
 )
+from services import warehouse_stock_service  # noqa: E402
 
 WAREHOUSE = "主仓"
 LOCATION_KEY = "主仓"  # issue.location 为空时回退发料单仓库名（与反提交端一致）
@@ -142,14 +143,24 @@ def _loc_rows():
             material_id=mid, warehouse_id=wh_id).all()
 
 
-def test_quick_issue_syncs_location_inventory_when_enabled(client):
+def test_quick_issue_syncs_location_inventory_when_enabled(client, monkeypatch):
     """开启库位管理：发料同步扣库位账，①总账 = ②库位账（恒等式成立）。"""
     _seed_stock(with_location_row=True)
     _enable_location_mgmt(True)
     oid = _create_order()
+    material_id, _ = _ids()
+    writes = []
+    apply_stock_delta = warehouse_stock_service.apply_stock_delta
+
+    def record_stock_write(material, delta, **kwargs):
+        writes.append((material.id, delta, kwargs["warehouse"], kwargs["location"]))
+        return apply_stock_delta(material, delta, **kwargs)
+
+    monkeypatch.setattr(warehouse_stock_service, "apply_stock_delta", record_stock_write)
     resp = _quick_issue(client, oid, qty=5)
     assert resp.status_code == 200, resp.get_data(as_text=True)
     assert resp.get_json().get("status") == "success", resp.get_json()
+    assert writes == [(material_id, -5, WAREHOUSE, LOCATION_KEY)]
     assert abs(_stock() - 5) < 1e-6, "①总账应扣减到 5"
     rows = _loc_rows()
     assert len(rows) == 1, "②库位账应仍为单行（不新增、不分裂）"
@@ -198,3 +209,23 @@ def test_quick_issue_errors_instead_of_silent_when_location_missing(client):
         m = Material.query.filter_by(code="M-SC").first()
         db.session.expire(m, ["stock"])
         assert abs((m.stock or 0) - 10) < 1e-6, "报错路径必须回滚，①总账不得被扣"
+        assert StockTransaction.query.filter_by(transaction_type="subcontract_issue").count() == 0
+        assert SubcontractIssue.query.count() == 0
+        assert SubcontractIssueItem.query.count() == 0
+        assert db.session.get(SubcontractOrder, oid).status == "pending"
+
+
+def test_quick_issue_rejects_quantity_that_rounds_to_zero(client):
+    _seed_stock(with_location_row=True)
+    _enable_location_mgmt(True)
+    oid = _create_order()
+
+    resp = _quick_issue(client, oid, qty=0.001)
+
+    assert resp.status_code == 400
+    assert resp.get_json()["msg"] == "扣减数量必须大于 0"
+    assert _stock() == 10
+    assert [row.quantity for row in _loc_rows()] == [10]
+    with app_module.app.app_context():
+        assert StockTransaction.query.filter_by(transaction_type="subcontract_issue").count() == 0
+        assert SubcontractIssue.query.count() == 0
