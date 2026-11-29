@@ -11782,32 +11782,49 @@ def _ai_stage4_deep_analysis_response(message, context=None, force=False):
     return _ai_json_response(reply, [], actions[:4])
 
 def _ai_today_summary():
+    # AI_FIX_TASK: AI-C02-FIX-DAILY-SUMMARY-20261129-001
     today = date.today()
-    in_count = InOrder.query.filter_by(date=today).count()
-    out_count = OutOrder.query.filter_by(date=today).count()
-    after_sale_count = AfterSaleOutOrder.query.filter_by(date=today).count()
-    transfer_count = TransferOrder.query.filter_by(date=today).count()
-    check_count = InventoryCheck.query.filter_by(date=today).count()
-    pending_count = (
-        InOrder.query.filter_by(status='pending').count()
-        + OutOrder.query.filter_by(status='pending').count()
-        + AfterSaleOutOrder.query.filter_by(status='pending').count()
-        + TransferOrder.query.filter_by(status='pending').count()
-        + AdjustmentOrder.query.filter_by(status='pending').count()
-        + InventoryCheck.query.filter_by(status='pending').count()
-    )
-    negative_count = Material.query.filter(Material.stock < 0).count()
-    low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
-    cards = [
-        _ai_card('今日入库单', f'{in_count} 张', url_for('in_order_list')),
-        _ai_card('今日领料单', f'{out_count} 张', url_for('out_order_list')),
-        _ai_card('今日售后出库', f'{after_sale_count} 张', url_for('after_sale_out_list')),
-        _ai_card('今日调拨/盘点', f'调拨 {transfer_count} 张，盘点 {check_count} 张', url_for('transfer_list')),
-        _ai_card('待处理单据', f'{pending_count} 张', url_for('pending_documents')),
-        _ai_card('库存异常', f'负库存 {negative_count} 项，低库存 {low_count} 项', url_for('material_list', stock_filter='low')),
+    dates = {'date_start': today.isoformat(), 'date_end': today.isoformat()}
+    warehouse, _warehouse_error = resolve_request_warehouse({})
+    role = getattr(current_user, 'role', None)
+    documents = [
+        ('今日入库单', '/in_order', InOrder.query.filter_by(date=today), InOrder.warehouse),
+        ('今日售后出库', url_for('after_sale_out_list'), AfterSaleOutOrder.query.filter_by(date=today), None),
+        ('今日调拨', url_for('transfer_list'), TransferOrder.query.filter_by(date=today), None),
+        ('今日盘点', url_for('check_list'), InventoryCheck.query.filter_by(date=today), InventoryCheck.warehouse),
     ]
-    reply = f'今天业务概况：入库 {in_count} 张，领料 {out_count} 张，售后出库 {after_sale_count} 张；待处理 {pending_count} 张；负库存 {negative_count} 项，低库存 {low_count} 项。'
-    return reply, cards
+    if role in ('admin', 'warehouse', 'finance', 'purchase', 'production', 'sales'):
+        documents.insert(1, ('今日领料单', '/out_order',
+                             OutOrder.query.filter(OutOrder.date == today, OutOrder.requisition_filter()),
+                             OutOrder.warehouse))
+
+    cards = []
+    for title, path, query, warehouse_column in documents:
+        params = dict(dates)
+        if warehouse_column is not None and warehouse is None:
+            meta = '请选择仓库'
+        else:
+            if warehouse_column is not None:
+                query = query.filter(_warehouse_document_match_clause(warehouse_column, warehouse))
+                params['warehouse_id'] = warehouse.id
+            meta = f'{query.count()} 张'
+        cards.append(_ai_card(title, meta, f'{path}?{urlencode(params)}'))
+
+    pending_count = sum(config['model'].query.filter(config['model'].status.in_(config['status'])).count()
+                        for config in PENDING_DOCUMENT_MODULES)
+    cards.append(_ai_card('待处理单据', f'{pending_count} 张', url_for('pending_documents')))
+    if role in ('admin', 'warehouse'):
+        negative_count = Material.query.filter(Material.stock < 0).count()
+        cards.append(_ai_card('负库存', f'{negative_count} 项',
+                              url_for('material_list', stock_filter='negative', status='all')))
+        if inventory_alert_enabled():
+            low_count = Material.query.filter(_material_low_stock_filter()).count()
+            cards.append(_ai_card('低库存', f'{low_count} 项',
+                                  url_for('material_list', stock_filter='low', status='all')))
+
+    warehouse_scope = f'入库、领料和盘点按「{warehouse.name}」统计。' if warehouse else ''
+    summary = '，'.join(f"{card['title']} {card['meta']}" for card in cards)
+    return f'今天业务概况。{warehouse_scope}{summary}。', cards
 
 def _ai_today_received_materials(limit=12, warehouse=None):
     today = date.today()
@@ -21732,9 +21749,7 @@ def _ai_task_list_response(message, context=None, force=False):
     purchase_summary = build_purchase_order_todo_summary()
     overdue_orders = (
         PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(PurchaseOrder.status.in_(('pending', 'partial')))
-        .filter(PurchaseOrder.expected_date.isnot(None))
-        .filter(PurchaseOrder.expected_date < today_value)
+        .filter(purchase_order_overdue_filter(today_value))
         .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
         .limit(5)
         .all()
@@ -21747,7 +21762,7 @@ def _ai_task_list_response(message, context=None, force=False):
             '催交逾期采购订单',
             f'逾期采购 {purchase_summary.get("overdue_count", 0)} 张，最早预计到货 {first_order.expected_date}。',
             '按供应商生成催交话术，记录延期原因和新的承诺到货日。',
-            url_for('purchase_order_list'),
+            url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc'),
             '生成催供应商跟进话术',
             '采购员',
         )
@@ -22064,9 +22079,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
     today_value = date.today()
     overdue_orders = (
         PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(PurchaseOrder.status.in_(('pending', 'partial')))
-        .filter(PurchaseOrder.expected_date.isnot(None))
-        .filter(PurchaseOrder.expected_date < today_value)
+        .filter(purchase_order_overdue_filter(today_value))
         .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
         .limit(6)
         .all()

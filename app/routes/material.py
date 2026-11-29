@@ -168,6 +168,8 @@ def register_material_routes(app):
             query = query.filter(Material.category_id.in_(category_descendants.get(category_id, [category_id])))
         if stock_filter == 'low':
             query = query.filter(_material_low_stock_filter())
+        elif stock_filter == 'negative':
+            query = query.filter(Material.stock < 0)
         if status_filter != 'all':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)
@@ -1636,6 +1638,8 @@ def register_material_routes(app):
             query = query.filter(Material.category_id.in_(category_descendants.get(category_id, [category_id])))
         if stock_filter == 'low':
             query = query.filter(_material_low_stock_filter())
+        elif stock_filter == 'negative':
+            query = query.filter(Material.stock < 0)
         if status_filter != 'all':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)

@@ -101,12 +101,13 @@
             <input type="hidden" name="per_page" value="{{ per_page }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            {% if inventory_alert_enabled %}
             <select name="stock_filter" class="form-select flex-shrink-0" style="width: 136px;" data-material-change="submitFilterForm" aria-label="库存条件">
                 <option value="" {% if not stock_filter %}selected{% endif %}>全部库存</option>
+                <option value="negative" {% if stock_filter == 'negative' %}selected{% endif %}>负库存</option>
+                {% if inventory_alert_enabled %}
                 <option value="low" {% if stock_filter == 'low' %}selected{% endif %}>库存预警</option>
+                {% endif %}
             </select>
-            {% endif %}
             <input type="hidden" name="category_id" value="{{ category_id or '' }}" id="materialCategoryFilter">
             {# 2026-09-25：默认只看启用，停用物料需显式切到「停用/全部」才能看到，
                这样被停用的重复档案不会继续在日常列表里占位干扰。 #}
