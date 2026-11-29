@@ -23,8 +23,19 @@ def test_shell_styles_preserve_every_rule_and_order():
     selector = '.cb-confirm-body{'
     confirmation_rules = 'white-space:pre-line;max-height:55vh;overflow-y:auto;'
     assert normalized.count(selector + confirmation_rules) == 1
-    # Preserve the complete original shell snapshot and cascade around that addition.
+    # Allow browser zoom and document-link selection in their original cascade positions.
+    body_start = 'body{background-color:#f8f9fa;'
+    body_rules = body_start + '-webkit-text-size-adjust:100%;'
+    document_link = 'tbodytda[href]{-webkit-user-select:text;user-select:text;-webkit-user-drag:none;}'
+    assert normalized.count(body_rules) == 1
+    assert normalized.count(document_link) == 1
+    # Reconstruct the pre-change shell to verify every other rule and its order.
     original = normalized.replace(selector + confirmation_rules, selector, 1)
+    original = original.replace(body_rules, body_start + 'touch-action:manipulation;-webkit-text-size-adjust:100%;', 1)
+    original = original.replace(document_link, (
+        '*{-webkit-touch-callout:none;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;}'
+        'input,textarea{-webkit-user-select:auto;-moz-user-select:auto;-ms-user-select:auto;user-select:auto;}'
+    ), 1)
     assert hashlib.sha256(original.encode()).hexdigest() == '04b9a0c0f13a44ec6336fa374a107c1f56a03596c709a60aad0291d9fe4bad23'
     assert '{{' not in css and '{%' not in css
     assert 'url(' not in css  # No relative resource paths to change meaning after extraction.

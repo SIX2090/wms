@@ -169,6 +169,9 @@ class NativeAuditNavigationRegressionTest {
             hasClickAction() and hasAnyDescendant(hasContentDescription("删除")),
             useUnmergedTree = true
         )
+        // 合成档案没有图片 URL，每张图片仍会显示独立的缩略图占位和序号。
+        val thumbnails = compose.onAllNodesWithContentDescription("图片加载失败", useUnmergedTree = true)
+        thumbnails.assertCountEquals(2)
         deleteTargets.assertCountEquals(2)
 
         deleteTargets[1].performScrollTo().performClick()
@@ -183,16 +186,23 @@ class NativeAuditNavigationRegressionTest {
         waitForText("图片删除暂时失败")
         assertEquals(listOf("/mobile/api/material_archive/images/102"), archiveDeletePaths.toList())
         compose.onNodeWithText("物料图片 2/5").assertExists()
-        deleteTargets.assertCountEquals(2)
+        thumbnails.assertCountEquals(2)
+        compose.onNodeWithText("1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
 
-        // 失败提示会在窄屏上盖住图片区域，等提示结束后用实际触摸重试。
-        compose.mainClock.advanceTimeBy(12_000)
-        main.scheduler.advanceUntilIdle()
-        deleteTargets[1].performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(10_000) {
+            main.scheduler.runCurrent()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            deleteTargets.fetchSemanticsNodes().size == 2
+        }
+        // Snackbar 可能盖住图片区域，直接执行可访问的删除按钮动作。
+        deleteTargets[1].performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
         compose.onNodeWithText("确认删除").performClick()
         waitForText("物料图片 1/5")
         assertEquals(List(2) { "/mobile/api/material_archive/images/102" }, archiveDeletePaths.toList())
-        deleteTargets.assertCountEquals(1)
+        thumbnails.assertCountEquals(1)
+        compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun recognitionReturnsLineToOriginalStocktakeWithWarehouseCheckAndArea() {

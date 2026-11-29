@@ -510,7 +510,8 @@ def test_p0_4_batch_and_single_export_formula_sanitization_and_alignment():
         assert str(by_no["IN-EXP-1"][3]).startswith("'")
         assert str(by_no["IN-EXP-1"][6]).startswith("'")
         assert str(by_no["IN-EXP-1"][15]).startswith("'")
-        assert by_no["IN-EXP-EMPTY"][14] == "待完成"
+        assert by_no["IN-EXP-1"][14] == "草稿"
+        assert by_no["IN-EXP-EMPTY"][14] == "草稿"
         assert by_no["IN-EXP-EMPTY"][15] == "'=1+1"
 
         single = client.get(f"/in_order/{o_with.id}/export")
