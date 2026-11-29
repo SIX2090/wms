@@ -5,11 +5,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 
+from bs4 import BeautifulSoup
+from jinja2 import Environment, FileSystemLoader
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIONS = [('in_order', a) for a in ['upload','useTemplate','setAsDefault','deleteTemplate']] + [('out_order', a) for a in ['upload','setDefault','deleteTemplate']]
+ACTIONS = [(page, action) for page in ('in_order', 'out_order')
+           for action in ('upload', 'setDefault', 'deleteTemplate')]
 
 
 @pytest.mark.parametrize('page,action', ACTIONS)
@@ -18,7 +22,7 @@ def test_actual_standalone_callbacks(page, action, scenario):
     run(page, action, scenario)
 
 
-@pytest.mark.parametrize('page,action', [(p,a) for p,a in ACTIONS if a not in ('upload','useTemplate')])
+@pytest.mark.parametrize('page,action', [(page, action) for page, action in ACTIONS if action != 'upload'])
 def test_confirmation_cancel_posts_nothing(page, action):
     run(page, action, 'cancel')
 
@@ -31,7 +35,6 @@ def test_empty_file_and_upload_busy_restore(page, scenario):
 
 @pytest.mark.parametrize('page', ['in_order','out_order'])
 def test_standalone_versioned_api_precedes_business_script(page):
-    from jinja2 import Environment
     source = (ROOT / f'app/templates/{page}_print_template.html').read_text(encoding='utf-8')
     assert '{% extends' not in source
     assert "filename='js/app.js'" not in source and 'js/app.js' not in source
@@ -45,11 +48,22 @@ def test_standalone_versioned_api_precedes_business_script(page):
 
 
 def run(page, action, scenario):
-    source = (ROOT / f'app/templates/{page}_print_template.html').read_text(encoding='utf-8')
+    env = Environment(autoescape=True, loader=FileSystemLoader(ROOT / 'app/templates'))
+    source = env.get_template(f'{page}_print_template.html').render(
+        request=SimpleNamespace(args={}), config={'STATIC_VERSION': 'release-test'},
+        csrf_token=lambda: 'template-csrf', url_for=lambda endpoint, filename: '/static/' + filename,
+        templates=[SimpleNamespace(id=7, name='合成模板', template_type='excel',
+                                   excel_template_path='/static/fixture.xlsx', is_default=False,
+                                   created_at=None)],
+        filters=SimpleNamespace(type='', status='', search=''), default_template=None,
+        sort_by='created_at', sort_order='desc',
+    )
+    markup = BeautifulSoup(source, 'html.parser')
     if action == 'upload':
-        assert 'id="addTemplateForm"' in source and 'type="submit"' in source
+        assert markup.select_one('form#addTemplateForm button[type="submit"]')
     else:
-        assert f'onclick="{action}(' in source, 'Only test real markup entry points'
+        controls = markup.select(f'.template-card[data-template-id="7"] button[onclick="{action}(7)"]')
+        assert len(controls) == 1, 'Each retained action must have one real markup entry point'
     script = '\n'.join(body for attrs,body in re.findall(r'<script\b([^>]*)>([\s\S]*?)</script>', source) if 'src=' not in attrs)
     program = r'''
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
