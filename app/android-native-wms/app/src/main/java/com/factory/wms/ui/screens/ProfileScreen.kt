@@ -49,6 +49,17 @@ fun ProfileScreen(
     onLogout: () -> Unit
 ) {
     val uiState by authViewModel.uiState.collectAsState()
+    val roleLabel = when (uiState.role) {
+        "admin" -> "管理员"
+        "warehouse" -> "仓管"
+        "purchase" -> "采购"
+        "sales" -> "销售"
+        "production" -> "生产"
+        "finance" -> "财务"
+        "viewer" -> "只读"
+        "user" -> "用户"
+        else -> "操作员"
+    }
     var showLogoutDialog by remember { mutableStateOf(false) }
     // AI-MOB-SCAN-UX-01：扫码声音/震动反馈开关。
     // 初值取 ScanFeedback 的内存缓存（进程启动时已 warmUp），避免首帧闪烁成默认值。
@@ -113,7 +124,7 @@ fun ProfileScreen(
                             color = GradientControlScrim
                         ) {
                             Text(
-                                "角色 · ${uiState.role.ifBlank { "操作员" }}",
+                                "角色 · $roleLabel",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 color = Color.White,
                                 fontSize = 14.sp,

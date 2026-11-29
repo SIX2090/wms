@@ -35,6 +35,7 @@ class NativeProfileSettingsTest {
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var activity: ActivityController<ComponentActivity>
     private lateinit var auth: AuthViewModel
+    private lateinit var authState: MutableStateFlow<AuthUiState>
     private lateinit var uiContext: Context
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val address = "http://192.0.2.20:8080/synthetic/long-server-name"
@@ -46,7 +47,8 @@ class NativeProfileSettingsTest {
         RetrofitClient.setSession("http://127.0.0.1:9/", "synthetic-owner", 91)
         auth = AuthViewModel(app)
         val field = AuthViewModel::class.java.getDeclaredField("_uiState").also { it.isAccessible = true }
-        (field.get(auth) as MutableStateFlow<AuthUiState>).value = AuthUiState(true, false, "仓库管理员", "仓管员", address)
+        authState = field.get(auth) as MutableStateFlow<AuthUiState>
+        authState.value = AuthUiState(true, false, "仓库管理员", "warehouse", address)
         activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         activity.get().setContent { uiContext = LocalContext.current; WmsTheme(darkTheme = false) { ProfileScreen(auth) {} } }
     }
@@ -57,6 +59,17 @@ class NativeProfileSettingsTest {
         disposeComposeActivity(activity)
         app.getSharedPreferences("wms_settings", Context.MODE_PRIVATE).edit().clear().commit()
         ScanFeedback.warmUp(app); RetrofitClient.setSession("", null)
+    }
+    @Test fun rolesUseTheSameChineseLabelsAsTheMobileWebProfile() {
+        val labels = mapOf(
+            "admin" to "管理员", "warehouse" to "仓管", "purchase" to "采购",
+            "sales" to "销售", "production" to "生产", "finance" to "财务",
+            "viewer" to "只读", "user" to "用户", "" to "操作员"
+        )
+        for ((code, label) in labels) {
+            compose.runOnIdle { authState.value = authState.value.copy(role = code) }
+            compose.onNodeWithText("角色 · $label").assertIsDisplayed()
+        }
     }
     @Test fun fullRowsToggleIndependentlyAndPersist() {
         compose.onNodeWithText("扫码提示音").performScrollTo().assertIsOn().performClick()

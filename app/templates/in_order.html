@@ -16,7 +16,7 @@
                 <i class="bi bi-layout-three-columns"></i> 栏目设置
             </button>
             <a href="/in_order/export?sort={{ sort_by }}&order={{ sort_order }}&warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&type={{ filters.type_param }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}&supplier_id={{ filters.supplier_id }}&supplier_name={{ filters.supplier_name|urlencode }}" class="btn btn-outline-secondary btn-sm" title="导出当前筛选结果">
-                导出
+                导出筛选结果
             </a>
         </div>
     </div>
@@ -59,7 +59,7 @@
                 打印已选（单张）
             </button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
-                批量导出
+                导出已选单据
             </button>
             <button id="inOrderImportFileButton" type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-choose-import" title="从Excel文件导入入库单">
                 导入

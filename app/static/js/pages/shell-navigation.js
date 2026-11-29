@@ -1,42 +1,4 @@
 
-    // 禁止触摸多指缩放
-    document.addEventListener('touchstart', function(e) {
-        if (e.touches.length > 1) {
-            e.preventDefault();
-        }
-    }, { passive: false });
-
-    var lastTouchEnd = 0;
-    document.addEventListener('touchend', function(e) {
-        var now = (new Date()).getTime();
-        if (now - lastTouchEnd <= 300) {
-            e.preventDefault();
-        }
-        lastTouchEnd = now;
-    }, false);
-
-    document.addEventListener('gesturestart', function(e) {
-        e.preventDefault();
-    });
-    document.addEventListener('gesturechange', function(e) {
-        e.preventDefault();
-    });
-    document.addEventListener('gestureend', function(e) {
-        e.preventDefault();
-    });
-
-    // 禁止双击缩放
-    document.addEventListener('dblclick', function(e) {
-        e.preventDefault();
-    }, { passive: false });
-
-    // 禁止滚轮缩放
-    document.addEventListener('wheel', function(e) {
-        if (e.ctrlKey) {
-            e.preventDefault();
-        }
-    }, { passive: false });
-
     function closeModuleMenus(exceptMenu) {
         document.querySelectorAll('.module-menu.open').forEach(function(menu) {
             if (exceptMenu && menu === exceptMenu) return;
@@ -117,6 +79,12 @@
             a.href = href;
             return { path: a.pathname, search: a.search || '' };
         }
+        var documentMenu = document.getElementById('wmsDocumentMenu');
+        if (documentMenu && documentMenu.content) {
+            var documentMenuUrl = parseHref(documentMenu.content);
+            path = documentMenuUrl.path;
+            currentSearch = documentMenuUrl.search;
+        }
         var best = null;
         var bestScore = -1;
         links.forEach(function(link) {
@@ -159,4 +127,3 @@
         addItem(pageTitle, null, true);
         nav.hidden = false;
     });
-    

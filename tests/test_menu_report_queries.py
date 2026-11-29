@@ -1,4 +1,4 @@
-"""Render the actual application shell: hide duplicate lists, preserve working entries."""
+"""Render the application shell and check the role-scoped document and report entrances."""
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,8 +9,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ['admin', 'warehouse', 'purchase', 'sales', 'production', 'finance', 'viewer', 'manager', 'user']
-OLD_QUERY_PATHS = {'/purchase_request', '/purchase_order', '/in_order', '/out_order',
-                   '/other_in_order', '/other_out_order', '/sales', '/sales/outbound'}
+OLD_QUERY_PATHS = {'/purchase_request', '/purchase_order', '/sales', '/sales/outbound'}
+DOCUMENT_LIST_PATHS = {'/in_order', '/out_order', '/other_in_order', '/other_out_order', '/after_sale_out'}
 
 
 class MenuLinks(HTMLParser):
@@ -48,6 +48,18 @@ def test_duplicate_business_query_lists_are_not_rendered_in_any_menu(role):
     text = ''.join(menu.text)
     for obsolete in ['采购申请列表', '采购订单列表', '销售订单列表', '销售出库列表', '报表列表', '列表 / 报表']:
         assert obsolete not in text
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_operational_document_lists_are_listed_once_for_matching_roles(role):
+    expected = []
+    if role in ['admin', 'warehouse', 'purchase']:
+        expected.append('/in_order?type=purchase_in')
+    if role in ['admin', 'warehouse']:
+        expected.extend(['/in_order', '/in_order?type=product_in', '/out_order',
+                         '/other_in_order', '/other_out_order', '/after_sale_out'])
+    links = [link for link in shell(role).links if urlsplit(link).path in DOCUMENT_LIST_PATHS]
+    assert sorted(links) == sorted(expected)
 
 
 @pytest.mark.parametrize('role', ['admin', 'warehouse'])

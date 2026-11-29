@@ -504,7 +504,8 @@ window.WmsTabs = (function() {
             tab.button.classList.toggle('active', active);
             tab.frame.classList.toggle('active', active);
         });
-        updateActiveMenu(tabs.get(key).url);
+        const activeTab = tabs.get(key);
+        updateActiveMenu(activeTab.menuUrl || activeTab.url);
         persistTabs();
     }
 
@@ -606,10 +607,15 @@ window.WmsTabs = (function() {
                     const loadedHref = frame.contentWindow?.location?.href;
                     if (loadedHref) {
                         const loadedUrl = new URL(loadedHref, window.location.origin);
-                        if (loadedUrl.origin === window.location.origin) tab.url = normalizeUrl(loadedUrl.href);
+                        if (loadedUrl.origin === window.location.origin) {
+                            tab.url = normalizeUrl(loadedUrl.href);
+                            // Shared detail URLs do not encode the loaded document's business type.
+                            const documentMenu = frame.contentDocument?.getElementById('wmsDocumentMenu');
+                            tab.menuUrl = documentMenu?.content || '';
+                        }
                     }
                 } catch (error) { /* 地址暂不可读时仍保存标题，并保留上次同源地址。 */ }
-                if (activeKey === key) updateActiveMenu(tab.url);
+                if (activeKey === key) updateActiveMenu(tab.menuUrl || tab.url);
                 persistTabs();
             } catch (error) { /* 非同源页面保留原页签标题。 */ }
         });
@@ -3955,7 +3961,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // 高亮当前菜单（统一走 WmsTabs.updateActiveMenu 的最优匹配逻辑，避免 legacy 隐藏菜单被误高亮）
     document.body.dataset.pageKey = currentPath.replace(/[^a-zA-Z0-9]+/g, '_') || 'home';
     if (window.WmsTabs && window.WmsTabs.updateActiveMenu) {
-        window.WmsTabs.updateActiveMenu(currentPath + window.location.search);
+        const documentMenu = document.getElementById('wmsDocumentMenu');
+        window.WmsTabs.updateActiveMenu(documentMenu?.content || (currentPath + window.location.search));
     }
 
     if (!isWmsEmbeddedPage() && !document.body.classList.contains('mobile-app-page')) {

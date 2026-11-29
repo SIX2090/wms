@@ -67,6 +67,7 @@ import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPillBadge
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
+import com.factory.wms.ui.navigation.Screen
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.readableOn
@@ -186,7 +187,7 @@ fun StocktakeRecordScreen(
                         subtitle = if (uiState.showVoided) {
                             "被作废的盘点单会在这里留痕，便于对账"
                         } else {
-                            "在扫码盘点页选择进行中的盘点单提交后，记录会出现在这里"
+                            "在「${Screen.Stocktake.title}」页面选择进行中的盘点单并提交后，记录会出现在这里"
                         },
                         modifier = Modifier.fillMaxSize(),
                         accentColor = CardPurple

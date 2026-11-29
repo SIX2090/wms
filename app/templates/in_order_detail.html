@@ -211,14 +211,14 @@
                     <div class="dropdown-menu dropdown-menu-end">
                         {% if order.status == 'pending' %}
                         <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#editHeaderModal">
-                            <i class="bi bi-pencil-square"></i> 编辑单据
+                            <i class="bi bi-pencil-square"></i> 编辑基本信息
                         </button>
                         {% endif %}
                         <button type="button" class="dropdown-item" onclick="copyOrder({{ order.id }})">
                             <i class="bi bi-files"></i> 复制单据
                         </button>
                         <button type="button" class="dropdown-item" onclick="sendToPrintStation('in_order', {{ order.id }})" title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送到已启动的桌面打印工作站' }}" {% if runtime_external_paused %}disabled{% endif %}>
-                            <i class="bi bi-printer-fill"></i> 发送打印{{ '（暂停）' if runtime_external_paused else '' }}
+                            <i class="bi bi-printer-fill"></i> 发送到打印工作站{{ '（暂停）' if runtime_external_paused else '' }}
                         </button>
                         {% if order.status == 'pending' %}
                         <div class="dropdown-divider"></div>
@@ -718,8 +718,8 @@
                         <label class="form-label fw-medium">物料 <span class="text-danger">*</span></label>
                         <div class="input-group material-quick-search">
                             <input class="form-control" id="code" placeholder="输入物料编号、名称或规格快速匹配" autocomplete="off">
-                            <button type="button" class="btn btn-outline-primary" id="openSearchBtn">
-                                <i class="bi bi-search"></i>
+                            <button type="button" class="btn btn-outline-primary" id="openSearchBtn" aria-label="查找物料" title="查找物料">
+                                <i class="bi bi-search" aria-hidden="true"></i>
                             </button>
                             <div class="material-quick-dropdown" id="materialQuickDropdown" style="display:none;"></div>
                         </div>

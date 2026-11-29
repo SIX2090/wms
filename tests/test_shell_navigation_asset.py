@@ -16,12 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET = 'js/pages/shell-navigation.js'
 
 
-def render_shell(role='viewer', **assets):
+def render_shell(role='viewer', *, request_args=None, **assets):
     return Environment(autoescape=True, loader=FileSystemLoader(ROOT / 'app/templates')).from_string(
         (ROOT / 'app/templates/base.html').read_text(encoding='utf-8')
     ).render(current_user=SimpleNamespace(is_authenticated=True, role=role, username='fixture', id=1),
              csrf_token=lambda: 'fixture-token', config={'STATIC_VERSION': 'nav-test-v1'},
-             request=SimpleNamespace(args={}),
+             request=SimpleNamespace(args=request_args or {}),
              url_for=lambda endpoint, **values: '/static/' + values['filename'] if endpoint == 'static' else '/' + endpoint,
              **assets)
 
@@ -48,10 +48,19 @@ def test_navigation_loads_once_with_defer(role):
     assert 'function toggleModuleMenu' not in html
 
 
-def test_navigation_extraction_preserves_original_script_bytes():
+@pytest.mark.parametrize('request_args, expected', [
+    ({}, 'width=device-width, initial-scale=1.0'),
+    ({'mobile': '1'}, 'width=device-width, initial-scale=1.0, viewport-fit=cover'),
+])
+def test_shell_viewport_keeps_browser_zoom_available(request_args, expected):
+    viewports = re.findall(r'<meta name="viewport" content="([^"]+)">', render_shell(request_args=request_args))
+    assert viewports == [expected]
+
+
+def test_navigation_external_asset_keeps_the_verified_script_bytes():
     source = (ROOT / 'app/static' / ASSET).read_text(encoding='utf-8').encode('utf-8')
-    # Entire original script, including comments, whitespace and execution order.
-    assert hashlib.sha256(source).hexdigest() == '7c1980c6162a90fba5092a81504ad5fa0d7109598d1ca0dc7daedab6716e417a'
+    # Includes the intentional zoom and business-type breadcrumb changes.
+    assert hashlib.sha256(source).hexdigest() == 'a6e5c64f2d7fa27ab564c904dca5089f1777e48ec25c883ba1fcb737eb99ce99'
     assert b'{{' not in source and b'{%' not in source
 
 
@@ -66,14 +75,15 @@ def test_navigation_response_supports_browser_cache_and_etag():
     assert client.get('/static/' + ASSET, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
 
 
-@pytest.mark.parametrize('path,query,expected', [
-    ('/in_order', '?type=purchase_in', '采购管理'),
-    ('/in_order', '?type=product_in', '产品管理'),
-    ('/in_order', '?type=product_in&embedded=1', '产品管理'),
-    ('/in_order/7/edit', '', '采购管理'),
-    ('/', '', None), ('/unlisted', '', None),
+@pytest.mark.parametrize('path,query,menu_href,expected', [
+    ('/in_order', '?type=purchase_in', None, '采购管理'),
+    ('/in_order', '?type=product_in', None, '产品管理'),
+    ('/in_order', '?type=product_in&embedded=1', None, '产品管理'),
+    ('/in_order/7/edit', '', None, '采购管理'),
+    ('/in_order/8', '?type=purchase_in', '/in_order?type=product_in', '产品管理'),
+    ('/', '', None, None), ('/unlisted', '', None, None),
 ])
-def test_actual_script_preserves_menu_breadcrumb_date_and_touch_behavior(path, query, expected):
+def test_actual_script_preserves_menu_breadcrumb_date_and_touch_behavior(path, query, menu_href, expected):
     # Resolve the script from the actual template; old inline source is also runnable
     # during the rollback check so behavior controls do not fail on a missing file.
     template = (ROOT / 'app/templates/base.html').read_text(encoding='utf-8')
@@ -103,7 +113,8 @@ const document={title:'明细 <原样显示>',
  if(s==='input[type="date"]')return [date];if(s==='.sidebar .flyout-link[href]')return links;throw Error(s);},
  querySelector(s){if(s==='.sidebar')return sidebar;if(s==='.module-menu:hover')return hover;
  if(s==='.module-menu.open')return menus.find(m=>m.classList.contains('open'))||null;throw Error(s);},
- getElementById:id=>id==='wmsBreadcrumb'?nav:id==='wmsBreadcrumbList'?list:null,
+ getElementById:id=>id==='wmsBreadcrumb'?nav:id==='wmsBreadcrumbList'?list:
+  id==='wmsDocumentMenu'&&p.menu_href?{content:p.menu_href}:null,
  createElement(tag){const node=element();if(tag==='a')Object.defineProperty(node,'href',{set(value){const u=new URL(value,'https://wms.test');node.pathname=u.pathname;node.search=u.search;}});return node;}};
 const ctx={document,Date,URLSearchParams,window:{location:{pathname:p.path,search:p.query},setTimeout:(fn,delay)=>timers.push({fn,delay})}};
 vm.createContext(ctx);vm.runInContext(p.source,ctx);
@@ -124,12 +135,10 @@ listeners.click[0].fn({target:{closest:()=>null}});assert(!menus[0].classList.co
 ctx.toggleModuleMenu(buttons[0]);listeners.click[0].fn({target:{closest:s=>s.includes('flyout-link')?links[0]:menus[0]}});assert(!menus[0].classList.contains('open'));
 ctx.toggleModuleMenu(buttons[0]);sidebar.mouseleave();assert.equal(timers[0].delay,120);hover=menus[0];timers.shift().fn();assert(menus[0].classList.contains('open'));
 sidebar.mouseleave();hover=null;timers.shift().fn();assert(!menus[0].classList.contains('open'));
-let prevented=0;const event={touches:[{},{}],preventDefault:()=>prevented++};
-assert.equal(listeners.touchstart[0].options.passive,false);listeners.touchstart[0].fn(event);assert.equal(prevented,1);
-event.touches=[{}];listeners.touchstart[0].fn(event);assert.equal(prevented,1);
-listeners.wheel[0].fn({...event,ctrlKey:false});assert.equal(prevented,1);listeners.wheel[0].fn({...event,ctrlKey:true});assert.equal(prevented,2);
-listeners.dblclick[0].fn(event);assert.equal(prevented,3);
+for(const event of ['touchstart','touchend','gesturestart','gesturechange','gestureend','wheel','dblclick']){
+ assert.equal(listeners[event],undefined,'the page shell must leave '+event+' to browser defaults');
+}
 '''
-    result = subprocess.run([node, '-e', program], input=json.dumps(dict(source=source, path=path, query=query, expected=expected)),
+    result = subprocess.run([node, '-e', program], input=json.dumps(dict(source=source, path=path, query=query, menu_href=menu_href, expected=expected)),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

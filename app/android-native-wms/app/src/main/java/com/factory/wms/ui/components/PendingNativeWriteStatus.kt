@@ -49,7 +49,13 @@ internal fun PendingNativeWriteStatus(
                 message?.let { Text(it) }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = { showing = false }) { Text("返回核对") } }
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = { showing = false }
+            ) { Text("关闭") }
+        }
     )
 }
 

@@ -686,7 +686,7 @@ fun ScanScreenBase(
                         value = manualCode,
                         onValueChange = onManualCodeChange,
                         label = { Text("物料编码 / 名称 / 规格 / 品牌") },
-                        placeholder = { Text("输入或扫描物料编码，也可搜名称/规格/品牌") },
+                        placeholder = { Text("输入物料编码，或搜索名称、规格、品牌") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
