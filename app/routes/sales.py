@@ -37,6 +37,22 @@ from utils import require_role
 from utils import parse_float_value, round_money_product, round_to_2_decimals
 
 
+_SALES_OPEN_SHIPMENT_STATUSES = ('pending', 'partial')
+_SALES_SHIPMENT_SCOPES = {
+    'open': _SALES_OPEN_SHIPMENT_STATUSES,
+    'pending': ('pending',),
+    'partial': ('partial',),
+    'shipped': ('shipped',),
+}
+
+
+def _apply_sales_shipment_filter(query, scope):
+    from app import SalesOrder
+
+    statuses = _SALES_SHIPMENT_SCOPES.get(scope)
+    return query.filter(SalesOrder.shipment_status.in_(statuses)) if statuses else query
+
+
 # STOCK-TRUTH-P16：下单软校验——可用量不足时返回缺口提示（不阻断）。
 # 可用量 = get_warehouse_stock_quantities(wh) − get_committed_quantities(wh)，
 # 均为派生值（P1-6，D1：审批通过后占用）。下划线前缀为内部 helper。
@@ -295,10 +311,13 @@ def register_sales_routes(app):
         from datetime import date, datetime
         from sqlalchemy.orm import joinedload
         from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem,
-                         _apply_header_or_item_contract_filters, sales_shipment_status_label,
+                         _apply_header_or_item_contract_filters, _shift_month_start, sales_shipment_status_label,
                          sales_status_label)
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
+        shipment_status = (request.args.get('shipment_status') or '').strip()
+        if shipment_status not in _SALES_SHIPMENT_SCOPES:
+            shipment_status = ''
         customer_id = request.args.get('customer_id', type=int)
         salesperson_id = request.args.get('salesperson_id', type=int)
         date_start = request.args.get('date_start') or ''
@@ -326,6 +345,7 @@ def register_sales_routes(app):
         )
         if status:
             query = query.filter(SalesOrder.status == status)
+        query = _apply_sales_shipment_filter(query, shipment_status)
         if customer_id:
             query = query.filter(SalesOrder.customer_id == customer_id)
         if salesperson_id:
@@ -382,8 +402,10 @@ def register_sales_routes(app):
 
         # 统计本月销售金额
         month_start = today.replace(day=1)
+        next_month_start = _shift_month_start(month_start, 1)
         month_orders = SalesOrder.query.filter(
             SalesOrder.date >= month_start,
+            SalesOrder.date < next_month_start,
             SalesOrder.status != 'cancelled'
         ).all()
         summary['month_amount'] = sum(float(order.total_amount or 0) for order in month_orders)
@@ -395,6 +417,7 @@ def register_sales_routes(app):
             filters={
                 'search': search,
                 'status': status,
+                'shipment_status': shipment_status,
                 'customer_id': customer_id,
                 'salesperson_id': salesperson_id,
                 'date_start': date_start,
@@ -1302,14 +1325,16 @@ def register_sales_routes(app):
     def sales_dashboard():
         from datetime import date
         from app import (OutOrder, SalesOrder, STOCK_COMPARE_EPSILON, round_to_2_decimals,
-                         sales_shipment_status_label, sales_status_label)
+                         _shift_month_start, sales_shipment_status_label, sales_status_label)
         today = date.today()
         month_start = today.replace(day=1)
+        next_month_start = _shift_month_start(month_start, 1)
         active_orders = SalesOrder.query.filter(SalesOrder.status != 'cancelled').all()
-        month_orders = [order for order in active_orders if order.date and order.date >= month_start]
+        month_orders = [order for order in active_orders if order.date and month_start <= order.date < next_month_start]
         pending_orders = [order for order in active_orders if order.shipment_status != 'shipped']
         draft_orders = [order for order in active_orders if order.status == 'draft']
-        ready_orders = [order for order in active_orders if order.status == 'confirmed' and order.shipment_status in ('pending', 'partial')]
+        ready_orders = [order for order in active_orders
+                        if order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES]
         overdue_orders = [order for order in pending_orders if order.delivery_date and order.delivery_date < today]
         pending_outbounds = OutOrder.query.filter_by(business_type='销售出库', status='pending').order_by(OutOrder.date.asc(), OutOrder.id.asc()).limit(12).all()
         shortage_items = []
@@ -1412,14 +1437,20 @@ def register_sales_routes(app):
                     'item': item, 'outbound': item.out_order, 'detail': '出库明细未关联销售订单或销售订单行',
                 })
 
+        counts = Counter(row['kind'] for row in exceptions)
+        total_count = len(exceptions)
         if kind:
             exceptions = [row for row in exceptions if row['kind'] == kind]
         severity_order = {'高': 0, '中': 1, '低': 2}
-        exceptions.sort(key=lambda row: (severity_order.get(row['severity'], 9), row['order'].delivery_date if row['order'] else date.max, row['detail']))
+        exceptions.sort(key=lambda row: (
+            severity_order.get(row['severity'], 9),
+            (row['order'].delivery_date if row['order'] else None) or date.max,
+            row['detail'],
+        ))
         return render_template(
             'sales_exceptions.html', exceptions=exceptions, kind=kind,
             stock_scope_incomplete=any(value is None for value in stock_cache.values()),
-            counts={value: sum(1 for row in exceptions if row['kind'] == value) for value in ('overdue', 'shortage', 'over_shipped', 'missing_source', 'price')},
+            counts=counts, total_count=total_count,
         )
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1620,6 +1651,7 @@ def register_sales_routes(app):
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
+        shipment_status = (request.args.get('shipment_status') or '').strip()
         customer_id = request.args.get('customer_id', type=int)
         salesperson_id = request.args.get('salesperson_id', type=int)
         date_start = request.args.get('date_start') or ''
@@ -1639,6 +1671,7 @@ def register_sales_routes(app):
         )
         if status:
             query = query.filter(SalesOrder.status == status)
+        query = _apply_sales_shipment_filter(query, shipment_status)
         if customer_id:
             query = query.filter(SalesOrder.customer_id == customer_id)
         if salesperson_id:
