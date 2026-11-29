@@ -2,7 +2,7 @@
 """BUG-2026-11-27-003 回归测试：物料管理第三批权限口径、筛选保活、标签设计器与入口收敛。
 
 覆盖（按用户拍板口径）：
-- P0-2：向 warehouse 开放「物料管理 / 物料分类 / 计量单位 / 供应商 / 客户」侧边栏入口，其余管理项仍限 admin，production 仍隔离
+- P0-2：向 warehouse 开放「物料管理 / 物料分类 / 计量单位 / 供应商 / 客户」侧边栏入口。功能审计后合同档案也按现有仓管维护权限显示。
 - P1-6：网上找图收紧 warehouse 角色 + 限流（429）；/material/export 对齐 warehouse+finance 且按 price_dimension_enabled 控制单价列；/mobile/material 按 price_dimension_enabled 控制单价行
 - P1-7：搜索表单与分类树保活 per_page/sort/order；切停用/全部显示清除按钮并切 material_all 联想（含库位与停用徽章）
 - P1-8：标签设计器补 brand 字段与示例数据、修 deleteCol 越界与误删合并格、修 cellColspan 同步邻格、原地更新同步保存模板名
@@ -77,9 +77,9 @@ def test_p0_2_warehouse_sidebar_five_master_links_jinja():
             re.S,
         )
         assert wh_block is not None and admin_block is not None
-        for href in ("/material", "/category", "/unit", "/supplier", "/customer"):
+        for href in ("/material", "/category", "/unit", "/supplier", "/customer", "/contract"):
             assert f'href="{href}"' in wh_block.group(1), f"{href} missing in warehouse block"
-        for href in ("/contract", "/opening_stock", "/warehouse", "/department", "/employee"):
+        for href in ("/opening_stock", "/warehouse", "/department", "/employee"):
             assert f'href="{href}"' in admin_block.group(1), f"{href} must remain admin-only"
             assert f'href="{href}"' not in wh_block.group(1), f"{href} leaked into warehouse block"
 

@@ -67,7 +67,7 @@ def test_main_and_legacy_menus_follow_contract_purchase_report_and_approval_role
         assert ("/purchase_order/add" in menu) == (role in PURCHASE_WRITE)
         assert ("/approval" in menu) == (role in APPROVAL_READ)
         if role == "warehouse":
-            assert "/purchase_order" in menu
+            assert ("/purchase_order" in menu) == (selector == ".module-nav")
         if role not in REPORT_READ:
             assert not any(path == "/report" or path.startswith("/report/") for path in menu)
         for path in ("/contract", "/purchase_order/add", "/purchase_order", "/approval", "/report"):

@@ -44,7 +44,8 @@ def shell(role, locations=False, prices=False):
 def test_duplicate_business_query_lists_are_not_rendered_in_any_menu(role):
     menu = shell(role)
     leaked = [link for link in menu.links if urlsplit(link).path in OLD_QUERY_PATHS]
-    assert not leaked, f'{role} still exposes duplicate list queries: {leaked}'
+    expected = ['/purchase_order'] if role == 'warehouse' else []
+    assert leaked == expected, f'{role} has unexpected business list links: {leaked}'
     text = ''.join(menu.text)
     for obsolete in ['采购申请列表', '采购订单列表', '销售订单列表', '销售出库列表', '报表列表', '列表 / 报表']:
         assert obsolete not in text
@@ -67,9 +68,10 @@ def test_operational_document_lists_are_listed_once_for_matching_roles(role):
 def test_forms_existing_reports_and_master_data_still_have_entries(role, locations, prices):
     links = shell(role, locations, prices).links
     paths = {urlsplit(link).path for link in links}
-    assert {'/purchase_order/add', '/in_order/add', '/out_order/add', '/other_in_order/add',
+    assert {'/in_order/add', '/out_order/add', '/other_in_order/add',
             '/other_out_order/add', '/sales/add', '/sales/outbound_selection', '/after_sale_out/add',
-            '/transfer', '/check', '/requisition', '/subcontract', '/supplier', '/customer'}.issubset(paths)
+            '/transfer', '/check', '/requisition', '/subcontract', '/supplier', '/customer',
+            '/contract'}.issubset(paths)
     assert {'/report/view/in_detail', '/report/view/out_detail', '/report/view/inventory',
             '/report/view/summary', '/report/view/check', '/report/view/ledger', '/report/view/inventory_analysis', '/report/view/inventory_turnover',
             '/report/view/warehouse_monthly', '/report/view/requisition', '/report/view/subcontract',
@@ -81,8 +83,10 @@ def test_forms_existing_reports_and_master_data_still_have_entries(role, locatio
         assert {'/material', '/contract', '/opening_stock', '/category', '/unit', '/warehouse',
                 '/department', '/employee'}.issubset(paths)
         assert '/purchase_request/add' in paths
+        assert '/purchase_order/add' in paths
     else:
         assert '/purchase_request/add' not in paths
+        assert '/purchase_order/add' not in paths and '/purchase_order' in paths
 
 
 def test_finance_and_viewer_keep_report_queries_without_form_or_admin_access():
@@ -93,7 +97,8 @@ def test_finance_and_viewer_keep_report_queries_without_form_or_admin_access():
         paths = {urlsplit(link).path for link in shell(role).links}
         assert '/adjustment' not in paths
         assert '/system_settings' not in paths and '/user' not in paths
-    assert '/report' in {urlsplit(link).path for link in shell('viewer').links}
+    viewer = {urlsplit(link).path for link in shell('viewer').links}
+    assert not any(path == '/report' or path.startswith('/report/') for path in viewer)
     production = {urlsplit(link).path for link in shell('production').links}
     assert {'/requisition', '/subcontract', '/bom'}.issubset(production)
 

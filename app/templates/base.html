@@ -780,9 +780,9 @@
                 </a>
             </li>
             {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
+            {% if current_user.role in ['admin', 'purchase'] %}
             <li class="nav-item">
-                <a class="nav-link" href="{{ '/purchase_order' if current_user.role == 'warehouse' else '/purchase_order/add' }}">
+                <a class="nav-link" href="/purchase_order/add">
                     <i class="bi bi-bag-check"></i> 采购订单
                 </a>
             </li>

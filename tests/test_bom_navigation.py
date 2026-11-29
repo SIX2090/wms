@@ -26,7 +26,7 @@ def test_bom_is_under_master_data_for_existing_roles(role, monkeypatch):
     if role == 'production':
         assert not any('href="/material"' in section for section in owners)
     elif role == 'warehouse':
-        for allowed_href in ('/material', '/category', '/unit', '/supplier', '/customer'):
+        for allowed_href in ('/material', '/category', '/unit', '/supplier', '/customer', '/contract'):
             assert f'href="{allowed_href}"' in owners[0]
-        for admin_only_href in ('/contract', '/opening_stock', '/warehouse', '/department', '/employee'):
+        for admin_only_href in ('/opening_stock', '/warehouse', '/department', '/employee'):
             assert f'href="{admin_only_href}"' not in owners[0]
