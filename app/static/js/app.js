@@ -3753,6 +3753,11 @@ function insertGlobalActionBar() {
         { divider: true },
         { key: 'share', icon: 'bi-share', label: '智能分享', action: function() { smartShare(module); } }
     ];
+    if (document.body.classList.contains('wms-read-only-actionbar')) {
+        buttons = buttons.filter(function(item) {
+            return ['add', 'save', 'delete', 'import'].indexOf(item.key) === -1;
+        });
+    }
     buttons = buttons.filter(function(item) { return item.key !== 'share' ||
         (module.shareEnabled !== false && ['in_order', 'out_order'].indexOf(module.key) !== -1 && typeof getCurrentRecordId === 'function' && !!getCurrentRecordId()); });
     // BUG-2026-08-27-001：单据详情页（URL 以 /数字 结尾）自带状态感知的操作按钮

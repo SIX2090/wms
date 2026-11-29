@@ -2,7 +2,9 @@
 {% set uses_list_cache = true %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
+{% set can_manage_purchase_order = current_user.role in ['admin', 'purchase'] %}
 {% block title %}{{ page_title or '新增采购订单' }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_purchase_order %} wms-no-global-actionbar{% endif %}{% endblock %}
 {% block extra_css %}
 <style>
 /* ==================== Changjet T+ 风格 - 采购订单 ==================== */
@@ -420,12 +422,14 @@ textarea.form-control {
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2 class="mb-0"><i class="bi bi-bag-check"></i> {{ page_title or '新增采购订单' }}</h2>
     <div class="d-flex gap-2 flex-wrap">
+        {% if can_manage_purchase_order %}
         <button type="button" class="btn btn-outline-primary" onclick="submitForm(true)">
             <i class="bi bi-plus-square"></i> 保存并新建
         </button>
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm(false)">
             <i class="bi bi-save"></i> 保存
         </button>
+        {% endif %}
         <a data-wms-back href="/purchase_order" class="btn btn-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
     </div>
 </div>
@@ -433,6 +437,8 @@ textarea.form-control {
 <div class="card">
     <div class="card-body">
         <form id="purchaseOrderForm">
+            {% if not can_manage_purchase_order %}<p class="text-muted small">当前账号可查看采购订单。制单与保存由采购或管理员办理。</p>{% endif %}
+            <fieldset id="purchaseOrderFields"{% if not can_manage_purchase_order %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
@@ -521,6 +527,7 @@ textarea.form-control {
             </div>
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
 
+            </fieldset>
         </form>
     </div>
 </div>
@@ -1187,7 +1194,8 @@ function submitForm(saveAndNew) {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
-    setupSupplierInput();
+    const canEdit = !document.getElementById('purchaseOrderFields').disabled;
+    if (canEdit) setupSupplierInput();
     if (initialItems.length) {
         initialItems.forEach(item => addNewRow(item));
     } else {
@@ -1200,7 +1208,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.ContractAutocomplete) {
         window.WMS.ContractAutocomplete.bindAll();
     }
-    registerDetailRowActions({
+    if (canEdit) registerDetailRowActions({
         tableSelector: '#materialTable',
         rowSelector: '#materialTableBody tr',
         add: function() {

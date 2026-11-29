@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
+{% set can_manage_purchase_order = current_user.role in ['admin', 'purchase'] %}
 {% block title %}采购单管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_purchase_order %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-bag-check"></i> 采购单管理</h2>
-        {% if current_user.role in ['admin', 'warehouse'] %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            {% if can_manage_purchase_order %}
             <button type="button" class="btn btn-outline-danger btn-sm" onclick="batchDeletePurchaseOrders()">
                 <i class="bi bi-trash"></i> 删除已选
             </button>
@@ -16,16 +18,18 @@
             <button id="importFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('importFile').click()">
                 <i class="bi bi-upload"></i> 导入
             </button>
+            {% endif %}
             <a href="/purchase_order/export?status={{ filters.status }}&supplier_id={{ filters.supplier_id }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
+            {% if can_manage_purchase_order %}
             <a href="/purchase_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购单</a>
             <form id="importForm" action="/purchase_order/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="importFile" name="file" accept=".xlsx,.xls" onchange="submitImportForm()">
             </form>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 </div>
 
@@ -118,7 +122,7 @@
             <table class="table table-bordered table-hover table-sm mb-0" id="purchaseOrderTable">
                 <thead>
                     <tr>
-                        <th width="56" class="text-center">选择<br><input type="checkbox" id="checkAllPurchaseOrders" onclick="toggleAllPurchaseOrders()" title="全选当前页"></th>
+                        {% if can_manage_purchase_order %}<th width="56" class="text-center">选择<br><input type="checkbox" id="checkAllPurchaseOrders" onclick="toggleAllPurchaseOrders()" title="全选当前页"></th>{% endif %}
                         <th width="70">序号</th>
                         <th data-sortable="order_no" class="sortable-header">采购单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                         <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
@@ -141,7 +145,7 @@
                 <tbody>
                     {% for order in pagination.items %}
                     <tr>
-                        <td><input type="checkbox" class="purchase-order-check check-item" value="{{ order.id }}"></td>
+                        {% if can_manage_purchase_order %}<td><input type="checkbox" class="purchase-order-check check-item" value="{{ order.id }}"></td>{% endif %}
                         <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                         <td><a href="{{ url_for('purchase_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
                         <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
@@ -194,6 +198,7 @@
                             <a href="{{ url_for('purchase_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
                             </a>
+                            {% if can_manage_purchase_order %}
                             <button type="button" class="btn btn-sm btn-outline-info" title="复制" onclick="copyPurchaseOrder({{ order.id }})">
                                 <i class="bi bi-files"></i>
                             </button>
@@ -205,7 +210,8 @@
                                 <i class="bi bi-trash"></i>
                             </button>
                             {% endif %}
-                            {% if order.status not in ['completed', 'closed'] %}
+                            {% endif %}
+                            {% if current_user.role in ['admin', 'warehouse'] and order.status in ['pending', 'partial'] %}
                             <a href="/in_order/add?source_purchase_order_id={{ order.id }}" class="btn btn-sm btn-outline-success" title="下推入库">
                                 <i class="bi bi-box-arrow-in-down"></i>
                             </a>
@@ -216,7 +222,7 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="16" class="text-center text-muted">暂无采购单</td></tr>
+                    <tr><td colspan="{{ 18 if can_manage_purchase_order else 17 }}" class="text-center text-muted">暂无采购单</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
