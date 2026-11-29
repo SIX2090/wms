@@ -69,6 +69,9 @@ def main():
         quantity = Column(Float)
         price = Column(Float)
         amount = Column(Float)
+        contract_id = Column(Integer, ForeignKey('synthetic_contract.id'))
+        contract_no = Column(String(50))
+        project_name = Column(String(200))
         source_purchase_order_item = None
         def __init__(self, **values):
             for name, value in values.items():

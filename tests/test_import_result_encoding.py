@@ -47,15 +47,22 @@ def execute(page, scenario, value, url='/opening_stock/7?q=A%26B'):
         call = 'ctx.importHandler.call(form,{preventDefault(){}});'
     app = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     helper = function_at(app, app.index('function escapeHtml('))
+    if page == 'contract':
+        helper += '\n' + function_at(source, source.index('function notifyMasterDataChanged('))
     program = r'''
-const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(process.argv[1]);let calls=0,timers=[];
+const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(process.argv[1]);let calls=0,timers=[],notifications=[];
 const result={innerHTML:'',style:{}},btn={disabled:false,innerHTML:'Import',textContent:'Import'};
 const form={id:'materialImportForm',action:'/fixture/import',dataset:{url:'/fixture/import'},querySelector:()=>btn,parentElement:{querySelector:()=>result}};
 const response={status:['business','http'].includes(p.scenario)?'error':'success',msg:p.value,warnings:p.value,errors:[p.value],doc_no:p.value,detail_url:p.url};
 const fetch=()=>{calls++;return p.scenario==='network'?Promise.reject({message:p.value}):Promise.resolve({ok:p.scenario!=='http',status:p.scenario==='http'?400:200,json:()=>Promise.resolve(response)});};
 const document={getElementById:id=>id==='importBtn'?btn:id==='importResult'?result:form,querySelector:s=>s.startsWith('meta')?{content:'fixture-token'}:result};
-const ctx={document,form,fetch,csrfFetch:fetch,FormData:class{},Headers,URL,Promise,location:{origin:'http://fixture.test',reload(){}},setTimeout:fn=>timers.push(fn),openingStockPrechecked:true,resetOpeningStockImport(){}};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.handler,ctx);
-(async()=>{CALL;await new Promise(r=>setImmediate(r));assert.equal(calls,1);if(['batch_import','material'].includes(p.page))assert.equal(btn.disabled,false);process.stdout.write(JSON.stringify({html:result.innerHTML,timers:timers.length}));})().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
+class BroadcastChannel {
+    constructor(name) { this.name = name; }
+    postMessage(message) { notifications.push({channel: this.name, type: message.type}); }
+    close() {}
+}
+const ctx={document,form,fetch,csrfFetch:fetch,FormData:class{},BroadcastChannel,Headers,URL,Promise,location:{origin:'http://fixture.test',reload(){}},setTimeout:fn=>timers.push(fn),openingStockPrechecked:true,resetOpeningStockImport(){}};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.handler,ctx);
+(async()=>{CALL;await new Promise(r=>setImmediate(r));assert.equal(calls,1);if(['batch_import','material'].includes(p.page))assert.equal(btn.disabled,false);process.stdout.write(JSON.stringify({html:result.innerHTML,timers:timers.length,notifications}));})().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''.replace('CALL', call)
     payload = dict(page=page, scenario=scenario, value=value, url=url, helper=helper, handler=handler, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
     result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True, text=True, encoding='utf-8', timeout=20)
@@ -75,6 +82,9 @@ def test_import_messages_are_literal_in_every_result_branch(page, scenario, valu
     assert 'alert-success' in result['html'] if scenario == 'success' else 'alert-danger' in result['html']
     if scenario != 'success':
         assert result['timers'] == 0
+    if page == 'contract':
+        expected = [{'channel': 'wms_master_data_update', 'type': 'contract_updated'}]
+        assert result['notifications'] == (expected if scenario == 'success' else [])
     if scenario == 'success' and page == 'batch_import':
         assert ''.join(markup.text).count(value) == 4  # message, warning, document number, row error
         assert dict(markup.attrs)['href'] == '/opening_stock/7?q=A%26B'
