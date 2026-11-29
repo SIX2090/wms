@@ -39,7 +39,7 @@
             <button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
                 <i class="bi bi-plus-lg"></i> 新增合同
             </button>
-            <a href="/contract/export{% if filters.search or filters.status %}?{% if filters.search %}search={{ filters.search }}{% endif %}{% if filters.status %}{% if filters.search %}&{% endif %}status={{ filters.status }}{% endif %}{% endif %}" class="btn btn-outline-success btn-sm">
+            <a href="{{ url_for('export_contract', search=filters.search or none, status=filters.status or none, sort=sort_by, order=sort_order) }}" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 导出
             </a>
             <button type="button" class="btn btn-outline-primary btn-sm" onclick="showImportModal()">
@@ -109,8 +109,10 @@
                         <td>
                             {% if c.status == 'active' %}
                             <span class="badge bg-success">启用</span>
-                            {% else %}
+                            {% elif c.status == 'inactive' %}
                             <span class="badge bg-secondary">停用</span>
+                            {% else %}
+                            <span class="badge bg-warning text-dark">状态异常</span>
                             {% endif %}
                         </td>
                         <td>{{ c.remark or '' }}</td>
@@ -207,7 +209,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <p class="text-muted small mb-2">表头需含：合同编号、工程名称、状态、备注。按合同编号查重，已存在则更新。</p>
+                <p class="text-muted small mb-2">合同编号、工程名称必填。状态和备注为选填列，更新时未提供的列保留原值。</p>
                 <form id="importForm" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
@@ -347,6 +349,7 @@ function submitImport() {
     WMS.api.postRaw('/contract/import', formData)
     .then(data => {
         if (data.status === 'success') {
+            notifyMasterDataChanged('contract_updated');
             result.innerHTML = '<div class="alert alert-success py-1 mb-0"><i class="bi bi-check-circle"></i> ' + escapeHtml(data.msg) + '</div>';
             setTimeout(() => location.reload(), 1200);
         } else {

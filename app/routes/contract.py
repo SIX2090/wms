@@ -24,12 +24,38 @@ from db import db
 from utils import require_role
 
 
+_CONTRACT_STATUS_VALUES = {'': 'active', '启用': 'active', 'active': 'active',
+                           '停用': 'inactive', 'inactive': 'inactive'}
+
+
+def _contract_listing_query(search, status, sort_by, sort_order):
+    from app import Contract
+
+    query = Contract.query
+    if search:
+        like = f'%{search}%'
+        query = query.filter(db.or_(
+            Contract.contract_no.ilike(like),
+            Contract.project_name.ilike(like),
+            Contract.remark.ilike(like),
+        ))
+    if status in ('active', 'inactive'):
+        query = query.filter(Contract.status == status)
+    sort_col = {
+        'contract_no': Contract.contract_no,
+        'project_name': Contract.project_name,
+        'status': Contract.status,
+        'created_at': Contract.created_at,
+    }.get(sort_by, Contract.created_at)
+    sort_expression = sort_col.asc() if sort_order == 'asc' else sort_col.desc()
+    return query.order_by(sort_expression, Contract.id.asc())
+
+
 # no-test:reason=路由注册辅助函数，能力由 contract_* 各路由测试覆盖
 def register_contract_routes(app):
     @app.route('/contract')
     @login_required
     def contract_list():
-        from app import Contract
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         per_page = max(1, per_page)
@@ -40,24 +66,7 @@ def register_contract_routes(app):
         # BUG-F02-01 修复：合同列表默认按 contract_no 升序（合同没有 code 字段，用单号排序）
         sort_by = (request.args.get('sort') or 'contract_no').strip()
         sort_order = (request.args.get('order') or 'asc').strip()
-        query = Contract.query
-        if search:
-            like = f'%{search}%'
-            query = query.filter(db.or_(
-                Contract.contract_no.ilike(like),
-                Contract.project_name.ilike(like),
-                Contract.remark.ilike(like),
-            ))
-        if status in ('active', 'inactive'):
-            query = query.filter(Contract.status == status)
-        sort_map = {
-            'contract_no': Contract.contract_no,
-            'project_name': Contract.project_name,
-            'status': Contract.status,
-            'created_at': Contract.created_at,
-        }
-        sort_col = sort_map.get(sort_by, Contract.created_at)
-        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
+        query = _contract_listing_query(search, status, sort_by, sort_order)
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         return render_template('contract.html', contracts=pagination.items, pagination=pagination,
                                filters={'search': search, 'status': status},
@@ -75,12 +84,15 @@ def register_contract_routes(app):
         project_name = request.form.get('project_name', '').strip()
         if not project_name:
             return api_error('请输入工程名称')
+        status = _CONTRACT_STATUS_VALUES.get(request.form.get('status', '').strip())
+        if status is None:
+            return api_error('状态只能为启用或停用')
         if Contract.query.filter_by(contract_no=contract_no).first():
             return api_error('合同编号已存在')
         contract = Contract(
             contract_no=contract_no,
             project_name=project_name,
-            status=request.form.get('status', 'active'),
+            status=status,
             remark=request.form.get('remark', '').strip() or None
         )
         try:
@@ -125,6 +137,9 @@ def register_contract_routes(app):
         project_name = request.form.get('project_name', '').strip()
         if not project_name:
             return api_error('请输入工程名称')
+        status = _CONTRACT_STATUS_VALUES.get(request.form.get('status', '').strip())
+        if status is None:
+            return api_error('状态只能为启用或停用')
         existing = Contract.query.filter(Contract.contract_no == contract_no, Contract.id != id).first()
         if existing:
             return api_error('合同编号已存在')
@@ -133,7 +148,7 @@ def register_contract_routes(app):
         old_project_name = contract.project_name
         contract.contract_no = contract_no
         contract.project_name = project_name
-        contract.status = request.form.get('status', 'active')
+        contract.status = status
         contract.remark = request.form.get('remark', '').strip() or None
         try:
             sync_counts = {}
@@ -265,25 +280,17 @@ def register_contract_routes(app):
     @login_required
     def export_contract():
         from openpyxl import Workbook
-        from app import Contract
         wb = Workbook()
         ws = wb.active
         ws.title = '合同档案数据'
         ws.append(['合同编号', '工程名称', '状态', '备注', '创建时间'])
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
-        query = Contract.query
-        if search:
-            like = f'%{search}%'
-            query = query.filter(db.or_(
-                Contract.contract_no.ilike(like),
-                Contract.project_name.ilike(like),
-                Contract.remark.ilike(like),
-            ))
-        if status in ('active', 'inactive'):
-            query = query.filter(Contract.status == status)
+        sort_by = (request.args.get('sort') or 'created_at').strip()
+        sort_order = (request.args.get('order') or 'desc').strip()
+        query = _contract_listing_query(search, status, sort_by, sort_order)
         from utils import _sanitize_excel_cell
-        for contract in query.order_by(Contract.created_at.desc()).all():
+        for contract in query.all():
             status_label = '启用' if contract.status == 'active' else ('停用' if contract.status == 'inactive' else (contract.status or ''))
             ws.append([_sanitize_excel_cell(v) for v in [
                 contract.contract_no,
@@ -302,7 +309,7 @@ def register_contract_routes(app):
     @require_role('admin')
     @login_required
     def import_contract():
-        # F-03：合同/工程批量导入。表头需含：合同编号、工程名称、状态、备注。按合同编号查重，已存在则更新。
+        # F-03：按合同编号新增或更新。状态、备注未提供时保留已有值。
         from openpyxl import load_workbook
         from app import Contract, validate_excel_extension, validate_excel_size
         f = request.files.get('file')
@@ -326,30 +333,45 @@ def register_contract_routes(app):
             missing = [c for c in required if c not in header]
             if missing:
                 return jsonify({'status': 'error', 'msg': f'缺少必要列: {missing}'}), 400
-            idx = {col: header.index(col) for col in header if col}
-            added, updated, skipped = 0, 0, 0
-            renamed = []  # (contract_id, contract_no, new_project_name)：工程名实际变更的行
-            for r in rows[1:]:
-                if not r or not r[0]:
+            fields = required + ['状态', '备注']
+            idx = {col: header.index(col) for col in fields if col in header}
+            entries = []
+            skipped = incomplete = 0
+            for row_number, row in enumerate(rows[1:], start=2):
+                fields_on_row = {
+                    col: (str(row[i]).strip() if row[i] is not None else '')
+                    for col, i in idx.items()
+                }
+                if not any(fields_on_row.values()):
                     skipped += 1
                     continue
-                d = {col: (r[i] if i < len(r) and r[i] is not None else '') for col, i in idx.items()}
-                cno = str(d.get('合同编号', '')).strip()
-                pname = str(d.get('工程名称', '')).strip()
+                cno = fields_on_row['合同编号']
+                pname = fields_on_row['工程名称']
                 if not cno or not pname:
-                    skipped += 1
+                    incomplete += 1
                     continue
-                status_raw = str(d.get('状态', '')).strip()
-                status = 'active' if status_raw in ('', '启用', 'active') else ('inactive' if status_raw in ('停用', 'inactive') else status_raw)
-                remark = str(d.get('备注', '')).strip() or None
+                status = _CONTRACT_STATUS_VALUES.get(fields_on_row.get('状态', ''))
+                if status is None:
+                    return jsonify({
+                        'status': 'error',
+                        'msg': f'第 {row_number} 行状态无效，请填写启用或停用',
+                    }), 400
+                remark = fields_on_row.get('备注') or None
+                entries.append((cno, pname, status, remark))
+
+            added = updated = 0
+            renamed = []  # (contract_id, contract_no, new_project_name)：工程名实际变更的行
+            for cno, pname, status, remark in entries:
                 existing = Contract.query.filter_by(contract_no=cno).first()
                 if existing:
                     # BUG-2026-09-17-001：导入改名同样同步历史单据（R6 同类消费点）
                     if existing.project_name != pname:
                         renamed.append((existing.id, cno, pname))
                     existing.project_name = pname
-                    existing.status = status
-                    existing.remark = remark
+                    if '状态' in idx:
+                        existing.status = status
+                    if '备注' in idx:
+                        existing.remark = remark
                     updated += 1
                 else:
                     db.session.add(Contract(contract_no=cno, project_name=pname, status=status, remark=remark))
@@ -364,6 +386,8 @@ def register_contract_routes(app):
             msg = f'导入完成：新增 {added} 条，更新 {updated} 条'
             if skipped:
                 msg += f'，跳过空行 {skipped} 条'
+            if incomplete:
+                msg += f'，跳过缺少合同编号或工程名称 {incomplete} 条'
             if sync_total:
                 msg += f'，同步更新 {sync_total} 条历史单据的工程名称'
             return jsonify({'status': 'success', 'msg': msg})

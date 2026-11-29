@@ -57,7 +57,7 @@ const urls={contract_import:'/contract/import',contract_add:'/contract/add',cont
 if(['contract_import','contract_add','contract_edit'].includes(p.action)){assert(req.o.body instanceof FormData);assert.equal(req.o.body.owner,{contract_import:'importForm',contract_add:'addForm',contract_edit:'editForm'}[p.action]);assert(!h.has('Content-Type'));assert.deepEqual(Object.fromEntries(req.o.body.fields),fields);}
 if(p.action==='contract_batch')assert.deepEqual(JSON.parse(req.o.body),{ids:[7,8]},'retain numeric contract IDs');
 if(['contract_delete','contract_batch','req_revert','req_delete','req_complete'].includes(p.action))assert.equal(confirms,1);
-const notify=['contract_add','contract_edit','contract_delete','contract_batch'].includes(p.action);
+const notify=['contract_import','contract_add','contract_edit','contract_delete','contract_batch'].includes(p.action);
 if(p.scenario==='success'){
  assert.equal(channels.length,notify?1:0);assert.equal(closed,notify?1:0);if(notify){assert.equal(channels[0].type,'contract_updated');assert.equal(typeof channels[0].timestamp,'number');}
  if(p.action==='contract_import'){assert(result.innerHTML.includes('alert-success'));assert(result.innerHTML.includes('&lt;img'));assert(!result.innerHTML.includes('<img'));}else assert(messages.some(m=>m.t==='success'));

@@ -10118,62 +10118,32 @@ def _department_delete_blockers(department):
         ])
     return [(label, count) for label, count in checks if count]
 
+_CONTRACT_DOCUMENT_REFERENCES = (
+    (PurchaseRequestItem, '采购申请单（明细）'),
+    (InOrder, '入库单（表头）'),
+    (InOrderItem, '入库单（明细）'),
+    (OutOrder, '出库单（表头）'),
+    (OutOrderItem, '出库单（明细）'),
+    (PurchaseOrder, '采购订单（表头）'),
+    (PurchaseOrderItem, '采购订单（明细）'),
+    (SalesOrder, '销售订单（表头）'),
+    (SalesOrderItem, '销售订单（明细）'),
+    (AfterSaleOutOrderItem, '售后出库单（明细）'),
+)
+
+
 def _contract_delete_blockers(contract):
-    """检查合同是否被业务单据引用，返回阻断原因列表。"""
-    blockers = []
+    """同时检查外键和历史纯编号引用，包括只填在表头的合同。"""
     refs = []
-    if contract.contract_no and PurchaseRequestItem.query.filter_by(contract_no=contract.contract_no).count() > 0:
-        refs.append('采购申请单(明细行合同编号)')
-    if InOrder.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('采购入库单(头)')
-    # M-05：明细行的 contract_id / contract_no 字符串引用也要校验，避免硬删后历史明细合同字段悬空
-    if hasattr(InOrderItem, 'contract_id') and InOrderItem.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('采购入库单(明细行 contract_id)')
-    if hasattr(InOrderItem, 'contract_no') and contract.contract_no and \
-            InOrderItem.query.filter(InOrderItem.contract_no == contract.contract_no,
-                                     InOrderItem.contract_id.is_(None)).count() > 0:
-        refs.append('采购入库单(明细行 contract_no 字符串)')
-    if OutOrder.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('领料出库单(头)')
-    if hasattr(OutOrder, 'contract_no') and contract.contract_no and \
-            OutOrder.query.filter(OutOrder.contract_no == contract.contract_no,
-                                  OutOrder.contract_id.is_(None)).count() > 0:
-        refs.append('领料出库单(contract_no 字符串)')
-    if PurchaseOrder.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('采购订单(头)')
-    if hasattr(PurchaseOrderItem, 'contract_id') and PurchaseOrderItem.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('采购订单(明细行 contract_id)')
-    # M-05：采购订单明细行 contract_no 字符串引用也要校验
-    if hasattr(PurchaseOrderItem, 'contract_no') and contract.contract_no and \
-            PurchaseOrderItem.query.filter(PurchaseOrderItem.contract_no == contract.contract_no,
-                                            PurchaseOrderItem.contract_id.is_(None)).count() > 0:
-        refs.append('采购订单(明细行 contract_no 字符串)')
-    if SalesOrder.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('销售订单(头)')
-    if hasattr(SalesOrderItem, 'contract_id') and SalesOrderItem.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('销售订单(明细行 contract_id)')
-    # M-05：销售订单明细行 contract_no 字符串引用也要校验
-    if hasattr(SalesOrderItem, 'contract_no') and contract.contract_no and \
-            SalesOrderItem.query.filter(SalesOrderItem.contract_no == contract.contract_no,
-                                        SalesOrderItem.contract_id.is_(None)).count() > 0:
-        refs.append('销售订单(明细行 contract_no 字符串)')
-    if hasattr(OutOrderItem, 'contract_id') and OutOrderItem.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('领料出库单(明细行 contract_id)')
-    # M-05：领料出库单明细行 contract_no 字符串引用也要校验
-    if hasattr(OutOrderItem, 'contract_no') and contract.contract_no and \
-            OutOrderItem.query.filter(OutOrderItem.contract_no == contract.contract_no,
-                                       OutOrderItem.contract_id.is_(None)).count() > 0:
-        refs.append('领料出库单(明细行 contract_no 字符串)')
-    # PC-P1-10：补齐售后出库单明细行合同引用校验，避免硬删合同留下悬空引用
-    if hasattr(AfterSaleOutOrderItem, 'contract_id') and AfterSaleOutOrderItem.query.filter_by(contract_id=contract.id).count() > 0:
-        refs.append('售后出库单(明细行 contract_id)')
-    if hasattr(AfterSaleOutOrderItem, 'contract_no') and contract.contract_no and \
-            AfterSaleOutOrderItem.query.filter(AfterSaleOutOrderItem.contract_no == contract.contract_no,
-                                               AfterSaleOutOrderItem.contract_id.is_(None)).count() > 0:
-        refs.append('售后出库单(明细行 contract_no 字符串)')
-    if refs:
-        blockers.append('已被' + '、'.join(refs) + '引用')
-    return blockers
+    for model, label in _CONTRACT_DOCUMENT_REFERENCES:
+        clauses = []
+        if hasattr(model, 'contract_id'):
+            clauses.append(model.contract_id == contract.id)
+        if contract.contract_no:
+            clauses.append(model.contract_no == contract.contract_no)
+        if clauses and model.query.with_entities(model.id).filter(db.or_(*clauses)).first():
+            refs.append(label)
+    return ['已被' + '、'.join(refs) + '引用'] if refs else []
 
 
 def sync_contract_project_name(contract_id, old_contract_no, new_contract_no,
@@ -10197,13 +10167,10 @@ def sync_contract_project_name(contract_id, old_contract_no, new_contract_no,
     （new != old）同步改写，未改号不动（保持单据号引用稳定）。
     返回 {表名: 更新行数}（仅含实际有改动的表），调用方在同一事务内提交。
     """
-    models = (InOrder, InOrderItem, OutOrder, OutOrderItem,
-              AfterSaleOutOrderItem, PurchaseOrder, PurchaseOrderItem,
-              SalesOrder, SalesOrderItem, PurchaseRequestItem)
     result = {}
     if not old_contract_no and not contract_id:
         return result
-    for model in models:
+    for model, _label in _CONTRACT_DOCUMENT_REFERENCES:
         clauses = []
         if contract_id and hasattr(model, 'contract_id'):
             clauses.append(model.contract_id == contract_id)
