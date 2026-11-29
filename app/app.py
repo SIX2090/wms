@@ -13139,7 +13139,7 @@ def _ai_stock_shortage_help_response(message):
             {'label': '库存查询', 'url': stock_query_url},
             {'label': '物料档案', 'url': material_list_url},
             {'label': '采购申请', 'url': url_for('purchase_request_add_page')},
-            {'label': '新建入库单', 'url': url_for('in_order_add_page')},
+            {'label': '新建入库单', 'url': '/in_order/add'},
         ],
     )
 
@@ -13200,12 +13200,32 @@ def _ai_usage_help_response(message):
     if stock_shortage_help:
         return stock_shortage_help
 
+    # AI_FIX_TASK: AI-C02-FIX-DOCUMENT-LINKS-20261129-001
+    document_help = (
+        (('销售退货入库',), '销售退货入库', '/in_order/add?type=sales_return', '/in_order?type=sales_return'),
+        (('产品入库',), '产品入库', '/in_order/add?type=product', '/in_order?type=product_in'),
+        (('其他入库',), '其他入库', '/other_in_order/add', '/other_in_order'),
+        (('采购退货出库', '采购退货'), '采购退货出库', '/out_order/add?type=purchase_return', '/out_order?type=purchase_return'),
+        (('销售出库', '销售发货'), '销售出库', '/out_order/add?type=sale', '/out_order?type=sale'),
+        (('其他出库',), '其他出库', '/other_out_order/add', '/other_out_order'),
+    )
+    for keywords, label, add_url, list_url in document_help:
+        if any(keyword in compact for keyword in keywords):
+            return _ai_json_response(
+                f'打开{label}入口，选择仓库，核对单据明细后按页面提示办理。',
+                actions=[
+                    {'label': f'新建{label}单', 'url': add_url},
+                    {'label': f'打开{label}列表', 'url': list_url},
+                ],
+            )
+
     if any(word in compact for word in ('入库', '到货', '收货', '来料')):
+        list_url = '/in_order?type=purchase_in' if '采购入库' in compact else '/in_order'
         return _ai_json_response(
             '入库常用流程：1. 先维护物料和供应商；2. 如果是采购到货，先从采购订单下推入库；3. 录入入库明细、数量、仓库/库位；4. 保存后检查单据；5. 确认无误再完成入库，系统才会增加库存。',
             actions=[
-                {'label': '新建入库单', 'url': url_for('in_order_add_page')},
-                {'label': '打开入库列表', 'url': url_for('in_order_list')},
+                {'label': '新建入库单', 'url': '/in_order/add'},
+                {'label': '打开入库列表', 'url': list_url},
                 {'label': '打开采购订单', 'url': url_for('purchase_order_list')},
             ],
         )
@@ -13217,8 +13237,8 @@ def _ai_usage_help_response(message):
             '电脑端普通领料点击“保存”会继续执行完成，完成成功后立即扣减所选仓库的库存。'
             '也可以直接说“生成领料单 A001 20”，我会先生成草稿。',
             actions=[
-                {'label': '新建领料单', 'url': url_for('out_order_add_page')},
-                {'label': '打开领料列表', 'url': url_for('out_order_list')},
+                {'label': '新建领料单', 'url': '/out_order/add'},
+                {'label': '打开领料列表', 'url': '/out_order'},
                 {'label': '查询库存', 'url': url_for('stock_query')},
             ],
         )
@@ -13260,8 +13280,8 @@ def _ai_usage_help_response(message):
             actions=[
                 {'label': '物料档案', 'url': url_for('material_list')},
                 {'label': '采购申请', 'url': url_for('purchase_request_list')},
-                {'label': '新建入库单', 'url': url_for('in_order_add_page')},
-                {'label': '新建领料单', 'url': url_for('out_order_add_page')},
+                {'label': '新建入库单', 'url': '/in_order/add'},
+                {'label': '新建领料单', 'url': '/out_order/add'},
                 {'label': '待处理中心', 'url': url_for('pending_documents')},
             ],
         )
@@ -13282,8 +13302,8 @@ def _ai_usage_help_response(message):
         actions=[
             {'label': '物料档案', 'url': url_for('material_list')},
             {'label': '采购申请', 'url': url_for('purchase_request_list')},
-            {'label': '入库列表', 'url': url_for('in_order_list')},
-            {'label': '领料列表', 'url': url_for('out_order_list')},
+            {'label': '入库列表', 'url': '/in_order'},
+            {'label': '领料列表', 'url': '/out_order'},
             {'label': '待处理中心', 'url': url_for('pending_documents')},
         ],
     )

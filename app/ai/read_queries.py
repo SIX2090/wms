@@ -307,7 +307,7 @@ def _manual_inbound_rules(message):
         '仓库始终必填：启用默认仓库带入且已配置有效默认仓库时可自动带入，否则须手工选择。'
         '开启库位管理时库位也必填，可带入有效默认库位，否则须选择。'
         '保存草稿不改变库存，人工在业务页点击完成后才写入库存。',
-        actions=[{'label':'打开采购入库','url':url_for('in_order_list')}])
+        actions=[{'label': '打开采购入库', 'url': '/in_order?type=purchase_in'}])
 
 
 def read_query_response(message, context=None, history=None):
