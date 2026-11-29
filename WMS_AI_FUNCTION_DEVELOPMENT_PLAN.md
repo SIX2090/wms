@@ -1956,3 +1956,6 @@ set AI_LEDGER_ENFORCE=strict && .\scripts\python.cmd scripts\verify_ai_ledger_co
 AI-MOB-MEDIA-FIX-20261114-001代码完成记录：纠正SHA `50b9c6ff6b7e3d76c3468c4139bae41a9c33f85b`、WMS CI43609529331/AI43609529291 success、Android成功祖先43574253341/0d1f7989及对象/输入证明完整，详见 docs/ledger/ai/completions-2026-11.md；首次d2264350失败和R8整批回退均保留，不冒充首次交付成功。指定包运行/其他数据库/生产生效未验，文档收口另验自身CI。
 
 2026-11-19 既有库存分析子修复 AI-C01-FIX-IDLE-20261119-001。深度分析、健康检查与旧巡检统一出库范围、观察起点和明细上限，沿用原工具和权限。代码提交 `6c665c6b455075f4becf7b2f30bd4c66536922b8` 已通过隔离回归和目标 CI，生产待部署。验收记录见[本月 AI 完成台账](docs/ledger/ai/completions-2026-11.md)，关联 BUG-2026-11-19-004。
+
+<!-- AI_TASK: AI-C02-FIX-REQUISITION-HELP-20261129-001 -->
+2026-11-29 AI-C02-FIX-REQUISITION-HELP-20261129-001：既有 AI-C02 操作指引与提示词子修复，关联 BUG-2026-11-29-026。明确电脑端普通领料的人工“保存”继续发起完成，成功才扣库存，AI 仍只生成草稿。隔离回归覆盖本地帮助和提示词。黄金样本校验 103 份，场景 9/9、来源 5/5，校验输出各指标 1.0。样本校验采用内置结果，无实际模型请求。精确目标 CI 和生产生效待确认。

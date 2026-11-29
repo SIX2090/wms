@@ -13211,8 +13211,11 @@ def _ai_usage_help_response(message):
         )
 
     if any(word in compact for word in ('领料', '出库', '发料', '销售发货')):
+        # AI_FIX_TASK: AI-C02-FIX-REQUISITION-HELP-20261129-001
         return _ai_json_response(
-            '领料/出库流程：1. 打开新建领料单；2. 选择领用部门、用途和仓库；3. 添加物料编码和数量；4. 保存后核对库存；5. 完成单据后系统扣减库存。也可以直接说“生成领料单 A001 20”，我会先生成草稿。',
+            '领料/出库流程：1. 打开新建领料单；2. 选择领用部门、用途和仓库；3. 添加物料编码和数量并核对。'
+            '电脑端普通领料点击“保存”会继续执行完成，完成成功后立即扣减所选仓库的库存。'
+            '也可以直接说“生成领料单 A001 20”，我会先生成草稿。',
             actions=[
                 {'label': '新建领料单', 'url': url_for('out_order_add_page')},
                 {'label': '打开领料列表', 'url': url_for('out_order_list')},
