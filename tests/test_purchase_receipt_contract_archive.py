@@ -56,6 +56,66 @@ def test_invalid_later_contract_rolls_back_receipt_and_archive(purchase, number,
         assert w.Contract.query.count() == 2
         assert w.InOrder.query.count() == w.InOrderItem.query.count() == 0
 
+@pytest.mark.parametrize('change', ['rename', 'project', 'deactivate', 'delete'])
+def test_selected_purchase_contract_conflict_rolls_back(purchase, change):
+    client, payload = purchase
+    with w.app.app_context():
+        contract_id = w.Contract.query.one().id
+        editor = w.User(username='contract-editor', role='warehouse', password_hash='unused',
+                        must_change_password=False)
+        w.db.session.add(editor)
+        w.db.session.commit()
+        editor_id = editor.id
+    archive_client = w.app.test_client()
+    with archive_client.session_transaction() as state:
+        state['_user_id'] = str(editor_id)
+        state['_fresh'] = True
+    if change == 'delete':
+        response = archive_client.post(f'/contract/{contract_id}/delete')
+    else:
+        response = archive_client.post(f'/contract/{contract_id}/edit', data={
+            'contract_no': 'HD-CHANGED' if change == 'rename' else 'HD261103',
+            'project_name': '变更后的工程' if change == 'project' else '原工程',
+            'status': 'inactive' if change == 'deactivate' else 'active',
+        })
+    assert response.json['status'] == 'success'
+    item = payload['items'][0]
+    payload['items'] = [
+        dict(item, contract_no='HD-MANUAL', project_name='本次手工合同'),
+        dict(item, contract_id=contract_id, contract_no='HD261103', project_name='原工程'),
+    ]
+    failed = client.post('/in_order/add', json=payload)
+    assert failed.status_code == 400 and '重新选择' in failed.json['msg'], failed.json
+    with w.app.app_context():
+        assert w.Contract.query.count() == (0 if change == 'delete' else 1)
+        assert w.Contract.query.filter_by(contract_no='HD-MANUAL').first() is None
+        assert w.InOrder.query.count() == w.InOrderItem.query.count() == 0
+
+
+def test_purchase_contract_inactive_history_remains_reopenable(purchase):
+    client, payload = purchase
+    with w.app.app_context():
+        contract_id = w.Contract.query.one().id
+    payload['items'][0].update(contract_id=contract_id, contract_no='HD261103', project_name='原工程')
+    created = client.post('/in_order/add', json=payload)
+    assert created.status_code == 200, created.json
+    oid = created.json['id']
+    with w.app.app_context():
+        w.Contract.query.one().status = 'inactive'
+        w.db.session.commit()
+        line_id = w.InOrderItem.query.one().id
+
+    blocked = client.post('/in_order/add', json=payload)
+    assert blocked.status_code == 400 and '停用' in blocked.json['msg']
+    payload.update(order_id=oid)
+    payload['items'][0].update(line_id=line_id, quantity=2)
+    result = document_post(client, '/in_order/add', json=payload)
+    assert result.status_code == 200, result.json
+    with w.app.app_context():
+        line = w.InOrderItem.query.one()
+        assert (line.contract_id, line.contract_no, line.project_name, line.quantity) == (
+            contract_id, 'HD261103', '原工程', 2)
+
 
 def test_full_numeric_contract_wins_over_suffix(purchase):
     client, payload = purchase

@@ -120,7 +120,7 @@
         }
 
         // 远程模式（大数据集）：每次带关键词请求，服务端做拼音匹配
-        if (p && p.remote) {
+        if (entity === 'contract_active' || (p && p.remote)) {
             remoteSearch();
             return;
         }

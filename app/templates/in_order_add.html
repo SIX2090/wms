@@ -331,6 +331,7 @@
         const isProductIn = document.querySelector?.('[name="business_type"]')?.value === '产品入库';
         const rows = [];
         document.querySelectorAll('#materialTable tbody tr').forEach(function(row) {
+            const numberInput = row.querySelector('.line-contract-no');
             const rowData = {
                 material_code: row.querySelector('.material-code')?.value || '',
                 material_name: row.querySelector('.material-name')?.value || '',
@@ -341,13 +342,17 @@
                 box_no: row.querySelector('.material-box-no')?.value || '',
                 batch_no: row.querySelector('.material-batch-no')?.value || '',
                 expiry_date: row.querySelector('.material-expiry')?.value || '',
-                contract_no: row.querySelector('.line-contract-no')?.value || '',
+                contract_no: numberInput?.value || '',
                 project_name: row.querySelector('.line-project-name')?.value || '',
                 is_customer_supplied: !!row.querySelector('.line-customer-supplied')?.checked,
                 source_purchase_order_item_id: row.dataset.sourcePurchaseOrderItemId || '',
                 source_purchase_order_no: row.dataset.sourcePurchaseOrderNo || '',
                 remark: row.querySelector('.material-remark')?.value || ''
             };
+            if (WMS.purchaseReceiptContractLookup && numberInput?.dataset.archiveContractNo === rowData.contract_no.trim()) {
+                rowData.contract_id = numberInput.dataset.archiveContractId || '';
+                rowData.archive_project = numberInput.dataset.archiveProject || '';
+            }
             if (rowData.material_code || rowData.material_name || (isProductIn && (rowData.box_no || rowData.quantity || rowData.spec || rowData.unit))) {
                 rows.push(rowData);
             }
@@ -472,6 +477,10 @@
                         if (rowData.project_name) {
                             const pInput = lastRow.querySelector('.line-project-name');
                             if (pInput) pInput.value = rowData.project_name;
+                        }
+                        if (WMS.purchaseReceiptContractLookup && rowData.contract_id) {
+                            WMS.ContractAutocomplete.setReceiptSelection(lastRow.querySelector('.line-contract-no'),
+                                rowData.contract_id, rowData.contract_no.trim(), rowData.archive_project);
                         }
                         if (rowData.is_customer_supplied) {
                             const csInput = lastRow.querySelector('.line-customer-supplied');

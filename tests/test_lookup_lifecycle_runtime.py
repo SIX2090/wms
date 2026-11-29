@@ -42,13 +42,16 @@ const fields={projectNameFilterInput:input,projectNameDropdown:dropdown,pickerIn
 const doc={activeElement:input,getElementById:id=>id==='wms-contract-autocomplete-style'?{}:fields[id],
  querySelector:s=>s==='meta[name="csrf-token"]'?{content:'test-token'}:null,createElement:element,
  body:{appendChild(x){body.push(x)}},addEventListener(n,f){events[n]=f;}};
+const channels=[];
 const ctx={document:doc,FormData,URLSearchParams,console,scrollY:0,escapeHtml:esc,showToast:(m)=>toasts.push(m),confirm:()=>false,location:{href:'original'},
+ BroadcastChannel:function(name){this.name=name;channels.push(this);},
  setTimeout(f){const id=++timerId;timers.set(id,f);return id;},clearTimeout:id=>timers.delete(id),
  fetch:(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}))};ctx.window=ctx;
 vm.createContext(ctx);vm.runInContext(p.api,ctx);ctx.WMS.positionDropdown=function(anchor,m){assert(anchor===input||anchor===other);assert(m===dropdown||body.includes(m));m.positioned=true;};vm.runInContext(p.code,ctx);
-if(p.mode==='receipt-tail'){
+if(p.mode.startsWith('receipt-')){
+ ctx.WMS.purchaseReceiptContractLookup=true;
  ctx.WMS.purchaseReceiptContracts=[
-  {contract_no:'HD261103',project_name:'工程 A'}, {contract_no:'HD261203',project_name:'工程 B'}];
+  {id:1,contract_no:'HD261103',project_name:'工程 A'}, {id:2,contract_no:'HD261203',project_name:'工程 B'}];
 }
 if(p.page==='contract'){ctx.WMS.ContractAutocomplete.bind(input);ctx.WMS.ContractAutocomplete.bind(other);}
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -57,6 +60,11 @@ function flush(){const work=[...timers.values()];timers.clear();work.forEach(f=>
 function menu(){return p.page==='contract'?body.at(-1):dropdown;}
 function visible(){const m=menu();const open=!!m&&(p.page==='contract'||m.style.display==='block');if(open)assert.equal(m.positioned,true,'visible candidates must be positioned');return open;}
 function contains(name){const m=menu();return visible()&&(p.page==='contract'?m.children.some(x=>x.attrs['data-contract-no']===name):m.innerHTML.includes(name));}
+function receiptReply(contracts, options={}){
+ const req=pending.at(-1);assert(req,'open receipt must query the archive');
+ assert(req.url.includes('active_only=1'));
+ req.resolve({ok:true,status:200,json:()=>Promise.resolve({status:'success',data:{contracts,...options}})});
+}
 function reply(index,name,kind='ok'){
  const req=pending[index];assert(req,'request '+index+' exists');if(kind==='network'){req.reject(Error('offline'));return;}
  let data=p.page==='picker'?[{name,department:'D',phone:'P'}]:{contracts:[{contract_no:name,project_name:'P-'+name}]};
@@ -69,14 +77,47 @@ function reply(index,name,kind='ok'){
 function choose(){const item=menu().children[0];assert(item);let prevented=false;fire(item,'mousedown',{preventDefault(){prevented=true}});if(p.page==='picker')fire(item,'click');return prevented;}
 (async()=>{
  if(p.mode==='receipt-tail'){
-  input.value='1103';fire(input,'input');assert(contains('HD261103'));
-  fire(input,'blur');assert.equal(input.value,'HD261103');assert.equal(projectMate.value,'工程 A');
+  const a={id:1,contract_no:'HD261103',project_name:'工程 A'};
+  const b={id:2,contract_no:'HD261203',project_name:'工程 B'};
+  input.value='1103';fire(input,'input');flush();receiptReply([a]);await tick();assert(contains('HD261103'));
+  fire(input,'blur');receiptReply([a]);await tick();
+  assert.equal(input.value,'HD261103');assert.equal(projectMate.value,'工程 A');
+  assert.equal(Number(input.dataset.archiveContractId),1);
   input.value='03';fire(input,'input');assert.equal(projectMate.value,'');fire(input,'blur');
+  receiptReply([a,b]);await tick();
   assert.equal(input.value,'03');assert.equal(projectMate.value,'');
+  assert(!input.dataset.archiveContractId);
   input.value='1203';fire(input,'input');fire(input,'keydown',{key:'Enter'});
+  receiptReply([b]);await tick();
   assert.equal(input.value,'HD261203');assert.equal(projectMate.value,'工程 B');
+  assert.equal(Number(input.dataset.archiveContractId),2);
   input.value='NEW';fire(input,'input');projectMate.value='新工程';fire(input,'blur');
-  assert.equal(projectMate.value,'新工程');assert.equal(pending.length,0);return;
+  receiptReply([]);await tick();
+  assert.equal(projectMate.value,'新工程');assert(!input.dataset.archiveContractId);return;
+ }
+ if(p.mode==='receipt-new-data'){
+  input.value='1129';fire(input,'focus');receiptReply([]);await tick();assert(!visible());
+  fire(input,'focus');receiptReply([{id:29,contract_no:'HD261129',project_name:'新工程'}]);await tick();
+  assert(contains('HD261129'));
+  fire(input,'blur');receiptReply([{id:29,contract_no:'HD261129',project_name:'新工程'}]);await tick();
+  assert.equal(input.value,'HD261129');assert.equal(projectMate.value,'新工程');
+  assert.equal(Number(input.dataset.archiveContractId),29);return;
+ }
+ if(p.mode==='receipt-exact'){
+  const digit={id:1,contract_no:'123',project_name:'精确编号'};
+  const suffix={id:2,contract_no:'HD123',project_name:'尾号'};
+  input.value='123';fire(input,'blur');receiptReply([suffix],{inactive_exact:true});await tick();
+  assert.equal(input.value,'123');assert.equal(projectMate.value,'');
+  fire(input,'blur');receiptReply([suffix,digit]);await tick();
+  assert.equal(input.value,'123');assert.equal(projectMate.value,'精确编号');
+  assert.equal(Number(input.dataset.archiveContractId),1);return;
+ }
+ if(p.mode==='receipt-late-completion'){
+  input.value='1103';fire(input,'blur');
+  input.value='NEW';fire(input,'input');projectMate.value='手工工程';
+  receiptReply([{id:1,contract_no:'HD261103',project_name:'延迟结果'}]);await tick();
+  assert.equal(input.value,'NEW');assert.equal(projectMate.value,'手工工程');
+  assert(!input.dataset.archiveContractId);return;
  }
  fire(input,'focus');assert.equal(pending.length,1);
  if(p.mode==='success'){reply(0,'MATCH');await tick();assert(contains('MATCH'));assert.equal(pending[0].options.credentials,'same-origin');assert.equal(pending[0].options.headers['X-Requested-With'],'XMLHttpRequest');return;}
@@ -114,7 +155,24 @@ function choose(){const item=menu().children[0];assert(item);let prevented=false
   fire(input,'focus');reply(1,'MATCH');await tick();choose();reply(0,'OLD');await tick();assert(!visible());assert.equal(input.value,p.page==='project'?'P-MATCH':'MATCH');return;
  }
  if(p.mode==='cache-stale'){
-  reply(0,'CACHED');await tick();input.value='PENDING';fire(input,'focus');input.value='OLD';fire(input,'input');assert(contains('CACHED'));reply(1,'PENDING');await tick();assert(contains('CACHED'));return;
+  reply(0,'CACHED');await tick();input.value='PENDING';fire(input,'focus');input.value='OLD';fire(input,'input');
+  if(p.page==='contract'){
+   flush();assert.equal(pending.length,3,'a previous result must be re-queried');
+   reply(2,'FRESH');await tick();reply(1,'PENDING');await tick();
+   assert(contains('FRESH'));assert(!contains('CACHED'));assert(!contains('PENDING'));return;
+  }
+  assert(contains('CACHED'));reply(1,'PENDING');await tick();assert(contains('CACHED'));return;
+ }
+ if(p.mode==='refresh-same-keyword'){
+  reply(0,'OLD','empty');await tick();assert(!visible());
+  fire(input,'focus');assert.equal(pending.length,2,'empty results must not block fresh lookup');
+  reply(1,'NEW');await tick();assert(contains('NEW'));return;
+ }
+ if(p.mode==='archive-updated'){
+  reply(0,'OLD');await tick();assert(contains('OLD'));
+  const channel=channels.find(x=>x.name==='wms_master_data_update');assert(channel);
+  channel.onmessage({data:{type:'contract_updated'}});assert(!contains('OLD'));
+  assert.equal(pending.length,2);reply(1,'RENAMED');await tick();assert(contains('RENAMED'));return;
  }
  if(p.mode==='cross-row'||p.mode==='old-blur-timer'){
   if(p.mode==='old-blur-timer')fire(input,'blur');doc.activeElement=other;fire(other,'focus');reply(1,'OTHER');await tick();reply(0,'OLD');await tick();flush();assert(contains('OTHER'));choose();assert.equal(other.value,'OTHER');assert.equal(input.value,'OLD');return;
@@ -130,7 +188,8 @@ CASES = [(page, mode) for page in ['contract', 'project', 'picker'] for mode in 
     'success', 'http', 'html', 'business', 'shape', 'bad-item', 'network', 'null', 'empty',
     'late-success', 'late-error', 'late-http', 'late-shape', 'debounce', 'cancel-timer', 'clear', 'escape',
     'blur', 'outside', 'detach', 'silent-change', 'mousedown', 'keyboard', 'choose-late',
-]] + [('contract', 'receipt-tail'), ('contract', 'cache-stale'), ('project', 'cache-stale'),
+]] + [('contract', mode) for mode in ['receipt-tail', 'receipt-new-data', 'receipt-exact',
+      'receipt-late-completion', 'refresh-same-keyword', 'archive-updated', 'cache-stale']] + [('project', 'cache-stale'),
       ('contract', 'cross-row'), ('contract', 'old-blur-timer'), ('picker', 'empty-button')]
 
 

@@ -3982,3 +3982,11 @@ N2完整CI纠正记录（2026-11-08）：首推89a56b49的WMS CI42434442535在�
 - 同类点已排查：合同新增及编辑校验、全站主数据导出搜索参数、档案单张及批量操作入口。
 - 回归：`tests/test_contract_archive_integrity.py`、`tests/test_contract_requisition_transport_runtime.py`。
 - 生效确认：待目标 CI 及现场验收。生产需重启 WMS 服务生效。
+
+### BUG-2026-11-29-024: 已打开单据使用过时合同候选并重建旧编号
+
+- 范围：功能审计 01、02、08、09。入库初始快照和通用查询缓存无法看到档案更新，旧选中项按裸编号提交后可能重新建档。
+- 修复：候选重新查询最新启用档案，档案更新触发重查；采购入库选中项和编辑回填保留档案 ID，保存事务复核编号、工程和状态。保留明确录入的未建档合同及既有历史引用。
+- 同类点已排查：采购申请和采购订单、销售新增和编辑、产品入库头、出入库行、历史列表筛选及 Android 启用档案 API。
+- 回归：`tests/test_purchase_receipt_contract_archive.py`、`tests/test_lookup_lifecycle_runtime.py`、`tests/test_bug_2026_10_26_006_system_dropdowns.py`、`tests/test_purchase_receipt_one_action.py`。
+- 生效确认：待目标 CI 及现场验收。生产需重启 WMS 服务生效。

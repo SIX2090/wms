@@ -4607,6 +4607,12 @@ function getRecentVisits() {
             var target = editableControl(cellFor(row, key));
             if (!target) return;
             assignValue(target, value);
+            var selection = sourceControl.dataset;
+            if (window.WMS && window.WMS.purchaseReceiptContractLookup && key === 'contract_no' &&
+                selection.archiveContractNo === String(value).trim()) {
+                window.WMS.ContractAutocomplete.setReceiptSelection(target, selection.archiveContractId,
+                    selection.archiveContractNo, selection.archiveProject);
+            }
             count += 1;
         });
         if (!count) {
@@ -4744,6 +4750,7 @@ function getRecentVisits() {
             item.className = ITEM_CLASS;
             item.setAttribute('role', 'option');
             item.setAttribute('data-idx', idx);
+            item.setAttribute('data-contract-id', c.id || '');
             item.setAttribute('data-contract-no', c.contract_no || '');
             item.setAttribute('data-project-name', c.project_name || '');
             item.innerHTML =
@@ -4756,7 +4763,7 @@ function getRecentVisits() {
             }
             item.addEventListener('mousedown', function(event) {
                 event.preventDefault();
-                applySelection(input, c.contract_no || '', c.project_name || '');
+                applySelection(input, c);
                 closeDropdown();
             });
             dropdown.appendChild(item);
@@ -4767,13 +4774,20 @@ function getRecentVisits() {
         currentDropdown = dropdown;
     }
 
-    function applySelection(input, contractNo, projectName) {
+    function setReceiptSelection(input, id, number, project) {
+        if (!input) return;
+        input.dataset.archiveContractId = id || '';
+        input.dataset.archiveContractNo = number || '';
+        input.dataset.archiveProject = project || '';
+    }
+
+    function applySelection(input, contract) {
         var inputs = findRowInputs(input);
         if (!inputs) return;
-        if (inputs.contractNo) inputs.contractNo.value = contractNo;
-        if (inputs.projectName) inputs.projectName.value = projectName;
-        if (global.WMS.purchaseReceiptContracts && inputs.contractNo) {
-            inputs.contractNo.dataset.archiveProject = projectName;
+        if (inputs.contractNo) inputs.contractNo.value = contract.contract_no || '';
+        if (inputs.projectName) inputs.projectName.value = contract.project_name || '';
+        if (global.WMS.purchaseReceiptContractLookup) {
+            setReceiptSelection(inputs.contractNo, contract.id, contract.contract_no, contract.project_name);
         }
     }
 
@@ -4797,8 +4811,58 @@ function getRecentVisits() {
         if (!currentDropdown) return;
         var active = currentDropdown.querySelector('.' + ITEM_CLASS + '.active');
         if (!active) return;
-        applySelection(input, active.getAttribute('data-contract-no'), active.getAttribute('data-project-name'));
+        applySelection(input, {
+            id: active.getAttribute('data-contract-id'),
+            contract_no: active.getAttribute('data-contract-no'),
+            project_name: active.getAttribute('data-project-name')
+        });
         closeDropdown();
+    }
+
+    function requestContracts(keyword) {
+        return global.WMS.api.getContracts(keyword).then(function(data) {
+            if (!data || !Array.isArray(data.contracts) || !data.contracts.every(function(c) {
+                return c && typeof c.contract_no === 'string' && typeof c.project_name === 'string';
+            })) throw new Error('合同查询返回格式异常');
+            return data;
+        });
+    }
+
+    function resolveReceiptNumber(number) {
+        return requestContracts(number).then(function(data) {
+            if (data.inactive_exact) return null;
+            var match = data.contracts.find(function(c) { return c.contract_no === number; });
+            if (!match && /^\d+$/.test(number)) {
+                var matches = data.contracts.filter(function(c) { return c.contract_no.endsWith(number); });
+                if (matches.length === 1) match = matches[0];
+            }
+            if (match && (!Number.isSafeInteger(match.id) || match.id < 1)) throw new Error('合同档案编号无效，请重试');
+            return match || null;
+        });
+    }
+
+    function search(input, delayed) {
+        closeDropdown();
+        var value = input.value.trim();
+        if (!value) return;
+        currentInput = input;
+        var version = searchVersion;
+        function isCurrent() {
+            return version === searchVersion && currentInput === input &&
+                input.isConnected !== false && input.value.trim() === value;
+        }
+        function triggerSearch() {
+            if (!isCurrent()) return;
+            requestContracts(value).then(function(data) {
+                if (isCurrent()) renderDropdown(input, data.contracts);
+            }).catch(function() {
+                if (!isCurrent()) return;
+                closeDropdown();
+                showToast('合同查询失败，请重试', 'danger');
+            });
+        }
+        if (delayed) debounceTimer = setTimeout(triggerSearch, 200);
+        else triggerSearch();
     }
 
     function bind(input) {
@@ -4807,88 +4871,43 @@ function getRecentVisits() {
         if (!global.WMS || !global.WMS.api || !global.WMS.api.getContracts) return;
         input.dataset.contractAutocompleteBound = '1';
 
-        var lastKeyword = '';
-        var lastResults = null;
-        var archive = global.WMS.purchaseReceiptContracts;
-        var fields = archive && findRowInputs(input);
-        var isReceiptNumber = fields && fields.contractNo === input;
+        var fields = global.WMS.purchaseReceiptContractLookup && findRowInputs(input);
+        var isReceiptNumber = fields && fields.contractNo === input && fields.projectName;
+        var completionVersion = 0;
 
         function completeReceiptNumber() {
-            if (!isReceiptNumber) return false;
             var number = input.value.trim();
-            if (!number) return false;
-            var match = archive.find(function(c) { return c.contract_no === number; });
-            if (!match && /^\d+$/.test(number)) {
-                var matches = archive.filter(function(c) { return c.contract_no.endsWith(number); });
-                if (matches.length === 1) match = matches[0];
+            if (!number || input.dataset.archiveContractNo === number) return;
+            var project = fields.projectName.value;
+            var version = ++completionVersion;
+            function isCurrent() {
+                return version === completionVersion && input.isConnected !== false &&
+                    input.value.trim() === number && fields.projectName.value === project &&
+                    input.dataset.archiveContractNo !== number;
             }
-            if (!match) return false;
-            applySelection(input, match.contract_no, match.project_name);
-            return true;
-        }
-
-        function isCurrent(value, version) {
-            return version === searchVersion && currentInput === input &&
-                input.isConnected !== false && input.value.trim() === value;
-        }
-
-        function triggerSearch(value, version) {
-            if (!value || !isCurrent(value, version)) return;
-            global.WMS.api.getContracts(value)
-                .then(function(data) {
-                    if (!isCurrent(value, version)) return;
-                    var contracts = data && data.contracts;
-                    if (!Array.isArray(contracts) || !contracts.every(function(c) { return c && typeof c === 'object'; })) {
-                        throw new Error('合同查询返回格式异常');
-                    }
-                    lastKeyword = value;
-                    lastResults = contracts;
-                    renderDropdown(input, contracts);
-                })
-                .catch(function() {
-                    if (!isCurrent(value, version)) return;
-                    closeDropdown();
-                    showToast('合同查询失败，请重试', 'danger');
-                });
-        }
-
-        function search(delayed) {
-            closeDropdown();
-            currentInput = input;
-            var version = searchVersion;
-            var value = input.value.trim();
-            if (!value) return;
-            if (archive) {
-                var keyword = value.toLowerCase();
-                var matches = archive.filter(function(c) {
-                    return c.contract_no.toLowerCase().includes(keyword) || c.project_name.toLowerCase().includes(keyword);
-                });
-                renderDropdown(input, matches);
-                return;
-            }
-            if (value === lastKeyword && lastResults) {
-                renderDropdown(input, lastResults);
-                return;
-            }
-            if (delayed) debounceTimer = setTimeout(function() { triggerSearch(value, version); }, 200);
-            else triggerSearch(value, version);
+            resolveReceiptNumber(number).then(function(match) {
+                if (!match || !isCurrent()) return;
+                applySelection(input, match);
+                // Preserve an explicitly entered project for the server's consistency check.
+                if (project.trim()) fields.projectName.value = project;
+            }).catch(function() {
+                if (isCurrent()) showToast('合同查询失败，请重试', 'danger');
+            });
         }
 
         input.addEventListener('input', function() {
-            if (isReceiptNumber && input.dataset.archiveProject === fields.projectName.value) {
-                fields.projectName.value = '';
-                delete input.dataset.archiveProject;
+            completionVersion++;
+            if (isReceiptNumber && input.dataset.archiveContractNo !== input.value.trim()) {
+                if (input.dataset.archiveProject === fields.projectName.value) fields.projectName.value = '';
+                setReceiptSelection(input, null, '', '');
             }
-            search(true);
+            search(input, true);
         });
 
         // 聚焦时也触发搜索：让用户点击/聚焦合同编号或工程名称单元格时能看到匹配项
         // （即使已有值，也搜索该值展示对应的合同档案供快速选择/校对）
         input.addEventListener('focus', function() {
-            if (isReceiptNumber && archive.some(function(c) {
-                return c.contract_no === input.value && c.project_name === fields.projectName.value;
-            })) input.dataset.archiveProject = fields.projectName.value;
-            search(false);
+            search(input, false);
         });
 
         input.addEventListener('keydown', function(event) {
@@ -4896,10 +4915,10 @@ function getRecentVisits() {
             if (event.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') { closeDropdown(); return; }
             if (event.key === 'Enter' && isReceiptNumber &&
-                (!currentDropdown || !currentDropdown.querySelector('.' + ITEM_CLASS + '.active')) &&
-                completeReceiptNumber()) {
+                (!currentDropdown || !currentDropdown.querySelector('.' + ITEM_CLASS + '.active'))) {
                 event.preventDefault();
                 closeDropdown();
+                completeReceiptNumber();
                 return;
             }
             if (!currentDropdown) return;
@@ -4916,9 +4935,9 @@ function getRecentVisits() {
         });
 
         input.addEventListener('blur', function() {
-            completeReceiptNumber();
             // Candidate mousedown prevents blur; leaving the field cancels immediately.
             if (currentInput === input) closeDropdown();
+            if (isReceiptNumber) completeReceiptNumber();
         });
     }
 
@@ -4948,11 +4967,22 @@ function getRecentVisits() {
 
     ensureStyles();
 
+    try {
+        if (typeof global.BroadcastChannel === 'function') {
+            var archiveChanges = new global.BroadcastChannel('wms_master_data_update');
+            archiveChanges.onmessage = function(event) {
+                if (event.data && event.data.type === 'contract_updated' && currentInput) search(currentInput, false);
+            };
+        }
+    } catch (e) { /* Standalone lookups also work without cross-tab notifications. */ }
+
     global.WMS = global.WMS || {};
     global.WMS.ContractAutocomplete = {
         bind: bind,
         bindRow: bindRow,
-        bindAll: bindAll
+        bindAll: bindAll,
+        resolveReceiptNumber: resolveReceiptNumber,
+        setReceiptSelection: setReceiptSelection
     };
 })(window);
 

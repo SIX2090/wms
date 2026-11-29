@@ -236,10 +236,17 @@ def register_contract_routes(app):
     @app.route('/api/contracts')
     @login_required
     def api_contracts_search():
-        # 合同搜索API - 给单据头合同搜索框用，支持 keyword 模糊匹配 contract_no 或 project_name
+        # 单据候选只显示启用档案，历史列表的筛选建议仍能查找停用档案。
         from app import Contract
         keyword = (request.args.get('keyword') or request.args.get('q') or '').strip()
+        active_only = request.args.get('active_only') == '1'
         query = Contract.query
+        inactive_exact = False
+        if active_only:
+            query = query.filter_by(status='active')
+            if keyword.isascii() and keyword.isdigit():
+                exact = Contract.query.filter_by(contract_no=keyword).first()
+                inactive_exact = exact is not None and exact.status != 'active'
         if keyword:
             like = f'%{keyword}%'
             query = query.filter(db.or_(
@@ -249,10 +256,11 @@ def register_contract_routes(app):
         contracts = query.order_by(Contract.contract_no, Contract.id).all()
         # 返回标准信封 {status, data}，与 api.js 统一请求层对齐；
         # 否则 WMS.api.getContracts() 会因缺少 status==='success' 被当作业务失败而 reject。
-        return jsonify({
+        response = jsonify({
             'status': 'success',
             'data': {
                 'total': len(contracts),
+                'inactive_exact': inactive_exact,
                 'contracts': [{
                     'id': c.id,
                     'contract_no': c.contract_no,
@@ -261,6 +269,8 @@ def register_contract_routes(app):
                 } for c in contracts]
             }
         })
+        response.cache_control.no_store = True
+        return response
 
     @app.route('/contract/download_template')
     @login_required

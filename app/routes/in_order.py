@@ -183,7 +183,7 @@ def _product_header_project(business_type, contract_no, project_name):
     return contract.project_name if contract else project_name
 
 
-def resolve_purchase_receipt_contract(number, project, contract_id=None):
+def resolve_purchase_receipt_contract(number, project, contract_id=None, *, original_contract=None):
     """Resolve an entered receipt line in the document's existing write transaction."""
     from app import Contract
 
@@ -192,16 +192,30 @@ def resolve_purchase_receipt_contract(number, project, contract_id=None):
     number, project = (number or '').strip(), (project or '').strip()
     if len(number) > 50 or len(project) > 200:
         raise ValueError('合同编号最多 50 个字符，工程名称最多 200 个字符')
-    if not number:
-        contract = db.session.get(Contract, contract_id) if contract_id else None
-        if not contract:
-            if project or contract_id:
-                raise ValueError('请填写合同编号')
-            return None, None, None
+    selected = contract_id not in (None, '', 'None', 'null')
+    if selected:
+        if type(contract_id) is not int and not (
+                isinstance(contract_id, str) and contract_id.isascii() and contract_id.isdigit()):
+            raise ValueError('合同ID格式不正确，请重新选择合同')
+        contract_id = int(contract_id)
     else:
-        contract = Contract.query.filter_by(contract_no=number).first()
+        contract_id = None
+    unchanged = original_contract == (contract_id, number or None, project or None)
+    contracts = Contract.query.populate_existing().with_for_update()
+    if selected:
+        contract = contracts.filter_by(id=contract_id).first()
+        if not contract or (number and number != contract.contract_no) or (project and project != contract.project_name):
+            raise ValueError('合同档案已变更或删除，请重新选择合同')
+    elif not number:
+        if project:
+            raise ValueError('请填写合同编号')
+        return None, None, None
+    else:
+        contract = contracts.filter_by(contract_no=number).first()
+        if not contract and unchanged:
+            return original_contract
         if not contract and number.isascii() and number.isdigit():
-            matches = Contract.query.filter(Contract.contract_no.endswith(number)).limit(2).all()
+            matches = contracts.filter(Contract.status == 'active', Contract.contract_no.endswith(number)).limit(2).all()
             if len(matches) > 1:
                 raise ValueError(f'尾号 {number} 匹配多个合同，请选择或填写完整合同编号')
             contract = next(iter(matches), None)
@@ -211,6 +225,10 @@ def resolve_purchase_receipt_contract(number, project, contract_id=None):
             contract = Contract(contract_no=number, project_name=project, status='active')
             db.session.add(contract)
             db.session.flush()
+    if contract.status != 'active':
+        if unchanged:
+            return original_contract
+        raise ValueError(f'合同 {contract.contract_no} 已停用，请重新选择合同')
     if project and project != contract.project_name:
         raise ValueError(f'合同 {contract.contract_no} 的档案工程名称为“{contract.project_name}”，请核对')
     return contract.id, contract.contract_no, contract.project_name
@@ -1152,7 +1170,7 @@ def register_in_order_routes(app):
         return render_template('in_order_add.html',
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
                                  Contract.contract_no, Contract.project_name, Contract.remark
-                             ).order_by(Contract.contract_no)] if business_type == '采购入库' else None,
+                             ).filter(Contract.status == 'active').order_by(Contract.contract_no)] if business_type == '采购入库' else None,
                              materials=[serialize_material_with_stock(material, stock_warehouse, stock_map)
                                         for material in materials],
                              units=[serialize_unit(unit) for unit in units],
@@ -1203,6 +1221,7 @@ def register_in_order_routes(app):
                                  'box_no': item.box_no or '',
                                  'batch_no': item.batch_no or '',
                                  'expiry_date': item.expiry_date.strftime('%Y-%m-%d') if item.expiry_date else '',
+                                 'contract_id': item.contract_id,
                                  'contract_no': item.contract_no or '',
                                  'project_name': item.project_name or '',
                                  'remark': item.remark or '',
@@ -1469,6 +1488,10 @@ def register_in_order_routes(app):
             existing_material_counts = Counter(item.material_id for item in order.items) if order_id else Counter()
             original_batches = {str(row.id): (row.material_id, row.batch_no)
                                 for row in order.items if row.batch_no} if order_id else {}
+            original_contracts = {
+                str(row.id): (row.material_id, (row.contract_id, row.contract_no or None, row.project_name or None))
+                for row in order.items
+            } if order_id and business_type == '采购入库' else {}
             if items_data and order.id:
                 for old_item in list(order.items):
                     if old_item.source_purchase_order_item:
@@ -1596,8 +1619,10 @@ def register_in_order_routes(app):
                         return fail(f'物料 {material.code} 的{expiry_err}')
                     if business_type == '采购入库':
                         try:
+                            previous_material, previous_contract = original_contracts.pop(line_id, (None, None))
                             line_contract = resolve_purchase_receipt_contract(
-                                item_data.get('contract_no'), item_data.get('project_name'), item_data.get('contract_id'))
+                                item_data.get('contract_no'), item_data.get('project_name'), item_data.get('contract_id'),
+                                original_contract=previous_contract if previous_material == material.id else None)
                         except ValueError as exc:
                             return fail(f'第 {index} 行：{exc}')
                     else:

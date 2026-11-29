@@ -3,9 +3,7 @@ const {
     materials, units, suppliers, supplierRequired, partyField, partyLabel,
     isOtherIn, returnAddUrl, sourcePurchaseOrderId
 } = receiptPage;
-if (receiptPage.receiptContracts !== null) {
-    WMS.purchaseReceiptContracts = receiptPage.receiptContracts;
-}
+WMS.purchaseReceiptContractLookup = receiptPage.businessType === '采购入库';
 let activeDropdown = null;
 let activeIndex = -1;
 const purchaseOrderSelectableMap = new Map();
@@ -458,6 +456,14 @@ function copyValuesToRow(source, target) {
         const output = target.querySelector('.' + cls);
         if (input && output) output.value = input.value;
     });
+    const sourceNumber = source.querySelector('.line-contract-no');
+    const targetNumber = target.querySelector('.line-contract-no');
+    const selection = sourceNumber?.dataset;
+    const id = selection?.archiveContractNo === sourceNumber?.value.trim() ? selection?.archiveContractId : null;
+    if (id || targetNumber?.dataset?.archiveContractId) {
+        WMS.ContractAutocomplete.setReceiptSelection(targetNumber, id,
+            id ? selection.archiveContractNo : '', id ? selection.archiveProject : '');
+    }
     const sourceCustomerSupplied = source.querySelector('.line-customer-supplied');
     const targetCustomerSupplied = target.querySelector('.line-customer-supplied');
     if (sourceCustomerSupplied && targetCustomerSupplied) targetCustomerSupplied.checked = sourceCustomerSupplied.checked;
@@ -783,7 +789,12 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
             markRowError(row, '.material-expiry');
         }
 
-        const item = { code, box_no: (row.querySelector('.material-box-no')?.value || '').trim(), quantity: qty, price: Number.isFinite(price) ? price : 0, batch_no: batchNoVal, expiry_date: (row.querySelector('.material-expiry')?.value || '').trim(), is_customer_supplied: !!row.querySelector('.line-customer-supplied')?.checked, contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim() };
+        const numberInput = row.querySelector('.line-contract-no');
+        const item = { code, box_no: (row.querySelector('.material-box-no')?.value || '').trim(), quantity: qty, price: Number.isFinite(price) ? price : 0, batch_no: batchNoVal, expiry_date: (row.querySelector('.material-expiry')?.value || '').trim(), is_customer_supplied: !!row.querySelector('.line-customer-supplied')?.checked, contract_no: (numberInput?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim() };
+        if (businessType === '采购入库' && item.contract_no && numberInput.dataset?.archiveContractNo === item.contract_no) {
+            const id = Number(numberInput.dataset.archiveContractId);
+            if (Number.isSafeInteger(id) && id > 0) item.contract_id = id;
+        }
         if (isProductIn && row.querySelector('.material-name')) {
             item.name = productName;
             item.spec = (row.querySelector('.material-spec')?.value || '').trim();
@@ -835,7 +846,22 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
     const disabledStates = submitButtons.map(button => button.disabled);
     submitButtons.forEach(button => { button.disabled = true; });
     let savedOrderId = null;
-    return WMS.api.postRaw('/in_order/add', data)
+    const unbound = businessType === '采购入库' ? items.filter(item => item.contract_no && !item.contract_id) : [];
+    const lookups = new Map();
+    const pending = unbound.map(item => {
+        if (!lookups.has(item.contract_no)) {
+            lookups.set(item.contract_no, WMS.ContractAutocomplete.resolveReceiptNumber(item.contract_no));
+        }
+        return lookups.get(item.contract_no).then(match => {
+            if (!match) return;
+            item.contract_id = Number(match.id);
+            item.contract_no = match.contract_no;
+            if (!item.project_name) item.project_name = match.project_name;
+        });
+    });
+    const save = () => WMS.api.postRaw('/in_order/add', data);
+    // 先复核尚未绑定档案的编号。网络故障时保留原表单，避免按未知合同新建档案。
+    return (pending.length ? Promise.all(pending).then(save) : save())
     .then(data => {
         if (data.status !== 'success') {
             showToast('保存失败：' + (data.msg || '未知错误'), 'danger');
@@ -916,6 +942,10 @@ document.addEventListener('DOMContentLoaded', function() {
         row.querySelector('.material-expiry').value = item.expiry_date || '';
         row.querySelector('.line-contract-no').value = item.contract_no;
         row.querySelector('.line-project-name').value = item.project_name;
+        if (WMS.purchaseReceiptContractLookup && item.contract_id) {
+            WMS.ContractAutocomplete.setReceiptSelection(row.querySelector('.line-contract-no'),
+                item.contract_id, item.contract_no, item.project_name);
+        }
         row.querySelector('.material-remark').value = item.remark;
         calcAmount(row);
     });

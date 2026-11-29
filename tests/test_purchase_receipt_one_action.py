@@ -50,6 +50,7 @@ def test_other_receipts_keep_draft_actions(kind):
 @pytest.mark.parametrize('scenario', [
     'success', 'save_error', 'save_network', 'complete_error', 'warning',
     'complete_network', 'double_click', 'invalid', 'partial',
+    'existing_contract', 'lookup_unavailable', 'unbound_resolution', 'manual_contract',
 ])
 def test_submit_form_one_action(scenario):
     source = page_source(SOURCE)
@@ -63,7 +64,13 @@ const fields = {};
 for (const [name,value] of Object.entries({date:'2026-10-20',supplier_id:'1',warehouse_id:'2',
   business_type:'采购入库',order_id:'',order_no:'IN-TEST',purpose:'',remark:''})) fields[name]={value};
 if(scenario==='invalid') fields.warehouse_id.value='';
+const contractInput = scenario==='existing_contract' ?
+ {value:'HD261129',dataset:{archiveContractId:'29',archiveContractNo:'HD261129'}} :
+ ['lookup_unavailable','unbound_resolution','manual_contract'].includes(scenario) ?
+ {value:scenario==='manual_contract'?'NEW-NUMBER':'1129',dataset:{}} : null;
 const row = {dataset:{},querySelector(s){
+ if(s==='.line-contract-no')return contractInput;
+ if(s==='.line-project-name'&&['existing_contract','manual_contract'].includes(scenario))return {value:'手输工程'};
  const values={'.material-code':'M-TEST','.material-qty':'2','.material-price':'1'};
  return s in values ? {value:values[s]} : null;
 }};
@@ -77,7 +84,7 @@ const document = {
  querySelectorAll(s){return s==='#materialTableBody tr' ? (scenario==='partial'?[row,partial]:[row]) : buttons;}
 };
 const window={location:{href:'original'}};
-const messages=[];const calls=[];const issues=[];let releaseSave;
+const messages=[];const calls=[];const issues=[];const archiveQueries=[];let releaseSave;
 function showDocumentCompletionIssue(url,result){issues.push({url,result});}
 const WMS={api:{postRaw(url,payload){
  calls.push({url,payload});
@@ -88,6 +95,10 @@ const WMS={api:{postRaw(url,payload){
  }
  if(scenario==='complete_network')return Promise.reject(Error('network'));
  return Promise.resolve({status:scenario==='warning'?'warning':scenario==='complete_error'?'error':'success',msg:'failed'});
+}},ContractAutocomplete:{resolveReceiptNumber(number){
+ archiveQueries.push(number);
+ if(scenario==='lookup_unavailable')return Promise.reject(Error('network'));
+ return Promise.resolve(scenario==='manual_contract'?null:{id:29,contract_no:'HD261129',project_name:'新工程'});
 }}};
 function fetch(url,options){return WMS.api.postRaw(url,options).then(data=>({json:()=>Promise.resolve(data)}));}
 const partyField='supplier_id',partyLabel='供应商',supplierRequired=true,returnAddUrl='/in_order/add';
@@ -112,14 +123,35 @@ async function main(){
  await new Promise(resolve=>setImmediate(resolve));
  if(scenario==='partial'){assert.equal(calls.length,0);assert.equal(issues[0].rowIndex,1);return;}
  if(scenario==='invalid'){assert.equal(calls.length,0);return;}
+ if(scenario==='lookup_unavailable'){
+   assert.deepEqual(archiveQueries,['1129']);assert.equal(calls.length,0);
+   assert.equal(inOrderSubmitting,false);assert.equal(window.location.href,'original');
+   assert(messages.some(x=>x.includes('network')));return;
+ }
  assert.equal(calls[0].url,'/in_order/add');
+ if(scenario==='existing_contract'){
+   assert.deepEqual(archiveQueries,[]);
+   assert.equal(calls[0].payload.items[0].contract_id,29);
+   assert.equal(calls[0].payload.items[0].project_name,'手输工程');
+ }
+ if(scenario==='unbound_resolution'){
+   assert.deepEqual(archiveQueries,['1129']);
+   assert.equal(calls[0].payload.items[0].contract_id,29);
+   assert.equal(calls[0].payload.items[0].contract_no,'HD261129');
+   assert.equal(calls[0].payload.items[0].project_name,'新工程');
+ }
+ if(scenario==='manual_contract'){
+   assert.deepEqual(archiveQueries,['NEW-NUMBER']);
+   assert.equal(calls[0].payload.items[0].contract_id,undefined);
+   assert.equal(calls[0].payload.items[0].project_name,'手输工程');
+ }
  if(['save_error','save_network'].includes(scenario)){
    assert.equal(calls.length,1);assert.equal(window.location.href,'original');
  } else {
    assert.equal(calls.length,2);
    assert.equal(calls[1].url,'/in_order/7/complete');
    assert.equal(fields.order_id.value,7);
-   if(['success','double_click'].includes(scenario))assert.equal(window.location.href,'/in_order/add');
+   if(['success','double_click','existing_contract','unbound_resolution','manual_contract'].includes(scenario))assert.equal(window.location.href,'/in_order/add');
    else {
      assert.equal(window.location.href,'original','keep the completion problem visible');
      assert.equal(issues.length,1);assert.equal(issues[0].url,'/in_order/7');

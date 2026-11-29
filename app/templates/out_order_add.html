@@ -608,7 +608,7 @@ textarea.form-control {
                         <input type="text" class="form-control" id="headerContractNo" name="contract_no" maxlength="50"
                                value="{{ prefill.contract_no if prefill and prefill.contract_no else '' }}"
                                placeholder="整单合同编号（选填，可自动带入明细）" autocomplete="off"
-                               data-ks="contract" data-ks-put="code" data-ks-id="#headerContractId">
+                               data-ks="contract_active" data-ks-put="code" data-ks-id="#headerContractId">
                         <input type="hidden" id="headerContractId" name="contract_id"
                                value="{{ prefill.contract_id if prefill and prefill.contract_id else '' }}">
                     </div>
@@ -789,8 +789,10 @@ function setupHeaderContractSync() {
     const contractIdInput = document.getElementById('headerContractId');
     const projectInput = document.getElementById('headerProjectName');
     if (!contractInput || !projectInput) return;
+    let lookupVersion = 0;
 
     contractInput.addEventListener('input', function() {
+        lookupVersion++;
         if (contractIdInput) contractIdInput.value = '';
     });
     projectInput.addEventListener('input', function() {
@@ -799,10 +801,12 @@ function setupHeaderContractSync() {
     contractInput.addEventListener('change', function() {
         const code = contractInput.value.trim();
         const cid = contractIdInput ? contractIdInput.value.trim() : '';
+        const version = ++lookupVersion;
         syncHeaderContractToMaterialRows();
         if (!code || !window.WMS || !window.WMS.api || !window.WMS.api.getRaw) return;
-        window.WMS.api.getRaw('/api/options/contract?kw=' + encodeURIComponent(code))
+        window.WMS.api.getRaw('/api/options/contract_active?kw=' + encodeURIComponent(code))
             .then(function(res) {
+                if (version !== lookupVersion || contractInput.value.trim() !== code) return;
                 const list = res && Array.isArray(res.data) ? res.data : [];
                 const matched = list.find(function(item) {
                     return (cid && String(item.id || '') === cid) || String(item.code || '').trim() === code;

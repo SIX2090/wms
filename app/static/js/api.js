@@ -267,7 +267,7 @@
         },
         // 合同档案关键词搜索（合同编号 / 工程名称）
         getContracts: function(keyword) {
-            return this.get('/api/contracts', { query: { keyword: keyword || '' } });
+            return this.get('/api/contracts', { query: { keyword: keyword || '', active_only: 1 } });
         },
         // 暴露给业务代码的辅助函数
         getCsrfToken: getCsrfToken

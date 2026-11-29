@@ -60,6 +60,7 @@ ENTITY_CONFIG = {
     'unit':       ('Unit',             'code', 'name', ()),
     'category':   ('MaterialCategory', 'code', 'name', ()),
     'contract':   ('Contract',         'contract_no', 'project_name', ()),
+    'contract_active': ('Contract',    'contract_no', 'project_name', ()),
     # F2.16：BOM 搜索式下拉（领料单关联BOM），字段 bom_no + product_name
     'bom':        ('BOM',              'bom_no',      'product_name', ()),
     'bom_active': ('BOM',              'bom_no',      'product_name', ('product_code', 'version')),
@@ -146,7 +147,7 @@ def _build_entity_pool(entity):
     # 2026-09-25：物料排除停用。本函数是 16 处模板 quick-select 的统一候选源，
     # 不停在这里过滤，停用物料会继续出现在库存查询/列表的物料下拉里。
     _q = M.query
-    if entity == 'bom_active':
+    if entity in ('bom_active', 'contract_active'):
         _q = _q.filter(M.status == 'active')
     if entity == 'material' and hasattr(M, 'status'):
         from db import db as _db
@@ -301,6 +302,8 @@ def invalidate_options_pool(entity=None):
 
 def _get_pool(key, kw):
     """取候选池：优先内存缓存，超阈值则走 SQL。"""
+    if key == 'contract_active':
+        return _build_entity_pool(key), False
     now = time.time()
     with _POOL_LOCK:
         cached = _POOL_CACHE.get(key)
@@ -411,7 +414,7 @@ def register_options_routes(app):
             data = []
             for _s, item in scored[offset:offset + limit]:
                 data.append({k: v for k, v in item.items() if not k.startswith('_')})
-            return jsonify({
+            response = jsonify({
                 'status': 'success',
                 'data': data,
                 'total': len(scored),
@@ -421,6 +424,9 @@ def register_options_routes(app):
                 'cached': cached,
                 'pinyin': _HAS_PINYIN,
             })
+            if entity == 'contract_active':
+                response.cache_control.no_store = True
+            return response
         except Exception:
             current_app.logger.exception('[options] 候选查询失败 entity=%s', entity)
             message = '候选查询失败，请稍后重试'

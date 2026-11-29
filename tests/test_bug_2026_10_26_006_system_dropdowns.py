@@ -76,6 +76,49 @@ def test_picker_exact_empty_and_auth_contracts_are_preserved(picker_client, enti
     assert anonymous.status_code in (302, 401)
 
 
+def test_contract_search_active_candidates_and_historical_lookup(picker_client):
+    client, module = picker_client
+    with module.app.app_context():
+        module.db.session.add_all([
+            module.Contract(contract_no='1129', project_name='历史工程', status='inactive'),
+            module.Contract(contract_no='HD261129', project_name='进行中工程', status='active'),
+        ])
+        module.db.session.commit()
+
+    response = client.get('/api/contracts?keyword=1129&active_only=1')
+    assert response.status_code == 200
+    assert response.cache_control.no_store
+    candidates = response.json['data']
+    assert candidates['inactive_exact'] is True
+    assert len(candidates['contracts']) == 1
+    selected = candidates['contracts'][0]
+    assert selected['contract_no'] == 'HD261129' and selected['id'] > 0
+    history = client.get('/api/contracts?keyword=1129').json['data']['contracts']
+    assert {item['contract_no'] for item in history} == {'1129', 'HD261129'}
+
+
+def test_outbound_contract_quick_picker_reads_fresh_active_archives(picker_client):
+    client, module = picker_client
+    with module.app.app_context():
+        item = module.Contract(contract_no='OUT-AUDIT', project_name='旧工程', status='active')
+        module.db.session.add(item)
+        module.db.session.commit()
+        item_id = item.id
+    url = '/api/options/contract_active?kw=OUT-AUDIT'
+    response = client.get(url)
+    assert response.cache_control.no_store
+    assert [(x['id'], x['name']) for x in response.json['data']] == [(item_id, '旧工程')]
+    with module.app.app_context():
+        item = module.db.session.get(module.Contract, item_id)
+        item.project_name = '新工程'
+        module.db.session.commit()
+    assert [x['name'] for x in client.get(url).json['data']] == ['新工程']
+    with module.app.app_context():
+        module.db.session.get(module.Contract, item_id).status = 'inactive'
+        module.db.session.commit()
+    assert client.get(url).json['data'] == []
+
+
 @pytest.mark.parametrize('page,expected', [
     ('material_add.html', ['WMS.positionDropdown(unitSearch', 'WMS.positionDropdown(supplierSearch']),
     ('in_order_add.html', ['WMS.positionDropdown(searchInput']),
