@@ -6,7 +6,9 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import document_detail_back_href
 from tests.test_frontend_remaining_page_transport import callback
+from tests.test_out_order_complete_continue_runtime import function
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIONS = ['inline', 'deleteDetail', 'batch', 'revert', 'deleteOrder', 'copyOrder', 'header', 'paste', 'add', 'deleteToolbar', 'cell']
@@ -48,11 +50,18 @@ const row={dataset:{id:'7'},classList:{contains:()=>false},querySelector:q=>inli
 const header={date:p.scenario==='empty'?'':'2026-10-22',warehouse_id:'2',location:'东&A/位',picker:'领料人',purpose:'用途',remark:'单头备注'};
 class FormData {constructor(form){this.rows=form?Object.entries(header):[];}append(k,v){this.rows.push([k,String(v)]);}entries(){return this.rows.values();}get(k){return this.rows.find(x=>x[0]===k)?.[1]??null;}}
 const cellForm=new FormData();cellForm.append('id','7');cellForm.append('field','remark');cellForm.append('value','新备注&A');
-const document={getElementById:id=>nodes[id],querySelector:s=>s.startsWith('meta')?{content:'fixture-token'}:null,querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'7'},{value:'8'}]};
-const ctx={document,FormData,Headers,Promise,console,parseFloat,encodeURIComponent,Object,
-_showToast:(m,t)=>messages.push({m,t}),_showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>{sessionPrompts++;return false;},setTimeout:(fn,ms)=>{if(ms!==5000)fn();},location:{href:'original',reload(){reloads++;}},
+const document={getElementById:id=>nodes[id],querySelector:s=>s.startsWith('meta')?{content:'fixture-token'}:
+ s==='a[data-wms-back]'&&p.back?{getAttribute:name=>name==='href'?p.back:null}:null,
+ body:{classList:{contains:name=>p.embedded&&name==='embedded-page'}},
+ querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'7'},{value:'8'}]};
+const ctx={document,FormData,Headers,Promise,console,parseFloat,encodeURIComponent,Object,URL,URLSearchParams,
+_showToast:(m,t)=>messages.push({m,t}),_showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>{sessionPrompts++;return false;},setTimeout:(fn,ms)=>{if(ms!==5000)fn();},location:{origin:'http://fixture',search:p.embedded?'?embedded=1':'',href:'original',reload(){reloads++;}},
 fetch:(url,options)=>{requests.push({url,options});const nullResponse=responseScenario==='null'||(responseScenario==='mixed_null'&&requests.length%2===0);const status=responseScenario==='http'?409:responseScenario==='html'?503:responseScenario==='expired401'?401:responseScenario==='expired419'?419:200;return responseScenario==='network'?Promise.reject(Error('offline')):Promise.resolve({status,ok:status===200,json:()=>['html','malformed'].includes(responseScenario)?Promise.reject(SyntaxError('invalid JSON')):Promise.resolve(nullResponse?null:{status:['business','http'].includes(responseScenario)?'error':'success',msg:'fixture explanation',data:{status:'error',msg:'do not unwrap'},id:17,order_no:'OUT-17',redirect_url:responseScenario==='success_fallback'?undefined:'/out_order/17?copied=1'})});}};
-ctx.window=ctx;if(p.scenario==='success_parent')ctx.parent={WmsTabs:{open:(u,t)=>opened.push({u,t})}};vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext('var handler='+p.handler+';',ctx);
+ctx.window=ctx;if(p.scenario==='success_parent')ctx.parent={WmsTabs:{open:(u,t)=>opened.push({u,t})}};vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.navigation,ctx);vm.runInContext('var handler='+p.handler+';',ctx);
+function assertDeleteNavigation(){
+ assert.equal(opened.length,0,'deleting a detail keeps navigation in the existing tab');
+ assert.equal(ctx.location.href,p.embedded?'http://fixture/out_order?type=sale&embedded=1':'/out_order?type=sale');
+}
 if(p.scenario==='empty'){nodes.code.value='';nodes.batchPasteContent.value='';inlineFields['.material-code-field'].value='';}
 async function invoke(){cellError=null;if(p.action==='cell'){try{cellResult=await ctx.handler(7,'remark','新备注&A',cellForm);}catch(e){cellError=e;}}else await ctx.handler.call(button,p.action==='inline'?button:p.action==='deleteDetail'?row:7);await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));}
 (async()=>{await invoke();const a=p.action;
@@ -64,14 +73,21 @@ if(['header','paste','copyOrder'].includes(a)){const data=JSON.parse(options.bod
 if(a==='batch'){assert(requests[0].url.endsWith('/7'));assert(requests[1].url.endsWith('/8'));}
 if(CONFIRMED.has(a))assert.equal(confirms,1);
 if(['null','mixed_null'].includes(p.scenario)){assert.equal(messages.length,1,'batch completion must fire exactly once');assert.equal(messages[0].t,'warning','null is a failed item, not a second completion');assert.equal(reloads,1);responseScenario='success';await invoke();assert.equal(requests.length,4);assert.equal(messages.at(-1).t,'success');assert.equal(reloads,2);return;}
-if(p.scenario.startsWith('success')){if(a==='cell'){assert.equal(cellResult.status,'success');assert.equal(cellResult.data.status,'error');}else{assert(messages.some(m=>m.t==='success'));if(['copyOrder','deleteOrder'].includes(a)){if(p.scenario==='success_parent')assert.equal(opened.length,1);else assert.equal(ctx.location.href,a==='deleteOrder'?'/out_order':p.scenario==='success_fallback'?'/out_order/17':'/out_order/17?copied=1');}else assert.equal(reloads,1);}}
+if(p.scenario.startsWith('success')){if(a==='cell'){assert.equal(cellResult.status,'success');assert.equal(cellResult.data.status,'error');}else{assert(messages.some(m=>m.t==='success'));if(a==='deleteOrder')assertDeleteNavigation();else if(a==='copyOrder'){if(p.scenario==='success_parent')assert.equal(opened.length,1);else assert.equal(ctx.location.href,p.scenario==='success_fallback'?'/out_order/17':'/out_order/17?copied=1');}else assert.equal(reloads,1);}}
 else {if(a==='cell'){if(p.scenario==='business')assert.equal(cellResult.status,'error');else assert(cellError);}else{assert(messages.some(m=>['danger','warning'].includes(m.t)));if(a!=='batch'){assert.equal(reloads,0);if(['business','http'].includes(p.scenario))assert(messages.some(m=>m.m.includes('fixture explanation')));}assert.equal(ctx.location.href,'original');if(a==='inline')assert.equal(button.disabled,false);}if(p.scenario.startsWith('expired'))assert.equal(sessionPrompts,1);
-responseScenario='success';await invoke();assert.equal(requests.length,count*2,'errors must leave action available for retry');if(a==='cell')assert.equal(cellResult.status,'success');else assert.equal(messages.at(-1).t,'success');}
+responseScenario='success';await invoke();assert.equal(requests.length,count*2,'errors must leave action available for retry');if(a==='cell')assert.equal(cellResult.status,'success');else assert.equal(messages.at(-1).t,'success');if(a==='deleteOrder')assertDeleteNavigation();}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     program = program.replace('CONFIRMED.has(a)', 'new Set(' + json.dumps(CONFIRMED) + ').has(a)')
+    embedded = action == 'deleteOrder' and scenario == 'success_parent'
+    back = navigation = ''
+    if action == 'deleteOrder':
+        back = document_detail_back_href(ROOT/'app/templates/out_order_detail.html', '/out_order?type=sale', embedded)
+        shared = (ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
+        navigation = '\n'.join(function(shared, name) for name in ('withEmbeddedParam', 'preserveEmbeddedUrl'))
     result = subprocess.run([node,'--max-old-space-size=64','-e',program],
-                            input=json.dumps(dict(action=action,scenario=scenario,handler=handler_for(action),api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),
+                            input=json.dumps(dict(action=action,scenario=scenario,handler=handler_for(action),back=back,
+                                navigation=navigation,embedded=embedded,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),
                             capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
 

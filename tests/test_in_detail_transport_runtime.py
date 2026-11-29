@@ -7,7 +7,9 @@ import subprocess
 
 import pytest
 
+from tests.frontend_page_source import document_detail_back_href
 from tests.test_frontend_remaining_page_transport import callback
+from tests.test_out_order_complete_continue_runtime import function
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / 'app/templates/in_order_detail.html'
@@ -44,14 +46,21 @@ class FormData{constructor(form){this.fields=new Map(form?Object.entries({date:p
 const values={code:' M&+ 中 ',qty:'3',price:'2.5',batchPasteContent:' M&+ 中\t3\t2.5 ','.material-code-field':' M&+ 中 ','.material-qty-field':'3','.material-price-field':'2.5','.material-remark-field':' note&+中 '};
 const row={dataset:{id:'9'},classList:{contains:()=>false},querySelector:s=>({value:p.scenario==='empty'&&s==='.material-code-field'?'':values[s]})};
 const btn={dataset:{id:'9'},disabled:false,closest:()=>row};
-const ctx={FormData,Headers,document:{querySelector:()=>({content:'fixture-csrf'}),querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'9'},{value:'10'}],getElementById:id=>id==='editHeaderForm'?{id}:({value:p.scenario==='empty'&&['code','batchPasteContent'].includes(id)?'':values[id]})},
-showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>false,showToast:(m,t)=>messages.push({m,t}),setTimeout:fn=>timers.push(fn),location:{href:'original',reload(){reloads++;}},
+const ctx={FormData,Headers,URL,URLSearchParams,document:{
+ querySelector:s=>s==='a[data-wms-back]'&&p.back?{getAttribute:name=>name==='href'?p.back:null}:{content:'fixture-csrf'},
+ body:{classList:{contains:name=>p.embedded&&name==='embedded-page'}},
+ querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'9'},{value:'10'}],getElementById:id=>id==='editHeaderForm'?{id}:({value:p.scenario==='empty'&&['code','batchPasteContent'].includes(id)?'':values[id]})},
+showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>false,showToast:(m,t)=>messages.push({m,t}),setTimeout:fn=>timers.push(fn),location:{origin:'http://fixture',search:p.embedded?'?embedded=1':'',href:'original',reload(){reloads++;}},
 fetch:(u,o)=>{sent.push({u,o});let s=scenario;if(s.startsWith('mixed_'))s=sent.length%2===1?'success':s.replace('mixed_','');const status=s==='http'?400:s==='html'?503:s==='expired401'?401:s==='expired419'?419:200;
 const body=s==='malformed'?null:{status:['business','http'].includes(s)?'error':'success',msg:s==='business'?'已完成单据禁止删除':'fixture explanation',id:17,redirect_url:s==='fallback'?undefined:'/in_order/17?copied=1',out_order_id:23,out_order_no:'OUT-23',page:1,total_pages:2};
 return s==='network'?Promise.reject(Error('offline')):Promise.resolve({ok:status===200,status,json:()=>['html','invalid_json'].includes(s)?Promise.reject(SyntaxError('invalid JSON')):Promise.resolve(body)});}};
 ctx.window=ctx;ctx.parent=p.scenario==='parent'?{WmsTabs:{open:(u,t)=>tabs.push({u,t})}}:{};
 if(p.scenario==='cross_origin')Object.defineProperty(ctx,'parent',{get(){throw Error('cross origin');}});
-vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.handler.replace(/\{\{.*?\}\}/g,'7'),ctx);
+vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.navigation,ctx);vm.runInContext(p.handler.replace(/\{\{.*?\}\}/g,'7'),ctx);
+function assertDeleteNavigation(){
+ assert.equal(tabs.length,0,'deleting a detail keeps navigation in the existing tab');
+ assert.equal(ctx.location.href,p.embedded?'http://fixture/in_order?type=product_in&embedded=1':'/in_order?type=product_in');
+}
 let excel;
 if(p.action==='excel'){
 vm.runInContext(p.excel,ctx);excel=Object.create(ctx.ExcelTable.prototype);excel.options={onSave:ctx.probe};excel.showSuccess=()=>cellSuccess++;excel.showError=m=>messages.push({m,t:'danger'});excel.cancelEdit=()=>cancelled++;excel.updateAmount=()=>{};excel.selectCell=()=>{};
@@ -78,16 +87,23 @@ if(p.action==='batch_delete'){
 if(success){assert(messages.some(m=>m.t==='success')||p.action==='excel');timers.forEach(fn=>fn());
  if(p.action==='excel'){assert.equal(cellSuccess,1);assert.equal(cell.dataset.value,3);assert.equal(cancelled,0);}
  else if(p.action==='copy')assert.equal(ctx.location.href,p.scenario==='fallback'?'/in_order/17':'/in_order/17?copied=1');
- else if(p.action==='delete'){if(p.scenario==='parent')assert.equal(tabs[0].u,'/in_order');else assert.equal(ctx.location.href,'/in_order');}
+ else if(p.action==='delete')assertDeleteNavigation();
  else if(p.action==='convert'){if(p.scenario==='parent'){assert.equal(tabs[0].u,'/out_order/23');assert(tabs[0].t.includes('OUT-23'));}else assert.equal(ctx.location.href,'/out_order/23');}
  else assert.equal(reloads,1);
 }else{assert(messages.some(m=>m.t==='danger'),'failure visible');assert.equal(reloads,0);assert.equal(ctx.location.href,'original');assert.equal(tabs.length,0);if(p.action==='inline_add')assert.equal(btn.disabled,false);if(p.action==='excel')assert.equal(cancelled,1);if(['business','http'].includes(p.scenario))assert(messages.some(m=>m.m.includes(p.scenario==='business'?'已完成单据禁止删除':'fixture explanation')));if(p.scenario==='html')assert(messages.some(m=>m.m.includes('503')));
-scenario='success';await invoke();assert.equal(sent.length,2,'failure permits retry');assert(messages.some(m=>m.t==='success')||cellSuccess===1);}
+scenario='success';await invoke();assert.equal(sent.length,2,'failure permits retry');assert(messages.some(m=>m.t==='success')||cellSuccess===1);if(p.action==='delete'){timers.forEach(fn=>fn());assertDeleteNavigation();}}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     node = shutil.which('node')
     assert node, 'Node is required'
+    embedded = action == 'delete' and scenario == 'parent'
+    back = navigation = ''
+    if action == 'delete':
+        back = document_detail_back_href(PAGE, '/in_order?type=product_in', embedded)
+        shared = (ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
+        navigation = '\n'.join(function(shared, name) for name in ('withEmbeddedParam', 'preserveEmbeddedUrl'))
     payload = dict(action=action, scenario=scenario, handler=handler, name=name,
+                   navigation=navigation, back=back, embedded=embedded,
                    api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
                    excel=(ROOT / 'app/static/js/excel-table.js').read_text(encoding='utf-8'))
     result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=15)

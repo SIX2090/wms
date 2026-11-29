@@ -183,7 +183,14 @@ def test_p0_5_requisition_scope_unification_and_detail_back_link():
         assert "OutOrder.requisition_filter()" in body, f"{fn_name} should use OutOrder.requisition_filter()"
 
     detail_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
-    assert "back_base = '/out_order' if is_issue" in detail_html
+    route_tree = ast.parse(OUT_ORDER_PY.read_text(encoding="utf-8"))
+    url_map = next(node.value for node in route_tree.body if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "_OUT_ORDER_URLS"
+                           for target in node.targets))
+    assert ast.literal_eval(url_map)["领料单"][1] == "/out_order"
+    _, detail_route = _get_func(OUT_ORDER_PY, "out_order_detail")
+    assert "return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1]" in detail_route
+    assert "back_base = return_list_url or '/out_order'" in detail_html
 
 
 def test_p0_6_price_dimension_enabled_across_reports_prints_detail_ai():
