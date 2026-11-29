@@ -734,8 +734,9 @@ def register_transfer_routes(app):
     @login_required
     def delete_transfer(id):
         from app import (TransferOrder, TransferOrderItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_audit, log_operation)
+                         _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify
+        from services.document_stock_audit import stage_stock_document_snapshot
         """删除调拨单"""
         transfer = TransferOrder.query.get_or_404(id)
         if transfer.status != 'pending':
@@ -748,6 +749,13 @@ def register_transfer_routes(app):
                 return jsonify({'status': 'error', 'msg': '该调拨单状态已变更；已完成单请先反提交后再删除'}), 409
             transfer = locked
 
+            stage_stock_document_snapshot(
+                transfer, deleting=True, reference_type='transfer', target_name=transfer.transfer_no,
+                warehouse=f'{transfer.from_warehouse} → {transfer.to_warehouse}',
+                deleted_header={'transfer_no': transfer.transfer_no,
+                                'from_warehouse': transfer.from_warehouse or '',
+                                'to_warehouse': transfer.to_warehouse or ''},
+            )
             # 删除明细
             TransferOrderItem.query.filter_by(transfer_order_id=id).delete()
             # BUG-2026-09-10-001：已反提交的单据可物理删除；同步清理完成与反提交
@@ -760,15 +768,6 @@ def register_transfer_routes(app):
             db.session.commit()
 
             log_operation('删除调拨单', f'调拨单：{transfer.transfer_no}', 'transfer', id)
-            # BUG-2026-08-16-012：删除调拨单写结构化审计
-            log_audit(
-                'delete_transfer', 'transfer', id,
-                target_name=transfer.transfer_no,
-                old_data={'transfer_no': transfer.transfer_no,
-                          'from_warehouse': transfer.from_warehouse or '',
-                          'to_warehouse': transfer.to_warehouse or ''},
-                reason='草稿删除',
-            )
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()
@@ -780,8 +779,9 @@ def register_transfer_routes(app):
     @login_required
     def batch_delete_transfer():
         from app import (TransferOrder, TransferOrderItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_audit, log_operation)
+                         _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify, request
+        from services.document_stock_audit import stage_stock_document_snapshot
         """批量删除草稿调拨单"""
         ids = request.form.getlist('ids[]') or request.form.getlist('ids')
         data = request.get_json(silent=True) or {}
@@ -801,7 +801,6 @@ def register_transfer_routes(app):
             return api_error('只能删除草稿调拨单：' + '、'.join(blocked))
 
         deleted_count = 0
-        deleted_audits = []
         skipped = []
         # 逐条加写锁并独立提交，单点失败仅回滚自身，不影响其余单据。
         for transfer_id in ids:
@@ -816,11 +815,14 @@ def register_transfer_routes(app):
                     continue
                 transfer = locked
                 transfer_no = transfer.transfer_no
-                audit_old = {
-                    'transfer_no': transfer.transfer_no,
-                    'from_warehouse': transfer.from_warehouse or '',
-                    'to_warehouse': transfer.to_warehouse or '',
-                }
+                stage_stock_document_snapshot(
+                    transfer, deleting=True, reference_type='transfer', target_name=transfer_no,
+                    warehouse=f'{transfer.from_warehouse} → {transfer.to_warehouse}',
+                    reason='批量草稿删除',
+                    deleted_header={'transfer_no': transfer_no,
+                                    'from_warehouse': transfer.from_warehouse or '',
+                                    'to_warehouse': transfer.to_warehouse or ''},
+                )
                 TransferOrderItem.query.filter_by(transfer_order_id=transfer_id).delete()
                 # BUG-2026-09-10-001：同步清理该调拨单完成/反提交产生的库存流水
                 StockTransaction.query.filter_by(
@@ -829,7 +831,6 @@ def register_transfer_routes(app):
                 db.session.delete(transfer)
                 db.session.commit()
                 deleted_count += 1
-                deleted_audits.append((transfer_id, transfer_no, audit_old))
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{transfer_no or f"ID:{transfer_id}"}(错误)')
@@ -839,13 +840,6 @@ def register_transfer_routes(app):
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         log_operation('批量删除调拨单', f'共删除 {deleted_count} 张调拨单', 'transfer')
-        for del_id, del_no, audit_old in deleted_audits:
-            log_audit(
-                'delete_transfer', 'transfer', del_id,
-                target_name=del_no,
-                old_data=audit_old,
-                reason='批量草稿删除',
-            )
         return jsonify({'status': 'success', 'msg': msg, 'deleted': deleted_count, 'skipped': skipped})
 
     @app.route('/transfer/export')

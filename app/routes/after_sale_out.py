@@ -680,6 +680,7 @@ def register_after_sale_out_routes(app):
     def delete_after_sale_out_order(id):
         from app import (AfterSaleOutOrder, StockTransaction, _acquire_order_write_lock,
                          _release_document_push_lines, api_error, log_operation)
+        from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         order = AfterSaleOutOrder.query.get_or_404(id)
         # 与其他模块一致：仅草稿状态可删除，用 != 'pending' 而非 == 'completed'
@@ -695,6 +696,7 @@ def register_after_sale_out_routes(app):
                 return jsonify({'status': 'error', 'msg': '该售后出库单状态已变更；已完成单请先反提交后再删除'}), 409
             order = locked
 
+            stage_stock_document_snapshot(order, deleting=True)
             _release_document_push_lines('after_sale_out', order.id, f'目标草稿 {order.order_no} 已删除')
             for item in list(order.items):
                 db.session.delete(item)
@@ -808,6 +810,7 @@ def register_after_sale_out_routes(app):
         from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, StockTransaction,
                          _acquire_order_write_lock, api_error,
                          _release_document_push_lines, log_operation)
+        from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
@@ -838,6 +841,7 @@ def register_after_sale_out_routes(app):
                     continue
                 order = locked
                 order_no = order.order_no
+                stage_stock_document_snapshot(order, deleting=True, reason='批量草稿删除')
                 _release_document_push_lines('after_sale_out', order.id, f'目标草稿 {order.order_no} 已批量删除')
                 for item in list(order.items):
                     db.session.delete(item)

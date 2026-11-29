@@ -38,7 +38,8 @@ def stock_document_audit_checkpoint(order, *, reference_type=None, created=False
 
 def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None,
                                   previous_status=None, after_movement_id=None, checkpoint=None,
-                                  reference_type=None, target_name=None, reason=None, warehouse=None):
+                                  reference_type=None, target_name=None, reason=None, warehouse=None,
+                                  deleted_header=None):
     from app import StockTransaction
 
     kind = reference_type or order.__tablename__
@@ -57,6 +58,8 @@ def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None
         'movements': [snapshot_audit_row(row) for row in movements.order_by(StockTransaction.id)],
     }
     if deleting:
+        if deleted_header:
+            snapshot.update(deleted_header)
         stage_order_audit(operation or 'delete_' + kind, order, old=snapshot, reason=reason or '草稿删除',
                           actor=actor, target_name=name, target_type=kind)
     else:

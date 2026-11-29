@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -34,6 +35,7 @@ from app import (  # noqa: E402
     AfterSaleOutOrderItem,
     Material,
     MaterialCategory,
+    OperationAudit,
     OutOrder,
     OutOrderItem,
     ProductionRequisition,
@@ -488,6 +490,73 @@ def test_delete_out_order_does_not_touch_other_documents(client):
         assert StockTransaction.query.filter_by(
             reference_type="out_order", reference_id=keep_id).count() == 1
         assert db.session.get(OutOrder, keep_id) is not None
+
+
+def _seed_audit_requisition(material, warehouse, user, number):
+    order = ProductionRequisition(req_no=number, warehouse=warehouse.name, status='pending',
+                                  operator_id=user.id)
+    db.session.add(order)
+    db.session.flush()
+    db.session.add(ProductionRequisitionItem(requisition_id=order.id, material_id=material.id, quantity=3))
+    _seed_transaction(material, warehouse, user, 'requisition', order.id, 'requisition', -3)
+    _seed_transaction(material, warehouse, user, 'requisition', order.id, 'revert_requisition', 3)
+    db.session.commit()
+    return order.id
+
+
+@pytest.mark.parametrize('endpoint,kind,model,seed', [
+    ('after_sale_out', 'after_sale_out_order', AfterSaleOutOrder, _seed_after_sale),
+    ('transfer', 'transfer', TransferOrder, _seed_transfer),
+    ('requisition', 'requisition', ProductionRequisition, _seed_audit_requisition),
+    ('subcontract_issue', 'subcontract_issue', SubcontractIssue, _seed_subcontract_issue),
+    ('subcontract_receive', 'subcontract_receive', SubcontractReceive, _seed_subcontract_receive),
+])
+@pytest.mark.parametrize('batch', [False, True])
+def test_stock_draft_delete_audit_and_cleanup_share_a_transaction(client, endpoint, kind, model, seed, batch):
+    from tests.test_web_stock_posting_audit import fail_audit
+
+    number = 'DRAFT-DELETE-TRACE'
+    with app_module.app.app_context():
+        material, warehouse, user = _ids()
+        material.stock = 20
+        creator = User(username='draft-creator', role='warehouse', password_hash='unused',
+                       must_change_password=False)
+        db.session.add(creator)
+        db.session.flush()
+        ident = seed(material, warehouse, creator, number)
+        material_id, actor_id, creator_id = material.id, user.id, creator.id
+        stock_before = material.stock
+        original = StockTransaction.query.filter_by(reference_type=kind, reference_id=ident).order_by(
+            StockTransaction.id).all()
+        movements = [(row.id, row.quantity, row.location) for row in original]
+        items = [(row.id, row.quantity) for row in db.session.get(model, ident).items]
+    url = f'/{endpoint}/batch_delete' if batch else f'/{endpoint}/{ident}/delete'
+    operation = f'delete_{kind}'
+    with fail_audit(operation, ident) as attempted:
+        response = client.post(url, json={'ids': [ident]})
+    assert attempted == [ident]
+    result = response.get_json()
+    assert result['status'] == 'error' or (batch and result.get('deleted') == 0 and result.get('skipped'))
+    with app_module.app.app_context():
+        assert db.session.get(Material, material_id).stock == stock_before
+        assert [(row.id, row.quantity) for row in db.session.get(model, ident).items] == items
+        assert StockTransaction.query.filter_by(reference_type=kind, reference_id=ident).count() == len(movements)
+        assert OperationAudit.query.filter_by(operation=operation, target_id=ident).count() == 0
+
+    response = client.post(url, json={'ids': [ident]})
+    assert response.get_json()['status'] == 'success', response.get_json()
+    with app_module.app.app_context():
+        assert db.session.get(model, ident) is None
+        assert StockTransaction.query.filter_by(reference_type=kind, reference_id=ident).count() == 0
+        assert db.session.get(Material, material_id).stock == stock_before
+        audit = OperationAudit.query.filter_by(operation=operation, target_type=kind, target_id=ident).one()
+        assert (audit.target_name, audit.user_id) == (number, actor_id)
+        snapshot = json.loads(audit.old_data)
+        assert snapshot['status'] == 'pending' and snapshot['operator_id'] == creator_id
+        assert [(row['id'], row['quantity']) for row in snapshot['items']] == items
+        assert [(row['id'], row['quantity'], row['location']) for row in snapshot['movements']] == movements
+        if kind == 'transfer':
+            assert (snapshot['from_warehouse'], snapshot['to_warehouse']) == ('仓库A', '仓库B')
 
 
 def test_delete_fresh_draft_without_transactions_succeeds(client):

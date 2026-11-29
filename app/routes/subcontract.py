@@ -1723,6 +1723,8 @@ def register_subcontract_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该委外发料单状态已变更，请刷新后重试'}), 409
             issue = locked
+            stage_stock_document_snapshot(issue, deleting=True, reference_type='subcontract_issue',
+                                          target_name=issue.issue_no)
             # 删除明细
             SubcontractIssueItem.query.filter_by(issue_id=id).delete()
             # BUG-2026-09-10-001：已反提交的单据可物理删除；同步清理完成与反提交
@@ -1773,6 +1775,8 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'委外发料单 {issue_id} 状态已变更，请刷新后重试')
                 issue = locked
+                stage_stock_document_snapshot(issue, deleting=True, reference_type='subcontract_issue',
+                                              target_name=issue.issue_no, reason='批量草稿删除')
                 SubcontractIssueItem.query.filter_by(issue_id=issue_id).delete()
                 # BUG-2026-09-10-001：同步清理该委外发料单完成/反提交产生的库存流水
                 StockTransaction.query.filter_by(
@@ -2455,6 +2459,8 @@ def register_subcontract_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该委外收货单状态已变更，请刷新后重试'}), 409
             receive = locked
+            stage_stock_document_snapshot(receive, deleting=True, reference_type='subcontract_receive',
+                                          target_name=receive.receive_no)
             # 删除明细
             SubcontractReceiveItem.query.filter_by(receive_id=id).delete()
             # BUG-2026-09-10-001：已反提交的单据可物理删除；同步清理完成与反提交
@@ -2506,6 +2512,8 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'委外收货单 {receive_id} 状态已变更，请刷新后重试')
                 receive = locked
+                stage_stock_document_snapshot(receive, deleting=True, reference_type='subcontract_receive',
+                                              target_name=receive.receive_no, reason='批量草稿删除')
                 SubcontractReceiveItem.query.filter_by(receive_id=receive_id).delete()
                 # BUG-2026-09-10-001：同步清理该委外收货单完成/反提交产生的库存流水
                 StockTransaction.query.filter_by(

@@ -790,6 +790,7 @@ def register_requisition_routes(app):
         from app import (ProductionRequisition, ProductionRequisitionItem,
                          StockTransaction, _acquire_order_write_lock, api_error,
                          log_operation)
+        from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         requisition = ProductionRequisition.query.get_or_404(id)
         # 仅允许删除草稿状态的单据，避免删除已生效单据导致库存丢失
@@ -805,6 +806,8 @@ def register_requisition_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该工单领料单状态已变更；已完成单请先反提交后再删除'}), 409
             requisition = locked
+            stage_stock_document_snapshot(requisition, deleting=True, reference_type='requisition',
+                                          target_name=requisition.req_no)
             ProductionRequisitionItem.query.filter_by(requisition_id=id).delete()
             # BUG-2026-09-10-001：已撤销（反提交）的单据可物理删除；同步清理完成与
             # 撤销产生的库存流水，避免库存台账保留指向已删除工单领料单的悬挂引用
@@ -829,6 +832,7 @@ def register_requisition_routes(app):
         from app import (ProductionRequisition, ProductionRequisitionItem,
                          StockTransaction, _acquire_order_write_lock, api_error,
                          log_operation)
+        from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         data = request.get_json(silent=True) or {}
         ids = data.get('ids') or request.form.getlist('ids')
@@ -856,6 +860,8 @@ def register_requisition_routes(app):
                     db.session.rollback()
                     return api_error(f'工单领料单 {rid} 状态已变更，请刷新后重试')
                 requisition = locked
+                stage_stock_document_snapshot(requisition, deleting=True, reference_type='requisition',
+                                              target_name=requisition.req_no, reason='批量草稿删除')
                 ProductionRequisitionItem.query.filter_by(requisition_id=rid).delete()
                 # BUG-2026-09-10-001：同步清理该工单领料单完成/撤销产生的库存流水
                 StockTransaction.query.filter_by(
