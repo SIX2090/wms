@@ -17,13 +17,17 @@ def _header(filename, **context):
     if filename == '_other_order_toolbar.html':
         fragment = source
     else:
-        fragment = source.split('{% block content %}', 1)[1]
+        declarations, fragment = source.split('{% block content %}', 1)
         end = '<div class="card'
         if filename == 'document_table_form.html':
             end = '<div class="doc-body">'
         elif filename == 'adjustment_add.html':
             end = '<div class="adjust-body">'
         fragment = fragment.split(end, 1)[0]
+        if filename == 'purchase_order_add.html':
+            permission = next(line for line in declarations.splitlines()
+                              if line.startswith('{% set can_manage_purchase_order '))
+            fragment = permission + '\n' + fragment
     env = Environment(loader=FileSystemLoader(ROOT / 'app/templates'), autoescape=True)
     env.globals['other_order_navigation'] = lambda *_: dict(first=None, prev=None, next=None, last=None)
     return env.from_string(fragment).render(
@@ -113,7 +117,7 @@ def test_stock_document_has_one_draft_and_one_completion(existing, doc, label, f
 
 
 @pytest.mark.parametrize('filename,context,expected', [
-    ('purchase_order_add.html', {}, [False]),
+    ('purchase_order_add.html', {'current_user': SimpleNamespace(role='purchase')}, [False]),
     ('purchase_request_add.html', {}, []),
     ('in_order_add.html', {'business_type': '产品入库'}, [False, False]),
     ('out_order_add.html', {'is_sale_order': True}, []),
@@ -174,11 +178,22 @@ def test_ctrl_s_does_not_submit_unavailable_or_unrelated_actions(html, options):
 
 @pytest.mark.parametrize('tag', ['INPUT', 'TEXTAREA', 'SELECT', 'BODY'])
 def test_explicit_save_works_while_editing_fields(tag):
-    assert _run(_header('purchase_order_add.html'), tag=tag)['calls'] == [[False]]
+    html = _header('purchase_order_add.html', current_user=SimpleNamespace(role='purchase'))
+    assert _run(html, tag=tag)['calls'] == [[False]]
 
 
 def test_command_s_uses_the_same_ordinary_save():
-    assert _run(_header('purchase_order_add.html'), meta=True)['calls'] == [[False]]
+    html = _header('purchase_order_add.html', current_user=SimpleNamespace(role='admin'))
+    assert _run(html, meta=True)['calls'] == [[False]]
+
+
+@pytest.mark.parametrize('role', ['warehouse', 'finance'])
+def test_read_only_purchase_order_cannot_save_via_keyboard(role):
+    html = _header('purchase_order_add.html', current_user=SimpleNamespace(role=role))
+    assert not BeautifulSoup(html, 'html.parser').select('button[data-wms-save]')
+    result = _run(html, tag='INPUT')
+    assert result['calls'] == []
+    assert result['prevented'] == 1
 
 
 def test_markers_never_label_combined_actions():
