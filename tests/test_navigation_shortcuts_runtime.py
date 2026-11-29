@@ -21,7 +21,8 @@ def markup(template='out_order_add.html', role='admin', **context):
     start = source.index('<nav class="sidebar"')
     sidebar = Environment().from_string(source[start:source.index('</nav>', start) + 6]).render(
         current_user=SimpleNamespace(role=role), url_for=lambda name, **kwargs: '/' + name, config={})
-    return sidebar + '<div class="embedded-content">' + save_fixture._header(template, **context) + '</div>'
+    header = save_fixture._header(template, current_user=SimpleNamespace(role=role), **context)
+    return sidebar + '<div class="embedded-content">' + header + '</div>'
 
 
 PROGRAM = r'''
@@ -143,6 +144,13 @@ def test_escape_uses_only_actual_page_return_control(template, context):
     assert len(result['clicks']) == 1
     assert result['clicks'][0]['content']
     assert result['prevented']
+
+
+def test_escape_read_only_purchase_order_keeps_list_return():
+    result = run(markup('purchase_order_add.html', role='warehouse'))
+    assert len(result['clicks']) == 1
+    assert result['clicks'][0]['href'] == '/purchase_order'
+    assert result['clicks'][0]['content'] and result['prevented']
 
 
 @pytest.mark.parametrize('role', ['admin', 'warehouse', 'purchase', 'production', 'sales', 'viewer', 'finance', 'user'])
