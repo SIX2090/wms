@@ -43,6 +43,7 @@ import org.robolectric.*
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Actual application graph, actual recognition CTA and parent list across Navigation Compose owners. */
 @RunWith(RobolectricTestRunner::class)
@@ -59,11 +60,22 @@ class NativeAuditNavigationRegressionTest {
     private lateinit var server:MockWebServer
     private lateinit var nav:NavHostController
     private lateinit var parent:ScanViewModel
+    private val archiveDeletePaths = CopyOnWriteArrayList<String>()
     @Before fun before() {
         Dispatchers.setMain(main)
         DataStoreTestReset.resetWmsSettingsDataStore()
         server=MockWebServer()
         server.dispatcher=object:Dispatcher(){override fun dispatch(request:RecordedRequest):MockResponse {
+            val path = request.requestUrl?.encodedPath
+            if (request.method == "DELETE" && path != null && path.startsWith("/mobile/api/material_archive/images/")) {
+                archiveDeletePaths.add(path)
+                if (archiveDeletePaths.size == 1) {
+                    return MockResponse().setHeader("Content-Type", "application/json")
+                        .setBody("""{"status":"error","msg":"图片删除暂时失败"}""")
+                }
+                return MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("""{"status":"success"}""")
+            }
             if (request.requestUrl?.encodedPath == "/mobile/api/material_archive/404/images") {
                 return MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json")
                     .setBody("""{"status":"error","msg":"物料不存在"}""")
@@ -77,6 +89,11 @@ class NativeAuditNavigationRegressionTest {
                     """[{"id":17,"code":"ARCH-17","name":"档案查询记录"}]"""
                 request.requestUrl?.encodedPath == "/mobile/api/material_archive/17/images" ->
                     """{"material":{"id":17,"code":"ARCH-17","name":"档案详情记录"},"images":[]}"""
+                path == "/mobile/api/material_archive/18/images" -> {
+                    val first = """{"id":101}"""
+                    val images = if (archiveDeletePaths.size < 2) "$first,{\"id\":102}" else first
+                    """{"material":{"id":18,"code":"ARCH-18","name":"带图片的合成档案"},"images":[$images]}"""
+                }
                 else -> "{}"
             }
             return MockResponse().setHeader("Content-Type","application/json").setBody("""{"status":"success","data":$data}""")
@@ -144,6 +161,40 @@ class NativeAuditNavigationRegressionTest {
         compose.runOnIdle { assertTrue(nav.popBackStack()) }
         waitForText("档案详情记录")
     }
+
+    @Test fun archivePictureDeletionRequiresConfirmationAndRetainsPictureOnFailure() {
+        compose.runOnIdle { nav.navigate("${Screen.MaterialArchiveDetail.route}/18") }
+        waitForText("物料图片 2/5")
+        val deleteTargets = compose.onAllNodes(
+            hasClickAction() and hasAnyDescendant(hasContentDescription("删除")),
+            useUnmergedTree = true
+        )
+        deleteTargets.assertCountEquals(2)
+
+        deleteTargets[1].performScrollTo().performClick()
+        compose.onNodeWithText("确定删除「带图片的合成档案」的第 2 张图片吗？").assertIsDisplayed()
+        assertTrue(archiveDeletePaths.isEmpty())
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("确认删除").assertDoesNotExist()
+        assertTrue(archiveDeletePaths.isEmpty())
+
+        deleteTargets[1].performClick()
+        compose.onNodeWithText("确认删除").performClick()
+        waitForText("图片删除暂时失败")
+        assertEquals(listOf("/mobile/api/material_archive/images/102"), archiveDeletePaths.toList())
+        compose.onNodeWithText("物料图片 2/5").assertExists()
+        deleteTargets.assertCountEquals(2)
+
+        // 失败提示会在窄屏上盖住图片区域，等提示结束后用实际触摸重试。
+        compose.mainClock.advanceTimeBy(12_000)
+        main.scheduler.advanceUntilIdle()
+        deleteTargets[1].performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("确认删除").performClick()
+        waitForText("物料图片 1/5")
+        assertEquals(List(2) { "/mobile/api/material_archive/images/102" }, archiveDeletePaths.toList())
+        deleteTargets.assertCountEquals(1)
+    }
+
     @Test fun recognitionReturnsLineToOriginalStocktakeWithWarehouseCheckAndArea() {
         compose.runOnIdle{nav.navigate(Screen.Stocktake.route)}
         compose.waitUntil(10000){

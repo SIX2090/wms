@@ -32,7 +32,7 @@
 }
 .hero-action-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 14px;
 }
 .hero-action-card {
@@ -542,6 +542,13 @@
 {% endblock %}
 
 {% block content %}
+{% set can_edit_stock_orders = current_user.role in ['admin', 'warehouse'] %}
+{% set can_view_stock_orders = current_user.role in ['admin', 'warehouse', 'purchase', 'production', 'sales', 'finance'] %}
+{% set can_view_purchase_orders = current_user.role in ['admin', 'warehouse', 'purchase', 'finance'] %}
+{% set can_approve_purchase_requests = current_user.role in ['admin', 'purchase'] %}
+{% set visible_stock_tasks = pending_stock_tasks
+    - (0 if can_view_stock_orders else pending_out)
+    - (0 if can_view_purchase_orders else purchase_order_summary.open_count) %}
 {% if g and g.inventory_alert_scope_error %}<div class="alert alert-warning" role="alert">{{ g.inventory_alert_scope_error }}</div>{% endif %}
 <div class="dashboard-shell">
     <section class="mobile-scan-launch" aria-label="手机扫码入口">
@@ -557,6 +564,7 @@
                     <span>浏览器和原生 APP 均可扫码，按使用习惯选择</span>
                 </div>
             </a>
+            {% if can_edit_stock_orders %}
             <a class="mobile-scan-entry in" href="{{ url_for('mobile_scan', mode='in') }}">
                 <i class="bi bi-box-arrow-in-down"></i>
                 <div>
@@ -571,6 +579,7 @@
                     <span>摄像头扫码 / 手工录入</span>
                 </div>
             </a>
+            {% endif %}
             <a class="mobile-scan-entry query" href="{{ url_for('mobile_scan', mode='query') }}">
                 <i class="bi bi-search"></i>
                 <div>
@@ -578,6 +587,7 @@
                     <span>查库存和物料信息</span>
                 </div>
             </a>
+            {% if can_edit_stock_orders %}
             <a class="mobile-scan-entry check" href="{{ url_for('mobile_scan', mode='check') }}">
                 <i class="bi bi-clipboard-check"></i>
                 <div>
@@ -585,6 +595,7 @@
                     <span>扫码或手工录入实盘数</span>
                 </div>
             </a>
+            {% endif %}
         </div>
     </section>
 
@@ -592,11 +603,11 @@
         <div class="hero-top">
             <div>
                 <div class="text-white-50 small mb-2">做单工作台</div>
-                <h2>先处理待办，再开始新单</h2>
-                <p>欢迎回来，{{ current_user.username }}。这里优先展示待完成单据、快捷开单入口和最近操作，方便你连续做单。</p>
+                <h2>{% if current_user.role == 'sales' %}销售订单{% elif can_edit_stock_orders or can_approve_purchase_requests %}先处理待办，再开始新单{% else %}单据与库存查询{% endif %}</h2>
+                <p>欢迎回来，{{ current_user.username }}。{% if current_user.role == 'sales' %}新建销售订单，或查看发货进度。{% else %}查看待处理单据和最近记录。{% endif %}</p>
             </div>
             <div class="hero-action-grid">
-                {% if current_user.role in ['admin', 'warehouse'] %}
+                {% if can_edit_stock_orders %}
                 <a href="/in_order/add" class="hero-action-card">
                     <div class="hero-action-top">
                         <span class="hero-action-icon in"><i class="bi bi-box-arrow-in-down"></i></span>
@@ -614,10 +625,11 @@
                     </div>
                     <div class="hero-action-main">
                         <strong>新建领料单</strong>
-                        <span>领料和销售发货快速处理。</span>
+                        <span>快速登记领料出库。</span>
                     </div>
                 </a>
                 {% endif %}
+                {% if can_view_purchase_orders %}
                 <a href="/purchase_order?status=open" class="hero-action-card">
                     <div class="hero-action-top">
                         <span class="hero-action-icon todo"><i class="bi bi-truck"></i></span>
@@ -628,34 +640,65 @@
                         <span>{% if purchase_order_summary.open_count %}还有 {{ purchase_order_summary.open_count }} 张采购单待入库。{% else %}当前没有待入库采购单。{% endif %}</span>
                     </div>
                 </a>
+                {% elif current_user.role == 'sales' %}
+                <a href="/sales/add" class="hero-action-card">
+                    <div class="hero-action-top">
+                        <span class="hero-action-icon out"><i class="bi bi-plus-square"></i></span>
+                        <i class="bi bi-arrow-right text-muted"></i>
+                    </div>
+                    <div class="hero-action-main">
+                        <strong>新建销售订单</strong>
+                        <span>登记客户订购的物料和数量。</span>
+                    </div>
+                </a>
+                <a href="/sales/dashboard" class="hero-action-card">
+                    <div class="hero-action-top">
+                        <span class="hero-action-icon todo"><i class="bi bi-speedometer2"></i></span>
+                        <i class="bi bi-arrow-right text-muted"></i>
+                    </div>
+                    <div class="hero-action-main">
+                        <strong>销售工作台</strong>
+                        <span>查看待发货和逾期订单。</span>
+                    </div>
+                </a>
+                {% else %}
+                <a href="/stock_query" class="hero-action-card">
+                    <div class="hero-action-top">
+                        <span class="hero-action-icon in"><i class="bi bi-box-seam"></i></span>
+                        <i class="bi bi-arrow-right text-muted"></i>
+                    </div>
+                    <div class="hero-action-main">
+                        <strong>库存查询</strong>
+                        <span>按仓库查看物料库存。</span>
+                    </div>
+                </a>
+                {% endif %}
             </div>
         </div>
     </section>
 
+    {% if can_view_purchase_orders %}
     <section class="section-card" id="businessWorkbench">
         <div class="section-header">
             <div>
-                <h3><i class="bi bi-diagram-3"></i> 业务流程图</h3>
-                <p>采购到入库的主流程放在一个区域，按单据顺序处理，不需要在菜单里来回找。</p>
+                <h3><i class="bi bi-diagram-3"></i> 采购与入库</h3>
             </div>
-            <a href="/purchase_order?status=open" class="btn btn-sm btn-outline-primary">处理待入库</a>
+            <a href="/purchase_order?status=open" class="btn btn-sm btn-outline-primary">查看待入库采购单</a>
         </div>
         <div class="section-body business-flow">
-            {% if current_user.role in ['admin', 'purchase'] %}
-            <a class="flow-step" href="/purchase_request/add">
+            <a class="flow-step" href="{{ '/purchase_request/add' if can_approve_purchase_requests else '/purchase_request?status=pending' }}">
                 <div class="flow-icon" style="background:#f59e0b;"><i class="bi bi-cart-plus"></i></div>
                 <strong>采购申请</strong>
-                <span>补货、备料、临时采购先录申请</span>
+                <span>{{ '补货、备料、临时采购先录申请' if can_approve_purchase_requests else '查看待审批的采购申请' }}</span>
                 <span class="flow-count">{{ pending_purchase }}</span>
             </a>
-            {% endif %}
             <a class="flow-step" href="/purchase_order">
                 <div class="flow-icon" style="background:#4f46e5;"><i class="bi bi-bag-check"></i></div>
                 <strong>采购单</strong>
-                <span>由申请下推或手工创建采购单</span>
+                <span>查看采购订单、到货与收货进度</span>
                 <span class="flow-count">{{ purchase_order_summary.open_count }}</span>
             </a>
-            {% if current_user.role in ['admin', 'warehouse'] %}
+            {% if can_edit_stock_orders %}
             <a class="flow-step" href="/in_order/add">
                 <div class="flow-icon" style="background:#16a34a;"><i class="bi bi-box-arrow-in-down"></i></div>
                 <strong>采购入库</strong>
@@ -665,34 +708,39 @@
             {% endif %}
             <a class="flow-step" href="/stock_query">
                 <div class="flow-icon" style="background:#0891b2;"><i class="bi bi-box-seam"></i></div>
-                <strong>库存台账</strong>
+                <strong>库存查询</strong>
                 <span>查看物料库存、供应商和规格</span>
                 <span class="flow-count">{{ total_materials }}</span>
             </a>
         </div>
     </section>
+    {% endif %}
 
     <section class="section-card" id="inventoryTodo">
         <div class="section-header">
             <div>
                 <h3><i class="bi bi-clipboard-check"></i> 库存待处理</h3>
-                <p>仓库每天优先处理未完成入库、未完成领料、采购待收货和库存异常。</p>
+                <p>按当前账号权限查看待处理的库存事项。</p>
             </div>
-            <span class="todo-count">{{ pending_stock_tasks }}</span>
+            <span class="todo-count">{{ visible_stock_tasks }}</span>
         </div>
         <div class="section-body inventory-task-list">
+            {% if can_view_purchase_orders %}
             <a class="inventory-task" href="/purchase_order?status=open">
                 <span><i class="bi bi-truck"></i> 采购单待收货</span>
                 <strong>{{ purchase_order_summary.open_count }}</strong>
             </a>
+            {% endif %}
             <a class="inventory-task" href="/in_order?status=pending">
                 <span><i class="bi bi-box-arrow-in-down"></i> 入库单待完成</span>
                 <strong>{{ pending_in }}</strong>
             </a>
+            {% if can_view_stock_orders %}
             <a class="inventory-task" href="/out_order?status=pending">
                 <span><i class="bi bi-box-arrow-up"></i> 领料单待完成</span>
                 <strong>{{ pending_out }}</strong>
             </a>
+            {% endif %}
             {% if inventory_alert_enabled %}
             <a class="inventory-task" href="{{ url_for('alert_list', warehouse_id=alert_warehouse_id or 0) }}" title="{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %}">
                 <span><i class="bi bi-exclamation-triangle"></i> 库存预警物料{% if alert_warehouse %}（{{ alert_warehouse.name }}）{% endif %}</span>
@@ -706,18 +754,21 @@
         <a class="summary-card" href="/in_order?status=pending">
             <div class="label">待完成入库单</div>
             <div class="value">{{ pending_in }}</div>
-            <div class="hint">优先处理未提交入库</div>
+            <div class="hint">{{ '优先处理未提交入库' if can_edit_stock_orders else '查看待完成入库单' }}</div>
         </a>
+        {% if can_view_stock_orders %}
         <a class="summary-card" href="/out_order?status=pending">
             <div class="label">待完成领料单</div>
             <div class="value">{{ pending_out }}</div>
-            <div class="hint">避免发料/出货积压</div>
+            <div class="hint">{{ '避免领料出库积压' if can_edit_stock_orders else '查看待完成领料单' }}</div>
         </a>
+        {% endif %}
         <a class="summary-card" href="/purchase_request?status=pending">
             <div class="label">待审批采购申请</div>
             <div class="value">{{ pending_purchase }}</div>
-            <div class="hint">需要尽快审核流转</div>
+            <div class="hint">{{ '需要尽快审核流转' if can_approve_purchase_requests else '查看待审批申请' }}</div>
         </a>
+        {% if can_view_purchase_orders %}
         <a class="summary-card" href="/purchase_order?status=open">
             <div class="label">待入库采购单</div>
             <div class="value">{{ purchase_order_summary.open_count }}</div>
@@ -728,6 +779,7 @@
             <div class="value">{{ purchase_order_summary.overdue_count }}</div>
             <div class="hint">预计到货已过且未完成</div>
         </a>
+        {% endif %}
         {% if inventory_alert_enabled %}
         {# BUG-2026-09-18-005：预警数支持按仓查看。默认「全部仓库（全局）」保持原总览； #}
         {# 选定仓库后按该仓仓库级判定（与手机端首页、电脑端 /alert 一致）。 #}
@@ -752,22 +804,24 @@
             <div class="value">{{ today_in }}</div>
             <div class="hint">今天已完成入库单数</div>
         </a>
+        {% if can_view_stock_orders %}
         <a class="summary-card" href="/out_order?status=completed&date_start={{ today_date }}&date_end={{ today_date }}">
             <div class="label">今日领料</div>
             <div class="value">{{ today_out }}</div>
             <div class="hint">今天已完成领料单数</div>
         </a>
+        {% endif %}
     </section>
 
     <section class="section-card">
         <div class="section-header">
             <div>
-                <h3><i class="bi bi-lightning-charge"></i> 快捷开单</h3>
+                <h3><i class="bi bi-lightning-charge"></i> 快捷入口</h3>
                 <p>把高频动作放在首页首屏，减少找入口和切换页面。</p>
             </div>
         </div>
         <div class="section-body quick-grid">
-            {% if current_user.role in ['admin', 'warehouse'] %}
+            {% if can_edit_stock_orders %}
             <a href="/in_order/add" class="quick-link in">
                 <div class="icon"><i class="bi bi-box-arrow-in-down"></i></div>
                 <strong>采购入库</strong>
@@ -779,7 +833,7 @@
                 <span>直接进入领料单页面，适合高频领料和发货。</span>
             </a>
             {% endif %}
-            {% if current_user.role in ['admin', 'purchase'] %}
+            {% if can_approve_purchase_requests %}
             <a href="/purchase_request/add" class="quick-link purchase">
                 <div class="icon"><i class="bi bi-cart-plus"></i></div>
                 <strong>采购申请</strong>
@@ -788,8 +842,8 @@
             {% endif %}
             <a href="/stock_query" class="quick-link stock">
                 <div class="icon"><i class="bi bi-box-seam"></i></div>
-                <strong>查物料库存</strong>
-                <span>先查库存再做单，避免缺料或重复录入。</span>
+                <strong>库存查询</strong>
+                <span>按仓库查看物料库存。</span>
             </a>
         </div>
     </section>
@@ -798,10 +852,11 @@
         <div class="section-header">
             <div>
                 <h3><i class="bi bi-list-task"></i> 当前待办</h3>
-                <p>优先展示未完成单据，支持直接继续处理。</p>
+                <p>查看未完成单据，并按账号权限继续处理。</p>
             </div>
         </div>
         <div class="section-body todo-grid">
+            {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成入库单</h4>
@@ -814,7 +869,7 @@
                             <div class="fw-semibold">{{ order.order_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.supplier.name if order.supplier else '未选择供应商' }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">继续处理</span>
+                        <span class="badge bg-warning text-dark">{{ '继续处理' if can_edit_stock_orders else '查看单据' }}</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待完成入库单。</div>
@@ -833,13 +888,14 @@
                             <div class="fw-semibold">{{ order.order_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.customer or '未填写领用对象' }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">继续处理</span>
+                        <span class="badge bg-warning text-dark">{{ '继续处理' if can_edit_stock_orders else '查看单据' }}</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待完成领料单。</div>
                     {% endfor %}
                 </div>
             </div>
+            {% endif %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待审批采购申请</h4>
@@ -852,7 +908,7 @@
                             <div class="fw-semibold">{{ order.request_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.applicant or '未填写申请人' }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">查看单据</span>
+                        <span class="badge bg-warning text-dark">{{ '前往审批' if can_approve_purchase_requests else '查看单据' }}</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待审批采购申请。</div>
@@ -871,7 +927,7 @@
                 </div>
             </div>
             <div class="section-body recent-list">
-                {% for item in recent_work_items %}
+                {% for item in recent_work_items if can_view_stock_orders or item.type == '采购申请' %}
                 <a href="{{ item.link }}" class="recent-item">
                     <div class="recent-main">
                         <div class="recent-icon badge-{{ item.badge }}-soft">
@@ -923,10 +979,12 @@
                             <th>今日入库</th>
                             <td class="text-end fw-semibold">{{ today_in }}</td>
                         </tr>
+                        {% if can_view_stock_orders %}
                         <tr>
                             <th>今日领料</th>
                             <td class="text-end fw-semibold">{{ today_out }}</td>
                         </tr>
+                        {% endif %}
                         {% if inventory_alert_enabled %}
                         <tr>
                             <th>库存预警{% if alert_warehouse %}（{{ alert_warehouse.name }}）{% endif %}</th>
@@ -935,7 +993,7 @@
                         {% endif %}
                         <tr>
                             <th>待处理总量</th>
-                            <td class="text-end fw-semibold">{{ pending_stock_tasks + pending_purchase }}</td>
+                            <td class="text-end fw-semibold">{{ visible_stock_tasks + pending_purchase }}</td>
                         </tr>
                     </tbody>
                 </table>

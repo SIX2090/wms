@@ -102,7 +102,7 @@
                 <label class="form-label small text-muted mb-1" for="inOrderFilterStatus">状态</label>
                 <select id="inOrderFilterStatus" name="status" class="form-select form-select-sm">
                     <option value="" {% if not filters.status %}selected{% endif %}>全部状态</option>
-                    <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>未审核/待完成</option>
+                    <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>草稿</option>
                     <option value="completed" {% if filters.status == 'completed' %}selected{% endif %}>已完成</option>
                 </select>
             </div>
@@ -250,7 +250,7 @@
                     </td>
                     <td>
                         {% if item.in_order.status == 'pending' %}
-                        <span class="badge bg-warning">未审核/待完成</span>
+                        <span class="badge bg-warning">草稿</span>
                         {% if item.in_order.id in reverted_in_order_ids %}
                         <span class="badge bg-danger" title="曾完成后反提交：库存已回退，单据已回到草稿，可继续编辑后重新完成。{% if item.in_order.id in purchase_reservation_ids %}关联采购明细的收货预留仍保留；如确认不再使用，删除草稿会释放其对应预留。{% endif %}">反提交草稿</span>
                         {% endif %}

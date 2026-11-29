@@ -66,7 +66,7 @@ def test_empty_product_receipt_export_retains_header_columns(product_document):
     header, row = load_workbook(BytesIO(response.data), read_only=True).active.values
     record = dict(zip(header, row))
     assert [record[key] for key in ('业务类型', '用途', '客户', '仓库', '物料编码', '状态', '备注')] == [
-        '产品入库', '成套完工', '成套柜客户', '重试仓', None, '未审核/待完成', '核对箱体']
+        '产品入库', '成套完工', '成套柜客户', '重试仓', None, '草稿', '核对箱体']
 
 
 def test_corrections_keep_sales_quantities_and_protect_linked_boxes(product_sale_case):

@@ -3901,7 +3901,7 @@ def register_in_order_routes(app):
                         float(item.quantity or 0),
                         float(item.price or 0) if show_price else '',
                         float(item.amount or 0) if show_price else '',
-                        '已完成' if order.status == 'completed' else '待完成',
+                        '已完成' if order.status == 'completed' else '草稿',
                         order.remark or ''
                     ]])
             else:
@@ -3912,7 +3912,7 @@ def register_in_order_routes(app):
                     order.supplier.name if order.supplier else '',
                     order.warehouse or '',
                     '', '', '', '', '', '', 0, 0 if show_price else '', 0 if show_price else '',
-                    '已完成' if order.status == 'completed' else '待完成',
+                    '已完成' if order.status == 'completed' else '草稿',
                     order.remark or ''
                 ]])
         output = io.BytesIO()

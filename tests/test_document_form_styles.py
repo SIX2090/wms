@@ -38,6 +38,14 @@ def test_shared_css_preserves_pre_refactor_rules_exactly():
     assert 'spin-button' not in css
 
 
+def test_shell_allows_selecting_document_text_and_only_suppresses_selection_during_resize():
+    css = normalized((ROOT / 'app/static/css/shell.css').read_text(encoding='utf-8'))
+    assert not re.search(r'(?:^|})\*\{[^}]*(?<![-\w])user-select:none', css)
+    record_links = re.search(r'tbodytda\[href\]\{([^}]+)\}', css)
+    assert record_links and {'user-select:text', '-webkit-user-drag:none'} <= set(record_links[1].split(';'))
+    assert '.cb-col-resize-active*{user-select:none!important;}' in css
+
+
 def version_function(tmp_path):
     tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8'))
     function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_compute_static_version')

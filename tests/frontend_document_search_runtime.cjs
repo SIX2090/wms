@@ -57,6 +57,15 @@ const displayed=(f,id,target=f.get('cbDocumentSearchResults'))=>target.innerHTML
 
 add('normal-success-original-url-and-headers','control',async()=>{const f=fixture();f.open();await f.reply(0,data([row(10)]));assert(displayed(f,10));assert.equal(new Headers(f.requests[0].options.headers).get('X-Requested-With'),'XMLHttpRequest');assert.equal(new Headers(f.requests[0].options.headers).get('Accept'),'application/json');assert.equal(f.requests[0].url,'/api/document_navigation/in_order?current_id=9');f.click(10);assert.deepEqual(f.opened,[goodUrl(10)]);});
 add('normal-empty-result','control',async()=>{const f=fixture();f.open();await f.reply(0,data([]));assert.match(f.get('cbDocumentSearchMeta').textContent,/未找到/);assert.equal(f.opened.length,0);});
+add('status-label-matches-current-document-module','business',async()=>{
+ for(const [key, expected] of [['in_order','草稿'],['purchase_request','待审批'],['out_order','未审核/待完成']]){
+  const f=fixture();
+  f.module.key=key;
+  const {results}=f.open();
+  await f.reply(0,data([row(10),{...row(11),status:'completed'}]));
+  assert.deepEqual([...results.innerHTML.matchAll(/cb-doc-search-status">([^<]+)/g)].map(m=>m[1]),[expected,'已完成']);
+ }
+});
 add('normal-limit80-total81-preserved','control',async()=>{const f=fixture();f.open();await f.reply(0,{status:'success',list:Array.from({length:80},(_,i)=>row(i+1)),total:81});assert.match(f.get('cbDocumentSearchMeta').textContent,/共匹配 81 张单据，显示前 80 张/);assert.equal((f.get('cbDocumentSearchResults').innerHTML.match(/data-id=/g)||[]).length,80);});
 add('normal-literal-text-escaping','control',async()=>{const f=fixture();f.open();await f.reply(0,data([row(10,'<img src=x onerror="bad"> O\'Reilly &中文')]));const html=f.get('cbDocumentSearchResults').innerHTML;assert(!html.includes('<img'));assert(html.includes('&lt;img'));assert(html.includes('O&#39;Reilly'));});
 for(const [name,body,options]of [['http500',{status:'success',list:[row(11)]},{status:500}],['business',{status:'error',msg:'业务拒绝'},{}],['json',null,{badJson:true}],['network',null,{network:'current offline'}]])add('normal-current-'+name+'-failure','control',async()=>{const f=fixture();f.open();await f.reply(0,body,options);assert(!displayed(f,11));assert.equal(f.opened.length,0);assert(f.get('cbDocumentSearchMeta').textContent);});

@@ -2729,7 +2729,9 @@ function navigateDocument(module, target) {
     });
 }
 
-function formatDocumentStatus(status) {
+function formatDocumentStatus(status, moduleKey) {
+    if (status === 'pending' && moduleKey === 'in_order') return '草稿';
+    if (status === 'pending' && moduleKey === 'purchase_request') return '待审批';
     var map = {
         pending: '未审核/待完成',
         completed: '已完成',
@@ -2743,7 +2745,7 @@ function formatDocumentStatus(status) {
     return map[status] || status || '';
 }
 
-function renderDocumentSearchResults(container, meta, data) {
+function renderDocumentSearchResults(container, meta, data, moduleKey) {
     var rows = data.list || [];
     if (!rows.length) {
         meta.textContent = '未找到匹配单据';
@@ -2752,7 +2754,7 @@ function renderDocumentSearchResults(container, meta, data) {
     }
     meta.textContent = '共匹配 ' + (data.total || rows.length) + ' 张单据' + (data.total > rows.length ? '，显示前 ' + rows.length + ' 张' : '');
     container.innerHTML = rows.map(function(row) {
-        var status = formatDocumentStatus(row.status);
+        var status = formatDocumentStatus(row.status, moduleKey);
         return '' +
             '<button type="button" class="cb-doc-search-row" data-id="' + escapeHtml(row.id) + '">' +
                 '<span class="cb-doc-search-icon"><i class="bi bi-file-earmark-text"></i></span>' +
@@ -2803,7 +2805,7 @@ function showDocumentSearchModal(module) {
         '<div class="modal-body">' +
         '<div class="cb-doc-search-input-wrap">' +
                 '<i class="bi bi-search"></i>' +
-                '<input type="search" class="form-control" id="cbDocumentSearchInput" placeholder="输入单号、未审核/待完成、客户、供应商、物料编码、名称、规格" autocomplete="off">' +
+                '<input type="search" class="form-control" id="cbDocumentSearchInput" placeholder="输入单号、状态、客户、供应商、物料编码、名称、规格" autocomplete="off">' +
             '</div>' +
             '<div class="cb-doc-search-meta" id="cbDocumentSearchMeta">正在加载单据...</div>' +
             '<div class="cb-doc-search-results" id="cbDocumentSearchResults"></div>' +
@@ -2852,7 +2854,7 @@ function showDocumentSearchModal(module) {
         .then(function(data) {
             if (!isCurrentSearch(keyword, generation)) return;
             latestRows = data.list || [];
-            renderDocumentSearchResults(results, meta, data);
+            renderDocumentSearchResults(results, meta, data, module.key);
             displayedGeneration = generation;
             displayedKeyword = keyword;
         })

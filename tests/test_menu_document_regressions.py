@@ -182,6 +182,64 @@ def test_home_creation_shortcuts_follow_existing_write_permissions(menu_document
         if entries:assert c.get(path).status_code==200,(role,path)
 
 
+@pytest.mark.parametrize('role,hero_paths,can_read_po,can_approve', [
+    ('admin', ['/in_order/add', '/out_order/add', '/purchase_order'], True, True),
+    ('warehouse', ['/in_order/add', '/out_order/add', '/purchase_order'], True, False),
+    ('purchase', ['/purchase_order'], True, True),
+    ('sales', ['/sales/add', '/sales/dashboard'], False, False),
+    ('finance', ['/purchase_order'], True, False),
+    ('viewer', ['/stock_query'], False, False),
+])
+def test_home_cards_follow_read_and_approval_permissions(
+        menu_documents, role, hero_paths, can_read_po, can_approve):
+    clients, _ = menu_documents
+    with w.app.app_context():
+        request_order = w.PurchaseRequest(request_no='MENU-PR', status='pending')
+        purchase_order = w.PurchaseOrder(order_no='MENU-PO', status='pending')
+        w.db.session.add_all([request_order, purchase_order])
+        w.db.session.commit()
+        request_path = f'/purchase_request/{request_order.id}'
+
+    client = clients(role)
+    page = soup(client.get('/'))
+    dashboard = page.select_one('.dashboard-shell')
+    hero_links = dashboard.select('.hero-action-card')
+    assert [urlsplit(link['href']).path for link in hero_links] == hero_paths
+    for link in hero_links:
+        assert client.get(link['href']).status_code == 200, (role, link['href'])
+
+    purchase_links = dashboard.select('a[href^="/purchase_order"]')
+    assert bool(purchase_links) is can_read_po
+    assert bool(dashboard.select_one('#businessWorkbench')) is can_read_po
+    for href in {link['href'] for link in purchase_links}:
+        assert client.get(href).status_code == 200, (role, href)
+    assert client.get('/purchase_order').status_code == (200 if can_read_po else 302)
+
+    pending_link = dashboard.select_one('a.summary-card[href="/purchase_request?status=pending"]')
+    assert pending_link.select_one('.value').get_text(strip=True) == '1'
+    assert ('需要尽快审核流转' in pending_link.get_text()) is can_approve
+    assert client.get(pending_link['href']).status_code == 200
+    todo_link = dashboard.select_one(f'.todo-item[href="{request_path}"]')
+    assert todo_link.select_one('.badge').get_text(strip=True) == ('前往审批' if can_approve else '查看单据')
+    detail = soup(client.get(todo_link['href']))
+    assert bool(detail.select_one('[data-purchase-request-action="approveOrder"]')) is can_approve
+
+    query_links = dashboard.select('a[href="/stock_query"]')
+    assert query_links and all(link.strong.get_text(strip=True) == '库存查询' for link in query_links)
+    assert soup(client.get(query_links[0]['href'])).title.get_text(strip=True) == '库存查询'
+    ledger = page.select_one('#appSidebar a[href="/report/view/ledger"]')
+    if role in {'admin', 'warehouse', 'finance'}:
+        assert ledger.get_text(strip=True) == '库存台账'
+        assert client.get(ledger['href']).status_code == 200
+
+    if role == 'viewer':
+        assert not dashboard.select('a[href^="/out_order"], a[href^="/in_order/"]')
+    total_task = dashboard.select_one('.inventory-task-list').find_previous(
+        'div', class_='section-header').select_one('.todo-count')
+    visible_total = sum(int(task.strong.get_text(strip=True)) for task in dashboard.select('.inventory-task'))
+    assert int(total_task.get_text(strip=True)) == visible_total
+
+
 def test_ai_read_menu_allowed_matches_existing_rollout_without_writing_audits(menu_documents,monkeypatch):
     clients,ids=menu_documents
     monkeypatch.setattr(w,'_ai_rollout_mode',lambda:'off')

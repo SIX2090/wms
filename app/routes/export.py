@@ -224,7 +224,7 @@ def register_export_routes(app):
                 ('是' if item.is_customer_supplied else '否') if item else '',
                 (item.contract_no if item else None) or order.contract_no or '',
                 (item.project_name if item else None) or order.project_name or '',
-                {'pending': '未审核/待完成', 'completed': '已完成'}.get(order.status, order.status or ''),
+                {'pending': '草稿', 'completed': '已完成'}.get(order.status, order.status or ''),
                 order.remark or ''
             ])
             ws.append([_sanitize_excel_cell(v) for v in row_values])

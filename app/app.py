@@ -25289,7 +25289,9 @@ def _pending_action_label(config, item):
 def _pending_status_label(config, item):
     status = str(getattr(item, 'status', '') or '')
     if status == 'pending':
-        if config.get('key') in {'in_order', 'out_order'}:
+        if config.get('key') == 'in_order':
+            return '草稿'
+        if config.get('key') == 'out_order':
             return '未审核/待完成'
         if config.get('key') == 'purchase_request':
             return '待审批'

@@ -384,6 +384,10 @@ fun MaterialArchiveDetailScreen(
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var previewImageIndex by remember { mutableIntStateOf(0) }
     var previewImageTotal by remember { mutableIntStateOf(0) }
+    val ownerGeneration = RetrofitClient.sessionSnapshot().generation
+    var pendingImageDeletion by remember(material.id, ownerGeneration) {
+        mutableStateOf<Pair<Int, Int>?>(null)
+    }
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
@@ -626,13 +630,16 @@ fun MaterialArchiveDetailScreen(
                                             image = image,
                                             displayIndex = index + 1,
                                             deleting = uiState.deletingId == image.id,
+                                            canDelete = uiState.deletingId == null,
                                             onPreview = {
                                                 previewImageIndex = index + 1
                                                 previewImageTotal = images.size
                                                 previewImageUrl = resolveImageUrl(image.url)
                                             },
                                             onDelete = {
-                                                material.id?.let { mid -> image.id?.let { viewModel.deleteImage(mid, it) } }
+                                                if (material.id != null) {
+                                                    image.id?.let { pendingImageDeletion = it to (index + 1) }
+                                                }
                                             }
                                         )
                                     }
@@ -655,6 +662,29 @@ fun MaterialArchiveDetailScreen(
                 }
             }
         }
+    }
+
+    pendingImageDeletion?.let { (_, number) ->
+        AlertDialog(
+            onDismissRequest = { pendingImageDeletion = null },
+            title = { Text("删除档案图片") },
+            text = { Text("确定删除「${material.name}」的第 $number 张图片吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val imageId = pendingImageDeletion?.first ?: return@TextButton
+                        val materialId = material.id ?: return@TextButton
+                        pendingImageDeletion = null
+                        if (ownerGeneration == RetrofitClient.sessionSnapshot().generation) {
+                            viewModel.deleteImage(materialId, imageId)
+                        }
+                    }
+                ) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImageDeletion = null }) { Text("取消") }
+            }
+        )
     }
 
     // 点击图片全屏预览大图，支持双指缩放/拖动，点击任意处或返回键关闭
@@ -711,6 +741,7 @@ private fun ArchiveImageCell(
     image: MaterialArchiveImageDto,
     displayIndex: Int,
     deleting: Boolean,
+    canDelete: Boolean,
     onPreview: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -784,7 +815,7 @@ private fun ArchiveImageCell(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(48.dp)
-                    .clickable(enabled = image.id != null) { onDelete() },
+                    .clickable(enabled = canDelete && image.id != null) { onDelete() },
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.9f)),

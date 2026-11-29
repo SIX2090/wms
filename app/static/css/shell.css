@@ -20,19 +20,11 @@
             height: 100vh;
             overflow: hidden;
         }
-        /* 禁止缩放 */
-        * {
-            -webkit-touch-callout: none;
-            -webkit-user-select: none;
-            -moz-user-select: none;
-            -ms-user-select: none;
-            user-select: none;
-        }
-        input, textarea {
-            -webkit-user-select: auto;
-            -moz-user-select: auto;
-            -ms-user-select: auto;
-            user-select: auto;
+        /* 单据表格内拖选链接文字，普通点击仍可打开单据。 */
+        tbody td a[href] {
+            -webkit-user-select: text;
+            user-select: text;
+            -webkit-user-drag: none;
         }
         .sidebar {
             width: var(--sidebar-width);

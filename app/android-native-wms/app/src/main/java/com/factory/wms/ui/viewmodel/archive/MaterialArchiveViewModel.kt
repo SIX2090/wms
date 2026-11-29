@@ -144,6 +144,7 @@ class MaterialArchiveViewModel(application: Application) : AndroidViewModel(appl
 
     fun deleteImage(materialId: Int, imageId: Int) {
         viewModelScope.launch {
+            if (_uiState.value.deletingId != null) return@launch
             _uiState.value = _uiState.value.copy(deletingId = imageId, error = null)
             val result = repository.deleteMaterialArchiveImage(imageId)
             _uiState.value = _uiState.value.copy(deletingId = null)
@@ -152,7 +153,7 @@ class MaterialArchiveViewModel(application: Application) : AndroidViewModel(appl
                     loadImages(materialId)
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(error = e.message)
+                    _uiState.value = _uiState.value.copy(error = e.message ?: "图片删除失败，请重试")
                 }
             )
         }
