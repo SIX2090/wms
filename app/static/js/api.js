@@ -105,6 +105,11 @@
         /^\/bom\/[1-9]\d*\/create_requisition$/
     ];
     var pendingDocumentKeys = {};
+    function pendingRequestKey(intent) {
+        if (!pendingDocumentKeys[intent]) pendingDocumentKeys[intent] = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+        return pendingDocumentKeys[intent];
+    }
+
     function documentRequestKey(method, url, data) {
         var path = url.split('?')[0];
         var command = documentCommandPaths.some(function(pattern) { return pattern.test(path); });
@@ -121,8 +126,7 @@
         if (Number(data.order_id || data.id || data.request_id || data.doc_id || header.order_id || header.id || header.request_id || header.doc_id) > 0) return null;
         var number = data.order_no || data.check_no || data.transfer_no || data.adjustment_no || data.request_no || data.req_no || data.bom_no || data.issue_no || data.receive_no || header.order_no || header.check_no || header.transfer_no;
         var intent = number ? url + ':' + String(number) : url;
-        if (!pendingDocumentKeys[intent]) pendingDocumentKeys[intent] = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
-        return { key: pendingDocumentKeys[intent], intent: intent };
+        return { key: pendingRequestKey(intent), intent: intent };
     }
 
     function request(method, url, options, raw) {
@@ -133,8 +137,12 @@
         var headers = buildHeaders(options.headers, data != null && !isFormData);
         var body = buildBody(data);
         var saveKeyUrl = url;
+        // A failed print response must keep its key for the same print contents.
+        var printIntent = method === 'POST' && url.split('?')[0] === '/print_queue/jobs' &&
+            typeof body === 'string' && !headers['X-Idempotency-Key'] ? url + ':' + body : '';
         var saveKeyInfo = documentRequestKey(method, url, data);
         var saveKey = saveKeyInfo ? saveKeyInfo.key : '';
+        if (printIntent) saveKey = pendingRequestKey(printIntent);
         if (saveKey && !headers['X-Idempotency-Key']) headers['X-Idempotency-Key'] = saveKey;
 
         // 拼接 query string
@@ -194,7 +202,8 @@
             // PC-P1-12（2026-11-26 拍板保留）：仅清理无单号表单键（pendingDocumentKeys[url]）；
             // 带单号新建（url:order_no）在同页生命周期刻意保留幂等键以防连点触发单号冲突，
             // 换新单号或新开页面会自然生成新键（契约见 test_actual_api_attaches_and_retains_retry_keys）。
-            if (res && res.status === 'success' && saveKey && pendingDocumentKeys[saveKeyUrl] === saveKey) delete pendingDocumentKeys[saveKeyUrl];
+            var finishedIntent = printIntent || saveKeyUrl;
+            if (res && res.status === 'success' && saveKey && pendingDocumentKeys[finishedIntent] === saveKey) delete pendingDocumentKeys[finishedIntent];
             if (raw) return res;
             // 业务状态判断
             if (res && res.status === 'success') {

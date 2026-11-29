@@ -141,6 +141,115 @@ def test_create_label_job(client):
         assert job.target_id is None
 
 
+@pytest.mark.parametrize('bearer', [False, True], ids=['session', 'bearer'])
+def test_print_request_replays_original_job_but_allows_another_print(client, bearer):
+    url = '/print_queue/jobs'
+    label = {'job_type': 'label', 'target_ids': '1'}
+    auth = {}
+    if bearer:
+        from app import ApiToken, hash_access_token
+        token = 'fixture-print-token'
+        with app_module.app.app_context():
+            user = User.query.filter_by(username='admin').one()
+            db.session.add(ApiToken(token=hash_access_token(token), user_id=user.id,
+                                    expires_at=datetime.now() + timedelta(days=7)))
+            db.session.commit()
+        auth['Authorization'] = f'Bearer {token}'
+    first_key = {**auth, 'X-Idempotency-Key': 'label-first-intent'}
+    first = client.post(url, json=label, headers=first_key)
+    assert first.status_code == 200
+    job_id = first.json['job_id']
+
+    with app_module.app.app_context():
+        job = db.session.get(PrintJob, job_id)
+        job.status = 'done'
+        db.session.commit()
+
+    retry = client.post(url, json=label, headers=first_key)
+    assert retry.status_code == 200 and retry.json == first.json
+    changed = client.post(url, json={**label, 'copies': 2}, headers=first_key)
+    assert changed.status_code == 409
+
+    reprint = client.post(url, json=label, headers={**auth, 'X-Idempotency-Key': 'label-second-intent'})
+    assert reprint.status_code == 200 and reprint.json['job_id'] != job_id
+    with app_module.app.app_context():
+        jobs = PrintJob.query.order_by(PrintJob.id).all()
+        assert [(job.id, job.status, job.operator.username) for job in jobs] == [
+            (job_id, 'done', 'admin'), (reprint.json['job_id'], 'pending', 'admin'),
+        ]
+        User.query.filter_by(username='admin').one().role = 'viewer'
+        db.session.commit()
+    denied_replay = client.post(url, json=label, headers=first_key)
+    assert denied_replay.status_code == 403
+
+
+def test_print_job_and_receipt_roll_back_together(client):
+    from sqlalchemy import event
+    from app import MobileApiRequest
+
+    def reject_final_commit(session):
+        state = session.info.get('native_request')
+        if state and state['finalizing']:
+            raise RuntimeError('synthetic print receipt commit failure')
+
+    url = '/print_queue/jobs'
+    label = {'job_type': 'label', 'target_ids': '1'}
+    key = {'X-Idempotency-Key': 'print-commit-test'}
+    event.listen(db.session.session_factory, 'before_commit', reject_final_commit)
+    try:
+        rejected = client.post(url, json=label, headers=key)
+        assert rejected.status_code == 503
+    finally:
+        event.remove(db.session.session_factory, 'before_commit', reject_final_commit)
+    with app_module.app.app_context():
+        assert PrintJob.query.count() == 0
+        assert MobileApiRequest.query.filter_by(request_key='print-commit-test').count() == 0
+    retried = client.post(url, json=label, headers=key)
+    assert retried.status_code == 200
+    with app_module.app.app_context():
+        assert PrintJob.query.one().id == retried.json['job_id']
+        assert MobileApiRequest.query.filter_by(request_key='print-commit-test').count() == 1
+
+
+def test_browser_retains_print_key_after_lost_response_until_success():
+    program = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const keys = [];
+let lost = true;
+const ctx = {
+    FormData, document: {querySelector() { return null; }},
+    fetch(url, {headers}) {
+        assert.equal(url, '/print_queue/jobs');
+        keys.push(headers['X-Idempotency-Key']);
+        if (lost) return Promise.reject(new Error('lost response'));
+        return Promise.resolve({ok: true, json: async () => ({status: 'success', job_id: 7})});
+    },
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+(async () => {
+    const api = ctx.WMS.api;
+    const first = {job_type: 'label', target_ids: '1'};
+    const other = {job_type: 'label', target_ids: '2'};
+    await assert.rejects(api.post('/print_queue/jobs', first), /lost response/);
+    assert.ok(keys[0]);
+    await assert.rejects(api.post('/print_queue/jobs', other), /lost response/);
+    assert.notEqual(keys[0], keys[1]);
+    lost = false;
+    await api.postRaw('/print_queue/jobs', first);
+    assert.equal(keys[2], keys[0]);
+    await api.post('/print_queue/jobs', first);
+    assert.notEqual(keys[3], keys[0]);
+    await api.postRaw('/print_queue/jobs', other);
+    assert.equal(keys[4], keys[1]);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run(['node', '-e', program, str(APP_DIR / 'static/js/api.js')],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_create_material_archive_job(client):
     """物料档案打印任务创建成功（target_id 为物料 ID）。"""
     with client.session_transaction() as sess:

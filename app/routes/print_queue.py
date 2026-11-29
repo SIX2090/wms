@@ -40,6 +40,7 @@ from flask_login import current_user, login_required
 from pydantic import BaseModel, field_validator
 
 from db import db
+from services.native_request_idempotency import native_request_idempotent
 from utils import format_quantity, print_token_or_login_required, require_role
 
 
@@ -586,7 +587,7 @@ def register_print_queue_routes(app):
         桌面端 Web 走会话鉴权；移动端走 Bearer 令牌（无 Web 会话，故豁免 CSRF，
         与 native_api 各移动写接口 @csrf.exempt 一致）。
         """
-        from app import PrintJob, app as _app, get_bearer_user
+        from app import get_bearer_user
         # 显式 Authorization 必须校验令牌，失败不回落 Cookie 会话。
         bearer_channel = bool(request.headers.get('Authorization'))
         user = get_bearer_user() if bearer_channel else (
@@ -602,6 +603,13 @@ def register_print_queue_routes(app):
             return error
         if user.role != 'admin' and user.role != 'warehouse':
             return jsonify({'status': 'error', 'success': False, 'msg': '当前账号没有权限执行该操作'}), 403
+        return _create_print_job(user)
+
+    @native_request_idempotent('print_queue_create_job')
+    def _create_print_job(user):
+        """Commit the queue entry and its retry receipt in one transaction."""
+        from app import PrintJob
+
         try:
             payload = request.get_json(silent=True) or {}
             req = CreatePrintJobRequest(**payload)
