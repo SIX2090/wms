@@ -3990,3 +3990,11 @@ N2完整CI纠正记录（2026-11-08）：首推89a56b49的WMS CI42434442535在�
 - 同类点已排查：采购申请和采购订单、销售新增和编辑、产品入库头、出入库行、历史列表筛选及 Android 启用档案 API。
 - 回归：`tests/test_purchase_receipt_contract_archive.py`、`tests/test_lookup_lifecycle_runtime.py`、`tests/test_bug_2026_10_26_006_system_dropdowns.py`、`tests/test_purchase_receipt_one_action.py`。
 - 生效确认：待目标 CI 及现场验收。生产需重启 WMS 服务生效。
+
+### BUG-2026-11-29-025: 跨页新增基础资料后制单候选仍使用旧数据
+
+- 范围：功能审计 10、11。制单后开启的资料档案与原表单初始候选不同步。
+- 修复：采购申请、采购订单供应商，销售新增和编辑的客户、人员、仓库，产品入库表头客户在打开选择时查询最新目录，处理同浏览器变更通知，保留其他录入值。
+- 同类点已排查：移动端候选、网页共用下拉及往来单位缓存、其他入库客户刷新。
+- 回归：`tests/test_open_document_master_runtime.py`、下拉缓存相邻测试和隔离浏览器操作。
+- 生效确认：待目标 CI 及现场验收。生产需重启 WMS 服务生效。

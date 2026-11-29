@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set uses_list_cache = true %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% block title %}{{ page_title or '新增采购订单' }}{% endblock %}
@@ -595,15 +596,13 @@ function showSupplierDropdown(showAll = false) {
     const dropdown = document.getElementById('supplierDropdown');
     if (!input || !idInput || !dropdown) return;
     const keyword = input.value.trim().toLowerCase();
-    const exact = findSupplierByName(input.value);
-    idInput.value = exact ? exact.id : '';
     if (!showAll && !keyword) {
         hideSupplierDropdown();
         return;
     }
     const filtered = suppliers.filter(s => showAll || supplierSearchText(s).includes(keyword));
     if (!filtered.length) {
-        dropdown.innerHTML = '<div class="supplier-dropdown-item text-muted">无匹配供应商，保存时将自动新增</div>';
+        dropdown.innerHTML = '<div class="supplier-dropdown-item text-muted">无匹配供应商，可手工输入</div>';
     } else {
         dropdown.innerHTML = filtered.map((s, index) => `
             <div class="supplier-dropdown-item ${index === 0 ? 'active' : ''}" data-id="${escapeHtml(s.id)}">
@@ -647,11 +646,31 @@ function setupSupplierInput() {
     const input = document.getElementById('supplierName');
     const idInput = document.getElementById('supplierId');
     if (!input || !idInput) return;
+    const refreshChoices = WMS.listCache.watch(suppliers, '/api/suppliers', 'supplier_updated');
+    let refreshTimer;
+    function matchTypedSupplier() {
+        if (idInput.value) return;
+        const match = findSupplierByName(input.value);
+        if (match) idInput.value = match.id;
+    }
+    function refreshSupplierDropdown(showAll, force) {
+        const requestedText = input.value;
+        refreshChoices(force).then(function(applied) {
+            if (!applied || input.isConnected === false || input.value !== requestedText) return;
+            matchTypedSupplier();
+            if (document.activeElement === input && activeSupplierDropdown) showSupplierDropdown(showAll);
+        });
+    }
     input.addEventListener('input', function() {
+        idInput.value = '';
+        matchTypedSupplier();
         showSupplierDropdown();
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(function() { refreshSupplierDropdown(false, true); }, 180);
     });
     input.addEventListener('focus', function() {
         showSupplierDropdown(true);
+        refreshSupplierDropdown(true, false);
     });
     input.addEventListener('keydown', function(event) {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -673,8 +692,7 @@ function setupSupplierInput() {
         }
     });
     input.addEventListener('blur', function() {
-        const supplier = findSupplierByName(input.value);
-        idInput.value = supplier ? supplier.id : '';
+        matchTypedSupplier();
     });
 }
 

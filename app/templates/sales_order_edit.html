@@ -461,7 +461,7 @@ textarea.form-control {
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">客户</label>
-                        <select class="form-select" name="customer_id" required>
+                        <select class="form-select" name="customer_id" data-master-options="customer" data-master-caption="code" required>
                             <option value="">请选择客户</option>
                             {% for customer in customers %}
                             <option value="{{ customer.id }}" {% if order.customer_id == customer.id %}selected{% endif %}>{{ customer.code }} - {{ customer.name }}</option>
@@ -480,7 +480,7 @@ textarea.form-control {
                         <label class="form-label">发货仓库</label>
                         {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID)；
                            原 option 无 value 属性，提交的是文本名称。 #}
-                        <select class="form-select" name="warehouse_id">
+                        <select class="form-select" name="warehouse_id" data-master-options="warehouse">
                             <option value="">请选择</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if order.warehouse_id == warehouse.id or order.warehouse == warehouse.name %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -491,7 +491,7 @@ textarea.form-control {
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">业务员</label>
-                        <select class="form-select" name="salesperson_id">
+                        <select class="form-select" name="salesperson_id" data-master-options="employee" data-master-caption="position">
                             <option value="">请选择</option>
                             {% for emp in employees %}
                             <option value="{{ emp.id }}" {% if order.salesperson_id == emp.id %}selected{% endif %}>{{ emp.name }}{% if emp.position %} - {{ emp.position }}{% endif %}</option>

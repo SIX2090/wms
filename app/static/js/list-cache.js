@@ -28,6 +28,29 @@
         });
     }
 
+    var watchers = new WeakMap();
+
+    function watch(target, url, eventType) {
+        if (watchers.has(target)) return watchers.get(target);
+        var pending;
+        function reload(force) {
+            if (pending && !force) return pending;
+            var request = refresh(target, url).catch(function() { return false; }).finally(function() {
+                if (pending === request) pending = null;
+            });
+            pending = request;
+            return request;
+        }
+        if (typeof global.BroadcastChannel === 'function') {
+            var channel = new global.BroadcastChannel('wms_master_data_update');
+            channel.onmessage = function(event) {
+                if (event.data && event.data.type === eventType) reload(true);
+            };
+        }
+        watchers.set(target, reload);
+        return reload;
+    }
+
     global.WMS = global.WMS || {};
-    global.WMS.listCache = {refresh: refresh};
+    global.WMS.listCache = {refresh: refresh, watch: watch};
 })(window);

@@ -44,7 +44,7 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">客户</label>
-                        <select class="form-select" name="customer_id" required>
+                        <select class="form-select" name="customer_id" data-master-options="customer" data-master-caption="code" required>
                             <option value="">请选择客户</option>
                             {% for customer in customers %}
                             <option value="{{ customer.id }}">{{ customer.code }} - {{ customer.name }}</option>
@@ -62,7 +62,7 @@
                     <div class="mb-2">
                         <label class="form-label">发货仓库</label>
                         {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
-                        <select class="form-select" name="warehouse_id">
+                        <select class="form-select" name="warehouse_id" data-master-options="warehouse">
                             <option value="">请选择</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}">{{ warehouse.name }}</option>
@@ -73,7 +73,7 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">业务员</label>
-                        <select class="form-select" name="salesperson_id">
+                        <select class="form-select" name="salesperson_id" data-master-options="employee" data-master-caption="position">
                             <option value="">请选择</option>
                             {% for emp in employees %}
                             <option value="{{ emp.id }}">{{ emp.name }}{% if emp.position %} - {{ emp.position }}{% endif %}</option>

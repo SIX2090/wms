@@ -17,7 +17,9 @@
 
         return global.WMS.api.getRaw(options.url).then(function(response) {
             if (!targets.some(current)) return false;
-            var items = options.itemsKey ? response && response[options.itemsKey] : response;
+            var items = options.itemsKey ? options.itemsKey.split('.').reduce(function(value, key) {
+                return value && value[key];
+            }, response) : response;
             if (!response || (response.status !== undefined && response.status !== 'success') || !Array.isArray(items)) {
                 throw new Error((response && response.msg) || '刷新失败：列表数据格式不正确');
             }
@@ -34,11 +36,25 @@
                 var select = target.select;
                 // Read at application time: the operator may have changed it during the request.
                 var selected = select.value;
-                var html = '<option value="">' + global.escapeHtml(target.placeholder || '请选择') + '</option>';
+                var choices = [{value: '', label: target.placeholder || '请选择'}];
                 items.forEach(function(item) {
                     var value = String(item[target.valueKey || 'id']);
-                    html += '<option value="' + global.escapeHtml(value) + '"' + (value === selected ? ' selected' : '') + '>' + global.escapeHtml(String(item.name)) + '</option>';
+                    choices.push({value: value, label: String(target.label ? target.label(item) : item.name)});
                 });
+                if (target.keepSelected && selected && !choices.some(function(choice) { return choice.value === selected; })) {
+                    // Keep an existing reference visible for correction instead of silently clearing it.
+                    var previous = Array.from(select.options).find(function(option) { return option.value === selected; });
+                    if (previous) choices.push({value: selected, label: previous.textContent});
+                }
+                if (target.keepSelected && select.options.length === choices.length &&
+                    choices.every(function(choice, index) {
+                        return choice.value === select.options[index].value && choice.label === select.options[index].textContent;
+                    })) return;
+                var html = choices.map(function(choice) {
+                    return '<option value="' + global.escapeHtml(choice.value) + '"' +
+                        (choice.value && choice.value === selected ? ' selected' : '') + '>' +
+                        global.escapeHtml(choice.label) + '</option>';
+                }).join('');
                 select.innerHTML = html;
                 if (select.value !== selected) select.dispatchEvent(new Event('change', {bubbles: true}));
                 applied = true;
@@ -50,5 +66,58 @@
         });
     }
 
+    function bindMasterOptions() {
+        var groups = {
+            customer: {url: '/api/customers'},
+            warehouse: {url: '/warehouse/api/list', itemsKey: 'warehouses'},
+            employee: {url: '/api/employees', itemsKey: 'data.items'}
+        };
+        var active = [];
+        global.document.querySelectorAll('[data-master-options]').forEach(function(select) {
+            var kind = select.dataset.masterOptions;
+            var group = groups[kind];
+            if (!group) return;
+            var pending;
+            function reload(force) {
+                if (pending && !force) return;
+                var request = refresh(Object.assign({}, group, {targets: [{
+                    select: select,
+                    placeholder: select.options[0].textContent,
+                    keepSelected: true,
+                    label: function(item) {
+                        var caption = select.dataset.masterCaption;
+                        if (caption === 'code' && item.code) return item.code + ' - ' + item.name;
+                        if (caption === 'position' && item.position) return item.name + ' - ' + item.position;
+                        return item.name;
+                    }
+                }]})).catch(function() {
+                    // An unavailable service must not remove choices already loaded in the form.
+                }).finally(function() {
+                    if (pending === request) pending = null;
+                });
+                pending = request;
+            }
+            active.push({kind: kind, reload: reload});
+            // Also query when using another browser profile, which does not share the channel.
+            select.addEventListener('focus', function() { reload(false); });
+            select.addEventListener('pointerdown', function() { reload(false); });
+        });
+        if (!active.length) return;
+        global.addEventListener('focus', function() {
+            active.forEach(function(entry) { entry.reload(false); });
+        });
+        if (typeof global.BroadcastChannel === 'function') {
+            var channel = new global.BroadcastChannel('wms_master_data_update');
+            channel.onmessage = function(event) {
+                active.forEach(function(entry) {
+                    if (event.data && event.data.type === entry.kind + '_updated') entry.reload(true);
+                });
+            };
+        }
+    }
+
     global.WMS.selectOptions = {refresh: refresh};
+    if (global.document && global.document.addEventListener) {
+        global.document.addEventListener('DOMContentLoaded', bindMasterOptions);
+    }
 })(window);

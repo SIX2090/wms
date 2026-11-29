@@ -116,7 +116,7 @@
                 {% if is_product_in %}
                 <div class="col-md-3"><div class="mb-2">
                     <label class="form-label" for="productCustomer">客户名称</label>
-                    <select class="form-select" id="productCustomer" name="customer_id">
+                    <select class="form-select" id="productCustomer" name="customer_id" data-master-options="customer">
                         <option value="">请选择客户</option>
                         {% for customer in customers %}<option value="{{ customer.id }}" {% if prefill.customer_id|string == customer.id|string %}selected{% endif %}>{{ customer.name }}</option>{% endfor %}
                     </select>

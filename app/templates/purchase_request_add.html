@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set uses_list_cache = true %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
@@ -893,19 +894,43 @@ function bindSupplierInput(row) {
     const hiddenId = row.querySelector('.supplier-id');
     const dropdown = row.querySelector('.supplier-dropdown');
     const selectBtn = row.querySelector('.supplier-select-btn');
+    const refreshChoices = WMS.listCache.watch(suppliers, '/api/suppliers', 'supplier_updated');
+    let refreshTimer;
 
-    input.addEventListener('input', function() {
-        const keyword = this.value.trim().toLowerCase();
+    function matchTypedSupplier() {
+        const keyword = input.value.trim().toLowerCase();
+        if (hiddenId.value || !keyword) return;
         const exact = suppliers.find(s =>
             String(s.name || '').toLowerCase() === keyword ||
             String(s.code || '').toLowerCase() === keyword
         );
-        hiddenId.value = exact ? exact.id : '';
+        if (exact) hiddenId.value = exact.id;
+    }
+
+    function refreshSupplierChoices(showAll, force) {
+        const requestedText = input.value;
+        refreshChoices(force).then(function(applied) {
+            if (!applied || row.isConnected === false || input.value !== requestedText) return;
+            matchTypedSupplier();
+            if (dropdown.style.display === 'block') showSupplierDropdown(row, showAll);
+        });
+    }
+
+    function openSupplierChoices(showAll) {
+        showSupplierDropdown(row, showAll);
+        refreshSupplierChoices(showAll, false);
+    }
+
+    input.addEventListener('input', function() {
+        hiddenId.value = '';
+        matchTypedSupplier();
         showSupplierDropdown(row, false);
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(function() { refreshSupplierChoices(false, true); }, 180);
     });
 
     input.addEventListener('focus', function() {
-        showSupplierDropdown(row, this.value.trim() === '');
+        openSupplierChoices(this.value.trim() === '');
     });
 
     selectBtn.addEventListener('click', function(e) {
@@ -913,7 +938,7 @@ function bindSupplierInput(row) {
         if (dropdown.style.display === 'block') {
             dropdown.style.display = 'none';
         } else {
-            showSupplierDropdown(row, true);
+            openSupplierChoices(true);
         }
     });
 
