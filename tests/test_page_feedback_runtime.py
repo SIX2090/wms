@@ -62,8 +62,8 @@ def test_page_feedback_behavior(page, name, mode):
                    api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
     if page == 'ai_business_quality':
         payload['source'] = function(page, 'qualityRequestError') + '\n' + payload['source']
-    if page == 'ai_demand_forecast':
-        template = (ROOT / 'app/templates/ai_demand_forecast.html').read_text(encoding='utf-8')
+    if page in ('ai_demand_forecast', 'ai_location_recommendation'):
+        template = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf-8')
         payload['source'] = '\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>', template, re.S))
         shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
         start = shared.index('function escapeHtml(')
@@ -79,7 +79,13 @@ const marker='<img src=x onerror="throw 1"> & fixture';
 const fields=new Proxy({}, {get:(o,k)=>o[k]||(o[k]={value:p.mode==='guard'?'':'1',checked:true,style:{},classList:{add(){},remove(){}}})});
 const doc={getElementById:id=>p.name==='showInOrderValidation'?null:fields[id],createElement:()=>{const e={style:{},remove(){events.push('remove');}};Object.defineProperty(e,'innerHTML',{set(){throw Error('unsafe HTML');}});return e;},body:{appendChild:e=>elements.push(e)}};
 const response={ok:true,status:200,json:()=>Promise.resolve({status:'error',msg:marker})};
-function transport(url,opts){calls.push({url,opts});return p.mode==='network'?Promise.reject(Error(marker)):Promise.resolve(response);}
+function transport(url,opts){
+  calls.push({url,opts});
+  if(p.page==='ai_location_recommendation' && opts.body==='{}'){
+    return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({status:'success',materials:[]})});
+  }
+  return p.mode==='network'?Promise.reject(Error(marker)):Promise.resolve(response);
+}
 const ctx={document:doc,JSON,parseInt,selectedMaterialId:7,getFilters:()=>({}),FormData:class {append(){}},
   showToast:(m,t)=>messages.push({m,t}),alert:m=>events.push(['alert',m]),confirm:()=>p.mode!=='cancel',prompt:()=> 'manual reason',
   navigator:{clipboard:{writeText:()=>Promise.resolve()}},location:{reload:()=>events.push('reload')},
@@ -87,12 +93,12 @@ const ctx={document:doc,JSON,parseInt,selectedMaterialId:7,getFilters:()=>({}),F
   WMS:{api:{post:(url,data)=>{calls.push({url,data});return Promise.resolve({token:'fixture-token',msg:'ok'});}}},
   $:()=>({length:1,val:()=> '7',show(){},hide(){},closest(){throw Error('must not delete last row');}})};
 ctx.window=ctx;vm.createContext(ctx);
-if(p.page==='ai_demand_forecast'){
-  fields.forecastDays.value='7';fields.categoryFilter.value='';
+if(p.page==='ai_demand_forecast'||p.page==='ai_location_recommendation'){
+  if(p.page==='ai_demand_forecast'){fields.forecastDays.value='7';fields.categoryFilter.value='';}
   ctx.$=target=>{
-    if(target===doc)return {ready(fn){fn();}};
+    if(target===doc)return {ready(fn){fn();},on(){}};
     const element=fields[String(target).replace(/^#/,'')];
-    const query={length:1,val:()=>element.value,on(){return query;},prop(name,value){element[name]=value;return query;},
+    const query={length:1,val:()=>element.value,on(){return query;},removeClass(){return query;},text(){return query;},prop(name,value){element[name]=value;return query;},
       show(){element.style.display='block';return query;},hide(){element.style.display='none';return query;}};
     return query;
   };
@@ -105,6 +111,7 @@ if(p.page==='ai_business_quality'||p.page==='label_template'||p.page==='approval
 }
 vm.runInContext(p.source,ctx);
 (async()=>{
+  if(p.page==='ai_location_recommendation')ctx.selectMaterial(7,'M7','物料7');
   let args=[1];if(p.name==='showInOrderValidation')args=[[{message:marker}]];
   if(p.mode==='literal')args=[marker,'danger'];
   await ctx[p.name](...args);await new Promise(r=>setImmediate(r));
@@ -126,6 +133,12 @@ vm.runInContext(p.source,ctx);
     assert.deepEqual(JSON.parse(calls[0].opts.body),{forecast_days:7,category:''});
     assert.equal(fields.generateForecastBtn.disabled,false);assert.equal(fields.loadingArea.style.display,'none');
     assert.equal(fields.resultArea.style.display,'none','failed predictions stay hidden');
+  }
+  if(p.page==='ai_location_recommendation'){
+    assert.equal(calls.length,2,'location page initializes then submits one recommendation');
+    assert.equal(calls[1].url,'/api/ai/recommend_location');assert.equal(calls[1].opts.method,'POST');
+    assert.deepEqual(JSON.parse(calls[1].opts.body),{material_id:7});
+    assert.equal(fields.loadingArea.style.display,'none');assert.equal(fields.resultArea.style.display,'none');
   }
   if(p.mode==='guard'){assert.equal(calls.length,0);return;}
   if(!['deleteTemplate','setDefault'].includes(p.name)||p.mode==='network')assert.ok(messages[0].m.includes(marker),'preserve original error text');

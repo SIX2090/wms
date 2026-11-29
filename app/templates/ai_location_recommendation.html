@@ -222,6 +222,7 @@
 <script>
 let allMaterials = [];
 let selectedMaterialId = null;
+let recommendationRequestSeq = 0;
 
 // 初始化加载物料列表
 $(document).ready(function() {
@@ -302,7 +303,10 @@ $(document).on('click', function(e) {
 });
 
 function selectMaterial(id, code, name) {
+    recommendationRequestSeq += 1;
     selectedMaterialId = id;
+    $('#loadingArea').hide();
+    $('#resultArea').hide();
     $('#materialSearch').val(code + ' - ' + name);
     $('#materialDropdown').removeClass('show');
     $('#selectedBadge').text(code + ' - ' + name);
@@ -311,15 +315,18 @@ function selectMaterial(id, code, name) {
 }
 
 function clearSelection() {
+    recommendationRequestSeq += 1;
     selectedMaterialId = null;
     $('#materialSearch').val('');
     $('#selectedMaterial').hide();
     $('#generateBtn').prop('disabled', true);
+    $('#loadingArea').hide();
     $('#resultArea').hide();
 }
 
 function generateRecommendation() {
     if (!selectedMaterialId) return;
+    const requestSeq = ++recommendationRequestSeq;
     
     $('#loadingArea').show();
     $('#resultArea').hide();
@@ -333,6 +340,7 @@ function generateRecommendation() {
         }).then(r => r.json());
     req
     .then(data => {
+        if (requestSeq !== recommendationRequestSeq) return;
         $('#loadingArea').hide();
         if (!data || data.status === 'error') {
             showToast((data && data.msg) || '生成失败', 'danger');
@@ -341,6 +349,7 @@ function generateRecommendation() {
         renderResult(data);
     })
     .catch(err => {
+        if (requestSeq !== recommendationRequestSeq) return;
         $('#loadingArea').hide();
         showToast('请求失败：' + ((err && err.message) || '请稍后重试'), 'danger');
     });
