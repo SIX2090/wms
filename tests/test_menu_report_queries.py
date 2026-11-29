@@ -53,13 +53,13 @@ def test_duplicate_business_query_lists_are_not_rendered_in_any_menu(role):
 @pytest.mark.parametrize('role', ROLES)
 def test_operational_document_lists_are_listed_once_for_matching_roles(role):
     expected = []
-    if role in ['admin', 'warehouse', 'purchase']:
-        expected.append('/in_order?type=purchase_in')
     if role in ['admin', 'warehouse']:
         expected.extend(['/in_order', '/in_order?type=product_in', '/out_order',
                          '/other_in_order', '/other_out_order', '/after_sale_out'])
-    links = [link for link in shell(role).links if urlsplit(link).path in DOCUMENT_LIST_PATHS]
+    menu = shell(role)
+    links = [link for link in menu.links if urlsplit(link).path in DOCUMENT_LIST_PATHS]
     assert sorted(links) == sorted(expected)
+    assert '采购入库单列表' not in ''.join(menu.text)
 
 
 @pytest.mark.parametrize('role', ['admin', 'warehouse'])

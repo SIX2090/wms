@@ -8,7 +8,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0{% if h5_app %}, viewport-fit=cover{% endif %}">
     {% if request.endpoint in ('in_order_list', 'in_order_detail') %}
         {% set menu_business_type = filters.business_type if request.endpoint == 'in_order_list' else (order.business_type or '采购入库') %}
-        {% set document_menu_href = {'采购入库': '/in_order?type=purchase_in', '产品入库': '/in_order?type=product_in', '其他入库': '/other_in_order'}.get(menu_business_type, '/in_order') %}
+        {% set purchase_in_menu_href = '/purchase_report' if current_user.role == 'purchase' else '/in_order/add' %}
+        {% set document_menu_href = {'采购入库': purchase_in_menu_href, '产品入库': '/in_order?type=product_in', '其他入库': '/other_in_order'}.get(menu_business_type, '/in_order') %}
     {% elif request.endpoint in ('out_order_list', 'out_order_detail') %}
         {% set menu_business_type = filters.business_type if request.endpoint == 'out_order_list' else order.business_type %}
         {% set document_menu_href = {'其他出库': '/other_out_order', '销售出库': '/sales/outflow_report', '采购退货出库': '/out_order/add?type=purchase_return'}.get(menu_business_type, '/out_order') %}
@@ -459,7 +460,6 @@
                             <a class="flyout-link" href="/purchase_request/add"><i class="bi bi-cart-plus"></i> 采购申请</a>
                             {% endif %}
                             <a class="flyout-link" href="/purchase_order/add"><i class="bi bi-bag-check"></i> 采购订单</a>
-                            <a class="flyout-link" href="/in_order?type=purchase_in"><i class="bi bi-list-ul"></i> 采购入库单列表</a>
                             {% if current_user.role in ['admin', 'warehouse'] %}
                             <a class="flyout-link" href="/in_order/add"><i class="bi bi-box-arrow-in-down"></i> 采购入库</a>
                             {# 采购退货出库：此前无菜单入口、只能靠手敲 URL，本条补上直达新增页 #}

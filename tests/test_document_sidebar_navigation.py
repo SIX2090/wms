@@ -12,7 +12,6 @@ from tests.test_menu_document_regressions import menu_documents, soup
 
 @pytest.mark.parametrize('path, expected_title', [
     ('/in_order', '全部入库'),
-    ('/in_order?type=purchase_in', '采购入库'),
     ('/in_order?type=product_in', '产品入库'),
     ('/other_in_order', '其他入库'),
     ('/out_order', '领料'),
@@ -28,6 +27,40 @@ def test_document_menu_click_reaches_the_expected_list(menu_documents, path, exp
     assert expected_title in soup(client.get(link['href'])).title.get_text()
 
 
+@pytest.mark.parametrize('role, menu_href', [('warehouse', '/in_order/add'), ('purchase', '/purchase_report')])
+def test_purchase_inbound_list_stays_available_without_a_sidebar_entry(menu_documents, role, menu_href):
+    clients, ids = menu_documents
+    client = clients(role)
+    page = soup(client.get('/'))
+    assert not page.select('#appSidebar a[href="/in_order?type=purchase_in"]')
+    assert page.select_one(f'#appSidebar .module-menu a[href="{menu_href}"]')
+    report_url = page.select_one('#appSidebar a[href="/report/view/in_detail"]')['href']
+    assert soup(client.get(report_url)).select_one('#business_type option[value="采购入库"]')
+
+    warehouse_id = ids['warehouses'][0]
+    order_id = ids['in_order']['采购入库'][0]
+    detail_url = f'/in_order/{order_id}'
+    listing = soup(client.get('/in_order', query_string={
+        'type': 'purchase_in', 'warehouse_id': warehouse_id, 'status': 'pending',
+    }))
+    assert '采购入库明细表' in listing.title.get_text()
+    assert listing.select_one('#wmsDocumentMenu')['content'] == menu_href
+    assert listing.select_one(f'#inOrderTable td[data-column-key="order_no"] a[href="{detail_url}"]')
+    if role == 'warehouse':
+        assert listing.select_one('[data-document-list-action="in-order-batch-complete"]')
+        assert soup(client.get(menu_href)).select_one('#addForm')
+    else:
+        assert not page.select('#appSidebar a[href="/in_order/add"]')
+
+    report = client.get('/report/api/in_detail', query_string={
+        'business_type': '采购入库', 'warehouse_id': warehouse_id, 'status': 'pending',
+    })
+    assert report.status_code == 200
+    assert [row['order_url'] for row in report.json['data']] == [detail_url]
+    detail = soup(client.get(detail_url))
+    assert detail.select_one('#wmsDocumentMenu')['content'] == menu_href
+
+
 @pytest.mark.parametrize('legacy_type', [None, ''])
 def test_inbound_menu_keeps_the_legacy_purchase_default_on_details_only(menu_documents, legacy_type):
     clients, ids = menu_documents
@@ -36,12 +69,12 @@ def test_inbound_menu_keeps_the_legacy_purchase_default_on_details_only(menu_doc
         w.db.session.get(w.InOrder, order_id).business_type = legacy_type
         w.db.session.commit()
     client = clients('warehouse')
-    assert soup(client.get(f'/in_order/{order_id}')).select_one('#wmsDocumentMenu')['content'] == '/in_order?type=purchase_in'
+    assert soup(client.get(f'/in_order/{order_id}')).select_one('#wmsDocumentMenu')['content'] == '/in_order/add'
     assert soup(client.get('/in_order')).select_one('#wmsDocumentMenu')['content'] == '/in_order'
 
 
 @pytest.mark.parametrize('kind, business, conflicting_query, menu_url', [
-    ('in_order', '采购入库', 'type=product_in', '/in_order?type=purchase_in'),
+    ('in_order', '采购入库', 'type=product_in', '/in_order/add'),
     ('in_order', '产品入库', 'type=purchase_in', '/in_order?type=product_in'),
     ('in_order', '其他入库', 'type=purchase_in', '/other_in_order'),
     ('out_order', '领料单', 'type=other_out', '/out_order'),

@@ -81,6 +81,7 @@ def test_navigation_response_supports_browser_cache_and_etag():
     ('/in_order', '?type=product_in&embedded=1', None, '产品管理'),
     ('/in_order/7/edit', '', None, '采购管理'),
     ('/in_order/8', '?type=purchase_in', '/in_order?type=product_in', '产品管理'),
+    ('/in_order/8', '?type=product_in', '/in_order/add', '采购管理'),
     ('/', '', None, None), ('/unlisted', '', None, None),
 ])
 def test_actual_script_preserves_menu_breadcrumb_date_and_touch_behavior(path, query, menu_href, expected):
@@ -106,7 +107,8 @@ menus.forEach((menu,i)=>{menu.querySelector=()=>buttons[i];buttons[i].closest=()
 const sidebar=element(),date=element(),nav=element(),list=element();date.value='2026-10-24';
 function link(href,module){const node=element();node.attrs.href=href;node.textContent='menu';
  node.closest=()=>({querySelector:()=>({textContent:module})});return node;}
-const links=[link('/in_order?type=purchase_in','采购管理'),link('/in_order?type=product_in','产品管理')];
+const links=[link('/in_order?type=purchase_in','采购管理'),link('/in_order?type=product_in','产品管理'),
+ link('/in_order/add','采购管理')];
 const document={title:'明细 <原样显示>',
  addEventListener(name,fn,options){(listeners[name]??=[]).push({fn,options});},
  querySelectorAll(s){if(s==='.module-menu.open')return menus.filter(m=>m.classList.contains('open'));
