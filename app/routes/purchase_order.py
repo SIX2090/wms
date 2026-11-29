@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 
 from collections import Counter
+from datetime import date
 from flask import g, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
@@ -43,6 +44,18 @@ from utils import round_money_product
 
 
 purchase_order_read_required = require_role('warehouse', 'purchase')
+_PURCHASE_ORDER_STATUS_FILTERS = ('pending', 'partial', 'completed', 'closed', 'open', 'overdue')
+
+
+def _apply_purchase_order_status_date_filters(query, status, date_start, date_end, today):
+    from app import PurchaseOrder, _apply_status_date_filters, purchase_order_overdue_filter
+
+    if status == 'overdue':
+        query = query.filter(purchase_order_overdue_filter(today))
+    elif status == 'open':
+        query = query.filter(PurchaseOrder.status.in_(('pending', 'partial')))
+    status_for_base_filter = '' if status in ('open', 'overdue') else status
+    return _apply_status_date_filters(query, PurchaseOrder, status_for_base_filter, date_start, date_end)
 
 
 def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_non_positive=False):
@@ -106,12 +119,11 @@ def register_purchase_order_routes(app):
     @purchase_order_read_required
     @login_required
     def purchase_order_list():
-        from datetime import date
         from sqlalchemy.orm import joinedload
         from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
                          Supplier, STOCK_COMPARE_EPSILON,
                          _apply_header_or_item_contract_filters,
-                         _apply_status_date_filters, _get_order_list_filters,
+                         _get_order_list_filters,
                          build_purchase_order_execution,
                          build_purchase_order_todo_summary,
                          purchase_order_status_label, round_to_2_decimals)
@@ -127,7 +139,10 @@ def register_purchase_order_routes(app):
         per_page = max(1, per_page)
         if per_page not in [10, 20, 50, 100, 200]:
             per_page = 20
-        status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'partial', 'completed', 'closed', 'open'))
+        today = date.today()
+        status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(
+            _PURCHASE_ORDER_STATUS_FILTERS
+        )
         supplier_id = request.args.get('supplier_id', type=int) or 0
         allowed_sorts = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
         if sort_by not in allowed_sorts:
@@ -138,10 +153,7 @@ def register_purchase_order_routes(app):
             joinedload(PurchaseOrder.purchase_request),
             joinedload(PurchaseOrder.items),
         )
-        status_for_base_filter = '' if status_filter == 'open' else status_filter
-        query = _apply_status_date_filters(query, PurchaseOrder, status_for_base_filter, date_start, date_end)
-        if status_filter == 'open':
-            query = query.filter(PurchaseOrder.status.in_(('pending', 'partial')))
+        query = _apply_purchase_order_status_date_filters(query, status_filter, date_start, date_end, today)
         if supplier_id:
             query = query.filter(PurchaseOrder.supplier_id == supplier_id)
         if search:
@@ -230,7 +242,7 @@ def register_purchase_order_routes(app):
             filters=filters,
             suppliers=suppliers,
             qty_stats=qty_stats,
-            today=date.today(),
+            today=today,
             summary=summary,
             status_label=purchase_order_status_label,
         )
@@ -242,16 +254,18 @@ def register_purchase_order_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
                          Supplier, _apply_header_or_item_contract_filters,
-                         _apply_status_date_filters, _get_order_list_filters,
+                         _get_order_list_filters,
                          _workbook_response, build_purchase_order_execution, purchase_order_status_label,
                          round_to_2_decimals)
-        status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'partial', 'completed', 'closed'))
+        status_filter, search, date_start, date_end, _, _ = _get_order_list_filters(
+            _PURCHASE_ORDER_STATUS_FILTERS
+        )
         supplier_id = request.args.get('supplier_id', type=int) or 0
         query = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
         )
-        query = _apply_status_date_filters(query, PurchaseOrder, status_filter, date_start, date_end)
+        query = _apply_purchase_order_status_date_filters(query, status_filter, date_start, date_end, date.today())
         if supplier_id:
             query = query.filter(PurchaseOrder.supplier_id == supplier_id)
         if search:

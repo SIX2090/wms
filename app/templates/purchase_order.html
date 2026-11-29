@@ -71,6 +71,7 @@
                 <select id="purchaseFilterStatus" name="status" class="form-select form-select-sm">
                     <option value="" {% if not filters.status %}selected{% endif %}>全部状态</option>
                     <option value="open" {% if filters.status == 'open' %}selected{% endif %}>待入库+部分入库</option>
+                    <option value="overdue" {% if filters.status == 'overdue' %}selected{% endif %}>逾期待到货</option>
                     <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>未入库</option>
                     <option value="partial" {% if filters.status == 'partial' %}selected{% endif %}>部分入库</option>
                     <option value="completed" {% if filters.status == 'completed' %}selected{% endif %}>已入库</option>

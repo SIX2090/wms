@@ -774,7 +774,7 @@
             <div class="value">{{ purchase_order_summary.open_count }}</div>
             <div class="hint">待收货数量 {{ "%.2f"|format(purchase_order_summary.pending_receipt_qty) }}</div>
         </a>
-        <a class="summary-card" href="/purchase_order?sort=expected_date&order=asc">
+        <a class="summary-card" href="{{ url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc') }}">
             <div class="label">逾期采购</div>
             <div class="value">{{ purchase_order_summary.overdue_count }}</div>
             <div class="hint">预计到货已过且未完成</div>
@@ -799,16 +799,16 @@
             <div class="hint">{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %} · 建议及时补货</div>
         </div>
         {% endif %}
-        <a class="summary-card" href="/in_order?status=completed&date_start={{ today_date }}&date_end={{ today_date }}">
+        <a class="summary-card" href="/in_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
             <div class="label">今日入库</div>
-            <div class="value">{{ today_in }}</div>
-            <div class="hint">今天已完成入库单数</div>
+            <div class="value">{{ today_in if activity_warehouse else '—' }}</div>
+            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成入库单数{% else %}请选择仓库{% endif %}</div>
         </a>
         {% if can_view_stock_orders %}
-        <a class="summary-card" href="/out_order?status=completed&date_start={{ today_date }}&date_end={{ today_date }}">
+        <a class="summary-card" href="/out_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
             <div class="label">今日领料</div>
-            <div class="value">{{ today_out }}</div>
-            <div class="hint">今天已完成领料单数</div>
+            <div class="value">{{ today_out if activity_warehouse else '—' }}</div>
+            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成领料单数{% else %}请选择仓库{% endif %}</div>
         </a>
         {% endif %}
     </section>
@@ -977,12 +977,12 @@
                         </tr>
                         <tr>
                             <th>今日入库</th>
-                            <td class="text-end fw-semibold">{{ today_in }}</td>
+                            <td class="text-end fw-semibold">{{ today_in if activity_warehouse else '请选择仓库' }}</td>
                         </tr>
                         {% if can_view_stock_orders %}
                         <tr>
                             <th>今日领料</th>
-                            <td class="text-end fw-semibold">{{ today_out }}</td>
+                            <td class="text-end fw-semibold">{{ today_out if activity_warehouse else '请选择仓库' }}</td>
                         </tr>
                         {% endif %}
                         {% if inventory_alert_enabled %}

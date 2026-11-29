@@ -7136,6 +7136,10 @@ def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'part
     return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
 
 
+def purchase_order_overdue_filter(today):
+    return db.and_(PurchaseOrder.status.in_(('pending', 'partial')), PurchaseOrder.expected_date < today)
+
+
 def build_purchase_order_todo_summary():
     summary_rows = db.session.query(
         PurchaseOrder.status,
@@ -7171,11 +7175,7 @@ def build_purchase_order_todo_summary():
             func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0)
         ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).filter(
             PurchaseOrderItem.purchase_order_id.in_(open_orders)).scalar() or 0)
-    summary['overdue_count'] = PurchaseOrder.query.filter(
-        PurchaseOrder.status.in_(('pending', 'partial')),
-        PurchaseOrder.expected_date.isnot(None),
-        PurchaseOrder.expected_date < date.today()
-    ).count()
+    summary['overdue_count'] = PurchaseOrder.query.filter(purchase_order_overdue_filter(date.today())).count()
     summary['open_count'] = summary['pending_count'] + summary['partial_count']
     summary['open_amount'] = round_to_2_decimals(summary['pending_amount'] + summary['partial_amount'])
     return summary
@@ -8010,6 +8010,7 @@ def _alert_filter_warehouse(raw_id):
 @app.route('/')
 @login_required
 def index():
+    today = date.today()
     total_materials = Material.query.count()
     # BUG-2026-09-18-005：首页「库存预警物料」计数新增可选仓库维度，对齐手机端首页
     # 与电脑端 /alert。默认 0 = 全部仓库（全局 _material_low_stock_filter，保持原总览）；
@@ -8035,8 +8036,16 @@ def index():
     pending_purchase = PurchaseRequest.query.filter_by(status='pending').count()
     purchase_order_summary = build_purchase_order_todo_summary()
     pending_stock_tasks = pending_in + pending_out + purchase_order_summary.get('open_count', 0) + low_stock
-    today_in = InOrder.query.filter_by(date=date.today(), status='completed').count()
-    today_out = OutOrder.query.filter_by(date=date.today(), status='completed').count()
+    activity_warehouse = get_default_warehouse()
+    today_in = today_out = None
+    if activity_warehouse:
+        today_in = InOrder.query.filter_by(date=today, status='completed').filter(
+            _warehouse_document_match_clause(InOrder.warehouse, activity_warehouse)
+        ).count()
+        today_out = OutOrder.query.filter_by(date=today, status='completed').filter(
+            OutOrder.requisition_filter(),
+            _warehouse_document_match_clause(OutOrder.warehouse, activity_warehouse)
+        ).count()
 
     recent_in = InOrder.query.options(joinedload(InOrder.supplier)).order_by(InOrder.created_at.desc()).limit(5).all()
     recent_out = OutOrder.query.options(joinedload(OutOrder.department)).order_by(OutOrder.created_at.desc()).limit(5).all()
@@ -8123,7 +8132,8 @@ def index():
                          purchase_order_summary=purchase_order_summary,
                          today_in=today_in,
                          today_out=today_out,
-                         today_date=date.today().strftime('%Y-%m-%d'),
+                         today_date=today.isoformat(),
+                         activity_warehouse=activity_warehouse,
                          recent_in=recent_in,
                          recent_out=recent_out,
                          in_progress_orders=in_progress_orders,
