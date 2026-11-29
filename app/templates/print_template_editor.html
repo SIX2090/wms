@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>打印模板在线编辑 - {{ template_label }}</title>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
@@ -13,12 +14,12 @@
         .editor-header { background: #fff; border-bottom: 1px solid #e5e7eb; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
         .editor-header .title { font-size: 16px; font-weight: 600; }
         .editor-header .muted { color: #6b7280; font-size: 13px; }
-        .editor-body { flex: 1; overflow: auto; padding: 16px 20px; background: #f3f4f6; }
-        .sheet-tabs { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+        .editor-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px clamp(10px, 2vw, 20px); background: #f3f4f6; }
+        .sheet-tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
         .sheet-tab { padding: 6px 16px; border-radius: 6px 6px 0 0; border: 1px solid #e5e7eb; border-bottom: none; background: #e9edf2; cursor: pointer; font-size: 13px; }
         .sheet-tab.active { background: #fff; font-weight: 600; color: #0d6efd; }
         .sheet-tab .dirty-dot { color: #dc3545; }
-        .grid-wrap { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: auto; max-height: calc(100vh - 300px); padding: 8px; }
+        .grid-wrap { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: auto; width: fit-content; max-width: 100%; max-height: 68vh; padding: 8px; }
         table.grid { border-collapse: collapse; table-layout: fixed; }
         table.grid th.corner, table.grid th.colh, table.grid th.rowh {
             background: #f8fafc; border: 1px solid #dcdfe4; font-weight: 600; color: #6b7280; font-size: 11px;
@@ -34,17 +35,24 @@
         table.grid td.cell.sel { background: #e8f0fe !important; outline: 2px solid #0d6efd; outline-offset: -2px; }
         table.grid td.cell[contenteditable="true"] { cursor: text; outline: 2px solid #198754; outline-offset: -2px; background: #fff !important; }
         .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-        .fmt-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; }
+        .fmt-toolbar { margin-bottom: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; }
+        .editor-tool-row, .field-options { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .editor-options { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); margin-top: 8px; }
+        .editor-option { min-width: 0; border: 1px solid #e5e7eb; border-radius: 6px; }
+        .editor-option summary { cursor: pointer; padding: 6px 9px; font-size: 0.875rem; }
+        .editor-option-body { padding: 0 8px 8px; }
+        .editor-option[open] { grid-column: 1 / -1; }
+        .editor-field-group { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+        .editor-field-group + .editor-field-group { margin-top: 6px; }
+        #selectionInfo { min-width: 5em; font-variant-numeric: tabular-nums; }
         .fmt-toolbar select.form-select-sm { width: auto; }
         .fmt-toolbar .btn.active { background: #0d6efd; color: #fff; border-color: #0d6efd; }
         .fmt-toolbar input[type="color"] { width: 34px; height: 31px; padding: 2px; border: 1px solid #d7dbe1; border-radius: 4px; background: #fff; cursor: pointer; }
         .fmt-toolbar input.dim-input { width: 64px; }
-        .tb-sep { width: 1px; height: 22px; background: #e5e7eb; margin: 0 2px; }
         .tb-label { font-size: 12px; color: #6b7280; }
-        .pkg-row { display: flex; gap: 8px; flex-wrap: wrap; }
         .ph-chip { border: 1px solid #e5e7eb; background: #fff; border-radius: 4px; padding: 2px 8px; font-size: 12px; color: #0d6efd; cursor: pointer; user-select: none; }
         .ph-chip:hover { background: #e7f1ff; }
-        .toast-slot { position: fixed; top: 16px; right: 16px; z-index: 2000; }
+        .toast-slot { position: fixed; bottom: 36px; right: 16px; max-width: calc(100% - 32px); z-index: 2000; pointer-events: none; }
         .status-bar { padding: 6px 20px; background: #f9fafb; border-top: 1px solid #e5e7eb; font-size: 12px; color: #6b7280; display: flex; justify-content: space-between; }
         /* 右键菜单 */
         #ctxmenu { display: none; position: fixed; z-index: 3000; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 4px 0; min-width: 150px; }
@@ -60,11 +68,11 @@
         #previewContent .img-ph { display: inline-block; border: 1px dashed #94a3b8; color: #64748b; font-size: 11px; padding: 4px 10px; text-align: center; min-width: 80px; }
         #previewContent .ph-miss { color: #9ca3af; }
         @media print {
-            body * { visibility: hidden; }
-            #previewArea, #previewArea * { visibility: visible; }
-            #previewArea { position: absolute; left: 0; top: 0; width: 100%; display: block !important; padding: 0; background: #fff; }
-            #previewArea .no-print, #previewArea .no-print * { visibility: hidden !important; }
-            #previewContent .paper { box-shadow: none !important; margin: 0 !important; width: auto !important; min-height: 0 !important; padding: 0 !important; }
+            html, body { display: block; height: auto; }
+            body > :not(#previewArea), #previewArea .no-print { display: none !important; }
+            #previewArea { display: block; overflow: visible; padding: 0; background: #fff; }
+            #previewContent .paper { box-shadow: none; margin: 0; min-height: 0 !important; break-after: page; }
+            #previewContent .paper:last-child { break-after: auto; }
         }
     </style>
     {% include '_button_theme.html' %}
@@ -73,100 +81,116 @@
     <div class="editor-header">
         <div>
             <div class="title"><i class="bi bi-pencil-square"></i> 在线编辑打印模板 · {{ template_name }}</div>
-            <div class="muted">
-                {{ template_label }} 模板 · {% if is_default %}<span class="badge bg-success">默认</span>{% else %}非默认{% endif %}
-                &nbsp;· 修改单元格后点击「保存模板」生效 · 编辑现场未保存前刷新会提示
-            </div>
+            <div class="muted">{{ template_label }}{% if is_default %} <span class="badge bg-success">默认模板</span>{% endif %}</div>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             {% if prefix == "global" %}<a href="/print_templates" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板中心</a>{% else %}<a href="/{{ prefix }}_print_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板列表</a>{% endif %}
             <button class="btn btn-outline-secondary btn-sm" id="btnPageSetup"><i class="bi bi-file-earmark-ruled"></i> 页面设置</button>
-            <button class="btn btn-outline-primary btn-sm" id="btnPreview"><i class="bi bi-printer"></i> 打印预览</button>
+            <button class="btn btn-outline-primary btn-sm" id="btnPreview"><i class="bi bi-printer"></i> 示例预览</button>
             <button class="btn btn-primary btn-sm" id="btnSave"><i class="bi bi-save"></i> 保存模板</button>
         </div>
     </div>
 
-    <div class="toast-slot" id="toastSlot"></div>
+    <div class="toast-slot" id="toastSlot" role="status" aria-live="polite"></div>
 
     <div class="editor-body" id="editorArea">
-        <!-- 格式工具栏（PRINT-TEMPLATE-F06：v2 引擎） -->
         <div class="fmt-toolbar" id="fmtToolbar">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销 Ctrl+Z"><i class="bi bi-arrow-counterclockwise"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="重做 Ctrl+Y"><i class="bi bi-arrow-clockwise"></i></button>
-            <span class="tb-sep"></span>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowU" title="在上方插入行">⇧ 行</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowD" title="在下方插入行">⇩ 行</button>
-            <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelRow" title="删除选中行">✕ 行</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColL" title="在左侧插入列">⇤ 列</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColR" title="在右侧插入列">⇥ 列</button>
-            <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelCol" title="删除选中列">✕ 列</button>
-            <span class="tb-sep"></span>
-            <select id="tbFontName" class="form-select form-select-sm" title="字体">
-                <option value="">字体</option>
-                <option value="微软雅黑">微软雅黑</option>
-                <option value="宋体">宋体</option>
-                <option value="黑体">黑体</option>
-                <option value="楷体">楷体</option>
-                <option value="仿宋">仿宋</option>
-                <option value="Arial">Arial</option>
-                <option value="Times New Roman">Times New Roman</option>
-                <option value="Calibri">Calibri</option>
-            </select>
-            <select id="tbFontSize" class="form-select form-select-sm" title="字号">
-                <option value="">字号</option>
-                <option value="9">9</option><option value="10">10</option>
-                <option value="11">11</option><option value="12">12</option>
-                <option value="14">14</option><option value="16">16</option>
-                <option value="18">18</option><option value="20">20</option>
-                <option value="24">24</option><option value="28">28</option>
-                <option value="32">32</option>
-            </select>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbBold" title="加粗"><i class="bi bi-type-bold"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbItalic" title="斜体"><i class="bi bi-type-italic"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbUnderline" title="下划线"><i class="bi bi-type-underline"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbWrap" title="自动换行"><i class="bi bi-text-wrap"></i></button>
-            <span class="tb-sep"></span>
-            <input type="color" id="tbFontColor" value="#000000" title="字体颜色">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbFontColorClear" title="清除字体颜色"><i class="bi bi-eraser"></i>A</button>
-            <input type="color" id="tbBgColor" value="#ffffff" title="背景色">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbBgColorClear" title="清除背景色"><i class="bi bi-eraser"></i></button>
-            <span class="tb-sep"></span>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHLeft" title="左对齐"><i class="bi bi-text-left"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHCenter" title="居中对齐"><i class="bi bi-text-center"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHRight" title="右对齐"><i class="bi bi-text-right"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVTop" title="顶端对齐"><i class="bi bi-align-start"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVCenter" title="垂直居中"><i class="bi bi-align-middle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVBottom" title="底端对齐"><i class="bi bi-align-end"></i></button>
-            <span class="tb-sep"></span>
-            <div class="btn-group">
-                <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" title="边框"><i class="bi bi-border-all"></i> 边框</button>
-                <ul class="dropdown-menu">
-                    <li><a class="dropdown-item" href="javascript:void(0)" data-border="all">全部框线</a></li>
-                    <li><a class="dropdown-item" href="javascript:void(0)" data-border="outline">外侧框线</a></li>
-                    <li><a class="dropdown-item" href="javascript:void(0)" data-border="none">无框线</a></li>
-                </ul>
+            <div class="editor-tool-row" role="group" aria-label="常用编辑">
+                <span class="small text-muted" id="selectionInfo" aria-label="当前选区">请选择单元格</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销 Ctrl+Z" aria-label="撤销"><i class="bi bi-arrow-counterclockwise"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="重做 Ctrl+Y" aria-label="重做"><i class="bi bi-arrow-clockwise"></i></button>
+                <select id="tbFontName" class="form-select form-select-sm" title="字体">
+                    <option value="">字体</option>
+                    <option value="微软雅黑">微软雅黑</option>
+                    <option value="宋体">宋体</option>
+                    <option value="黑体">黑体</option>
+                    <option value="楷体">楷体</option>
+                    <option value="仿宋">仿宋</option>
+                    <option value="Arial">Arial</option>
+                    <option value="Times New Roman">Times New Roman</option>
+                    <option value="Calibri">Calibri</option>
+                </select>
+                <select id="tbFontSize" class="form-select form-select-sm" title="字号">
+                    <option value="">字号</option>
+                    <option value="9">9</option><option value="10">10</option>
+                    <option value="11">11</option><option value="12">12</option>
+                    <option value="14">14</option><option value="16">16</option>
+                    <option value="18">18</option><option value="20">20</option>
+                    <option value="24">24</option><option value="28">28</option>
+                    <option value="32">32</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="tbBold" title="加粗" aria-label="加粗"><i class="bi bi-type-bold"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="tbItalic" title="斜体" aria-label="斜体"><i class="bi bi-type-italic"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="tbUnderline" title="下划线" aria-label="下划线"><i class="bi bi-type-underline"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="tbWrap" title="自动换行" aria-label="自动换行"><i class="bi bi-text-wrap"></i></button>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnMerge" title="合并选中单元格"><i class="bi bi-intersect"></i> 合并</button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUnmerge" title="取消合并">取消合并</button>
-            <span class="tb-sep"></span>
-            <span class="tb-label">列宽</span>
-            <input type="number" class="form-control form-control-sm dim-input" id="tbColWidth" min="1" max="200" step="0.5" placeholder="8.43">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW">应用</button>
-            <span class="tb-label">行高</span>
-            <input type="number" class="form-control form-control-sm dim-input" id="tbRowHeight" min="1" max="500" step="1" placeholder="默认">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH">应用</button>
-        </div>
-
-        <div class="toolbar">
-            <span class="muted small">提示：单击选中、按住拖动多选；点行号选整行、点列标选整列、右键呼出菜单；双击/直接输入（含中文）编辑；方向键移动；Delete 清空；Ctrl+Z/Y 撤销重做；Ctrl+C/X/V 复制剪切粘贴（可与 Excel 互贴）；合并单元格在左上角格编辑。</span>
+            <div class="editor-options">
+                <details class="editor-option" id="phPanel">
+                    <summary>插入字段</summary>
+                    <div class="editor-option-body">
+                        <p class="small text-muted mb-2">点击字段插入到当前单元格。</p>
+                        <div id="phChips"></div>
+                    </div>
+                </details>
+                <details class="editor-option" id="templateStructure">
+                    <summary>行列与合并</summary>
+                    <div class="editor-option-body editor-tool-row">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowU" title="在上方插入行">在上方插入行</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowD" title="在下方插入行">在下方插入行</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelRow" title="删除选中行">删除行</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColL" title="在左侧插入列">在左侧插入列</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColR" title="在右侧插入列">在右侧插入列</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelCol" title="删除选中列">删除列</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnMerge" title="合并选中单元格"><i class="bi bi-intersect"></i> 合并</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUnmerge" title="取消合并">取消合并</button>
+                    </div>
+                </details>
+                <details class="editor-option" id="templateFormat">
+                    <summary>颜色、对齐与边框</summary>
+                    <div class="editor-option-body editor-tool-row">
+                        <input type="color" id="tbFontColor" value="#000000" title="字体颜色">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbFontColorClear" title="清除字体颜色" aria-label="清除字体颜色"><i class="bi bi-eraser"></i>A</button>
+                        <input type="color" id="tbBgColor" value="#ffffff" title="背景色">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbBgColorClear" title="清除背景色" aria-label="清除背景色"><i class="bi bi-eraser"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHLeft" title="左对齐" aria-label="左对齐"><i class="bi bi-text-left"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHCenter" title="居中对齐" aria-label="居中对齐"><i class="bi bi-text-center"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHRight" title="右对齐" aria-label="右对齐"><i class="bi bi-text-right"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVTop" title="顶端对齐" aria-label="顶端对齐"><i class="bi bi-align-start"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVCenter" title="垂直居中" aria-label="垂直居中"><i class="bi bi-align-middle"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="tbVBottom" title="底端对齐" aria-label="底端对齐"><i class="bi bi-align-end"></i></button>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" title="边框" aria-label="边框" aria-expanded="false"><i class="bi bi-border-all" aria-hidden="true"></i> 边框</button>
+                            <ul class="dropdown-menu">
+                                <li><a class="dropdown-item" href="javascript:void(0)" data-border="all">全部框线</a></li>
+                                <li><a class="dropdown-item" href="javascript:void(0)" data-border="outline">外侧框线</a></li>
+                                <li><a class="dropdown-item" href="javascript:void(0)" data-border="none">无框线</a></li>
+                            </ul>
+                        </div>
+                    </div>
+                </details>
+                <details class="editor-option" id="templateDimensions">
+                    <summary>列宽与行高</summary>
+                    <div class="editor-option-body editor-tool-row">
+                        <label for="tbColWidth" class="tb-label">列宽</label>
+                        <input type="number" class="form-control form-control-sm dim-input" id="tbColWidth" min="1" max="200" step="0.5" placeholder="8.43">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW" aria-label="应用列宽">应用</button>
+                        <label for="tbRowHeight" class="tb-label">行高（磅）</label>
+                        <input type="number" class="form-control form-control-sm dim-input" id="tbRowHeight" min="1" max="500" step="1" placeholder="默认">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH" aria-label="应用行高">应用</button>
+                    </div>
+                </details>
+                <details class="editor-option" id="templateShortcuts">
+                    <summary>操作提示</summary>
+                    <div class="editor-option-body small text-muted">
+                        <p class="mb-1">双击单元格编辑。拖动可多选，点击行号或列标可选整行或整列。右键可打开行列菜单。</p>
+                        <p class="mb-1">网格选中时，方向键移动，Delete 清空，Ctrl+Z / Y 撤销或重做，Ctrl+C / X / V 复制、剪切或粘贴。</p>
+                        <p class="mb-0">单元格中的字段显示中文名称，双击可查看或编辑字段代码。</p>
+                    </div>
+                </details>
+            </div>
         </div>
 
         <div class="sheet-tabs" id="sheetTabs"></div>
-
-        <div class="card pkg-row p-2 mb-2" id="phPanel">
-            <span class="small text-muted align-self-center">展示字段速插（点击字段插入到当前单元格；未支持的字段会提示具体占位符，不会修改单据）：</span>
-            <span id="phChips" class="d-flex flex-wrap gap-1"></span>
-        </div>
 
         <div class="grid-wrap">
             <table class="grid" id="gridTable"></table>
@@ -177,8 +201,8 @@
     <div class="editor-body" id="previewArea">
         <div class="toolbar no-print">
             <button class="btn btn-sm btn-outline-secondary" id="btnExitPreview"><i class="bi bi-arrow-left"></i> 返回编辑</button>
-            <button class="btn btn-sm btn-primary" id="btnDoPrint"><i class="bi bi-printer"></i> 打印</button>
-            <span class="muted small">示例数据预览（含当前未保存改动；{item.*} 按 3 条示例明细展开，条码/二维码以虚线框示意；纸张按页面设置）</span>
+            <button class="btn btn-sm btn-primary" id="btnDoPrint"><i class="bi bi-printer"></i> 打印样张</button>
+            <span class="muted small">样张使用示例数据，包含当前编辑。正式打印请从单据详情进入。</span>
         </div>
         <div id="previewContent"></div>
     </div>
@@ -203,24 +227,24 @@
     </div>
 
     <!-- 页面设置 -->
-    <div class="modal fade" id="pageModal" tabindex="-1">
+    <div class="modal fade" id="pageModal" tabindex="-1" aria-labelledby="pageSetupTitle">
         <div class="modal-dialog">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title">页面设置（打印纸张）</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <div class="modal-header"><h5 class="modal-title" id="pageSetupTitle">页面设置</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭页面设置"></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-2 align-items-center mb-2">
-                        <div class="col-3"><label class="col-form-label col-form-label-sm">纸张</label></div>
+                        <div class="col-3"><label for="pgSize" class="col-form-label col-form-label-sm">纸张</label></div>
                         <div class="col-9"><select id="pgSize" class="form-select form-select-sm">
                             <option value="A4">A4（210 × 297 mm）</option>
                             <option value="A5">A5（148 × 210 mm）</option>
-                            <option value="B5">B5（176 × 250 mm）</option>
+                            <option value="B5">B5（JIS，182 × 257 mm）</option>
                             <option value="custom">自定义</option>
                         </select></div>
                     </div>
                     <div class="row g-2 align-items-center mb-2">
-                        <div class="col-3"><label class="col-form-label col-form-label-sm">方向</label></div>
+                        <div class="col-3"><label for="pgOrient" class="col-form-label col-form-label-sm">方向</label></div>
                         <div class="col-9"><select id="pgOrient" class="form-select form-select-sm">
                             <option value="portrait">纵向</option>
                             <option value="landscape">横向</option>
@@ -229,21 +253,22 @@
                     <div class="row g-2 align-items-center mb-2" id="customSize" style="display:none">
                         <div class="col-3"><label class="col-form-label col-form-label-sm">宽高 mm</label></div>
                         <div class="col-9 d-flex gap-1 align-items-center">
-                            <input type="number" id="pgW" class="form-control form-control-sm" style="width:80px" min="30"> ×
-                            <input type="number" id="pgH" class="form-control form-control-sm" style="width:80px" min="30">
+                            <input type="number" id="pgW" class="form-control form-control-sm" style="width:80px" min="20" max="1200" step="any" aria-label="纸张宽度（毫米）"> ×
+                            <input type="number" id="pgH" class="form-control form-control-sm" style="width:80px" min="20" max="1200" step="any" aria-label="纸张高度（毫米）">
+                            <span class="small text-muted">用 Excel 打印自定义纸张时，请在打印设置中确认尺寸。</span>
                         </div>
                     </div>
                     <div class="row g-2 align-items-center mb-2">
                         <div class="col-3"><label class="col-form-label col-form-label-sm">页边距 mm</label></div>
                         <div class="col-9 d-flex gap-1 align-items-center flex-wrap">
-                            上<input type="number" id="pgMt" class="form-control form-control-sm" style="width:64px" min="0">
-                            下<input type="number" id="pgMb" class="form-control form-control-sm" style="width:64px" min="0">
-                            左<input type="number" id="pgMl" class="form-control form-control-sm" style="width:64px" min="0">
-                            右<input type="number" id="pgMr" class="form-control form-control-sm" style="width:64px" min="0">
+                            <label for="pgMt">上</label><input type="number" id="pgMt" class="form-control form-control-sm" style="width:64px" min="0">
+                            <label for="pgMb">下</label><input type="number" id="pgMb" class="form-control form-control-sm" style="width:64px" min="0">
+                            <label for="pgMl">左</label><input type="number" id="pgMl" class="form-control form-control-sm" style="width:64px" min="0">
+                            <label for="pgMr">右</label><input type="number" id="pgMr" class="form-control form-control-sm" style="width:64px" min="0">
                         </div>
                     </div>
                     <div class="row g-2 align-items-center">
-                        <div class="col-3"><label class="col-form-label col-form-label-sm">缩放 %</label></div>
+                        <div class="col-3"><label for="pgScale" class="col-form-label col-form-label-sm">缩放 %</label></div>
                         <div class="col-9"><input type="number" id="pgScale" class="form-control form-control-sm" style="width:80px" min="30" max="200"></div>
                     </div>
                 </div>
@@ -261,7 +286,7 @@
 
     <script src="{{ url_for('static', filename='cdn/bootstrap-bundle-5.3.0.min.js') }}"></script>
     <script>
-        window.__PRINT_EDITOR_CONFIG__ = {{ {"prefix": prefix, "templateId": template_id}|tojson }};
+        window.__PRINT_EDITOR_CONFIG__ = {{ {"prefix": prefix, "templateId": template_id, "fields": field_catalog|default([])}|tojson }};
     </script>
     <script src="{{ url_for('static', filename='js/pages/print-template-editor.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 </body>

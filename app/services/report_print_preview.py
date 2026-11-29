@@ -15,7 +15,8 @@ from openpyxl.utils import get_column_letter, range_boundaries
 
 from doc_print_excel import generate_report_builtin_template
 from print_fill import _Filler, _color_to_hex, _has_item_placeholder, validate_template_file
-from services.excel_print_layout import print_cell_width, print_column_width, print_row_height
+from services.excel_print_layout import (print_cell_width, print_column_width, print_row_height,
+                                         worksheet_fixed_print_scale, worksheet_print_paper)
 
 MAX_PREVIEW_ROWS = 5000
 MAX_PREVIEW_CELLS = 150000
@@ -245,7 +246,10 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
             # workbook merges, wrapping and print areas remain authoritative.
             builtin_layout = (not template_path or
                               re.fullmatch(r'builtin_report_[a-z_]+_default\.xlsx', Path(template_path).name))
-            if builtin_layout:
+            requested_scale = worksheet_fixed_print_scale(sheet)
+            setup = sheet.page_setup
+            if (builtin_layout and requested_scale is None and setup.paperSize in (None, 9)
+                    and setup.paperWidth is None and setup.paperHeight is None):
                 sheet.page_setup.paperSize = '9'
                 # Keep readable column proportions; use the extra width of A4
                 # landscape when the generated columns exceed portrait space.
@@ -325,23 +329,26 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
                     cells.append(dict(text=_display_value(cell), css=css, rowspan=rowspan, colspan=colspan))
                 rendered_rows.append(dict(cells=cells, height=print_row_height(sheet, row),
                                           is_header=bool(builtin_layout and row <= 2)))
-            margins = sheet.page_margins
-            papers = {'1': 'Letter', '5': 'Legal', '8': 'A3', '9': 'A4', '11': 'A5'}
-            paper = papers.get(str(sheet.page_setup.paperSize or '9'))
-            if paper is None:
-                raise ValueError('此模板纸张规格暂不支持浏览器打印，请使用 Excel 模板文件打印')
-            page_width, page_height = {'Letter': (215.9, 279.4), 'Legal': (215.9, 355.6),
-                                      'A3': (297, 420), 'A4': (210, 297), 'A5': (148, 210)}[paper]
-            if sheet.page_setup.orientation == 'landscape':
-                page_width, page_height = page_height, page_width
+            paper, orientation, page_width, page_height = worksheet_print_paper(sheet)
+            margins = {key: _number(getattr(sheet.page_margins, key), .5, 0, 3) * 25.4
+                       for key in ('top', 'bottom', 'left', 'right')}
             widths = [print_column_width(sheet, col)
                       for col in range(left, right + 1) if print_column_width(sheet, col)]
+            content_width = sum(widths)
+            printable_width = page_width - margins['left'] - margins['right']
+            if printable_width <= 0 or page_height - margins['top'] - margins['bottom'] <= 0:
+                raise ValueError('模板页边距没有留下可打印区域')
+            scale = None
+            if requested_scale:
+                if not content_width:
+                    raise ValueError('打印区域没有可显示的列，请检查 Excel 模板')
+                scale = min(requested_scale, printable_width * 96 / 25.4 / content_width)
             sheets.append(dict(name=sheet.title, page_name='reportSheet%d' % index, is_builtin=bool(builtin_layout),
                 page_width=page_width, page_height=page_height,
-                paper=paper, orientation='landscape' if sheet.page_setup.orientation == 'landscape' else 'portrait',
-                margins={key: '%gmm' % (_number(getattr(margins, key), .5, 0, 3) * 25.4)
-                         for key in ('top', 'bottom', 'left', 'right')},
-                widths=widths, width_percentages=[width / sum(widths) * 100 for width in widths],
+                paper=paper, orientation=orientation, content_width=content_width,
+                scale=scale, requested_scale=requested_scale,
+                margins={key: '%gmm' % value for key, value in margins.items()},
+                widths=widths, width_percentages=[width / content_width * 100 for width in widths],
                 rows=rendered_rows))
         if not sheets:
             raise ValueError('模板没有可见工作表')

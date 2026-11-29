@@ -567,17 +567,18 @@ def _cell_style_to_json(cell):
 
 
 def _sheet_page_setup(ws):
-    papers = {'9': ('A4', 210, 297), '11': ('A5', 148, 210), '13': ('B5', 176, 250)}
-    size, width, height = papers.get(str(ws.page_setup.paperSize or '9'), ('A4', 210, 297))
-    if ws.page_setup.paperWidth and ws.page_setup.paperHeight:
-        import re
-        def millimetres(value, fallback):
-            match = re.fullmatch(r'([0-9.]+)(mm|cm|in|pt)', str(value))
-            return float(match[1]) * {'mm':1, 'cm':10, 'in':25.4, 'pt':25.4/72}[match[2]] if match else fallback
-        width = millimetres(ws.page_setup.paperWidth, width)
-        height = millimetres(ws.page_setup.paperHeight, height)
-        size = 'custom'
-    cfg = {'size': size, 'orient': ws.page_setup.orientation or 'portrait', 'w': width, 'h': height,
+    from services.excel_print_layout import worksheet_print_paper
+    orientation = 'landscape' if ws.page_setup.orientation == 'landscape' else 'portrait'
+    try:
+        size, _, width, height = worksheet_print_paper(ws)
+        if orientation == 'landscape':
+            width, height = height, width
+        if size not in {'A4', 'A5', 'B5'}:
+            size = 'custom'
+    except ValueError:
+        # Existing unsupported formats must still open for correction in the editor.
+        size, width, height = 'A4', 210, 297
+    cfg = {'size': size, 'orient': orientation, 'w': width, 'h': height,
            'scale': ws.page_setup.scale or 100}
     for key, side in [('mt','top'), ('mb','bottom'), ('ml','left'), ('mr','right')]:
         value = getattr(ws.page_margins, side)
@@ -595,6 +596,8 @@ def _apply_sheet_page_setup(ws, data):
     ws.page_setup.paperHeight = f'{cfg.h}mm' if cfg.size == 'custom' else None
     ws.page_setup.scale = cfg.scale
     ws.sheet_properties.pageSetUpPr.fitToPage = False
+    ws.page_setup.fitToWidth = None
+    ws.page_setup.fitToHeight = None
     for key, side in [('mt','top'), ('mb','bottom'), ('ml','left'), ('mr','right')]:
         setattr(ws.page_margins, side, getattr(cfg, key) / 25.4)
 
@@ -603,21 +606,28 @@ def _sheet_dimensions_to_json(ws):
     """提取显式设置的列宽/行高：{列号: 宽} / {行号: 高}（仅 customWidth/显式行高）。"""
     from openpyxl.utils import column_index_from_string
     col_widths = {}
+    explicit_widths = {}
     for letter, dim in (ws.column_dimensions or {}).items():
         width = getattr(dim, 'width', None)
         if width is None or not getattr(dim, 'customWidth', False):
             continue
         try:
-            col_widths[str(column_index_from_string(letter))] = float(width)
+            col = column_index_from_string(letter)
+            if col <= _MAX_TEMPLATE_COLS:
+                explicit_widths[str(col)] = float(width)
+            for covered in range(dim.min or col, min(dim.max or col, _MAX_TEMPLATE_COLS) + 1):
+                col_widths[str(covered)] = float(width)
         except (TypeError, ValueError):
             continue
+    col_widths.update(explicit_widths)
     row_heights = {}
     for row, dim in (ws.row_dimensions or {}).items():
         height = getattr(dim, 'height', None)
         if height is None:
             continue
         try:
-            row_heights[str(int(row))] = float(height)
+            if int(row) <= _MAX_TEMPLATE_ROWS:
+                row_heights[str(int(row))] = float(height)
         except (TypeError, ValueError):
             continue
     return col_widths, row_heights
@@ -680,12 +690,14 @@ def serialize_print_template_grid(template_path):
             sheets.append({
                 'name': ws.title,
                 'page_setup': _sheet_page_setup(ws),
-                'max_row': ws.max_row or 1,
-                'max_col': ws.max_column or 1,
+                'max_row': max(ws.max_row or 1, max(map(int, row_heights), default=1)),
+                'max_col': max(ws.max_column or 1, max(map(int, col_widths), default=1)),
                 'merges': merges,
                 'cells': cells,
                 'col_widths': col_widths,
                 'row_heights': row_heights,
+                'default_col_width': ws.sheet_format.defaultColWidth or 8.43,
+                'default_row_height': ws.sheet_format.defaultRowHeight or 15,
             })
         return {'sheets': sheets}
     finally:
@@ -836,6 +848,35 @@ def _validate_grid_dimension(value, label, low, high):
     return ''
 
 
+def _editable_column_dimension(ws, col):
+    """Isolate one column in a grouped Excel width range before changing it."""
+    from openpyxl.utils import get_column_letter
+    key = get_column_letter(col)
+    dimensions = ws.column_dimensions
+    dimension = dimensions.get(key)
+    for group_key, group in list(dimensions.items()):
+        start, end = group.min, group.max
+        if not start or not end or start == end or not start <= col <= end:
+            continue
+        if dimension is None or group_key == key:
+            dimension = copy(group)
+            dimension.index = key
+            dimension.min = dimension.max = col
+        del dimensions[group_key]
+        for first, last in ((start, col - 1), (col + 1, end)):
+            # A worksheet may have an independent dimension inside a width range.
+            while first <= last and get_column_letter(first) in dimensions:
+                first += 1
+            if first <= last:
+                section = copy(group)
+                section.index = get_column_letter(first)
+                section.min, section.max = first, last
+                dimensions[section.index] = section
+    if dimension is not None:
+        dimensions[key] = dimension
+    return dimension
+
+
 # ==================== 网格合并区回写（PRINT-TEMPLATE-F05-A3） ====================
 
 def _rects_intersect(r1, c1, r2, c2, R1, C1, R2, C2):
@@ -954,7 +995,7 @@ def apply_print_template_grid(template_path, sheets_data):
     - upserts 写/覆盖单元格值（'' 或 None 清除单元格）；保留样式与合并。
     - styles（PRINT-TEMPLATE-F05-A2）: [[row, col, style], ...] 回写单元格样式，
       语义「键存在有值=设置 / 键存在为 None=清除 / 键缺失=保持」，白名单校验。
-    - col_widths/row_heights（F05-A2）: {列号/行号: 数值} 回写尺寸。
+    - col_widths/row_heights（F05-A2）: {列号/行号: 数值} 回写尺寸，None 恢复默认。
     - merges/unmerges（F05-A3）: 新增/取消合并区；坐标用删除前的原始行号，
       删除行后自动平移；del_rows 与任一合并区相交即拒绝（防坏文件）。
     - del_rows 删除指定行（整行，序号由小到大），用于清理多余示例行。
@@ -1013,14 +1054,30 @@ def apply_print_template_grid(template_path, sheets_data):
                 c = int(col)
                 if c < 1 or c > _MAX_TEMPLATE_COLS:
                     raise ValueError(f'列号超出上限：第{c}列')
-                msg = _validate_grid_dimension(width, '列宽', 1, 200)
-                if msg:
-                    raise ValueError(f'第{c}列：{msg}')
-                ws.column_dimensions[get_column_letter(c)].width = float(width)
+                key = get_column_letter(c)
+                if width is not None:
+                    msg = _validate_grid_dimension(width, '列宽', 1, 200)
+                    if msg:
+                        raise ValueError(f'第{c}列：{msg}')
+                    _editable_column_dimension(ws, c)
+                    ws.column_dimensions[key].width = float(width)
+                else:
+                    dimension = _editable_column_dimension(ws, c)
+                    if dimension is None:
+                        continue
+                    if dimension.hidden or dimension.outlineLevel or dimension.collapsed or dimension.has_style or dimension.bestFit:
+                        dimension.width = ws.sheet_format.defaultColWidth or 8.43
+                    else:
+                        del ws.column_dimensions[key]
             for row, height in (sheet.get('row_heights') or {}).items():
                 r = int(row)
                 if r < 1 or r > _MAX_TEMPLATE_ROWS:
                     raise ValueError(f'行号超出上限：第{r}行')
+                if height is None:
+                    dimension = ws.row_dimensions.get(r)
+                    if dimension is not None:
+                        dimension.height = None
+                    continue
                 msg = _validate_grid_dimension(height, '行高', 1, 500)
                 if msg:
                     raise ValueError(f'第{r}行：{msg}')

@@ -8,7 +8,7 @@
 键，绝对不能中文化，否则渲染时取不到数据。
 
 测试用例：
-  T1. PLACEHOLDERS 数组每个条目都是 { label, value } 结构，label 必须含中文
+T1. 业务字段目录每个条目的 label 必须含中文
   T2. 所有 value 保持 {order.*}/{item.*}/{total_*}/{print_date} 英文变量格式，
       不得被中文化（模板引擎取值键安全）
   T3. buildPlaceholders 用 label 做 chip 显示、用 value 做插入与悬停提示，
@@ -26,15 +26,15 @@ TPL = page_source(
     / "app" / "templates" / "print_template_editor.html"
 )
 
-PLACEHOLDER_ENTRY = re.compile(
-    r"\{\s*label:\s*'([^']+)',\s*value:\s*'(\{[^']+\})'\s*\}"
-)
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 VALID_VALUE = re.compile(r"^\{(order\.[a-z_.]+|item\.[a-z_.]+|total_(quantity|amount)|print_date)\}$")
 
 
 def _entries():
-    return PLACEHOLDER_ENTRY.findall(TPL)
+    from print_preview import build_field_catalog
+
+    fields = build_field_catalog('document', 'after_sale_out')
+    return [(field['label'], field['value']) for field in fields]
 
 
 def test_entries_have_chinese_labels():
@@ -60,6 +60,8 @@ def test_chips_display_label_insert_value():
     assert "chip.textContent = p.label" in TPL, "chip 显示必须取中文 label"
     assert "insertPlaceholder(p.value)" in TPL, "点击插入必须取英文 value"
     assert "chip.textContent = p;" not in TPL, "禁止直接显示英文占位符原文"
+    assert "const chip = document.createElement('button')" in TPL, "字段可使用键盘聚焦"
+    assert "field_catalog|default([])" in TPL, "模板必须传递当前业务字段目录"
 
 
 def test_panel_title_has_usage_hint():

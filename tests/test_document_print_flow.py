@@ -143,6 +143,65 @@ def test_invalid_template_never_prints_an_unrequested_fallback(print_case,value)
     assert not dom.select_one('#documentPrintNow') and not dom.select('section.excel-page')
 
 
+@pytest.mark.parametrize('paper, dimensions, orientation, rendered_size', [
+    ('B5', (182, 257), 'portrait', (182, 257)),
+    ('custom', (120, 190), 'landscape', (190, 120)),
+])
+def test_saved_after_sale_template_settings_reach_both_print_outputs(print_case, paper, dimensions, orientation, rendered_size):
+    client, docs, static = print_case
+    template_id, _ = custom_template(static, 'after_sale_out', '合成售后模板')
+    with w.app.app_context():
+        order = w.db.session.get(w.AfterSaleOutOrder, docs['after_sale_out'])
+        order.contact = '合成售后联系人'
+        order.status = 'completed'
+        w.db.session.commit()
+
+    editor = f'/global_print_template/{template_id}'
+    initial = client.get(editor + '/grid').get_json()['sheets'][0]
+    response = client.post(editor + '/grid', json={'sheets': [{
+        'name': initial['name'], 'upserts': [[1, 1, '售后标题已保存'], [2, 2, '{order.contact}']],
+        'row_heights': {'2': 30}, 'col_widths': {'2': 16},
+        'page_setup': {'size': paper, 'w': dimensions[0], 'h': dimensions[1],
+                       'orient': orientation, 'scale': 60},
+    }]})
+    assert response.status_code == 200 and response.get_json()['status'] == 'success'
+    reopened = client.get(editor + '/grid').get_json()['sheets'][0]
+    cells = {(cell['row'], cell['col']): cell['value'] for cell in reopened['cells']}
+    assert cells[1, 1] == '售后标题已保存' and cells[2, 2] == '{order.contact}'
+    assert reopened['row_heights']['2'] == 30 and reopened['col_widths']['2'] == 16
+    cfg = reopened['page_setup']
+    assert (cfg['size'], cfg['orient'], cfg['w'], cfg['h'], cfg['scale']) == (paper, orientation, *dimensions, 60)
+
+    base = f'/after_sale_out/{docs["after_sale_out"]}'
+    preview = client.get(base + '/print_preview', query_string={'template_id': template_id})
+    assert preview.status_code == 200, preview.get_data(as_text=True)
+    dom = BeautifulSoup(preview.data, 'html.parser')
+    page = dom.select_one('.excel-page')
+    assert '售后标题已保存' in page.get_text() and '合成售后联系人' in page.get_text()
+    assert '已完成' in page.get_text()
+    dimensions_css = dict(rule.split(':', 1) for rule in page['style'].split(';') if rule)
+    assert dimensions_css['width'].endswith('mm') and dimensions_css['height'].endswith('mm')
+    assert (float(dimensions_css['width'][:-2]), float(dimensions_css['height'][:-2])) == rendered_size
+    canvas_css = dict(rule.split(':', 1) for rule in page.select_one('.excel-canvas')['style'].split(';') if rule)
+    assert float(canvas_css['zoom']) == 0.6
+    download = next(link['href'] for link in dom.find_all('a') if '下载 Excel' in link.get_text())
+    result = client.get(download)
+    assert result.status_code == 200
+    book = load_workbook(io.BytesIO(result.data))
+    try:
+        worksheet = book.active
+        assert worksheet['A1'].value == '售后标题已保存'
+        assert worksheet['B2'].value == '合成售后联系人'
+        assert worksheet.page_setup.scale == 60 and worksheet.page_setup.orientation == orientation
+        assert worksheet.row_dimensions[2].height == 30 and worksheet.column_dimensions['B'].width == 16
+        if paper == 'B5':
+            assert worksheet.page_setup.paperSize == 13  # JIS B5
+        else:
+            assert worksheet.page_setup.paperWidth == '120.0mm' and worksheet.page_setup.paperHeight == '190.0mm'
+    finally:
+        book.close()
+
+
 def test_print_preview_requires_login_and_existing_document(print_case):
     client,docs,_=print_case
     for path in [f'/purchase_request/{docs["purchase_request"]}/print_options',f'/purchase_request/{docs["purchase_request"]}/print_preview']:

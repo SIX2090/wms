@@ -18,7 +18,7 @@
     .builtin-sheet td { padding: 3px; }
     .preview-error { padding: 24px; background: #fff4ec; border: 1px solid #ebc4a7; margin: 24px; line-height: 1.8; }
     {% for sheet in sheets %}
-    @page {{ sheet.page_name }} { size: {{ sheet.paper }} {{ sheet.orientation }}; margin: {{ sheet.margins.top }} {{ sheet.margins.right }} {{ sheet.margins.bottom }} {{ sheet.margins.left }}; }
+    @page {{ sheet.page_name }} { size: {{ sheet.page_width }}mm {{ sheet.page_height }}mm; margin: {{ sheet.margins.top }} {{ sheet.margins.right }} {{ sheet.margins.bottom }} {{ sheet.margins.left }}; }
     .{{ sheet.page_name }} { page: {{ sheet.page_name }}; }
     {% endfor %}
     @media print {
@@ -38,6 +38,9 @@
     <h1>{{ title }} · 打印预览</h1>
     {% if not error %}
     <p>模板：{{ template_name }} · 当前筛选共 {{ total }} 行（全部结果）</p>
+    {% for sheet in sheets if sheet.requested_scale|default(none) and sheet.scale < sheet.requested_scale %}
+    {% if loop.first %}<p>有工作表超出纸张可印宽度，网页预览已缩小该工作表以保留完整内容。</p>{% endif %}
+    {% endfor %}
     <p>按所选模板呈现当前数据。浏览器字体和分页可能与 Excel 不同；请在系统打印窗口确认纸张、方向和缩放。</p>
     <button id="printPreviewButton" type="button">打印</button>
     {% endif %}
@@ -46,7 +49,7 @@
   {% for sheet in sheets %}
   <section class="sheet {{ sheet.page_name }}{% if sheet.is_builtin %} builtin-sheet{% endif %}" aria-label="{{ sheet.name }}" style="width:{{ sheet.page_width }}mm;min-height:{{ sheet.page_height }}mm;padding:{{ sheet.margins.top }} {{ sheet.margins.right }} {{ sheet.margins.bottom }} {{ sheet.margins.left }}">
     <p class="print-scope">{{ print_scope }}</p>
-    <table aria-label="{{ title }}">
+    <table aria-label="{{ title }}"{% if sheet.requested_scale|default(none) %} style="width:{{ sheet.content_width }}px;zoom:{{ sheet.scale }}"{% endif %}>
       <colgroup>{% for width in sheet.width_percentages %}<col style="width:{{ width }}%">{% endfor %}</colgroup>
       {% if sheet.rows|selectattr('is_header')|list %}
       <thead>{% for row in sheet.rows if row.is_header %}

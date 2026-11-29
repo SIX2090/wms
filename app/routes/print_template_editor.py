@@ -157,8 +157,8 @@ class _GridSheetModel(BaseModel):
     upserts: list[tuple[int, int, object]] = []
     del_rows: list[int] = []
     styles: list[tuple[int, int, _CellStyleModel]] = []
-    col_widths: dict[str, float] = {}
-    row_heights: dict[str, float] = {}
+    col_widths: dict[str, float | None] = {}
+    row_heights: dict[str, float | None] = {}
     merges: list[_MergeModel] = []
     unmerges: list[tuple[int, int]] = []
 
@@ -202,12 +202,12 @@ class _GridSheetModel(BaseModel):
     def validate_dimensions(cls, v):
         value = v or {}
         if not isinstance(value, dict):
-            raise ValueError('尺寸必须是 {序号: 数值} 对象')
+            raise ValueError('尺寸必须是 {序号: 数值或 null} 对象')
         for k, dim in value.items():
             if not str(k).isdigit() or int(k) < 1:
                 raise ValueError('尺寸序号必须是正整数')
-            if isinstance(dim, bool) or not isinstance(dim, (int, float)) \
-                    or dim <= 0:
+            if dim is not None and (isinstance(dim, bool)
+                                    or not isinstance(dim, (int, float)) or dim <= 0):
                 raise ValueError('尺寸数值必须是正数')
         return value
 
@@ -251,11 +251,34 @@ def _model_for(prefix):
     }.get(prefix)
 
 
+def _template_scope(prefix, template):
+    if prefix in ('in_order', 'out_order'):
+        return prefix, ''
+    return template.target_type or '', template.target_code or ''
+
+
+def _template_report_columns(target_type, target_code):
+    """Reuse the blank-template schema lookup for reports with generated columns."""
+    if target_type != 'report' or not target_code.startswith('report_'):
+        return ()
+    from doc_print_excel import TABLE_EXCEL_PRINT_TYPES
+    if target_code in TABLE_EXCEL_PRINT_TYPES:
+        return ()
+    from routes.print_template_center import _report_columns_for_blank
+    result = _report_columns_for_blank(target_code[len('report_'):])
+    return result[1] if result else ()
+
+
 def _grid_page(prefix, template_id):
+    from print_preview import build_field_catalog
+
     model = _model_for(prefix)
     template = db.session.get(model, template_id)
     if template is None:
         return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
+    target_type, target_code = _template_scope(prefix, template)
+    fields = build_field_catalog(target_type, target_code,
+                                 report_columns=_template_report_columns(target_type, target_code))
     return render_template(
         'print_template_editor.html',
         template_id=template.id,
@@ -263,6 +286,7 @@ def _grid_page(prefix, template_id):
         is_default=bool(template.is_default),
         prefix=prefix,
         template_label=_META.get(prefix, {}).get('label', ''),
+        field_catalog=fields,
     )
 
 
@@ -314,13 +338,10 @@ def _preview_data(prefix, template_id):
     template = db.session.get(model, template_id)
     if template is None:
         return api_error('模板不存在', 404)
-    if prefix in ('in_order', 'out_order'):
-        target_type, target_code = prefix, ''
-    else:
-        target_type = getattr(template, 'target_type', '') or ''
-        target_code = getattr(template, 'target_code', '') or ''
+    target_type, target_code = _template_scope(prefix, template)
     try:
-        context = build_preview_context(target_type, target_code)
+        context = build_preview_context(target_type, target_code,
+                                        report_columns=_template_report_columns(target_type, target_code))
     except Exception as e:  # noqa: BLE001 预览数据失败不给 500 详情
         return api_error(f'预览数据生成失败：{e}', 400)
     return jsonify({

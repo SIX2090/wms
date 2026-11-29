@@ -798,6 +798,9 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         overrides['total_amount'] = sum(line.amount or 0 for line in order.lines)
     if target_code == 'adjustment' and order.status == 'cancelled':
         overrides['status'] = '已撤回'
+    if target_code == 'after_sale_out':
+        status = getattr(order, 'status', None)
+        overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
     print_order = _project(order, order_fields, overrides)
     if target_code == 'purchase_order':
         from app import build_purchase_order_execution

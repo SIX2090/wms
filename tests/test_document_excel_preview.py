@@ -83,13 +83,169 @@ def test_build_document_excel_preview_respects_fit_to_one_page():
     assert [c['text'] for c in pages[0]['cells']]==[f'R-{i}' for i in range(30)]
 
 
+def test_worksheet_print_paper():
+    from services.excel_print_layout import worksheet_print_paper
+
+    sheet = Workbook().active
+    sheet.page_setup.paperSize = 13
+    assert worksheet_print_paper(sheet) == ('B5', 'portrait', 182, 257)
+    sheet.page_setup.paperWidth = '120mm'
+    with pytest.raises(ValueError, match='自定义纸张尺寸无效'):
+        worksheet_print_paper(sheet)
+
+
+def test_worksheet_fixed_print_scale():
+    from services.excel_print_layout import worksheet_fixed_print_scale
+
+    sheet = Workbook().active
+    sheet.page_setup.scale = 60
+    assert worksheet_fixed_print_scale(sheet) == 0.6
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    assert worksheet_fixed_print_scale(sheet) is None
+    sheet.sheet_properties.pageSetUpPr.fitToPage = False
+    sheet.page_setup.scale = 500
+    with pytest.raises(ValueError, match='缩放比例无效'):
+        worksheet_fixed_print_scale(sheet)
+
+
+@pytest.mark.parametrize('paper_size,custom_size,orientation,expected', [
+    (13, None, 'portrait', ('B5', 182, 257)),
+    (13, None, 'landscape', ('B5', 257, 182)),
+    (9, ('12cm', '190mm'), 'portrait', ('custom', 120, 190)),
+    (None, ('4in', '540pt'), 'landscape', ('custom', 190.5, 101.6)),
+])
+def test_saved_paper_dimensions_are_used_in_document_preview(paper_size, custom_size, orientation, expected):
+    book = Workbook()
+    sheet = book.active
+    sheet['A1'] = '合成单据'
+    sheet.page_setup.paperSize = paper_size
+    sheet.page_setup.orientation = orientation
+    if custom_size:
+        sheet.page_setup.paperWidth, sheet.page_setup.paperHeight = custom_size
+
+    page = render(book)[0]
+
+    assert page['paper'] == expected[0]
+    assert (page['page_width'], page['page_height']) == pytest.approx(expected[1:])
+    assert page['orientation'] == orientation
+
+
+@pytest.mark.parametrize('percent', [60, 100, 150])
+def test_fixed_excel_scale_controls_zoom_and_pagination(percent):
+    book = Workbook()
+    sheet = book.active
+    sheet.page_setup.scale = percent
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 1
+    sheet.sheet_properties.pageSetUpPr.fitToPage = False
+    for row in range(1, 31):
+        sheet.cell(row, 1, f'R-{row}')
+        sheet.row_dimensions[row].height = 38
+
+    pages = render(book)
+
+    assert len(pages) == {60: 1, 100: 2, 150: 3}[percent]
+    assert all(page['scale'] == page['requested_scale'] == percent / 100 for page in pages)
+    assert [cell['text'] for page in pages for cell in page['cells']] == [f'R-{i}' for i in range(1, 31)]
+
+
+def test_preview_uses_page_setup_saved_by_the_editor_engine(tmp_path):
+    from print_fill import apply_print_template_grid, serialize_print_template_grid
+    from services.document_excel_preview import build_document_excel_preview
+
+    book = Workbook()
+    sheet = book.active
+    sheet['A1'] = '保存前的合成抬头'
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = sheet.page_setup.fitToHeight = 1
+    path = tmp_path / 'print-template.xlsx'
+    book.save(path)
+    setup = dict(size='custom', orient='landscape', w=120, h=190, mt=9, mb=5, ml=3, mr=4, scale=60)
+    updated = apply_print_template_grid(path, [{
+        'name': 'Sheet', 'page_setup': setup, 'upserts': [[1, 1, '保存后的合成抬头']],
+    }])
+    path.write_bytes(updated.getvalue())
+
+    assert serialize_print_template_grid(path)['sheets'][0]['page_setup'] == setup
+    page = build_document_excel_preview(updated)[0]
+    assert (page['page_width'], page['page_height'], page['scale']) == (190, 120, 0.6)
+    assert page['margins'] == pytest.approx({'top': 9, 'bottom': 5, 'left': 3, 'right': 4})
+    assert page['cells'][0]['text'] == '保存后的合成抬头'
+
+
+def test_fit_to_page_takes_precedence_over_inactive_fixed_scale():
+    book = Workbook()
+    sheet = book.active
+    for row in range(1, 26):
+        sheet.cell(row, 1, f'R-{row}')
+        sheet.row_dimensions[row].height = 55
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = sheet.page_setup.fitToHeight = 1
+    sheet.page_setup.scale = 30
+
+    pages = render(book)
+
+    assert len(pages) == 1
+    assert pages[0]['requested_scale'] is None
+    assert 0.30 < pages[0]['scale'] < 1
+
+
+def test_too_wide_fixed_scale_reports_clamp_and_keeps_all_columns():
+    book = Workbook()
+    sheet = book.active
+    sheet['A1'] = '左端'
+    sheet['B1'] = '右端'
+    sheet.column_dimensions['A'].width = sheet.column_dimensions['B'].width = 100
+    sheet.page_setup.scale = 100
+
+    page = render(book)[0]
+
+    assert page['requested_scale'] == 1
+    assert page['scale'] < page['requested_scale']
+    assert [cell['text'] for cell in page['cells']] == ['左端', '右端']
+    printable_width = page['page_width'] - page['margins']['left'] - page['margins']['right']
+    assert page['content_width'] * page['scale'] == pytest.approx(printable_width * 96 / 25.4)
+
+
+@pytest.mark.parametrize('custom_size,expected_paper,expected_dimension', [
+    (None, 'B5', (257, 182)),
+    (('120mm', '190mm'), 'custom', (190, 120)),
+])
+@pytest.mark.parametrize('filename', ['report.xlsx', 'builtin_report_inventory_default.xlsx'])
+def test_custom_report_template_reads_saved_paper_and_fixed_scale(tmp_path, custom_size,
+                                                                expected_paper, expected_dimension, filename):
+    from services.report_print_preview import build_report_print_preview
+
+    book = Workbook()
+    sheet = book.active
+    sheet['A1'] = '合成报表'
+    sheet['A2'] = '{item.code}'
+    sheet.page_setup.paperSize = 13
+    sheet.page_setup.orientation = 'landscape'
+    sheet.page_setup.scale = 60
+    if custom_size:
+        sheet.page_setup.paperWidth, sheet.page_setup.paperHeight = custom_size
+    template = tmp_path / filename
+    book.save(template)
+
+    preview = build_report_print_preview('合成报表', [{'field': 'code', 'title': '编码'}],
+                                         [{'code': 'M-1'}], template_path=template)[0]
+
+    assert preview['paper'] == expected_paper
+    assert (preview['page_width'], preview['page_height']) == expected_dimension
+    assert preview['requested_scale'] == preview['scale'] == 0.6
+    assert preview['content_width'] == sum(preview['widths']) > 0
+    assert [cell['text'] for row in preview['rows'] for cell in row['cells']] == ['合成报表', 'M-1']
+
+
 def test_build_document_excel_preview_preserves_date_format():
     from datetime import datetime
     book=Workbook();s=book.active;s['A1']=datetime(2026,11,7);s['A1'].number_format='yyyy年m月d日'
     assert render(book)[0]['cells'][0]['text']=='2026年11月7日'
 
 
-@pytest.mark.parametrize('fault',['formula','chart','multiple_areas','unknown_paper','oversized_merge'])
+@pytest.mark.parametrize('fault',['formula','chart','multiple_areas','unknown_paper','partial_custom_paper',
+                                 'invalid_scale','oversized_merge'])
 def test_build_document_excel_preview_blocks_inaccurate_or_unsupported_output(fault):
     book=Workbook();s=book.active;s['A1']='数据';s['B1']=1
     if fault=='formula':s['A2']='=SUM(B1:B1)'
@@ -98,6 +254,8 @@ def test_build_document_excel_preview_blocks_inaccurate_or_unsupported_output(fa
         s.add_chart(BarChart(),'C1')
     elif fault=='multiple_areas':s.print_area=['A1:B2','D1:E2']
     elif fault=='unknown_paper':s.page_setup.paperSize='99'
+    elif fault=='partial_custom_paper':s.page_setup.paperWidth='120mm'
+    elif fault=='invalid_scale':s.page_setup.scale=500
     else:
         s.merge_cells('A1:A150')
         for row in range(1,151):s.row_dimensions[row].height=30

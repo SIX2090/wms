@@ -16,6 +16,100 @@ from __future__ import annotations
 from datetime import datetime
 
 
+_LEGACY_HEADER_FIELDS = {
+    'in_order': (
+        ('入库单号', 'order_no'), ('日期', 'date'), ('供应商', 'supplier.name'),
+        ('供应商联系人', 'supplier.contact'), ('供应商电话', 'supplier.phone'),
+        ('供应商地址', 'supplier.address'), ('客户', 'customer'),
+        ('仓库', 'warehouse'), ('库位', 'location'), ('用途', 'purpose'),
+        ('备注', 'remark'), ('制单人', 'operator.username'),
+    ),
+    'out_order': (
+        ('出库单号', 'order_no'), ('日期', 'date'), ('客户／领用单位', 'customer'),
+        ('仓库', 'warehouse'), ('库位', 'location'), ('用途', 'purpose'),
+        ('领料人', 'picker'), ('备注', 'remark'), ('制单人', 'operator.username'),
+    ),
+}
+_LEGACY_ITEM_FIELDS = (
+    ('物料编码', 'material.code'), ('物料名称', 'material.name'),
+    ('规格', 'material.spec'), ('品牌', 'material.brand'), ('单位', 'material.unit.name'),
+    ('数量', 'quantity'), ('单价', 'price'), ('金额', 'amount'),
+    ('合同编号', 'contract_no'), ('工程名称', 'project_name'), ('明细备注', 'remark'),
+)
+_INBOUND_ITEM_FIELDS = (('批次号', 'batch_no'), ('有效期', 'expiry_date'), ('箱号', 'box_no'))
+
+# Optional print fields are not additional columns in the existing built-in layouts.
+_EXTRA_DOCUMENT_FIELDS = {
+    'after_sale_out': ((('库位', 'location'), ('制单人', 'operator.username')),
+                       (('工程名称', 'project_name'),)),
+    'purchase_request': ((), (('工程名称', 'project_name'),)),
+}
+
+
+def _document_fields(target_code, spec):
+    extra_header, extra_items = _EXTRA_DOCUMENT_FIELDS.get(target_code, ((), ()))
+    detail_fields = tuple((label, path) for label, path, _ in spec['columns'])
+    return tuple(spec['header']) + extra_header, detail_fields + extra_items
+
+
+def _table_fields(spec):
+    fields = {}
+    for sheet in spec['sheets']:
+        for label, path, _ in sheet['columns']:
+            fields.setdefault(path, label)
+    return [(label, path) for path, label in fields.items()]
+
+
+def _dynamic_report_fields(columns):
+    from print_display import _field_paths
+
+    allowed = _field_paths('item')
+    return [(column['title'], column['field']) for column in columns if column['field'] in allowed]
+
+
+def build_field_catalog(target_type: str, target_code: str, *, report_columns=()) -> list[dict]:
+    """Suggest public fields used by this template type, without changing legacy validation."""
+    from doc_print_excel import (DOC_EXCEL_PRINT_TYPES, LABEL_EXCEL_PRINT_TYPES,
+                                 TABLE_EXCEL_PRINT_TYPES)
+    order_fields, item_fields, totals = (), (), ()
+    group = '明细'
+    image_fields = []
+    if target_type in _LEGACY_HEADER_FIELDS:
+        order_fields = _LEGACY_HEADER_FIELDS[target_type]
+        item_fields = _LEGACY_ITEM_FIELDS + (_INBOUND_ITEM_FIELDS if target_type == 'in_order' else ())
+        totals = ('quantity', 'amount')
+    elif target_type == 'document' and target_code in DOC_EXCEL_PRINT_TYPES:
+        spec = DOC_EXCEL_PRINT_TYPES[target_code]
+        order_fields, item_fields = _document_fields(target_code, spec)
+        totals = spec['totals']
+    elif target_type in ('report', 'list'):
+        spec = TABLE_EXCEL_PRINT_TYPES.get(target_code)
+        group = '报表' if target_type == 'report' else '明细'
+        if spec and spec['target_type'] == target_type:
+            item_fields = _table_fields(spec)
+        elif target_type == 'report':
+            item_fields = _dynamic_report_fields(report_columns)
+    elif target_type == 'label' and target_code in LABEL_EXCEL_PRINT_TYPES:
+        spec = LABEL_EXCEL_PRINT_TYPES[target_code]
+        group = '标签'
+        item_fields = [(label, path) for label, path, _ in spec['columns']]
+        barcode_label, barcode_path, _ = spec['barcode_column']
+        item_fields.append((barcode_label + '文字', barcode_path))
+        image_fields.append({'label': barcode_label + '图片', 'value': '{img_barcode:item.' + barcode_path + '}',
+                             'group': group})
+
+    catalog = [{'label': label, 'value': f'{{{scope}.{path}}}', 'group': section}
+               for scope, section, fields in (('order', '单据', order_fields), ('item', group, item_fields))
+               for label, path in fields]
+    catalog.extend(image_fields)
+    if 'quantity' in totals:
+        catalog.append({'label': '合计数量', 'value': '{total_quantity}', 'group': '汇总'})
+    if 'amount' in totals:
+        catalog.append({'label': '合计金额', 'value': '{total_amount}', 'group': '汇总'})
+    catalog.append({'label': '打印日期', 'value': '{print_date}', 'group': '汇总'})
+    return catalog
+
+
 def _set_path(target: dict, path: str, value) -> None:
     """按 a.b.c 路径把值写入嵌套 dict。"""
     parts = path.split('.')
@@ -43,12 +137,12 @@ def _sample_value_for_path(path: str, idx: int):
         return '深圳市南山区示例路 1 号'
     if 'customer' in path:
         return '示例客户公司'
+    if leaf == 'contract_no':
+        return 'HT20260825001'
     if leaf.endswith('_no') or leaf in ('order_no', 'check_no', 'transfer_no',
                                         'req_no', 'issue_no', 'receive_no',
                                         'adjustment_no'):
         return f'DJ20260825{idx:03d}'
-    if leaf == 'contract_no':
-        return 'HT20260825001'
     if leaf == 'project_name':
         return '示例工程项目'
     if 'date' in leaf or leaf == 'deadline':
@@ -133,6 +227,7 @@ def _inout_order_preview():
         'picker': '张三',
         'operator': {'username': 'admin'},
         'warehouse': '主仓库',
+        'location': 'A-01-01',
     }
     items = []
     for idx in range(1, 4):
@@ -142,6 +237,7 @@ def _inout_order_preview():
                          'unit': {'name': '个'}},
             'quantity': 10, 'price': 12.5, 'amount': 125.0,
             'contract_no': 'HT20260825001', 'project_name': '示例工程项目',
+            'batch_no': f'PC{idx:04d}', 'expiry_date': today, 'box_no': f'{idx:04d}',
             'remark': '示例备注',
             'barcode': f'6901234{idx:05d}', 'code': f'6901234{idx:05d}',
         })
@@ -150,7 +246,7 @@ def _inout_order_preview():
             'print_date': today, 'today': today}
 
 
-def build_preview_context(target_type: str, target_code: str) -> dict:
+def build_preview_context(target_type: str, target_code: str, *, report_columns=()) -> dict:
     """按模板归属类型生成打印预览示例上下文。
 
     target_type: document / list / report / label / in_order / out_order
@@ -166,17 +262,17 @@ def build_preview_context(target_type: str, target_code: str) -> dict:
         from doc_print_excel import DOC_EXCEL_PRINT_TYPES
         spec = DOC_EXCEL_PRINT_TYPES.get(target_code)
         if spec:
-            for _, path in spec.get('header', []):
+            header_fields, detail_fields = _document_fields(target_code, spec)
+            for _, path in header_fields:
                 _set_path(order, path, _sample_value_for_path(path, 1))
-            item_paths = [path for _, path, _w in spec.get('columns', [])]
+            item_paths = [path for _, path in detail_fields]
     elif target_type in ('list', 'report'):
         from doc_print_excel import TABLE_EXCEL_PRINT_TYPES
         spec = TABLE_EXCEL_PRINT_TYPES.get(target_code)
-        if spec:
-            for sheet in spec.get('sheets', []):
-                for _, path, _w in sheet.get('columns', []):
-                    if path not in item_paths:
-                        item_paths.append(path)
+        if spec and spec['target_type'] == target_type:
+            item_paths = [path for _, path in _table_fields(spec)]
+        elif target_type == 'report':
+            item_paths = [path for _, path in _dynamic_report_fields(report_columns)]
     elif target_type == 'label':
         from doc_print_excel import LABEL_EXCEL_PRINT_TYPES
         spec = LABEL_EXCEL_PRINT_TYPES.get(target_code)

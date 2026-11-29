@@ -8,6 +8,13 @@ import unicodedata
 from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 from PIL import ImageFont
 
+_PRINT_PAPERS = {
+    1: ('Letter', 215.9, 279.4), 5: ('Legal', 215.9, 355.6),
+    8: ('A3', 297, 420), 9: ('A4', 210, 297), 11: ('A5', 148, 210),
+    13: ('B5', 182, 257),  # Excel code 13 is B5 (JIS).
+}
+_MEASURE_MM = {'mm': 1, 'cm': 10, 'in': 25.4, 'pt': 25.4 / 72, 'pc': 25.4 / 6, 'pi': 25.4 / 6}
+
 _FONT_FILES = {
     '宋体': ('simsun.ttc', 'simsun.ttc'), 'simsun': ('simsun.ttc', 'simsun.ttc'),
     '新宋体': ('simsun.ttc', 'simsun.ttc'), 'nsimsun': ('simsun.ttc', 'simsun.ttc'),
@@ -17,6 +24,44 @@ _FONT_FILES = {
     'calibri': ('calibri.ttf', 'calibrib.ttf'), 'arial': ('arial.ttf', 'arialbd.ttf'),
     'times new roman': ('times.ttf', 'timesbd.ttf'),
 }
+
+
+def _paper_measure_mm(value):
+    match = re.fullmatch(r'(\d+(?:\.\d*)?|\.\d+)(mm|cm|in|pt|pc|pi)', value or '')
+    if match:
+        length = float(match[1]) * _MEASURE_MM[match[2]]
+        if math.isfinite(length) and length > 0:
+            return length
+    raise ValueError('模板自定义纸张尺寸无效，请核对宽度和高度')
+
+
+def worksheet_print_paper(sheet):
+    """Read the printed paper geometry, with custom measures taking precedence."""
+    setup = sheet.page_setup
+    if setup.paperWidth is not None or setup.paperHeight is not None:
+        paper = 'custom'
+        width = _paper_measure_mm(setup.paperWidth)
+        height = _paper_measure_mm(setup.paperHeight)
+    else:
+        spec = _PRINT_PAPERS.get(setup.paperSize or 9)
+        if spec is None:
+            raise ValueError('模板纸张规格暂不支持浏览器打印，请使用 Excel 文件打印')
+        paper, width, height = spec
+    orientation = 'landscape' if setup.orientation == 'landscape' else 'portrait'
+    if orientation == 'landscape':
+        width, height = height, width
+    return paper, orientation, width, height
+
+
+def worksheet_fixed_print_scale(sheet):
+    """Use the Excel percentage only when fixed-scale mode is active."""
+    setup = sheet.page_setup
+    properties = sheet.sheet_properties.pageSetUpPr
+    if (properties and properties.fitToPage) or not setup.scale:
+        return None
+    if not 10 <= setup.scale <= 400:
+        raise ValueError('模板打印缩放比例无效，请检查 Excel 页面设置')
+    return setup.scale / 100
 
 
 @lru_cache(maxsize=32)

@@ -4,32 +4,8 @@
     const BASE_URL = '/' + PREFIX + '_print_template/' + TEMPLATE_ID + '/grid';
     const PREVIEW_URL = '/' + PREFIX + '_print_template/' + TEMPLATE_ID + '/preview_data';
 
-    // 常用占位符（供速插）。label 是中文含义（chip 显示用），
-    // value 是实际插入单元格的模板变量（改 value 会导致模板引擎取不到数据）
-    const PLACEHOLDERS = [
-        { label: '单号', value: '{order.order_no}' },
-        { label: '日期', value: '{order.date}' },
-        { label: '供应商', value: '{order.supplier.name}' },
-        { label: '客户', value: '{order.customer}' },
-        { label: '用途', value: '{order.purpose}' },
-        { label: '备注', value: '{order.remark}' },
-        { label: '领料人', value: '{order.picker}' },
-        { label: '操作人', value: '{order.operator.username}' },
-        { label: '合计数量', value: '{total_quantity}' },
-        { label: '合计金额', value: '{total_amount}' },
-        { label: '打印日期', value: '{print_date}' },
-        { label: '物料编码', value: '{item.material.code}' },
-        { label: '物料名称', value: '{item.material.name}' },
-        { label: '规格', value: '{item.material.spec}' },
-        { label: '品牌', value: '{item.material.brand}' },
-        { label: '单位', value: '{item.material.unit.name}' },
-        { label: '数量', value: '{item.quantity}' },
-        { label: '单价', value: '{item.price}' },
-        { label: '金额', value: '{item.amount}' },
-        { label: '合同号', value: '{item.contract_no}' },
-        { label: '项目名', value: '{item.project_name}' },
-        { label: '明细备注', value: '{item.remark}' },
-    ];
+    const FIELD_CATALOG = window.__PRINT_EDITOR_CONFIG__.fields || [];
+    const FIELD_LABELS = new Map(FIELD_CATALOG.map(field => [field.value, field.label]));
 
     /* ================================================================
      * 数据模型驱动引擎（PRINT-TEMPLATE-F06 v2）
@@ -44,10 +20,13 @@
     let selA = null, selF = null; // 选区锚点/焦点 {r,c}（0 基）
     let selecting = false, editCtx = null, editSnapshot = null;
     let clip = null;              // 内部剪贴板
+    const CLIPBOARD_TYPE = 'application/x-wms-template-grid';
+    const clipboardSession = window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random();
+    let clipboardSequence = 0;
     let previewCtx = null;
     let saveInFlight = false;
     const pageCfg = { size: 'A4', orient: 'portrait', w: 210, h: 297, mt: 12, mb: 12, ml: 12, mr: 12, scale: 100 };
-    const PAPER = { A4: [210, 297], A5: [148, 210], B5: [176, 250] };
+    const PAPER = { A4: [210, 297], A5: [148, 210], B5: [182, 257] };
 
     const gridTable = document.getElementById('gridTable');
     const keyTrap = document.getElementById('keyTrap');
@@ -58,7 +37,14 @@
     function colLetter(n) { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
     function wuToPx(w) { return Math.round(w * 7 + 5); }   // Excel 列宽单位 → px（与预览一致）
     function huToPx(h) { return Math.round(h * 4 / 3); }   // 行高磅值 → px
+    function columnWidth(st, column) { return st.cols[column].wu ?? st.defaultWidth ?? 8.43; }
     function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+    function cellDisplay(text) {
+        return text.replace(/\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g, (token, double, single) => {
+            const label = FIELD_LABELS.get('{' + (double || single) + '}');
+            return label ? '〈' + label + '〉' : token;
+        });
+    }
     function stableStringify(obj) {
         if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
         const keys = Object.keys(obj).sort();
@@ -83,8 +69,9 @@
         merges.forEach(m => { R0 = Math.max(R0, m.row + m.rowspan - 1); C0 = Math.max(C0, m.col + m.colspan - 1); });
         (sheet.cells || []).forEach(cl => { R0 = Math.max(R0, cl.row); C0 = Math.max(C0, cl.col); });
         R0 = Math.max(R0, 8); C0 = Math.max(C0, 6);
-        const st = { cols: [], rows: [] };
-        for (let c = 1; c <= C0; c++) st.cols.push({ wu: (sheet.col_widths || {})[String(c)] || 8.43 });
+        const st = { cols: [], rows: [], defaultWidth: sheet.default_col_width || 8.43,
+            defaultHeight: sheet.default_row_height || 15 };
+        for (let c = 1; c <= C0; c++) st.cols.push({ wu: (sheet.col_widths || {})[String(c)] ?? null });
         for (let r = 1; r <= R0; r++) {
             const row = { hu: (sheet.row_heights || {})[String(r)] || 0, cells: [] };
             for (let c = 1; c <= C0; c++) row.cells.push(newCell());
@@ -151,7 +138,7 @@
 
     function render() {
         let html = '<colgroup><col style="width:42px">';
-        S.cols.forEach(c => { html += '<col style="width:' + wuToPx(c.wu) + 'px">'; });
+        S.cols.forEach((_, c) => { html += '<col style="width:' + wuToPx(columnWidth(S, c)) + 'px">'; });
         html += '</colgroup><thead><tr><th class="corner" title="全选"></th>';
         S.cols.forEach((_, c) => { html += '<th class="colh" data-c="' + c + '" title="选中整列">' + colLetter(c) + '</th>'; });
         html += '</tr></thead><tbody>';
@@ -163,7 +150,7 @@
                 const span = (cell.rs > 1 ? ' rowspan="' + cell.rs + '"' : '') + (cell.cs > 1 ? ' colspan="' + cell.cs + '"' : '');
                 const css = styleToCssText(cell.s);
                 html += '<td class="cell" data-r="' + r + '" data-c="' + c + '"' + span +
-                    (css ? ' style="' + css + '"' : '') + '>' + escapeHtml(cell.t) + '</td>';
+                    (css ? ' style="' + css + '"' : '') + '>' + escapeHtml(cellDisplay(cell.t)) + '</td>';
             });
             html += '</tr>';
         });
@@ -179,16 +166,16 @@
     }
     function renderSelection() {
         gridTable.querySelectorAll('td.sel').forEach(td => td.classList.remove('sel'));
-        const rect = normSel(); if (!rect) return;
-        const ae = document.activeElement;
-        if (!editCtx && ae !== keyTrap && !/^(INPUT|SELECT|TEXTAREA)$/.test(ae ? ae.tagName : '')) keyTrap.focus();
-        gridTable.querySelectorAll('td.cell').forEach(td => {
-            const r = +td.dataset.r, c = +td.dataset.c;
-            const cell = S.rows[r].cells[c];
-            if (r + cell.rs - 1 >= rect.r1 && r <= rect.r2 && c + cell.cs - 1 >= rect.c1 && c <= rect.c2)
-                td.classList.add('sel');
-        });
-        syncToolbar();
+        const rect = normSel();
+        if (rect) {
+            gridTable.querySelectorAll('td.cell').forEach(td => {
+                const r = +td.dataset.r, c = +td.dataset.c;
+                const cell = S.rows[r].cells[c];
+                if (r + cell.rs - 1 >= rect.r1 && r <= rect.r2 && c + cell.cs - 1 >= rect.c1 && c <= rect.c2)
+                    td.classList.add('sel');
+            });
+        }
+        syncToolbar(rect);
     }
     function selectedCells() {
         const rect = normSel(); if (!rect) return [];
@@ -202,12 +189,14 @@
 
     /* ==================== 撤销/重做（按工作表） ==================== */
     function pushHistory() {
+        if (clip?.cut) clip = null;
         undoStack.push(structuredClone(S));
         if (undoStack.length > 100) undoStack.shift();
         redoStack.length = 0;
         refreshDirty();
     }
     function afterRestore() {
+        if (clip?.cut) clip = null;
         Object.assign(pageCfg, S.page_setup || pageCfg);
         applyPageStyle();
         if (selA) {
@@ -299,7 +288,7 @@
             const nc = newCell(); if (covMark[r]) nc.cov = covMark[r];
             row.cells.splice(at, 0, nc);
         });
-        S.cols.splice(at, 0, { wu: 8.43 });
+        S.cols.splice(at, 0, { wu: null });
         eachCell(cell => { if (cell.cov && cell.cov[1] >= at) cell.cov = [cell.cov[0], cell.cov[1] + 1]; });
     }
     function deleteCol(c) {
@@ -395,7 +384,8 @@
         const r = +td.dataset.r, c = +td.dataset.c;
         const cell = S.rows[r].cells[c];
         editCtx = { r, c, td };
-        if (clear) { cell.t = ''; td.textContent = ''; }
+        if (clear) cell.t = '';
+        td.textContent = cell.t;
         td.contentEditable = 'true';
         td.focus();
         const range = document.createRange(); range.selectNodeContents(td); range.collapse(false);
@@ -406,8 +396,11 @@
         if (!editCtx) return;
         const { r, c, td } = editCtx;
         td.contentEditable = 'false';
-        S.rows[r].cells[c].t = td.innerText.replace(/\n+$/, '');
-        if (editSnapshot && editSnapshot.rows[r].cells[c].t !== S.rows[r].cells[c].t) {
+        const cell = S.rows[r].cells[c];
+        cell.t = td.innerText.replace(/\n+$/, '');
+        td.textContent = cellDisplay(cell.t);
+        if (editSnapshot && editSnapshot.rows[r].cells[c].t !== cell.t) {
+            if (clip?.cut) clip = null;
             undoStack.push(editSnapshot);
             if (undoStack.length > 100) undoStack.shift();
             redoStack.length = 0;
@@ -419,7 +412,8 @@
     function cancelEdit() {
         if (!editCtx) return;
         const { r, c, td } = editCtx;
-        if (editSnapshot) { S.rows[r].cells[c].t = editSnapshot.rows[r].cells[c].t; td.textContent = S.rows[r].cells[c].t; }
+        if (editSnapshot) S.rows[r].cells[c].t = editSnapshot.rows[r].cells[c].t;
+        td.textContent = cellDisplay(S.rows[r].cells[c].t);
         editSnapshot = null;
         td.contentEditable = 'false';
         editCtx = null;
@@ -448,6 +442,7 @@
             else if (th.classList.contains('colh')) { const c = +th.dataset.c; selA = { r: 0, c }; selF = { r: R() - 1, c }; }
             else if (th.classList.contains('rowh')) { const r = +th.dataset.r; selA = { r, c: 0 }; selF = { r, c: C() - 1 }; }
             renderSelection();
+            keyTrap.focus();
             e.preventDefault();
             return;
         }
@@ -459,6 +454,7 @@
         if (e.shiftKey && selA) selF = { r, c };
         else { selA = { r, c }; selF = { r, c }; selecting = true; }
         renderSelection();
+        keyTrap.focus();
         e.preventDefault();
     });
     gridTable.addEventListener('mouseover', e => {
@@ -472,9 +468,12 @@
         const td = e.target.closest('td'); if (td) enterEdit(td, false);
     });
 
+    function isGridEvent(e) { return e.target === keyTrap || gridTable.contains(e.target); }
+
     document.addEventListener('keydown', e => {
+        if (e.defaultPrevented || e.isComposing || !isGridEvent(e)) return;
         if (editCtx) {
-            if (e.key === 'Escape') { cancelEdit(); render(); }
+            if (e.key === 'Escape') { cancelEdit(); render(); keyTrap.focus(); e.preventDefault(); }
             return;
         }
         if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -512,6 +511,7 @@
                 selA = selF = { r, c };
                 renderSelection();
             }
+            if (!editCtx) keyTrap.focus();
         }
         e.preventDefault();
         ctxmenu.style.display = 'block';
@@ -538,7 +538,7 @@
         return lines.join('\n');
     }
     function setInternalClip(rect, cut) {
-        clip = { cut, rect: { ...rect }, cells: [] };
+        clip = { cut, rect: { ...rect }, cells: [], id: clipboardSession + ':' + (++clipboardSequence) };
         for (let r = rect.r1; r <= rect.r2; r++) {
             const row = [];
             for (let c = rect.c1; c <= rect.c2; c++) {
@@ -548,6 +548,25 @@
             }
             clip.cells.push(row);
         }
+    }
+    function clipboardRect(rect) {
+        const bounds = { ...rect };
+        let expanded;
+        do {
+            expanded = false;
+            eachCell((cell, r, c) => {
+                if (cell.cov || (cell.rs === 1 && cell.cs === 1)) return;
+                const endRow = r + cell.rs - 1, endCol = c + cell.cs - 1;
+                if (endRow < bounds.r1 || r > bounds.r2 || endCol < bounds.c1 || c > bounds.c2) return;
+                if (r >= bounds.r1 && endRow <= bounds.r2 && c >= bounds.c1 && endCol <= bounds.c2) return;
+                bounds.r1 = Math.min(bounds.r1, r);
+                bounds.r2 = Math.max(bounds.r2, endRow);
+                bounds.c1 = Math.min(bounds.c1, c);
+                bounds.c2 = Math.max(bounds.c2, endCol);
+                expanded = true;
+            });
+        } while (expanded);
+        return bounds;
     }
     function unmergeRegion(rect) {
         eachCell((cell, r, c) => {
@@ -567,20 +586,20 @@
             for (let c = rect.c1; c <= rect.c2; c++)
                 S.rows[r].cells[c] = newCell();
     }
-    function pasteInternal() {
-        const rect = normSel(); if (!rect || !clip) return;
+    function pasteInternal(source) {
+        const rect = normSel(); if (!rect) return;
         const r0 = rect.r1, c0 = rect.c1;
-        const pr = clip.cells.length, pc = clip.cells[0].length;
+        const pr = source.cells.length, pc = source.cells[0].length;
         pushHistory();
+        if (source.cut) clearRegion(source.rect);
         while (R() < r0 + pr) insertRow(R());
         while (C() < c0 + pc) insertCol(C());
         unmergeRegion({ r1: r0, c1: c0, r2: r0 + pr - 1, c2: c0 + pc - 1 });
         for (let i = 0; i < pr; i++) for (let j = 0; j < pc; j++) {
-            const nc = structuredClone(clip.cells[i][j]);
+            const nc = structuredClone(source.cells[i][j]);
             if (nc.cov) nc.cov = [r0 + nc.cov[0], c0 + nc.cov[1]];
             S.rows[r0 + i].cells[c0 + j] = nc;
         }
-        if (clip.cut) { clearRegion(clip.rect); clip = null; }
         selA = { r: r0, c: c0 }; selF = { r: r0 + pr - 1, c: c0 + pc - 1 };
         render();
     }
@@ -597,25 +616,27 @@
         selA = { r: r0, c: c0 }; selF = { r: r0 + rows.length - 1, c: c0 + maxC - 1 };
         render();
     }
-    document.addEventListener('copy', e => {
-        if (editCtx) return;
-        const rect = normSel(); if (!rect || !e.clipboardData) return;
+    function copyGridSelection(e, cut) {
+        if (e.defaultPrevented || editCtx || !isGridEvent(e)) return;
+        const selected = normSel(); if (!selected || !e.clipboardData) return;
+        const rect = clipboardRect(selected);
+        setInternalClip(rect, cut);
         e.clipboardData.setData('text/plain', buildTSV(rect));
-        setInternalClip(rect, false);
+        e.clipboardData.setData(CLIPBOARD_TYPE, clip.id);
         e.preventDefault();
-    });
-    document.addEventListener('cut', e => {
-        if (editCtx) return;
-        const rect = normSel(); if (!rect || !e.clipboardData) return;
-        e.clipboardData.setData('text/plain', buildTSV(rect));
-        setInternalClip(rect, true);
-        e.preventDefault();
-    });
+    }
+    document.addEventListener('copy', e => copyGridSelection(e, false));
+    document.addEventListener('cut', e => copyGridSelection(e, true));
     document.addEventListener('paste', e => {
-        if (editCtx) return;
-        const rect = normSel(); if (!rect) return;
-        if (clip) { pasteInternal(); e.preventDefault(); return; }
-        const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (e.defaultPrevented || editCtx || !isGridEvent(e) || !normSel() || !e.clipboardData) return;
+        // Use stored cell formats only if this paste still carries this exact copy/cut marker.
+        if (clip && e.clipboardData.getData(CLIPBOARD_TYPE) === clip.id) {
+            pasteInternal(clip);
+            e.preventDefault();
+            return;
+        }
+        clip = null;
+        const text = e.clipboardData.getData('text/plain');
         if (text) { pasteTSV(text); e.preventDefault(); }
     });
 
@@ -674,7 +695,7 @@
     document.getElementById('btnColW').onclick = () => {
         const rect = normSel(); if (!rect) return toast('请先选中单元格/列', 'warning');
         const w = +document.getElementById('tbColWidth').value;
-        if (!w || w <= 0) return toast('请输入有效列宽（Excel 宽度单位，如 8.43）', 'warning');
+        if (!(w >= 1 && w <= 200)) return toast('请输入 1–200 之间的列宽', 'warning');
         pushHistory();
         for (let c = rect.c1; c <= rect.c2; c++) S.cols[c].wu = w;
         render();
@@ -682,12 +703,26 @@
     document.getElementById('btnRowH').onclick = () => {
         const rect = normSel(); if (!rect) return toast('请先选中单元格/行', 'warning');
         const h = +document.getElementById('tbRowHeight').value;
-        if (!h || h <= 0) return toast('请输入有效行高（磅）', 'warning');
+        if (!(h >= 1 && h <= 500)) return toast('请输入 1–500 磅的行高', 'warning');
         pushHistory();
         for (let r = rect.r1; r <= rect.r2; r++) S.rows[r].hu = h;
         render();
     };
-    function syncToolbar() {
+    function syncSizeInput(id, sizes) {
+        const input = document.getElementById(id);
+        const values = new Set(sizes);
+        input.placeholder = values.size > 1 ? '尺寸不同' : '';
+        if (document.activeElement !== input) input.value = values.size === 1 ? String(sizes[0]) : '';
+    }
+    function syncToolbar(rect) {
+        const selectionInfo = document.querySelector('#selectionInfo');
+        if (selectionInfo) {
+            const first = rect && colLetter(rect.c1) + (rect.r1 + 1);
+            const last = rect && colLetter(rect.c2) + (rect.r2 + 1);
+            selectionInfo.textContent = !rect ? '未选中单元格' : first === last ? first : first + ':' + last;
+        }
+        syncSizeInput('tbColWidth', rect ? S.cols.slice(rect.c1, rect.c2 + 1).map((_, i) => columnWidth(S, rect.c1 + i)) : []);
+        syncSizeInput('tbRowHeight', rect ? S.rows.slice(rect.r1, rect.r2 + 1).map(row => row.hu || S.defaultHeight) : []);
         const cells = selectedCells(); if (!cells.length) return;
         const s = cells[0].s || {};
         document.getElementById('tbBold').classList.toggle('active', !!s.bold);
@@ -696,23 +731,39 @@
         document.getElementById('tbWrap').classList.toggle('active', !!s.wrap);
         ['left', 'center', 'right'].forEach(v => document.getElementById('tbH' + v[0].toUpperCase() + v.slice(1)).classList.toggle('active', s.h_align === v));
         [['tbVTop', 'top'], ['tbVCenter', 'center'], ['tbVBottom', 'bottom']].forEach(([id, v]) => document.getElementById(id).classList.toggle('active', s.v_align === v));
-        if (s.font_size) document.getElementById('tbFontSize').value = s.font_size;
-        if (s.font_name) document.getElementById('tbFontName').value = s.font_name;
+        document.getElementById('tbFontSize').value = s.font_size || '';
+        document.getElementById('tbFontName').value = s.font_name || '';
     }
 
     /* ==================== 占位符 ==================== */
     function buildPlaceholders() {
         const wrap = document.getElementById('phChips');
         wrap.innerHTML = '';
-        PLACEHOLDERS.forEach(function(p) {
-            const chip = document.createElement('span');
+        const groups = new Map();
+        FIELD_CATALOG.forEach(function(p) {
+            if (!groups.has(p.group)) {
+                const row = document.createElement('div');
+                row.className = 'editor-field-group';
+                const label = document.createElement('strong');
+                label.className = 'small text-muted';
+                label.textContent = p.group;
+                row.appendChild(label);
+                const buttons = document.createElement('div');
+                buttons.className = 'field-options';
+                row.appendChild(buttons);
+                wrap.appendChild(row);
+                groups.set(p.group, buttons);
+            }
+            const chip = document.createElement('button');
+            chip.type = 'button';
             chip.className = 'ph-chip';
             chip.textContent = p.label;
-            chip.title = p.value + '：点击插入到当前编辑的单元格';
+            chip.title = p.value;
             chip.onmousedown = function(e) { e.preventDefault(); };
             chip.onclick = function() { insertPlaceholder(p.value); };
-            wrap.appendChild(chip);
+            groups.get(p.group).appendChild(chip);
         });
+        if (!groups.size) wrap.textContent = '这个模板没有可速插的字段。';
     }
     function insertPlaceholder(p) {
         if (editCtx) {
@@ -760,7 +811,9 @@
                 return { name: sh.name, S: st, orig: structuredClone(st), undo: [], redo: [] };
             });
             if (!sheets.length) {
-                const st = { cols: Array.from({ length: 9 }, () => ({ wu: 8.43 })), rows: Array.from({ length: 8 }, () => ({ hu: 0, cells: Array.from({ length: 9 }, newCell) })) };
+                const st = { defaultWidth: 8.43, defaultHeight: 15,
+                    cols: Array.from({ length: 9 }, () => ({ wu: null })),
+                    rows: Array.from({ length: 8 }, () => ({ hu: 0, cells: Array.from({ length: 9 }, newCell) })) };
                 sheets = [{ name: 'Sheet1', S: st, orig: structuredClone(st), undo: [], redo: [] }];
             }
             activeIdx = 0;
@@ -829,16 +882,16 @@
             if (stableStringify(os) !== stableStringify(ns)) styles.push([r, c, stylePatch(os, ns)]);
         }
         const col_widths = {};
-        for (let c = 1; c <= FC; c++) {
-            const wu = N.cols[c - 1].wu;
-            const ow = c <= OC ? O.cols[c - 1].wu : null;
-            if (wu && wu !== ow) col_widths[String(c)] = wu;
+        for (let c = 1; c <= MC; c++) {
+            const wu = N.cols[c - 1]?.wu ?? null;
+            const ow = O.cols[c - 1]?.wu ?? null;
+            if (wu !== ow) col_widths[String(c)] = wu;
         }
         const row_heights = {};
-        for (let r = 1; r <= FR; r++) {
-            const hu = N.rows[r - 1].hu;
-            const oh = r <= OR ? O.rows[r - 1].hu : 0;
-            if (hu && hu !== oh) row_heights[String(r)] = hu;
+        for (let r = 1; r <= MR; r++) {
+            const hu = N.rows[r - 1]?.hu || null;
+            const oh = O.rows[r - 1]?.hu || null;
+            if (hu !== oh) row_heights[String(r)] = hu;
         }
         const oMerges = mergeList(O), nMerges = mergeList(N);
         const key = m => m.row + ':' + m.col + ':' + m.rowspan + ':' + m.colspan;
@@ -886,11 +939,11 @@
     document.getElementById('btnSave').onclick = onSave;
 
     /* ==================== 页面设置 ==================== */
-    function pageDims() { return pageCfg.orient === 'portrait' ? [pageCfg.w, pageCfg.h] : [pageCfg.h, pageCfg.w]; }
-    function applyPageStyle() {
+    function pageDims(cfg = pageCfg) { return cfg.orient === 'portrait' ? [cfg.w, cfg.h] : [cfg.h, cfg.w]; }
+    function applyPageStyle(extraRules = '') {
         const [w, h] = pageDims();
         document.getElementById('pageStyle').textContent =
-            '@page{size:' + w + 'mm ' + h + 'mm;margin:' + pageCfg.mt + 'mm ' + pageCfg.mr + 'mm ' + pageCfg.mb + 'mm ' + pageCfg.ml + 'mm;}';
+            '@page{size:' + w + 'mm ' + h + 'mm;margin:' + pageCfg.mt + 'mm ' + pageCfg.mr + 'mm ' + pageCfg.mb + 'mm ' + pageCfg.ml + 'mm;}' + extraRules;
     }
     const pageModal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('pageModal'));
     document.getElementById('btnPageSetup').onclick = () => {
@@ -908,18 +961,25 @@
     };
     document.getElementById('btnPageOk').onclick = () => {
         if (!S) return toast('模板尚未加载完成', 'warning');
+        const size = document.getElementById('pgSize').value;
+        const orient = document.getElementById('pgOrient').value;
+        const [w, h] = size === 'custom' ? ['pgW', 'pgH'].map(id => +document.getElementById(id).value) : PAPER[size];
+        const [mt, mb, ml, mr] = ['pgMt', 'pgMb', 'pgMl', 'pgMr'].map(id => +document.getElementById(id).value);
+        const scale = +document.getElementById('pgScale').value;
+        if (![w, h].every(value => Number.isFinite(value) && value >= 20 && value <= 1200)) {
+            return toast('纸张宽高须在 20 至 1200 毫米之间', 'warning');
+        }
+        const cfg = {size, orient, w, h, mt, mb, ml, mr, scale};
+        const [pageWidth, pageHeight] = pageDims(cfg);
+        if (![mt, mb, ml, mr].every(value => Number.isFinite(value) && value >= 0 && value <= 200) ||
+                ml + mr >= pageWidth || mt + mb >= pageHeight) {
+            return toast('页边距须在 0 至 200 毫米之间，并为内容留出空间', 'warning');
+        }
+        if (!Number.isInteger(scale) || scale < 30 || scale > 200) {
+            return toast('缩放须为 30 至 200 的整数', 'warning');
+        }
         pushHistory();
-        pageCfg.size = document.getElementById('pgSize').value;
-        pageCfg.orient = document.getElementById('pgOrient').value;
-        if (pageCfg.size === 'custom') {
-            pageCfg.w = +document.getElementById('pgW').value || 210;
-            pageCfg.h = +document.getElementById('pgH').value || 297;
-        } else [pageCfg.w, pageCfg.h] = PAPER[pageCfg.size];
-        pageCfg.mt = +document.getElementById('pgMt').value || 0;
-        pageCfg.mb = +document.getElementById('pgMb').value || 0;
-        pageCfg.ml = +document.getElementById('pgMl').value || 0;
-        pageCfg.mr = +document.getElementById('pgMr').value || 0;
-        pageCfg.scale = Math.max(30, Math.min(200, +document.getElementById('pgScale').value || 100));
+        Object.assign(pageCfg, cfg);
         S.page_setup = structuredClone(pageCfg);
         refreshDirty();
         pageModal().hide();
@@ -1039,11 +1099,11 @@
         });
         let html = '<div class="pv-sheet-name">工作表：' + escapeHtml(sh.name) + '</div>';
         html += '<table class="pv"><colgroup>';
-        for (let c = 0; c < st.cols.length; c++) html += '<col style="width:' + wuToPx(st.cols[c].wu) + 'px">';
+        for (let c = 0; c < st.cols.length; c++) html += '<col style="width:' + wuToPx(columnWidth(st, c)) + 'px">';
         html += '</colgroup><tbody>';
         expanded.rows.forEach(ri => {
-            const rh = expanded.rowHeights[ri.row];
-            html += '<tr' + (rh ? ' style="height:' + huToPx(rh) + 'px"' : '') + '>';
+            const rh = expanded.rowHeights[ri.row] || st.defaultHeight;
+            html += '<tr style="height:' + huToPx(rh) + 'px">';
             for (let c = 0; c < st.cols.length; c++) {
                 const k = ri.row + ':' + c;
                 if (covered.has(k) && !anchorMap.has(k)) continue;
@@ -1060,13 +1120,22 @@
         return html;
     }
     function renderPreview() {
-        const [w, h] = pageDims();
-        let inner = '';
-        sheets.forEach(sh => { inner += renderPreviewSheet(sh, previewCtx); });
-        document.getElementById('previewContent').innerHTML =
-            '<div class="paper" style="width:' + w + 'mm;min-height:' + h + 'mm;padding:' +
-            pageCfg.mt + 'mm ' + pageCfg.mr + 'mm ' + pageCfg.mb + 'mm ' + pageCfg.ml + 'mm;zoom:' +
-            (pageCfg.scale / 100) + ';">' + inner + '</div>';
+        const rules = [];
+        const pages = sheets.map((sh, index) => {
+            const cfg = sh.S.page_setup || pageCfg;
+            const [w, h] = pageDims(cfg);
+            const name = 'previewSheet' + index;
+            rules.push('@page ' + name + '{size:' + w + 'mm ' + h + 'mm;margin:0}.' + name + '{page:' + name + '}');
+            const contentWidth = sh.S.cols.reduce((width, _, col) => width + wuToPx(columnWidth(sh.S, col)), 0);
+            const availableWidth = Math.max(1, w - cfg.ml - cfg.mr) * 96 / 25.4;
+            const scale = Math.min(cfg.scale / 100, availableWidth / contentWidth);
+            return '<section class="paper ' + name + '" style="width:' + w + 'mm;min-height:' + h +
+                'mm;padding:' + cfg.mt + 'mm ' + cfg.mr + 'mm ' + cfg.mb + 'mm ' + cfg.ml + 'mm">' +
+                '<div style="width:' + contentWidth + 'px;zoom:' + scale + '">' +
+                renderPreviewSheet(sh, previewCtx) + '</div></section>';
+        });
+        applyPageStyle(rules.join(''));
+        document.getElementById('previewContent').innerHTML = pages.join('');
     }
     function enterPreview() {
         exitEdit();
@@ -1087,6 +1156,7 @@
     document.getElementById('btnExitPreview').onclick = () => {
         document.getElementById('previewArea').style.display = 'none';
         document.getElementById('editorArea').style.display = '';
+        applyPageStyle();
     };
     document.getElementById('btnDoPrint').onclick = () => window.print();
 

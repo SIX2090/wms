@@ -9,10 +9,9 @@ from openpyxl import load_workbook
 from print_fill import validate_template_file
 from services.label_excel_preview import _sheet_layout
 from services.report_print_preview import _cell_css, _display_value, _print_bounds
-from services.excel_print_layout import fit_print_rows, print_row_height
+from services.excel_print_layout import (fit_print_rows, print_row_height,
+                                         worksheet_fixed_print_scale, worksheet_print_paper)
 
-_PAPERS={'1':('Letter',215.9,279.4),'5':('Legal',215.9,355.6),
-         '8':('A3',297,420),'9':('A4',210,297),'11':('A5',148,210)}
 _PX_PER_MM=96/25.4
 
 
@@ -63,17 +62,16 @@ def _sheet_pages(sheet):
     if any(o['top']<0 or o['left']<0 or o['top']+o['height']>layout['content_height']+.01
            or o['left']+o['width']>layout['content_width']+.01 for o in layout['images']):
         raise ValueError('模板图片超出打印区域，请调整打印区域或使用 Excel 文件打印')
-    paper=_PAPERS.get(str(sheet.page_setup.paperSize or '9'))
-    if paper is None:raise ValueError('模板纸张规格暂不支持浏览器打印，请使用 Excel 文件打印')
-    name,width,height=paper
-    orientation='landscape' if sheet.page_setup.orientation=='landscape' else 'portrait'
-    if orientation=='landscape':width,height=height,width
+    name, orientation, width, height = worksheet_print_paper(sheet)
     margins={key:float(getattr(sheet.page_margins,key) or 0)*25.4 for key in ('top','bottom','left','right')}
     usable_width=width-margins['left']-margins['right']
     usable_height=height-margins['top']-margins['bottom']
     if usable_width<=10 or usable_height<=10:raise ValueError('模板页边距没有留下可打印区域')
-    scale=min(1,usable_width*_PX_PER_MM/layout['content_width'])
-    if sheet.sheet_properties.pageSetUpPr.fitToPage and sheet.page_setup.fitToHeight == 1:
+    requested_scale = worksheet_fixed_print_scale(sheet)
+    # The browser paginates vertically; keep the full width visible on each page.
+    scale = min(requested_scale or 1, usable_width * _PX_PER_MM / layout['content_width'])
+    setup_properties = sheet.sheet_properties.pageSetUpPr
+    if setup_properties and setup_properties.fitToPage and sheet.page_setup.fitToHeight == 1:
         scale=min(scale,usable_height*_PX_PER_MM/layout['content_height'])
     capacity=usable_height*_PX_PER_MM/scale
     cells=[]
@@ -126,7 +124,7 @@ def _sheet_pages(sheet):
                           if start-.01<=o['top'] and o['top']+o['height']<=end+.01)
             return result
         pages.append(dict(name=sheet.title,paper=name,orientation=orientation,page_width=width,page_height=height,
-                          margins=margins,scale=scale,content_width=layout['content_width'],
+                          margins=margins,scale=scale,requested_scale=requested_scale,content_width=layout['content_width'],
                           content_height=capacity,cells=_page_objects(cells),images=_page_objects(layout['images']),
                           header_source=sheet.oddHeader,footer_source=sheet.oddFooter))
         start=end
