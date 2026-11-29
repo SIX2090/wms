@@ -60,8 +60,9 @@ android {
         // 3.9.47(71): cold-start IO/gate fixes, SyncStatusViewModel, location paging, scanner 720p, and audit coverage.
         // 3.9.48(72): harden AppUpdateManager startup broadcast/lock, Sherpa lifecycle/copy sync, auth no-flash restore, SyncStatusViewModel busy isolation, ledger registration.
         // 3.9.49(73): stocktake/adjustment audit fixes (location options force-load on stocktake, preserve area whitespace during input, rollback pendingSubmissionId on draft save failure, stocktake pagination dedup).
-        versionCode = 73
-        versionName = "3.9.49"
+        // 3.9.50(74): retain native print request IDs across retries.
+        versionCode = 74
+        versionName = "3.9.50"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

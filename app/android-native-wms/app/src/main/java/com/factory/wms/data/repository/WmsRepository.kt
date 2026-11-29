@@ -764,6 +764,7 @@ class WmsRepository(
 
     private suspend inline fun <reified T> nativeWrite(operation: String, payload: Any,
         preferredId: String? = null,
+        keepSuccessReceipt: Boolean = true,
         crossinline call: suspend (RetrofitClient.SessionSnapshot, String, String) -> Result<T>): Result<T> {
         val gate = com.factory.wms.update.businessUpdateGate
         if (!gate.awaitAndEnterBusiness()) return Result.failure(BusinessException("正在安装更新，请稍后重试；当前内容已保留"))
@@ -774,8 +775,10 @@ class WmsRepository(
             val result = call(session, intent.requestId, intent.payloadJson)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             check(session.generation == RetrofitClient.sessionSnapshot().generation) { "账号已变化，原请求已保留，请用原账号核实" }
-            if (result.isSuccess) finishNativeWrite(session, intent, Gson().toJson(result.getOrThrow()))
-            else if (result.exceptionOrNull() is OfflineQueuedException ||
+            if (result.isSuccess) {
+                val receipt = if (keepSuccessReceipt) Gson().toJson(result.getOrThrow()) else null
+                finishNativeWrite(session, intent, receipt)
+            } else if (result.exceptionOrNull() is OfflineQueuedException ||
                 (result.exceptionOrNull() as? BusinessException)?.safeToEdit == true) finishNativeWrite(session, intent)
             return result
         } catch (cancelled: CancellationException) { throw cancelled
@@ -810,6 +813,9 @@ class WmsRepository(
                 intent.operation == "opening_stock" -> safeCall { boundApi.submitOpeningStock(intent.requestId, gson.fromJson(intent.payloadJson, OpeningStockRequest::class.java)) }
                 intent.operation.startsWith("opening_stock_edit:") -> safeCall { boundApi.updateOpeningStock(intent.requestId, intent.operation.substringAfter(':').toInt(), gson.fromJson(intent.payloadJson, OpeningStockUpdateRequest::class.java)) }
                 intent.operation == "inbound_draft" -> safeCall { boundApi.createInboundDraft(intent.requestId, gson.fromJson(intent.payloadJson, InboundDraftRequest::class.java)) }
+                intent.operation.startsWith("print:") -> safeCall {
+                    boundApi.createPrintJob(intent.requestId, gson.fromJson(intent.payloadJson, PrintJobRequest::class.java))
+                }
                 intent.operation.startsWith("voice_out_draft:") -> safeCall { boundApi.voiceOutDraft(intent.requestId, gson.fromJson(intent.payloadJson, VoiceOutDraftRequest::class.java)) }
                 intent.operation == "voice_intent" -> safeCall { boundApi.voiceIntent(intent.requestId, gson.fromJson(intent.payloadJson, VoiceIntentRequest::class.java)) }
                 intent.operation.startsWith("assistant_chat") -> safeCall { boundApi.assistantChat(intent.requestId, gson.fromJson(intent.payloadJson, AssistantChatRequest::class.java)) }
@@ -820,6 +826,9 @@ class WmsRepository(
             if (result.isSuccess) {
                 val json = gson.toJson(result.getOrThrow())
                 finishNativeWrite(session, intent, json)
+                if (intent.operation.startsWith("print:")) {
+                    return@withContext Result.success("原打印任务已入队，核对后可结束此请求")
+                }
                 val data = gson.fromJson(json, com.google.gson.JsonObject::class.java)
                 val number = listOf("order_no", "check_no").firstNotNullOfOrNull { field ->
                     data[field]?.takeUnless { it.isJsonNull }?.asString
@@ -1500,10 +1509,15 @@ class WmsRepository(
 
     // ── 远程打印队列 ──
 
-    /** 创建打印任务（入库/出库单据、物料档案、物料标签）。 */
+    /** 发送打印任务。结果未明时保留原请求，收到成功后允许另一次打印。 */
     suspend fun createPrintJob(request: PrintJobRequest): Result<Unit> {
-        return safeCall {
-            api.createPrintJob(request)
+        val operation = "print:${Gson().toJson(request)}"
+        return nativeWrite(operation, request, keepSuccessReceipt = false) { session, requestId, json ->
+            safeCall {
+                RetrofitClient.apiServiceFor(session).createPrintJob(
+                    requestId, Gson().fromJson(json, PrintJobRequest::class.java)
+                )
+            }
         }
     }
 

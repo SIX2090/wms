@@ -161,7 +161,8 @@ class MaterialArchiveViewModel(application: Application) : AndroidViewModel(appl
     /** 把物料档案加入远程打印队列（桌面打印工作站渲染出纸）。 */
     fun printMaterial(materialId: Int) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(printing = true, error = null)
+            if (_uiState.value.printing) return@launch
+            _uiState.value = _uiState.value.copy(printing = true, error = null, success = null)
             val result = repository.createPrintJob(
                 PrintJobRequest(jobType = "material_archive", targetId = materialId)
             )

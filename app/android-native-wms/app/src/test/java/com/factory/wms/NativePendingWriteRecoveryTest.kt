@@ -40,6 +40,111 @@ class NativePendingWriteRecoveryTest {
     @After fun after(){stores.close();RetrofitClient.setSession("",null);server.shutdown()}
     private fun success()=MockResponse().setHeader("Content-Type","application/json").setBody(
         """{"status":"success","data":{"id":1,"order_id":1,"order_no":"SYNTHETIC-1","check_no":"CHECK-1","status":"pending","items":[],"auto_created":[],"reply":"ok","conversation_id":1,"cards":[],"actions":[],"action":"reply"}}""")
+    private fun acceptedPrint(jobId: Int = 1) = MockResponse().setHeader("Content-Type", "application/json")
+        .setBody("""{"status":"success","msg":"已加入打印队列","job_id":$jobId}""")
+
+    @Test fun printLostReceiptReusesSavedRequestAndExplicitReprintCreatesAnotherJob() = runBlocking {
+        val request = PrintJobRequest(jobType = "in_order", targetId = 7, copies = 2)
+        val receipts = ConcurrentHashMap<String, Pair<String, Int>>()
+        val permitReceipt = AtomicBoolean(false)
+        val nextJob = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val key = request.getHeader("X-Idempotency-Key")?.takeIf { it.isNotBlank() }
+                    ?: return MockResponse().setResponseCode(400)
+                val body = request.body.clone().readUtf8()
+                val (savedBody, jobId) = receipts.computeIfAbsent(key) { body to nextJob.incrementAndGet() }
+                if (savedBody != body) return MockResponse().setResponseCode(409)
+                return if (permitReceipt.get()) acceptedPrint(jobId)
+                else MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+            }
+        }
+
+        assertTrue("The first print succeeds on the server, but its receipt is lost", repo.createPrintJob(request).isFailure)
+        val first = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        val firstKey = checkNotNull(first.getHeader("X-Idempotency-Key"))
+        val body = first.body.readUtf8()
+        while (true) {
+            val transportRetry = server.takeRequest(100, TimeUnit.MILLISECONDS) ?: break
+            assertEquals(firstKey, transportRetry.getHeader("X-Idempotency-Key"))
+            assertEquals(body, transportRetry.body.readUtf8())
+        }
+        assertEquals(1, receipts.size)
+        val reopened = WmsRepository(application)
+        val pending = reopened.pendingNativeWrites().single()
+        assertEquals(firstKey, pending.requestId)
+        assertEquals(body, pending.payloadJson)
+        assertNull(pending.responseJson)
+
+        permitReceipt.set(true)
+        assertTrue(reopened.createPrintJob(request).isSuccess)
+        val retry = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals(firstKey, retry.getHeader("X-Idempotency-Key"))
+        assertEquals(body, retry.body.readUtf8())
+        assertEquals("Recovering the receipt must reuse the original print job", 1, receipts.size)
+        assertTrue(reopened.pendingNativeWrites().isEmpty())
+
+        assertTrue(reopened.createPrintJob(request).isSuccess)
+        val reprint = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertNotEquals(firstKey, checkNotNull(reprint.getHeader("X-Idempotency-Key")))
+        assertEquals(body, reprint.body.readUtf8())
+        assertEquals("An explicit print after success must start a new job", 2, receipts.size)
+        assertTrue(reopened.pendingNativeWrites().isEmpty())
+    }
+
+    @Test fun pendingPrintIsIsolatedByPayloadAccountAndServerAndCanBeVerified() = runBlocking {
+        val request = PrintJobRequest(jobType = "material_archive", targetId = 7)
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertTrue(repo.createPrintJob(request).isFailure)
+        val first = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        val original = repo.pendingNativeWrites().single()
+        assertEquals(original.requestId, first.getHeader("X-Idempotency-Key"))
+        assertEquals(original.payloadJson, first.body.readUtf8())
+
+        for (other in listOf(request.copy(targetId = 8), request.copy(copies = 2))) {
+            server.enqueue(acceptedPrint())
+            assertTrue("Different print contents must have their own intent", repo.createPrintJob(other).isSuccess)
+            val sent = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+            assertNotEquals(original.requestId, checkNotNull(sent.getHeader("X-Idempotency-Key")))
+            assertEquals(original, repo.pendingNativeWrites().single())
+        }
+
+        RetrofitClient.setSession(server.url("/").toString(), "synthetic-owner-b", 92)
+        assertTrue(repo.pendingNativeWrites().isEmpty())
+        val beforeOtherAccount = server.requestCount
+        assertTrue(repo.verifyPendingNativeWrite(original.requestId).isFailure)
+        assertEquals(beforeOtherAccount, server.requestCount)
+        server.enqueue(acceptedPrint())
+        assertTrue(repo.createPrintJob(request).isSuccess)
+        val otherAccount = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals("Bearer synthetic-owner-b", otherAccount.getHeader("Authorization"))
+        assertNotEquals(original.requestId, checkNotNull(otherAccount.getHeader("X-Idempotency-Key")))
+
+        val otherServer = MockWebServer()
+        otherServer.start()
+        try {
+            RetrofitClient.setSession(otherServer.url("/").toString(), "synthetic-server-b", 91)
+            assertTrue(repo.pendingNativeWrites().isEmpty())
+            assertTrue(repo.verifyPendingNativeWrite(original.requestId).isFailure)
+            assertEquals(0, otherServer.requestCount)
+            otherServer.enqueue(acceptedPrint())
+            assertTrue(repo.createPrintJob(request).isSuccess)
+            val otherServerRequest = checkNotNull(otherServer.takeRequest(3, TimeUnit.SECONDS))
+            assertNotEquals(original.requestId, checkNotNull(otherServerRequest.getHeader("X-Idempotency-Key")))
+        } finally {
+            otherServer.shutdown()
+        }
+
+        RetrofitClient.setSession(server.url("/").toString(), "synthetic-renewed-owner-a", 91)
+        assertEquals(original, repo.pendingNativeWrites().single())
+        server.enqueue(acceptedPrint())
+        assertTrue(repo.verifyPendingNativeWrite(original.requestId).isSuccess)
+        val verified = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals("Bearer synthetic-renewed-owner-a", verified.getHeader("Authorization"))
+        assertEquals(original.requestId, verified.getHeader("X-Idempotency-Key"))
+        assertEquals(original.payloadJson, verified.body.readUtf8())
+    }
+
     private fun writes(): List<Pair<String, suspend () -> Result<*>>> = listOf(
             "stocktake" to { repo.submitStocktake(StocktakeRequest(listOf(StocktakeLine("M001",3.0)),warehouseCode="A",checkId=1)) },
             "opening_stock" to { repo.submitOpeningStock(OpeningStockRequest("2026-11-15","A",listOf(OpeningStockLine("M001",3.0,2.0)))) },

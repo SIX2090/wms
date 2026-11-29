@@ -57,6 +57,7 @@ class NativeAuditRegressionTest {
         jobTypes.take(2).forEachIndexed { index, jobType ->
             seed(scan, ScanUiState(submittedPrint = SubmittedPrintInfo(jobType, index + 1, null)))
             scan.printSubmittedOrder()
+            scan.printSubmittedOrder()
             pumpUntil("$jobType receipt") {
                 scan.uiState.value.success != null || scan.uiState.value.error != null
             }
@@ -64,16 +65,20 @@ class NativeAuditRegressionTest {
             assertTrue(scan.uiState.value.success.orEmpty().contains("已加入打印队列"))
         }
         archive.printMaterial(3)
+        archive.printMaterial(3)
         pumpUntil("material archive receipt") {
             archive.uiState.value.success != null || archive.uiState.value.error != null
         }
         assertNull(archive.uiState.value.error)
         assertTrue(archive.uiState.value.success.orEmpty().contains("已加入打印队列"))
         assertEquals(3, server.requestCount)
+        val requestIds = mutableSetOf<String>()
         jobTypes.forEachIndexed { index, jobType ->
             val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
             assertEquals("POST", request.method)
             assertEquals("/print_queue/jobs", request.path)
+            val key = checkNotNull(request.getHeader("X-Idempotency-Key"))
+            assertTrue("Each print intent has its own nonblank request key", key.isNotBlank() && requestIds.add(key))
             val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject
             assertEquals(jobType, body["job_type"].asString)
             assertEquals(index + 1, body["target_id"].asInt)

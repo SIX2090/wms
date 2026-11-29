@@ -1475,9 +1475,10 @@ class ScanViewModel(
 
     /** 对最近一次提交成功的单据创建远程打印任务（"打印单据"按钮）。 */
     fun printSubmittedOrder() {
-        val info = _uiState.value.submittedPrint ?: return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(printLoading = true, error = null)
+            if (_uiState.value.printLoading) return@launch
+            val info = _uiState.value.submittedPrint ?: return@launch
+            _uiState.value = _uiState.value.copy(printLoading = true, error = null, success = null)
             val result = repository.createPrintJob(
                 PrintJobRequest(jobType = info.jobType, targetId = info.targetId)
             )

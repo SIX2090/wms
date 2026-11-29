@@ -379,6 +379,7 @@ interface WmsApiService {
     // 和网页共用的接口，job_id 在顶层。客户端只需确认入队成功。
     @POST("print_queue/jobs")
     suspend fun createPrintJob(
+        @Header("X-Idempotency-Key") requestId: String,
         @Body request: PrintJobRequest
     ): Response<ApiEnvelope<Unit>>
 

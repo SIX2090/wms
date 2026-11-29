@@ -73,6 +73,7 @@ internal fun nativeWriteLabel(operation: String): String = when {
     operation == "opening_stock" -> "期初建账"
     operation.startsWith("opening_stock_edit:") -> "期初修改"
     operation == "inbound_draft" -> "识别入库草稿"
+    operation.startsWith("print:") -> "远程打印"
     operation.startsWith("voice_out_draft:") -> "语音领料草稿"
     operation == "voice_intent" -> "语音指令"
     operation.startsWith("assistant_chat") -> "AI助手请求"
