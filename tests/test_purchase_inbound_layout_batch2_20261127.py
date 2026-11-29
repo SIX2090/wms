@@ -179,6 +179,9 @@ def test_p1_ui_6_7_auto_draft_supplier_reset_and_csv_export_node_vm():
     draft_end = html.index("</script>", draft_start)
     draft_js = html[draft_start:draft_end]
     export_js = _extract_js_function(html, "function exportDetailRows()")
+    selection_js = _extract_js_function(
+        APP_JS.read_text(encoding="utf-8"), "function setReceiptSelection("
+    )
 
     harness = r"""
 const vm = require('node:vm');
@@ -204,7 +207,7 @@ function makeRow(code, qty, price, contractNo, projectName, poItemId) {
     '.material-box-no': { value: '' },
     '.material-batch-no': { value: '' },
     '.material-expiry': { value: '' },
-    '.line-contract-no': { value: contractNo },
+    '.line-contract-no': { value: contractNo, dataset: {} },
     '.line-project-name': { value: projectName },
     '.line-customer-supplied': { checked: false },
     '.material-remark': { value: '' },
@@ -260,6 +263,10 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
+ctx.WMS = {
+  purchaseReceiptContractLookup: true,
+  ContractAutocomplete: { setReceiptSelection: vm.runInContext('(' + payload.selectionJs + ')', ctx) },
+};
 vm.runInContext(payload.draftJs, ctx);
 docReady();
 
@@ -273,6 +280,9 @@ inputs['#supplierSearch'].value = '供应商甲';
 inputs['#supplierIdHidden'].value = '42';
 inputs['[name="remark"]'].value = '送货单123';
 activeRows = [makeRow('M001', '5', '12', 'HT-001', '园区工程', '777')];
+ctx.WMS.ContractAutocomplete.setReceiptSelection(
+  activeRows[0].querySelector('.line-contract-no'), '811', 'HT-001', '档案工程'
+);
 formListeners.input();
 assert.equal(formEl.dataset.modified, 'true');
 intervalFn();
@@ -284,7 +294,19 @@ assert.equal(saved.supplier_id, '42');
 assert.equal(saved.location, 'A-01');
 assert.equal(saved.auto_push_requisition, true);
 assert.equal(saved.rows[0].contract_no, 'HT-001');
+assert.equal(saved.rows[0].contract_id, '811');
+assert.equal(saved.rows[0].archive_project, '档案工程');
 assert.equal(saved.rows[0].source_purchase_order_item_id, '777');
+
+// A fresh page restoring this draft still has the selected contract identity.
+ctx.WmsDraft.restore();
+assert.equal(addedRows.length, 1);
+const restoredContract = addedRows[0].querySelector('.line-contract-no');
+assert.equal(restoredContract.value, 'HT-001');
+assert.equal(restoredContract.dataset.archiveContractId, '811');
+assert.equal(restoredContract.dataset.archiveContractNo, 'HT-001');
+assert.equal(restoredContract.dataset.archiveProject, '档案工程');
+assert.equal(addedRows[0].querySelector('.line-project-name').value, '园区工程');
 
 // beforeunload warns when dirty
 let prevented = false;
@@ -342,7 +364,9 @@ assert.ok(blobText.includes("\"'@evil\""));
 """
     proc = subprocess.run(
         [_node(), "-e", harness],
-        input=json.dumps({"draftJs": draft_js, "exportJs": export_js}),
+        input=json.dumps({
+            "draftJs": draft_js, "exportJs": export_js, "selectionJs": selection_js,
+        }),
         capture_output=True, text=True, encoding="utf-8", timeout=20,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
