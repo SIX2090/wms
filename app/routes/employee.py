@@ -20,6 +20,7 @@ from flask import current_app, jsonify, render_template, request, send_file
 from flask_login import login_required
 
 from db import db
+from services.web_document_idempotency import stage_document_response, web_document_idempotent
 from utils import require_role
 
 
@@ -76,6 +77,7 @@ def register_employee_routes(app):
     @app.route('/employee/add', methods=['POST'])
     @require_role('admin')
     @login_required
+    @web_document_idempotent
     def add_employee():
         from app import Department, Employee
         code = (request.form.get('code') or '').strip()
@@ -110,12 +112,14 @@ def register_employee_routes(app):
                 while Employee.query.filter_by(code=f'EMP{serial:05d}').first():
                     serial += 1
                 employee.code = f'EMP{serial:05d}'
+            response = {'status': 'success', 'id': employee.id, 'code': employee.code}
+            stage_document_response(response)
             db.session.commit()
         except Exception as e:
             db.session.rollback()
             current_app.logger.error(f"数据库操作失败: {e}")
             return jsonify({"status": "error", "msg": "操作失败"}), 500
-        return jsonify({'status': 'success'})
+        return jsonify(response)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/employee/<int:employee_id>/edit', methods=['POST'])

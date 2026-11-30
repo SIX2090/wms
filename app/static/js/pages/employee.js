@@ -1,27 +1,39 @@
 document.addEventListener('DOMContentLoaded', function() {
     initCheckAll('employeeTable');
-});
-
-function showAddModal() {
     var form = document.getElementById('addForm');
-    if (form) form.reset();
-    new bootstrap.Modal(document.getElementById('addModal')).show();
-}
-
-function submitAdd() {
-    var form = document.getElementById('addForm');
-    var formData = new FormData(form);
-    WMS.api.postRaw('/employee/add', formData)
-    .then(function(data) {
-        if (data.status === 'success') {
+    if (!form) return;
+    var modal = document.getElementById('addModal');
+    var save = modal.querySelector('[form="addForm"]');
+    var requestKey;
+    modal.addEventListener('show.bs.modal', function() {
+        form.reset();
+        requestKey = window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random();
+    });
+    modal.addEventListener('hide.bs.modal', function(event) {
+        if (save.disabled) event.preventDefault();
+    });
+    form.addEventListener('submit', async function(event) {
+        event.preventDefault();
+        if (save.disabled) return;
+        var data = new FormData(form);
+        save.disabled = true;
+        var saved = false;
+        try {
+            await WMS.api.post('/employee/add', data, {headers: {'X-Idempotency-Key': requestKey}});
+            saved = true;
             notifyMasterDataChanged('employee_updated');
             showToast('新增成功', 'success');
             setTimeout(function(){ location.reload(); }, 800);
-        } else {
-            showToast(data.msg || '新增失败', 'danger', 3600);
+        } catch (err) {
+            showToast('新增失败：' + err.message, 'danger', 3600);
+        } finally {
+            if (!saved) save.disabled = false;
         }
-    })
-    .catch(function(err){ showToast('新增失败：' + err.message, 'danger', 3600); });
+    });
+});
+
+function showAddModal() {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('addModal')).show();
 }
 
 function editEmployee(id) {

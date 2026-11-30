@@ -106,7 +106,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <form id="addForm">
+                <form id="addForm" method="post" action="{{ url_for('add_employee') }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label">员工编码</label>
@@ -137,7 +137,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="submitAdd()">保存</button>
+                <button type="submit" class="btn btn-primary" form="addForm">保存</button>
             </div>
         </div>
     </div>
