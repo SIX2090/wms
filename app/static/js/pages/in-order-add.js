@@ -35,6 +35,35 @@ function getMaterialUnit(material) {
     return typeof material.unit === 'object' ? (material.unit.name || '') : material.unit;
 }
 
+function getMaterialUnitId(material) {
+    return Number(material.unit_id ?? material.unit?.id) || null;
+}
+
+function bindReceiptUnitField(input, code, unitId) {
+    if (!input.dataset) return;
+    input.dataset.archiveUnitCode = code;
+    input.dataset.archiveUnitName = input.value;
+    input.dataset.archiveUnitId = unitId || '';
+}
+
+function selectedReceiptUnitId(row) {
+    const unit = row.querySelector('.material-unit');
+    const binding = unit?.dataset;
+    if (binding && binding.archiveUnitName === unit.value &&
+        binding.archiveUnitCode === row.querySelector('.material-code').value.trim()) {
+        return Number(binding.archiveUnitId) || null;
+    }
+    return null;
+}
+
+function refreshReceiptMaterialUnit(row, material) {
+    const unitId = selectedReceiptUnitId(row);
+    if (!unitId || unitId !== getMaterialUnitId(material)) return;
+    const unit = row.querySelector('.material-unit');
+    unit.value = getMaterialUnit(material);
+    bindReceiptUnitField(unit, material.code, unitId);
+}
+
 
 
 function escapeAttr(value) {
@@ -46,7 +75,9 @@ function fillMaterialFields(row, material, options = {}) {
     row.querySelector('.material-brand').value = material.brand || '';
     row.querySelector('.material-name').value = material.name;
     row.querySelector('.material-spec').value = material.spec || '';
-    row.querySelector('.material-unit').value = getMaterialUnit(material);
+    const unit = row.querySelector('.material-unit');
+    unit.value = getMaterialUnit(material);
+    bindReceiptUnitField(unit, material.code, getMaterialUnitId(material));
     row.querySelector('.material-stock').value = formatStock(material.stock);
 
     const priceInput = row.querySelector('.material-price');
@@ -67,7 +98,9 @@ function clearMaterialFields(row) {
     row.querySelector('.material-brand').value = '';
     row.querySelector('.material-name').value = '';
     row.querySelector('.material-spec').value = '';
-    row.querySelector('.material-unit').value = '';
+    const unit = row.querySelector('.material-unit');
+    unit.value = '';
+    bindReceiptUnitField(unit, '', null);
     row.querySelector('.material-stock').value = '';
     const boxInput = row.querySelector('.material-box-no');
     if (boxInput) boxInput.value = '';
@@ -281,7 +314,8 @@ function showDropdown(row, showAll = false) {
         renderMaterialDropdown(row, filterLocalMaterials('', false));
         return;
     }
-    const missing = !findMaterialByCode(keyword);
+    const previous = findMaterialByCode(keyword);
+    const previousUnit = getMaterialUnit(previous);
     // Bounded suggestions only: total and the existing notice explain truncation.
     materialSearchState.timer = setTimeout(function() {
         materialSearchState.timer = null;
@@ -299,10 +333,17 @@ function showDropdown(row, showAll = false) {
                 else materials.push(m);
             });
             // Reuse this result for exact-code entry, including items outside the initial cache.
-            const hit = missing && res.data.find(m => m.code.toLowerCase() === keyword.toLowerCase());
-            if (hit) {
+            const hit = res.data.find(m => m.code.toLowerCase() === keyword.toLowerCase());
+            if (hit && !previous) {
                 fillMaterialFields(row, hit);
                 calcAmount(row);
+            } else if (hit && previous.id === hit.id) {
+                const unitInput = row.querySelector('.material-unit');
+                const selectedUnitId = selectedReceiptUnitId(row);
+                if (unitInput?.value === previousUnit && (!selectedUnitId || selectedUnitId === getMaterialUnitId(hit))) {
+                    unitInput.value = getMaterialUnit(hit);
+                    bindReceiptUnitField(unitInput, hit.code, getMaterialUnitId(hit));
+                }
             }
             const notice = res.total > res.data.length
                 ? '共 ' + res.total + ' 条匹配，仅显示前 ' + res.data.length + ' 条，请细化关键词' : '';
@@ -456,6 +497,8 @@ function copyValuesToRow(source, target) {
         const output = target.querySelector('.' + cls);
         if (input && output) output.value = input.value;
     });
+    const targetUnit = target.querySelector('.material-unit');
+    if (targetUnit) bindReceiptUnitField(targetUnit, target.querySelector('.material-code').value.trim(), selectedReceiptUnitId(source));
     const sourceNumber = source.querySelector('.line-contract-no');
     const targetNumber = target.querySelector('.line-contract-no');
     const selection = sourceNumber?.dataset;
@@ -725,8 +768,11 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
     }
     // BUG-2026-08-02-001 修复：仓库是入库单必填字段，与库位管理是否启用无关。
     if (!warehouseId) errors.push({ message: '仓库不能为空，请选择仓库。' });
+    if (document.querySelector('[name="warehouse_id"]').selectedOptions?.[0]?.disabled) {
+        errors.push({ message: '所选仓库已失效，请重新选择仓库。' });
+    }
     // 库位管理启用时库位为必填（AGENTS.md 规则二）
-    if (locationInput && !location) errors.push({ message: '库位不能为空，请输入库位。' });
+    if (locationInput?.required && !location) errors.push({ message: '库位不能为空，请输入库位。' });
 
     rows.forEach((row, rowIndex) => {
         const code = row.querySelector('.material-code').value.trim();
@@ -790,7 +836,11 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         if (isProductIn && row.querySelector('.material-name')) {
             item.name = productName;
             item.spec = (row.querySelector('.material-spec')?.value || '').trim();
-            item.unit = (row.querySelector('.material-unit')?.value || '').trim();
+            const material = findMaterialByCode(code);
+            if (material) refreshReceiptMaterialUnit(row, material);
+            const selectedUnitId = selectedReceiptUnitId(row);
+            if (selectedUnitId) item.selected_unit_id = selectedUnitId;
+            else item.unit = (row.querySelector('.material-unit')?.value || '').trim();
         }
         if (row.dataset.lineId || document.querySelector('[name="order_id"]')?.value) {
             item.line_id = row.dataset.lineId || null;
@@ -893,6 +943,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         if (savedOrderId) {
             showDocumentCompletionIssue(`/in_order/${savedOrderId}`, error);
         } else {
+            if (error.message === '请选择库位') WMS.selectOptions.showRequiredLocation();
             showToast('保存失败：' + error.message, 'danger');
         }
     })
@@ -914,7 +965,7 @@ document.addEventListener('click', function(e) {
 });
 
 document.addEventListener('DOMContentLoaded', function() {
-    WMS.materialCache.bindWarehouse(materials);
+    WMS.materialCache.bindWarehouse(materials, receiptPage.isProductIn ? refreshReceiptMaterialUnit : null);
     if (receiptPage.businessType === '采购入库') {
         WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !inOrderSubmitting);
     }
@@ -967,6 +1018,9 @@ document.addEventListener('DOMContentLoaded', function() {
     let activeIndex = -1;
 
     if (searchInput && dropdown) {
+        let partyQuery = 0;
+        let partyTimer;
+
         function showDropdown(list) {
             if (!list.length) {
                 dropdown.style.display = 'none';
@@ -987,6 +1041,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 item.addEventListener('click', function() {
                     searchInput.value = this.querySelector('span:first-child').textContent;
                     hiddenInput.value = this.dataset.id;
+                    partyQuery += 1;
                     dropdown.style.display = 'none';
                 });
                 item.addEventListener('mouseenter', function() {
@@ -997,29 +1052,31 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         }
 
-        searchInput.addEventListener('input', function() {
-            // P1-UI-7：手改往来单位文本后立即清空旧隐藏 ID，避免提交时静默发往旧供应商/客户
-            hiddenInput.value = '';
-            const keyword = this.value.trim().toLowerCase();
-            if (!keyword) {
-                dropdown.style.display = 'none';
-                return;
-            }
-            const filtered = suppliers.filter(function(s) {
-                return (s.name || '').toLowerCase().indexOf(keyword) !== -1 ||
-                       (s.contact || '').toLowerCase().indexOf(keyword) !== -1 ||
-                       (s.phone || '').toLowerCase().indexOf(keyword) !== -1;
-            });
-            showDropdown(filtered);
-        });
+        function queryParties() {
+            const ticket = ++partyQuery;
+            clearTimeout(partyTimer);
+            dropdown.style.display = 'none';
+            partyTimer = setTimeout(async function() {
+                const applied = await refreshSuppliers({silent: true});
+                if (ticket !== partyQuery || document.activeElement !== searchInput) return;
+                if (!applied) {
+                    showToast(partyLabel + '列表刷新失败，请重新搜索', 'danger');
+                    return;
+                }
+                const keyword = searchInput.value.trim().toLowerCase();
+                showDropdown(suppliers.filter(function(s) {
+                    return [s.code, s.name, s.contact, s.phone].some(function(value) {
+                        return String(value || '').toLowerCase().includes(keyword);
+                    });
+                }));
+            }, 160);
+        }
 
-        searchInput.addEventListener('focus', function() {
-            if (this.value.trim()) {
-                this.dispatchEvent(new Event('input'));
-            } else {
-                showDropdown(suppliers);
-            }
+        searchInput.addEventListener('input', function() {
+            hiddenInput.value = '';
+            queryParties();
         });
+        searchInput.addEventListener('focus', queryParties);
 
         searchInput.addEventListener('keydown', function(e) {
             const items = dropdown.querySelectorAll('.supplier-item');
@@ -1039,12 +1096,14 @@ document.addEventListener('DOMContentLoaded', function() {
                     items[activeIndex].click();
                 }
             } else if (e.key === 'Escape') {
+                partyQuery += 1;
                 dropdown.style.display = 'none';
             }
         });
 
         document.addEventListener('click', function(e) {
             if (!e.target.closest('.supplier-input')) {
+                partyQuery += 1;
                 dropdown.style.display = 'none';
             }
         });
@@ -1152,6 +1211,12 @@ function refreshMaterials(options) {
             page.forEach(function(m){ if (m && m.code) keep.set(m.code, m); });
             materials.length = 0;
             keep.forEach(function(m){ materials.push(m); });
+            if (typeof receiptPage !== 'undefined' && receiptPage.isProductIn) {
+                document.querySelectorAll('#materialTableBody tr').forEach(row => {
+                    const material = findMaterialByCode(row.querySelector('.material-code').value);
+                    if (material) refreshReceiptMaterialUnit(row, material);
+                });
+            }
             notifyMaterialRefresh('物料缓存已重置，共 ' + materials.length + ' 条（输入关键词将实时搜索全部物料）', 'success', silent);
         })
         .catch(function(err){ if (seq === materialRefreshSeq) notifyMaterialRefresh('刷新失败：' + err.message, 'danger', silent); })
@@ -1183,9 +1248,10 @@ function refreshWarehouses(options) {
     const silent = !!(options && options.silent);
     const select = document.querySelector('[name="warehouse_id"]');
     if (!select) return;
+    const markUnavailable = !!select.hasAttribute?.('data-master-active-only');
     return WMS.selectOptions.refresh({
         url: '/warehouse/api/list', itemsKey: 'warehouses',
-        targets: [{select: select, placeholder: '请选择仓库'}]
+        targets: [{select: select, placeholder: '请选择仓库', keepSelected: markUnavailable, markUnavailable: markUnavailable}]
     }).then(function(updated) {
         if (updated) notifyMaterialRefresh('仓库列表已更新', 'success', silent);
     }).catch(function(err) { notifyMaterialRefresh('仓库刷新失败：' + err.message, 'danger', silent); });

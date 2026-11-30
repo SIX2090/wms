@@ -44,15 +44,21 @@
                 if (target.keepSelected && selected && !choices.some(function(choice) { return choice.value === selected; })) {
                     // Keep an existing reference visible for correction instead of silently clearing it.
                     var previous = Array.from(select.options).find(function(option) { return option.value === selected; });
-                    if (previous) choices.push({value: selected, label: previous.textContent});
+                    if (previous) {
+                        var label = previous.textContent;
+                        if (target.markUnavailable && !previous.disabled) label += '（已失效，请重新选择）';
+                        choices.push({value: selected, label: label, disabled: !!target.markUnavailable});
+                    }
                 }
                 if (target.keepSelected && select.options.length === choices.length &&
                     choices.every(function(choice, index) {
-                        return choice.value === select.options[index].value && choice.label === select.options[index].textContent;
+                        return choice.value === select.options[index].value && choice.label === select.options[index].textContent &&
+                            !!choice.disabled === !!select.options[index].disabled;
                     })) return;
                 var html = choices.map(function(choice) {
                     return '<option value="' + global.escapeHtml(choice.value) + '"' +
-                        (choice.value && choice.value === selected ? ' selected' : '') + '>' +
+                        (choice.value && choice.value === selected ? ' selected' : '') +
+                        (choice.disabled ? ' disabled' : '') + '>' +
                         global.escapeHtml(choice.label) + '</option>';
                 }).join('');
                 select.innerHTML = html;
@@ -70,6 +76,7 @@
         var groups = {
             customer: {url: '/api/customers'},
             warehouse: {url: '/warehouse/api/list', itemsKey: 'warehouses'},
+            department: {url: '/department/api/list', itemsKey: 'departments'},
             employee: {url: '/api/employees', itemsKey: 'data.items'}
         };
         var active = [];
@@ -84,6 +91,7 @@
                     select: select,
                     placeholder: select.options[0].textContent,
                     keepSelected: true,
+                    markUnavailable: select.hasAttribute('data-master-active-only'),
                     label: function(item) {
                         var caption = select.dataset.masterCaption;
                         if (caption === 'code' && item.code) return item.code + ' - ' + item.name;
@@ -116,7 +124,17 @@
         }
     }
 
-    global.WMS.selectOptions = {refresh: refresh};
+    function showRequiredLocation() {
+        var wrap = global.document.getElementById('locationFieldWrap');
+        if (!wrap) return;
+        var input = wrap.querySelector('[name="location"]');
+        wrap.hidden = false;
+        input.disabled = false;
+        input.required = true;
+        input.focus();
+    }
+
+    global.WMS.selectOptions = {refresh: refresh, showRequiredLocation: showRequiredLocation};
     if (global.document && global.document.addEventListener) {
         global.document.addEventListener('DOMContentLoaded', bindMasterOptions);
     }

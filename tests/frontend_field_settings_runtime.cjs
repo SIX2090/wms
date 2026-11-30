@@ -38,6 +38,7 @@ function fixture(options = {}) {
         appendChild(node) {
             if (node.fragment) { [...node.children].forEach(child => this.appendChild(child)); return node; }
             if (node.parentElement) {
+                if (document?.activeElement && node.contains(document.activeElement)) document.activeElement = null;
                 const index = node.parentElement.children.indexOf(node);
                 if (index >= 0) node.parentElement.children.splice(index, 1);
             }
@@ -100,7 +101,7 @@ function fixture(options = {}) {
         body: new Element('body'), activeElement: null,
         querySelectorAll: selector => selector === 'table' ? [table] : [],
         getElementById: id => id === 'wms-detail-column-style' ? {} : id === table.id ? table : id === 'wmsFieldSettingsBackdrop' ? host || null : null,
-        createElement: tag => tag === 'tr' ? settingsRow() : tag === 'th' ? new Element('th') : (host = makeHost()),
+        createElement: tag => tag === 'tr' ? settingsRow() : ['th', 'input'].includes(tag) ? new Element(tag) : (host = makeHost()),
         createDocumentFragment: () => Object.assign(new Element('fragment'), {fragment: true}),
         createTextNode: text => ({nodeType: 3, textContent: text}),
         addEventListener: (type, handler) => (listeners[type] ||= []).push(handler)
@@ -142,6 +143,19 @@ function fixture(options = {}) {
 }
 
 function run() {
+    if (scenario === 'column-order-keeps-active-input') {
+        const f = fixture();
+        const controller = f.dynamic();
+        controller.setOrder(['memo', 'quantity', 'price']);
+        const input = f.ctx.document.createElement('input');
+        f.body.children[0].children[0].appendChild(input);
+        input.focus();
+        const newRow = f.addRow();
+        controller.applyOrder();
+        assert(f.ctx.document.activeElement === input, 'adding a row keeps focus in the existing material input');
+        assert.deepEqual(newRow.children.map(cell => cell.dataset.columnKey), ['memo', 'quantity', 'price']);
+        return;
+    }
     if (scenario.startsWith('business-profile-')) {
         const g = fixture();
         const legacy = JSON.stringify({order:['price','memo','quantity'],hidden:['quantity'],labels:{memo:'采购备注'}});

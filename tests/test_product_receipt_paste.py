@@ -93,6 +93,38 @@ def test_product_conflicting_master_is_not_silently_changed(receipt_case, kind):
         assert w.InOrder.query.count() == 0
 
 
+@pytest.mark.parametrize('change', ['rename', 'reassign', 'manual'])
+def test_product_receipt_preserves_the_selected_unit_identity(receipt_case, change):
+    client, payload = receipt_case
+    _unit()
+    with w.app.app_context():
+        material = w.Material.query.one()
+        unit = w.Unit.query.one()
+        material.name, material.spec, material.unit_id = '配电柜', '800*675*2345', unit.id
+        material_id, unit_id = material.id, unit.id
+        if change == 'reassign':
+            material.unit = w.Unit(code='BOX', name='箱')
+        else:
+            unit.name = '整机台'
+        w.db.session.commit()
+
+    row = dict(_row(), code='RETRY', quantity=3.25, remark='原行备注')
+    if change != 'manual':
+        row['selected_unit_id'] = unit_id
+    payload['items'] = [row]
+    response = client.post('/in_order/add', json=payload)
+    with w.app.app_context():
+        if change != 'rename':
+            assert response.status_code == 400 and '单位' in response.json['msg'], response.json
+            assert w.InOrder.query.count() == 0
+            return
+        assert response.status_code == 200, response.json
+        item = w.db.session.get(w.InOrder, response.json['id']).items[0]
+        assert (item.material_id, item.quantity, item.remark) == (material_id, 3.25, '原行备注')
+        assert (item.material.unit_id, item.material.unit.name) == (unit_id, '整机台')
+        assert w.Material.query.count() == 1
+
+
 def test_product_edit_and_idempotent_retry_do_not_create_more_masters(receipt_case):
     client, payload = receipt_case
     _unit()

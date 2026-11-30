@@ -1,7 +1,7 @@
 """Resolve product clipboard masters inside the receipt's existing write transaction."""
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
 
 from db import db
 
@@ -12,6 +12,7 @@ class _ProductMaterial(BaseModel):
     name: StrictStr = Field(default='', max_length=100)
     spec: StrictStr = Field(default='', max_length=100)
     unit: StrictStr = Field(default='', max_length=20)
+    selected_unit_id: StrictInt | None = Field(default=None, gt=0)
 
 
 def resolve_product_receipt_materials(items):
@@ -31,7 +32,7 @@ def resolve_product_receipt_materials(items):
         code, name, spec, unit = (value.strip() for value in
                                   (entry.code, entry.name, entry.spec, entry.unit))
         # Existing code-only clients retain their established selection contract.
-        if not name and code and not any(key in item for key in ('name', 'spec', 'unit')):
+        if not name and code and not any(key in item for key in ('name', 'spec', 'unit', 'selected_unit_id')):
             resolved.append(dict(item))
             continue
         if not name:
@@ -54,9 +55,16 @@ def resolve_product_receipt_materials(items):
         if material is not None:
             if material.status not in (None, '', 'active'):
                 raise ValueError(f'第 {index} 行物料 {material.code} 已停用，请核对物料档案')
-            if unit and (not material.unit or material.unit.name != unit):
+            # A selected unit stays the same unit after a display-name change.
+            # A replacement unit still needs review because quantities may have a different meaning.
+            if entry.selected_unit_id is not None:
+                if not code or not material.unit or material.unit.id != entry.selected_unit_id:
+                    raise ValueError(f'第 {index} 行物料 {material.code} 的计量单位已变更，请重新选择物料并核对数量')
+            elif unit and (not material.unit or material.unit.name != unit):
                 raise ValueError(f'第 {index} 行单位与物料 {material.code} 的档案不一致')
         else:
+            if entry.selected_unit_id is not None:
+                raise ValueError(f'第 {index} 行选中的物料已失效，请重新选择物料')
             if not unit:
                 raise ValueError(f'第 {index} 行新物料请填写单位')
             unit_record = Unit.query.filter_by(name=unit).first()

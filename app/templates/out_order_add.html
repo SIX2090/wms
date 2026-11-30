@@ -551,7 +551,7 @@ textarea.form-control {
                         </div>
                         <input type="hidden" name="department_id" value="">
                         {% else %}
-                        <select class="form-select" name="department_id">
+                        <select class="form-select" name="department_id" data-master-options="department" data-master-active-only>
                             <option value="">选填</option>
                             {% for dept in departments %}
                             <option value="{{ dept.id }}" {% if prefill and prefill.department_id|string == dept.id|string %}selected{% endif %}>{{ dept.name }}</option>
@@ -576,7 +576,7 @@ textarea.form-control {
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">仓库 <span class="text-danger">*</span></label>
-                        <select class="form-select" name="warehouse_id" required>
+                        <select class="form-select" name="warehouse_id" data-master-options="warehouse" data-master-active-only required>
                             <option value="">请选择仓库</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if (prefill and prefill.warehouse == warehouse.name) or (not (prefill and prefill.warehouse) and default_warehouse and default_warehouse.id == warehouse.id) %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -584,15 +584,14 @@ textarea.form-control {
                         </select>
                     </div>
                 </div>
-                {% if location_management_enabled %}
-                <div class="col-md-3" id="locationFieldWrap">
+                <div class="col-md-3" id="locationFieldWrap"{% if not location_management_enabled %} hidden{% endif %}>
                     <div class="mb-2">
                         <label class="form-label">库位 <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" name="location" maxlength="100"
-                               value="{{ prefill.location if prefill and prefill.location else '' }}" placeholder="请输入库位" required>
+                               value="{{ prefill.location if prefill and prefill.location else '' }}" placeholder="请输入库位"
+                               {% if location_management_enabled %}required{% else %}disabled{% endif %}>
                     </div>
                 </div>
-                {% endif %}
                 {% if not is_sale_order %}
                 <div class="col-md-3">
                     <div class="mb-2">
@@ -965,7 +964,7 @@ function addNewRow() {
     return row;
 }
 
-function showDropdown(row, showAll = false) {
+function showDropdown(row, showAll = false, candidates) {
     const input = row.querySelector('.material-code');
     const dropdown = row.querySelector('.material-dropdown');
     const keyword = input.value.toLowerCase().trim();
@@ -973,8 +972,15 @@ function showDropdown(row, showAll = false) {
     if (activeDropdown && activeDropdown !== dropdown) {
         activeDropdown.style.display = 'none';
     }
+    if (arguments.length < 3 && WMS.materialCache?.search) {
+        dropdown.style.display = 'none';
+        WMS.materialCache.search(materials, input, function(items) {
+            showDropdown(row, showAll, items);
+        });
+        return;
+    }
 
-    const filtered = materials.filter(m =>
+    const filtered = candidates || materials.filter(m =>
         showAll ||
         m.code.toLowerCase().includes(keyword) ||
         m.name.toLowerCase().includes(keyword) ||
@@ -1056,6 +1062,7 @@ function handleKeydown(event, row) {
         return;
     }
     if (event.key === 'Escape') {
+        WMS.materialCache?.cancelSearch?.(materials);
         row.querySelector('.material-dropdown').style.display = 'none';
         activeDropdown = null;
     }
@@ -1376,8 +1383,13 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
     }
     // 库位管理启用时库位为必填（AGENTS.md 规则二）
     const locationInput = document.querySelector('[name="location"]');
+    if (document.querySelector('[name="warehouse_id"]').selectedOptions?.[0]?.disabled ||
+        document.querySelector('select[name="department_id"]')?.selectedOptions?.[0]?.disabled) {
+        showToast('所选仓库或部门已失效，请重新选择', 'danger');
+        return;
+    }
     const locationValue = locationInput ? locationInput.value.trim() : '';
-    if (locationInput && !locationValue) {
+    if (locationInput?.required && !locationValue) {
         showToast('库位不能为空，请输入库位', 'danger');
         locationInput.focus();
         return;
@@ -1452,7 +1464,10 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         })
         .catch(error => {
             if (savedOrderId) showDocumentCompletionIssue(`/out_order/${savedOrderId}`, error);
-            else showToast('保存失败：' + error.message, 'danger');
+            else {
+                if (error.message === '请选择库位') WMS.selectOptions.showRequiredLocation();
+                showToast('保存失败：' + error.message, 'danger');
+            }
         })
         .finally(() => {
             if (!savedOrderId) {
@@ -1689,9 +1704,10 @@ function refreshWarehouses(options) {
     const silent = !!(options && options.silent);
     const select = document.querySelector('[name="warehouse_id"]');
     if (!select) return;
+    const markUnavailable = !!select.hasAttribute?.('data-master-active-only');
     return WMS.selectOptions.refresh({
         url: '/warehouse/api/list', itemsKey: 'warehouses',
-        targets: [{select: select, placeholder: '请选择仓库'}]
+        targets: [{select: select, placeholder: '请选择仓库', keepSelected: markUnavailable, markUnavailable: markUnavailable}]
     }).then(function(updated) {
         if (updated) notifyMaterialRefresh('仓库列表已更新', 'success', silent);
     }).catch(function(err) { notifyMaterialRefresh('仓库刷新失败：' + err.message, 'danger', silent); });
@@ -1810,9 +1826,10 @@ function refreshDepartments(options) {
     const silent = !!(options && options.silent);
     const select = document.querySelector('[name="department_id"]');
     if (!select || select.tagName !== 'SELECT') return;
+    const markUnavailable = !!select.hasAttribute?.('data-master-active-only');
     return WMS.selectOptions.refresh({
         url: '/department/api/list', itemsKey: 'departments',
-        targets: [{select: select, placeholder: '选填'}]
+        targets: [{select: select, placeholder: '选填', keepSelected: markUnavailable, markUnavailable: markUnavailable}]
     }).then(function(updated) {
         if (updated) notifyMaterialRefresh('部门列表已更新', 'success', silent);
     }).catch(function(err) { notifyMaterialRefresh('部门刷新失败：' + err.message, 'danger', silent); });

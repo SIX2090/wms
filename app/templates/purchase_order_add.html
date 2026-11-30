@@ -534,6 +534,7 @@ textarea.form-control {
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
 <script>
 const materials = {{ materials|tojson }};
@@ -790,6 +791,7 @@ function bindRow(row) {
             return;
         }
         if (event.key === 'Escape') {
+            WMS.materialCache?.cancelSearch?.(materials);
             hideMaterialDropdown();
             return;
         }
@@ -828,7 +830,7 @@ function bindRow(row) {
     });
 }
 
-function showMaterialDropdown(row, showAll = false) {
+function showMaterialDropdown(row, showAll = false, candidates) {
     const input = row.querySelector('.material-code');
     const dropdown = row.querySelector('.material-dropdown');
     const keyword = input.value.trim().toLowerCase();
@@ -839,7 +841,14 @@ function showMaterialDropdown(row, showAll = false) {
     if (activeDropdown && activeDropdown !== dropdown) {
         activeDropdown.style.display = 'none';
     }
-    const filtered = materials.filter(m => showAll || materialSearchText(m).includes(keyword));
+    if (arguments.length < 3 && WMS.materialCache?.search) {
+        dropdown.style.display = 'none';
+        WMS.materialCache.search(materials, input, function(items) {
+            showMaterialDropdown(row, showAll, items);
+        });
+        return;
+    }
+    const filtered = candidates || materials.filter(m => showAll || materialSearchText(m).includes(keyword));
     if (!filtered.length) {
         dropdown.innerHTML = '<div class="material-dropdown-item text-muted">无匹配物料</div>';
     } else {

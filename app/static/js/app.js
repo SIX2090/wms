@@ -1206,17 +1206,17 @@ function setupDynamicDetailColumnControls(config) {
             if (key) byKey.set(key, cell);
         });
         if (!byKey.size) return;
-        const frag = document.createDocumentFragment();
-        order.forEach(function(key) {
-            const cell = byKey.get(key);
-            if (cell) frag.appendChild(cell);
-        });
+        const sortedCells = order.map(key => byKey.get(key)).filter(Boolean);
         cells.forEach(function(cell) {
             const key = cell.dataset.columnKey;
             if (!key || order.indexOf(key) === -1) {
-                frag.appendChild(cell);
+                sortedCells.push(cell);
             }
         });
+        // Moving an already ordered cell can blur its active input.
+        if (sortedCells.length === cells.length && sortedCells.every((cell, index) => cell === cells[index])) return;
+        const frag = document.createDocumentFragment();
+        sortedCells.forEach(cell => frag.appendChild(cell));
         row.appendChild(frag);
     };
 

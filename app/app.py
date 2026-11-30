@@ -7742,6 +7742,7 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
         'spec': material.spec or '',
         'storage_location': getattr(material, 'storage_location', None) or '',
         'unit': material.unit.name if material.unit else '',
+        'unit_id': material.unit.id if material.unit else None,
         'price': float(material.price or 0),
         'stock': float(format_quantity(stock) or 0),
         # BUG-2026-09-10-003：补最低库存/补货点——Android 查库存「库存充足/不足」

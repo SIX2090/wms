@@ -2,6 +2,7 @@
 (function(global) {
     'use strict';
     var active = new WeakMap();
+    var searches = new WeakMap();
     var pageSize = 2000;
 
     async function refresh(target, warehouse) {
@@ -75,7 +76,40 @@
         return option ? option.textContent.trim() : field.value;
     }
 
-    function bindWarehouse(target) {
+    async function search(target, input, render) {
+        var ticket = {};
+        var word = input.value.trim();
+        var warehouse = warehouseFromForm();
+        searches.set(target, ticket);
+        var current = function() {
+            return searches.get(target) === ticket && input.isConnected &&
+                document.activeElement === input && input.value.trim() === word && warehouseFromForm() === warehouse;
+        };
+        await new Promise(function(resolve) { global.setTimeout(resolve, 160); });
+        if (!current()) return;
+        var items;
+        try {
+            var response = await global.WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(word) +
+                '&limit=50&warehouse=' + encodeURIComponent(warehouse));
+            if (!current()) return;
+            if (!response || response.status !== 'success' || !Array.isArray(response.data) ||
+                response.data.some(function(item) { return !item || typeof item.code !== 'string' || typeof item.name !== 'string'; })) {
+                throw new Error('物料搜索结果格式不正确');
+            }
+            items = response.data;
+            var positions = new Map(target.map(function(item, index) { return [item.code.toLowerCase(), index]; }));
+            items.forEach(function(item) {
+                var index = positions.get(item.code.toLowerCase());
+                if (index === undefined) target.push(item);
+                else Object.assign(target[index], item);
+            });
+        } catch (error) {
+            if (!current()) return;
+        }
+        render(items);
+    }
+
+    function bindWarehouse(target, syncMaterialFields) {
         var field = document.querySelector('[name="warehouse_id"], [name="warehouse"], [name="from_warehouse"], select[name="from_location"]');
         if (!field || !field.addEventListener || field.dataset && field.dataset.stockScopeBound) return;
         if (field.dataset) field.dataset.stockScopeBound = 'true';
@@ -92,6 +126,7 @@
                     var material = target.find(function(item) { return item.code === input.value.trim(); });
                     var row = input.closest('tr');
                     if (!row || !material) return;
+                    if (syncMaterialFields) syncMaterialFields(row, material);
                     var stock = row.querySelector('.material-stock');
                     var system = row.querySelector('.system-stock');
                     var displayStock = system && !Number(material.stock) ? '' : Number(material.stock || 0).toFixed(2);
@@ -116,6 +151,8 @@
 
     global.WMS.materialCache = {
         refresh: refresh,
+        search: search,
+        cancelSearch: function(target) { searches.delete(target); },
         warehouseFromForm: warehouseFromForm,
         bindWarehouse: bindWarehouse,
         isRefreshing: function(target) { return active.has(target); }

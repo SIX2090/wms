@@ -105,7 +105,7 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">仓库 <span class="text-danger">*</span></label>
-                        <select class="form-select" name="warehouse_id" required>
+                        <select class="form-select" name="warehouse_id" data-master-options="warehouse" data-master-active-only required>
                             <option value="">请选择仓库</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if (prefill and prefill.warehouse == warehouse.name) or (not (prefill and prefill.warehouse) and default_warehouse and default_warehouse.id == warehouse.id) %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -130,15 +130,14 @@
                     <input class="form-control" name="project_name" maxlength="200" value="{{ prefill.project_name or '' }}">
                 </div></div>
                 {% endif %}
-                {% if location_management_enabled %}
-                <div class="col-md-3" id="locationFieldWrap">
+                <div class="col-md-3" id="locationFieldWrap"{% if not location_management_enabled %} hidden{% endif %}>
                     <div class="mb-2">
                         <label class="form-label">库位 <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" name="location" maxlength="100"
-                               value="{{ prefill.location if prefill and prefill.location else '' }}" placeholder="请输入库位" required>
+                               value="{{ prefill.location if prefill and prefill.location else '' }}" placeholder="请输入库位"
+                               {% if location_management_enabled %}required{% else %}disabled{% endif %}>
                     </div>
                 </div>
-                {% endif %}
                 {% if not is_product_in and not is_other_in and not is_sales_return %}
                 <div class="{{ 'col-md-3' if location_management_enabled else 'col-md-6' }}">
                     <div class="mb-2">
