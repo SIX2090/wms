@@ -63,6 +63,10 @@
 
 Android 在累计目标没有单独运行。Git 已核实 `47e401861850b3be388a8f3a16b20ff992af9f8d` 为四个原目标和累计目标的祖先，比较各目标与祖先的 `app/android-native-wms/` 与 `.github/workflows/android-build.yml` 无变化。 [复用的 Android APK Build](https://github.com/SIX2090/wms/actions/runs/46329994449)
 
-MD-01 至 MD-06 均未部署生产，生产生效待授权复核。
+## 生产发布
+
+2026-11-30 18:24（北京时间），MD-01 至 MD-06 随 `2026.11.263` 发布。现役 `WMS-Warehouse` 任务加载的后端和前端提交均为 `b2abca5ca504e5eb8a30bac7196aa00c0dc488e4`，单一监听进程为 PID 17064。旧版本 `2026.11.257` 保留为程序回退包。数据库启动保护、现有配置和六个持久化目录映射保持原状。本次没有数据库迁移。
+
+本机和公网健康检查、登录页均返回 HTTP 200。匿名访问员工、单位、仓库、部门、期初库存、采购入库和普通领料入口均跳转至登录。公网六个相关脚本与已核对的封存文件哈希一致。业务写入使用隔离库和合成账号验收，生产上线后执行只读核验。部署回执与核验记录见 `C:/wms_test_tmp/wms-20261130-263-deploy/deployment-receipt.json` 和 `C:/wms_test_tmp/wms-20261130-263-deploy/post-deployment.json`。
 
 原始浏览器证据位于 C:/wms_test_tmp/master-fix-16c94613-20261130/logs。仓库导入、停用、完整物料编码和库位差异见同目录 warehouse-exact-material-focus-v19-fixed.log 与 http-v19.log。对照测试和推送门禁日志位于 C:/wms_test_tmp/master-fix-tests-16c94613/logs。
