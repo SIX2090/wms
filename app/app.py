@@ -8070,20 +8070,13 @@ def index():
         .limit(5)
         .all()
     )
-    purchase_order_pending_orders = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(PurchaseOrder.status.in_(('pending', 'partial')))
-        .order_by(
-            PurchaseOrder.expected_date.asc().nullslast(),
-            PurchaseOrder.date.asc(),
-            PurchaseOrder.id.asc()
-        )
-        .limit(5)
-        .all()
-    )
-
+    displayed_in = {order.id for order in in_progress_orders}
+    displayed_out = {order.id for order in out_progress_orders}
+    displayed_requests = {order.id for order in purchase_pending_orders}
     recent_work_items = []
-    for order in recent_in[:3]:
+    for order in recent_in:
+        if order.id in displayed_in:
+            continue
         recent_work_items.append({
             'type': '入库单',
             'icon': 'bi-box-arrow-in-down',
@@ -8094,9 +8087,11 @@ def index():
             'link': url_for('in_order_detail', id=order.id),
             'summary': order.supplier.name if order.supplier else '未选择供应商'
         })
-    for order in recent_out[:3]:
+    for order in recent_out:
+        if order.id in displayed_out:
+            continue
         recent_work_items.append({
-            'type': '领料单',
+            'type': order.business_type or '领料单',
             'icon': 'bi-box-arrow-up',
             'badge': 'primary',
             'order_no': order.order_no,
@@ -8105,7 +8100,9 @@ def index():
             'link': url_for('out_order_detail', id=order.id),
             'summary': (order.department.name if order.department else '') or order.purpose or '未填写领用对象'
         })
-    for order in recent_purchase[:3]:
+    for order in recent_purchase:
+        if order.id in displayed_requests:
+            continue
         recent_work_items.append({
             'type': '采购申请',
             'icon': 'bi-cart-plus',
@@ -8139,7 +8136,6 @@ def index():
                          in_progress_orders=in_progress_orders,
                          out_progress_orders=out_progress_orders,
                          purchase_pending_orders=purchase_pending_orders,
-                         purchase_order_pending_orders=purchase_order_pending_orders,
                          recent_work_items=recent_work_items)
 
 @app.route('/api/subcontract/quick_issue', methods=['POST'])

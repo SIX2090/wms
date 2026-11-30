@@ -8,98 +8,9 @@
     gap: 24px;
     padding-bottom: 28px;
 }
-.workbench-hero {
-    background: linear-gradient(135deg, #0f4c81 0%, #1a73e8 50%, #2989d8 100%);
-    border-radius: 16px;
-    padding: 28px;
-    color: #fff;
-    box-shadow: 0 18px 42px rgba(15, 76, 129, 0.25);
-}
-.workbench-hero .hero-top {
-    display: grid;
-    grid-template-columns: minmax(360px, 0.95fr) minmax(520px, 1.35fr);
-    gap: 24px;
-    align-items: center;
-}
-.workbench-hero h2 {
-    margin: 0;
-    font-size: 30px;
-    font-weight: 700;
-}
-.workbench-hero p {
-    margin: 8px 0 0;
-    color: rgba(255,255,255,0.88);
-}
-.hero-action-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 14px;
-}
-.hero-action-card {
-    min-height: 112px;
-    display: grid;
-    grid-template-rows: auto 1fr;
-    gap: 10px;
-    padding: 18px;
-    border-radius: 14px;
-    background: #ffffff;
-    color: #111827;
-    border: 1px solid rgba(255,255,255,0.55);
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.12);
-    text-decoration: none;
-    transition: transform .16s ease, box-shadow .16s ease;
-}
-.hero-action-card:hover {
-    color: #111827;
-    transform: translateY(-2px);
-    box-shadow: 0 18px 38px rgba(15, 23, 42, 0.16);
-}
-.hero-action-top {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    align-items: center;
-}
-.hero-action-icon {
-    width: 36px;
-    height: 36px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 12px;
-    color: #fff;
-    flex-shrink: 0;
-}
-.hero-action-icon.in { background: #16a34a; }
-.hero-action-icon.out { background: #2563eb; }
-.hero-action-icon.todo { background: #7c3aed; }
-.hero-action-count {
-    min-width: 30px;
-    height: 30px;
-    padding: 0 9px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: #eef2ff;
-    color: #4338ca;
-    font-weight: 700;
-}
-.hero-action-main strong {
-    display: block;
-    font-size: 16px;
-    margin-bottom: 6px;
-}
-.hero-action-main span {
-    display: block;
-    color: #6b7280;
-    font-size: 13px;
-    line-height: 1.45;
-}
 .summary-grid,
 .quick-grid,
-.todo-grid,
-.board-grid {
+.todo-grid {
     display: grid;
     gap: 16px;
 }
@@ -184,30 +95,8 @@
     box-shadow: 0 14px 30px rgba(26, 115, 232, 0.15);
     border-color: rgba(26, 115, 232, 0.35);
 }
-.quick-link .icon {
-    width: 44px;
-    height: 44px;
-    border-radius: 14px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    margin-bottom: 14px;
-    color: #fff;
-}
-.quick-link.in .icon { background: linear-gradient(135deg, #16a34a, #22c55e); }
-.quick-link.out .icon { background: linear-gradient(135deg, #2563eb, #3b82f6); }
-.quick-link.purchase .icon { background: linear-gradient(135deg, #d97706, #f59e0b); }
-.quick-link.stock .icon { background: linear-gradient(135deg, #7c3aed, #8b5cf6); }
-.quick-link strong {
-    display: block;
-    font-size: 16px;
-    margin-bottom: 6px;
-}
-.quick-link span {
-    color: #6b7280;
-    font-size: 13px;
-}
+.quick-link { display: flex; align-items: center; padding: 12px 16px; }
+.quick-link i { color: #1a73e8; }
 .todo-grid {
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
@@ -270,9 +159,6 @@
     color: #6b7280;
     font-size: 14px;
 }
-.board-grid {
-    grid-template-columns: 1.3fr 1fr;
-}
 .recent-list {
     display: grid;
     gap: 12px;
@@ -310,114 +196,8 @@
 .badge-success-soft { background: linear-gradient(135deg, #16a34a, #22c55e); }
 .badge-primary-soft { background: linear-gradient(135deg, #2563eb, #3b82f6); }
 .badge-warning-soft { background: linear-gradient(135deg, #d97706, #f59e0b); }
-.mini-table {
-    width: 100%;
-    border-collapse: collapse;
-}
-.mini-table th,
-.mini-table td {
-    padding: 10px 0;
-    border-bottom: 1px solid #eef2f7;
-    font-size: 14px;
-}
-.mini-table th {
-    color: #6b7280;
-    font-weight: 600;
-}
-.mini-table tr:last-child td,
-.mini-table tr:last-child th {
-    border-bottom: none;
-}
-.business-flow {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 12px;
-    align-items: stretch;
-}
-.flow-step {
-    position: relative;
-    display: grid;
-    gap: 8px;
-    padding: 18px;
-    border: 1px solid rgba(79, 140, 255, 0.12);
-    border-radius: 14px;
-    background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
-    color: inherit;
-    text-decoration: none;
-    min-height: 112px;
-}
-.flow-step:hover {
-    color: inherit;
-    border-color: rgba(26, 115, 232, 0.35);
-    background: linear-gradient(135deg, #f8fbff 0%, #eef6ff 100%);
-}
-.flow-step .flow-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #fff;
-    background: #4f46e5;
-}
-.flow-step strong {
-    font-size: 15px;
-}
-.flow-step span {
-    color: #6b7280;
-    font-size: 12px;
-}
-.flow-step .flow-count {
-    position: absolute;
-    right: 12px;
-    top: 12px;
-    min-width: 28px;
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 999px;
-    background: #eef2ff;
-    color: #4338ca;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 12px;
-}
-.inventory-task-list {
-    display: grid;
-    gap: 10px;
-}
-.inventory-task {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    align-items: center;
-    padding: 12px 14px;
-    border-radius: 12px;
-    border: 1px solid #eef2f7;
-    color: inherit;
-    text-decoration: none;
-}
-.inventory-task:hover {
-    color: inherit;
-    background: #f8faff;
-    border-color: #c7d2fe;
-}
 .mobile-scan-launch {
     display: none;
-}
-@media (max-width: 991px) {
-    .workbench-hero .hero-top {
-        grid-template-columns: 1fr;
-        align-items: stretch;
-    }
-    .hero-action-grid {
-        grid-template-columns: 1fr;
-    }
-    .board-grid {
-        grid-template-columns: 1fr;
-    }
 }
 @media (max-width: 768px) {
     .dashboard-shell {
@@ -530,13 +310,9 @@
     .mobile-scan-entry.out i { background: #2563eb; }
     .mobile-scan-entry.query i { background: #0891b2; }
     .mobile-scan-entry.check i { background: #7c3aed; }
-    .workbench-hero {
-        display: none;
-    }
-    .section-card .section-header p,
-    #businessWorkbench {
-        display: none;
-    }
+    .summary-grid, .todo-grid { grid-template-columns: minmax(0, 1fr); }
+    .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
 }
 </style>
 {% endblock %}
@@ -599,269 +375,45 @@
         </div>
     </section>
 
-    <section class="workbench-hero">
-        <div class="hero-top">
-            <div>
-                <div class="text-white-50 small mb-2">做单工作台</div>
-                <h2>{% if current_user.role == 'sales' %}销售订单{% elif can_edit_stock_orders or can_approve_purchase_requests %}先处理待办，再开始新单{% else %}单据与库存查询{% endif %}</h2>
-                <p>欢迎回来，{{ current_user.username }}。{% if current_user.role == 'sales' %}新建销售订单，或查看发货进度。{% else %}查看待处理单据和最近记录。{% endif %}</p>
-            </div>
-            <div class="hero-action-grid">
-                {% if can_edit_stock_orders %}
-                <a href="/in_order/add" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon in"><i class="bi bi-box-arrow-in-down"></i></span>
-                        <i class="bi bi-arrow-right text-muted"></i>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>新建入库单</strong>
-                        <span>采购到货、产品完工先录入库。</span>
-                    </div>
-                </a>
-                <a href="/out_order/add" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon out"><i class="bi bi-box-arrow-up"></i></span>
-                        <i class="bi bi-arrow-right text-muted"></i>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>新建领料单</strong>
-                        <span>快速登记领料出库。</span>
-                    </div>
-                </a>
-                {% endif %}
-                {% if can_view_purchase_orders %}
-                <a href="/purchase_order?status=open" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon todo"><i class="bi bi-truck"></i></span>
-                        <span class="hero-action-count">{{ purchase_order_summary.open_count }}</span>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>待入库采购单</strong>
-                        <span>{% if purchase_order_summary.open_count %}还有 {{ purchase_order_summary.open_count }} 张采购单待入库。{% else %}当前没有待入库采购单。{% endif %}</span>
-                    </div>
-                </a>
-                {% elif current_user.role == 'sales' %}
-                <a href="/sales/add" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon out"><i class="bi bi-plus-square"></i></span>
-                        <i class="bi bi-arrow-right text-muted"></i>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>新建销售订单</strong>
-                        <span>登记客户订购的物料和数量。</span>
-                    </div>
-                </a>
-                <a href="/sales/dashboard" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon todo"><i class="bi bi-speedometer2"></i></span>
-                        <i class="bi bi-arrow-right text-muted"></i>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>销售工作台</strong>
-                        <span>查看待发货和逾期订单。</span>
-                    </div>
-                </a>
-                {% else %}
-                <a href="/stock_query" class="hero-action-card">
-                    <div class="hero-action-top">
-                        <span class="hero-action-icon in"><i class="bi bi-box-seam"></i></span>
-                        <i class="bi bi-arrow-right text-muted"></i>
-                    </div>
-                    <div class="hero-action-main">
-                        <strong>库存查询</strong>
-                        <span>按仓库查看物料库存。</span>
-                    </div>
-                </a>
-                {% endif %}
-            </div>
-        </div>
-    </section>
-
-    {% if can_view_purchase_orders %}
-    <section class="section-card" id="businessWorkbench">
-        <div class="section-header">
-            <div>
-                <h3><i class="bi bi-diagram-3"></i> 采购与入库</h3>
-            </div>
-            <a href="/purchase_order?status=open" class="btn btn-sm btn-outline-primary">查看待入库采购单</a>
-        </div>
-        <div class="section-body business-flow">
-            <a class="flow-step" href="{{ '/purchase_request/add' if can_approve_purchase_requests else '/purchase_request?status=pending' }}">
-                <div class="flow-icon" style="background:#f59e0b;"><i class="bi bi-cart-plus"></i></div>
-                <strong>采购申请</strong>
-                <span>{{ '补货、备料、临时采购先录申请' if can_approve_purchase_requests else '查看待审批的采购申请' }}</span>
-                <span class="flow-count">{{ pending_purchase }}</span>
+    <section class="section-card" aria-labelledby="homeQuickTitle">
+        <div class="section-header"><h3 id="homeQuickTitle">快捷入口</h3></div>
+        <div class="section-body quick-grid">
+            {% macro shortcut(href, label, icon) %}
+            <a href="{{ href }}" class="quick-link">
+                <i class="bi {{ icon }} me-2" aria-hidden="true"></i><strong>{{ label }}</strong>
             </a>
-            <a class="flow-step" href="/purchase_order">
-                <div class="flow-icon" style="background:#4f46e5;"><i class="bi bi-bag-check"></i></div>
-                <strong>采购单</strong>
-                <span>查看采购订单、到货与收货进度</span>
-                <span class="flow-count">{{ purchase_order_summary.open_count }}</span>
-            </a>
+            {% endmacro %}
             {% if can_edit_stock_orders %}
-            <a class="flow-step" href="/in_order/add">
-                <div class="flow-icon" style="background:#16a34a;"><i class="bi bi-box-arrow-in-down"></i></div>
-                <strong>采购入库</strong>
-                <span>选采购单带入明细，再保存入库</span>
-                <span class="flow-count">{{ pending_in }}</span>
-            </a>
+            {{ shortcut('/in_order/add', '新建采购入库单', 'bi-box-arrow-in-down') }}
+            {{ shortcut('/out_order/add', '新建领料单', 'bi-box-arrow-up') }}
             {% endif %}
-            <a class="flow-step" href="/stock_query">
-                <div class="flow-icon" style="background:#0891b2;"><i class="bi bi-box-seam"></i></div>
-                <strong>库存查询</strong>
-                <span>查看物料库存、供应商和规格</span>
-                <span class="flow-count">{{ total_materials }}</span>
-            </a>
+            {% if can_approve_purchase_requests %}
+            {{ shortcut('/purchase_request/add', '新建采购申请', 'bi-cart-plus') }}
+            {% endif %}
+            {% if can_view_purchase_orders %}
+            {{ shortcut('/purchase_order', '采购订单', 'bi-truck') }}
+            {% endif %}
+            {% if current_user.role == 'sales' %}
+            {{ shortcut('/sales/add', '新建销售订单', 'bi-plus-square') }}
+            {{ shortcut('/sales/dashboard', '销售工作台', 'bi-speedometer2') }}
+            {% endif %}
+            {{ shortcut('/stock_query', '库存查询', 'bi-search') }}
         </div>
     </section>
-    {% endif %}
-
     <section class="section-card" id="inventoryTodo">
         <div class="section-header">
             <div>
-                <h3><i class="bi bi-clipboard-check"></i> 库存待处理</h3>
-                <p>按当前账号权限查看待处理的库存事项。</p>
-            </div>
-            <span class="todo-count">{{ visible_stock_tasks }}</span>
-        </div>
-        <div class="section-body inventory-task-list">
-            {% if can_view_purchase_orders %}
-            <a class="inventory-task" href="/purchase_order?status=open">
-                <span><i class="bi bi-truck"></i> 采购单待收货</span>
-                <strong>{{ purchase_order_summary.open_count }}</strong>
-            </a>
-            {% endif %}
-            <a class="inventory-task" href="/in_order?status=pending">
-                <span><i class="bi bi-box-arrow-in-down"></i> 入库单待完成</span>
-                <strong>{{ pending_in }}</strong>
-            </a>
-            {% if can_view_stock_orders %}
-            <a class="inventory-task" href="/out_order?status=pending">
-                <span><i class="bi bi-box-arrow-up"></i> 领料单待完成</span>
-                <strong>{{ pending_out }}</strong>
-            </a>
-            {% endif %}
-            {% if inventory_alert_enabled %}
-            <a class="inventory-task" href="{{ url_for('alert_list', warehouse_id=alert_warehouse_id or 0) }}" title="{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %}">
-                <span><i class="bi bi-exclamation-triangle"></i> 库存预警物料{% if alert_warehouse %}（{{ alert_warehouse.name }}）{% endif %}</span>
-                <strong>{{ low_stock }}</strong>
-            </a>
-            {% endif %}
-        </div>
-    </section>
-
-    <section class="summary-grid">
-        <a class="summary-card" href="/in_order?status=pending">
-            <div class="label">待完成入库单</div>
-            <div class="value">{{ pending_in }}</div>
-            <div class="hint">{{ '优先处理未提交入库' if can_edit_stock_orders else '查看待完成入库单' }}</div>
-        </a>
-        {% if can_view_stock_orders %}
-        <a class="summary-card" href="/out_order?status=pending">
-            <div class="label">待完成领料单</div>
-            <div class="value">{{ pending_out }}</div>
-            <div class="hint">{{ '避免领料出库积压' if can_edit_stock_orders else '查看待完成领料单' }}</div>
-        </a>
-        {% endif %}
-        <a class="summary-card" href="/purchase_request?status=pending">
-            <div class="label">待审批采购申请</div>
-            <div class="value">{{ pending_purchase }}</div>
-            <div class="hint">{{ '需要尽快审核流转' if can_approve_purchase_requests else '查看待审批申请' }}</div>
-        </a>
-        {% if can_view_purchase_orders %}
-        <a class="summary-card" href="/purchase_order?status=open">
-            <div class="label">待入库采购单</div>
-            <div class="value">{{ purchase_order_summary.open_count }}</div>
-            <div class="hint">待收货数量 {{ "%.2f"|format(purchase_order_summary.pending_receipt_qty) }}</div>
-        </a>
-        <a class="summary-card" href="{{ url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc') }}">
-            <div class="label">逾期采购</div>
-            <div class="value">{{ purchase_order_summary.overdue_count }}</div>
-            <div class="hint">预计到货已过且未完成</div>
-        </a>
-        {% endif %}
-        {% if inventory_alert_enabled %}
-        {# BUG-2026-09-18-005：预警数支持按仓查看。默认「全部仓库（全局）」保持原总览； #}
-        {# 选定仓库后按该仓仓库级判定（与手机端首页、电脑端 /alert 一致）。 #}
-        <div class="summary-card">
-            <a href="{{ url_for('alert_list', warehouse_id=alert_warehouse_id or 0) }}" style="color:inherit;text-decoration:none;display:block;">
-                <div class="label">库存预警物料</div>
-                <div class="value">{{ low_stock }}</div>
-            </a>
-            <form method="get" action="/" class="mt-2">
-                <select name="alert_warehouse_id" class="form-select form-select-sm" onchange="this.form.submit()" title="按仓查看预警数">
-                    <option value="0" {% if not alert_warehouse_id %}selected{% endif %}>全部仓库（全局）</option>
-                    {% for w in alert_warehouses %}
-                    <option value="{{ w.id }}" {% if alert_warehouse_id == w.id %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
-                    {% endfor %}
-                </select>
-            </form>
-            <div class="hint">{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %} · 建议及时补货</div>
-        </div>
-        {% endif %}
-        <a class="summary-card" href="/in_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
-            <div class="label">今日入库</div>
-            <div class="value">{{ today_in if activity_warehouse else '—' }}</div>
-            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成入库单数{% else %}请选择仓库{% endif %}</div>
-        </a>
-        {% if can_view_stock_orders %}
-        <a class="summary-card" href="/out_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
-            <div class="label">今日领料</div>
-            <div class="value">{{ today_out if activity_warehouse else '—' }}</div>
-            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成领料单数{% else %}请选择仓库{% endif %}</div>
-        </a>
-        {% endif %}
-    </section>
-
-    <section class="section-card">
-        <div class="section-header">
-            <div>
-                <h3><i class="bi bi-lightning-charge"></i> 快捷入口</h3>
-                <p>把高频动作放在首页首屏，减少找入口和切换页面。</p>
-            </div>
-        </div>
-        <div class="section-body quick-grid">
-            {% if can_edit_stock_orders %}
-            <a href="/in_order/add" class="quick-link in">
-                <div class="icon"><i class="bi bi-box-arrow-in-down"></i></div>
-                <strong>采购入库</strong>
-                <span>快速创建入库单，继续录入明细并提交。</span>
-            </a>
-            <a href="/out_order/add" class="quick-link out">
-                <div class="icon"><i class="bi bi-box-arrow-up"></i></div>
-                <strong>领料单</strong>
-                <span>直接进入领料单页面，适合高频领料和发货。</span>
-            </a>
-            {% endif %}
-            {% if can_approve_purchase_requests %}
-            <a href="/purchase_request/add" class="quick-link purchase">
-                <div class="icon"><i class="bi bi-cart-plus"></i></div>
-                <strong>采购申请</strong>
-                <span>补货、备料或紧急采购时可快速发起申请。</span>
-            </a>
-            {% endif %}
-            <a href="/stock_query" class="quick-link stock">
-                <div class="icon"><i class="bi bi-box-seam"></i></div>
-                <strong>库存查询</strong>
-                <span>按仓库查看物料库存。</span>
-            </a>
-        </div>
-    </section>
-
-    <section class="section-card">
-        <div class="section-header">
-            <div>
                 <h3><i class="bi bi-list-task"></i> 当前待办</h3>
-                <p>查看未完成单据，并按账号权限继续处理。</p>
             </div>
+            <span class="todo-count" title="待完成单据、待审批申请、待入库采购单及库存预警">{{ visible_stock_tasks + pending_purchase }}</span>
         </div>
         <div class="section-body todo-grid">
-            {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成入库单</h4>
                     <a href="/in_order?status=pending" class="todo-count text-decoration-none">{{ pending_in }}</a>
                 </div>
+                {% if can_view_stock_orders %}
                 <div class="todo-list">
                     {% for order in in_progress_orders %}
                     <a href="{{ url_for('in_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
@@ -875,7 +427,9 @@
                     <div class="todo-empty">当前没有待完成入库单。</div>
                     {% endfor %}
                 </div>
+                {% endif %}
             </div>
+            {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成领料单</h4>
@@ -915,89 +469,92 @@
                     {% endfor %}
                 </div>
             </div>
+            {% if can_view_purchase_orders %}
+            <a class="summary-card" href="/purchase_order?status=open">
+                <div class="label">待入库采购单</div>
+                <div class="value">{{ purchase_order_summary.open_count }}</div>
+                <div class="hint">待收货数量 {{ "%.2f"|format(purchase_order_summary.pending_receipt_qty) }}</div>
+            </a>
+            <a class="summary-card" href="{{ url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc') }}">
+                <div class="label">逾期采购</div>
+                <div class="value">{{ purchase_order_summary.overdue_count }}</div>
+                <div class="hint">预计到货已过且未完成</div>
+            </a>
+            {% endif %}
+            {% if inventory_alert_enabled %}
+            {# BUG-2026-09-18-005：预警数支持按仓查看。默认「全部仓库（全局）」保持原总览； #}
+            {# 选定仓库后按该仓仓库级判定（与手机端首页、电脑端 /alert 一致）。 #}
+            <div class="summary-card">
+                <a href="{{ url_for('alert_list', warehouse_id=alert_warehouse_id or 0) }}" style="color:inherit;text-decoration:none;display:block;">
+                    <div class="label">库存预警物料</div>
+                    <div class="value">{{ low_stock }}</div>
+                </a>
+                <form method="get" action="/" class="mt-2">
+                    <select name="alert_warehouse_id" class="form-select form-select-sm" onchange="this.form.submit()" title="按仓查看预警数">
+                        <option value="0" {% if not alert_warehouse_id %}selected{% endif %}>全部仓库（全局）</option>
+                        {% for w in alert_warehouses %}
+                        <option value="{{ w.id }}" {% if alert_warehouse_id == w.id %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
+                        {% endfor %}
+                    </select>
+                </form>
+                <div class="hint">{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %} · 建议及时补货</div>
+            </div>
+            {% endif %}
         </div>
     </section>
-
-    <section class="board-grid">
-        <div class="section-card">
-            <div class="section-header">
-                <div>
-                    <h3><i class="bi bi-clock-history"></i> 最近操作</h3>
-                    <p>适合继续上次未做完的单据，减少反复查找。</p>
-                </div>
-            </div>
-            <div class="section-body recent-list">
-                {% for item in recent_work_items if can_view_stock_orders or item.type == '采购申请' %}
-                <a href="{{ item.link }}" class="recent-item">
-                    <div class="recent-main">
-                        <div class="recent-icon badge-{{ item.badge }}-soft">
-                            <i class="bi {{ item.icon }}"></i>
-                        </div>
-                        <div>
-                            <div class="fw-semibold">{{ item.order_no }}</div>
-                            <div class="text-muted small">{{ item.type }} · {{ item.summary }}</div>
-                        </div>
-                    </div>
-                    <div class="text-end small text-muted">
-                        <div>{{ item.date }}</div>
-                        <div>
-                            {% if item.status == 'pending' %}
-                            <span class="badge bg-warning text-dark">待处理</span>
-                            {% elif item.status == 'completed' %}
-                            <span class="badge bg-success">已完成</span>
-                            {% elif item.status == 'approved' %}
-                            <span class="badge bg-info text-dark">已审批</span>
-                            {% elif item.status == 'rejected' %}
-                            <span class="badge bg-danger">已驳回</span>
-                            {% else %}
-                            <span class="badge bg-secondary">未知</span>
-                            {% endif %}
-                        </div>
-                    </div>
-                </a>
-                {% else %}
-                <div class="empty-state">最近暂无可继续的做单记录。</div>
-                {% endfor %}
+    <section class="summary-grid" aria-label="业务概览">
+        <div class="summary-card"><div class="label">物料总数</div><div class="value">{{ total_materials }}</div></div>
+        <a class="summary-card" href="/in_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
+            <div class="label">今日入库</div>
+            <div class="value">{{ today_in if activity_warehouse else '—' }}</div>
+            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成入库单数{% else %}请选择仓库{% endif %}</div>
+        </a>
+        {% if can_view_stock_orders %}
+        <a class="summary-card" href="/out_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
+            <div class="label">今日领料</div>
+            <div class="value">{{ today_out if activity_warehouse else '—' }}</div>
+            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成领料单数{% else %}请选择仓库{% endif %}</div>
+        </a>
+        {% endif %}
+    </section>
+    <section class="section-card">
+        <div class="section-header">
+            <div>
+                <h3><i class="bi bi-clock-history"></i> 最近操作</h3>
             </div>
         </div>
-
-        <div class="section-card">
-            <div class="section-header">
-                <div>
-                    <h3><i class="bi bi-bar-chart-line"></i> 今日概览</h3>
-                    <p>保留管理视角，但不抢占首要做单区域。</p>
+        <div class="section-body recent-list">
+            {% for item in recent_work_items if can_view_stock_orders or item.type == '采购申请' %}
+            <a href="{{ item.link }}" class="recent-item">
+                <div class="recent-main">
+                    <div class="recent-icon badge-{{ item.badge }}-soft">
+                        <i class="bi {{ item.icon }}"></i>
+                    </div>
+                    <div>
+                        <div class="fw-semibold">{{ item.order_no }}</div>
+                        <div class="text-muted small">{{ item.type }} · {{ item.summary }}</div>
+                    </div>
                 </div>
-            </div>
-            <div class="section-body">
-                <table class="mini-table">
-                    <tbody>
-                        <tr>
-                            <th>物料总数</th>
-                            <td class="text-end fw-semibold">{{ total_materials }}</td>
-                        </tr>
-                        <tr>
-                            <th>今日入库</th>
-                            <td class="text-end fw-semibold">{{ today_in if activity_warehouse else '请选择仓库' }}</td>
-                        </tr>
-                        {% if can_view_stock_orders %}
-                        <tr>
-                            <th>今日领料</th>
-                            <td class="text-end fw-semibold">{{ today_out if activity_warehouse else '请选择仓库' }}</td>
-                        </tr>
+                <div class="text-end small text-muted">
+                    <div>{{ item.date }}</div>
+                    <div>
+                        {% if item.status == 'pending' %}
+                        <span class="badge bg-warning text-dark">待处理</span>
+                        {% elif item.status == 'completed' %}
+                        <span class="badge bg-success">已完成</span>
+                        {% elif item.status == 'approved' %}
+                        <span class="badge bg-info text-dark">已审批</span>
+                        {% elif item.status == 'rejected' %}
+                        <span class="badge bg-danger">已驳回</span>
+                        {% else %}
+                        <span class="badge bg-secondary">未知</span>
                         {% endif %}
-                        {% if inventory_alert_enabled %}
-                        <tr>
-                            <th>库存预警{% if alert_warehouse %}（{{ alert_warehouse.name }}）{% endif %}</th>
-                            <td class="text-end fw-semibold text-danger">{{ low_stock }}</td>
-                        </tr>
-                        {% endif %}
-                        <tr>
-                            <th>待处理总量</th>
-                            <td class="text-end fw-semibold">{{ visible_stock_tasks + pending_purchase }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+                    </div>
+                </div>
+            </a>
+            {% else %}
+            <div class="empty-state">暂无其他近期单据。</div>
+            {% endfor %}
         </div>
     </section>
 </div>

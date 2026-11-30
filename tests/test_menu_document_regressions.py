@@ -23,7 +23,7 @@ def menu_documents(monkeypatch):
         assert str(w.db.engine.url)=='sqlite:///:memory:'
         w.db.session.remove();w.db.drop_all();w.db.create_all()
         users={}
-        for role in ['admin','warehouse','purchase','sales','finance','viewer']:
+        for role in ['admin','warehouse','purchase','sales','finance','viewer','production','manager','user']:
             user=w.User(username='menu-'+role,role=role,password_hash='unused',must_change_password=False)
             w.db.session.add(user);w.db.session.flush();users[role]=user.id
         warehouses=[w.Warehouse(code='MENU-A',name='菜单甲仓',status='active',is_default=True),
@@ -182,16 +182,19 @@ def test_home_creation_shortcuts_follow_existing_write_permissions(menu_document
         if entries:assert c.get(path).status_code==200,(role,path)
 
 
-@pytest.mark.parametrize('role,hero_paths,can_read_po,can_approve', [
-    ('admin', ['/in_order/add', '/out_order/add', '/purchase_order'], True, True),
+@pytest.mark.parametrize('role,shortcuts,can_read_po,can_approve', [
+    ('admin', ['/in_order/add', '/out_order/add', '/purchase_request/add', '/purchase_order'], True, True),
     ('warehouse', ['/in_order/add', '/out_order/add', '/purchase_order'], True, False),
-    ('purchase', ['/purchase_order'], True, True),
+    ('purchase', ['/purchase_request/add', '/purchase_order'], True, True),
     ('sales', ['/sales/add', '/sales/dashboard'], False, False),
     ('finance', ['/purchase_order'], True, False),
-    ('viewer', ['/stock_query'], False, False),
+    ('viewer', [], False, False),
+    ('user', [], False, False),
+    ('manager', [], False, False),
+    ('production', [], False, False),
 ])
 def test_home_cards_follow_read_and_approval_permissions(
-        menu_documents, role, hero_paths, can_read_po, can_approve):
+        menu_documents, role, shortcuts, can_read_po, can_approve):
     clients, _ = menu_documents
     with w.app.app_context():
         request_order = w.PurchaseRequest(request_no='MENU-PR', status='pending')
@@ -203,21 +206,23 @@ def test_home_cards_follow_read_and_approval_permissions(
     client = clients(role)
     page = soup(client.get('/'))
     dashboard = page.select_one('.dashboard-shell')
-    hero_links = dashboard.select('.hero-action-card')
-    assert [urlsplit(link['href']).path for link in hero_links] == hero_paths
-    for link in hero_links:
+    quick_links = dashboard.select('.quick-link')
+    assert [urlsplit(link['href']).path for link in quick_links] == shortcuts + ['/stock_query']
+    for link in quick_links:
         assert client.get(link['href']).status_code == 200, (role, link['href'])
 
     purchase_links = dashboard.select('a[href^="/purchase_order"]')
     assert bool(purchase_links) is can_read_po
-    assert bool(dashboard.select_one('#businessWorkbench')) is can_read_po
+    hrefs = [link['href'] for link in dashboard.select('a[href]')]
+    assert len(hrefs) == len(set(hrefs))
+    assert bool(dashboard.select_one('a[href="/purchase_order?status=open"]')) is can_read_po
     for href in {link['href'] for link in purchase_links}:
         assert client.get(href).status_code == 200, (role, href)
     assert client.get('/purchase_order').status_code == (200 if can_read_po else 302)
 
-    pending_link = dashboard.select_one('a.summary-card[href="/purchase_request?status=pending"]')
-    assert pending_link.select_one('.value').get_text(strip=True) == '1'
-    assert ('需要尽快审核流转' in pending_link.get_text()) is can_approve
+    pending_link = dashboard.select_one('a.todo-count[href="/purchase_request?status=pending"]')
+    assert pending_link.get_text(strip=True) == '1'
+    assert bool(dashboard.select_one('a[href="/purchase_request/add"]')) is can_approve
     assert client.get(pending_link['href']).status_code == 200
     todo_link = dashboard.select_one(f'.todo-item[href="{request_path}"]')
     assert todo_link.select_one('.badge').get_text(strip=True) == ('前往审批' if can_approve else '查看单据')
@@ -234,10 +239,10 @@ def test_home_cards_follow_read_and_approval_permissions(
 
     if role == 'viewer':
         assert not dashboard.select('a[href^="/out_order"], a[href^="/in_order/"]')
-    total_task = dashboard.select_one('.inventory-task-list').find_previous(
-        'div', class_='section-header').select_one('.todo-count')
-    visible_total = sum(int(task.strong.get_text(strip=True)) for task in dashboard.select('.inventory-task'))
-    assert int(total_task.get_text(strip=True)) == visible_total
+    todo = dashboard.select_one('#inventoryTodo')
+    total_task = todo.select_one('.section-header .todo-count')
+    counts = todo.select('a.todo-count, a[href="/purchase_order?status=open"] .value, a[href^="/alert?"] .value')
+    assert int(total_task.get_text(strip=True)) == sum(int(node.get_text(strip=True)) for node in counts)
 
 
 def test_ai_read_menu_allowed_matches_existing_rollout_without_writing_audits(menu_documents,monkeypatch):
