@@ -20,6 +20,7 @@ from flask import current_app, jsonify, render_template, request, send_file
 from flask_login import login_required
 
 from db import db
+from master_import import MasterImportError, master_import_rows
 from services.web_document_idempotency import stage_document_response, web_document_idempotent
 from utils import require_role
 
@@ -266,24 +267,18 @@ def register_employee_routes(app):
             from openpyxl import load_workbook
             wb = load_workbook(filename=io.BytesIO(file.read()), data_only=True)
             ws = wb.active
-            rows = list(ws.iter_rows(values_only=True))
-            if not rows or len(rows) < 2:
+            if ws.max_row < 2:
                 return jsonify({'status': 'error', 'msg': '文件无数据行'}), 400
-            header = [str(c).strip() if c else '' for c in rows[0]]
-            if '姓名' not in header:
-                return jsonify({'status': 'error', 'msg': '缺少必要列：姓名'}), 400
-            idx = {col: header.index(col) for col in header if col}
             added, updated, skipped = 0, 0, 0
-            for row_number, r in enumerate(rows[1:], 2):
-                if not r or not r[idx['姓名']]:
+            for row_number, row in enumerate(master_import_rows(ws, ('姓名',)), 2):
+                name = row['姓名']
+                if not name:
                     skipped += 1
                     continue
-                d = {col: (r[i] if i < len(r) and r[i] is not None else '') for col, i in idx.items()}
-                code = str(d.get('员工编码', '')).strip()
-                name = str(d.get('姓名', '')).strip()
-                position = str(d.get('职位', '')).strip() or None
-                phone = str(d.get('电话', '')).strip() or None
-                dept_code = str(d.get('部门编码', '')).strip()
+                code = row.get('员工编码', '')
+                position = row.get('职位') or None
+                phone = row.get('电话') or None
+                dept_code = row.get('部门编码')
                 dept_id_int = None
                 if dept_code:
                     dept = Department.query.filter_by(code=dept_code).first()
@@ -295,9 +290,12 @@ def register_employee_routes(app):
                     existing = Employee.query.filter_by(code=code).first()
                     if existing:
                         existing.name = name
-                        existing.position = position
-                        existing.phone = phone
-                        existing.department_id = dept_id_int
+                        if '职位' in row:
+                            existing.position = position
+                        if '电话' in row:
+                            existing.phone = phone
+                        if '部门编码' in row:
+                            existing.department_id = dept_id_int
                         updated += 1
                         continue
                 db.session.add(Employee(
@@ -318,6 +316,9 @@ def register_employee_routes(app):
             if skipped:
                 msg += f'，跳过空行 {skipped} 条'
             return jsonify({'status': 'success', 'msg': msg})
+        except MasterImportError as e:
+            db.session.rollback()
+            return api_error(str(e))
         except Exception as e:
             db.session.rollback()
             current_app.logger.error(f'员工导入异常: {e}')

@@ -1,4 +1,7 @@
+import io
+
 import pytest
+from openpyxl import Workbook
 from werkzeug.security import generate_password_hash
 
 from app import Department, Employee, User, app, db
@@ -54,3 +57,31 @@ def test_employee_add_replays_id_and_number(employee_client):
         assert {e.id: e.code for e in employees} == {
             reply.json['id']: reply.json['code'] for reply in (first, another)
         }
+
+
+@pytest.mark.parametrize(('columns', 'values', 'expected'), [
+    (('姓名', '员工编码'), ('新姓名', 'SYN-EMP'), ('原职位', '10000000', 'SYN-A')),
+    (('部门编码', '员工编码', '电话', '姓名', '职位'),
+     ('SYN-B', 'SYN-EMP', '10000001', '新姓名', '新职位'),
+     ('新职位', '10000001', 'SYN-B')),
+    (('电话', '员工编码', '姓名', '部门编码', '职位'),
+     (None, 'SYN-EMP', '新姓名', None, None), (None, None, None)),
+])
+def test_employee_import_distinguishes_missing_columns_and_empty_cells(
+        employee_client, columns, values, expected):
+    client, employee_id = employee_client
+    book = Workbook()
+    book.active.append(columns)
+    book.active.append(values)
+    content = io.BytesIO()
+    book.save(content)
+    content.seek(0)
+    response = client.post('/employee/import', data={'file': (content, 'synthetic.xlsx')})
+    assert response.status_code == 200, response.json
+    assert '更新 1 条' in response.json['msg']
+    with app.app_context():
+        employee = db.session.get(Employee, employee_id)
+        assert employee.name == '新姓名'
+        assert (employee.position, employee.phone,
+                employee.department.code if employee.department else None) == expected
+        assert Employee.query.filter_by(code='SYN-EMP').count() == 1
