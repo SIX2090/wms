@@ -18,7 +18,7 @@ function fixture(page) {
         click() { this.dispatch('click'); }
         remove() { this.isConnected=false; nodes.delete(this.id); }
         appendChild(child) { this.children.push(child); if(child.id) nodes.set(child.id,child); }
-        querySelector(selector) { if(selector==='span:first-child') return {textContent:this.label}; if(['[name="csrf_token"]','[data-unit-cancel]','input[name="code"]'].includes(selector)){this.fields ||= {};this.fields[selector] ||= new Element();} return this.fields?.[selector] || null; }
+        querySelector(selector) { if(selector==='span:first-child') return {textContent:this.label}; if(['[name="csrf_token"]','[data-unit-cancel]','input[name="code"]','input[name="name"]'].includes(selector)){this.fields ||= {};this.fields[selector] ||= new Element();} return this.fields?.[selector] || null; }
         querySelectorAll(selector) { return selector.includes('dropdown-item') ? this.children : []; }
         getAttribute() { return null; }
         setAttribute() {}
@@ -38,7 +38,7 @@ function fixture(page) {
         constructor(form) { this.values=form.id==='addMaterialForm'?{unit_id:String(document.getElementById('unitIdHidden').value),supplier_id:String(document.getElementById('supplierIdHidden').value)}:form.values||{}; }
         get(name) { return this.values[name] ?? null; }
     }
-    const context={document,FormData:FD,Event:class{constructor(type){this.type=type;}},showToast(...args){notices.push(args);},escapeHtml(value){return String(value??'');},alert(){},console,Promise,setTimeout(fn){const id=++counter;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},fetch(url,options){calls.push({url,options}); return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve(url==='/unit/add'?{status:'success',id:55,name:'箱'}:{status:'error',msg:'fixture stopped after payload'})});},location:{href:''},getComputedStyle(){return {};}};
+    const context={document,FormData:FD,Event:class{constructor(type){this.type=type;}},showToast(...args){notices.push(args);},escapeHtml(value){return String(value??'');},alert(){},console,Promise,setTimeout(fn){const id=++counter;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},fetch(url,options){calls.push({url,options}); return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve(url==='/unit/add'?{status:'success',id:55,code:'001',name:'箱'}:{status:'error',msg:'fixture stopped after payload'})});},location:{href:''},getComputedStyle(){return {};}};
     context.window=context; context.WMS={positionDropdown(){}};
     vm.createContext(context);
     // 金额计算走真实 money.js（与后端 Decimal/ROUND_HALF_UP 对齐），
