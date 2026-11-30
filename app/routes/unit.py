@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, jsonify, render_template, request
 from flask_login import login_required
+from sqlalchemy.exc import IntegrityError
 
 from db import db
 from utils import require_role
@@ -51,23 +52,45 @@ def add_unit():
     from app import Unit, api_error
     code = (request.form.get('code') or '').strip()
     name = (request.form.get('name') or '').strip()
-    if not code:
-        return api_error('请输入单位编号')
     if not name:
         return api_error('请输入单位名称')
-    if Unit.query.filter_by(code=code).first():
-        return api_error('单位编号已存在')
-    if Unit.query.filter_by(name=name).first():
-        return api_error('单位名称已存在')
-    unit = Unit(code=code, name=name)
-    db.session.add(unit)
+    automatic = not code
     try:
+        if automatic and db.engine.dialect.name == 'sqlite':
+            # Reserve the next code under the same write lock as the insert.
+            connection = db.session.connection()
+            if not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql('BEGIN IMMEDIATE')
+        if not automatic and Unit.query.filter_by(code=code).first():
+            return api_error('单位编号已存在')
+        if Unit.query.filter_by(name=name).first():
+            db.session.rollback()
+            return api_error('单位名称已存在')
+        if automatic:
+            codes = db.session.query(Unit.code)
+            last = max((int(value) for (value,) in codes
+                        if len(value) <= 3 and value.isascii() and value.isdecimal()), default=0)
+            if last >= 999:
+                db.session.rollback()
+                return api_error('三位自动编号已用到 999，请手工填写单位编号')
+            code = f'{last + 1:03d}'
+        unit = Unit(code=code, name=name)
+        db.session.add(unit)
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        if Unit.query.filter_by(name=name).first():
+            return api_error('单位名称已存在')
+        if Unit.query.filter_by(code=code).first():
+            return api_error('单位编号刚被占用，请重新保存' if automatic else '单位编号已存在', 409)
+        current_app.logger.exception('新增单位未通过数据库完整性校验')
+        return jsonify({'status': 'error', 'msg': '操作失败'}), 500
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"数据库操作失败: {e}")
         return jsonify({"status": "error", "msg": "操作失败"}), 500
-    return jsonify({'status': 'success', 'msg': '单位新增成功', 'id': unit.id, 'name': unit.name})
+    return jsonify({'status': 'success', 'msg': '单位新增成功', 'id': unit.id,
+                    'code': unit.code, 'name': unit.name})
 
 
 @unit_bp.route('/unit/delete', methods=['POST'])

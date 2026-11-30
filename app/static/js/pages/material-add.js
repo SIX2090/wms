@@ -271,8 +271,8 @@ function showAddUnitModal() {
             <form id="addUnitForm">
                 <input type="hidden" name="csrf_token">
                 <div class="mb-3">
-                    <label class="form-label">单位编号 <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" name="code" required placeholder="如：PCS、KG">
+                    <label class="form-label">单位编号</label>
+                    <input type="text" class="form-control" name="code" placeholder="留空自动编号，如 001、002">
                 </div>
                 <div class="mb-3">
                     <label class="form-label">单位名称 <span class="text-danger">*</span></label>
@@ -293,7 +293,7 @@ function showAddUnitModal() {
             event.preventDefault(); event.stopPropagation(); closeUnitModal();
         }
     });
-    modal.querySelector('input[name="code"]').focus();
+    modal.querySelector('input[name="name"]').focus();
 
     document.getElementById('addUnitForm').addEventListener('submit', function(e) {
         e.preventDefault();
@@ -302,7 +302,7 @@ function showAddUnitModal() {
             if (res.status === 'success') {
                 showToast('单位添加成功！', 'success');
                 // 添加到单位列表
-                units.push({ id: res.id, name: res.name, code: formData.get('code') });
+                units.push({ id: res.id, name: res.name, code: res.code });
                 // 设置为当前选中
                 unitSearch.value = res.name;
                 unitIdHidden.value = res.id;
