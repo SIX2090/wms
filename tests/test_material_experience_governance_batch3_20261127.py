@@ -51,8 +51,8 @@ def _extract_func_source(path: Path, func_name: str) -> str:
 # Part A: Pure static / AST / Jinja / Node-VM tests (no DB or app import)
 # =============================================================================
 
-def test_p0_2_warehouse_sidebar_five_master_links_jinja():
-    """P0-2: base.html opens 5 master-data entries to warehouse in both menus while isolating admin-only & production."""
+def test_p0_2_warehouse_sidebar_authorized_master_links_jinja():
+    """Both menus expose authorized master data to warehouse and reserve employees for admin."""
     base_src = BASE_HTML.read_text(encoding="utf-8")
     flyout_match = re.search(
         r'<div class="flyout-title">基础资料</div>(.*?)</div>\s*</li>',
@@ -77,11 +77,11 @@ def test_p0_2_warehouse_sidebar_five_master_links_jinja():
             re.S,
         )
         assert wh_block is not None and admin_block is not None
-        for href in ("/material", "/category", "/unit", "/supplier", "/customer", "/contract"):
+        for href in ("/material", "/category", "/unit", "/supplier", "/customer", "/contract",
+                     "/opening_stock", "/warehouse", "/department"):
             assert f'href="{href}"' in wh_block.group(1), f"{href} missing in warehouse block"
-        for href in ("/opening_stock", "/warehouse", "/department", "/employee"):
-            assert f'href="{href}"' in admin_block.group(1), f"{href} must remain admin-only"
-            assert f'href="{href}"' not in wh_block.group(1), f"{href} leaked into warehouse block"
+        assert 'href="/employee"' in admin_block.group(1)
+        assert 'href="/employee"' not in wh_block.group(1)
 
 
 def test_p1_6_image_search_and_export_contracts_ast():

@@ -50,7 +50,7 @@ function declaration(name) {
 
 async function testSelects() {
     const config = page === 'in_order_add'
-        ? {'customer_id': ['/api/customers', 'customer_updated', '新客户']}
+        ? {'customer_id': ['/api/customers', 'customer_updated', '新客户'], 'warehouse_id': ['/warehouse/api/list', 'warehouse_updated']}
         : {'customer_id': ['/api/customers', 'customer_updated'], 'warehouse_id': ['/warehouse/api/list', 'warehouse_updated'],
            'salesperson_id': ['/api/employees', 'employee_updated']};
     const fields = Object.fromEntries([...template.matchAll(/<select ([^>]+)>/g)].flatMap(match => {
@@ -60,14 +60,15 @@ async function testSelects() {
         const options = [{value: '', textContent: '请选择'}, {value: '1', textContent: '旧资料'}];
         const field = {...listen(), value: '1', options, marker, isConnected: true,
             dataset: {masterOptions: marker, masterCaption: match[1].match(/data-master-caption="([^"]+)"/)?.[1]},
+            hasAttribute(name) { return name === 'data-master-active-only' && /\bdata-master-active-only\b/.test(match[1]); },
             dispatchEvent() { throw new Error('refresh silently changed the operator selection'); }};
         Object.defineProperty(field, 'innerHTML', {
             get() { return this.html; },
             set(h) {
                 this.html = h;
-                this.options = [...h.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)]
-                    .map(m => ({value: m[1], textContent: m[2]}));
-                this.value = h.match(/<option value="([^"]*)" selected>/)?.[1] || '';
+                this.options = [...h.matchAll(/<option value="([^"]*)"([^>]*)>([^<]*)<\/option>/g)]
+                    .map(m => ({value: m[1], textContent: m[3], disabled: /\bdisabled\b/.test(m[2]), selected: /\bselected\b/.test(m[2])}));
+                this.value = this.options.find(option => option.selected)?.value || '';
             },
         });
         return [[name, field]];
@@ -90,6 +91,9 @@ async function testSelects() {
         assert(field.innerHTML.includes('重命名'));
         assert.equal(field.value, '1');
         assert(field.options.some(option => option.value === '1' && option.textContent.includes('旧资料')));
+        if (field.hasAttribute('data-master-active-only')) {
+            assert(field.options.find(option => option.value === '1').disabled, 'an inactive selected warehouse requires reselection');
+        }
     }
 }
 

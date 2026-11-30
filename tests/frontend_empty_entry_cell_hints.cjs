@@ -32,11 +32,13 @@ else if(scenario==='dynamic'){const added=input('date');watched([{target:row,add
 else if(scenario==='idempotent'){context.setupWmsEntryCellHints(table);assert.equal(observations,1);for(const handlers of Object.values(table.events))assert.equal(handlers.length,1);}
 else if(scenario==='consumer'){
     row.fields={'.material-expiry':date,'.material-batch-no':text,'.material-box-no':null};
-    for(const key of ['qty','price','amount','brand','name','spec','unit','stock'])row.fields['.material-'+key]={value:key==='qty'?'2':key==='price'?'3':''};
-    vm.runInContext(extract(inbound,'calcAmount')+'\n'+extract(inbound,'clearMaterialFields'),context);
+    for(const key of ['qty','price','amount','brand','name','spec','unit','stock'])row.fields['.material-'+key]={value:key==='qty'?'2':key==='price'?'3':'',dataset:{}};
+    vm.runInContext(['calcAmount','bindReceiptUnitField','clearMaterialFields'].map(name=>extract(inbound,name)).join('\n'),context);
+    context.bindReceiptUnitField(row.fields['.material-unit'],'AUD001',17);
     date.value='2026-11-07';context.calcAmount(row);assert(!empty(date),'Paste/edit/batch amount refresh must preserve the filled date');
     assert.equal(row.fields['.material-amount'].value,'6.00');
     context.clearMaterialFields(row);assert(empty(date),'Clearing an existing row must restore its blank appearance');
+    assert.equal(row.fields['.material-unit'].dataset.archiveUnitId,'');
 }
 else throw Error('Unknown scenario '+scenario);
 assert.equal(date.type,'date');assert.equal(date.required,false);assert.equal(text.value,scenario==='consumer'?'':'LOT-001');

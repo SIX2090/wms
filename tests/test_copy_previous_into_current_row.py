@@ -4,7 +4,7 @@ import shutil
 import subprocess
 
 import pytest
-from tests.frontend_page_source import page_source
+from tests.frontend_page_source import page_source, receipt_unit_binding_source
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -18,10 +18,12 @@ def test_copy_previous_fills_selected_row_without_insertion(page,case):
     helpers='function copyValuesToRow'+source.split('function copyValuesToRow',1)[1].split('function insertRowBefore',1)[0]
     if page == 'out':
         helpers = source[source.index('function ensureIssueEntryRow('):source.index('function clearMaterialFields(')] + helpers
+    else:
+        helpers = receipt_unit_binding_source(source) + helpers
     tracker=source[source.index('let currentMaterialRow = null;'):source.index('function copyValuesToRow')] if 'let currentMaterialRow = null;' in source else ''
     script=r'''
 const assert=require('node:assert/strict');let focused=null,toasts=[];const events={};
-function makeRow(){const fields={};return {dataset:{},querySelector(s){return fields[s] ||= {value:'',checked:false,focus(){focused=this;},select(){}};}};}
+function makeRow(){const fields={};return {dataset:{},querySelector(s){return fields[s] ||= {value:'',dataset:{},checked:false,focus(){focused=this;},select(){}};}};}
 const isSaleOrder=false,isOtherOut=false,isPurchaseReturn=false;
 const rows=[makeRow(),makeRow(),makeRow(),makeRow(),makeRow()];
 rows.forEach((r,i)=>Object.defineProperty(r,'previousElementSibling',{get(){return rows[i-1]||null;}}));
@@ -31,6 +33,7 @@ const fields=['material-code','material-brand','material-name','material-spec','
  ...(PAGE==='in'?['material-batch-no','material-expiry']:['line-source-in-item-id'])];
 fields.forEach((f,i)=>{src.querySelector('.'+f).value=String(i);dst.querySelector('.'+f).value='old';});
 src.querySelector('.material-code').value='PREVIOUS';src.querySelector('.material-price').value=CASE==='zero_price'?'0.00':'6.50';
+if(PAGE==='in')bindReceiptUnitField(src.querySelector('.material-unit'),'PREVIOUS',17);
 src.querySelector('.line-customer-supplied').checked=true;
 src.dataset={sourcePurchaseOrderItemId:'9',sourcePurchaseOrderNo:'PO9'};
 unrelated.querySelector('.material-code').value='LAST-FILLED';
@@ -58,7 +61,7 @@ const count=rows.length;
 copyPreviousRow();assert.equal(rows.length,count);assert.equal(unrelated.querySelector('.material-code').value,'LAST-FILLED');
 if(['focus','pointer','zero_price'].includes(CASE)){
  fields.forEach(f=>assert.equal(dst.querySelector('.'+f).value,src.querySelector('.'+f).value,f));
- if(PAGE==='in'){assert.deepEqual(dst.dataset,src.dataset);assert.equal(dst.querySelector('.line-customer-supplied').checked,true);}
+ if(PAGE==='in'){assert.deepEqual(dst.dataset,src.dataset);assert.equal(dst.querySelector('.line-customer-supplied').checked,true);assert.equal(selectedReceiptUnitId(dst),17);}
  assert.equal(focused,dst.querySelector('.material-qty'));assert.equal(toasts.length,0);
 }else{
  assert.deepEqual(fields.map(f=>dst.querySelector('.'+f).value),before);assert.equal(toasts.length,1);

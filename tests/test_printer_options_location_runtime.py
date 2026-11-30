@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import pytest
 
+from tests.frontend_page_source import receipt_unit_binding_source
+
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which('node')
 
@@ -28,13 +30,19 @@ def test_inbound_save_retains_validated_location(location, location_enabled, bus
 const vm=require('vm'),p=JSON.parse(require('fs').readFileSync(0,'utf8'));let sent=null,errors=[];
 const values={date:'2026-10-25',supplier_id:'7',customer_id:'9',contract_no:'HT-QA',project_name:'工程-QA',warehouse_id:'2',location:p.location,business_type:p.business,purpose:'fixture',order_id:'',order_no:'IN-QA',remark:''};
 const fields=Object.fromEntries(Object.entries(values).map(([k,value])=>[k,{value}]));
-if(!p.locationEnabled)delete fields.location;
+if(p.locationEnabled)fields.location.required=true;
+else delete fields.location;
 const row={dataset:{},querySelector:s=>({value:({'.material-code':'M-01','.material-qty':'2','.material-price':'0','.material-box-no':'001-A'}[s]||''),checked:false})};
 const ctx={document:{querySelector:s=>s==='#productCustomer'?(p.business==='产品入库'?fields.customer_id:null):fields[(s.match(/name="([^"]+)"/)||[])[1]]||null,querySelectorAll:s=>s==='#materialTableBody tr'?[row]:[]},clearInOrderValidation(){},findMaterialByCode:()=>({id:1}),markRowError(){},showInOrderValidation(e){errors=e;},confirm:()=>true,showToast(){},WMS:{api:{postRaw:(url,data)=>{sent={url,data};return Promise.resolve({status:'error',msg:'测试响应'});}}}};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext('let inOrderSubmitting=false;const partyField="supplier_id",partyLabel="供应商",supplierRequired=true,returnAddUrl="/in_order/add";',ctx);vm.runInContext(p.source,ctx);
 (async()=>{await ctx.submitForm();process.stdout.write(JSON.stringify({sent,errors}));})().catch(e=>{console.error(e);process.exitCode=1;});
 '''
-    result = subprocess.run([NODE, '-e', script], input=json.dumps({'source': (ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+source[start:end], 'location': location, 'locationEnabled': location_enabled, 'business': business}),
+    page_script = '\n'.join([
+        (ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8'),
+        receipt_unit_binding_source(source),
+        source[start:end],
+    ])
+    result = subprocess.run([NODE, '-e', script], input=json.dumps({'source': page_script, 'location': location, 'locationEnabled': location_enabled, 'business': business}),
                             capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     actual = json.loads(result.stdout)

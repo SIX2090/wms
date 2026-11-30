@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from tests.frontend_page_source import page_source
+from tests.frontend_page_source import page_source, receipt_unit_binding_source
 
 import pytest
 
@@ -19,6 +19,8 @@ def page_handlers(template):
     if template == 'out_order_add.html':
         names.append('ensureIssueEntryRow')
     parts = []
+    if template == 'in_order_add.html':
+        parts.append(receipt_unit_binding_source(text))
     if 'const materialSearchState =' in text:
         parts.append(re.search(r'const materialSearchState = [^\n]+', text).group())
         names.insert(0, 'cancelMaterialSearch')
@@ -37,7 +39,7 @@ const p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const fields={},focuses=[],timers=[],documentEvents={};let calculated=0,selected=0;
 for(const name of ['material-code','material-brand','material-name','material-spec',
  'material-unit','material-stock','material-price','material-qty']) {
- fields['.'+name]={value:'',handlers:{},addEventListener(n,f){this.handlers[n]=f},
+ fields['.'+name]={value:'',dataset:{},handlers:{},addEventListener(n,f){this.handlers[n]=f},
   focus(){focuses.push(name)},select(){selected++}};
 }
 const input=fields['.material-code'],price=fields['.material-price'];

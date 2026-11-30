@@ -377,7 +377,7 @@ def register_warehouse_routes(app):
                 try:
                     status = normalize_master_status(state)
                 except MasterImportError as exc:
-                    raise MasterImportError(f'第{row_number}行状态“{state}”无效，请填写启用、停用、active 或 inactive') from exc
+                    raise MasterImportError(f'第{row_number}行状态无效（填写值“{state}”），请填写启用、停用、active 或 inactive') from exc
                 warehouse = Warehouse(
                     code=code,
                     name=name,

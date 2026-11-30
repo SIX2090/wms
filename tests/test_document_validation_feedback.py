@@ -48,7 +48,7 @@ case 'quantity':line['.material-qty'].value='0';break;
 case 'empty':line['.material-code'].value='';break;
 case 'partial':rows.push({dataset:{},querySelector:s=>s==='.material-code'?input(s,''):s==='.material-qty'?input(s,'0'):input(s,'')});break;
 case 'warehouse':fields.warehouse_id.value='';break;
-case 'location':fields.location.value='';break;
+case 'location':fields.location.required=true;fields.location.value='';break;
 case 'batchWarehouse':ids.batchUpdateField.value='warehouse';ids.batchUpdateWarehouse.value='';break;
 case 'batchField':ids.batchUpdateField.value='unknown';break;
 case 'batchEmpty':ids.batchUpdateValue.value='';break;

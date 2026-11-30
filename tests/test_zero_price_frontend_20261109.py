@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import receipt_unit_binding_source
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
@@ -86,6 +87,8 @@ def test_zero_price_survives_each_actual_consumer_and_blank_still_defaults(kind,
     assert len(functions) == 1, (relative, name)
     if kind == 'out_add':
         functions.append(text[text.index('function ensureIssueEntryRow('):text.index('function clearMaterialFields(')])
+    elif kind == 'in_add':
+        functions.append(receipt_unit_binding_source(text))
     payload = dict(kind=kind, initial=initial, material=material, force=force, source='\n'.join(functions))
     node = shutil.which('node')
     assert node

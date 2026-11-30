@@ -31,6 +31,10 @@ def in_order_add_data(html):
     return json.loads(match[1])
 
 
+def receipt_unit_binding_source(source):
+    return source[source.index('function getMaterialUnitId('):source.index('function escapeAttr(')]
+
+
 def document_detail_back_href(template, list_url, embedded):
     from jinja2 import Environment
 

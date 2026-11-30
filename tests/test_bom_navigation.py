@@ -1,4 +1,4 @@
-"""BOM belongs to master data in both menus, without changing role access."""
+"""BOM belongs to master data in both menus, with the authorized archives for each role."""
 import re
 
 import pytest
@@ -26,7 +26,7 @@ def test_bom_is_under_master_data_for_existing_roles(role, monkeypatch):
     if role == 'production':
         assert not any('href="/material"' in section for section in owners)
     elif role == 'warehouse':
-        for allowed_href in ('/material', '/category', '/unit', '/supplier', '/customer', '/contract'):
+        for allowed_href in ('/material', '/category', '/unit', '/supplier', '/customer', '/contract',
+                             '/opening_stock', '/warehouse', '/department'):
             assert f'href="{allowed_href}"' in owners[0]
-        for admin_only_href in ('/opening_stock', '/warehouse', '/department', '/employee'):
-            assert f'href="{admin_only_href}"' not in owners[0]
+        assert 'href="/employee"' not in owners[0]

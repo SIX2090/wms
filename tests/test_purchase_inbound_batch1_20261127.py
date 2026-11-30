@@ -24,6 +24,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from tests.frontend_page_source import receipt_unit_binding_source
 
 ROOT = Path(__file__).resolve().parents[1]
 IN_ORDER_ROUTE = ROOT / "app" / "routes" / "in_order.py"
@@ -211,7 +212,8 @@ for (const chunk of payload.chunks) vm.runInContext(chunk, ctx);
   assert.equal(modalRemoved, true);
 })().catch(err => { console.error(err); process.exit(1); });
 """
-    chunks = [stock_fn, qty_fn, find_fn, unit_fn, purpose_fn, fill_fn, po_qty_fn, fn_src]
+    chunks = [stock_fn, qty_fn, find_fn, unit_fn, receipt_unit_binding_source(html),
+              purpose_fn, fill_fn, po_qty_fn, fn_src]
     proc = subprocess.run(
         [node_bin, "-e", harness],
         input=json.dumps({"chunks": chunks}),

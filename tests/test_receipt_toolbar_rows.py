@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 import pytest
-from tests.frontend_page_source import page_source
+from tests.frontend_page_source import page_source, receipt_unit_binding_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,6 +21,8 @@ def test_row_menu_copy_preserves_all_fields_and_inserts_next_to_source(price, ca
     helpers = 'function copyValuesToRow' + source.split('function copyValuesToRow', 1)[1].split('function insertRowBefore', 1)[0]
     if page == 'out':
         helpers = source[source.index('function ensureIssueEntryRow('):source.index('function clearMaterialFields(')] + helpers
+    else:
+        helpers = receipt_unit_binding_source(source) + helpers
     script = r'''
 const assert=require('node:assert/strict');
 const isSaleOrder=false,isOtherOut=false,isPurchaseReturn=false;
@@ -28,7 +30,7 @@ let focused=null;
 function makeRow() {
     const values={};
     return {values, dataset:{},querySelector(s) {
-        return values[s] ||= {value:'',checked:false,focus(){focused=this;},select(){}};
+        return values[s] ||= {value:'',dataset:{},checked:false,focus(){focused=this;},select(){}};
     },querySelectorAll(){return Object.values(values);}};
 }
 let rows=[makeRow(),makeRow(),makeRow()];
@@ -39,6 +41,7 @@ const fields=['material-code','material-brand','material-name','material-spec','
               ...(PAGE==='in' ? ['material-batch-no','material-expiry'] : ['line-source-in-item-id'])];
 fields.forEach((f,i)=>src.querySelector('.'+f).value=String(i));
 src.querySelector('.material-code').value='AUD001';
+if(PAGE==='in')bindReceiptUnitField(src.querySelector('.material-unit'),'AUD001',17);
 src.querySelector('.material-price').value=PRICE;
 src.querySelector('.line-customer-supplied').checked=true;
 src.dataset={sourcePurchaseOrderItemId:'9',sourcePurchaseOrderNo:'PO9'};
@@ -56,6 +59,7 @@ for(const f of fields) assert.equal(dst.querySelector('.'+f).value,src.querySele
 if (PAGE==='in') {
     assert.deepEqual(dst.dataset,src.dataset);
     assert.equal(dst.querySelector('.line-customer-supplied').checked,true);
+    assert.equal(selectedReceiptUnitId(dst),17);
 }
 assert.equal(focused,dst.querySelector('.material-qty'));
 '''.replace('PAGE', json.dumps(page))

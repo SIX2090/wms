@@ -30,7 +30,7 @@ def page_scripts(page):
 
 @pytest.mark.parametrize('page,digest', [
     ('department', '0e31466263ac1d8813e41c65c3f35d8fc73c7727fb88f69ef45b2568150b9c10'),
-    ('employee', 'fa7cd09d3bfc7ccd264a3889d3f533cb7631f55f00eff1b98fa48320e54f7b9d'),
+    ('employee', 'ddceb565efc7e17ecd6ba4d4423ddd388b0ddc6c64d646ab642cf9e9b5f8f2c1'),
     ('warehouse', '61e97a7e5d65bf8918f015aae9a67dfb5d034b6fd345d1843d1126531efb9655')])
 def test_page_assets_preserve_script_and_load_once(page, digest):
     source = page_source(page)
@@ -44,12 +44,14 @@ def test_page_assets_preserve_script_and_load_once(page, digest):
 
 class Controls(HTMLParser):
     def __init__(self, text):
-        super().__init__(); self.nodes = {}; self.forms = {}; self.current = None
+        super().__init__(); self.nodes = {}; self.forms = {}; self.form_buttons = {}; self.current = None
         self.feed(text)
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if a.get("id"):
             self.nodes[a["id"]] = {"tag": tag, **a}
+        if tag == "button" and a.get("form"):
+            self.form_buttons[a["form"]] = a
         if tag == "form":
             self.current = a.get("id")
             if self.current:
@@ -88,12 +90,19 @@ def test_master_data_transport_runtime(page, action, scenario):
     helper_start = app_source.index('function escapeHtml(')
     helper = app_source[helper_start:app_source.index('\n}', helper_start) + 2]
     helper += '\n' + shared_helpers()
-    payload = {"helper": helper, "page": page, "action": action, "scenario": scenario, "nodes": controls.nodes, "forms": controls.forms, "source": scripts, "api": (ROOT / "app/static/js/api.js").read_text(encoding="utf-8")}
+    payload = {"helper": helper, "page": page, "action": action, "scenario": scenario, "nodes": controls.nodes, "forms": controls.forms, "formButtons": controls.form_buttons, "source": scripts, "api": (ROOT / "app/static/js/api.js").read_text(encoding="utf-8")}
     program = r'''
-const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(process.argv[1]);
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const p=JSON.parse(fs.readFileSync(0,'utf8'));
 let ready=[],requests=[],messages=[],nativeAlerts=0,nativeConfirms=0,reloads=0,confirmCalls=0;
 function field(a={}){return Object.assign({value:'7',checked:true,files:[{name:'audit.xlsx'}],dataset:{id:'7'},style:{},innerHTML:'',disabled:false,handlers:{},options:[{value:'',disabled:false}],classList:{add(){},remove(){}},addEventListener(t,fn){this.handlers[t]=fn;},checkValidity:()=>true,reportValidity(){},reset(){},getAttribute(k){return this[k]||'';},focus(){},select(){}},a);}
 const nodes={};Object.entries(p.nodes).forEach(([id,a])=>nodes[id]=field({...a,value:'7'}));
+if(p.page==='employee'){
+ const save=p.formButtons.addForm;
+ assert.equal(save?.type,'submit','the actual employee modal has a submit button associated with addForm');
+ const button=field(save);
+ nodes.addModal.querySelector=selector=>selector==='[form="addForm"]'?button:null;
+}
 if(['category','unit'].includes(p.page))nodes[p.page+'-page-data'].textContent=JSON.stringify({add:'/'+p.page+'/add',import:'/'+p.page+'/import',delete:'/'+p.page+'/delete'});
 Object.entries(p.forms).forEach(([id,fields])=>{if(!nodes[id])return;const items=fields.map(a=>{const f=a.id&&nodes[a.id]||field(a);if(a.type==='file')f.files=[{name:'audit.xlsx'}];return f;});items.forEach(f=>{if(f.name)items[f.name]=f;});nodes[id].elements=items;nodes[id].querySelector=s=>{const m=s.match(/name=["']?([^"'\]]+)/);return m&&items[m[1]]||items.find(x=>s.includes('file')&&x.type==='file')||field();};nodes[id].action=nodes[id].action||'/audit-import';});
 const importResult=field();
@@ -103,7 +112,7 @@ class FormData{constructor(form){this.owner=form&&form.id;this.rows=Array.from(f
 const ctx={document,FormData,Headers,URLSearchParams,Promise,console,location:{search:'',origin:'http://test',reload(){reloads++;}},
  setTimeout(){},initCheckAll(){},initTableActions(){},getSelectedIds:()=>[7,8],showToast:(m,t)=>messages.push({m,t}),showConfirm:()=>{confirmCalls++;return Promise.resolve(p.scenario!=='cancel');},
  alert(){nativeAlerts++;},confirm(){nativeConfirms++;return p.scenario!=='cancel';},CustomEvent:class{},dispatchEvent(){},addEventListener(){},localStorage:{setItem(){}},
- bootstrap:{Modal:class{show(){} hide(){} static getInstance(){return {hide(){}};}}},
+ bootstrap:{Modal:class{constructor(node){this.node=node;}show(){this.node?.handlers['show.bs.modal']?.();}hide(){}static getInstance(){return {hide(){}};}static getOrCreateInstance(node){return new this(node);}}},
  fetch:(url,options={})=>{requests.push({url,options});const failed=p.scenario==='failure';return Promise.resolve({ok:!failed,status:failed?400:200,json:()=>Promise.resolve({status:failed?'error':'success',msg:failed?'fixture failure':'fixture success',category:{id:7,code:'C',name:'cat'},supplier:{id:7},customer:{id:7},unit:{id:7},employee:{id:7},department:{id:7},warehouse:{id:7}})});}};
 ctx.window=ctx;ctx.parent=ctx;vm.createContext(ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.source,ctx);ready.forEach(fn=>fn());
 const flush=()=>new Promise(r=>setImmediate(r));
@@ -111,7 +120,13 @@ const flush=()=>new Promise(r=>setImmediate(r));
  const id=p.action==='import'?(p.page==='customer'?'importCustomerForm':p.page==='supplier'?'importSupplierForm':'importForm'):p.action==='add'?'addForm':'editForm';
  if(['add','edit','import'].includes(p.action)){
   const form=nodes[id];assert(form,'missing fixture form '+id);
-  if(form.handlers.submit)form.handlers.submit.call(form,{preventDefault(){}});
+  if(p.page==='employee'&&p.action==='add'){
+   ctx.showAddModal();
+   const submit=form.handlers.submit;
+   assert.equal(typeof submit,'function','employee add registers a form submit listener');
+   submit.call(form,{preventDefault(){}});
+   submit.call(form,{preventDefault(){}});
+  } else if(form.handlers.submit)form.handlers.submit.call(form,{preventDefault(){}});
   else {const name={add:'submitAdd',edit:'submitEdit',import:'submitImport'}[p.action];assert.equal(typeof ctx[name],'function',name);ctx[name]();}
  } else {assert.equal(typeof ctx[p.action],'function');await ctx[p.action](7);}
  await flush();await flush();
@@ -119,11 +134,13 @@ const flush=()=>new Promise(r=>setImmediate(r));
  if(p.scenario==='cancel'){assert.equal(confirmCalls,1);assert.equal(requests.length,0);return;}
  assert.equal(requests.length,1,'one user action must send one request');
  const req=requests[0];assert.equal(req.options.method,'POST');assert.equal(new Headers(req.options.headers).get('X-CSRFToken'),'fixture-token');
+ if(p.page==='employee'&&p.action==='add')assert(new Headers(req.options.headers).get('X-Idempotency-Key'),'employee submit includes the modal intent key');
  if(['add','edit','import'].includes(p.action)){assert(req.options.body instanceof FormData,'preserve multipart payload');assert.equal(req.options.body.owner,id);}
  else if(p.page==='employee'){const body=JSON.parse(req.options.body);assert.deepEqual(body.ids,p.action==='batchDelete'?['7','8']:[7]);}
  if(p.scenario==='success')assert(!messages.some(x=>x.t==='danger'),'successful operations must not show an error toast');
  if(p.scenario==='failure'){assert.equal(reloads,0);assert(messages.some(x=>x.m.includes('fixture failure'))||importResult.innerHTML.includes('fixture failure'),'show structured API error');}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
-    result = subprocess.run([node, "-e", program, json.dumps(payload)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    result = subprocess.run([node, "-e", program], input=json.dumps(payload),
+                            capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

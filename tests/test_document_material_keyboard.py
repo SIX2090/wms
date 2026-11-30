@@ -26,7 +26,9 @@ def test_material_keyboard_navigation(template):
     harness = r'''
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const handler = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {handler, materialCache} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const WMS = {}, window = {WMS}, materials = [];
+eval(materialCache);
 let activeDropdown = null;
 let selected = [], focused = 0;
 function selectMaterial(row, code) { selected.push(code); row.menu.style.display = 'none'; }
@@ -91,6 +93,7 @@ handleKeydown(event('Enter'), upRow);
 assert.equal(focused, 1);
 assert.deepEqual(selected, ['M002']);
 '''
-    result = subprocess.run([node, '-e', harness], input=json.dumps(handler),
+    material_cache = (ROOT / 'app/static/js/material-cache.js').read_text(encoding='utf-8')
+    result = subprocess.run([node, '-e', harness], input=json.dumps(dict(handler=handler, materialCache=material_cache)),
                             capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
