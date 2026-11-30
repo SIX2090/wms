@@ -1,21 +1,23 @@
 {% extends "base.html" %}
+{% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th, per_page_select %}
 {% block title %}仓库档案{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 {% block content %}
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h2>仓库档案</h2>
         <div class="d-flex gap-2">
-            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+            {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                 <i class="bi bi-plus-lg"></i> 新增仓库
-            </button>
-            <a href="/batch_import?type=warehouse" class="btn btn-outline-info btn-sm">
+            </button>{% endif %}
+            {% if can_maintain %}<a href="/batch_import?type=warehouse" class="btn btn-outline-info btn-sm">
                 <i class="bi bi-cloud-upload"></i> 批量导入
-            </a>
-            <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+            </a>{% endif %}
+            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
                 <i class="bi bi-upload"></i> 导入
-            </button>
+            </button>{% endif %}
             <a href="/warehouse/export?search={{ filters.search|urlencode }}&status={{ filters.status|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 导出
             </a>
@@ -54,7 +56,7 @@
             <table class="table table-striped table-hover" id="warehouseTable">
                 <thead>
                     <tr>
-                        <th width="50"><input type="checkbox" id="checkAll"></th>
+                        <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
                         {{ sort_th('仓库编码', 'code', sort_by, sort_order) }}
                         {{ sort_th('仓库名称', 'name', sort_by, sort_order) }}
                         {{ sort_th('仓库类型', 'type', sort_by, sort_order) }}
@@ -68,7 +70,7 @@
                 <tbody>
                     {% for w in warehouses %}
                     <tr>
-                        <td><input type="checkbox" class="check-item" value="{{ w.id }}"></td>
+                        <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ w.id }}">{% endif %}</td>
                         <td>{{ w.code }}</td>
                         <td>{{ w.name }}</td>
                         <td>{{ w.type or '-' }}</td>
@@ -90,11 +92,11 @@
                         <td>{{ w.remark or '' }}</td>
                         <td>{{ w.created_at.strftime('%Y-%m-%d %H:%M') if w.created_at else '-' }}</td>
                         <td>
-                            <button class="btn btn-sm btn-primary" onclick="editWarehouse({{ w.id }})">编辑</button>
+                            {% if can_maintain %}<button class="btn btn-sm btn-primary" onclick="editWarehouse({{ w.id }})">编辑</button>{% endif %}
                             {% if not w.is_default and w.status == 'active' %}
-                            <button class="btn btn-sm btn-outline-warning" onclick="setDefaultWarehouse({{ w.id }})">设为默认</button>
+                            {% if can_maintain %}<button class="btn btn-sm btn-outline-warning" onclick="setDefaultWarehouse({{ w.id }})">设为默认</button>{% endif %}
                             {% endif %}
-                            <button class="btn btn-sm btn-danger" onclick="deleteWarehouse({{ w.id }})">删除</button>
+                            {% if can_maintain %}<button class="btn btn-sm btn-danger" onclick="deleteWarehouse({{ w.id }})">删除</button>{% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -132,6 +134,7 @@
 </div>
 
 <!-- 新增仓库模态框 -->
+{% if can_maintain %}
 <div class="modal fade" id="addModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -269,5 +272,6 @@
     </div>
 </div>
 
+{% endif %}
 <script src="{{ url_for('static', filename='js/pages/warehouse.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

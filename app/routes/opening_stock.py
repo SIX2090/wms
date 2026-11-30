@@ -227,7 +227,7 @@ def register_opening_stock_routes(app):
         if not doc:
             abort(404)
 
-        if is_read_only_role():
+        if current_user.role not in ('admin', 'warehouse'):
             return render_template('opening_stock_read.html', doc=doc, lines=doc.lines)
 
         # 明细回填：字段名与前端 rows / collectItems() 保持一致，
@@ -278,6 +278,8 @@ def register_opening_stock_routes(app):
         与列表页同一模板，只是不绑定任何单据；/add 结尾会被前端
         isFormPage() 识别为录入态。
         """
+        if current_user.role not in ('admin', 'warehouse'):
+            abort(403)
         from app import (
             date,
             get_active_warehouses,

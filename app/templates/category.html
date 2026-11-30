@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}物料分类{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -91,15 +93,15 @@
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-tags"></i> 物料分类管理</h2>
     <div class="d-flex gap-2">
-        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+        {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
             <i class="bi bi-plus-lg"></i> 新增分类
-        </button>
-        <a href="/batch_import?type=category" class="btn btn-outline-info btn-sm">
+        </button>{% endif %}
+        {% if can_maintain %}<a href="/batch_import?type=category" class="btn btn-outline-info btn-sm">
             <i class="bi bi-cloud-upload"></i> 批量导入
-        </a>
-        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+        </a>{% endif %}
+        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
             <i class="bi bi-upload"></i> 导入
-        </button>
+        </button>{% endif %}
         <a href="/category/export?search={{ filters.search|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
             <i class="bi bi-download"></i> 导出
         </a>
@@ -115,11 +117,11 @@
         <div class="category-tree">
             {% for row in category_rows %}
             {% set cat = row.category %}
-            <a class="category-tree-row" href="#" role="button" data-master-edit="{{ cat.id }}" style="padding-left: {{ 8 + row.level * 18 }}px;">
+            <{% if can_maintain %}a{% else %}div{% endif %} class="category-tree-row"{% if can_maintain %} href="#" role="button" data-master-edit="{{ cat.id }}"{% endif %} style="padding-left: {{ 8 + row.level * 18 }}px;">
                 <span class="category-tree-code">{{ cat.code }}</span>
                 <i class="bi {{ 'bi-folder2-open' if row.has_children else 'bi-tag' }} category-folder"></i>
                 <span class="category-tree-name">{{ cat.name }}</span>
-            </a>
+            </{% if can_maintain %}a{% else %}div{% endif %}>
             {% else %}
             <div class="text-muted small p-2">暂无分类</div>
             {% endfor %}
@@ -145,7 +147,7 @@
         <table class="table table-bordered table-hover" id="categoryTable">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll"></th>
+                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
                     {{ sort_th('分类编码', 'code', sort_by, sort_order) }}
                     {{ sort_th('分类名称', 'name', sort_by, sort_order) }}
                     <th>上级分类</th>
@@ -158,7 +160,7 @@
                 {% for row in category_rows %}
                 {% set cat = row.category %}
                 <tr>
-                    <td><input type="checkbox" class="check-item" value="{{ cat.id }}"></td>
+                    <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ cat.id }}">{% endif %}</td>
                     <td>{{ cat.code }}</td>
                     <td class="category-name-cell">
                         {% if row.branch %}<span class="category-branch">{{ row.branch }}</span>{% endif %}
@@ -168,12 +170,12 @@
                     <td><span class="category-level-badge lv{{ row.level + 1 }}" title="根分类到当前共 {{ row.level + 1 }} 层">{{ row.level + 1 }} 级</span></td>
                     <td>{{ cat.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
                     <td>
-                        <button type="button" class="btn btn-sm btn-outline-primary" data-master-edit="{{ cat.id }}" aria-label="编辑分类 {{ cat.name }}" title="编辑分类">
+                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-primary" data-master-edit="{{ cat.id }}" aria-label="编辑分类 {{ cat.name }}" title="编辑分类">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" data-master-delete="{{ cat.id }}" aria-label="删除分类 {{ cat.name }}" title="删除分类">
+                        </button>{% endif %}
+                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-danger" data-master-delete="{{ cat.id }}" aria-label="删除分类 {{ cat.name }}" title="删除分类">
                             <i class="bi bi-trash" aria-hidden="true"></i>
-                        </button>
+                        </button>{% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -186,6 +188,7 @@
 </div>
 
 <!-- 编辑弹窗 -->
+{% if can_maintain %}
 <div class="modal fade" id="editModal">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -259,6 +262,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

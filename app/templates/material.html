@@ -2,6 +2,7 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_list_cache = true %}
+{% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% block title %}物料档案{% endblock %}
 {# 本页自带完整收敛工具栏（新增/导入导出/标签/预警/列设置/维护 + 勾选上下文批量栏），
    opt-out 全局工具栏注入，消除双工具栏并保证直达与内嵌入口一致。见 app.js insertGlobalActionBar。 #}
@@ -12,7 +13,7 @@
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-box"></i> 物料档案管理</h2>
         <div class="d-flex gap-2 flex-wrap align-items-center material-header-actions">
-            <button type="button" class="btn btn-primary btn-sm" id="toolbarAddBtn" data-bs-toggle="modal" data-bs-target="#addModal" title="新增一条物料档案">
+            <button type="button" class="btn btn-primary btn-sm" id="toolbarAddBtn"{% if not can_maintain %} hidden{% endif %} data-bs-toggle="modal" data-bs-target="#addModal" title="新增一条物料档案">
                 <i class="bi bi-plus-lg"></i> 新增物料
             </button>
             <div class="dropdown">
@@ -21,7 +22,7 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="toolbarImportExportBtn">
                     <li>
-                        <a class="dropdown-item" href="/batch_import?type=material">
+                        <a class="dropdown-item" href="/batch_import?type=material"{% if not can_maintain %} hidden{% endif %}>
                             <i class="bi bi-cloud-upload me-2"></i>批量导入物料
                         </a>
                     </li>
@@ -44,7 +45,7 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="toolbarLabelMenuBtn">
                     <li>
-                        <button type="button" class="dropdown-item" data-material-action="openLabelTemplate">
+                        <button type="button" class="dropdown-item" data-material-action="openLabelTemplate"{% if not can_maintain %} hidden{% endif %}>
                             <i class="bi bi-grid-3x3 me-2"></i>标签模板设计器
                         </button>
                     </li>
@@ -77,7 +78,7 @@
                 </div>
             </div>
             <div class="dropdown">
-                <button type="button" class="btn btn-outline-secondary btn-sm dropdown-toggle" id="toolbarMaintenanceBtn" data-bs-toggle="dropdown" aria-expanded="false" title="数据清洗与档案维护工具">
+                <button type="button" class="btn btn-outline-secondary btn-sm dropdown-toggle" id="toolbarMaintenanceBtn"{% if not can_maintain %} hidden{% endif %} data-bs-toggle="dropdown" aria-expanded="false" title="数据清洗与档案维护工具">
                     <i class="bi bi-arrow-repeat"></i> 维护 <span class="material-dropdown-caret" aria-hidden="true">▾</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="toolbarMaintenanceBtn">
@@ -160,30 +161,30 @@
                 已选 <strong id="materialSelectionCount">0</strong> 项
             </span>
             <div class="material-selection-actions">
-                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarEditBtn" data-material-action="toolbarEdit" disabled title="编辑选中物料">
+                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarEditBtn"{% if not can_maintain %} hidden{% endif %} data-material-action="toolbarEdit" disabled title="编辑选中物料">
                     <i class="bi bi-pencil"></i> 编辑
                 </button>
-                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarBatchEditBtn" data-material-action="toolbarBatchEdit" disabled title="批量修改选中物料的品牌、分类、单位、库位或最低库存">
+                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarBatchEditBtn"{% if not can_maintain %} hidden{% endif %} data-material-action="toolbarBatchEdit" disabled title="批量修改选中物料的品牌、分类、单位、库位或最低库存">
                     <i class="bi bi-pencil-square"></i> 批量修改
                 </button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" id="toolbarCopyBtn" data-material-action="toolbarCopy" disabled title="复制为新物料草稿">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="toolbarCopyBtn"{% if not can_maintain %} hidden{% endif %} data-material-action="toolbarCopy" disabled title="复制为新物料草稿">
                     <i class="bi bi-files"></i> 复制
                 </button>
-                <button type="button" class="btn btn-outline-success btn-sm" id="toolbarFindImageBtn" data-material-action="toolbarFindImage" disabled title="网上找图">
+                <button type="button" class="btn btn-outline-success btn-sm" id="toolbarFindImageBtn"{% if not can_maintain %} hidden{% endif %} data-material-action="toolbarFindImage" disabled title="网上找图">
                     <i class="bi bi-image"></i> 找图
                 </button>
                 <span class="material-selection-divider" aria-hidden="true"></span>
                 <button type="button" class="btn btn-outline-info btn-sm" id="toolbarPrintBtn" data-material-action="toolbarPrint" disabled title="打印标签">
                     <i class="bi bi-printer"></i> 打印
                 </button>
-                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarRemotePrintBtn" data-runtime-paused="{{ '1' if runtime_external_paused else '0' }}" data-material-action="sendLabelsToPrintStation" disabled title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送标签到桌面打印工作站' }}">
+                <button type="button" class="btn btn-outline-primary btn-sm" id="toolbarRemotePrintBtn"{% if not can_maintain %} hidden{% endif %} data-runtime-paused="{{ '1' if runtime_external_paused else '0' }}" data-material-action="sendLabelsToPrintStation" disabled title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送标签到桌面打印工作站' }}">
                     <i class="bi bi-send"></i> 发送打印
                 </button>
                 <span class="material-selection-divider" aria-hidden="true"></span>
-                <button type="button" class="btn btn-outline-danger btn-sm" id="toolbarMergeBtn" data-material-action="toolbarMerge" disabled title="仅 admin 账号可合并，选择1个物料后搜索保留物料，或选择2个物料核对合并方向">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="toolbarMergeBtn"{% if current_user.role != "admin" or current_user.username != "admin" %} hidden{% endif %} data-material-action="toolbarMerge" disabled title="仅 admin 账号可合并，选择1个物料后搜索保留物料，或选择2个物料核对合并方向">
                     <i class="bi bi-arrow-left-right"></i> 合并物料
                 </button>
-                <button type="button" class="btn btn-outline-danger btn-sm" id="toolbarDeleteBtn" data-material-action="toolbarDelete" disabled title="仅 admin 账号可删除，每次须验证 admin 密码；有库存或引用的自动保留">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="toolbarDeleteBtn"{% if current_user.role != "admin" or current_user.username != "admin" %} hidden{% endif %} data-material-action="toolbarDelete" disabled title="仅 admin 账号可删除，每次须验证 admin 密码；有库存或引用的自动保留">
                     <i class="bi bi-trash"></i> 删除
                 </button>
             </div>
@@ -245,7 +246,7 @@
                         {% endif %}
                     </td>
                     <td data-column-key="actions" class="material-actions-cell">
-                        <div class="material-row-actions">
+                        <div class="material-row-actions"{% if not can_maintain %} hidden{% endif %}>
                             <button type="button" class="btn btn-sm btn-outline-primary" data-material-action="editMaterialRow" data-material-id="{{ mat.id }}" title="编辑物料 {{ mat.code }}">
                                 编辑
                             </button>
@@ -279,7 +280,7 @@
                                     </li>
                                     {% endif %}
                                     <li>
-                                        <button type="button" class="dropdown-item text-danger" data-code="{{ mat.code }}" data-material-action="mergeMaterialInto" data-material-id="{{ mat.id }}" title="把本物料合并到另一个物料：一个物料只保留一个物料编号">
+                                        <button type="button" class="dropdown-item text-danger" data-code="{{ mat.code }}" data-material-action="mergeMaterialInto"{% if current_user.role != "admin" or current_user.username != "admin" %} hidden{% endif %} data-material-id="{{ mat.id }}" title="把本物料合并到另一个物料：一个物料只保留一个物料编号">
                                             <i class="bi bi-arrow-bar-right me-2"></i>合并到其他物料
                                         </button>
                                     </li>
@@ -298,7 +299,7 @@
                         {% if mat.image %}
                         <img src="{{ url_for('static', filename=mat.image) }}" style="width: 40px; height: 40px; object-fit: cover; cursor: zoom-in;" class="img-thumbnail" title="点击放大" data-material-action="previewMaterialImage" role="button" tabindex="0" aria-label="预览物料图片">
                         {% else %}
-                        <button type="button" class="btn btn-sm btn-outline-success" data-material-action="findMaterialImage" data-material-id="{{ mat.id }}" title="网上找图">
+                        <button type="button" class="btn btn-sm btn-outline-success" data-material-action="findMaterialImage" data-material-id="{{ mat.id }}" title="网上找图"{% if not can_maintain %} hidden{% endif %}>
                             <i class="bi bi-image"></i>
                         </button>
                         {% endif %}
@@ -317,7 +318,7 @@
             {% else %}
             <p class="small">请先点击右上角「新增物料」，或通过「导入/导出 → 批量导入物料」添加物料</p>
             {% endif %}
-            <button type="button" class="btn btn-primary btn-sm mt-2" data-bs-toggle="modal" data-bs-target="#addModal">
+            <button type="button" class="btn btn-primary btn-sm mt-2" data-bs-toggle="modal" data-bs-target="#addModal"{% if not can_maintain %} hidden{% endif %}>
                 <i class="bi bi-plus-circle"></i> 新增物料
             </button>
         </div>

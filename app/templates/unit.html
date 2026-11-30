@@ -1,21 +1,23 @@
 {% extends "base.html" %}
+{% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}计量单位{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-rulers"></i> 计量单位管理</h2>
     <div class="d-flex gap-2">
-        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+        {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
             <i class="bi bi-plus-lg"></i> 新增单位
-        </button>
-        <a href="/batch_import?type=unit" class="btn btn-outline-info btn-sm">
+        </button>{% endif %}
+        {% if can_maintain %}<a href="/batch_import?type=unit" class="btn btn-outline-info btn-sm">
             <i class="bi bi-cloud-upload"></i> 批量导入
-        </a>
-        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+        </a>{% endif %}
+        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
             <i class="bi bi-upload"></i> 导入
-        </button>
+        </button>{% endif %}
         <a href="/unit/export?search={{ filters.search|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
             <i class="bi bi-download"></i> 导出
         </a>
@@ -45,7 +47,7 @@
         <table class="table table-bordered table-hover" id="unitTable">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll"></th>
+                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
                     {{ sort_th('单位编号', 'code', sort_by, sort_order) }}
                     {{ sort_th('单位名称', 'name', sort_by, sort_order) }}
                     {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
@@ -55,17 +57,17 @@
             <tbody>
                 {% for unit in units %}
                 <tr>
-                    <td><input type="checkbox" class="check-item" value="{{ unit.id }}"></td>
+                    <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ unit.id }}">{% endif %}</td>
                     <td>{{ unit.code }}</td>
                     <td>{{ unit.name }}</td>
                     <td>{{ unit.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
                     <td>
-                        <button type="button" class="btn btn-sm btn-outline-primary me-1" data-master-edit="{{ unit.id }}" title="编辑">
+                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-primary me-1" data-master-edit="{{ unit.id }}" title="编辑">
                             <i class="bi bi-pencil"></i>
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" data-master-delete="{{ unit.id }}">
+                        </button>{% endif %}
+                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-danger" data-master-delete="{{ unit.id }}">
                             <i class="bi bi-trash"></i>
-                        </button>
+                        </button>{% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -76,6 +78,7 @@
     </div>
 </div>
 
+{% if can_maintain %}
 <div class="modal fade" id="addModal">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -132,6 +135,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

@@ -1,22 +1,24 @@
 {% extends "base.html" %}
+{% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}供应商管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-building"></i> 供应商管理</h2>
     <div class="d-flex gap-2">
-        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+        {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
             <i class="bi bi-plus-lg"></i> 新增供应商
-        </button>
-        <a href="/batch_import?type=supplier" class="btn btn-outline-info btn-sm">
+        </button>{% endif %}
+        {% if can_maintain %}<a href="/batch_import?type=supplier" class="btn btn-outline-info btn-sm">
             <i class="bi bi-cloud-upload"></i> 批量导入
-        </a>
-        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+        </a>{% endif %}
+        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
             <i class="bi bi-upload"></i> 导入
-        </button>
+        </button>{% endif %}
         <a href="/supplier/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
             <i class="bi bi-download"></i> 导出
         </a>
@@ -73,7 +75,7 @@
         <table class="table table-bordered table-hover" id="supplierTable">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll"></th>
+                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
                     {{ sort_th('供应商编号', 'code', sort_by, sort_order) }}
                     {{ sort_th('供应商名称', 'name', sort_by, sort_order) }}
                     {{ sort_th('联系人', 'contact', sort_by, sort_order) }}
@@ -86,7 +88,7 @@
             <tbody>
                 {% for sup in suppliers %}
                 <tr>
-                    <td><input type="checkbox" class="check-item" value="{{ sup.id }}"></td>
+                    <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ sup.id }}">{% endif %}</td>
                     <td>{{ sup.code }}</td>
                     <td>{{ sup.name }}</td>
                     <td>{{ sup.contact or '-' }}</td>
@@ -94,12 +96,12 @@
                     <td>{{ sup.address or '-' }}</td>
                     <td>{{ sup.created_at.strftime('%Y-%m-%d') }}</td>
                     <td>
-                        <button class="btn btn-sm btn-outline-primary me-1" onclick="editSupplier({{ sup.id }})" title="编辑">
+                        {% if can_maintain %}<button class="btn btn-sm btn-outline-primary me-1" onclick="editSupplier({{ sup.id }})" title="编辑">
                             <i class="bi bi-pencil"></i>
-                        </button>
-                        <button class="btn btn-sm btn-outline-danger" onclick="deleteItem('{{ url_for('delete_supplier') }}', {{ sup.id }})">
+                        </button>{% endif %}
+                        {% if can_maintain %}<button class="btn btn-sm btn-outline-danger" onclick="deleteItem('{{ url_for('delete_supplier') }}', {{ sup.id }})">
                             <i class="bi bi-trash"></i>
-                        </button>
+                        </button>{% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -110,6 +112,7 @@
     </div>
 </div>
 
+{% if can_maintain %}
 <div class="modal fade" id="addModal">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -190,6 +193,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

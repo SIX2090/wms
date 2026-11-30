@@ -1,31 +1,33 @@
 {% extends "base.html" %}
+{% set can_maintain = current_user.role == 'admin' %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}员工管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h2><i class="bi bi-people"></i> 员工管理</h2>
         <div class="d-flex gap-2">
-            <button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
+            {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
                 <i class="bi bi-plus-lg"></i> 新增员工
-            </button>
-            <a href="/batch_import?type=employee" class="btn btn-outline-info btn-sm">
+            </button>{% endif %}
+            {% if can_maintain %}<a href="/batch_import?type=employee" class="btn btn-outline-info btn-sm">
                 <i class="bi bi-cloud-upload"></i> 批量导入
-            </a>
+            </a>{% endif %}
             <a href="{{ url_for('export_employee', search=filters.search, department_id=filters.department_id, sort=sort_by, order=sort_order) }}" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 导出
             </a>
-            <button type="button" class="btn btn-outline-primary btn-sm" onclick="showImportModal()">
+            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" onclick="showImportModal()">
                 <i class="bi bi-upload"></i> 导入
-            </button>
+            </button>{% endif %}
             <a href="/employee/download_template" class="btn btn-outline-secondary btn-sm">
                 <i class="bi bi-file-earmark-spreadsheet"></i> 导入模板
             </a>
-            <button type="button" class="btn btn-outline-danger btn-sm" onclick="deleteSelectedEmployees()">
+            {% if can_maintain %}<button type="button" class="btn btn-outline-danger btn-sm" onclick="deleteSelectedEmployees()">
                 <i class="bi bi-trash"></i> 批量删除
-            </button>
+            </button>{% endif %}
         </div>
     </div>
 
@@ -59,7 +61,7 @@
             <table class="table table-bordered table-hover" id="employeeTable">
                 <thead>
                     <tr>
-                        <th width="50"><input type="checkbox" id="checkAll"></th>
+                        <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
                         {{ sort_th('员工编码', 'code', sort_by, sort_order) }}
                         {{ sort_th('姓名', 'name', sort_by, sort_order) }}
                         {{ sort_th('职位', 'position', sort_by, sort_order) }}
@@ -72,7 +74,7 @@
                 <tbody>
                     {% for emp in employees %}
                     <tr>
-                        <td><input type="checkbox" class="check-item" value="{{ emp.id }}"></td>
+                        <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ emp.id }}">{% endif %}</td>
                         <td>{{ emp.code or '-' }}</td>
                         <td>{{ emp.name }}</td>
                         <td>{{ emp.position or '-' }}</td>
@@ -80,12 +82,12 @@
                         <td>{{ emp.department.name if emp.department else '-' }}</td>
                         <td>{{ emp.created_at.strftime('%Y-%m-%d') if emp.created_at else '-' }}</td>
                         <td>
-                            <button class="btn btn-sm btn-primary" onclick="editEmployee({{ emp.id }})">
+                            {% if can_maintain %}<button class="btn btn-sm btn-primary" onclick="editEmployee({{ emp.id }})">
                                 <i class="bi bi-pencil"></i> 编辑
-                            </button>
-                            <button class="btn btn-sm btn-outline-danger" onclick="deleteEmployee({{ emp.id }})">
+                            </button>{% endif %}
+                            {% if can_maintain %}<button class="btn btn-sm btn-outline-danger" onclick="deleteEmployee({{ emp.id }})">
                                 <i class="bi bi-trash"></i> 删除
-                            </button>
+                            </button>{% endif %}
                         </td>
                     </tr>
                     {% else %}
@@ -98,6 +100,7 @@
 </div>
 
 <!-- 新增员工模态框 -->
+{% if can_maintain %}
 <div class="modal fade" id="addModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -220,6 +223,7 @@
     </div>
 </div>
 
+{% endif %}
 <script src="{{ url_for('static', filename='js/pages/employee.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/employee-actions.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}
