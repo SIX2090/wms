@@ -364,7 +364,7 @@ def register_warehouse_routes(app):
             ws = wb.active
             count = 0
             skip = 0
-            for row in master_import_rows(ws, ('仓库编码', '仓库名称')):
+            for row_number, row in enumerate(master_import_rows(ws, ('仓库编码', '仓库名称')), 2):
                 code = row['仓库编码']
                 name = row['仓库名称']
                 if not code or not name:
@@ -373,12 +373,17 @@ def register_warehouse_routes(app):
                 if Warehouse.query.filter_by(code=code).first() or Warehouse.query.filter_by(name=name).first():
                     skip += 1
                     continue
+                state = row.get('状态', '')
+                try:
+                    status = normalize_master_status(state)
+                except MasterImportError as exc:
+                    raise MasterImportError(f'第{row_number}行状态“{state}”无效，请填写启用、停用、active 或 inactive') from exc
                 warehouse = Warehouse(
                     code=code,
                     name=name,
                     type=row.get('仓库类型', ''),
                     location=row.get('仓库位置', ''),
-                    status=normalize_master_status(row.get('状态', '')),
+                    status=status,
                     remark=row.get('备注', '')
                 )
                 db.session.add(warehouse)
