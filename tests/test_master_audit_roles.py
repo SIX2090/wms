@@ -28,3 +28,15 @@ def test_master_data_write_controls_follow_route_roles(audit_case, role):
             assert denied.status_code == 403, module
     opener = client.get('/opening_stock/add?embedded=1', headers={'Accept': 'application/json'})
     assert opener.status_code == (200 if role in ('admin', 'warehouse') else 403)
+
+
+def test_warehouse_master_menu_has_all_authorized_entries(audit_case):
+    client, ids = audit_case
+    with w.app.app_context():
+        w.db.session.get(w.User, ids['user']).role = 'warehouse'
+        w.db.session.commit()
+    nodes = Elements(client.get('/').get_data(as_text=True)).elements
+    for path in ('/warehouse', '/department', '/opening_stock'):
+        assert any(element == 'a' and attrs.get('href') == path and
+                   'flyout-link' in attrs.get('class', '').split() for element, attrs in nodes), path
+    assert not any(element == 'a' and attrs.get('href') == '/employee' for element, attrs in nodes)
