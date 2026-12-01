@@ -210,6 +210,7 @@
 | AI-C02-FIX-DOCUMENT-LINKS-20261129-001 | ai | completions-2026-11.md |
 | AI-C02-FIX-DAILY-SUMMARY-20261129-001 | ai | completions-2026-11.md |
 | AI-MASTER-DATA-AUDIT-FIX-20261130-001 | ai | completions-2026-11.md |
+| AI-INVENTORY-AUDIT-FIX-20261201-001 | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
@@ -1057,9 +1058,9 @@
 | BUG-2026-12-01-001 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-003 | bugs | entries-2026-12.md |
-| BUG-2026-12-01-004 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-005 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-006 | bugs | entries-2026-12.md |
+| BUG-2026-12-01-004 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-007 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-008 | bugs | entries-2026-12.md |
 | BUG-2026-12-01-009 | bugs | entries-2026-12.md |
