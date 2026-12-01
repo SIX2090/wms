@@ -28,6 +28,7 @@ import json
 import math
 
 from collections import Counter
+from datetime import datetime
 from flask import abort, has_app_context, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import login_required
 
@@ -416,8 +417,7 @@ def register_out_order_routes(app):
                          _apply_header_or_item_contract_filters,
                          _apply_out_order_search, _apply_status_date_filters,
                          _get_order_list_filters, _warehouse_document_match_clause,
-                         get_active_warehouses,
-                         get_default_warehouse, resolve_request_warehouse)
+                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         from sqlalchemy.orm import joinedload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -435,7 +435,7 @@ def register_out_order_routes(app):
             joinedload(OutOrderItem.material).joinedload(Material.unit),
         )
         query = _apply_status_date_filters(query, OutOrder, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）
             query = query.filter(
@@ -512,7 +512,7 @@ def register_out_order_routes(app):
         # /other_out_order，会让领料出库明细表/销售出库明细表的翻页链接全部指到
         # 其他出库明细表（后端对 /other_out_order 会强制 raw_bt='其他出库'）。
         # 故把本次请求的真实 path 显式传给模板，分页按它拼绝对路径。
-        return render_template('out_order.html', items=items, pagination=pagination, sort_by=sort_by, sort_order=sort_order, per_page=per_page, filters=filters, page_title=page_title, list_base_path=request.path, source_list_url=document_list_return(request.full_path, (request.path,)), warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse())
+        return render_template('out_order.html', items=items, pagination=pagination, sort_by=sort_by, sort_order=sort_order, per_page=per_page, filters=filters, page_title=page_title, list_base_path=request.path, source_list_url=document_list_return(request.full_path, (request.path,)), warehouses=get_warehouse_query_options(), default_warehouse=get_default_warehouse())
 
     @app.route('/out_order/<int:id>')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
@@ -549,7 +549,7 @@ def register_out_order_routes(app):
         return render_template('out_order_detail.html', order=order,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order')),
-                               box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
+                               box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order/<int:id>/update', methods=['POST'])
@@ -1731,8 +1731,9 @@ def register_out_order_routes(app):
                 reference_type='out_order', reference_id=order.id
             ).delete(synchronize_session=False)
             db.session.delete(order)
+            deleted_at = datetime.now()
             db.session.commit()
-            log_operation(f'删除{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id)
+            log_operation(f'删除{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()
@@ -1791,9 +1792,10 @@ def register_out_order_routes(app):
                     reference_type='out_order', reference_id=order.id
                 ).delete(synchronize_session=False)
                 db.session.delete(order)
+                deleted_at = datetime.now()
                 db.session.commit()
                 deleted_count += 1
-                log_operation(f'批量删除{order_label}', f'{order_label}：{order_no}', 'out_order', order_id)
+                log_operation(f'批量删除{order_label}', f'{order_label}：{order_no}', 'out_order', order_id, occurred_at=deleted_at)
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no}(错误)')
@@ -2202,7 +2204,7 @@ def register_out_order_routes(app):
             query = query.filter(OutOrder.business_type == export_bt)
         else:
             query = query.filter(OutOrder.requisition_filter())
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
             from app import api_error
             return api_error(warehouse_error, 400)

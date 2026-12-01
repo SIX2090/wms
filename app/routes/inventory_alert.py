@@ -23,7 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from db import db
-from utils import require_role, round_to_2_decimals
+from utils import inventory_alert_status_label, require_role, round_to_2_decimals
 
 
 def _parse_alert_threshold_value(payload, key, label):
@@ -230,7 +230,7 @@ def register_inventory_alert_routes(app):
                 'min_stock': min_stock,
                 'safety_stock': safety_stock,
                 'status': alert_status,
-                'status_label': status_labels[alert_status],
+                'status_label': inventory_alert_status_label(alert_status, stock, min_stock, safety_stock),
             }
 
             if alert_status == 'low':

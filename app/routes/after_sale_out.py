@@ -144,7 +144,7 @@ def register_after_sale_out_routes(app):
         warehouse, _error = validate_inventory_warehouse(order.warehouse or '')
         warehouse_stock = get_warehouse_stock_quantities(warehouse) if warehouse else None
         return render_template('after_sale_out_detail.html', order=order, push_source=push_source,
-                               warehouse_stock=warehouse_stock, operation_logs=get_recent_operation_logs('after_sale_out_order', id))
+                               warehouse_stock=warehouse_stock, operation_logs=get_recent_operation_logs('after_sale_out_order', id, document_created_at=order.created_at))
 
     @app.route('/after_sale_out/<int:id>/print')
     @login_required
@@ -678,6 +678,7 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_after_sale_out_order(id):
+        from datetime import datetime
         from app import (AfterSaleOutOrder, StockTransaction, _acquire_order_write_lock,
                          _release_document_push_lines, api_error, log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot
@@ -707,8 +708,9 @@ def register_after_sale_out_routes(app):
                 reference_type='after_sale_out_order', reference_id=order.id
             ).delete(synchronize_session=False)
             db.session.delete(order)
+            deleted_at = datetime.now()
             db.session.commit()
-            log_operation('删除售后出库单', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id)
+            log_operation('删除售后出库单', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()

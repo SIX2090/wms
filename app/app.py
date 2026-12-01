@@ -5695,6 +5695,10 @@ def get_active_warehouses():
     """Return selectable warehouses from warehouse master data."""
     return Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
 
+def get_warehouse_query_options():
+    """Include inactive warehouses when filtering historical documents."""
+    return Warehouse.query.order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
+
 def is_warehouse_active(warehouse_name):
     """BUG-F02-04 修复：判断名称/编码对应的仓库是否处于启用状态。
     返回 (active: bool, message: str)
@@ -5732,11 +5736,12 @@ def get_default_warehouse():
         return None
     return Warehouse.query.filter_by(status='active', is_default=True).first()
 
-def resolve_request_warehouse(params, *, allow_default=True):
+def resolve_request_warehouse(params, *, allow_default=True, include_inactive=False):
     """解析请求中的仓库参数，返回 (warehouse, error)。
 
     BUG-2026-08-12-004：移动端读取接口统一仓库解析规则（AGENTS.md 仓库必填）。
-    - warehouse_id / warehouse_code / warehouse(name) 显式提供时必须存在且 active；
+    - warehouse_id / warehouse_code / warehouse(name) 显式提供时必须存在；
+    - 默认仅接受启用仓库，历史查询可用 include_inactive 选择停用仓库；
     - 未提供时由 allow_default 决定是否带入默认仓；
     - 无显式仓库且无默认仓库时返回 (None, '请选择仓库')。
     params 为 request.args 或任意带 .get 的映射。
@@ -5772,7 +5777,7 @@ def resolve_request_warehouse(params, *, allow_default=True):
             return None, f'仓库不存在：{raw_name}'
 
     if warehouse:
-        if (warehouse.status or 'active') != 'active':
+        if not include_inactive and (warehouse.status or 'active') != 'active':
             return None, f'仓库 [{warehouse.name}] 已停用'
         return warehouse, None
     if not allow_default:
@@ -7597,7 +7602,7 @@ register_user_auth_routes(app)
 register_native_api_routes(app)
 
 # ==================== Operation ====================
-def log_operation(operation_type, operation_content, target_type=None, target_id=None):
+def log_operation(operation_type, operation_content, target_type=None, target_id=None, *, occurred_at=None):
     """Write an operation log record."""
     try:
         if not current_user or not current_user.is_authenticated:
@@ -7611,6 +7616,8 @@ def log_operation(operation_type, operation_content, target_type=None, target_id
             target_id=target_id,
             ip_address=get_request_ip() if request else None
         )
+        if occurred_at is not None:
+            log.created_at = occurred_at
         db.session.add(log)
         try:
             db.session.commit()
@@ -7621,7 +7628,7 @@ def log_operation(operation_type, operation_content, target_type=None, target_id
         db.session.rollback()
         app.logger.error(f'log_operation failed: {e}')
 
-def get_recent_operation_logs(target_type, target_id, limit=10):
+def get_recent_operation_logs(target_type, target_id, limit=10, *, document_created_at=None):
     """IO-AUDIT-FIX-2026-07-27 m-07: 只读查询某单据最近 N 条操作日志.
 
     失败时返回空列表，确保不影响详情页主流程渲染。
@@ -7629,17 +7636,14 @@ def get_recent_operation_logs(target_type, target_id, limit=10):
     try:
         if not target_type or not target_id:
             return []
-        return (
-            OperationLog.query
-            .options(joinedload(OperationLog.user))
-            .filter(
-                OperationLog.target_type == target_type,
-                OperationLog.target_id == target_id,
-            )
-            .order_by(OperationLog.created_at.desc(), OperationLog.id.desc())
-            .limit(limit)
-            .all()
+        query = OperationLog.query.options(joinedload(OperationLog.user)).filter(
+            OperationLog.target_type == target_type,
+            OperationLog.target_id == target_id,
         )
+        if document_created_at is not None:
+            # SQLite can reuse the id of a physically deleted draft.
+            query = query.filter(OperationLog.created_at >= document_created_at)
+        return query.order_by(OperationLog.created_at.desc(), OperationLog.id.desc()).limit(limit).all()
     except Exception as e:
         app.logger.warning(f'get_recent_operation_logs failed: {e}')
         return []
@@ -36317,7 +36321,7 @@ def api_supplier_evaluation():
     # 登记要求"四处齐"：AI_CAPABILITY_ROLES / BUSINESS_ENDPOINTS / RISK_LEVELS /
     # AI_TOOL_REGISTRY（另含 AI_PERMISSION_MATRIX.md 与 verify 脚本两处台账）。
     if not _ai_capability_allowed('supplier_evaluation'):
-        return _ai_permission_denied_response('supplier_evaluation')
+        return api_error('当前账号没有权限生成供应商评估，请联系管理员', 403)
     # WMS-AI-GATE-001：供应商评分为规则计算——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
 
@@ -36448,7 +36452,7 @@ def api_recommend_location():
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
     # 此前仅 @login_required，viewer/user 可刷计费且灰度开关对它无效。
     if not _ai_capability_allowed('location_recommendation'):
-        return _ai_permission_denied_response('location_recommendation')
+        return api_error('当前账号没有权限使用库位推荐，请联系管理员', 403)
     # WMS-AI-GATE-001：统计评分不门禁大模型——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
 
@@ -36666,7 +36670,7 @@ def api_demand_forecast():
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
     # 此前仅 @login_required，viewer/user 可刷计费且灰度开关对它无效。
     if not _ai_capability_allowed('demand_forecast'):
-        return _ai_permission_denied_response('demand_forecast')
+        return api_error('当前账号没有权限生成需求预测，请联系管理员', 403)
     # WMS-AI-GATE-001：统计预测不门禁大模型——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
 
@@ -36685,7 +36689,7 @@ def api_demand_forecast():
     materials = materials_query.order_by(Material.code.asc(), Material.id.asc()).limit(100).all()
     
     if not materials:
-        return jsonify({'status': 'success', 'forecasts': [], 'msg': '暂无物料数据'})
+        return jsonify({'status': 'success', 'forecasts': [], 'msg': '没有符合筛选条件的启用物料，暂无法生成需求预测。'})
     
     # 获取分类列表
     categories = db.session.query(MaterialCategory.name).join(
@@ -36783,6 +36787,12 @@ def api_demand_forecast():
             'urgency': urgency,
         })
     
+    if not forecasts:
+        return jsonify({
+            'status': 'success', 'forecasts': [], 'categories': category_list,
+            'msg': f'当前筛选范围内，近{history_days}天没有可用于需求预测的出库记录。',
+        })
+
     # PC-P1-15：按紧急程度排序（需补货 > 库存充足 > 库存积压），同组内缺口最大排最前
     priority = {'需补货': 0, '库存充足': 1, '库存积压': 2}
     forecasts.sort(key=lambda x: (priority.get(x['action'], 9), -x['gap']))
@@ -36810,7 +36820,7 @@ def api_demand_forecast():
 要求语言简洁实用，可直接指导采购决策。"""
 
     try:
-        ai_analysis = _ai_call_llm_chat(prompt) if need_restock else '所有物料库存充足，暂无需补货。'
+        ai_analysis = _ai_call_llm_chat(prompt) if need_restock else '本次分析未发现需补货的物料。'
         return jsonify({
             'status': 'success',
             'forecasts': forecasts,

@@ -450,10 +450,10 @@ def register_batch_import_routes(app):
                 log_audit('batch_import_out_order', 'out_order', 0, new_data={'imported_orders': count, 'skipped_rows': skip})
             if count > 0:
                 msg = f'{label}导入成功，共导入 {count} 张单据'
-                if skip:
-                    msg += f'，跳过 {skip} 条'
             else:
-                msg = f'未导入任何{label}，跳过 {skip} 条' if skip else f'未导入任何{label}'
+                msg = '未导入任何其他出库单' if business_type == '其他出库' else '未导入任何领料单'
+            if skip:
+                msg += f'，跳过 {skip} 条'
             if skip_details:
                 warnings.append(f'跳过详情：{"; ".join(skip_details[:20])}')
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':

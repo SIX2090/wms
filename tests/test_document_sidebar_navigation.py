@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from urllib.parse import parse_qs, urlsplit
 
 import app as w
 import pytest
@@ -53,7 +54,15 @@ def test_purchase_inbound_list_stays_available_without_a_sidebar_entry(menu_docu
     }))
     assert '采购入库明细表' in listing.title.get_text()
     assert listing.select_one('#wmsDocumentMenu')['content'] == menu_href
-    assert listing.select_one(f'#inOrderTable td[data-column-key="order_no"] a[href="{detail_url}"]')
+    row_link = listing.select_one('#inOrderTable td[data-column-key="order_no"] a')
+    assert row_link is not None
+    document_link = urlsplit(row_link['href'])
+    assert document_link.path == detail_url
+    source = urlsplit(parse_qs(document_link.query)['from_list'][0])
+    assert source.path == '/in_order'
+    assert parse_qs(source.query) == {
+        'type': ['purchase_in'], 'warehouse_id': [str(warehouse_id)], 'status': ['pending'],
+    }
     if role == 'warehouse':
         assert listing.select_one('[data-document-list-action="in-order-batch-complete"]')
         assert soup(client.get(menu_href)).select_one('#addForm')
@@ -65,7 +74,7 @@ def test_purchase_inbound_list_stays_available_without_a_sidebar_entry(menu_docu
     })
     assert report.status_code == 200
     assert [row['order_url'] for row in report.json['data']] == [detail_url]
-    detail = soup(client.get(detail_url))
+    detail = soup(client.get(row_link['href']))
     assert detail.select_one('#wmsDocumentMenu')['content'] == menu_href
 
 

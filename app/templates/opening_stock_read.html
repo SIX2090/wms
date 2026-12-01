@@ -15,7 +15,7 @@
     <form method="get" class="d-flex align-items-end flex-wrap gap-2 my-3">
         <label>仓库<select class="form-select" name="warehouse_id" required>
             <option value="">请选择仓库</option>
-            {% for wh in warehouses %}<option value="{{ wh.id }}"{% if warehouse and wh.id == warehouse.id %} selected{% endif %}>{{ wh.name }}</option>{% endfor %}
+            {% for wh in warehouses %}<option value="{{ wh.id }}"{% if warehouse and wh.id == warehouse.id %} selected{% endif %}>{{ wh.name }}{% if wh.status == 'inactive' %}（已停用）{% endif %}</option>{% endfor %}
         </select></label>
         <label>物料<input class="form-control" name="search" placeholder="编码、名称或规格" value="{{ search }}"></label>
         <button class="btn btn-primary" type="submit">查询</button>

@@ -216,7 +216,7 @@ def register_export_routes(app):
             contract_no_filter=contract_no_filter,
             project_name_filter=project_name_filter, item_level=True,
         )
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error and request.args.get('warehouse_id'):
             from app import api_error
             return api_error(warehouse_error, 400)

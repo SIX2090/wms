@@ -75,8 +75,7 @@ def register_adjustment_routes(app):
         from app import (AdjustmentOrder, AdjustmentOrderItem, Material,
                          _apply_status_date_filters, _get_order_list_filters,
                          _status_from_search_keyword, _warehouse_document_match_clause,
-                         get_active_warehouses,
-                         get_default_warehouse, resolve_request_warehouse)
+                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed', 'cancelled'))
         adjustment_type = (request.args.get('adjustment_type') or '').strip()
         page = max(1, request.args.get('page', default=1, type=int))
@@ -91,7 +90,7 @@ def register_adjustment_routes(app):
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.material).joinedload(Material.unit)
         ).filter(AdjustmentOrder.status.is_distinct_from('deleted'))
         query = _apply_status_date_filters(query, AdjustmentOrder, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）
             query = query.filter(
@@ -134,7 +133,7 @@ def register_adjustment_routes(app):
             StockTransaction.reference_id.in_([order.id for order in adjustments])).distinct()}
         deletable_ids = {order.id for order in adjustments
                          if _adjustment_delete_error(order, has_history=order.id in posted_ids) is None}
-        return render_template('adjustment.html', adjustments=adjustments, pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page, warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse(), deletable_ids=deletable_ids)
+        return render_template('adjustment.html', adjustments=adjustments, pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page, warehouses=get_warehouse_query_options(), default_warehouse=get_default_warehouse(), deletable_ids=deletable_ids)
 
     @app.route('/adjustment/add', methods=['GET'])
     @login_required
@@ -904,7 +903,7 @@ def register_adjustment_routes(app):
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.unit),
         ).filter(AdjustmentOrder.status.is_distinct_from('deleted'))
         query = _apply_status_date_filters(query, AdjustmentOrder, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
             from app import api_error
             return api_error(warehouse_error, 400)

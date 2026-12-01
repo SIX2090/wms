@@ -13,7 +13,7 @@
     <div class="col-md-3">
         <div class="card bg-danger text-white">
             <div class="card-body">
-                <h5 class="card-title">低于最低库存</h5>
+                <h5 class="card-title">最低库存预警（含等于）</h5>
                 <h2>{{ low_stock_count }}</h2>
             </div>
         </div>
@@ -21,7 +21,7 @@
     <div class="col-md-3">
         <div class="card bg-warning text-dark">
             <div class="card-body">
-                <h5 class="card-title">低于安全库存</h5>
+                <h5 class="card-title">安全库存预警（含等于）</h5>
                 <h2>{{ danger_stock_count }}</h2>
             </div>
         </div>
@@ -55,8 +55,8 @@
                 <label class="form-label small text-muted mb-1">预警状态</label>
                 <select name="status" class="form-select form-select-sm">
                     <option value="" {% if not filters.status %}selected{% endif %}>全部预警</option>
-                    <option value="low" {% if filters.status == 'low' %}selected{% endif %}>低于最低库存</option>
-                    <option value="danger" {% if filters.status == 'danger' %}selected{% endif %}>低于安全库存</option>
+                    <option value="low" {% if filters.status == 'low' %}selected{% endif %}>最低库存预警（含等于）</option>
+                    <option value="danger" {% if filters.status == 'danger' %}selected{% endif %}>安全库存预警（含等于）</option>
                     <option value="normal" {% if filters.status == 'normal' %}selected{% endif %}>库存正常</option>
                     <option value="disabled" {% if filters.status == 'disabled' %}selected{% endif %}>未启用预警</option>
                 </select>
@@ -177,9 +177,9 @@
                         <td>{{ (material.safety_stock)|quantity }}</td>
                         <td>
                             {% if material.status == 'low' %}
-                            <span class="badge bg-danger">低于最低库存</span>
+                            <span class="badge bg-danger">{{ material.status_label }}</span>
                             {% elif material.status == 'danger' %}
-                            <span class="badge bg-warning">低于安全库存</span>
+                            <span class="badge bg-warning">{{ material.status_label }}</span>
                             {% elif material.status == 'disabled' %}
                             <span class="badge bg-secondary">未启用预警</span>
                             {% else %}

@@ -35,7 +35,7 @@
                     <select class="form-select" name="warehouse_id">
                         <option value="">全部仓库</option>
                         {% for w in warehouses %}
-                            <option value="{{ w.id }}" {% if filters.warehouse_id == w.id %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
+                            <option value="{{ w.id }}" {% if filters.warehouse_id == w.id %}selected{% endif %}>{{ w.code }} - {{ w.name }}{% if w.status == 'inactive' %}（已停用）{% endif %}</option>
                         {% endfor %}
                     </select>
                 </div>

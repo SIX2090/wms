@@ -44,6 +44,15 @@ def format_quantity(value):
     return format(rounded, 'f').rstrip('0').rstrip('.')
 
 
+def inventory_alert_status_label(status, stock, min_stock, safety_stock):
+    """Describe the exact comparison without changing the warning band."""
+    if status == 'low':
+        return '等于最低库存' if stock == min_stock else '低于最低库存'
+    if status == 'danger':
+        return '等于安全库存' if stock == safety_stock else '低于安全库存'
+    return '未启用预警' if status == 'disabled' else '正常'
+
+
 def round_to_2_decimals(value):
     """将数值四舍五入到2位小数（ROUND_HALF_UP，符合财务习惯）。
 

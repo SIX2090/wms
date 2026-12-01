@@ -30,7 +30,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from flask_login import current_user, login_required
 
 from db import db
-from utils import require_role
+from utils import inventory_alert_status_label, require_role
 
 _PURCHASE_ONLY_REPORTS = frozenset({
     'purchase_order_execution',
@@ -248,8 +248,8 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report_view(report_type):
-        from app import (Warehouse, _get_report_definition, get_active_warehouses,
-                         get_default_warehouse, price_dimension_enabled)
+        from app import (_get_report_definition, get_active_warehouses, get_default_warehouse,
+                         get_warehouse_query_options, price_dimension_enabled)
         if report_type == 'summary' and request.args.get('summary_view') != 'daily':
             report_type = 'material_movement'
         definition = _get_report_definition(report_type, request.args.get('business_type'))
@@ -271,8 +271,11 @@ def register_report_routes(app):
                 params['material_code'] = material.code
                 params.pop('report_type', None)
                 return redirect(url_for('report_view', report_type=report_type, **params))
-        warehouses = (Warehouse.query.order_by(Warehouse.code, Warehouse.id).all()
-                      if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORTS or report_type in _PURCHASE_ONLY_REPORTS)
+        historical_warehouses = (
+            report_type in ('in_detail', 'ledger', 'warehouse_monthly', 'material_movement', 'summary', 'check')
+            or report_type in _OUT_DETAIL_REPORTS or report_type in _PURCHASE_ONLY_REPORTS
+        )
+        warehouses = (get_warehouse_query_options() if historical_warehouses
                       else get_active_warehouses())
         departments = []
         if report_type in _OUT_DETAIL_REPORTS:
@@ -512,7 +515,7 @@ def register_report_routes(app):
                          _apply_header_or_item_contract_filters)
         # BUG-2026-10-20-003：默认统计只计已完成；显式 document_type 是列表打印，
         # 允许按当前状态筛选（未筛状态则全状态），并逐行展示状态，避免把草稿当实绩。
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        warehouse, wh_err = resolve_request_warehouse(request.args, include_inactive=True)
         if wh_err:
             return api_error(wh_err, 400)
         document_type = (request.args.get('document_type') or '').strip()
@@ -688,12 +691,6 @@ def register_report_routes(app):
         if inventory_alert_enabled():
             headers.extend(['最低库存', '安全库存', '库存状态'])
         ws.append(headers)
-        status_map = {
-            'low': '低于最低库存',
-            'danger': '低于安全库存',
-            'normal': '正常',
-            'disabled': '未启用预警',
-        }
         for m in materials:
             stock = quantities.get(m.id, 0)
             row = [
@@ -716,7 +713,8 @@ def register_report_routes(app):
                     alert_status = 'danger'
                 else:
                     alert_status = 'normal'
-                row.extend([min_stock, safety_stock, status_map.get(alert_status, '正常')])
+                row.extend([min_stock, safety_stock,
+                            inventory_alert_status_label(alert_status, stock, min_stock, safety_stock)])
             ws.append([_sanitize_excel_cell(v) for v in row])
         output = io.BytesIO()
         wb.save(output)

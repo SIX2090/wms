@@ -417,7 +417,7 @@ def register_check_routes(app):
                          _apply_status_date_filters, _get_order_list_filters,
                          _status_from_search_keyword, _warehouse_document_match_clause,
                          get_active_warehouses,
-                         get_default_warehouse, resolve_request_warehouse)
+                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         page = max(1, request.args.get('page', default=1, type=int))
         per_page = request.args.get('per_page', default=20, type=int)
@@ -431,7 +431,7 @@ def register_check_routes(app):
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material)
         )
         query = _apply_status_date_filters(query, InventoryCheck, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）
             query = query.filter(
@@ -476,6 +476,7 @@ def register_check_routes(app):
             per_page=per_page,
             # BUG-2026-08-02-014：盘点列表新增弹窗需要仓库下拉 + 默认仓库预选
             warehouses=get_active_warehouses(),
+            warehouse_query_options=get_warehouse_query_options(),
             default_warehouse=get_default_warehouse(),
         )
 
@@ -1402,7 +1403,7 @@ def register_check_routes(app):
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material).joinedload(Material.unit)
         )
         query = _apply_status_date_filters(query, InventoryCheck, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
             from app import api_error
             return api_error(warehouse_error, 400)

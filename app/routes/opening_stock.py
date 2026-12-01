@@ -65,7 +65,7 @@ def register_opening_stock_routes(app):
             OpeningStockDoc,
             Warehouse,
             db,
-            get_active_warehouses,
+            get_warehouse_query_options,
             render_template,
             request,
         )
@@ -79,14 +79,14 @@ def register_opening_stock_routes(app):
 
         if is_read_only_role():
             from app import resolve_request_warehouse
-            warehouse, error = resolve_request_warehouse(request.args)
+            warehouse, error = resolve_request_warehouse(request.args, include_inactive=True)
             pagination = None
             if warehouse:
                 pagination = opening_stock_lines_query(warehouse.id, search).paginate(
                     page=page, per_page=per_page, error_out=False)
             return render_template(
                 'opening_stock_read.html', doc=None, warehouse=warehouse, error=error,
-                warehouses=get_active_warehouses(), search=search, pagination=pagination,
+                warehouses=get_warehouse_query_options(), search=search, pagination=pagination,
                 lines=pagination.items if pagination else [],
             )
 
@@ -140,7 +140,7 @@ def register_opening_stock_routes(app):
             pagination=pagination,
             filters={'search': search, 'warehouse_id': warehouse_id},
             per_page=per_page,
-            warehouses=get_active_warehouses(),
+            warehouses=get_warehouse_query_options(),
         )
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

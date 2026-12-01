@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from flask import g, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
@@ -751,7 +751,7 @@ def register_purchase_order_routes(app):
             warehouses=warehouses, default_warehouse=get_default_warehouse(),
             status_label=purchase_order_status_label,
             item_execution=item_execution,
-            operation_logs=get_recent_operation_logs('purchase_order', id),
+            operation_logs=get_recent_operation_logs('purchase_order', id, document_created_at=order.created_at),
         )
 
     @app.route('/purchase_order/<int:id>/print')
@@ -1161,8 +1161,9 @@ def register_purchase_order_routes(app):
             for item in list(order.items):
                 db.session.delete(item)
             db.session.delete(order)
+            deleted_at = datetime.now()
             db.session.commit()
-            log_operation('删除采购单', f'采购单：{order_no}', 'purchase_order', id)
+            log_operation('删除采购单', f'采购单：{order_no}', 'purchase_order', id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()

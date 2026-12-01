@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 from uuid import uuid4
 
 from collections import Counter
@@ -520,7 +521,7 @@ def register_in_order_routes(app):
                          _apply_order_partner_text_filter,
                          _apply_status_date_filters, _get_order_list_filters,
                          _warehouse_document_match_clause,
-                         get_active_warehouses, get_default_warehouse,
+                         get_default_warehouse, get_warehouse_query_options,
                          purchase_order_status_label, resolve_request_warehouse)
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -573,7 +574,7 @@ def register_in_order_routes(app):
             joinedload(InOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order),
         )
         query = _apply_status_date_filters(query, InOrder, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）
             query = query.filter(
@@ -675,7 +676,7 @@ def register_in_order_routes(app):
             reverted_in_order_ids=reverted_in_order_ids,
             purchase_reservation_ids=purchase_reservation_ids,
             purchase_order_status_label=purchase_order_status_label,
-            warehouses=get_active_warehouses(),
+            warehouses=get_warehouse_query_options(),
             default_warehouse=get_default_warehouse(),
         )
 
@@ -750,7 +751,7 @@ def register_in_order_routes(app):
             purchase_order_execution=purchase_order_execution,
             sales_return_sources=_in_order_sales_sources(order),
             today=date.today(),
-            operation_logs=get_recent_operation_logs('in_order', id),
+            operation_logs=get_recent_operation_logs('in_order', id, document_created_at=order.created_at),
             warehouse_stock=warehouse_stock,
         )
 
@@ -3062,8 +3063,9 @@ def register_in_order_routes(app):
             db.session.delete(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
                 update_purchase_order_status(purchase_order)
+            deleted_at = datetime.now()
             db.session.commit()
-            log_operation('删除入库单', f'入库单：{order.order_no}', 'in_order', id)
+            log_operation('删除入库单', f'入库单：{order.order_no}', 'in_order', id, occurred_at=deleted_at)
             app.logger.info(f'入库单删除：{order.order_no}')
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
@@ -3431,10 +3433,11 @@ def register_in_order_routes(app):
                 ).delete(synchronize_session=False)
                 db.session.delete(order)
                 # 每张单据独立提交，保证单点失败仅回滚自身
+                deleted_at = datetime.now()
                 db.session.commit()
                 affected_purchase_order_ids.update(order_purchase_order_ids)
                 deleted_count += 1
-                log_operation('批量删除入库单', f'入库单：{order_no}', 'in_order', order_id)
+                log_operation('批量删除入库单', f'入库单：{order_no}', 'in_order', order_id, occurred_at=deleted_at)
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no}(错误)')

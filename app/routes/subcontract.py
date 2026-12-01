@@ -247,7 +247,7 @@ def register_subcontract_routes(app):
             units=units,
             suppliers=suppliers,
             warehouses=get_active_warehouses(),
-            operation_logs=get_recent_operation_logs('subcontract', id),
+            operation_logs=get_recent_operation_logs('subcontract', id, document_created_at=order.created_at),
         )
 
     @app.route('/subcontract/<int:id>/print')
@@ -1425,7 +1425,6 @@ def register_subcontract_routes(app):
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
             '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">数量</th><th>单位</th><th>备注</th></tr></thead><tbody>'
         ]
-        from markupsafe import escape as html_escape
         for item in issue.items:
             rows.append(
                 f'<tr><td>{html_escape(item.material.code) if item.material else ""}</td>'
@@ -2169,7 +2168,6 @@ def register_subcontract_routes(app):
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
             '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">收货数量</th><th class="text-end">报废数量</th><th>单位</th><th class="text-end">单位加工费</th><th class="text-end">加工费金额</th></tr></thead><tbody>'
         ]
-        from markupsafe import escape as html_escape
         for item in receive.items:
             rows.append(
                 f'<tr><td>{html_escape(item.material.code) if item.material else ""}</td>'
