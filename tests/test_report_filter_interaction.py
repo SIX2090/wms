@@ -122,3 +122,36 @@ eval(extract('validReportDates')); eval(extract('clearInvalidReport')); eval(ext
  await loadData(); assert.match(tableBody.innerHTML,/请先选择仓库/); assert.equal(pending.length,2);
 })().catch(e=>{console.error(e);process.exit(1);});
 ''')
+
+
+def test_clearing_warehouse_hides_results_and_ignores_inflight_query():
+    run_js(r'''
+const reportType='inventory',tableBody={innerHTML:'甲仓库存10'},tableHeaderRow={innerHTML:'库存'};
+let currentRows=[{stock:10}],currentColumns=[{field:'stock'}];
+let pending=[],summary=10,total=1,truncated=true,loading=false;
+const listeners={};
+filterForm.addEventListener=(name,handler)=>listeners[name]=handler;
+function updateReportFilterSummary(){} function syncReportFilterUrl(){}
+function buildParams(){return new URLSearchParams();}
+function setLoading(value){loading=value;}
+function renderSummary(value){summary=value;} function renderTable(){tableBody.innerHTML='过期结果';}
+function renderPagination(value){total=value;} function renderTruncation(value){truncated=value;}
+function fetch(){return new Promise(resolve=>pending.push(resolve));}
+eval(extract('validReportDates')); eval(extract('loadData'));
+const start=source.indexOf("filterForm.addEventListener('change'");
+assert.ok(start>=0);
+eval(source.slice(start,source.indexOf("resetBtn.addEventListener('click'",start)));
+(async()=>{
+ const inflight=loadData();
+ fields.warehouse_id.value='';
+ listeners.change({target:fields.warehouse_id});
+ assert.match(tableBody.innerHTML,/请先选择仓库/);
+ assert.deepEqual(currentRows,[]); assert.deepEqual(currentColumns,[]);
+ assert.equal(summary,null); assert.equal(total,0); assert.equal(truncated,null);
+ assert.equal(loading,false); assert.equal(pending.length,1);
+ pending[0]({ok:true,json:async()=>({status:'success',summary:{count:1}})});
+ await inflight;
+ assert.match(tableBody.innerHTML,/请先选择仓库/);
+ assert.equal(summary,null); assert.equal(pending.length,1);
+})().catch(e=>{console.error(e);process.exit(1);});
+''')

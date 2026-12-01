@@ -29759,7 +29759,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     if report_type in ('in_detail', 'ledger', 'inventory_turnover') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
-    if (report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
+    if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
         raise ReportFilterError('请选择仓库')
     all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES) and raw_warehouse == '0')
     warehouse_id = 0 if all_warehouses else _parse_positive_int(raw_warehouse, 0)

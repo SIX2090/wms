@@ -12,6 +12,6 @@
 
 价格维度关闭时不展示金额字段。开启后的出入库金额使用来源单据实际单价（含真实零价）；委外收货单的单价是单位加工费，加工费金额保留在收货单。月报按收货数量乘物料当前参考价估值，分别在入库、出库金额中列出委外收货及冲回的参考估值，两列均为其中数。例如实收 3 件、单位加工费 2 元、物料参考价 99 元，收货单加工费为 6 元，月报入库参考估值为 297 元。其他无来源价流水及期末估值沿用当前物料参考价。这是兼容性的参考估值，不是历史财务成本，未增加成本核算或结账功能。
 
-API仍为 `GET /report/api/warehouse_monthly`，新增可选 `start_month=2026-09&end_month=2026-10`，优先于兼容的 `start_date/end_date`。缺省本月，倒置或非法月份返回400。仓库必填、默认仓库及无效仓库处理沿用统一约定。数量汇总在 `summary.unit_totals` 中，字段为 `beginning_quantity/in_quantity/out_quantity/ending_quantity`；混合单位时旧 `summary.quantity` 返回null，避免提供无意义合计。`summary.amount` 为末月参考估值。数量用Decimal累计，不受台账50000行显示上限截断。
+API仍为 `GET /report/api/warehouse_monthly`，可用 `start_month=2026-09&end_month=2026-10`，优先于兼容的 `start_date/end_date`。缺省本月，倒置或非法月份返回400。仓库月报和库存报表可在页面预选启用的默认仓。查询、Excel导出和打印必须携带选中的 `warehouse_id`，漏传或留空返回400“请选择仓库”。清空页面的仓库后，报表立即清除旧明细、汇总和分页。数量汇总在 `summary.unit_totals` 中，字段为 `beginning_quantity/in_quantity/out_quantity/ending_quantity`；混合单位时旧 `summary.quantity` 返回null，避免提供无意义合计。`summary.amount` 为末月参考估值。数量用Decimal累计，不受台账50000行显示上限截断。
 
 设计参照：[金蝶云星空物料收发汇总表](https://open.kingdee.com/K3Cloud/help/STK_STOCKSUMMARYRPT.html)的期初、收入、发出、结存和无期初无发生过滤结构；月初由上期结存结转的说明参照[金蝶收发存明细报表](https://help.open.kingdee.com/dokuwiki/doku.php?id=%E9%A4%90%E9%A5%AE%E5%AD%98%E8%B4%A7%E6%94%B6%E5%8F%91%E5%AD%98%E6%98%8E%E7%BB%86%E6%8A%A5%E8%A1%A8)。本WMS按现有数量登记范围实现，参考说明不代表复制其财务、组织或审批功能。

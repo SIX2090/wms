@@ -5,6 +5,7 @@ import io
 from datetime import date
 
 import pytest
+from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 from werkzeug.security import generate_password_hash
 
@@ -235,9 +236,10 @@ def test_template_print_uses_same_warehouse_full_set(inventory_scope):
     assert set(case['expected_b']).issubset(codes)
 
 
-def test_default_and_unknown_warehouse_do_not_leak_global_materials(inventory_scope):
+def test_explicit_and_unknown_warehouse_do_not_leak_global_materials(inventory_scope):
     case = inventory_scope
-    response = case['client'].get('/report/api/inventory', query_string={'page_size': 500})
+    response = case['client'].get('/report/api/inventory', query_string={
+        'warehouse_id': case['a'], 'page_size': 500})
     assert response.status_code == 200
     _assert_rows(response.get_json(), case['expected_a'])
     response = case['client'].get('/report/api/inventory', query_string={'warehouse_id': 999999})
@@ -249,6 +251,42 @@ def test_default_and_unknown_warehouse_do_not_leak_global_materials(inventory_sc
     response = case['client'].get('/report/api/inventory')
     assert response.status_code == 400
     assert response.get_json()['msg'] == '请选择仓库'
+
+
+@pytest.mark.parametrize('report_type', ['inventory', 'warehouse_monthly'])
+@pytest.mark.parametrize(('url', 'options'), [
+    ('/report/api/{report_type}', {}),
+    ('/report/api/{report_type}', {'export': 'excel'}),
+    ('/report/{report_type}/print_excel', {}),
+    ('/report/{report_type}/print_preview', {}),
+], ids=['query', 'export', 'print', 'preview'])
+def test_report_requests_require_explicit_warehouse_when_default_exists(inventory_scope, report_type, url, options):
+    params = dict(options)
+    if report_type == 'warehouse_monthly':
+        params.update(start_month='2026-10', end_month='2026-10')
+    for warehouse_params in ({}, {'warehouse_id': ''}):
+        response = inventory_scope['client'].get(url.format(report_type=report_type), query_string={
+            **params, **warehouse_params})
+        assert response.status_code == 400
+        if url.endswith('/print_preview'):
+            body = response.get_data(as_text=True)
+            assert '请选择仓库' in body
+            assert '物料-SHARED' not in body
+        else:
+            body = response.get_json()
+            assert body['msg'] == '请选择仓库'
+            assert not body.get('data')
+
+
+@pytest.mark.parametrize('report_type', ['inventory', 'warehouse_monthly'])
+def test_report_page_preselects_enabled_default_warehouse(inventory_scope, report_type):
+    case = inventory_scope
+    response = case['client'].get(f'/report/view/{report_type}')
+    assert response.status_code == 200
+    warehouse = BeautifulSoup(response.data, 'html.parser').select_one('#warehouse_id')
+    assert warehouse.has_attr('required')
+    assert warehouse.select_one('option[selected]')['value'] == str(case['a'])
+    assert warehouse.select_one('option[value=""]').get_text(strip=True) == '请选择仓库'
 
 
 def test_analysis_preserves_explicit_master_list_for_shortage_warnings(inventory_scope):

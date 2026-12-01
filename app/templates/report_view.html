@@ -468,6 +468,10 @@ filterForm.addEventListener('submit', (event) => {
     loadData();
 });
 
+filterForm.addEventListener('change', (event) => {
+    if (event.target.id === 'warehouse_id' && !event.target.value) loadData();
+});
+
 resetBtn.addEventListener('click', () => {
     resetReportFilters();
     if (['warehouse_monthly', 'inventory_turnover'].includes(reportType)) window.WMSWarehouseMonthly.applyRange('current', document);
@@ -1055,19 +1059,22 @@ function clearInvalidReport() {
 async function loadData() {
     const requestId = ++reportRequestId;
     updateReportFilterSummary();
-    if (!validReportDates()) {
-        clearInvalidReport();
-        setLoading(false);
-        return;
-    }
     // BUG-2026-08-02-014：报表仓库必填前端校验
     const warehouseSel = filterForm.querySelector('#warehouse_id');
     if (warehouseSel && !warehouseSel.value) {
         setLoading(false);
+        currentRows = [];
+        currentColumns = [];
         tableBody.innerHTML = `<tr><td class="text-center text-danger py-5">请先选择仓库</td></tr>`;
         tableHeaderRow.innerHTML = '<th>提示</th>';
-        renderSummary({ count: 0, quantity: 0, amount: 0 });
+        renderSummary(null);
         renderPagination(0);
+        renderTruncation(null);
+        return;
+    }
+    if (!validReportDates()) {
+        clearInvalidReport();
+        setLoading(false);
         return;
     }
     // 库存台账必须先指定物料，避免打开就返回全表数据
