@@ -185,7 +185,8 @@ def register_inventory_alert_routes(app):
             'disabled': {'disabled', 'ignore', '忽略', '不预警', '无需预警', '未启用预警'},
         }
         search_status = ''
-        if search and search not in ('低于最低库存', '等于最低库存', '低于安全库存', '等于安全库存'):
+        exact_threshold = search.startswith(('低于', '等于')) and search[2:] in ('最低库存', '安全库存')
+        if search and not exact_threshold:
             search_lower = search.lower()
             for key, terms in status_terms.items():
                 if any(search_lower == term.lower() or search_lower in term.lower() or term.lower() in search_lower for term in terms):
