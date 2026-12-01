@@ -32,7 +32,7 @@ from flask import abort, has_app_context, jsonify, redirect, render_template, re
 from flask_login import login_required
 
 from db import db
-from services.document_detail import get_out_order_box_numbers
+from services.document_detail import document_list_return, get_out_order_box_numbers
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import get_default_print_template, print_token_or_login_required, require_role
@@ -154,6 +154,11 @@ def _out_order_stock_error(order):
 def _out_order_title(business_type):
     return {'销售出库': '销售出库单', '其他出库': '其他出库单',
             '采购退货出库': '采购退货出库单'}.get(business_type, '领料单')
+
+
+def _batch_out_order_title(orders):
+    titles = {_out_order_title(order.business_type) for order in orders}
+    return titles.pop() if len(titles) == 1 else '出库单'
 
 
 def _out_order_party_label(business_type):
@@ -507,7 +512,7 @@ def register_out_order_routes(app):
         # /other_out_order，会让领料出库明细表/销售出库明细表的翻页链接全部指到
         # 其他出库明细表（后端对 /other_out_order 会强制 raw_bt='其他出库'）。
         # 故把本次请求的真实 path 显式传给模板，分页按它拼绝对路径。
-        return render_template('out_order.html', items=items, pagination=pagination, sort_by=sort_by, sort_order=sort_order, per_page=per_page, filters=filters, page_title=page_title, list_base_path=request.path, warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse())
+        return render_template('out_order.html', items=items, pagination=pagination, sort_by=sort_by, sort_order=sort_order, per_page=per_page, filters=filters, page_title=page_title, list_base_path=request.path, source_list_url=document_list_return(request.full_path, (request.path,)), warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse())
 
     @app.route('/out_order/<int:id>')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
@@ -543,6 +548,7 @@ def register_out_order_routes(app):
         push_source = _active_outbound_allocations(order).first()
         return render_template('out_order_detail.html', order=order,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
+                               source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order')),
                                box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1745,14 +1751,15 @@ def register_out_order_routes(app):
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
         if not ids:
-            return api_error('请选择要删除的领料单')
+            return api_error('请选择要删除的出库单')
         if len(ids) > 100:
             return jsonify({'status': 'error', 'msg': '单次批量操作不能超过 100 条，请分批处理'}), 400
 
         orders = OutOrder.query.options(joinedload(OutOrder.items)).filter(OutOrder.id.in_(ids)).all()
+        label = _batch_out_order_title(orders)
         blocked = [order.order_no for order in orders if order.status != 'pending']
         if blocked:
-            return api_error('以下领料单已完成，不能删除：' + ', '.join(blocked))
+            return api_error(f'以下{label}已完成，不能删除：' + ', '.join(blocked))
 
         deleted_count = 0
         skipped = []
@@ -1770,6 +1777,7 @@ def register_out_order_routes(app):
                     db.session.rollback()
                     continue
                 order = locked
+                order_label = _out_order_title(order.business_type)
                 from services.document_stock_audit import stage_stock_document_snapshot
                 stage_stock_document_snapshot(order, deleting=True)
                 _release_document_push_lines(
@@ -1785,18 +1793,18 @@ def register_out_order_routes(app):
                 db.session.delete(order)
                 db.session.commit()
                 deleted_count += 1
-                log_operation('批量删除领料单', f'领料单：{order_no}', 'out_order', order_id)
+                log_operation(f'批量删除{order_label}', f'{order_label}：{order_no}', 'out_order', order_id)
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no}(错误)')
-                app.logger.exception('批量删除领料单失败: %s', order_no)
+                app.logger.exception('批量删除出库单失败: %s', order_no)
 
-        msg = f'批量删除完成，共删除 {deleted_count} 张领料单'
+        msg = f'批量删除完成，共删除 {deleted_count} 张{label}' if deleted_count else f'未删除任何{label}'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         if deleted_count == 0:
             if not orders:
-                return jsonify({'status': 'error', 'msg': '未找到符合条件的领料单', 'deleted': 0, 'skipped': skipped}), 400
+                return jsonify({'status': 'error', 'msg': '未找到符合条件的出库单', 'deleted': 0, 'skipped': skipped}), 400
             return jsonify({'status': 'error', 'msg': msg, 'deleted': 0, 'skipped': skipped}), 400
         return jsonify({
             'status': 'success',
@@ -1829,10 +1837,11 @@ def register_out_order_routes(app):
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
         if not ids:
-            return api_error('请选择要审核的领料单')
+            return api_error('请选择要完成的出库单')
         if len(ids) > 100:
             return jsonify({'status': 'error', 'msg': '单次批量操作不能超过 100 条，请分批处理'}), 400
         orders = OutOrder.query.options(joinedload(OutOrder.items)).filter(OutOrder.id.in_(ids)).all()
+        label = _batch_out_order_title(orders)
         completed = 0
         skipped = []
         for order in list(orders):
@@ -1952,14 +1961,14 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 app.logger.exception('批量完成出库单失败: %s', order.order_no)
                 skipped.append(f'{order.order_no}(处理失败，请稍后重试)')
-        msg = f'批量审核完成，共审核 {completed} 张领料单'
+        msg = f'批量完成，共完成 {completed} 张{label}' if completed else f'未完成任何{label}'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         # BUG-2026-10-17-012-F03：与 in_order 的 BUG-2026-09-23-004 同口径——
         # 一张都没成功不是成功，必须返回 error 契约，否则前端绿色弹窗 + reload。
         if completed == 0:
             if not orders:
-                return jsonify({'status': 'error', 'msg': '未找到符合条件的领料单', 'completed': 0}), 400
+                return jsonify({'status': 'error', 'msg': '未找到符合条件的出库单', 'completed': 0}), 400
             return jsonify({'status': 'error', 'msg': msg, 'skipped': skipped, 'completed': 0}), 400
         return jsonify({'status': 'success', 'msg': msg, 'completed': completed})
 

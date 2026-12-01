@@ -9,6 +9,7 @@
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
 {% block title %}{{ out_document_label }}详情 - {{ order.order_no }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_edit_out %}{% if current_user.role == 'production' and is_issue %} wms-create-only-actionbar{% else %} wms-read-only-actionbar{% endif %}{% if current_user.role == 'production' %} wms-no-export-actionbar{% endif %}{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
@@ -237,6 +238,7 @@
                     <i class="bi bi-layout-three-columns"></i> 栏目设置
                 </button>
                 {% set back_base = return_list_url or '/out_order' %}
+                {% set back_base = source_list_url|default(none) or back_base %}
                 <a data-wms-back href="{{ back_base }}{% if request.args.get('embedded') == '1' %}{{ '&' if '?' in back_base else '?' }}embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
                     <i class="bi bi-arrow-left"></i> 返回
                 </a>

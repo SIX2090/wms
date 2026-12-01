@@ -45,6 +45,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from flask_login import current_user, login_required
 
 from db import db
+from services.document_detail import document_list_return
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
@@ -670,6 +671,7 @@ def register_in_order_routes(app):
             filters=filters,
             page_title=page_title,
             list_base_path=list_base_path,
+            source_list_url=document_list_return(request.full_path, (list_base_path,)),
             reverted_in_order_ids=reverted_in_order_ids,
             purchase_reservation_ids=purchase_reservation_ids,
             purchase_order_status_label=purchase_order_status_label,
@@ -732,6 +734,7 @@ def register_in_order_routes(app):
             'in_order_detail.html',
             order=order,
             return_list_url=_IN_ORDER_LIST_URLS.get(order.business_type, '/in_order'),
+            source_list_url=document_list_return(request.args.get('from_list'), ('/in_order', '/other_in_order')),
             is_reverted_draft=is_reverted_draft,
             has_purchase_reservation=has_purchase_reservation,
             suppliers=suppliers,
@@ -1192,7 +1195,7 @@ def register_in_order_routes(app):
                              is_other_in=is_other_in,
                              is_sales_return=is_sales_return,
                              business_type=business_type,
-                             default_purpose=order.purpose if order else ('客户退货' if is_sales_return else ('客供料入库' if is_other_in else ('生产完工入库' if is_product_in else '采购到货入库'))),
+                             default_purpose=order.purpose if order else ('客户退货' if is_sales_return else ('其他入库' if is_other_in else ('生产完工入库' if is_product_in else '采购到货入库'))),
                              page_title=('编辑' if order else '新增') + business_type + '单',
                              supplier_required=not (is_product_in or is_other_in),
                              party_field='customer_id' if (is_other_in or is_sales_return) else 'supplier_id',
@@ -1668,6 +1671,13 @@ def register_in_order_routes(app):
                         source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
 
             recalculate_order_total(order)
+            if business_type == '其他入库' and items_data and purpose in (
+                    '', '其他入库', '客供料入库', '含客供料的其他入库'):
+                supplied = [item.is_customer_supplied for item in order.items]
+                if not any(supplied):
+                    order.purpose = '其他入库'
+                else:
+                    order.purpose = '客供料入库' if all(supplied) else '含客供料的其他入库'
             if business_type == '销售退货入库':
                 from app import sales_return_remaining_check
                 db.session.flush()

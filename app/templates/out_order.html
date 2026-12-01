@@ -163,7 +163,8 @@
                     <td data-column-key="chk" class="text-center"><input aria-label="选择出库单" type="checkbox" class="check-item" value="{{ item.out_order.id }}" {% if item.out_order.status != 'pending' %}disabled title="已完成单据不能删除"{% endif %}></td>
                     {% endif %}
                     <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                    <td data-column-key="order_no"><a href="{{ url_for('out_order_detail', id=item.out_order.id) }}" target="_blank" rel="noopener">{{ item.out_order.order_no }}</a></td>
+                    {% set detail_url = url_for('out_order_detail', id=item.out_order.id, from_list=source_list_url|default(none)) %}
+                    <td data-column-key="order_no"><a href="{{ detail_url }}" target="_blank" rel="noopener">{{ item.out_order.order_no }}</a></td>
                     <td data-column-key="date">{{ item.out_order.date.strftime('%Y-%m-%d') if item.out_order.date else '-' }}</td>
                     <td data-column-key="customer">{{ (item.out_order.customer or '-') if item.out_order.business_type in ['销售出库', '其他出库', '采购退货出库'] else (item.out_order.department.name if item.out_order.department else (item.out_order.customer or '-')) }}</td>
                     <td data-column-key="picker">{{ item.out_order.picker or '-' }}</td>
@@ -181,7 +182,7 @@
                         {{ list_macros.status_badge(item.out_order.status, 'outbound') }}
                     </td>
                     <td data-column-key="actions" class="text-nowrap">
-                        <a href="{{ url_for('out_order_detail', id=item.out_order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
+                        <a href="{{ detail_url }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                             <i class="bi bi-eye"></i>
                         </a>
                         {% if item.out_order.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
@@ -193,7 +194,7 @@
                         </button>
                         {% elif item.out_order.status == 'completed' and current_user.role in ['admin', 'warehouse'] %}
                         {% set is_issue = item.out_order.business_type not in ['销售出库', '其他出库', '采购退货出库'] %}
-                        <button type="button" class="btn btn-sm btn-outline-warning" title="{{ '撤销领料' if is_issue else '反提交' }}" data-document-list-action="out-order-revert" data-order-id="{{ item.out_order.id }}"{% if is_issue %} data-review-url="{{ url_for('out_order_detail', id=item.out_order.id) }}"{% endif %}>
+                        <button type="button" class="btn btn-sm btn-outline-warning" title="{{ '撤销领料' if is_issue else '反提交' }}" data-document-list-action="out-order-revert" data-order-id="{{ item.out_order.id }}"{% if is_issue %} data-review-url="{{ detail_url }}"{% endif %}>
                             <i class="bi bi-arrow-counterclockwise"></i>
                         </button>
                         {% endif %}

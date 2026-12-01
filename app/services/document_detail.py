@@ -1,5 +1,27 @@
 """Read-only business fields shared by document details and print outputs."""
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
 from db import db
+
+
+def document_list_return(source_url, allowed_paths):
+    """Keep the source list filters while limiting navigation to document lists."""
+    if not source_url:
+        return None
+    try:
+        source = urlsplit(source_url)
+    except ValueError:
+        return None
+    if source.scheme or source.netloc or source.path not in allowed_paths:
+        return None
+    filter_names = {
+        'type', 'business_type', 'warehouse_id', 'warehouse_code', 'warehouse', 'status', 'search',
+        'date_start', 'date_end', 'sort', 'order', 'page', 'per_page',
+        'contract_no', 'project_name', 'supplier_id', 'supplier_name', 'picker',
+    }
+    filters = [(key, value) for key, value in parse_qsl(source.query, keep_blank_values=True)
+               if key in filter_names]
+    return urlunsplit(('', '', source.path, urlencode(filters), ''))
 
 
 def get_out_order_box_numbers(order):
