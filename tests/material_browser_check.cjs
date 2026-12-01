@@ -47,7 +47,8 @@ async function submitAndObserve(page, pathname, trigger) {
  }
 }
 async function ordinarySaveControl(page) {
- const control = page.getByRole('button', {name: /保存$/});
+ // Bootstrap icons can prefix the accessible name with a private-use glyph.
+ const control = page.getByRole('button', {name: /^[\s\uE000-\uF8FF]*保存(?:草稿)?$/u});
  check(await control.count() === 1, 'Expected exactly one visible ordinary save control');
  check(await control.getAttribute('data-wms-save-complete') === null &&
        await control.getAttribute('data-wms-save-complete-proxy') === null,

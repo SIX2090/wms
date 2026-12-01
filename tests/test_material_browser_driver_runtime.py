@@ -74,7 +74,10 @@ const button={count:async()=>mode==='missing'?0:mode==='ambiguous'?2:1,
  getAttribute:async name=>(mode==='complete'&&name==='data-wms-save-complete')||
                          (mode==='proxy'&&name==='data-wms-save-complete-proxy')?'':null};
 const page={getByRole(role,options){assert.equal(role,'button');assert(options.name.test(' 保存'));
- assert(!options.name.test('保存并新增'));assert(!options.name.test('保存草稿'));return button;}};
+ assert(options.name.test('保存草稿'));assert(options.name.test('\uf525 保存草稿'));
+ for(const label of ['保存并新增','保存并完成入库','保存并完成领料','另存为草稿','取消保存'])
+  assert(!options.name.test(label));
+ return button;}};
 const ctx={check:assert};vm.createContext(ctx);vm.runInContext(process.argv[1],ctx);
 (async()=>{
  if(mode==='ordinary')assert.equal(await ctx.ordinarySaveControl(page),button);
