@@ -94,7 +94,7 @@ process.stdout.write('{}');
 @pytest.mark.parametrize('value', PAYLOADS)
 def test_location_result_treats_location_unit_and_labels_as_text(value):
     template = (ROOT / 'app/templates/ai_location_recommendation.html').read_text(encoding='utf-8')
-    start = template.index('function renderResult(')
+    start = template.index('function warehouseLocationLabel(')
     source = template[start:template.index('</script>', start)]
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     start = shared.index('function escapeHtml(')

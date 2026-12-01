@@ -195,8 +195,13 @@ def test_real_isolated_backend_empty_envelope_is_accepted(monkeypatch):
             response = wms.api_demand_forecast.__wrapped__()
             assert response.status_code == 200
             body = response.get_json()
-            assert body == {'status': 'success', 'forecasts': [], 'msg': '暂无物料数据'}
+            assert body == {
+                'status': 'success',
+                'forecasts': [],
+                'msg': '没有符合筛选条件的启用物料，暂无法生成需求预测。',
+            }
     result = run_page('empty', body)
     assert result['states']['#resultArea']['visible']
     assert result['states']['#summaryTotal']['text'] == 0
+    assert result['states']['#aiAnalysis']['text'] == body['msg']
     assert result['toasts'] == []
