@@ -59,8 +59,8 @@ def test_shell_viewport_keeps_browser_zoom_available(request_args, expected):
 
 def test_navigation_external_asset_keeps_the_verified_script_bytes():
     source = (ROOT / 'app/static' / ASSET).read_text(encoding='utf-8').encode('utf-8')
-    # Includes the intentional zoom and business-type breadcrumb changes.
-    assert hashlib.sha256(source).hexdigest() == 'a6e5c64f2d7fa27ab564c904dca5089f1777e48ec25c883ba1fcb737eb99ce99'
+    # Includes the intentional zoom, business-type breadcrumbs and viewport positioning.
+    assert hashlib.sha256(source).hexdigest() == '708ddbf07ee101c659545e87b519e4f08e43b75bab768c0b92957daf4cdc0f00'
     assert b'{{' not in source and b'{%' not in source
 
 
@@ -103,7 +103,7 @@ function element(){const classes=new Set();return {attrs:{},dataset:{},children:
  setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k]??null;},appendChild(child){this.children.push(child);},
  addEventListener(name,fn){this[name]=fn;}};}
 const menus=[element(),element()],buttons=[element(),element()];
-menus.forEach((menu,i)=>{menu.querySelector=()=>buttons[i];buttons[i].closest=()=>menu;});
+menus.forEach((menu,i)=>{menu.querySelector=selector=>selector==='.module-toggle'?buttons[i]:null;buttons[i].closest=()=>menu;});
 const sidebar=element(),date=element(),nav=element(),list=element();date.value='2026-10-24';
 function link(href,module){const node=element();node.attrs.href=href;node.textContent='menu';
  node.closest=()=>({querySelector:()=>({textContent:module})});return node;}
@@ -118,7 +118,8 @@ const document={title:'明细 <原样显示>',
  getElementById:id=>id==='wmsBreadcrumb'?nav:id==='wmsBreadcrumbList'?list:
   id==='wmsDocumentMenu'&&p.menu_href?{content:p.menu_href}:null,
  createElement(tag){const node=element();if(tag==='a')Object.defineProperty(node,'href',{set(value){const u=new URL(value,'https://wms.test');node.pathname=u.pathname;node.search=u.search;}});return node;}};
-const ctx={document,Date,URLSearchParams,window:{location:{pathname:p.path,search:p.query},setTimeout:(fn,delay)=>timers.push({fn,delay})}};
+const ctx={document,Date,URLSearchParams,window:{location:{pathname:p.path,search:p.query},
+ addEventListener(){},setTimeout:(fn,delay)=>timers.push({fn,delay})}};
 vm.createContext(ctx);vm.runInContext(p.source,ctx);
 assert.equal(date.attrs.lang,undefined,'initializers must wait for DOM readiness');
 for(const item of listeners.DOMContentLoaded)item.fn();
@@ -143,4 +144,66 @@ for(const event of ['touchstart','touchend','gesturestart','gesturechange','gest
 '''
     result = subprocess.run([node, '-e', program], input=json.dumps(dict(source=source, path=path, query=query, menu_href=menu_href, expected=expected)),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_desktop_flyout_stays_in_view_on_click_hover_and_resize():
+    source = (ROOT / 'app/static' / ASSET).read_text(encoding='utf-8')
+    css = (ROOT / 'app/static/css/shell.css').read_text(encoding='utf-8')
+    rules = re.search(r'\.sidebar \.module-flyout\s*\{([^}]+)\}', css).group(1)
+    assert re.search(r'^\s*top: var\(--module-flyout-top, 0px\);', rules, re.M)
+    assert 'overflow-y: auto;' in rules
+
+    program = r'''
+const {readFileSync} = require('node:fs');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const documentEvents = {}, windowEvents = {};
+function createMenu(top, height, position = 'absolute') {
+    const offset = {};
+    const flyout = {position, getBoundingClientRect: () => ({height}), style: {
+        setProperty(name, value) { offset[name] = value; },
+    }};
+    const button = {closest: () => menu, setAttribute() {}};
+    const classes = new Set();
+    const menu = {
+        dataset: {},
+        classList: {
+            contains: name => classes.has(name), add: name => classes.add(name),
+            remove: name => classes.delete(name),
+            toggle: (name, open) => open ? classes.add(name) : classes.delete(name),
+        },
+        querySelector: selector => selector === '.module-flyout' ? flyout : button,
+        getBoundingClientRect: () => ({top}),
+    };
+    return {menu, button, offset};
+}
+const inventory = createMenu(278, 680);
+const masterData = createMenu(360, 460);
+const mobile = createMenu(278, 680, 'static');
+const opened = () => [inventory.menu, masterData.menu, mobile.menu].filter(menu => menu.classList.contains('open'));
+const document = {
+    querySelector: () => opened()[0], querySelectorAll: opened,
+    addEventListener: (event, callback) => { documentEvents[event] = callback; },
+};
+const window = {
+    innerHeight: 768, getComputedStyle: ({position}) => ({position}),
+    addEventListener: (event, callback) => { windowEvents[event] = callback; },
+};
+const context = {document, window};
+vm.runInNewContext(readFileSync(0, 'utf8'), context);
+
+context.toggleModuleMenu(inventory.button);
+assert.equal(inventory.offset['--module-flyout-top'], '-204px');
+documentEvents.mouseover({target: {closest: () => masterData.menu}});
+assert.equal(masterData.offset['--module-flyout-top'], '-66px');
+window.innerHeight = 1080;
+windowEvents.resize();
+assert.equal(masterData.offset['--module-flyout-top'], '0px');
+context.toggleModuleMenu(mobile.button);
+assert.deepEqual(mobile.offset, {});
+'''
+    node = shutil.which('node')
+    assert node, 'Node.js required for shell navigation behavior'
+    result = subprocess.run([node, '-e', program], input=source, capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -52,15 +52,14 @@ def test_duplicate_business_query_lists_are_not_rendered_in_any_menu(role):
 
 
 @pytest.mark.parametrize('role', ROLES)
-def test_operational_document_lists_are_listed_once_for_matching_roles(role):
-    expected = []
-    if role in ['admin', 'warehouse']:
-        expected.extend(['/in_order', '/in_order?type=product_in', '/out_order',
-                         '/other_in_order', '/other_out_order', '/after_sale_out'])
+def test_duplicate_document_lists_are_not_rendered_in_any_menu(role):
     menu = shell(role)
     links = [link for link in menu.links if urlsplit(link).path in DOCUMENT_LIST_PATHS]
-    assert sorted(links) == sorted(expected)
-    assert '采购入库单列表' not in ''.join(menu.text)
+    assert links == [], f'{role} has unexpected document list links: {links}'
+    text = ''.join(menu.text)
+    for label in ('全部入库单列表', '采购入库单列表', '产品入库单列表', '领料单列表',
+                  '其他入库单列表', '其他出库单列表', '售后出库单列表'):
+        assert label not in text
 
 
 @pytest.mark.parametrize('role', ['admin', 'warehouse'])

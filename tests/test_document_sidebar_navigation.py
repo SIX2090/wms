@@ -10,21 +10,29 @@ import pytest
 from tests.test_menu_document_regressions import menu_documents, soup
 
 
-@pytest.mark.parametrize('path, expected_title', [
-    ('/in_order', '全部入库'),
-    ('/in_order?type=product_in', '产品入库'),
-    ('/other_in_order', '其他入库'),
-    ('/out_order', '领料'),
-    ('/other_out_order', '其他出库'),
-    ('/after_sale_out', '售后出库'),
+@pytest.mark.parametrize('path, expected_title, menu_href', [
+    ('/in_order', '全部入库', '/report/view/in_detail'),
+    ('/in_order?type=product_in', '产品入库', '/in_order/add?type=product'),
+    ('/other_in_order', '其他入库', '/other_in_order/add'),
+    ('/out_order', '领料', '/out_order/add'),
+    ('/other_out_order', '其他出库', '/other_out_order/add'),
+    ('/after_sale_out', '售后出库', '/after_sale_out/add'),
 ])
-def test_document_menu_click_reaches_the_expected_list(menu_documents, path, expected_title):
+def test_hidden_document_lists_keep_their_normal_routes_and_menu_context(menu_documents, path, expected_title, menu_href):
     clients, _ = menu_documents
     client = clients('warehouse')
     page = soup(client.get('/'))
-    link = page.select_one(f'#appSidebar .module-menu a[href="{path}"]')
-    assert link and f'{expected_title}单列表' in link.get_text(strip=True)
-    assert expected_title in soup(client.get(link['href'])).title.get_text()
+    assert not page.select(f'#appSidebar a[href="{path}"]')
+    menu_link = page.select_one(f'#appSidebar .module-menu a[href="{menu_href}"]')
+    assert menu_link and expected_title in menu_link.get_text(strip=True)
+
+    listing = soup(client.get(path))
+    assert expected_title in listing.title.get_text()
+    assert listing.select_one('#wmsDocumentMenu')['content'] == menu_href
+    target = soup(client.get(menu_link['href']))
+    if '/add' in menu_href:
+        back = target.select_one('[data-wms-back]')
+        assert back and expected_title in soup(client.get(back['href'])).title.get_text()
 
 
 @pytest.mark.parametrize('role, menu_href', [('warehouse', '/in_order/add'), ('purchase', '/purchase_report')])
@@ -70,15 +78,15 @@ def test_inbound_menu_keeps_the_legacy_purchase_default_on_details_only(menu_doc
         w.db.session.commit()
     client = clients('warehouse')
     assert soup(client.get(f'/in_order/{order_id}')).select_one('#wmsDocumentMenu')['content'] == '/in_order/add'
-    assert soup(client.get('/in_order')).select_one('#wmsDocumentMenu')['content'] == '/in_order'
+    assert soup(client.get('/in_order')).select_one('#wmsDocumentMenu')['content'] == '/report/view/in_detail'
 
 
 @pytest.mark.parametrize('kind, business, conflicting_query, menu_url', [
     ('in_order', '采购入库', 'type=product_in', '/in_order/add'),
-    ('in_order', '产品入库', 'type=purchase_in', '/in_order?type=product_in'),
-    ('in_order', '其他入库', 'type=purchase_in', '/other_in_order'),
-    ('out_order', '领料单', 'type=other_out', '/out_order'),
-    ('out_order', '其他出库', 'type=requisition', '/other_out_order'),
+    ('in_order', '产品入库', 'type=purchase_in', '/in_order/add?type=product'),
+    ('in_order', '其他入库', 'type=purchase_in', '/other_in_order/add'),
+    ('out_order', '领料单', 'type=other_out', '/out_order/add'),
+    ('out_order', '其他出库', 'type=requisition', '/other_out_order/add'),
     ('out_order', '销售出库', 'type=requisition', '/sales/outflow_report'),
     ('out_order', '采购退货出库', 'type=requisition', '/out_order/add?type=purchase_return'),
 ])

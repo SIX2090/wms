@@ -9,10 +9,12 @@
     {% if request.endpoint in ('in_order_list', 'in_order_detail') %}
         {% set menu_business_type = filters.business_type if request.endpoint == 'in_order_list' else (order.business_type or '采购入库') %}
         {% set purchase_in_menu_href = '/purchase_report' if current_user.role == 'purchase' else '/in_order/add' %}
-        {% set document_menu_href = {'采购入库': purchase_in_menu_href, '产品入库': '/in_order?type=product_in', '其他入库': '/other_in_order'}.get(menu_business_type, '/in_order') %}
+        {% set document_menu_href = {'采购入库': purchase_in_menu_href, '产品入库': '/in_order/add?type=product', '其他入库': '/other_in_order/add'}.get(menu_business_type, '/report/view/in_detail') %}
     {% elif request.endpoint in ('out_order_list', 'out_order_detail') %}
         {% set menu_business_type = filters.business_type if request.endpoint == 'out_order_list' else order.business_type %}
-        {% set document_menu_href = {'其他出库': '/other_out_order', '销售出库': '/sales/outflow_report', '采购退货出库': '/out_order/add?type=purchase_return'}.get(menu_business_type, '/out_order') %}
+        {% set document_menu_href = {'其他出库': '/other_out_order/add', '销售出库': '/sales/outflow_report', '采购退货出库': '/out_order/add?type=purchase_return'}.get(menu_business_type, '/out_order/add') %}
+    {% elif request.endpoint in ('after_sale_out_list', 'after_sale_out_detail', 'after_sale_out_edit_page') %}
+        {% set document_menu_href = '/after_sale_out/add' %}
     {% endif %}
     {% if document_menu_href is defined %}<meta id="wmsDocumentMenu" name="wms-document-menu" content="{{ document_menu_href }}">{% endif %}
     <!-- 禁用浏览器缓存 -->
@@ -506,7 +508,6 @@
                             {% if current_user.role in ['admin', 'warehouse'] %}
                             <a class="flyout-link" href="/out_order/add?type=sale"><i class="bi bi-box-arrow-up"></i> 直接销售出库</a>
                             <a class="flyout-link" href="/after_sale_out/add"><i class="bi bi-arrow-return-left"></i> 售后出库</a>
-                            <a class="flyout-link" href="/after_sale_out"><i class="bi bi-list-ul"></i> 售后出库单列表</a>
                             {% endif %}
                         </div>
                         <div class="flyout-col">
@@ -545,11 +546,6 @@
                             <a class="flyout-link" href="/out_order/add"><i class="bi bi-box-arrow-up"></i> 领料单</a>
                             <a class="flyout-link" href="/other_in_order/add"><i class="bi bi-box-arrow-in-down"></i> 其他入库单</a>
                             <a class="flyout-link" href="/other_out_order/add"><i class="bi bi-box-arrow-up"></i> 其他出库单</a>
-                            <a class="flyout-link" href="/in_order"><i class="bi bi-list-ul"></i> 全部入库单列表</a>
-                            <a class="flyout-link" href="/in_order?type=product_in"><i class="bi bi-list-ul"></i> 产品入库单列表</a>
-                            <a class="flyout-link" href="/out_order"><i class="bi bi-list-ul"></i> 领料单列表</a>
-                            <a class="flyout-link" href="/other_in_order"><i class="bi bi-list-ul"></i> 其他入库单列表</a>
-                            <a class="flyout-link" href="/other_out_order"><i class="bi bi-list-ul"></i> 其他出库单列表</a>
                             <a class="flyout-link" href="/transfer"><i class="bi bi-arrow-left-right"></i> 库存调拨</a>
                             <a class="flyout-link" href="/adjustment"><i class="bi bi-sliders"></i> 库存调整</a>
                             <a class="flyout-link" href="/check"><i class="bi bi-clipboard-check"></i> 库存盘点</a>
