@@ -61,12 +61,19 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
                 导出已选单据
             </button>
+            {% if filters.business_type != '销售退货入库' %}
+            {% set import_query = ('?business_type=' ~ (filters.business_type|urlencode)) if filters.business_type else '' %}
             <button id="inOrderImportFileButton" type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-choose-import" title="从Excel文件导入入库单">
                 导入
             </button>
-            <a href="/export/template/in_order" class="btn btn-outline-secondary btn-sm" title="下载导入模板">
+            <a href="/export/template/in_order{{ import_query }}" class="btn btn-outline-secondary btn-sm" title="下载导入模板">
                 模板
             </a>
+            <form id="inOrderImportForm" action="/import/in_order{{ import_query }}" method="post" enctype="multipart/form-data" class="d-none">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="file" id="inOrderImportFile" aria-label="导入入库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
+            </form>
+            {% endif %}
 
             <!-- 危险操作（右置：本工具栏位于页头最右，此按钮为组内最后） -->
             <span class="vr mx-1"></span>
@@ -74,10 +81,6 @@
                 <i class="bi bi-trash"></i> 删除已选
             </button>
 
-            <form id="inOrderImportForm" action="/import/in_order" method="post" enctype="multipart/form-data" class="d-none">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" id="inOrderImportFile" aria-label="导入入库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
-            </form>
     </div>
     {% endif %}
 </div>
@@ -221,7 +224,7 @@
                     <td data-column-key="source_name">{{ item.in_order.customer.name if item.in_order.customer else (item.in_order.supplier.name if item.in_order.supplier else '-') }}</td>
                     <td data-column-key="material_code">{{ item.material.code if item.material else '-' }}</td>
                     <td data-column-key="material_name">{{ item.material.name if item.material else '-' }}</td>
-                    <td data-column-key="spec">{{ item.material.spec if item.material else '-' }}</td>
+                    <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                     <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                     <td data-column-key="quantity">{{ "%.2f"|format(item.quantity) if item.material else '-' }}</td>
                     <td data-column-key="price">{% if item.material %}¥{{ "%.2f"|format(item.price) }}{% else %}-{% endif %}</td>

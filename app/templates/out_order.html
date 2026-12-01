@@ -5,6 +5,7 @@
 {% import "_list_macros.html" as list_macros %}
 {% set business_label = {'销售出库': '销售出库单', '其他出库': '其他出库单', '采购退货出库': '采购退货出库单'}.get(filters.business_type, '领料单') %}
 {% block title %}{{ page_title or '领料明细' }}{% endblock %}
+{% block body_class %}wms-no-global-actionbar{% endblock %}
 
 {% block content %}
 <div class="page-header">
@@ -28,10 +29,17 @@
             <button type="button" class="btn btn-outline-success btn-sm" data-document-list-action="out-order-batch-complete">
                 <i class="bi bi-check2-circle"></i> 完成已选
             </button>
-            <a href="/export/template/out_order" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
+            {% if filters.business_type not in ['销售出库', '采购退货出库'] %}
+            {% set import_query = ('?business_type=' ~ (filters.business_type|urlencode)) if filters.business_type else '' %}
+            <a href="/export/template/out_order{{ import_query }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
             <button id="outOrderImportFileButton" type="button" class="btn btn-outline-success btn-sm" data-document-list-action="out-order-choose-import">
                 <i class="bi bi-upload"></i> 导入
             </button>
+            <form id="outOrderImportForm" action="/import/out_order{{ import_query }}" method="post" enctype="multipart/form-data" class="d-none">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="file" id="outOrderImportFile" aria-label="导入出库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
+            </form>
+            {% endif %}
             {% if filters.business_type == '其他出库' %}
             <a href="/other_out_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增其他出库</a>
             {% elif filters.business_type == '采购退货出库' %}
@@ -41,10 +49,6 @@
             {% else %}
             <a href="/out_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增领料单</a>
             {% endif %}
-            <form id="outOrderImportForm" action="/import/out_order" method="post" enctype="multipart/form-data" class="d-none">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" id="outOrderImportFile" aria-label="导入出库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
-            </form>
         </div>
         {% elif current_user.role == 'production' and filters.business_type not in ['其他出库', '销售出库', '采购退货出库'] %}
         <a href="/out_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增领料单</a>
@@ -165,7 +169,7 @@
                     <td data-column-key="picker">{{ item.out_order.picker or '-' }}</td>
                     <td data-column-key="material_code">{{ item.material.code if item.material else '-' }}</td>
                     <td data-column-key="material_name">{{ item.material.name if item.material else '-' }}</td>
-                    <td data-column-key="spec">{{ item.material.spec if item.material else '-' }}</td>
+                    <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                     <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                     <td data-column-key="quantity">{{ "%.2f"|format(item.quantity) if item.material else '-' }}</td>
                     <td data-column-key="price"{% if not show_price_cols %} class="d-none"{% endif %}>{% if item.material %}¥{{ "%.2f"|format(item.price) }}{% else %}-{% endif %}</td>

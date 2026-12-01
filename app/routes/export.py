@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import io
 
-from flask import request, send_file
+from flask import abort, request, send_file
 from flask_login import login_required
 
+from routes.batch_import import IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES
 from utils import require_role
 
 
@@ -447,15 +448,22 @@ def register_export_routes(app):
         if request.args.get('view') == 'detail_paste':
             return _other_order_paste_template(inbound=True)
         from openpyxl import Workbook
+        scope = (request.args.get('business_type') or '').strip()
+        if scope and scope not in IN_ORDER_IMPORT_TYPES:
+            abort(400, description='该业务类型不支持从 Excel 批量导入整单')
+        business_type = scope or '采购入库'
+        purpose = {'采购入库': '采购到货', '产品入库': '完工入库', '其他入库': '其他入库'}[business_type]
         wb = Workbook()
         ws = wb.active
-        ws.title = '入库单导入模板'
+        ws.title = f'{scope or "入库"}单导入模板'
         ws.append(['单据编号', '日期', '业务类型', '用途', '仓库', '库位', '供应商', '客户', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '客供', '合同编号', '工程名称', '备注'])
-        ws.append(['RK20240101001', '2024-01-01', '采购入库', '采购到货', '一号仓库', '', '示例供应商', '', 'MAT001', '示例物料', '规格A', '个', '100', '10.00', '1000.00', '否', 'HT-001', '项目A', '示例备注'])
+        supplier = '示例供应商' if business_type == '采购入库' else ''
+        ws.append(['RK20240101001', '2024-01-01', business_type, purpose, '一号仓库', '', supplier, '', 'MAT001', '示例物料', '规格A', '个', '100', '10.00', '1000.00', '否', 'HT-001', '项目A', '示例备注'])
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
-        return send_file(output, download_name='in_order_template.xlsx', as_attachment=True)
+        filename = f'{scope}单导入模板.xlsx' if scope else 'in_order_template.xlsx'
+        return send_file(output, download_name=filename, as_attachment=True)
 
     @app.route('/export/template/out_order')
     @login_required
@@ -463,12 +471,19 @@ def register_export_routes(app):
         if request.args.get('view') == 'detail_paste':
             return _other_order_paste_template(inbound=False)
         from openpyxl import Workbook
+        scope = (request.args.get('business_type') or '').strip()
+        business_type = scope or '领料单'
+        if business_type not in OUT_ORDER_IMPORT_TYPES:
+            abort(400, description='该业务类型不支持从 Excel 批量导入整单')
+        label = '其他出库单' if business_type == '其他出库' else '领料单'
         wb = Workbook()
         ws = wb.active
-        ws.title = '领料单导入模板'
-        ws.append(['单据编号', '日期', '用途', '领料部门', '领料人', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '合同编号', '工程名称', '备注', '仓库', '库位'])
-        ws.append(['CK20240101001', '2024-01-01', '领料单', '生产车间', '张三', 'MAT001', '示例物料', '规格A', '个', '100', '10.00', '1000.00', 'HT-001', '项目A', '示例备注', '', ''])
+        ws.title = f'{label}导入模板'
+        ws.append(['单据编号', '日期', '用途', '领料部门', '领料人', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '合同编号', '工程名称', '备注', '仓库', '库位', '业务类型', '领用单位'])
+        department = '生产车间' if business_type == '领料单' else ''
+        ws.append(['CK20240101001', '2024-01-01', business_type, department, '张三', 'MAT001', '示例物料', '规格A', '个', '100', '10.00', '1000.00', 'HT-001', '项目A', '示例备注', '', '', business_type, ''])
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
-        return send_file(output, download_name='out_order_template.xlsx', as_attachment=True)
+        filename = f'{label}导入模板.xlsx' if scope else 'out_order_template.xlsx'
+        return send_file(output, download_name=filename, as_attachment=True)

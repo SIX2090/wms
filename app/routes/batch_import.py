@@ -27,6 +27,23 @@ from utils import require_role, validate_excel_extension, validate_excel_size, r
 from utils import round_money_product
 
 
+IN_ORDER_IMPORT_TYPES = ('采购入库', '产品入库', '其他入库')
+OUT_ORDER_IMPORT_TYPES = ('领料单', '其他出库')
+
+
+def _import_type_conflict(ws, col_map, expected):
+    if not expected or 'business_type' not in col_map:
+        return None
+    order_column = col_map['order_no']
+    type_column = col_map['business_type']
+    for line, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+        order_no = str(row[order_column] or '').strip()
+        actual = str(row[type_column] or '').strip()
+        if order_no and actual and actual != expected:
+            return f'第 {line} 行：业务类型为“{actual}”，当前入口只支持“{expected}”，请从对应列表导入'
+    return None
+
+
 def _parse_nonneg_import_number(col_map, row, key, label):
     if key not in col_map:
         return 0.0, None
@@ -101,11 +118,17 @@ def register_batch_import_routes(app):
             validate_inventory_warehouse,
             reuse_material_by_name_spec,
         )
+        business_type = (request.args.get('business_type') or '').strip() or '领料单'
+        if business_type not in OUT_ORDER_IMPORT_TYPES:
+            return api_error(f'{business_type}不支持从 Excel 批量导入整单，请使用原业务入口')
+        if business_type == '其他出库' and current_user.role not in ('admin', 'warehouse'):
+            return api_error('当前账号无权导入其他出库单', 403)
+        label = '其他出库单' if business_type == '其他出库' else '领料单'
         file = request.files.get('file')
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return api_error('请选择要导入的领料单文件')
-            flash('请选择要导入的领料单文件', 'danger')
+                return api_error(f'请选择要导入的{label}文件')
+            flash(f'请选择要导入的{label}文件', 'danger')
             return redirect(url_for('batch_import_page'))
         _ext_ok, _ext_msg = validate_excel_extension(file.filename)
         if not _ext_ok:
@@ -147,12 +170,16 @@ def register_batch_import_routes(app):
                     col_map['order_no'] = idx
                 elif h == '日期' or '日期' in h:
                     col_map['date'] = idx
+                elif '业务类型' in h or '出库类型' in h:
+                    col_map['business_type'] = idx
                 elif h == '用途' or '用途' in h:
                     col_map['purpose'] = idx
                 elif '部门' in h:
                     col_map['department'] = idx
                 elif h == '领料人' or '领料人' in h:
                     col_map['picker'] = idx
+                elif h in ('领用单位', '客户', '往来单位'):
+                    col_map['customer'] = idx
                 elif h == '仓库' or '仓库' in h:
                     col_map['warehouse'] = idx
                 elif h == '库位' or '库位' in h:
@@ -184,6 +211,9 @@ def register_batch_import_routes(app):
                     return api_error(f'Excel表头缺少"单据编号"列。检测到的表头：{", ".join(header_row)}')
                 flash(f'Excel表头缺少"单据编号"列', 'danger')
                 return redirect(url_for('batch_import_page'))
+            type_conflict = _import_type_conflict(ws, col_map, business_type)
+            if type_conflict:
+                return api_error(type_conflict)
             count = 0
             skip = 0
             skip_details = []
@@ -244,7 +274,7 @@ def register_batch_import_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：库位管理已开启，请填写库位')
                         continue
-                    dept_name = get_val('department')
+                    dept_name = get_val('department') if business_type == '领料单' else ''
                     department = None
                     if dept_name:
                         department = Department.query.filter(
@@ -284,14 +314,18 @@ def register_batch_import_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：出库日期不能晚于今天')
                         continue
+                    purpose = get_val('purpose')
+                    if business_type == '领料单' and purpose == '生产出库':
+                        purpose = '领料单'
                     current_order = OutOrder(
                         order_no=order_no,
                         date=date_val,
-                        purpose='领料单' if get_val('purpose') == '生产出库' else get_val('purpose'),
-                        business_type='领料单',
+                        purpose=purpose,
+                        business_type=business_type,
                         warehouse=warehouse.name,
                         location=location,
                         department_id=department.id if department else None,
+                        customer=sanitize_text_input(get_val('customer'), max_len=100) if business_type == '其他出库' else None,
                         picker=get_val('picker') or None,
                         contract_no=get_val('contract_no') or None,
                         project_name=get_val('project_name') or None,
@@ -412,14 +446,14 @@ def register_batch_import_routes(app):
                 flash(f'导入失败，请稍后重试或联系管理员', 'danger')
                 return redirect(url_for('batch_import_page'))
             if count > 0:
-                log_operation('批量导入领料单', f'导入领料单 {count} 张（跳过 {skip} 行）', 'out_order', None)
+                log_operation(f'批量导入{label}', f'导入{label} {count} 张（跳过 {skip} 行）', 'out_order', None)
                 log_audit('batch_import_out_order', 'out_order', 0, new_data={'imported_orders': count, 'skipped_rows': skip})
             if count > 0:
-                msg = f'领料单导入成功，共导入 {count} 张单据'
+                msg = f'{label}导入成功，共导入 {count} 张单据'
                 if skip:
                     msg += f'，跳过 {skip} 条'
             else:
-                msg = f'未导入任何领料单，跳过 {skip} 条' if skip else '未导入任何领料单'
+                msg = f'未导入任何{label}，跳过 {skip} 条' if skip else f'未导入任何{label}'
             if skip_details:
                 warnings.append(f'跳过详情：{"; ".join(skip_details[:20])}')
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -433,8 +467,8 @@ def register_batch_import_routes(app):
         except Exception as e:
             db.session.rollback()
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return api_error(f'领料单导入失败，请稍后重试或联系管理员')
-            flash(f'领料单导入失败，请稍后重试或联系管理员', 'danger')
+                return api_error(f'{label}导入失败，请稍后重试或联系管理员')
+            flash(f'{label}导入失败，请稍后重试或联系管理员', 'danger')
         return redirect(url_for('batch_import_page'))
 
     @app.route('/import/in_order', methods=['POST'])
@@ -465,6 +499,11 @@ def register_batch_import_routes(app):
             sanitize_text_input,
             validate_inventory_warehouse,
         )
+        expected_type = (request.args.get('business_type') or '').strip()
+        if expected_type and expected_type not in IN_ORDER_IMPORT_TYPES:
+            return api_error(f'{expected_type}不支持从 Excel 批量导入整单，请使用原业务入口')
+        label = f'{expected_type}单' if expected_type else '入库单'
+        default_type = expected_type or '采购入库'
         file = request.files.get('file')
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -559,6 +598,9 @@ def register_batch_import_routes(app):
                     return api_error(f'Excel表头缺少"单据编号"列。检测到的表头：{", ".join(header_row)}')
                 flash(f'Excel表头缺少"单据编号"列', 'danger')
                 return redirect(url_for('batch_import_page'))
+            type_conflict = _import_type_conflict(ws, col_map, expected_type)
+            if type_conflict:
+                return api_error(type_conflict)
             count = 0
             skip = 0
             skip_details = []
@@ -592,7 +634,7 @@ def register_batch_import_routes(app):
                 expiry_raw = row[col_map['expiry_date']] if 'expiry_date' in col_map and col_map['expiry_date'] < len(row) else None
                 _, expiry_error = _parse_item_expiry_date(expiry_raw)
                 normalized_batch_no, batch_error = resolve_document_batch_no(get_val('batch_no'))
-                row_kind = current_order.business_type if current_order and current_order.order_no == order_no else (get_val('business_type') or '采购入库')
+                row_kind = current_order.business_type if current_order and current_order.order_no == order_no else (get_val('business_type') or default_type)
                 row_customer_supplied = get_val('customer_supplied').lower() in ('是', 'yes', 'y', 'true', '1')
                 row_prc, row_prc_err = _parse_nonneg_import_number(col_map, row, 'price', '单价')
                 row_amt, row_amt_err = _parse_nonneg_import_number(col_map, row, 'amount', '金额')
@@ -622,8 +664,8 @@ def register_batch_import_routes(app):
                     current_order = None
                     current_items = []
                 if not current_order:
-                    business_type = get_val('business_type') or '采购入库'
-                    if business_type not in ('采购入库', '产品入库', '其他入库'):
+                    business_type = get_val('business_type') or default_type
+                    if business_type not in IN_ORDER_IMPORT_TYPES:
                         skip += 1
                         skip_details.append(f'第{row_idx}行：业务类型无效')
                         continue
@@ -844,7 +886,7 @@ def register_batch_import_routes(app):
             if count > 0:
                 log_operation('批量导入入库单', f'导入入库单 {count} 张（跳过 {skip} 行）', 'in_order', None)
                 log_audit('batch_import_in_order', 'in_order', 0, new_data={'imported_orders': count, 'skipped_rows': skip})
-            msg = f'入库单导入成功，共导入 {count} 张单据'
+            msg = f'{label}导入成功，共导入 {count} 张单据' if count else f'未导入任何{label}'
             if skip:
                 msg += f'，跳过 {skip} 条'
             if skip_details:
