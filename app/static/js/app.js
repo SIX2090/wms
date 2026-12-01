@@ -3887,6 +3887,11 @@ function insertGlobalActionBar() {
                 (primarySave.getAttribute('data-wms-save-complete') === 'requisition' ? '保存并完成领料' : '保存并完成入库');
             item.action = function() { primarySave.click(); };
             btn.setAttribute('data-wms-save-complete-proxy', '1');
+        } else if (item.key === 'save') {
+            var nativeSave = document.querySelector('button[data-wms-save]');
+            if ((nativeSave && nativeSave.textContent || '').trim() === '保存草稿') {
+                actionLabel = '保存草稿';
+            }
         }
         btn.title = actionLabel;
         btn.innerHTML = '<i class="bi ' + escapeHtml(item.icon) + '"></i><span class="cb-actionbar-label">' + escapeHtml(actionLabel) + '</span>';

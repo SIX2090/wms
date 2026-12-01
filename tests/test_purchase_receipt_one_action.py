@@ -175,8 +175,31 @@ main().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('combined,marker,label', [(True,'1',None),(True,'requisition',None),(False,'1',None),(False,'requisition',None),(True,'requisition','保存完成并新增领料单')])
-def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label):
+@pytest.mark.parametrize('combined,marker,label,ordinary_form', [
+    (True, '1', None, None),
+    (True, 'requisition', None, None),
+    (False, '1', None, None),
+    (False, 'requisition', None, None),
+    (True, 'requisition', '保存完成并新增领料单', None),
+    (False, 'requisition', None, 'production'),
+    (False, '1', None, 'sales'),
+])
+def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label, ordinary_form):
+    native_save_label = None
+    expected_ordinary_label = '保存草稿' if ordinary_form == 'production' else '保存'
+    if ordinary_form:
+        draft_only = ordinary_form == 'production'
+        rendered_header = _header(
+            'out_order_add.html',
+            current_user=SimpleNamespace(role='production' if draft_only else 'warehouse'),
+            production_draft_only=draft_only,
+            is_other_out=False,
+            is_sale_order=ordinary_form == 'sales',
+        )
+        native_save = BeautifulSoup(rendered_header, 'html.parser').select_one('button[data-wms-save]')
+        native_save_label = native_save.get_text()
+        assert native_save_label.strip() == expected_ordinary_label
+
     source = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     helper_start = source.index('function escapeHtml(')
     helper = source[helper_start:source.index('\n}\n', helper_start) + 2]
@@ -197,6 +220,7 @@ const document={
  querySelector(selector){
   if(selector==='.embedded-content')return {insertBefore(bar){rendered=bar;}};
   if(selector==='button[data-wms-save-complete]')return combined?primary:null;
+  if(selector==='button[data-wms-save]'&&NATIVE_SAVE_LABEL!==null)return {textContent:NATIVE_SAVE_LABEL};
   return null;
  },
  createElement(tag){return {tag,children:[],classList:{add(){}},setAttribute(k,v){this[k]=v;},
@@ -217,9 +241,14 @@ const buttons=rendered.children.filter(x=>x.tag==='button');
 for(const title of ['新增','打印设置','打印','导入','导出','导入导出模板','智能分享'])
  assert(buttons.some(x=>x.title===title),title+' must remain');
 assert(rendered.children.some(x=>x.navigation),'document navigation must remain');
-const save=buttons.find(x=>x.title===(combined?(LABEL||(MARKER==='requisition'?'保存并完成领料':'保存并完成入库')):'保存'));
+const expectedSaveTitle=combined?(LABEL||(MARKER==='requisition'?'保存并完成领料':'保存并完成入库')):EXPECTED_ORDINARY_LABEL;
+const save=buttons.find(x=>x.title===expectedSaveTitle);
 assert(save);save.click();
 assert.equal(clicked,combined?1:0);assert.equal(saved,combined?0:1);
-'''.replace('MARKER', json.dumps(marker)).replace('LABEL', json.dumps(label)).replace('COMBINED', json.dumps(combined)).replace('FUNCTION', helper + '\n' + function)
+'''.replace('NATIVE_SAVE_LABEL', json.dumps(native_save_label)).replace(
+        'EXPECTED_ORDINARY_LABEL', json.dumps(expected_ordinary_label)
+    ).replace('MARKER', json.dumps(marker)).replace('LABEL', json.dumps(label)).replace(
+        'COMBINED', json.dumps(combined)
+    ).replace('FUNCTION', helper + '\n' + function)
     result = subprocess.run([node_binary(), '-e', script], capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
