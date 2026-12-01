@@ -1216,6 +1216,8 @@
     var confirmPanel = document.getElementById('confirmPanel');
     if (!confirmPanel) return;
 
+    var scanShell = confirmPanel.closest('.mobile-scan-shell');
+    var canConfirm = scanShell && scanShell.dataset.canWrite === '1';
     var listEl = document.getElementById('confirmList');
     var refreshBtn = document.getElementById('confirmRefreshBtn');
     var confirmWarehouseSelect = document.getElementById('confirmWarehouseSelect');
@@ -1377,6 +1379,12 @@
 
     function draftCard(orderType, o, label) {
         var count = Number(o.item_count) || 0;
+        var actions = canConfirm
+            ? '<div class="mobile-confirm-card-actions">'
+                + '<button type="button" class="btn btn-success btn-sm w-100" data-confirm="1" data-type="' + orderType + '" data-id="' + o.id + '">'
+                + '<i class="bi bi-check2-circle"></i> 确认' + label + '并打印</button>'
+                + '</div>'
+            : '';
         return '<article class="mobile-confirm-card">'
             + '<div class="mobile-confirm-card-head">'
             + '<span class="mobile-confirm-tag mobile-confirm-tag-' + orderType + '">' + label + '</span>'
@@ -1387,10 +1395,7 @@
             + '<span>明细：' + count + ' 项</span>'
             + '<span>时间：' + esc((o.created_at || '').slice(0, 16) || '-') + '</span>'
             + '</div>'
-            + '<div class="mobile-confirm-card-actions">'
-            + '<button type="button" class="btn btn-success btn-sm w-100" data-confirm="1" data-type="' + orderType + '" data-id="' + o.id + '">'
-            + '<i class="bi bi-check2-circle"></i> 确认' + label + '并打印</button>'
-            + '</div>'
+            + actions
             + '</article>';
     }
 

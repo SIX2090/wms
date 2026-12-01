@@ -99,7 +99,10 @@ def test_common_readonly_form_has_no_global_save(path):
     assert '新增' in labels
 
 
-@pytest.mark.parametrize('scenario',['confirm-init','confirm-loading','confirm-switch','more-switch','lookup-race','warehouse-change','query-submit-switch','recognize-match'])
+@pytest.mark.parametrize('scenario',[
+    'confirm-init','confirm-loading','confirm-switch','more-switch','confirm-readonly','confirm-authorized',
+    'lookup-race','warehouse-change','query-submit-switch','recognize-match',
+])
 def test_real_mobile_runtime(scenario):
     node=shutil.which('node')
     if not node: pytest.skip('Node.js required')

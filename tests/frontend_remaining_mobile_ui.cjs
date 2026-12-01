@@ -12,8 +12,10 @@ const scripts=Array.from(source.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1
   const context={document:{querySelector:()=>({dataset:{mode:'confirm'}}),getElementById:()=>null},window:{addEventListener(){},setTimeout(){}},navigator:{},WMS:{api:{}}};
   vm.runInNewContext(scripts[0],context); return;
  }
- if(['confirm-loading','confirm-switch','more-switch'].includes(scenario)){
+ if(['confirm-loading','confirm-switch','more-switch','confirm-readonly','confirm-authorized'].includes(scenario)){
   const list=element(),refresh=element(),wh=element(),panel=element();wh.value='A';
+  const shell={dataset:{canWrite:scenario==='confirm-readonly'?'0':'1'}};
+  panel.closest=selector=>selector==='.mobile-scan-shell'?shell:null;
   const fields={confirmPanel:panel,confirmList:list,confirmRefreshBtn:refresh,confirmWarehouseSelect:wh};
   let requests=[];
   const context={document:{getElementById:id=>fields[id]||null,createElement:element},window:{},WMS:{api:{getRaw:url=>new Promise(resolve=>requests.push({url,resolve}))}}};
@@ -26,6 +28,10 @@ const scripts=Array.from(source.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1
   answer(0,'QA',scenario==='more-switch'?2:1);await flush();await flush();
   assert(!list.innerHTML.includes('加载中'),'loaded cards must replace the initial loading message');
   assert(list.innerHTML.includes('QA'));
+  if(scenario==='confirm-readonly'||scenario==='confirm-authorized'){
+   const actions=Array.from(list.innerHTML.matchAll(/data-confirm="1"/g));
+   assert.equal(actions.length,scenario==='confirm-authorized'?2:0);
+  }
   if(scenario==='more-switch'){
    list.children[0].children[0].events.click();
    wh.value='B';wh.events.change();answer(4,'WB');await flush();await flush();answer(2,'OLD-PAGE');await flush();await flush();
