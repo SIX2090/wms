@@ -1,14 +1,17 @@
 """采购入库单一提交入口：执行实际模板函数，核对保存→完成及失败边界。"""
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from bs4 import BeautifulSoup
+from jinja2 import DictLoader, Environment
 
 from tests.frontend_page_source import page_source
 from tests.test_keyboard_save_semantics import _header
-import shutil
-import subprocess
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/templates/in_order_add.html'
@@ -27,7 +30,6 @@ def node_binary():
 def test_purchase_toolbar_single_action():
     source = SOURCE.read_text(encoding='utf-8')
     rendered = _header(SOURCE.name, is_other_in=False, business_type='采购入库')
-    from bs4 import BeautifulSoup
     save_button = BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-complete]')
     assert save_button.get_text(strip=True) == '保存'
     assert save_button['data-wms-save-complete-label'] == '保存'
@@ -35,7 +37,15 @@ def test_purchase_toolbar_single_action():
     assert 'onclick="submitForm(false, false)"' not in rendered
     assert 'onclick="submitForm(true, false)"' not in rendered
     assert 'data-wms-save-complete="1"' in rendered
-    assert 'wms-no-global-actionbar' not in source
+
+    env = Environment(loader=DictLoader({'base.html': '{% block body_class %}{% endblock %}'}))
+    template = env.from_string(source)
+    for role in ('admin', 'warehouse'):
+        assert 'wms-no-global-actionbar' not in template.render(current_user=SimpleNamespace(role=role))
+    finance = SimpleNamespace(role='finance')
+    assert 'wms-no-global-actionbar' in template.render(current_user=finance)
+    readonly = _header(SOURCE.name, is_other_in=False, business_type='采购入库', current_user=finance)
+    assert not BeautifulSoup(readonly, 'html.parser').select('[data-wms-save-complete], [data-wms-save]')
 
 
 @pytest.mark.parametrize('kind', ['产品入库', '销售退货入库'])
