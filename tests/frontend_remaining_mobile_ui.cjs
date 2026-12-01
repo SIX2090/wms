@@ -40,17 +40,23 @@ const scripts=Array.from(source.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1
   assert.equal(lookups,1);assert.equal(context.scanCode.value,'M');return;
  }
  if(scenario==='query-submit-switch'){
-  const fields={scanCode:element(),scanForm:element(),submitBtn:element(),warehouseInput:element(),quantityInput:element()};fields.warehouseInput.value='A';
-  let resolve,rendered=[];
-  const context={shell:{dataset:{mode:'query',canWrite:'1'}},document:{getElementById:id=>fields[id]||null},Promise,
-   setStatus(){},lookupMaterial:()=>Promise.resolve(null),newRequestId:()=> 'QA',renderMaterial:m=>rendered.push(m),addHistory(){},resetForNextScan(){},
-   WMS:{api:{postRaw:()=>new Promise(r=>resolve=r)}}};
+  const fields={scanCode:element(),scanForm:element(),submitBtn:element(),warehouseInput:element(),matchList:element(),materialCard:element()};
+  fields.warehouseInput.value='A';fields.scanCode.value='M';
+  const pending=[],rendered=[],history=[];
+  const context={shell:{dataset:{mode:'query',canWrite:'0'}},document:{getElementById:id=>fields[id]||null},Promise,
+   setStatus(){},renderMaterial:m=>rendered.push(m.stock),addHistory:(_,m)=>history.push(m.stock),
+   WMS:{api:{getRaw:url=>new Promise(resolve=>pending.push({url,resolve})),postRaw(){throw Error('query must not write');}}}};
   const a=source.indexOf('    var mode = shell.dataset.mode'),b=source.indexOf('    function newRequestId');
   const c=source.indexOf("    scanForm.addEventListener('submit'"),d=source.indexOf('    var cameraBtn =',c);
+  const e=source.indexOf('    function lookupMaterial()'),f=source.indexOf('    function stopBarcodeScanner()',e);
   vm.createContext(context);vm.runInContext(source.slice(a,b),context);context.selectedMaterial={code:'M'};
-  vm.runInContext(source.slice(c,d),context);fields.scanForm.events.submit({preventDefault(){}});await flush();
-  fields.warehouseInput.value='B';resolve({status:'success',data:{material:{code:'M',stock:7}}});await flush();await flush();
-  assert.equal(rendered.length,0,'query submit result from the old warehouse must not render');assert.equal(fields.submitBtn.disabled,false);return;
+  vm.runInContext(source.slice(e,f),context);vm.runInContext(source.slice(c,d),context);
+  fields.scanForm.events.submit({preventDefault(){}});assert.match(pending[0].url,/warehouse=A$/);
+  fields.warehouseInput.value='B';fields.scanForm.events.submit({preventDefault(){}});assert.match(pending[1].url,/warehouse=B$/);
+  pending[1].resolve({status:'success',data:{code:'M',stock:9}});await flush();
+  pending[0].resolve({status:'success',data:{code:'M',stock:7}});await flush();
+  assert.deepEqual(rendered,[9],'query submit result from the old warehouse must not render');
+  assert.deepEqual(history,[9]);assert.equal(fields.submitBtn.disabled,false);return;
  }
  const a=source.indexOf('    function lookupMaterial()'),b=source.indexOf('    function stopBarcodeScanner()',a);
  const fields={warehouseInput:element(),scanCode:element(),matchList:element(),materialCard:element(),printLabelBtn:element()};

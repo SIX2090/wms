@@ -59,6 +59,28 @@ def test_query_submit_rejects_missing_or_invalid_warehouse(scene):
     assert client.post('/mobile/api/scan_submit',json={'mode':'query','code':material.code,'warehouse':other.code}).json['data']['material']['stock']==100
 
 
+def test_readonly_mobile_role_can_query_but_cannot_issue_stock(scene):
+    client, _, other, material = scene
+    viewer = wms.User(username='h5-stock-viewer', role='viewer', password_hash='fixture-only',
+                      must_change_password=False)
+    wms.db.session.add(viewer)
+    wms.db.session.commit()
+    with client.session_transaction() as session:
+        session['_user_id'] = str(viewer.id)
+        session['_fresh'] = True
+
+    lookup = client.get('/mobile/api/stock_lookup', query_string={'code': material.code, 'warehouse': other.code})
+    assert lookup.status_code == 200
+    assert lookup.json['data']['stock'] == 100
+    denied = client.post('/mobile/api/scan_submit', json={
+        'mode': 'out', 'code': material.code, 'warehouse': other.code, 'quantity': 1,
+    })
+    assert denied.status_code == 403
+    assert wms.OutOrder.query.count() == 0
+    assert wms.StockTransaction.query.count() == 1
+    assert wms.db.session.get(wms.Material, material.id).stock == 100
+
+
 def test_mobile_query_has_visible_required_default_warehouse(scene):
     client,source,other,material=scene
     from bs4 import BeautifulSoup

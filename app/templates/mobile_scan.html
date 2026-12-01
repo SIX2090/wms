@@ -441,8 +441,9 @@
                     setStatus('找到多个物料，请点选一个', '');
                     return null;
                 }
+                if (data.status !== 'success') throw data;
                 renderMaterial(data.data);
-                setStatus('物料已带出', 'success');
+                setStatus(mode === 'query' ? '查询成功' : '物料已带出', 'success');
                 if (mode !== 'query') {
                     quantityInput.focus();
                     quantityInput.select();
@@ -796,6 +797,7 @@
         materialCard.hidden = true;
         matchList.hidden = true;
         if (printLabelBtn) printLabelBtn.hidden = true;
+        if (mode === 'query') setStatus('', '');
     });
     lookupBtn.addEventListener('click', lookupMaterial);
     scanCode.addEventListener('keydown', function(event) {
@@ -982,11 +984,17 @@
     scanForm.addEventListener('submit', function(event) {
         event.preventDefault();
         if (submitBtn.disabled) return;
+        if (mode === 'query') {
+            lookupMaterial().then(function(material) {
+                if (material) addHistory('查询成功', material);
+            });
+            return;
+        }
         var originalDisabled = submitBtn.disabled;
         var ensureMaterial = selectedMaterial ? Promise.resolve(selectedMaterial) : lookupMaterial();
         ensureMaterial.then(function(material) {
             if (!material || submitBtn.disabled) return;
-            if (mode !== 'query' && !canWrite) {
+            if (!canWrite) {
                 setStatus('当前账号不能提交仓库单据', 'error');
                 return;
             }
@@ -1058,7 +1066,6 @@
             }
             return WMS.api.postRaw('/mobile/api/scan_submit', payload)
                 .then(function(data) {
-                    if (mode === 'query' && (warehouseInput.value || '').trim() !== payload.warehouse.trim()) return;
                     if (data.status !== 'success') throw data;
                     pendingScanRequestId = null;
                     var returnedMaterial = data.data && data.data.material ? data.data.material : material;
@@ -1075,7 +1082,6 @@
                     if (mode === 'check') refreshCheckProgress();
                 })
                 .catch(function(error) {
-                    if (mode === 'query' && (warehouseInput.value || '').trim() !== payload.warehouse.trim()) return;
                     setStatus((error && (error.msg || error.message)) || '提交失败', 'error');
                 })
                 .finally(function() {
