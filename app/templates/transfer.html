@@ -3,13 +3,14 @@
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as list_macros %}
+{% set can_delete = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}库存调拨{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-arrow-left-right"></i> 库存调拨</h2>
-        {% if current_user.role in ['admin', 'warehouse'] %}
+        {% if can_delete %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
             <button type="button" class="btn btn-outline-danger btn-sm" id="batchDeleteBtn"><i class="bi bi-trash"></i> 删除已选</button>
             <a href="/export/template/transfer" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
@@ -74,7 +75,7 @@
             <thead>
                 <tr>
                     <th width="56" class="text-center">
-                        选择<br><input type="checkbox" id="selectAll" title="全选当前页">
+                        选择<br><input type="checkbox" id="checkAll" title="全选当前页可删除的草稿"{% if not can_delete or not (transfers|selectattr('status', 'equalto', 'pending')|list) %} disabled{% endif %}>
                     </th>
                     <th data-sortable="transfer_no" class="sortable-header">调拨单号 {% if sort_by=='transfer_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
@@ -89,7 +90,7 @@
             <tbody>
                 {% for transfer in transfers %}
                 <tr data-id="{{ transfer.id }}">
-                    <td><input type="checkbox" class="itemCheck check-item" value="{{ transfer.id }}"></td>
+                    <td><input type="checkbox" class="itemCheck check-item" value="{{ transfer.id }}"{% if not can_delete or transfer.status != 'pending' %} disabled title="仅草稿调拨单可以删除"{% endif %}></td>
                     <td><a href="{{ url_for('transfer_detail', id=transfer.id) }}" target="_blank" rel="noopener">{{ transfer.transfer_no }}</a></td>
                     <td>{{ transfer.date }}</td>
                     <td>{{ transfer.from_warehouse or '-' }}{% if transfer.from_location and transfer.from_location != transfer.from_warehouse %}<small class="d-block text-muted">库位 {{ transfer.from_location }}</small>{% endif %}</td>
@@ -118,9 +119,11 @@
                             <i class="bi bi-arrow-counterclockwise"></i>
                         </button>
                         {% endif %}
+                        {% if can_delete and transfer.status == 'pending' %}
                         <button class="btn btn-sm btn-outline-danger delBtn" data-id="{{ transfer.id }}" title="删除">
                             <i class="bi bi-trash"></i>
                         </button>
+                        {% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -222,9 +225,7 @@ $(document).ready(function() {
     // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07 / R6）
 
     // 全选
-    $('#selectAll').change(function() {
-        $('.itemCheck').prop('checked', $(this).prop('checked'));
-    });
+    initCheckAll('transferTable');
 
     // 新建调拨单
     $('#addForm').submit(function(e) {
@@ -329,21 +330,24 @@ $(document).ready(function() {
 
     $('#batchDeleteBtn').click(function() {
         var ids = [];
-        $('.itemCheck:checked').each(function() {
+        $('.itemCheck:checked:not(:disabled)').each(function() {
             ids.push($(this).val());
         });
         if (ids.length === 0) {
             showToast('请选择要删除的记录', 'danger');
             return;
         }
-        if (!confirm('确定要删除选中的 ' + ids.length + ' 条记录吗？')) return;
-        WMS.api.postRaw('/transfer/batch_delete', {ids: ids}).then(function(res) {
+        return runWmsDeleteAction(async function(navigate) {
+            if (!confirm('确定要删除选中的 ' + ids.length + ' 条记录吗？')) return;
+            const res = await WMS.api.postRaw('/transfer/batch_delete', {ids: ids});
             if (res.status === 'success') {
-                location.reload();
+                const hasSkipped = res.skipped && res.skipped.length > 0;
+                showToast(res.msg || '调拨单删除成功', hasSkipped ? 'warning' : 'success', hasSkipped ? 4500 : 2600);
+                navigate(function() { location.reload(); }, hasSkipped ? 3800 : 650);
             } else {
                 showToast(res.msg || '操作失败', 'danger');
             }
-        }).catch(function(err) { showToast('删除失败：' + err.message, 'danger', 3600); });
+        }, '删除失败');
     });
 });
 

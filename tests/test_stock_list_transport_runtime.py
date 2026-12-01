@@ -29,6 +29,10 @@ def test_empty_selection_sends_nothing(page, action):
     run_action(page, action, 'empty')
 
 
+def test_transfer_batch_reports_partial_result_before_reload():
+    run_action('transfer', 'batch', 'partial')
+
+
 @pytest.mark.parametrize('page', ['adjustment', 'transfer'])
 def test_no_legacy_transport_left(page):
     source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
@@ -38,12 +42,15 @@ def test_no_legacy_transport_left(page):
 def run_action(page, action, scenario):
     source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
     scripts = '\n'.join(re.findall(r'<script\b[^>]*>([\s\S]*?)</script>', source))
+    app_script = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    delete_action = app_script[app_script.index('function runWmsDeleteAction('):app_script.index('function batchDelete(')]
     program = r'''
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
 let requests=[],messages=[],timers=[],reloads=0,hidden=0,scenario=p.scenario,handlers={};
 const form={id:'test-form',action:'/'+p.page+'/import',fields:{remark:'备注 & 中文',from_warehouse:'A',to_warehouse:'B',from_location:'A01',to_location:'B01'}};
 const file={files:scenario==='empty'?[]:[{name:'stock.xlsx'}],value:'stock.xlsx'};
 const selected=scenario==='empty'?[]:[{value:'11'},{value:'12'}];
+if(scenario!=='empty'&&p.page==='transfer'&&p.action==='batch')selected.push({value:'13',disabled:true});
 const buttons={};for(const key of ['complete','delete','revert'])buttons[key]={dataset:{id:'7'},addEventListener(n,f){this[n]=f;}};
 class FormData {constructor(f){this.form=f;this.fields={...f.fields};}get(k){return this.fields[k];}}
 const document={getElementById:id=>id==='file'?file:id==='form'?form:{id},
@@ -52,13 +59,13 @@ const document={getElementById:id=>id==='file'?file:id==='form'?form:{id},
 function $(arg){if(arg===document)return{ready(f){f();}};return{
  change(f){handlers[arg]=f;},submit(f){handlers[arg]=f;},click(f){handlers[arg]=f;},
  data(k){return arg.dataset?.[k];},val(v){return v===undefined?(typeof arg==='object'?arg.value:'7'):undefined;},
- each(f){selected.forEach(cb=>f.call(cb));},prop(){return false;},serialize(){throw Error('Legacy serialize transport');}};}
+ each(f){selected.filter(cb=>!String(arg).includes(':not(:disabled)')||!cb.disabled).forEach(cb=>f.call(cb));},prop(){return false;},serialize(){throw Error('Legacy serialize transport');}};}
 const ctx={document,$,FormData,Headers,initCheckAll(){},showToast:(m,t)=>messages.push({m,t}),
  showConfirm:()=>Promise.resolve(scenario!=='cancel'),confirm:()=>scenario!=='cancel',setTimeout:(f,ms)=>{timers.push({f,ms});return timers.length;},
  bootstrap:{Modal:{getInstance:()=>({hide(){hidden++;}})}},location:{href:'original',reload(){reloads++;}},
  fetch:(url,options)=>{requests.push({url,options});const status=scenario==='http'?400:scenario==='html'?503:scenario==='expired401'?401:scenario==='expired419'?419:200;
- return scenario==='network'?Promise.reject(Error('offline')):Promise.resolve({status,ok:status===200,json:()=>scenario==='html'?Promise.reject(SyntaxError('HTML')):Promise.resolve({status:['business','http'].includes(scenario)?'error':'success',msg:'fixture explanation',data:{nested:'must not unwrap'}})});}};
-ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.script,ctx);
+ return scenario==='network'?Promise.reject(Error('offline')):Promise.resolve({status,ok:status===200,json:()=>scenario==='html'?Promise.reject(SyntaxError('HTML')):Promise.resolve({status:['business','http'].includes(scenario)?'error':'success',msg:scenario==='partial'?'删除 1 张，跳过 1 张：ID:12(状态已变更)':'fixture explanation',skipped:scenario==='partial'?['ID:12(状态已变更)']:[],data:{nested:'must not unwrap'}})});}};
+ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.deleteAction,ctx);vm.runInContext(p.script,ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
 async function invoke(){
  if(p.action==='import')ctx.submitDocumentImport('form','file');
@@ -89,9 +96,13 @@ async function invoke(){
   assert.deepEqual(JSON.parse(request.options.body),{ids:['11','12']});assert.equal(h.get('Content-Type'),'application/json');
  }else assert.equal(request.options.body,undefined);
  if(p.action==='import')assert.equal(file.value,'','picker must reset on every result');
- if(scenario==='success'){
-  const deferred=p.action==='import'||p.page==='adjustment'||['edit','copy','revert'].includes(p.action);
-  if(deferred){assert.equal(reloads,0);assert.equal(timers.length,1);assert.equal(timers[0].ms,p.action==='import'?900:650);timers[0].f();}
+ if(scenario==='success'||scenario==='partial'){
+  const deferred=p.action==='import'||p.page==='adjustment'||['batch','edit','copy','revert'].includes(p.action);
+  if(p.page==='transfer'&&p.action==='batch'){
+   const expected=scenario==='partial'?{m:'删除 1 张，跳过 1 张：ID:12(状态已变更)',t:'warning'}:{m:'fixture explanation',t:'success'};
+   assert.deepEqual(messages,[expected]);
+  }
+  if(deferred){assert.equal(reloads,0);assert.equal(timers.length,1);assert.equal(timers[0].ms,scenario==='partial'?3800:p.action==='import'?900:650);timers[0].f();}
   assert.equal(reloads,1);assert.equal(hidden,p.action==='edit'?1:0);
  }else{
   assert.equal(reloads,0);assert.equal(hidden,0);assert.equal(timers.length,0);
@@ -110,5 +121,5 @@ async function invoke(){
     node = shutil.which('node')
     assert node, 'Node is required to exercise real frontend bindings'
     env = dict(os.environ, NODE_OPTIONS='--max-old-space-size=64')
-    result = subprocess.run([node, '-e', program, json.dumps(dict(page=page, action=action, scenario=scenario, script=scripts, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8')))], capture_output=True, encoding='utf-8', timeout=15, env=env)
+    result = subprocess.run([node, '-e', program, json.dumps(dict(page=page, action=action, scenario=scenario, script=scripts, deleteAction=delete_action, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8')))], capture_output=True, encoding='utf-8', timeout=15, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
