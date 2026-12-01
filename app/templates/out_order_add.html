@@ -566,7 +566,7 @@ textarea.form-control {
                     <div class="mb-2">
                         <label class="form-label">领料人</label>
                         <div class="picker-input">
-                            <input type="text" id="pickerInput" name="picker" maxlength="50" placeholder="输入姓名搜索或点击选择" autocomplete="off" value="{{ prefill.picker if prefill else '' }}">
+                            <input type="text" id="pickerInput" name="picker" maxlength="50" placeholder="输入姓名搜索或点击选择" autocomplete="off" value="{{ (prefill.picker or '') if prefill else '' }}">
                             <button type="button" class="picker-search-btn" id="pickerSearchBtn" title="搜索员工">&#x1F50D;</button>
                             <div class="picker-dropdown" id="pickerDropdown"></div>
                         </div>

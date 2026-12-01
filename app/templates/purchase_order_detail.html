@@ -266,7 +266,7 @@
                         <td>{{ loop.index }}</td>
                         <td>{{ item.material.code if item.material else '-' }}</td>
                         <td>{{ item.material.name if item.material else '-' }}</td>
-                        <td>{{ item.material.spec if item.material else '-' }}</td>
+                        <td>{{ (item.material.spec or '-') if item.material else '-' }}</td>
                         <td>{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                         <td class="text-end">{{ "%.2f"|format(item.quantity or 0) }}</td>
                         <td class="text-end" data-pushed-quantity="{{ '%.2f'|format(exec.get('pushed_quantity', item.received_quantity or 0)) }}">{{ "%.2f"|format(exec.get('pushed_quantity', item.received_quantity or 0)) }}</td>

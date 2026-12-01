@@ -214,19 +214,19 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">工单</label>
-                        <input type="text" class="form-control" name="production_order" value="{{ header.production_order }}" {% if readonly %}readonly{% endif %}>
+                        <input type="text" class="form-control" name="production_order" value="{{ header.production_order or '' }}" {% if readonly %}readonly{% endif %}>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">领料人</label>
-                        <input type="text" class="form-control" name="picker" value="{{ header.picker }}" {% if readonly %}readonly{% endif %}>
+                        <input type="text" class="form-control" name="picker" value="{{ header.picker or '' }}" {% if readonly %}readonly{% endif %}>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">工单领料用途</label>
-                        <input type="text" class="form-control" name="purpose" value="{{ header.purpose }}" {% if readonly %}readonly{% endif %}>
+                        <input type="text" class="form-control" name="purpose" value="{{ header.purpose or '' }}" {% if readonly %}readonly{% endif %}>
                     </div>
                 </div>
                 {% elif doc_type == 'check' %}
@@ -251,7 +251,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                 <div class="{{ 'col-md-12' if doc_type in ['transfer', 'check'] else 'col-md-12' }}">
                     <div class="mb-2">
                         <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2" {% if readonly %}readonly{% endif %}>{{ header.remark }}</textarea>
+                        <textarea class="form-control" name="remark" rows="2" {% if readonly %}readonly{% endif %}>{{ header.remark or '' }}</textarea>
                     </div>
                 </div>
             </div>
