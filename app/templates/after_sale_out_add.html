@@ -3,6 +3,7 @@
 {% set uses_quantity_summary = true %}
 {% set uses_list_cache = true %}
 {% set can_edit_after_sale_out = current_user.role in ['admin', 'warehouse'] %}
+{% if order and not can_edit_after_sale_out %}{% set page_title = '查看售后出库单' %}{% endif %}
 {% block body_class %}{% if not can_edit_after_sale_out %}wms-no-global-actionbar{% endif %}{% endblock %}
 
 {% block title %}{{ page_title or '新增售后出库单' }}{% endblock %}

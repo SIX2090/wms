@@ -27863,6 +27863,7 @@ def _document_units_json():
     return [{'id': unit.id, 'name': unit.name} for unit in units]
 
 def _render_transfer_form(transfer=None):
+    can_edit = current_user.role in ('admin', 'warehouse') and (not transfer or transfer.status == 'pending')
     warehouses = get_active_warehouses()
     # BUG-2026-08-02-016：调拨单新建时调出仓库预选默认仓库
     default_warehouse = get_default_warehouse()
@@ -27873,12 +27874,12 @@ def _render_transfer_form(transfer=None):
         'document_table_form.html',
         doc_type='transfer',
         icon='bi-arrow-left-right',
-        page_title='新增库存调拨单' if transfer is None else ('查看库存调拨单' if transfer.status != 'pending' else '编辑库存调拨单'),
+        page_title='新增库存调拨单' if transfer is None else ('编辑库存调拨单' if can_edit else '查看库存调拨单'),
         list_url=url_for('transfer_list'),
         save_url=url_for('save_transfer_table'),
         complete_url=url_for('complete_transfer', id=transfer.id if transfer else 0),
         detail_url='/transfer',
-        readonly=bool(transfer and transfer.status != 'pending'),
+        readonly=not can_edit,
         status=transfer.status if transfer else 'pending',
         order_id=transfer.id if transfer else '',
         order_no=transfer.transfer_no if transfer else generate_order_no('TF'),
@@ -27900,7 +27901,7 @@ def _render_transfer_form(transfer=None):
         existing_items=[_material_line_data(item, extra={'stock': float(warehouse_stock.get(item.material_id, 0))}) for item in (transfer.items if transfer else [])],
         can_complete=bool(transfer and transfer.status == 'pending'),
         can_revert=bool(transfer and transfer.status == 'completed'),
-        can_save=not bool(transfer and transfer.status != 'pending'),
+        can_save=can_edit,
         complete_label='完成调拨',
         revert_label='反提交',
         revert_url=url_for('revert_transfer', id=transfer.id if transfer else 0),
@@ -27981,7 +27982,7 @@ def _render_check_form(check=None):
         doc_type='check',
         location_management_enabled=location_management_enabled(),
         icon='bi-clipboard-check',
-        page_title='新增库存盘点单' if check is None else ('查看库存盘点单' if check.status != 'pending' else '编辑库存盘点单'),
+        page_title='新增库存盘点单' if check is None else ('编辑库存盘点单' if can_edit and check.status == 'pending' else '查看库存盘点单'),
         list_url=url_for('check_list',
                          warehouse_id=warehouse.id if check and warehouse else None,
                          embedded='1' if request.args.get('embedded') == '1' else None),
@@ -28076,6 +28077,7 @@ def _render_bom_form(bom=None):
     )
 
 def _render_requisition_form(requisition=None):
+    can_edit = current_user.role in ('admin', 'production') and (not requisition or requisition.status == 'pending')
     boms = BOM.query.order_by(BOM.bom_no.asc()).all()
     # UI-REQUISITION-CONTINUE-001-F01（2026-10-19）：连续录单——完成领料后可
     # 「完成并新增」，列表页把本单表头作为 query 参数带到新建页，这里白名单
@@ -28111,12 +28113,12 @@ def _render_requisition_form(requisition=None):
         'document_table_form.html',
         doc_type='requisition',
         icon='bi-file-earmark-text',
-        page_title='新增工单领料单' if requisition is None else ('查看工单领料单' if requisition.status != 'pending' else '编辑工单领料单'),
+        page_title='新增工单领料单' if requisition is None else ('编辑工单领料单' if can_edit else '查看工单领料单'),
         list_url=url_for('requisition_list'),
         save_url=url_for('save_requisition_table'),
         complete_url=url_for('complete_requisition', id=requisition.id if requisition else 0),
         detail_url='/requisition',
-        readonly=bool(requisition and requisition.status != 'pending'),
+        readonly=not can_edit,
         status=requisition.status if requisition else 'pending',
         order_id=requisition.id if requisition else '',
         order_no=requisition.req_no if requisition else generate_order_no('REQ'),
@@ -28142,7 +28144,7 @@ def _render_requisition_form(requisition=None):
         existing_items=[_material_line_data(item, extra={'stock': float(warehouse_stock.get(item.material_id, 0))}) for item in (requisition.items if requisition else [])],
         can_complete=bool(requisition and requisition.status == 'pending'),
         can_revert=bool(requisition and requisition.status == 'completed'),
-        can_save=not bool(requisition and requisition.status != 'pending'),
+        can_save=can_edit,
         complete_label='完成工单领料',
         revert_label='反提交',
         revert_url=url_for('revert_requisition', id=requisition.id if requisition else 0),

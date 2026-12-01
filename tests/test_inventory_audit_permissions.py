@@ -11,6 +11,48 @@ XHR = {'X-Requested-With': 'XMLHttpRequest'}
 
 
 @pytest.mark.parametrize('role', ROLES)
+def test_transfer_list_actions_and_draft_titles_match_the_reader(menu_documents, role):
+    clients, ids = menu_documents
+    client = clients(role)
+    maintains_stock = role in ('admin', 'warehouse')
+    manages_production = role in ('admin', 'production')
+    with w.app.app_context():
+        source, destination = [w.db.session.get(w.Warehouse, i).name for i in ids['warehouses']]
+        draft, completed = [
+            w.TransferOrder(transfer_no='AUDIT-TF-' + status, status=status,
+                            from_warehouse=source, to_warehouse=destination,
+                            from_location='', to_location='')
+            for status in ('pending', 'completed')
+        ]
+        check = w.InventoryCheck(check_no='AUDIT-CHECK', warehouse=source)
+        issue = w.ProductionRequisition(req_no='AUDIT-REQ', warehouse=source)
+        after_sale = w.AfterSaleOutOrder(order_no='AUDIT-ASO', warehouse=source)
+        w.db.session.add_all([draft, completed, check, issue, after_sale])
+        w.db.session.commit()
+        draft_id, completed_id, check_id, issue_id = draft.id, completed.id, check.id, issue.id
+        after_sale_id = after_sale.id
+
+    listing = soup(client.get('/transfer?embedded=1'))
+    assert ('wms-read-only-actionbar' in listing.body['class']) == (not maintains_stock)
+    for record_id, pending in [(draft_id, True), (completed_id, False)]:
+        link = listing.select_one(f'a.btn[href="/transfer/{record_id}"]')
+        row = link.find_parent('tr')
+        assert link['title'] == ('编辑' if pending and maintains_stock else '查看')
+        assert bool(row.select_one('.copyBtn')) == maintains_stock
+        assert bool(row.select_one('.revertBtn')) == (not pending and maintains_stock)
+        assert bool(row.select_one('.delBtn')) == (pending and maintains_stock)
+    for path, name, writer in [(f'/transfer/{draft_id}', '库存调拨单', maintains_stock),
+                               (f'/check/{check_id}', '库存盘点单', maintains_stock),
+                               (f'/requisition/{issue_id}', '工单领料单', manages_production)]:
+        detail = soup(client.get(path + '?embedded=1'))
+        expected = ('编辑' if writer else '查看') + name
+        assert expected in detail.title.get_text()
+        assert expected in detail.select_one('.doc-header').get_text(strip=True)
+    after_sale_form = soup(client.get(f'/after_sale_out/{after_sale_id}/edit?embedded=1'))
+    assert ('编辑售后出库单' if maintains_stock else '查看售后出库单') in after_sale_form.title.get_text()
+
+
+@pytest.mark.parametrize('role', ROLES)
 def test_inbound_list_and_details_show_only_authorized_actions(menu_documents, role):
     clients, ids = menu_documents
     client = clients(role)

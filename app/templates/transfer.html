@@ -5,21 +5,24 @@
 {% import '_list_macros.html' as list_macros %}
 {% set can_delete = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}库存调拨{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_delete %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-arrow-left-right"></i> 库存调拨</h2>
-        {% if can_delete %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            {% if can_delete %}
             <button type="button" class="btn btn-outline-danger btn-sm" id="batchDeleteBtn"><i class="bi bi-trash"></i> 删除已选</button>
             <a href="/export/template/transfer" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
             <button id="transferImportFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('transferImportFile').click()">
                 <i class="bi bi-upload"></i> 导入
             </button>
+            {% endif %}
             <a href="/transfer/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
+            {% if can_delete %}
             <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                 <i class="bi bi-plus-lg"></i> 新增调拨单
             </button>
@@ -27,8 +30,8 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="transferImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('transferImportForm', 'transferImportFile')">
             </form>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 </div>
 
@@ -107,10 +110,11 @@
                         {% endif %}
                     </td>
                     <td>
-                        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('transfer_detail', id=transfer.id) }}" title="{{ '编辑' if transfer.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
+                        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('transfer_detail', id=transfer.id) }}" title="{{ '编辑' if can_delete and transfer.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
                             <i class="bi bi-pencil"></i>
                         </a>
                         {{ document_print_menu('transfer', transfer.id, icon_only=true) }}
+                        {% if can_delete %}
                         <button class="btn btn-sm btn-outline-success copyBtn" data-id="{{ transfer.id }}" title="复制">
                             <i class="bi bi-clipboard"></i>
                         </button>
@@ -118,11 +122,11 @@
                         <button class="btn btn-sm btn-outline-warning revertBtn" data-id="{{ transfer.id }}" title="反提交">
                             <i class="bi bi-arrow-counterclockwise"></i>
                         </button>
-                        {% endif %}
-                        {% if can_delete and transfer.status == 'pending' %}
+                        {% elif transfer.status == 'pending' %}
                         <button class="btn btn-sm btn-outline-danger delBtn" data-id="{{ transfer.id }}" title="删除">
                             <i class="bi bi-trash"></i>
                         </button>
+                        {% endif %}
                         {% endif %}
                     </td>
                 </tr>
@@ -138,6 +142,7 @@
     </div>
 </div>
 
+{% if can_delete %}
 <!-- 新建调拨单弹窗 -->
 <div class="modal fade" id="addModal">
     <div class="modal-dialog">
@@ -220,6 +225,7 @@
     </div>
 </div>
 
+{% endif %}
 <script>
 $(document).ready(function() {
     // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07 / R6）
