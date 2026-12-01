@@ -9,6 +9,8 @@ import pytest
 from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader
 
+from tests.list_navigation_fixture import bind_list_navigation
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -24,12 +26,15 @@ def _header(filename, **context):
         elif filename == 'adjustment_add.html':
             end = '<div class="adjust-body">'
         fragment = fragment.split(end, 1)[0]
-        if filename == 'purchase_order_add.html':
-            permission = next(line for line in declarations.splitlines()
-                              if line.startswith('{% set can_manage_purchase_order '))
-            fragment = permission + '\n' + fragment
+        permission_prefixes = (
+            '{% set can_manage_purchase_order ', '{% set can_create_in ', '{% set can_create_out ',
+        )
+        permissions = [line for line in declarations.splitlines() if line.startswith(permission_prefixes)]
+        fragment = '\n'.join([*permissions, fragment])
     env = Environment(loader=FileSystemLoader(ROOT / 'app/templates'), autoescape=True)
+    bind_list_navigation(env)
     env.globals['other_order_navigation'] = lambda *_: dict(first=None, prev=None, next=None, last=None)
+    context.setdefault('current_user', SimpleNamespace(role='admin'))
     return env.from_string(fragment).render(
         url_for=lambda *args, **kwargs: '/fixture',
         order=SimpleNamespace(order_no='SO1', id=1), **context)

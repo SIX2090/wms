@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from jinja2 import DictLoader, Environment, FileSystemLoader, ChoiceLoader
 import pytest
 
+from tests.list_navigation_fixture import bind_list_navigation
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -18,6 +20,7 @@ def render_page(role='warehouse', location=True, edit=False):
         DictLoader({'base.html': '<body class="{% block body_class %}{% endblock %}">{% block content %}{% endblock %}{% block extra_js %}{% endblock %}</body>'}),
         FileSystemLoader(str(ROOT / 'app/templates')),
     ]))
+    bind_list_navigation(env)
     order = SimpleNamespace(location='A-01', customer='fixture', total_amount=9.99, source_sales_order_id=17,
                             source_out_order_id=18) if edit else None
     return env.get_template('after_sale_out_add.html').render(

@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 from jinja2 import Environment
 import pytest
 
+from tests.list_navigation_fixture import bind_list_navigation
 from tests.test_detail_row_column_context_runtime import render_detail_table
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +22,9 @@ def render(page, business, status, empty=False, push_source=None):
                contract_no='表头合同', project_name='表头工程', total_amount=0 if empty else 10)
     source = (ROOT / f'app/templates/{page}_detail.html').read_text(encoding='utf-8')
     env = Environment(autoescape=True)
+    bind_list_navigation(env)
     env.filters['quantity'] = lambda value: str(value)
-    return render_detail_table(env, source, order=order, push_source=push_source,
+    return render_detail_table(env, source, order=order, push_source=push_source, current_user=NS(role='warehouse'),
                                warehouse_stock={1:2}, url_for=lambda *args, **kwargs: '/fixture')
 
 

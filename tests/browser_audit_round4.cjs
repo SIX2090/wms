@@ -7,7 +7,7 @@ const element=()=>({value:'',dataset:{},hidden:false,events:{},addEventListener(
 (async()=>{
  if(scenario==='mobile-input'){
   const fields={scanCode:element(),lookupBtn:element(),materialCard:element(),matchList:element(),printLabelBtn:element()};
-  const ctx={...fields,selectedMaterial:{code:'OLD'},lookupVersion:1,lookupMaterial(){}};
+  const ctx={...fields,mode:'in',selectedMaterial:{code:'OLD'},lookupVersion:1,lookupMaterial(){}};
   const start=mobile.indexOf("    scanCode.addEventListener('input'");
   assert(start>=0,'typing must invalidate the selected material');
   vm.createContext(ctx);vm.runInContext(mobile.slice(start,mobile.indexOf("    if (printLabelBtn) printLabelBtn.addEventListener",start)),ctx);

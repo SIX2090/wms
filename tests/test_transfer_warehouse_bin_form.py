@@ -1,5 +1,6 @@
 from datetime import date
 from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 import pytest
@@ -40,7 +41,11 @@ def test_rendered_transfer_uses_warehouses_and_separate_bins(scene):
         current = control.select_one('option[selected]')['value'] if control.name == 'select' else control['value']
         assert current == value
     records = BeautifulSoup(client.get('/transfer', query_string={'search': 'U1仓B'}).data, 'html.parser')
-    assert records.select_one(f'a[href="{path}"]')
+    link = next((link for link in records.select('a[href]') if urlsplit(link['href']).path == path), None)
+    assert link is not None
+    source = urlsplit(parse_qs(urlsplit(link['href']).query)['from_list'][0])
+    assert source.path == '/transfer'
+    assert parse_qs(source.query)['search'] == ['U1仓B']
     for url in ('/transfer/export', path + '/export'):
         sheet = load_workbook(BytesIO(client.get(url).data)).active
         names, values = list(sheet.values)

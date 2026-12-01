@@ -4,10 +4,10 @@ import os
 from pathlib import Path
 
 from tests.frontend_page_source import page_source
+from tests.test_keyboard_save_semantics import _header
 import shutil
 import subprocess
 
-from jinja2 import Template
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +26,7 @@ def node_binary():
 
 def test_purchase_toolbar_single_action():
     source = SOURCE.read_text(encoding='utf-8')
-    toolbar = source.split('{% block content %}', 1)[1].split('<div class="card">', 1)[0]
-    rendered = Template(toolbar).render(is_other_in=False, business_type='采购入库')
+    rendered = _header(SOURCE.name, is_other_in=False, business_type='采购入库')
     from bs4 import BeautifulSoup
     save_button = BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-complete]')
     assert save_button.get_text(strip=True) == '保存'
@@ -41,8 +40,7 @@ def test_purchase_toolbar_single_action():
 
 @pytest.mark.parametrize('kind', ['产品入库', '销售退货入库'])
 def test_other_receipts_keep_draft_actions(kind):
-    toolbar = SOURCE.read_text(encoding='utf-8').split('{% block content %}', 1)[1].split('<div class="card">', 1)[0]
-    rendered = Template(toolbar).render(is_other_in=False, business_type=kind)
+    rendered = _header(SOURCE.name, is_other_in=False, business_type=kind)
     assert 'onclick="submitForm(false, false)"' in rendered
     assert 'onclick="submitForm(true, false)"' in rendered
 

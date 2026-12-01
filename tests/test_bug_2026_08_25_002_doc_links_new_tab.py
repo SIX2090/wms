@@ -28,7 +28,7 @@ TPL_DIR = Path(__file__).resolve().parent.parent / "app" / "templates"
 
 ANCHOR = re.compile(r"<a\b[^>]*>")
 RECORD_HREF = re.compile(
-    r"url_for\('[a-z_]*_detail'|detail_url|_edit_page|safeJumpUrl\("
+    r"(?:url_for|filtered_detail_url)\('[a-z_]*_detail'|detail_url|_edit_page|safeJumpUrl\("
 )
 
 # 显式排除登记：(文件名, 理由) —— 均为"页面内导航/同记录模式切换"，不属于"列表进入某一项"
@@ -92,9 +92,16 @@ def test_t2_key_list_pages_order_no_links():
     """关键列表/报表页的单号链接逐一点名验证已新开标签页。"""
     for fname, endpoint_hint in KEY_LIST_PAGES.items():
         src = (TPL_DIR / fname).read_text(encoding="utf-8")
+        aliases = re.findall(
+            r"{%\s*set\s+(\w+)\s*=\s*(?:url_for|filtered_detail_url)\(\s*['\"]"
+            + re.escape(endpoint_hint) + r"['\"]", src,
+        )
+        alias_href = re.compile(
+            r'href="\{\{\s*(?:' + '|'.join(re.escape(alias) for alias in aliases) + r')\s*\}\}"'
+        ) if aliases else None
         hits = [
             m.group(0) for m in ANCHOR.finditer(src)
-            if endpoint_hint in m.group(0)
+            if endpoint_hint in m.group(0) or (alias_href and alias_href.search(m.group(0)))
         ]
         assert hits, f"{fname} 未找到指向 {endpoint_hint} 的链接"
         for tag in hits:
