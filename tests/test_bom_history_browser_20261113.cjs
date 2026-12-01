@@ -144,6 +144,15 @@ test('count entry stays blank until typed and preserves an explicit zero', () =>
     assert.equal(row.fields['.line-diff'].value, '');
     assert.equal(c.context.collectItems().items[0].actual_stock, null);
 });
+test('selected warehouse zero is visible before the first count', () => {
+    const c = setup('check');
+    c.context.WMS.materialCache = {warehouseFromForm: () => '仓库乙'};
+    const row = c.context.createRow(null);
+    c.context.fillMaterialFields(row, {...c.material, stock: 0});
+    assert.equal(row.fields['.material-stock'].value, '0');
+    assert.equal(row.fields['.system-stock'].value, '0');
+    assert.equal(row.fields['.actual-stock'].value, '');
+});
 test('a count entered before the material survives lookup, including zero', () => {
     const c = setup('check');
     const partial = c.context.createRow(null), empty = c.context.createRow(null);

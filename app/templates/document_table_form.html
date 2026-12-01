@@ -471,7 +471,13 @@ function fillMaterialFields(row, material) {
     const unitSelect = row.querySelector('.unit-id');
     if (unitSelect && getMaterialUnitId(material)) unitSelect.value = getMaterialUnitId(material);
     const stockInput = row.querySelector('.material-stock');
-    if (stockInput) stockInput.value = docType === 'check' && !Number(material.stock) ? '' : formatQty(material.stock);
+    if (stockInput) {
+        const unknownCheckStock = docType === 'check' && (
+            !Number.isFinite(parseFloat(material.stock)) ||
+            (Number(material.stock) === 0 && !WMS.materialCache?.warehouseFromForm?.())
+        );
+        stockInput.value = unknownCheckStock ? '' : formatQty(material.stock);
+    }
     const priceInput = row.querySelector('.line-price');
     if (priceInput && priceInput.value === '') {
         priceInput.value = formatQty(material.price);

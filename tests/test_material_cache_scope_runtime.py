@@ -26,6 +26,11 @@ const result=stock=>({status:'success',materials:[{id:1,code:'M1',name:'料',sto
  assert.equal(frozen.fields['.system-stock'].value,'6');assert.equal(frozen.fields['.actual-stock'].value,'5');
  assert.equal(fresh.fields['.system-stock'].value,'4.00');assert.equal(fresh.fields['.actual-stock'].value,'');
  assert.equal(fresh.fields['.line-diff'].value,'');
+ const zeroRefresh=handlers.change();pending[2].resolve(result(0));await zeroRefresh;
+ assert.equal(frozen.fields['.material-stock'].value,'0.00');
+ assert.equal(frozen.fields['.system-stock'].value,'6');
+ assert.equal(fresh.fields['.system-stock'].value,'0.00');
+ assert.equal(fresh.fields['.actual-stock'].value,'');
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     result = subprocess.run([shutil.which('node'), '-e', program, str(asset)],
