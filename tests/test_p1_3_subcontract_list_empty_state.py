@@ -28,6 +28,8 @@ from pathlib import Path
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
+from tests.list_navigation_fixture import bind_list_navigation
+
 ROOT = Path(__file__).resolve().parent.parent
 TPL_DIR = ROOT / "app" / "templates"
 
@@ -50,6 +52,7 @@ def env():
     from utils import format_quantity
     e.filters['quantity'] = format_quantity
     e.globals.setdefault("url_for", lambda *a, **k: "#")
+    bind_list_navigation(e)
     e.globals.setdefault("csrf_token", lambda: "test-csrf")
     e.globals["document_print_menu"] = e.get_template("_document_print_menu.html").module.document_print_menu
     e.globals.setdefault("get_flashed_messages", lambda *a, **k: [])

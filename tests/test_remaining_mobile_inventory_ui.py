@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from flask_login import login_user
 import app as wms
 from tests.test_bug_2026_09_13_002_warehouse_deductions import scene, _stock
 from tests.test_toolbar_semantic_dedupe import _render_toolbar
@@ -30,6 +31,7 @@ def test_saved_document_rows_use_warehouse_facts(scene, monkeypatch, kind, legac
     wms.db.session.commit()
     monkeypatch.setattr(wms, 'render_template', lambda name, **data:data)
     with wms.app.test_request_context():
+        login_user(wms.User.query.filter_by(username='reviewer').one())
         data=renderer(order)
     assert data['existing_items'][0]['stock']==7
     assert material.stock==107
@@ -129,5 +131,6 @@ def test_transfer_display_prefers_warehouse_over_bin(scene,monkeypatch):
     wms.db.session.commit()
     monkeypatch.setattr(wms,'render_template',lambda name,**data:data)
     with wms.app.test_request_context():
+        login_user(wms.User.query.filter_by(username='reviewer').one())
         data=wms._render_transfer_form(order)
     assert data['existing_items'][0]['stock']==7

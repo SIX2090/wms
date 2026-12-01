@@ -5,8 +5,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
+from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ['issue', 'receive']
@@ -76,6 +78,9 @@ def test_bulk_delete_uses_existing_global_toolbar_not_dead_local_binding(page):
 def run(page, action, scenario):
     source = (ROOT / f'app/templates/subcontract_{page}.html').read_text(encoding='utf-8')
     source = '\n'.join(re.findall(r'<script\b[^>]*>([\s\S]*?)</script>', source))
+    source = Environment(autoescape=True).from_string(source).render(
+        request=SimpleNamespace(args={}), units=[{'id': 1, 'name': '件'}],
+    )
     program = r'''
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let requests=[],messages=[],alerts=[],reloads=0,timers=[],handlers={},scenario=p.scenario;

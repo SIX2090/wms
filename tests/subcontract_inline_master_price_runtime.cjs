@@ -37,7 +37,8 @@ function execute(scenario) {
     let fn=source.slice(start,next<0?source.length:next);
     // The template has lifecycle registration between these declarations.
     const end=fn.indexOf('\n}\n'); if(end>=0) fn=fn.slice(0,end+3);
-    fn=fn.replace(/{{\s*\(order.status == 'pending'\)\|tojson\s*}}/g,'true');
+    // This sandbox represents a production user's pending subcontract order.
+    fn=fn.replace(/{{\s*can_edit_products\|tojson\s*}}/g,'true');
     vm.runInContext(fn,context);
   }
   const row=context.addInlineProductRow(null,{code:'A', name:'stale', quantity:2, price:99});

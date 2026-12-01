@@ -98,7 +98,7 @@ def test_requisition_keeps_real_routes_and_removes_unreachable_request_bindings(
     assert 'batchDeleteBtn' not in entries.ids
     assert "orderForm?.addEventListener('submit'" not in source
     assert "getElementById('batchDeleteBtn')?.addEventListener" not in source
-    assert "url_for('requisition_detail', id=requisition.id)" in source
+    assert "filtered_detail_url('requisition_detail', id=requisition.id)" in source
     app = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     assert "addUrl: '/requisition/add'" in app
     assert "deleteUrl: '/requisition/batch_delete'" in app

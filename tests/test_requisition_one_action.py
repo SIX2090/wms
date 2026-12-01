@@ -9,6 +9,8 @@ import subprocess
 from jinja2 import Environment, FileSystemLoader, Template
 import pytest
 
+from tests.list_navigation_fixture import bind_list_navigation
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/templates/out_order_add.html'
 
@@ -29,7 +31,8 @@ def test_work_order_single_button(existing):
     header=source.split('{% block content %}',1)[1].split('<div class="doc-body">',1)[0]
     declarations=source.split('{% block title %}',1)[0].split('\n',1)[1]
     env=Environment(loader=FileSystemLoader(ROOT/'app/templates'))
-    rendered=env.from_string(declarations+header).render(current_user=SimpleNamespace(role='production'),readonly=False,doc_type='requisition',can_save=True,can_complete=existing,complete_url='/complete/0')
+    bind_list_navigation(env)
+    rendered=env.from_string(declarations+header).render(current_user=SimpleNamespace(role='production'),readonly=False,doc_type='requisition',can_save=True,can_complete=existing,complete_url='/complete/0',list_url='/requisition')
     from bs4 import BeautifulSoup
     buttons = BeautifulSoup(rendered, 'html.parser').select('button[data-wms-save-complete="requisition"]')
     assert len(buttons) == 1 and buttons[0].get_text(strip=True) == '保存'
@@ -40,8 +43,13 @@ def test_work_order_single_button(existing):
 
 
 def test_normal_requisition_single_button():
-    header=SOURCE.read_text(encoding='utf-8').split('{% block content %}',1)[1].split('<div class="card">',1)[0]
-    rendered=Template(header).render(is_other_out=False,is_sale_order=False,is_purchase_return=False)
+    source=SOURCE.read_text(encoding='utf-8')
+    header=source.split('{% block content %}',1)[1].split('<div class="card">',1)[0]
+    permission=source.splitlines()[1]
+    rendered=Template(permission + header).render(
+        is_other_out=False, is_sale_order=False, is_purchase_return=False,
+        current_user=SimpleNamespace(role='warehouse'), production_draft_only=False,
+    )
     from bs4 import BeautifulSoup
     button = BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-complete]')
     assert button.get_text(strip=True) == '保存'

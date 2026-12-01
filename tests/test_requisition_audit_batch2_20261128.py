@@ -96,14 +96,20 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
         assert key in sort_seg, f"_OUT_DETAIL_SORT_MAP missing {key}"
 
     _, rview_body = _get_func(REPORT_PY, "report_view")
-    assert "report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORTS" in rview_body
+    historical_warehouses = rview_body.split('historical_warehouses = (', 1)[1].split('departments =', 1)[0]
+    assert "report_type in ('in_detail'," in historical_warehouses
+    assert 'or report_type in _OUT_DETAIL_REPORTS' in historical_warehouses
+    assert 'get_warehouse_query_options() if historical_warehouses' in historical_warehouses
 
     _, inout_body = _get_func(REPORT_PY, "report_inout_print")
     assert "if order.business_type in ('销售出库', '采购退货出库', '其他出库')" in inout_body
 
     rv_html = REPORT_VIEW_HTML.read_text(encoding="utf-8")
     assert "{% elif report_type == 'out_detail' %}" in rv_html
-    assert "默认显示已完成领料单" in rv_html
+    requisition_help = rv_html.split("{% elif report_type == 'requisition_detail' %}", 1)[1].split('{% elif', 1)[0]
+    assert "仅统计领料单" in requisition_help and "默认显示已完成单据" in requisition_help
+    assert "默认显示已完成的全部出库单" in rv_html
+    assert '<option value="all">全部出库类型</option>' in rv_html
     assert "{% if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}" in rv_html
     assert "report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or is_purchase_order_report" in rv_html
     assert "'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_order_execution'" in rv_html

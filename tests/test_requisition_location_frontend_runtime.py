@@ -7,10 +7,12 @@ import re
 import shutil
 import subprocess
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+
+from tests.list_navigation_fixture import bind_list_navigation
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCATION = 'A区 & B+ "号"'
@@ -48,8 +50,10 @@ def environment():
         urls={'save_requisition_table':'/requisition/save_table','complete_requisition':'/requisition/'+str(kwargs.get('id',0))+'/complete',
               'requisition_detail':'/requisition/'+str(kwargs.get('id',7)),'revert_requisition':'/requisition/'+str(kwargs.get('id',0))+'/revert',
               'add_requisition':'/requisition/add','requisition_list':'/requisition','static':'/static/'+kwargs.get('filename','')}
-        return urls.get(endpoint,'/'+endpoint)
+        url = urls.get(endpoint, '/' + endpoint)
+        return url + ('?' + urlencode({'from_list': kwargs['from_list']}) if 'from_list' in kwargs else '')
     env.globals['url_for']=url_for
+    bind_list_navigation(env)
     return env
 
 
