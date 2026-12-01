@@ -23518,7 +23518,11 @@ def ai_agent_task_list():
         'purchase_followup': stats_base.filter_by(agent_type='purchase_followup').count(),
         'completed': stats_base.filter_by(status='completed').count(),
     }
-    return render_template('ai_agent_tasks.html', tasks=tasks, stats=stats, agent_type=agent_type)
+    return render_template(
+        'ai_agent_tasks.html', tasks=tasks, stats=stats, agent_type=agent_type,
+        can_run_warehouse_patrol=_ai_capability_allowed('warehouse_patrol_agent', source='page', audit=False),
+        can_run_purchase_followup=_ai_capability_allowed('purchase_followup_agent', source='page', audit=False),
+    )
 
 @app.route('/ai/agent_tasks/<int:id>')
 @login_required

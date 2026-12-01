@@ -3,6 +3,8 @@
 <!-- AI_TASK: AI-INVENTORY-AUDIT-FIX-20261201-001 -->
 2026-12-01 AI-INVENTORY-AUDIT-FIX-20261201-001。库存管理审计中既有 AI 库位推荐、需求预测和供应商评估的显示修复，关联 BUG-2026-12-01-008、BUG-2026-12-01-013。首批推送 `57a974370` 已通过 AI Verification。WMS CI 的模板、回归用例和台账核验正在复查，生产尚未发布。 [12 月修复记录](docs/ledger/bugs/entries-2026-12.md)
 
+同批后续补审发现 BUG-2026-12-01-025。查看本人 AI 任务和运行仓库巡检、运行采购跟进分别按现有权限验收，验证结果记入同一批修复记录。
+
 <!-- AI_TASK: AI-MASTER-DATA-AUDIT-FIX-20261130-001 -->
 2026-11-30 AI-MASTER-DATA-AUDIT-FIX-20261130-001。基础资料前端审计 MD-01 至 MD-06，关联 BUG-2026-11-30-002 至 BUG-2026-11-30-007。记录本地实现、隔离验证和待验收事项。批次推送与目标 CI 待验收。 [专项记录](docs/audit/2026-11-30-master-data-remediation.md)
 

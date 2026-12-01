@@ -8,16 +8,22 @@
             <h1 class="h5 mb-1">AI Agent任务</h1>
             <div class="text-muted small">受控执行仓库巡检和采购跟进，只读分析和草稿建议，不自动审核、完成、作废或删除单据。</div>
         </div>
+        {% if can_run_warehouse_patrol or can_run_purchase_followup %}
         <div class="d-flex gap-2">
+            {% if can_run_warehouse_patrol %}
             <form method="post" action="{{ url_for('ai_agent_run_warehouse_patrol') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn btn-outline-primary btn-sm" type="submit">运行仓库巡检</button>
             </form>
+            {% endif %}
+            {% if can_run_purchase_followup %}
             <form method="post" action="{{ url_for('ai_agent_run_purchase_followup') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn btn-outline-primary btn-sm" type="submit">运行采购跟进</button>
             </form>
+            {% endif %}
         </div>
+        {% endif %}
     </div>
 
     <div class="row g-2 mb-3">
