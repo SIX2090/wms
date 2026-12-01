@@ -44,6 +44,7 @@ from utils import round_money_product
 
 
 purchase_order_read_required = require_role('warehouse', 'purchase')
+_PURCHASE_ORDER_SORT_FIELDS = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
 _PURCHASE_ORDER_STATUS_FILTERS = ('pending', 'partial', 'completed', 'closed', 'open', 'overdue')
 
 
@@ -144,8 +145,7 @@ def register_purchase_order_routes(app):
             _PURCHASE_ORDER_STATUS_FILTERS
         )
         supplier_id = request.args.get('supplier_id', type=int) or 0
-        allowed_sorts = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
-        if sort_by not in allowed_sorts:
+        if sort_by not in _PURCHASE_ORDER_SORT_FIELDS:
             sort_by = 'created_at'
 
         query = PurchaseOrder.query.options(
@@ -175,7 +175,7 @@ def register_purchase_order_routes(app):
         )
 
         sort_col = getattr(PurchaseOrder, sort_by, PurchaseOrder.created_at)
-        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
+        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc(), PurchaseOrder.id.desc())
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         qty_stats = {}
         for order in pagination.items:
@@ -257,7 +257,7 @@ def register_purchase_order_routes(app):
                          _get_order_list_filters,
                          _workbook_response, build_purchase_order_execution, purchase_order_status_label,
                          round_to_2_decimals)
-        status_filter, search, date_start, date_end, _, _ = _get_order_list_filters(
+        status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(
             _PURCHASE_ORDER_STATUS_FILTERS
         )
         supplier_id = request.args.get('supplier_id', type=int) or 0
@@ -286,7 +286,10 @@ def register_purchase_order_routes(app):
             contract_no_filter=contract_no_filter,
             project_name_filter=project_name_filter,
         )
-        query = query.order_by(PurchaseOrder.date.desc(), PurchaseOrder.id.desc())
+        if sort_by not in _PURCHASE_ORDER_SORT_FIELDS:
+            sort_by = 'created_at'
+        sort_col = getattr(PurchaseOrder, sort_by)
+        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc(), PurchaseOrder.id.desc())
         rows = []
         for order in query.all():
             item_execution = build_purchase_order_execution(order)

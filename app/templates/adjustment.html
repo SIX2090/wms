@@ -24,7 +24,7 @@
             <button id="adjustmentImportFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('adjustmentImportFile').click()">
                 <i class="bi bi-upload"></i> 导入
             </button>
-            <a href="/adjustment/export?warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&adjustment_type={{ filters.adjustment_type }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-primary btn-sm">
+            <a href="/adjustment/export?warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&adjustment_type={{ filters.adjustment_type }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
             <a href="/adjustment/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增调整单</a>

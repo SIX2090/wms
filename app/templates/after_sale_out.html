@@ -15,7 +15,7 @@
             {% if can_manage_after_sale %}
             <a href="/after_sale_out/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增售后出库单</a>
             {% endif %}
-            <a href="/after_sale_out/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-success btn-sm">
+            <a href="/after_sale_out/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 导出
             </a>
             {% if can_manage_after_sale %}

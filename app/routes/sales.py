@@ -161,6 +161,14 @@ def _sales_edit_financial_values(quantity, price, tax_rate, *, included_amount=N
             'untaxed_price': round((price or 0) / (1 + rate), 4) if quantity > 0 else 0}
 
 
+_SALES_ORDER_SORT_FIELDS = {'order_no', 'date', 'delivery_date', 'status', 'total_amount', 'created_at'}
+
+
+def _sales_outbound_sort(model, field, direction):
+    column = getattr(model, field if field in ('order_no', 'status') else 'date')
+    return (column.desc() if direction == 'desc' else column.asc()), model.id.desc()
+
+
 def register_sales_routes(app):
     @app.route('/sales/download_template')
     @require_role('warehouse', 'purchase', 'sales')
@@ -326,8 +334,7 @@ def register_sales_routes(app):
         sort_order = request.args.get('order', 'desc')
 
         # 排序字段白名单
-        allowed_sorts = {'order_no', 'date', 'delivery_date', 'status', 'total_amount', 'created_at'}
-        if sort_by not in allowed_sorts:
+        if sort_by not in _SALES_ORDER_SORT_FIELDS:
             sort_by = 'date'
         if sort_order not in ['asc', 'desc']:
             sort_order = 'desc'
@@ -363,7 +370,7 @@ def register_sales_routes(app):
 
         # 排序
         sort_col = getattr(SalesOrder, sort_by, SalesOrder.date)
-        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
+        query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc(), SalesOrder.id.desc())
 
         # SM-P6-03-2: 每页条数选择器（白名单 20/50/100/200，默认 20，避免极端值导致性能问题）
         requested_per_page = request.args.get('per_page', 20, type=int)
@@ -1249,13 +1256,7 @@ def register_sales_routes(app):
         if search:
             like = f'%{search}%'
             query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like)))
-        if sort_by == 'order_no':
-            query = query.order_by(OutOrder.order_no.desc() if sort_order == 'desc' else OutOrder.order_no.asc())
-        elif sort_by == 'status':
-            query = query.order_by(OutOrder.status.desc() if sort_order == 'desc' else OutOrder.status.asc())
-        else:
-            query = query.order_by(OutOrder.date.desc() if sort_order == 'desc' else OutOrder.date.asc())
-        query = query.order_by(OutOrder.id.desc())
+        query = query.order_by(*_sales_outbound_sort(OutOrder, sort_by, sort_order))
         pagination = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material),
@@ -1292,7 +1293,9 @@ def register_sales_routes(app):
         orders = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
-        ).order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
+        ).order_by(*_sales_outbound_sort(
+            OutOrder, request.args.get('sort'), request.args.get('order', 'desc')
+        )).all()
         for order in orders:
             if order.items:
                 for item in order.items:
@@ -1686,7 +1689,13 @@ def register_sales_routes(app):
                 query = query.filter(SalesOrder.date <= datetime.strptime(date_end, '%Y-%m-%d').date())
             except ValueError:
                 pass
-        orders = query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material)).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
+        sort_by = request.args.get('sort', 'date')
+        sort_col = getattr(SalesOrder, sort_by if sort_by in _SALES_ORDER_SORT_FIELDS else 'date')
+        sort_expr = sort_col.asc() if request.args.get('order') == 'asc' else sort_col.desc()
+        orders = query.options(
+            joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson),
+            joinedload(SalesOrder.items).joinedload(SalesOrderItem.material),
+        ).order_by(sort_expr, SalesOrder.id.desc()).all()
         from openpyxl import Workbook
         try:
             from utils import _sanitize_excel_cell

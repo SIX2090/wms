@@ -17,7 +17,7 @@
             <button id="salesImportButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('importFile').click()">
                 <i class="bi bi-upload"></i> 导入
             </button>
-            <a href="/sales/export?status={{ filters.status }}&shipment_status={{ filters.shipment_status }}&customer_id={{ filters.customer_id }}&salesperson_id={{ filters.salesperson_id }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}" class="btn btn-outline-primary btn-sm">
+            <a href="/sales/export?status={{ filters.status }}&shipment_status={{ filters.shipment_status }}&customer_id={{ filters.customer_id }}&salesperson_id={{ filters.salesperson_id }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
             <a href="/sales/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增销售单</a>

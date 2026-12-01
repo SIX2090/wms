@@ -30,6 +30,9 @@ from utils import require_role
 from utils import round_money_product
 
 
+_TRANSFER_SORT_FIELDS = {'transfer_no', 'date', 'from_location', 'to_location', 'from_warehouse', 'to_warehouse', 'status', 'created_at'}
+
+
 # no-test:reason=路由注册辅助函数，能力由 transfer_* 各路由测试覆盖
 def register_transfer_routes(app):
 
@@ -45,8 +48,7 @@ def register_transfer_routes(app):
         per_page = request.args.get('per_page', default=20, type=int)
         if per_page not in (20, 50, 100, 200):
             per_page = 20
-        allowed_sorts = {'transfer_no', 'date', 'from_location', 'to_location', 'from_warehouse', 'to_warehouse', 'status', 'created_at'}
-        if sort_by not in allowed_sorts:
+        if sort_by not in _TRANSFER_SORT_FIELDS:
             sort_by = 'created_at'
         query = TransferOrder.query.options(
             joinedload(TransferOrder.operator),
@@ -849,8 +851,7 @@ def register_transfer_routes(app):
         from sqlalchemy.orm import selectinload
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
-        allowed_sorts = {'transfer_no', 'date', 'from_location', 'to_location', 'status', 'created_at'}
-        if sort_by not in allowed_sorts:
+        if sort_by not in _TRANSFER_SORT_FIELDS:
             sort_by = 'created_at'
         query = TransferOrder.query.options(
             selectinload(TransferOrder.items).joinedload(TransferOrderItem.material).joinedload(Material.unit),
