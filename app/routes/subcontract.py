@@ -23,10 +23,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 from flask import jsonify, render_template, request, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from db import db
-from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
+from services.document_stock_audit import (stage_order_audit, stage_stock_document_snapshot,
+                                           stock_document_audit_checkpoint)
 from services.import_validation import InactiveMaterialImportError
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
 from services.web_document_idempotency import (web_document_idempotent,
@@ -947,8 +948,7 @@ def register_subcontract_routes(app):
     @login_required
     def batch_update_subcontract_status():
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractOrder, SubcontractProgress,
-                         _acquire_order_write_lock, api_error, log_audit, log_operation)
+        from app import OperationLog, SubcontractOrder, SubcontractProgress, api_error, get_request_ip
         data = request.get_json(silent=True)
         if isinstance(data, dict):
             ids = data.get('ids', [])
@@ -958,7 +958,7 @@ def register_subcontract_routes(app):
             status = request.form.get('status') or request.form.get('action') or 'pending'
 
         try:
-            ids = [int(item) for item in ids]
+            ids = list(dict.fromkeys(int(item) for item in ids))
         except (TypeError, ValueError):
             return api_error('委外单参数格式错误')
 
@@ -968,55 +968,63 @@ def register_subcontract_routes(app):
         if status not in {'pending', 'processing', 'completed', 'cancelled'}:
             return api_error('目标状态不合法')
 
-        updated = 0
-        updated_records = []
+        changes = []
         try:
-            for oid in dict.fromkeys(ids):
-                preview = db.session.get(SubcontractOrder, oid)
-                if not preview:
-                    continue
-                locked, ok = _acquire_order_write_lock(
-                    SubcontractOrder, oid, preview.status,
-                    [selectinload(SubcontractOrder.items),
-                     selectinload(SubcontractOrder.issue_orders),
-                     selectinload(SubcontractOrder.receive_orders)],
-                )
-                if not ok or not locked:
+            # Acquire all locks in one transaction. The per-document SQLite lock
+            # helper starts a new transaction and cannot be called once per row here.
+            db.session.rollback()
+            query = SubcontractOrder.query.filter(SubcontractOrder.id.in_(ids)).order_by(SubcontractOrder.id)
+            if db.engine.dialect.name == 'sqlite':
+                db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            else:
+                query = query.with_for_update()
+            orders = {order.id: order for order in query.options(
+                selectinload(SubcontractOrder.items),
+                selectinload(SubcontractOrder.issue_orders),
+                selectinload(SubcontractOrder.receive_orders),
+            ).populate_existing().all()}
+            for oid in ids:
+                order = orders.get(oid)
+                if order is None:
                     db.session.rollback()
-                    return api_error(f'委外单 {preview.order_no} 状态已变更，请刷新后重试', 409)
-                order = locked
+                    return api_error('选中的委外单已不存在，请刷新后重试', 409)
                 old_status = order.status
                 if old_status == status:
-                    db.session.rollback()
                     continue
-                # PC-P0-06：批量改状态必须执行与单据状态机一致的门禁，禁止绕过发料/收货/完结校验
-                if old_status == 'completed' and status in {'pending', 'cancelled'}:
+                if old_status == 'completed':
                     db.session.rollback()
                     return api_error(f'委外单 {order.order_no} 已完结，不能直接改为当前目标状态，请先执行反完结')
+                if old_status == 'cancelled' and status in {'processing', 'completed'}:
+                    db.session.rollback()
+                    action = '开始加工' if status == 'processing' else '完结'
+                    return api_error(f'委外单 {order.order_no} 已取消，不能直接{action}')
                 if status in {'pending', 'cancelled'} and (order.issue_orders or order.receive_orders):
                     db.session.rollback()
-                    return api_error(f'委外单 {order.order_no} 已有关联发料单或收货单，不能改为 {status}')
+                    action = '待处理' if status == 'pending' else '已取消'
+                    return api_error(f'委外单 {order.order_no} 已有关联发料单或收货单，不能改为{action}')
                 if status == 'processing' and not order.items:
                     db.session.rollback()
                     return api_error(f'委外单 {order.order_no} 缺少产品明细，不能进入加工中')
+                changes.append((order, old_status))
+
+            for order, old_status in changes:
+                oid = order.id
                 SubcontractProgress.query.filter_by(subcontract_order_id=oid, process_type='auto_receipt_close').delete()
                 order.status = status
-                db.session.commit()
-                updated += 1
-                updated_records.append((order.id, order.order_no, old_status, status))
+                db.session.add(OperationLog(
+                    user_id=current_user.id, operation_type='批量更新委外单状态',
+                    operation_content=f'委外单：{order.order_no} ({old_status} -> {status})',
+                    target_type='subcontract', target_id=oid, ip_address=get_request_ip(),
+                ))
+                stage_order_audit('batch_update_subcontract_status', order, target_type='subcontract',
+                                  old={'status': old_status}, new={'status': status},
+                                  reason='批量更新委外单状态')
+            db.session.commit()
         except Exception as e:
             db.session.rollback()
             app.logger.error(f"数据库操作失败: {e}")
             return jsonify({"status": "error", "msg": "操作失败"}), 500
-        for order_id, order_no, old_status, new_status in updated_records:
-            log_operation('批量更新委外单状态', f'委外单：{order_no} ({old_status} -> {new_status})', 'subcontract', order_id)
-            log_audit(
-                'batch_update_subcontract_status', 'subcontract', order_id,
-                target_name=order_no,
-                old_data={'status': old_status},
-                new_data={'status': new_status},
-                reason='批量更新委外单状态',
-            )
+        updated = len(changes)
         return jsonify({'status': 'success', 'count': updated, 'msg': f'状态更新成功，共处理 {updated} 条'})
 
     @app.route('/subcontract/export')
