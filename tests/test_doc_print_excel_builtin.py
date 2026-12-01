@@ -301,3 +301,25 @@ def test_ensure_skips_missing_table_and_db(tmp_path):
         "SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     conn.close()
     assert tables == []
+
+@pytest.mark.parametrize(('code', 'status', 'label'), [
+    ('transfer', 'pending', '草稿'), ('transfer', 'completed', '已完成'),
+    ('check', 'pending', '草稿'), ('requisition', 'pending', '草稿'),
+    ('adjustment', 'pending', '草稿'), ('adjustment', 'cancelled', '已撤回'),
+    ('subcontract', 'pending', '待处理'), ('subcontract', 'processing', '加工中'),
+    ('subcontract', 'cancelled', '已取消'),
+    ('subcontract_issue', 'pending', '待发料'), ('subcontract_issue', 'completed', '已发料'),
+    ('subcontract_receive', 'pending', '待入库'), ('subcontract_receive', 'completed', '已入库'),
+    ('after_sale_out', 'pending', '待完成'),
+])
+def test_printed_status_uses_document_business_label(tmp_path, monkeypatch, code, status, label):
+    monkeypatch.setattr(dpe, 'resolve_excel_template', lambda *args: None)
+    order = _fake_order(status=status, items=[])
+    output, _ = dpe.render_doc_excel_print(code, order, static_folder=str(tmp_path), preserve_layout=True)
+    book = load_workbook(output, read_only=True)
+    try:
+        values = [cell for row in book.active.values for cell in row]
+        assert label in values and status not in values
+    finally:
+        book.close()
+    assert order.status == status

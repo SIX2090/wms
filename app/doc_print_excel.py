@@ -796,8 +796,18 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     overrides = {}
     if target_code == 'opening_stock':
         overrides['total_amount'] = sum(line.amount or 0 for line in order.lines)
-    if target_code == 'adjustment' and order.status == 'cancelled':
-        overrides['status'] = '已撤回'
+    if target_code in ('transfer', 'check', 'requisition', 'adjustment'):
+        from app import _print_status_label
+        status = getattr(order, 'status', None)
+        overrides['status'] = '已撤回' if target_code == 'adjustment' and status == 'cancelled' else _print_status_label(status)
+    if target_code in ('subcontract', 'subcontract_issue', 'subcontract_receive'):
+        from app import _subcontract_status_label, _subcontract_issue_status_label, _subcontract_receive_status_label
+        status_label = {
+            'subcontract': _subcontract_status_label,
+            'subcontract_issue': _subcontract_issue_status_label,
+            'subcontract_receive': _subcontract_receive_status_label,
+        }[target_code]
+        overrides['status'] = status_label(getattr(order, 'status', None))
     if target_code == 'after_sale_out':
         status = getattr(order, 'status', None)
         overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
