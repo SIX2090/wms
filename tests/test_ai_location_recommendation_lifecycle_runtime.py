@@ -90,6 +90,19 @@ function expectResult(code) {
         await respond(old, recommendation('M7'));
         expectResult('M7');
         break;
+    case 'same_bin_in_two_warehouses': {
+        const locations = [
+            {warehouse_id: 1, warehouse_name: '甲仓', location: 'A-01', quantity: 1, score: 81},
+            {warehouse_id: 2, warehouse_name: '乙仓', location: 'A-01', quantity: 2, score: 68},
+        ];
+        await respond(old, {...recommendation('M7'), current_locations: locations, recommendations: locations});
+        expectResult('M7');
+        for (const section of ['#currentLocations', '#recommendationsArea']) {
+            assert.match(field(section).html, /甲仓 \/ A-01/);
+            assert.match(field(section).html, /乙仓 \/ A-01/);
+        }
+        break;
+    }
     case 'switch_after_success':
         await respond(old, recommendation('M7'));
         expectResult('M7');
@@ -150,7 +163,7 @@ function expectResult(code) {
 
 
 @pytest.mark.parametrize('scenario', [
-    'normal', 'switch_after_success', 'switch_pending', 'clear_pending',
+    'normal', 'same_bin_in_two_warehouses', 'switch_after_success', 'switch_pending', 'clear_pending',
     'late_success', 'late_business_error', 'late_network_error',
     'same_material_reselected', 'same_material_requested_again', 'failure_then_retry',
 ])

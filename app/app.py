@@ -29801,7 +29801,9 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     # `business_type=采购退货出库` 这类出库值会被静默重置为空（用户连想
     # 单独看出库某类型都做不到）。入库报表只会用入库值、出库报表只会用
     # 出库值，合并白名单不会让两者串味（各自 WHERE 仍按类型等值过滤）。
-    if raw_business_type not in REPORT_BUSINESS_TYPE_WHITELIST:
+    # 只有全部出库明细可以跨业务类型，领料专用报表仍沿用历史口径。
+    all_out_types = report_type == 'out_detail' and raw_business_type == 'all'
+    if not all_out_types and raw_business_type not in REPORT_BUSINESS_TYPE_WHITELIST:
         raw_business_type = ''
     if report_type == 'requisition_detail':
         raw_business_type = ''
@@ -30918,9 +30920,9 @@ def _filtered_out_detail_query(filters):
         .outerjoin(Unit, Material.unit_id == Unit.id)
     # BUG-2026-09-22-013：业务类型隔离（默认领料口径，显式传值时按值过滤）
     out_business_type = (filters.get('business_type') or '').strip()
-    if out_business_type:
+    if out_business_type and out_business_type != 'all':
         query = query.filter(OutOrder.business_type == out_business_type)
-    else:
+    elif not out_business_type:
         # 默认按「排除已知非领料类型」而非「只放行领料类型」实现。
         # 白名单式（只 OR 出 '领料单'/'Android扫码出库'/NULL）在其他域出现
         # business_type 脏值时会**静默漏数**——实测 `verify_bug_2026_08_02_018`
@@ -33533,7 +33535,7 @@ def _sql_paged_subcontract_report(filters):
             'order_url': _report_detail_url('subcontract_detail', order_id),
             'date': order_date.strftime('%Y-%m-%d') if order_date else '',
             'supplier': supplier_name or '',
-            'status': STATUS_LABELS.get(status_raw, status_raw),
+            'status': _subcontract_status_label(status_raw),
             'issue_qty': issued.get(order_id, '0') if issued is not None else issue_qty,
             'receive_qty': received.get(order_id, '0') if received is not None else receive_qty,
             'remark': remark or '',
@@ -36606,7 +36608,7 @@ def api_recommend_location():
 """
     if current_dist:
         for cd in current_dist:
-            prompt += f"- {cd['location']}：{cd['quantity']}{material.unit.name if material.unit else ''}\n"
+            prompt += f"- {cd['warehouse_name'] or cd['warehouse_id']} / {cd['location']}：{cd['quantity']}{material.unit.name if material.unit else ''}\n"
     else:
         prompt += "暂无库存分布\n"
     
@@ -36614,7 +36616,7 @@ def api_recommend_location():
 【推荐库位】（按评分排序）
 """
     for i, rec in enumerate(top_recommendations, 1):
-        prompt += f"{i}. {rec['location']}（评分{rec['score']}，当前存放{rec['material_count']}种物料，总库存{rec['total_qty']}）\n"
+        prompt += f"{i}. {rec['warehouse_name'] or rec['warehouse_id']} / {rec['location']}（评分{rec['score']}，当前存放{rec['material_count']}种物料，总库存{rec['total_qty']}）\n"
     
     prompt += """
 请生成简洁的库位优化建议（150字内），包括：

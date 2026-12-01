@@ -1418,8 +1418,10 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_issue_detail_fragment(id):
         from app import SubcontractIssue
+        from markupsafe import escape as html_escape
         issue = SubcontractIssue.query.get_or_404(id)
         rows = [
+            f'<p class="mb-2">发料单号：{html_escape(issue.issue_no)}</p>',
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
             '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">数量</th><th>单位</th><th>备注</th></tr></thead><tbody>'
         ]
@@ -2160,8 +2162,10 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_receive_detail_fragment(id):
         from app import SubcontractReceive
+        from markupsafe import escape as html_escape
         receive = SubcontractReceive.query.get_or_404(id)
         rows = [
+            f'<p class="mb-2">收货单号：{html_escape(receive.receive_no)}</p>',
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
             '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">收货数量</th><th class="text-end">报废数量</th><th>单位</th><th class="text-end">单位加工费</th><th class="text-end">加工费金额</th></tr></thead><tbody>'
         ]

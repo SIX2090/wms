@@ -63,3 +63,38 @@ readonly=false;docType='transfer';assert.match(rowCells({unit_id:2}),/class="uni
     result = subprocess.run([node,'-e',script,json.dumps(str(ROOT/'app/templates/document_table_form.html'))],
                             capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+def test_inventory_check_reopens_zero_book_stock_without_filling_an_uncounted_line():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required')
+    script = r'''
+const fs = require('node:fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync(JSON.parse(process.argv[1]), 'utf8');
+const docType = 'check', hasCountedByCol = false;
+const fields = new Map();
+const row = { dataset: {}, querySelector(name) {
+    if (!fields.has(name)) fields.set(name, { value: '' });
+    return fields.get(name);
+}};
+const document = { getElementById: () => ({ insertRow: () => row }) };
+function rowCells() { return ''; }
+function findMaterialByCode() { return null; }
+function bindRowEvents() {}
+function renumberRows() {}
+eval(source.slice(source.indexOf('function formatQty('), source.indexOf('function getMaterialUnit(')) +
+     source.slice(source.indexOf('function createRow('), source.indexOf('function bindRowEvents(')));
+const value = name => fields.get(name).value;
+createRow({ material_id: 1, stock: 0, system_stock: '0', actual_stock: 0 });
+assert.equal(value('.material-stock'), '0');
+assert.equal(value('.system-stock'), '0');
+assert.equal(value('.actual-stock'), '');
+createRow({ material_id: 1, stock: 2, system_stock: 2, actual_stock: 0, counted_at: '10:00' });
+assert.equal(value('.system-stock'), '2');
+assert.equal(value('.actual-stock'), '0');
+'''
+    result = subprocess.run([node, '-e', script,
+                             json.dumps(str(ROOT / 'app/templates/document_table_form.html'))],
+                            capture_output=True, text=True, encoding='utf-8', timeout=20)
+    assert result.returncode == 0, result.stderr

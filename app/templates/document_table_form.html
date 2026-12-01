@@ -601,9 +601,9 @@ function createRow(item) {
         row.querySelector('.material-unit').value = item.unit || '';
         row.querySelector('.unit-id').value = item.unit_id || '';
         row.querySelector('.material-stock') && (row.querySelector('.material-stock').value =
-            docType === 'check' && !Number(item.stock) ? '' : formatQty(item.stock));
+            docType === 'check' && !Number.isFinite(parseFloat(item.stock)) ? '' : formatQty(item.stock));
         if (docType === 'check') {
-            row.querySelector('.system-stock').value = Number(item.system_stock) ? formatQty(item.system_stock) : '';
+            row.querySelector('.system-stock').value = Number.isFinite(parseFloat(item.system_stock)) ? formatQty(item.system_stock) : '';
             const counted = Boolean(item.counted_at || item.counted_by_name || Number(item.difference));
             row.querySelector('.actual-stock').value = counted ? formatQty(item.actual_stock) : '';
             row.dataset.counted = String(counted);

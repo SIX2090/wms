@@ -355,6 +355,11 @@ function generateRecommendation() {
     });
 }
 
+function warehouseLocationLabel(entry) {
+    const warehouse = entry.warehouse_name || (entry.warehouse_id ? `仓库 ${entry.warehouse_id}` : '未知仓库');
+    return `${warehouse} / ${entry.location}`;
+}
+
 function renderResult(data) {
     // 物料信息
     $('#statCode').text(data.material.code);
@@ -371,7 +376,7 @@ function renderResult(data) {
     if (currentLocs.length > 0) {
         $('#currentLocations').html(
             currentLocs.map(loc => 
-                `<span class="location-pill">${escapeHtml(loc.location)}：${escapeHtml(loc.quantity)}${escapeHtml(data.material.unit)}</span>`
+                `<span class="location-pill">${escapeHtml(warehouseLocationLabel(loc))}：${escapeHtml(loc.quantity)}${escapeHtml(data.material.unit)}</span>`
             ).join('')
         );
         $('#currentLocationCard').show();
@@ -391,7 +396,7 @@ function renderResult(data) {
                 <div class="recommend-card">
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
-                            <strong class="fs-5">${idx + 1}. ${escapeHtml(rec.location)}</strong>
+                            <strong class="fs-5">${idx + 1}. ${escapeHtml(warehouseLocationLabel(rec))}</strong>
                             <span class="score-badge ${scoreClass} ms-2">${escapeHtml(rec.score)}分</span>
                         </div>
                     </div>

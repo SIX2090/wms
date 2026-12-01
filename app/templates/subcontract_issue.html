@@ -426,6 +426,11 @@ function showDetail(id) {
     });
 }
 
+{% set detail_id = request.args.get('detail_id')|int %}
+{% if detail_id %}
+$(function () { showDetail({{ detail_id|tojson }}); });
+{% endif %}
+
 // 完成发料
 function completeIssue(id, button) {
     return WMS.runDocumentAction('completeIssue', function() {

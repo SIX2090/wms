@@ -248,3 +248,37 @@ class TestWhitelistAndConstants:
         html = client.get("/report/view/out_detail").get_data(as_text=True)
         assert "全部领料类型" in html, "出库明细报表缺少业务类型筛选控件"
         assert "采购退货出库" in html
+
+    def test_all_outbound_view_and_excel_include_each_completed_business_type(self):
+        from io import BytesIO
+        from bs4 import BeautifulSoup
+        from openpyxl import load_workbook
+
+        with app_module.app.app_context():
+            _reset_db()
+            _seed()
+            _make_out_order("OUT-REQ-1", "领料单", 7.0)
+            _make_out_order("PR-RET-1", "采购退货出库", 4.0)
+            client = _client()
+            _make_out_order("OUT-SALES-1", "销售出库", 3.0)
+            pending = _make_out_order("OUT-DRAFT-1", "其他出库", 100.0)
+            pending.status = "pending"
+            db.session.commit()
+            html = client.get("/report/view/out_detail").get_data(as_text=True)
+            options = BeautifulSoup(html, "html.parser").select("#business_type option")
+            assert options[0]["value"] == "all" and options[0].text == "全部出库类型"
+            results = _query(client, business_type="all")
+            report_rows = {row["order_no"]: row for row in results["data"]}
+            assert set(report_rows) == {"OUT-REQ-1", "PR-RET-1", "OUT-SALES-1"}
+            assert float(results["summary"]["quantity"]) == 14
+            assert [row["order_no"] for row in _query(client, business_type="requisition")["data"]] == ["OUT-REQ-1"]
+            assert [row["order_no"] for row in _query(client, "requisition_detail", business_type="all")["data"]] == ["OUT-REQ-1"]
+
+            export = client.get("/report/api/out_detail", query_string={
+                "warehouse_id": _IDS["warehouse_id"], "start_date": TODAY, "end_date": TODAY,
+                "business_type": "all", "export": "excel",
+            })
+        assert export.status_code == 200
+        lines = list(load_workbook(BytesIO(export.data)).active.values)
+        actual = [cell for line in lines for cell in line if cell in report_rows]
+        assert actual == [row["order_no"] for row in results["data"]]

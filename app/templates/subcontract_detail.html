@@ -265,6 +265,12 @@
                 </thead>
                 <tbody>
                     {% for issue in order.issue_orders %}
+                    <tr>
+                        <th colspan="7" scope="rowgroup">
+                            <a href="{{ url_for('subcontract_issue_list', search=issue.issue_no, detail_id=issue.id, embedded=request.args.get('embedded')) }}">{{ issue.issue_no }}</a>
+                            <span class="ms-2">{{ '已发料' if issue.status == 'completed' else '待发料' }}</span>
+                        </th>
+                    </tr>
                     {% for item in issue.items %}
                     <tr>
                         <td class="text-center"><span class="row-num">{{ loop.index }}</span></td>
@@ -310,6 +316,12 @@
                 </thead>
                 <tbody>
                     {% for receive in order.receive_orders %}
+                    <tr>
+                        <th colspan="7" scope="rowgroup">
+                            <a href="{{ url_for('subcontract_receive_list', search=receive.receive_no, detail_id=receive.id, embedded=request.args.get('embedded')) }}">{{ receive.receive_no }}</a>
+                            <span class="ms-2">{{ '已入库' if receive.status == 'completed' else '待入库' }}</span>
+                        </th>
+                    </tr>
                     {% for item in receive.items %}
                     <tr>
                         <td class="text-center"><span class="row-num">{{ loop.index }}</span></td>
