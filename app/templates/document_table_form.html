@@ -443,8 +443,8 @@ function getMaterialUnit(material) {
     return typeof material.unit === 'object' ? (material.unit.name || '') : material.unit;
 }
 function getMaterialUnitId(material) {
-    if (!material || !material.unit) return '';
-    return typeof material.unit === 'object' ? (material.unit.id || '') : '';
+    if (!material) return '';
+    return material.unit_id || (material.unit && material.unit.id) || '';
 }
 function findMaterialByCode(code) {
     const normalized = String(code || '').trim().toLowerCase();
@@ -800,13 +800,21 @@ function calcTotal() {
     });
     document.getElementById('totalQty').textContent = docType === 'check' ? formatQty(total) : total.toFixed(2);
 }
-function showDropdown(row, showAll) {
+function showDropdown(row, showAll, candidates) {
     const input = row.querySelector('.material-code');
     const dropdown = row.querySelector('.material-dropdown');
     if (!dropdown) return;
     const keyword = input.value.toLowerCase().trim();
     if (activeDropdown && activeDropdown !== dropdown) activeDropdown.style.display = 'none';
-    const filtered = materials.filter(function(m) {
+    if (arguments.length < 3 && WMS.materialCache?.search) {
+        dropdown.style.display = 'none';
+        WMS.materialCache.search(materials, input, function(items) {
+            if (docType === 'bom' && items) refreshUnits();
+            showDropdown(row, showAll, items);
+        });
+        return;
+    }
+    const filtered = candidates || materials.filter(function(m) {
         return showAll || String(m.code||'').toLowerCase().includes(keyword) || String(m.brand||'').toLowerCase().includes(keyword) || String(m.name||'').toLowerCase().includes(keyword) || String(m.spec||'').toLowerCase().includes(keyword);
     });
     if (!filtered.length) { dropdown.style.display = 'none'; return; }
@@ -828,6 +836,7 @@ function showDropdown(row, showAll) {
     activeDropdown = dropdown;
 }
 function hideDropdown() {
+    WMS.materialCache?.cancelSearch?.(materials);
     if (activeDropdown) {
         activeDropdown.style.display = 'none';
         activeDropdown = null;
@@ -1251,6 +1260,7 @@ function findEmptyRow() {
     return null;
 }
 function refreshMaterials() {
+    if (typeof docType !== 'undefined' && docType === 'bom') refreshUnits();
     return WMS.materialCache.refresh(materials, WMS.materialCache.warehouseFromForm()).then(function(applied) {
         if (applied) showToast('物料列表已刷新', 'success');
     }).catch(function(err) { showToast('刷新失败：' + err.message, 'danger'); });
@@ -1365,7 +1375,7 @@ document.addEventListener('DOMContentLoaded', function() {
             masterBc.onmessage = function(event) {
                 const type = event.data && event.data.type;
                 if (type === 'unit_updated') {
-                    refreshUnits();
+                    if (docType !== 'bom') refreshUnits();
                     refreshMaterials();
                 }
                 if (type === 'warehouse_updated') refreshWarehouses();

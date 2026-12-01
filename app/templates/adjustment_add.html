@@ -562,7 +562,7 @@ function calcTotal() {
     document.getElementById('totalQty').textContent = total.toFixed(2);
 }
 
-function showDropdown(row, showAll) {
+function showDropdown(row, showAll, candidates) {
     if (readonly) return;
     const input = row.querySelector('.material-code');
     const dropdown = row.querySelector('.material-dropdown');
@@ -572,7 +572,14 @@ function showDropdown(row, showAll) {
         activeDropdown.style.display = 'none';
     }
 
-    const filtered = materials.filter(function(m) {
+    if (arguments.length < 3 && WMS.materialCache?.search) {
+        dropdown.style.display = 'none';
+        WMS.materialCache.search(materials, input, function(items) {
+            showDropdown(row, showAll, items);
+        });
+        return;
+    }
+    const filtered = candidates || materials.filter(function(m) {
         return showAll ||
             String(m.code || '').toLowerCase().includes(keyword) ||
             String(m.name || '').toLowerCase().includes(keyword) ||
@@ -610,6 +617,7 @@ function showDropdown(row, showAll) {
 }
 
 function hideDropdown() {
+    WMS.materialCache?.cancelSearch?.(materials);
     if (activeDropdown) {
         activeDropdown.style.display = 'none';
         activeDropdown = null;

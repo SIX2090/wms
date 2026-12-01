@@ -490,10 +490,14 @@ function bindRow(row) {
         if (WMS.MaterialPicker.handleKeydown(event, dropdown, function(item) {
             selectMaterial(row, item.dataset.code);
         })) {
-            if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) activeDropdown = null;
+            if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+                activeDropdown = null;
+                WMS.materialCache?.cancelSearch?.(materials);
+            }
             return;
         }
         if (event.key === 'Escape') {
+            WMS.materialCache?.cancelSearch?.(materials);
             row.querySelector('.material-dropdown').style.display = 'none';
             activeDropdown = null;
         }
@@ -506,7 +510,7 @@ function bindRow(row) {
     });
 }
 
-function showDropdown(row, showAll = false) {
+function showDropdown(row, showAll = false, candidates) {
     const input = row.querySelector('.material-code');
     const dropdown = row.querySelector('.material-dropdown');
     const keyword = input.value.toLowerCase().trim();
@@ -515,7 +519,14 @@ function showDropdown(row, showAll = false) {
         activeDropdown.style.display = 'none';
     }
 
-    const filtered = materials.filter(m =>
+    if (arguments.length < 3 && WMS.materialCache?.search) {
+        dropdown.style.display = 'none';
+        WMS.materialCache.search(materials, input, function(items) {
+            showDropdown(row, showAll, items);
+        });
+        return;
+    }
+    const filtered = candidates || materials.filter(m =>
         showAll ||
         String(m.code || '').toLowerCase().includes(keyword) ||
         String(m.name || '').toLowerCase().includes(keyword) ||
@@ -533,7 +544,7 @@ function showDropdown(row, showAll = false) {
             <span class="dropdown-code">${escapeHtml(m.code || '')}</span> - <span class="dropdown-name">${escapeHtml(m.name || '')}</span>
             <span class="dropdown-spec">${escapeHtml(m.brand || '')}</span>
             <span class="dropdown-spec">${escapeHtml(m.spec || '')}</span>
-            <span class="dropdown-unit">${escapeHtml(m.unit ? (m.unit.name || '') : '')}</span>
+            <span class="dropdown-unit">${escapeHtml(typeof m.unit === 'string' ? m.unit : m.unit?.name || '')}</span>
         </div>
     `).join('');
 
@@ -556,7 +567,8 @@ function selectMaterial(row, code) {
     row.querySelector('.material-brand').value = material.brand || '';
     row.querySelector('.material-name').value = material.name;
     row.querySelector('.material-spec').value = material.spec || '';
-    row.querySelector('.material-unit').value = material.unit ? material.unit.name : '';
+    const unit = material.unit;
+    row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : unit?.name || '';
     row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toFixed(2) : '0.00';
     if (row.querySelector('.material-price').value === '') {
         row.querySelector('.material-price').value = material.price || 0;
