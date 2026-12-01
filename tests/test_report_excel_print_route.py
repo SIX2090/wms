@@ -83,9 +83,15 @@ def test_warehouse_required():
     assert resp.get_json()['msg'] == '请选择仓库'
 
 
+def _warehouse_id():
+    with m.app.app_context():
+        return m.Warehouse.query.filter_by(code='WH001').one().id
+
+
 def test_inventory_report_print_excel_e2e():
     client = _client()
-    resp = client.get('/report/inventory/print_excel')
+    selected = {'warehouse_id': _warehouse_id()}
+    resp = client.get('/report/inventory/print_excel', query_string=selected)
     assert resp.status_code == 200
     assert resp.headers['Content-Type'].startswith(
         'application/vnd.openxmlformats-officedocument')
@@ -105,7 +111,7 @@ def test_inventory_report_print_excel_e2e():
         assert rows[0].excel_template_path.startswith(
             '/static/uploads/print_templates/builtin_report_inventory')
     # 第二次打印不重复登记
-    resp2 = client.get('/report/inventory/print_excel')
+    resp2 = client.get('/report/inventory/print_excel', query_string=selected)
     assert resp2.status_code == 200
     with m.app.app_context():
         assert m.ExcelPrintTemplate.query.filter_by(
@@ -117,10 +123,8 @@ def test_truncated_ledger_never_generates_a_print_file(monkeypatch):
     monkeypatch.setattr(m, '_collect_report_export_rows',
                         lambda *args: ([{'field': 'code', 'title': '编码'}],
                                        [{'code': 'M-001'}], True, 2))
-    with m.app.app_context():
-        warehouse_id = m.Warehouse.query.filter_by(code='WH001').one().id
     response = client.get('/report/ledger/print_excel', query_string={
-        'material_code': 'M-001', 'warehouse_id': warehouse_id})
+        'material_code': 'M-001', 'warehouse_id': _warehouse_id()})
     assert response.status_code == 400
     assert '缩小筛选范围' in response.get_json()['msg']
     with m.app.app_context():
@@ -129,7 +133,8 @@ def test_truncated_ledger_never_generates_a_print_file(monkeypatch):
 
 def test_doc_print_templates_report_json():
     client = _client()
-    client.get('/report/inventory/print_excel')  # 触发自动登记
+    printed = client.get('/report/inventory/print_excel', query_string={'warehouse_id': _warehouse_id()})
+    assert printed.status_code == 200  # 模板在成功打印时自动登记
     resp = client.get('/doc_print_templates/report_inventory.json')
     assert resp.status_code == 200
     data = resp.get_json()
