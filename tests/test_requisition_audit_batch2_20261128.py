@@ -99,6 +99,7 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     historical_warehouses = rview_body.split('historical_warehouses = (', 1)[1].split('departments =', 1)[0]
     assert "report_type in ('in_detail'," in historical_warehouses
     assert 'or report_type in _OUT_DETAIL_REPORTS' in historical_warehouses
+    assert 'or report_type in _PURCHASE_ONLY_REPORTS' in historical_warehouses
     assert 'get_warehouse_query_options() if historical_warehouses' in historical_warehouses
 
     _, inout_body = _get_func(REPORT_PY, "report_inout_print")
@@ -111,7 +112,8 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     assert "默认显示已完成的全部出库单" in rv_html
     assert '<option value="all">全部出库类型</option>' in rv_html
     assert "{% if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}" in rv_html
-    assert "report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or is_purchase_order_report" in rv_html
+    warehouse_options = rv_html.split('{% for w in warehouses %}', 1)[1].split('{% endfor %}', 1)[0]
+    assert "{% if w.status != 'active' %}（已停用）{% endif %}" in warehouse_options
     assert "'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_order_execution'" in rv_html
     assert "['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'].includes(reportType)" in rv_html
 
