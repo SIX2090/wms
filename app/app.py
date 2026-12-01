@@ -36702,13 +36702,35 @@ def api_demand_forecast():
     forecast_days = data.forecast_days
     category = data.category
     
+    from services.demand_forecast_history import demand_forecast_history
+
     # PC-P1-15：过滤停用物料并按编码稳定排序，汇总仓库级库存（A11/R2）
     materials_query = Material.query.filter(db.or_(Material.status.is_(None), Material.status != 'inactive'))
     if category:
         materials_query = materials_query.filter(Material.category.has(MaterialCategory.name == category))
-    materials = materials_query.order_by(Material.code.asc(), Material.id.asc()).limit(100).all()
-    
-    if not materials:
+
+    history_days = 180
+    history_start = date.today() - timedelta(days=history_days)
+    history = demand_forecast_history(history_start)
+    # 先找有实际净消耗的物料，再保留原有的 50 项预测上限。
+    selected_materials = (
+        materials_query.with_entities(Material.id)
+        .join(history, Material.id == history.c.material_id)
+        .group_by(Material.id, Material.code)
+        .order_by(Material.code.asc(), Material.id.asc())
+        .limit(50)
+        .cte('forecast_materials')
+    )
+    history_rows = (
+        db.session.query(Material, history.c.day, history.c.quantity)
+        .options(joinedload(Material.category), joinedload(Material.unit))
+        .select_from(Material)
+        .join(selected_materials, Material.id == selected_materials.c.id)
+        .join(history, Material.id == history.c.material_id)
+        .order_by(Material.code.asc(), Material.id.asc(), history.c.day)
+        .all()
+    )
+    if not history_rows and materials_query.with_entities(Material.id).first() is None:
         return jsonify({'status': 'success', 'forecasts': [], 'msg': '没有符合筛选条件的启用物料，暂无法生成需求预测。'})
     
     # 获取分类列表
@@ -36717,29 +36739,14 @@ def api_demand_forecast():
     ).filter(MaterialCategory.name != '').distinct().all()
     category_list = [c[0] for c in categories]
     
-    # 历史数据周期
-    history_days = 180
-    history_start = date.today() - timedelta(days=history_days)
-    stock_by_material = get_all_warehouses_stock_quantities()
+    stock_by_material = get_all_warehouses_stock_quantities() if history_rows else {}
     
     forecasts = []
-    
-    for material in materials[:50]:  # 限制处理数量，避免超时
-        # PC-P1-15：仅统计真实消耗出库（排除内部仓间调拨 transfer_out）
-        out_transactions = StockTransaction.query.filter(
-            StockTransaction.material_id == material.id,
-            StockTransaction.transaction_type.in_(['out', 'adjustment_out']),
-            StockTransaction.created_at >= history_start
-        ).all()
-        
-        if not out_transactions:
-            continue
-        
-        # 按日统计出库量
-        daily_out = {}
-        for txn in out_transactions:
-            day = txn.created_at.date()
-            daily_out[day] = daily_out.get(day, 0) + abs(txn.quantity)
+    daily_by_material = {}
+    for material, day, quantity in history_rows:
+        daily_by_material.setdefault(material, {})[day] = float(quantity)
+
+    for material, daily_out in daily_by_material.items():
         
         # 计算统计指标
         days_with_out = len(daily_out)
