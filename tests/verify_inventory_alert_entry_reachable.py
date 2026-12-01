@@ -89,12 +89,17 @@ def test_t2_alert_page_renders_when_enabled():
     client = _login_client()
     with app_module.app.app_context():
         app_module.set_system_setting("inventory_alert_enabled", "1")
+        for code, stock in (("ALERT-LOW", 4), ("ALERT-DANGER", 6)):
+            db.session.add(app_module.Material(
+                code=code, name=code, stock=stock, min_stock=5, reorder_point=7,
+            ))
         db.session.commit()
 
     resp = client.get("/alert")
     assert resp.status_code == 200, f"/alert -> {resp.status_code}"
     body = resp.get_data(as_text=True)
     assert "库存预警" in body, "预警页缺少标题「库存预警」"
+    assert "最低库存预警（含等于）" in body and "安全库存预警（含等于）" in body
     assert "低于最低库存" in body and "低于安全库存" in body, (
         "预警页应同时呈现 low（低于最低库存）与 danger（低于安全库存）两档"
     )
