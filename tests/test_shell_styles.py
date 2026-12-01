@@ -39,6 +39,19 @@ def test_shell_styles_preserve_every_rule_and_order():
         'input,textarea{-webkit-user-select:auto;-moz-user-select:auto;-ms-user-select:auto;user-select:auto;}'
     ), 1)
     original = original.replace(tab_focus, '', 1)
+    # Reverse only the viewport adjustments for the inventory flyout.
+    flyout_changes = (
+        ('.sidebar.module-flyout{position:absolute;top:var(--module-flyout-top,0px);',
+         '.sidebar.module-flyout{position:absolute;top:0;'),
+        ('width:245px;max-width:calc(100vw-var(--sidebar-width)-16px);', 'width:245px;'),
+        ("content:'';position:absolute;top:calc(14px-var(--module-flyout-top,0px));",
+         "content:'';position:absolute;top:14px;"),
+        ('.sidebar.module-flyout{position:static;width:auto;max-width:none;',
+         '.sidebar.module-flyout{position:static;width:auto;'),
+    )
+    for updated, previous in flyout_changes:
+        assert original.count(updated) == 1
+        original = original.replace(updated, previous, 1)
     assert hashlib.sha256(original.encode()).hexdigest() == '04b9a0c0f13a44ec6336fa374a107c1f56a03596c709a60aad0291d9fe4bad23'
     assert '{{' not in css and '{%' not in css
     assert 'url(' not in css  # No relative resource paths to change meaning after extraction.
