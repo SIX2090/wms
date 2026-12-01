@@ -176,8 +176,7 @@ def register_inventory_alert_routes(app):
         normal_stock = []
         alert_materials = []
 
-        # 搜索别名表：除统一后的正式叫法外，保留历史叫法作为**输入别名**，
-        # 避免老用户按旧词搜索搜不到（输出文案一律走 status_labels 的正式叫法）。
+        # 分组关键词兼容历史叫法。精确的阈值描述只匹配物料行上的实际状态。
         # 正式叫法见 Material 模型 docstring 的「库存阈值命名约定」。
         status_terms = {
             'low': {'low', '最低', '低于最低库存', '低于最小库存', '库存不足', '不足'},
@@ -185,14 +184,8 @@ def register_inventory_alert_routes(app):
             'normal': {'normal', '正常', '库存正常'},
             'disabled': {'disabled', 'ignore', '忽略', '不预警', '无需预警', '未启用预警'},
         }
-        status_labels = {
-            'low': '低于最低库存',
-            'danger': '低于安全库存',
-            'normal': '正常',
-            'disabled': '未启用预警',
-        }
         search_status = ''
-        if search:
+        if search and search not in ('低于最低库存', '等于最低库存', '低于安全库存', '等于安全库存'):
             search_lower = search.lower()
             for key, terms in status_terms.items():
                 if any(search_lower == term.lower() or search_lower in term.lower() or term.lower() in search_lower for term in terms):
@@ -252,7 +245,7 @@ def register_inventory_alert_routes(app):
                     str(material.spec or ''),
                     str(material.category.name if material.category else ''),
                     str(material.supplier.name if material.supplier else ''),
-                    status_labels[alert_status],
+                    display_item['status_label'],
                     alert_status,
                 ]).lower()
                 include_item = include_item and (search.lower() in haystack or search_status == alert_status)

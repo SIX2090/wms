@@ -34,6 +34,14 @@ def test_inventory_alert_status_label(menu_documents):
         assert rows == {code: expected[code] for code in codes}
         assert '含等于' in page.select_one(f'option[value="{status}"]').text or status == 'normal'
 
+    for code, label in expected.items():
+        if label == '正常':
+            continue
+        page = soup(client.get('/alert', query_string={**scope, 'search': label}))
+        codes = [cells[2].get_text(strip=True) for row in page.select('tbody tr')
+                 if len(cells := row.find_all('td')) >= 10]
+        assert codes == [code], (label, codes)
+
     response = client.get('/report/stock/print', query_string={'warehouse_id': ids['warehouses'][1]})
     assert response.status_code == 200
     sheet = load_workbook(BytesIO(response.data), read_only=True).active
