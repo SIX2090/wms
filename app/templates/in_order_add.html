@@ -2,8 +2,10 @@
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% set uses_list_cache = true %}
+{% set can_create_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 
 {% block title %}{{ page_title or '新增采购入库单' }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_create_in %} wms-no-global-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
@@ -23,7 +25,7 @@
 {% endblock %}
 
 {% block content %}
-{% if is_other_in %}
+{% if is_other_in and can_create_in %}
 {% with has_complete_action=true, return_list_url=return_list_url or '/other_in_order', order_id=order_id, order_no=order_no %}
 {% include "_other_order_toolbar.html" %}
 {% endwith %}
@@ -38,11 +40,11 @@
     </div>
     {% else %}
     <div class="d-flex gap-2 wms-entry-secondary-actions">
-        {% if business_type == '采购入库' %}
+        {% if can_create_in and business_type == '采购入库' %}
         <button type="button" class="btn btn-success" data-wms-save-complete="1" data-wms-save-complete-label="保存" onclick="submitForm(false, true)" title="保存单据并完成入库，成功后继续新增采购入库单">
             <i class="bi bi-check-circle"></i> 保存
         </button>
-        {% else %}
+        {% elif can_create_in %}
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm(false, false)">
             <i class="bi bi-save"></i> 保存草稿
         </button>
@@ -53,7 +55,7 @@
         <a data-wms-back href="{{ return_list_url or '/in_order' }}" class="btn btn-secondary">
             <i class="bi bi-x-lg"></i> 取消
         </a>
-        {% if business_type != '采购入库' %}
+        {% if can_create_in and business_type != '采购入库' %}
         <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, false)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
@@ -62,9 +64,13 @@
     {% endif %}
 </div>
 
+{% if not can_create_in %}
+<p class="alert alert-info">当前账号可查看入库单，无法录入或保存。</p>
+{% endif %}
 <div class="card">
     <div class="card-body">
         <form id="addForm">
+            {% if not can_create_in %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
@@ -257,6 +263,7 @@
                 <span>数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span>
                 <span class="ms-3 wms-price-col">金额合计：<strong id="stickyTotalAmount" class="text-danger">¥0.00</strong></span>
             </div>
+            {% if not can_create_in %}</fieldset>{% endif %}
         </form>
     </div>
 </div>

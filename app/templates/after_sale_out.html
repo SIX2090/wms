@@ -2,7 +2,9 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% set can_manage_after_sale = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}售后出库管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_after_sale %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
@@ -10,13 +12,17 @@
         <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 售后出库单管理</h2>
         {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            {% if can_manage_after_sale %}
             <a href="/after_sale_out/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增售后出库单</a>
+            {% endif %}
             <a href="/after_sale_out/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 导出
             </a>
+            {% if can_manage_after_sale %}
             <button id="afterSaleOutImportFileButton" type="button" class="btn btn-outline-info btn-sm" data-document-list-action="after-sale-out-choose-import">
                 <i class="bi bi-upload"></i> 导入
             </button>
+            {% endif %}
             <a href="/after_sale_out/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
             <button type="button" class="btn btn-outline-primary btn-sm" data-document-list-action="after-sale-out-print">
                 <i class="bi bi-printer"></i> 打印
@@ -110,14 +116,14 @@
                             <i class="bi bi-eye"></i>
                         </a>
                         {{ document_print_menu('after_sale_out', order.id, icon_only=true) }}
-                        {% if order.status == 'pending' %}
+                        {% if can_manage_after_sale and order.status == 'pending' %}
                         <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-list-action="after-sale-out-completeOrder" data-order-id="{{ order.id }}" title="完成">
                             <i class="bi bi-check"></i>
                         </button>
                         <button class="btn btn-sm btn-outline-danger" data-document-list-action="after-sale-out-deleteOrder" data-order-id="{{ order.id }}" title="删除">
                             <i class="bi bi-trash"></i>
                         </button>
-                        {% elif order.status == 'completed' %}
+                        {% elif can_manage_after_sale and order.status == 'completed' %}
                         <button class="btn btn-sm btn-outline-warning" data-document-list-action="after-sale-out-revertOrder" data-order-id="{{ order.id }}" title="反提交">
                             <i class="bi bi-arrow-counterclockwise"></i>
                         </button>

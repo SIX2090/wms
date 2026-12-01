@@ -2,8 +2,10 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% import '_list_macros.html' as list_macros %}
+{% set can_manage_requisition = current_user.role in ['admin', 'production'] %}
 
 {% block title %}工单领料管理{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_requisition %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -62,7 +64,7 @@
     <div class="page-header">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h2 class="mb-0"><i class="bi bi-clipboard-check"></i> 工单领料管理</h2>
-            {% if current_user.role in ['admin', 'production'] %}
+            {% if can_manage_requisition %}
             <div class="requisition-toolbar">
                 <button type="button" id="openBomRequisition" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#bomRequisitionModal"><i class="bi bi-diagram-3"></i> 按BOM领料</button>
             </div>
@@ -161,10 +163,10 @@
                             <td>{{ requisition.operator.username if requisition.operator else '-' }}</td>
                             <td class="text-center">
                                 <div class="btn-group btn-group-sm requisition-actions" role="group">
-                                    <a href="{{ url_for('requisition_detail', id=requisition.id) }}" class="btn btn-outline-primary" title="{{ '编辑明细' if requisition.status == 'pending' else '查看明细' }}" target="_blank" rel="noopener">
+                                    <a href="{{ url_for('requisition_detail', id=requisition.id) }}" class="btn btn-outline-primary" title="{{ '编辑明细' if can_manage_requisition and requisition.status == 'pending' else '查看明细' }}" target="_blank" rel="noopener">
                                         <i class="bi bi-list-ul"></i><span class="d-none d-xl-inline">{{ '明细' if requisition.status == 'pending' else '查看' }}</span>
                                     </a>
-                                    {% if requisition.status == 'pending' %}
+                                    {% if can_manage_requisition and requisition.status == 'pending' %}
                                     <a class="btn btn-outline-secondary"
                                             href="{{ url_for('requisition_detail', id=requisition.id) }}"
                                             title="编辑" target="_blank" rel="noopener">
@@ -185,7 +187,7 @@
                                     <button class="btn btn-outline-danger delete-btn" data-id="{{ requisition.id }}" title="删除">
                                         <i class="bi bi-trash"></i><span class="d-none d-xl-inline">删除</span>
                                     </button>
-                                    {% elif requisition.status == 'completed' %}
+                                    {% elif can_manage_requisition and requisition.status == 'completed' %}
                                     {% from '_issue_revert.html' import summary %}
                                     <button data-summary="{{ summary(requisition.req_no, requisition.warehouse, requisition.items) }}" class="btn btn-outline-warning revert-btn" data-id="{{ requisition.id }}" title="撤销领料">
                                         <i class="bi bi-arrow-counterclockwise"></i><span class="d-none d-xl-inline">撤销领料</span>
@@ -199,7 +201,9 @@
                             <td colspan="12" class="empty-orders">
                                 <i class="bi bi-inbox"></i>
                                 <div class="mb-3">暂无工单领料单</div>
+                                {% if can_manage_requisition %}
                                 <a href="/requisition/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增工单领料单</a>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -274,7 +278,7 @@
 
 {% block extra_js %}
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
-{% if current_user.role in ['admin', 'production'] %}
+{% if can_manage_requisition %}
 {% include '_requisition_bom_picker.html' %}
 <script src="{{ url_for('static', filename='js/requisition-bom.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}

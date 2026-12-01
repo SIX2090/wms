@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% set can_create_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) or production_draft_only %}
+{% block body_class %}{{ super() }}{% if not can_create_out %} wms-no-global-actionbar{% elif production_draft_only %} wms-create-only-actionbar wms-no-export-actionbar{% endif %}{% endblock %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
@@ -440,7 +442,7 @@ textarea.form-control {
 {% endblock %}
 
 {% block content %}
-{% if is_other_out %}
+{% if is_other_out and can_create_out %}
 {% set _has_existing = order_id %}
 {% with toolbar_mode='out', has_complete_action=false, return_list_url=return_list_url or '/other_out_order', order_id=order_id, order_no=order_no %}
 {% include "_other_order_toolbar.html" %}
@@ -456,6 +458,7 @@ textarea.form-control {
     </div>
     {% else %}
     <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
+        {% if can_create_out %}
         {% if production_draft_only %}
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存草稿
@@ -473,6 +476,7 @@ textarea.form-control {
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
         {% endif %}
+        {% endif %}
         <a data-wms-back href="{{ return_list_url or '/out_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
@@ -480,14 +484,18 @@ textarea.form-control {
     {% endif %}
 </div>
 
+{% if not can_create_out %}
+<p class="alert alert-info">当前账号可查看出库单，无法录入或保存。</p>
+{% endif %}
 <div class="card">
     <div class="card-body">
         {% if is_sale_order and not order_id and sales_outbound_requires_order %}
         <div class="alert alert-info py-2 mb-3 small" data-sales-source-required-notice>
-            当前已开启「销售出库必须关联销售订单」：请从 <a href="/sales" class="alert-link">销售订单</a> 下推或选单生成销售出库草稿；无来源发货请改用 <a href="/other_out_order/add" class="alert-link">其他出库</a>。
+            当前已开启「销售出库必须关联销售订单」：请从 <a href="/sales" class="alert-link">销售订单</a> 下推或选单生成销售出库草稿。{% if can_create_out %}无来源发货请改用 <a href="/other_out_order/add" class="alert-link">其他出库</a>。{% endif %}
         </div>
         {% endif %}
         <form id="addForm">
+            {% if not can_create_out %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
@@ -698,6 +706,7 @@ textarea.form-control {
             </div>
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
             
+            {% if not can_create_out %}</fieldset>{% endif %}
         </form>
     </div>
 </div>

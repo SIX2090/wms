@@ -3,7 +3,10 @@
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as ui %}
+{% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
+{% set can_edit_products = can_manage_subcontract and order.status == 'pending' %}
 {% block title %}委外单详情 - {{ order.order_no }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
@@ -81,34 +84,27 @@
             </div>
             <div class="d-flex gap-2 flex-wrap">
                 {{ document_print_menu('subcontract', order.id) }}
-                {% if current_user.role in ['admin', 'production'] %}
+                {% if can_manage_subcontract %}
                 <button class="btn-order btn-order-info btn-order-sm" onclick="copyOrder({{ order.id }})">
                     <i class="bi bi-files"></i> 复制单据
                 </button>
-                {% endif %}
                 {% if order.status == 'pending' %}
-                {% if current_user.role in ['admin', 'production'] %}
                 <button class="btn-order btn-order-secondary btn-order-sm" data-bs-toggle="modal" data-bs-target="#editHeaderModal">
                     <i class="bi bi-pencil-square"></i> 编辑
                 </button>
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="submitOrder({{ order.id }})">
                     <i class="bi bi-send"></i> 提交
                 </button>
-                {% endif %}
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="issueMaterial()">
                     <i class="bi bi-box-arrow-up"></i> 发料
                 </button>
-                {% if current_user.role in ['admin', 'production'] %}
                 <button class="btn-order btn-order-danger btn-order-sm" onclick="deleteOrder({{ order.id }})">
                     <i class="bi bi-trash"></i> 删除
                 </button>
-                {% endif %}
                 {% elif order.status == 'processing' %}
-                {% if current_user.role in ['admin', 'production'] %}
                 <button class="btn-order btn-order-warning btn-order-sm" onclick="revertToPending({{ order.id }})">
                     <i class="bi bi-arrow-counterclockwise"></i> 反提交
                 </button>
-                {% endif %}
                 <button class="btn-order btn-order-success btn-order-sm" onclick="receiveProduct()">
                     <i class="bi bi-box-arrow-in-down"></i> 收货
                 </button>
@@ -125,6 +121,7 @@
                         <i class="bi bi-arrow-counterclockwise"></i> 反完结
                     </button>
                 </form>
+                {% endif %}
                 {% endif %}
                 <a href="/subcontract" class="btn-order btn-order-secondary btn-order-sm">
                     <i class="bi bi-arrow-left"></i> 返回
@@ -175,7 +172,7 @@
                 <span><i class="bi bi-box"></i> 委外产品</span>
                 <span class="badge bg-primary">{{ order.items|length }} 项</span>
             </div>
-            {% if order.status == 'pending' %}
+            {% if can_edit_products %}
             <div class="btn-group">
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="addInlineProductRow()">
                     <i class="bi bi-plus-lg"></i> 添加产品
@@ -194,7 +191,7 @@
                         <th class="text-end">数量</th>
                         <th class="text-end">单价</th>
                         <th class="text-end">金额</th>
-                        {% if order.status == 'pending' %}
+                        {% if can_edit_products %}
                         <th class="text-center" width="80">操作</th>
                         {% endif %}
                     </tr>
@@ -209,7 +206,7 @@
                         <td class="text-end fw-medium product-qty-cell">{{ "%.2f"|format(item.quantity) }}</td>
                         <td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>
                         <td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>
-                        {% if order.status == 'pending' %}
+                        {% if can_edit_products %}
                         <td class="text-center">
                             <button class="btn btn-sm btn-outline-danger delProductBtn" data-id="{{ item.id }}" title="删除">
                                 <i class="bi bi-trash"></i>
@@ -219,7 +216,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ 8 if order.status == 'pending' else 7 }}" class="empty-state">
+                        <td colspan="{{ 8 if can_edit_products else 7 }}" class="empty-state">
                             <i class="bi bi-inbox"></i>
                             <p>暂无委外产品</p>
                         </td>
@@ -233,7 +230,7 @@
                         <td class="text-end">合计：</td>
                         <td></td>
                         <td class="text-end fs-6">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
-                        {% if order.status == 'pending' %}
+                        {% if can_edit_products %}
                         <td></td>
                         {% endif %}
                     </tr>
@@ -745,7 +742,7 @@ function fillInlineProductMaterial(row, material) {
 }
 
 function addInlineProductRow(beforeRow, data) {
-    if ({{ (order.status == 'pending')|tojson }} !== true) return null;
+    if ({{ can_edit_products|tojson }} !== true) return null;
     clearProductEmptyRow();
     const body = document.getElementById('productTableBody');
     const row = document.createElement('tr');
@@ -886,7 +883,7 @@ document.addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#productTable',
         rowSelector: '#productTableBody tr',
-        editable: function() { return {{ (order.status == 'pending')|tojson }}; },
+        editable: function() { return {{ can_edit_products|tojson }}; },
         add: function() { addInlineProductRow(); },
         insert: function(row) { addInlineProductRow(row); },
         copy: function(row) { addInlineProductRow(row ? row.nextElementSibling : null, readProductRowData(row)); },

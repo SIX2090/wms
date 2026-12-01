@@ -3,32 +3,36 @@
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as list_macros %}
+{% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
 
 {% block title %}委外加工单{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
     <div class="page-header">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h1 class="h3 mb-0 text-gray-800">委外加工单</h1>
-            {% if current_user.role in ['admin', 'production', 'warehouse'] %}
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+                {% if can_manage_subcontract %}
                 <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                     <i class="bi bi-plus-lg"></i> 新增委外加工单
                 </button>
+                {% endif %}
                 <a href="/subcontract/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&deadline_start={{ filters.deadline_start }}&deadline_end={{ filters.deadline_end }}" class="btn btn-outline-success btn-sm">
                     <i class="bi bi-download"></i> 导出
                 </a>
+                {% if can_manage_subcontract %}
                 <button id="subcontractImportFileButton" type="button" class="btn btn-outline-info btn-sm" onclick="document.getElementById('subcontractImportFile').click()">
                     <i class="bi bi-upload"></i> 导入
                 </button>
-                <a href="/subcontract/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
                 <form id="subcontractImportForm" action="/subcontract/import" method="post" enctype="multipart/form-data" class="d-none">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="file" id="subcontractImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractImportForm', 'subcontractImportFile')">
                 </form>
+                {% endif %}
+                <a href="/subcontract/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
             </div>
-            {% endif %}
         </div>
     </div>
 
@@ -82,7 +86,7 @@
                     <h6 class="m-0 font-weight-bold text-primary">委外加工单列表</h6>
                 </div>
                 <div class="col-md-6 text-right">
-                    {% if current_user.role in ('admin', 'production') %}
+                    {% if can_manage_subcontract %}
                     <div class="btn-group btn-group-sm mr-2" role="group">
                         <button type="button" class="btn btn-outline-primary" onclick="batchAction('processing')">
                             <i class="bi bi-play"></i> 批量开始
@@ -144,14 +148,16 @@
                             <td>
                                 <a href="{{ url_for('subcontract_detail', id=order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
                                 {{ document_print_menu('subcontract', order.id, icon_only=true) }}
-                                {% if order.status == 'completed' %}
+                                {% if can_manage_subcontract and order.status == 'completed' %}
                                 <button class="btn btn-warning btn-sm revert-btn" data-id="{{ order.id }}">反提交</button>
                                 {% endif %}
+                                {% if can_manage_subcontract %}
                                 <button class="btn btn-danger btn-sm delete-btn" data-id="{{ order.id }}">删除</button>
+                                {% endif %}
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="12" class="text-center text-muted py-4">暂无委外加工单，点击「新增委外加工单」开始创建</td></tr>
+                        <tr><td colspan="12" class="text-center text-muted py-4">暂无委外加工单{% if can_manage_subcontract %}，点击「新增委外加工单」开始创建{% endif %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

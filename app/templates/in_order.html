@@ -2,6 +2,9 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% set can_manage_in_orders = current_user.role in ['admin', 'warehouse'] %}
+{% set can_view_in_order = can_manage_in_orders or current_user.role in ['finance', 'purchase', 'production', 'sales'] %}
+{% set can_export_in_orders = can_manage_in_orders or current_user.role in ['finance', 'purchase'] %}
 {% block title %}{{ page_title or '采购入库单' }}{% endblock %}
 {# 本页自带完整工具栏（新增/完成已选/更多/删除已选），opt-out 全局工具栏注入，
    避免 Tab 嵌入模式下「全局栏 + 页面栏」两套并存。见 app.js insertGlobalActionBar。 #}
@@ -15,12 +18,14 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn" title="显示/隐藏、调整顺序及修改显示名称">
                 <i class="bi bi-layout-three-columns"></i> 栏目设置
             </button>
+            {% if can_export_in_orders %}
             <a href="/in_order/export?sort={{ sort_by }}&order={{ sort_order }}&warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&type={{ filters.type_param }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}&supplier_id={{ filters.supplier_id }}&supplier_name={{ filters.supplier_name|urlencode }}" class="btn btn-outline-secondary btn-sm" title="导出当前筛选结果">
                 导出筛选结果
             </a>
+            {% endif %}
         </div>
     </div>
-    {% if current_user.role in ['admin', 'warehouse'] %}
+    {% if can_manage_in_orders %}
     <!-- 工具栏（采购入库明细表）：独立一行、一排全铺开；配色统一为 主蓝 / 中性灰 / 危险红，尺寸统一 btn-sm -->
     <div class="d-flex gap-2 flex-wrap align-items-center mt-2">
             <!-- 主操作（突出） -->
@@ -210,7 +215,7 @@
                     <td data-column-key="chk" class="text-center"><input aria-label="选择入库单" type="checkbox" class="check-item" value="{{ item.in_order.id }}" {% if item.in_order.status != 'pending' %}disabled title="已完成单据不能删除"{% endif %}></td>
                     <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                     {% set detail_url = url_for('in_order_detail', id=item.in_order.id, from_list=source_list_url|default(none)) %}
-                    <td data-column-key="order_no"><a href="{{ detail_url }}" target="_blank" rel="noopener">{{ item.in_order.order_no }}</a></td>
+                    <td data-column-key="order_no">{% if can_view_in_order %}<a href="{{ detail_url }}" target="_blank" rel="noopener">{{ item.in_order.order_no }}</a>{% else %}{{ item.in_order.order_no }}{% endif %}</td>
                     <td data-column-key="date">{{ item.in_order.date.strftime('%Y-%m-%d') if item.in_order.date else '' }}</td>
                     <td data-column-key="business_type">{{ item.in_order.business_type or '采购入库' }}</td>
                     <td data-column-key="source_po" class="text-nowrap" data-source-purchase-order-id="{{ item.source_purchase_order.id if item.source_purchase_order else '' }}">
@@ -265,16 +270,18 @@
                         {% endif %}
                     </td>
                     <td>
+                        {% if can_view_in_order %}
                         <a href="{{ detail_url }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                             <i class="bi bi-eye"></i>
                         </a>
                         {{ document_print_menu('in_order', item.in_order.id, icon_only=true) }}
-                        {% if current_user.role in ['admin', 'warehouse'] %}
+                        {% endif %}
+                        {% if can_manage_in_orders %}
                         <button type="button" class="btn btn-sm btn-outline-info" title="复制单据" data-document-list-action="in-order-copyInOrder" data-order-id="{{ item.in_order.id }}">
                             <i class="bi bi-files"></i>
                         </button>
                         {% endif %}
-                        {% if item.in_order.status == 'pending' %}
+                        {% if can_manage_in_orders and item.in_order.status == 'pending' %}
                         <a href="{{ detail_url }}" class="btn btn-sm btn-outline-secondary" title="编辑" target="_blank" rel="noopener">
                             <i class="bi bi-pencil-square"></i>
                         </a>
@@ -286,7 +293,7 @@
                     <td colspan="20" class="text-center text-muted py-4">
                         <i class="bi bi-inbox d-block mb-2" style="font-size:2rem;color:#adb5bd;"></i>
                         <div class="mb-3">暂无入库明细</div>
-                        {% if current_user.role in ['admin', 'warehouse'] %}
+                        {% if can_manage_in_orders %}
                         {% if filters.business_type == '产品入库' %}
                         <a href="/in_order/add?type=product" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增产品入库</a>
                         {% elif filters.business_type == '其他入库' %}

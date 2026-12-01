@@ -3765,6 +3765,11 @@ function insertGlobalActionBar() {
         buttons = buttons.filter(function(item) {
             return ['add', 'save', 'delete', 'import'].indexOf(item.key) === -1;
         });
+    } else if (document.body.classList.contains('wms-create-only-actionbar')) {
+        buttons = buttons.filter(function(item) { return item.key !== 'delete' && item.key !== 'import'; });
+    }
+    if (document.body.classList.contains('wms-no-export-actionbar')) {
+        buttons = buttons.filter(function(item) { return item.key !== 'export'; });
     }
     buttons = buttons.filter(function(item) { return item.key !== 'share' ||
         (module.shareEnabled !== false && ['in_order', 'out_order'].indexOf(module.key) !== -1 && typeof getCurrentRecordId === 'function' && !!getCurrentRecordId()); });

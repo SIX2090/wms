@@ -2,8 +2,10 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% set warehouse_stock = warehouse_stock|default(none) %}
 {% import '_list_macros.html' as ui %}
+{% set can_manage_after_sale = current_user.role in ['admin', 'warehouse'] %}
 
 {% block title %}售后出库单详情{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_after_sale %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
@@ -23,11 +25,10 @@
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
         {{ document_print_menu('after_sale_out', order.id) }}
-        {% if current_user.role in ['admin', 'warehouse'] %}
+        {% if can_manage_after_sale %}
         <button class="btn btn-outline-info" onclick="copyOrder({{ order.id }})">
             <i class="bi bi-files"></i> 复制单据
         </button>
-        {% endif %}
         {% if order.status == 'pending' %}
         <a href="{{ url_for('after_sale_out_edit_page', id=order.id) }}" class="btn btn-outline-secondary">
             <i class="bi bi-pencil-square"></i> 编辑
@@ -35,15 +36,14 @@
         <button data-document-action="completeOrder" class="btn btn-success" onclick="completeOrder({{ order.id }})">
             <i class="bi bi-check"></i> 完成出库
         </button>
-        {% if current_user.role in ['admin', 'warehouse'] %}
         <button class="btn btn-outline-danger" onclick="deleteOrder({{ order.id }})">
             <i class="bi bi-trash"></i> 删除
         </button>
-        {% endif %}
         {% elif order.status == 'completed' %}
         <button class="btn btn-warning" onclick="revertOrder({{ order.id }})">
             <i class="bi bi-arrow-counterclockwise"></i> 反提交
         </button>
+        {% endif %}
         {% endif %}
     </div>
 </div>

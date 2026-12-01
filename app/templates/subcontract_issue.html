@@ -4,8 +4,10 @@
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as list_macros %}
+{% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
 
 {% block title %}委外发料单{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
@@ -17,7 +19,7 @@
                 <a href="/subcontract_issue/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-success btn-sm">
                     <i class="bi bi-download"></i> 导出
                 </a>
-                {% if current_user.role in ['admin', 'production'] %}
+                {% if can_manage_subcontract %}
                 <button id="subcontractIssueImportFileButton" type="button" class="btn btn-outline-info btn-sm" onclick="document.getElementById('subcontractIssueImportFile').click()">
                     <i class="bi bi-upload"></i> 导入
                 </button>
@@ -113,7 +115,7 @@
                             <td>
                                 <button class="btn btn-info btn-sm" onclick="showDetail('{{ issue.id }}')">详情</button>
                                 {{ document_print_menu('subcontract_issue', issue.id, icon_only=true) }}
-                                {% if current_user.role in ['admin', 'production'] %}
+                                {% if can_manage_subcontract %}
                                 {% if issue.status == 'pending' %}
                                 {% if location_management_enabled and not (issue.location or '')|trim %}
                                 <input data-posting-location class="form-control form-control-sm" aria-label="实际库位" placeholder="补录实际库位" maxlength="100" required>
