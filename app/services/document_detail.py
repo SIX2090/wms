@@ -18,6 +18,7 @@ def document_list_return(source_url, allowed_paths):
         'type', 'business_type', 'warehouse_id', 'warehouse_code', 'warehouse', 'status', 'search',
         'date_start', 'date_end', 'sort', 'order', 'page', 'per_page',
         'contract_no', 'project_name', 'supplier_id', 'supplier_name', 'picker',
+        'adjustment_type', 'deadline_start', 'deadline_end',
     }
     filters = [(key, value) for key, value in parse_qsl(source.query, keep_blank_values=True)
                if key in filter_names]

@@ -85,7 +85,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             {% if order_id and doc_type in ['bom', 'requisition', 'transfer', 'check'] %}
             {{ document_print_menu(doc_type, order_id) }}
             {% endif %}
-            <a data-wms-back href="{{ list_url }}" class="btn btn-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
+            <a data-wms-back href="{{ filtered_list_return(list_url) }}" class="btn btn-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
         </div>
     </div>
 

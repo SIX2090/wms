@@ -97,7 +97,7 @@
                 {% for check in checks %}
                 <tr data-id="{{ check.id }}">
                     <td><input type="checkbox" class="itemCheck check-item" value="{{ check.id }}" {% if not can_edit or check.id not in deletable_ids %}disabled{% endif %}></td>
-                    <td><a href="{{ url_for('check_detail', id=check.id) }}" target="_blank" rel="noopener">{{ check.check_no }}</a></td>
+                    <td><a href="{{ filtered_detail_url('check_detail', id=check.id) }}" target="_blank" rel="noopener">{{ check.check_no }}</a></td>
                     <td>{{ check.date }}</td>
                     <td>{{ check.remark or '' }}</td>
                     <td>{{ check.operator.username if check.operator else '-' }}</td>
@@ -111,7 +111,7 @@
                         {% endif %}
                     </td>
                     <td>
-                        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('check_detail', id=check.id) }}" title="{{ '编辑' if can_edit and check.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
+                        <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('check_detail', id=check.id) }}" title="{{ '编辑' if can_edit and check.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
                             <i class="bi bi-pencil"></i>
                         </a>
                         {{ document_print_menu('check', check.id, icon_only=true) }}

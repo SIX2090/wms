@@ -96,7 +96,7 @@
                 <tr>
                     <td><input aria-label="选择售后出库单" type="checkbox" class="order-check check-item" value="{{ order.id }}"></td>
                     <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                    <td><a href="{{ url_for('after_sale_out_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
+                    <td><a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
                     <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
                     <td>{{ order.customer or '-' }}</td>
                     <td>{{ order.contact or '-' }}</td>
@@ -112,7 +112,7 @@
                         {% endif %}
                     </td>
                     <td>
-                        <a href="{{ url_for('after_sale_out_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
+                        <a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                             <i class="bi bi-eye"></i>
                         </a>
                         {{ document_print_menu('after_sale_out', order.id, icon_only=true) }}

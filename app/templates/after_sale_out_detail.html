@@ -21,7 +21,7 @@
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-box-arrow-up"></i> 售后出库单详情</h2>
     <div>
-        <a href="/after_sale_out" class="btn btn-secondary">
+        <a data-wms-back href="{{ filtered_list_return('/after_sale_out') }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
         {{ document_print_menu('after_sale_out', order.id) }}
@@ -30,7 +30,7 @@
             <i class="bi bi-files"></i> 复制单据
         </button>
         {% if order.status == 'pending' %}
-        <a href="{{ url_for('after_sale_out_edit_page', id=order.id) }}" class="btn btn-outline-secondary">
+        <a href="{{ url_for('after_sale_out_edit_page', id=order.id, from_list=filtered_list_return('/after_sale_out') if request.args.get('from_list') else none) }}" class="btn btn-outline-secondary">
             <i class="bi bi-pencil-square"></i> 编辑
         </a>
         <button data-document-action="completeOrder" class="btn btn-success" onclick="completeOrder({{ order.id }})">

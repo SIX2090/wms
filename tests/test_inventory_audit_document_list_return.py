@@ -63,3 +63,55 @@ def test_direct_detail_ignores_return_targets_outside_its_document_lists(menu_do
     for outside in ('/out_order?warehouse_id=2', '/sales', 'https://example.test/in_order'):
         detail = soup(client.get(detail_path, query_string={'from_list': outside}))
         assert detail.select_one('a[data-wms-back]')['href'] == expected
+
+@pytest.mark.parametrize(('path', 'model', 'number_field'), [
+    ('/transfer', w.TransferOrder, 'transfer_no'), ('/check', w.InventoryCheck, 'check_no'),
+    ('/adjustment', w.AdjustmentOrder, 'adjustment_no'), ('/requisition', w.ProductionRequisition, 'req_no'),
+    ('/bom', w.BOM, 'bom_no'), ('/subcontract', w.SubcontractOrder, 'order_no'),
+    ('/after_sale_out', w.AfterSaleOutOrder, 'order_no'),
+])
+def test_filtered_stock_document_opens_and_returns_to_original_list(menu_documents, path, model, number_field):
+    clients, ids = menu_documents
+    client = clients('admin')
+    term = 'RET-R&D+1'
+    with w.app.app_context():
+        warehouse = w.db.session.get(w.Warehouse, ids['warehouses'][0]).name
+        extra = {
+            w.TransferOrder: dict(from_warehouse=warehouse, to_warehouse='菜单乙仓', from_location='', to_location=''),
+            w.InventoryCheck: dict(warehouse=warehouse), w.AdjustmentOrder: dict(warehouse=warehouse, adjustment_type='盘盈'),
+            w.ProductionRequisition: dict(warehouse=warehouse), w.BOM: dict(product_code='RET-P', product_name='测试品'),
+            w.SubcontractOrder: dict(warehouse=warehouse), w.AfterSaleOutOrder: dict(warehouse=warehouse),
+        }[model]
+        record = model(**{number_field: term}, **extra)
+        w.db.session.add(record)
+        w.db.session.commit()
+        detail_path = f'{path}/{record.id}'
+    query = dict(search=term, page='1', per_page='50', embedded='1')
+    if path in ('/check', '/adjustment'):
+        query['warehouse_id'] = str(ids['warehouses'][0])
+    listing = soup(client.get(path, query_string=query))
+    links = [a['href'] for a in listing.select('tbody a[href]') if urlsplit(a['href']).path == detail_path]
+    assert links
+    for href in set(links):
+        detail = soup(client.get(href))
+        back = detail.select_one('a[data-wms-back]')['href']
+        assert urlsplit(back).path == path
+        assert parse_qs(urlsplit(back).query) == {k: [v] for k, v in query.items() if k != 'embedded'}
+        reopened = soup(client.get(back))
+        assert any(term in row.get_text() for row in reopened.select('tbody tr'))
+        if path == '/after_sale_out':
+            edit = detail.select_one(f'a[href^="{detail_path}/edit"]')['href']
+            assert soup(client.get(edit)).select_one('a[data-wms-back]')['href'] == back
+
+def test_filtered_detail_url(menu_documents):
+    with w.app.test_request_context('/transfer?search=R%26D%2B1&embedded=1&unrelated=ignored'):
+        filtered_detail_url = w.inject_query_helpers()['filtered_detail_url']
+        source = parse_qs(urlsplit(filtered_detail_url('transfer_detail', id=42)).query)['from_list'][0]
+        assert urlsplit(source).path == '/transfer'
+        assert parse_qs(urlsplit(source).query) == {'search': ['R&D+1']}
+
+
+def test_filtered_list_return(menu_documents):
+    with w.app.test_request_context('/transfer/42', query_string={'from_list': '/check?search=wrong'}):
+        filtered_list_return = w.inject_query_helpers()['filtered_list_return']
+        assert filtered_list_return('/transfer') == '/transfer'

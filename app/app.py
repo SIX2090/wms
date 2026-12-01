@@ -4826,6 +4826,18 @@ def _other_order_navigation(mode, current_id=None):
 @app.context_processor
 def inject_query_helpers():
     from services.document_edit_guard import page_revision
+    from services.document_detail import document_list_return
+
+    def filtered_detail_url(endpoint, **values):
+        source = document_list_return(request.full_path, (request.path,))
+        if source and '?' in source:
+            values['from_list'] = source
+        return url_for(endpoint, **values)
+
+    def filtered_list_return(default_url):
+        allowed = (urlparse(default_url).path,)
+        return document_list_return(request.args.get('from_list'), allowed) or default_url
+
     def url_with_query(**updates):
         args = request.args.to_dict(flat=True)
         for key, value in updates.items():
@@ -4838,6 +4850,8 @@ def inject_query_helpers():
 
     return {
         'document_revision': page_revision(),
+        'filtered_detail_url': filtered_detail_url,
+        'filtered_list_return': filtered_list_return,
         'url_with_query': url_with_query,
         'other_order_navigation': _other_order_navigation,
         'inventory_alert_enabled': inventory_alert_enabled(),

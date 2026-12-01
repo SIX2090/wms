@@ -256,7 +256,7 @@
             {% if adjustment %}
             {{ document_print_menu('adjustment', adjustment.id) }}
             {% endif %}
-            <a data-wms-back href="/adjustment" class="btn btn-secondary btn-sm">
+            <a data-wms-back href="{{ filtered_list_return('/adjustment') }}" class="btn btn-secondary btn-sm">
                 <i class="bi bi-arrow-left"></i> 返回列表
             </a>
         </div>
