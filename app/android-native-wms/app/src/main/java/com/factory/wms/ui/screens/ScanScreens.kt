@@ -1111,8 +1111,10 @@ fun StockQueryScreen(
                             !scanHasThreshold -> if (scanStock > 0.0)
                                 Triple("库存充足", Success, SuccessContainer)
                             else Triple("库存不足", Error, ErrorContainer)
-                            scanStock <= scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)
-                            scanStock <= scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)
+                            scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)
+                            scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)
+                            scanStock < scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)
+                            scanStock == scanSafetyStock -> Triple("等于安全库存", Warning, WarningContainer)
                             else -> Triple("库存充足", Success, SuccessContainer)
                         }
                         // Header

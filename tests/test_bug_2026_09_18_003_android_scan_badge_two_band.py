@@ -33,8 +33,14 @@ def test_result_card_badge_is_two_band():
     assert "val scanSafetyStock = maxOf(material.reorderPoint ?: 0.0, scanMinStock)" in screens_src
     assert "val scanHasThreshold = scanMinStock > 0.0 || scanSafetyStock > 0.0" in screens_src
     # 三态：破红线=红「低于最低库存」、破预警线=黄「低于安全库存」、其余=绿「库存充足」
-    assert 'scanStock <= scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)' in screens_src
-    assert 'scanStock <= scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)' in screens_src
+    branches = [
+        'scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)',
+        'scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)',
+        'scanStock < scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)',
+        'scanStock == scanSafetyStock -> Triple("等于安全库存", Warning, WarningContainer)',
+    ]
+    positions = [screens_src.index(branch) for branch in branches]
+    assert positions == sorted(positions)  # 两个阈值相同时，最低库存预警仍优先
     # 徽标消费统一的三元组，不再内联单级比较
     assert "color = scanBadge.third" in screens_src
     assert "scanBadge.first" in screens_src

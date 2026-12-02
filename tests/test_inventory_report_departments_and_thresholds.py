@@ -57,3 +57,37 @@ def test_issue_department_and_purpose_on_reports_and_excel(menu_documents):
         excel = _excel_rows(client.get(url, query_string={**scope, 'export': 'excel'}))
         assert {r[columns['order_no']]: (r[columns['customer']] or '', r[columns['purpose']])
                 for r in excel if str(r[columns['order_no']]).startswith('DEPT-')} == expected
+
+
+def test_inventory_analysis_boundary_uses_each_warehouses_stock(menu_documents):
+    clients, ids = menu_documents
+    client = clients('warehouse')
+    with w.app.app_context():
+        material = w.db.session.get(w.Material, ids['material'])
+        material.min_stock = 3
+        material.max_stock = 8
+        for wid, amount in zip(ids['warehouses'], (2, 3)):
+            w.db.session.add(w.StockTransaction(material_id=material.id, warehouse_id=wid, quantity=amount,
+                                               transaction_type='in', location=w.db.session.get(w.Warehouse, wid).name))
+        w.db.session.commit()
+    for wid, status, suggest in zip(ids['warehouses'], ('低于最低库存', '等于最低库存'), (6, 5)):
+        scope = {'warehouse_id': wid}
+        url = '/report/api/inventory_analysis'
+        resp = client.get(url, query_string=scope)
+        assert resp.status_code == 200
+        row = next(r for r in resp.get_json()['data'] if r['code'] == 'MENU-M')
+        assert (row['stock_status'], row['suggest_qty']) == (status, suggest)
+        excel = _excel_rows(client.get(url, query_string={**scope, 'export': 'excel'}))
+        assert next(r for r in excel if r['物料编码'] == 'MENU-M')['库存状态'] == status
+    assert w._inventory_stock_status(4, 3) == '正常'
+    assert w._inventory_stock_status(0, 3) == '缺货'
+    assert w._inventory_stock_status(0, 0) == '正常'
+
+
+@pytest.mark.parametrize(('stock', 'expected'), [(2, '低于最低库存'), (3, '等于最低库存'),
+                                                (4, '低于安全库存'), (5, '等于安全库存')])
+def test_stock_query_prompt_describes_exact_threshold(stock, expected):
+    material = dict.fromkeys(['code', 'name', 'spec', 'unit', 'category', 'supplier', 'warehouse'], '')
+    material.update(current_stock=stock, min_stock=3, safety_stock=5)
+    prompt = w._build_stock_query_llm_prompt('查库存', material)
+    assert expected in next(line for line in prompt.splitlines() if '⚠️' in line)

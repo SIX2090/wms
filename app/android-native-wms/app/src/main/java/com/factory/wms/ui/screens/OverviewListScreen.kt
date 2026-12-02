@@ -92,7 +92,7 @@ fun OverviewListScreen(
             WmsGradientHeader(
                 title = if (target == OverviewTarget.ALERT) "库存告警" else "待处理单据",
                 subtitle = buildString {
-                    append(if (target == OverviewTarget.ALERT) "低于安全库存的物料" else "待处理的出入库单")
+                    append(if (target == OverviewTarget.ALERT) "达到或低于安全库存的物料" else "待处理的出入库单")
                     if (warehouseName.isNotBlank()) append(" · $warehouseName")
                 },
                 accent = accent,
@@ -251,7 +251,7 @@ private fun AlertList(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            "共 ${state.total} 项低于安全库存",
+            "共 ${state.total} 项达到或低于安全库存",
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant

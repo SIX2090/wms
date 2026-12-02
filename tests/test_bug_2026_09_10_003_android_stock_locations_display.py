@@ -33,8 +33,10 @@ def test_result_card_badge_two_band_uses_safety_stock():
     # 安全库存 = max(reorderPoint, minStock)；低于安全库存(danger)但高于最低库存的物料
     # 不再误显示「库存充足」。旧的单级徽标比较（只比 minStock）必须已被移除。
     assert "val scanSafetyStock = maxOf(material.reorderPoint ?: 0.0, scanMinStock)" in screens_src
-    assert 'scanStock <= scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)' in screens_src
-    assert 'scanStock <= scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)' in screens_src
+    assert 'scanStock < scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)' in screens_src
+    assert 'scanStock == scanSafetyStock -> Triple("等于安全库存", Warning, WarningContainer)' in screens_src
+    assert 'scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)' in screens_src
+    assert 'scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)' in screens_src
     assert "(material.stock ?: 0.0) > (material.minStock ?: 0.0)" not in screens_src
     # 结果卡展示最低库存/安全库存（后端本次起下发真值）
     # AI-APP-FIX-406：InfoChip 收敛为 WmsInfoCell（同款视觉，语义不变）

@@ -172,7 +172,7 @@ from services.warehouse_identity import (WarehouseIdentityError, resolve_warehou
 # Import utility functions
 from utils import (
     round_to_2_decimals, format_quantity, parse_float_value, parse_int_value, parse_date_value,
-    normalize_stock_quantity, is_stock_sufficient,
+    normalize_stock_quantity, is_stock_sufficient, inventory_alert_status_label,
     serialize_unit, serialize_supplier, serialize_customer, serialize_material, serialize_material_legacy,
     serialize_bom_item, serialize_bom,
     check_stock_sufficient,
@@ -11418,11 +11418,12 @@ def _ai_analyze_out_order_anomalies(order_id):
         # 3. 物料已处于低库存状态
         if min_stock > 0 and current_stock <= min_stock:
             low_stock_suffix = '，请关注补货' if is_completed else '，继续出库将加剧短缺'
+            label = inventory_alert_status_label('low', current_stock, min_stock, None)
             anomalies.append({
                 'material_code': m.code,
                 'material_name': m.name,
                 'anomaly_type': '低库存物料',
-                'description': f'当前库存 {current_stock:.2f} 已低于最低库存 {min_stock:.2f}{low_stock_suffix}',
+                'description': f'当前库存 {current_stock:.2f} {label} {min_stock:.2f}{low_stock_suffix}',
                 'severity': 'warning',
             })
 
@@ -12048,14 +12049,6 @@ def _ai_find_materials_from_message(message, limit=8):
             if len(found) >= limit:
                 return found
     return found
-
-def _ai_alert_status_label(status):
-    return {
-        'disabled': '未启用预警',
-        'low': '低于最低库存',
-        'danger': '低于安全库存',
-        'normal': '正常',
-    }.get(status or '', status or '未知')
 
 def _ai_context_value(context, key):
     if isinstance(context, dict):
@@ -13146,9 +13139,10 @@ def _ai_stock_shortage_help_response(message):
     if mentioned_materials:
         first = mentioned_materials[0]
         stock, min_stock, safety_stock, alert_status = _material_alert_status_values(first)
+        label = inventory_alert_status_label(alert_status, stock, min_stock, safety_stock)
         unit = first.unit.name if first.unit else ''
         reply = (
-            f'已识别到物料 {first.code or ""} {first.name or ""} {first.spec or ""}，当前库存 {normalize_stock_quantity(stock)}{unit}，库存状态：{_ai_alert_status_label(alert_status)}。'
+            f'已识别到物料 {first.code or ""} {first.name or ""} {first.spec or ""}，当前库存 {normalize_stock_quantity(stock)}{unit}，库存状态：{label}。'
             '这种情况不要只问“怎么办”，按缺料处理：'
             '1. 先点库存查询确认该物料是否在其他仓库/库位还有可用库存；'
             '2. 查该物料流水，看是否有未完成入库、误出库或盘点差异；'
@@ -19491,7 +19485,8 @@ def _ai_stock_query_response(message, context=None):
     safety_stock = max(material.reorder_point or 0, material.min_stock or 0)
     if safety_stock:
         if current_stock <= safety_stock:
-            reply_parts.append(f'⚠️ 已低于安全库存（{normalize_stock_quantity(safety_stock)}{unit_name}），建议补货。')
+            label = inventory_alert_status_label('danger', current_stock, None, safety_stock)
+            reply_parts.append(f'⚠️ {label}（{normalize_stock_quantity(safety_stock)}{unit_name}），建议补货。')
         else:
             reply_parts.append(f'高于安全库存（{normalize_stock_quantity(safety_stock)}{unit_name}），按安全线判断库存充足；本次需求数量未提供，不能据此判断够领。')
     # FIX-2026-10-10：多候选时列出全部库存数字（原只列名字，用户看不到其他物料库存）
@@ -19541,10 +19536,15 @@ def _build_stock_query_llm_prompt(user_message, material_info, other_candidates=
         lines.append(f'安全库存：{material_info["safety_stock"]} {material_info["unit"]}')
     
     # 库存状态提示
-    if material_info.get('min_stock') is not None and material_info['current_stock'] <= material_info['min_stock']:
-        lines.append('⚠️ 库存已低于最低库存，需要补货')
-    elif material_info.get('safety_stock') is not None and material_info['current_stock'] <= material_info['safety_stock']:
-        lines.append(f'⚠️ 库存已低于安全库存（{material_info["safety_stock"]}{material_info["unit"]}），建议关注')
+    stock = material_info['current_stock']
+    min_stock = material_info.get('min_stock')
+    safety_stock = material_info.get('safety_stock')
+    if min_stock is not None and stock <= min_stock:
+        label = inventory_alert_status_label('low', stock, min_stock, safety_stock)
+        lines.append(f'⚠️ 库存{label}，需要补货')
+    elif safety_stock is not None and stock <= safety_stock:
+        label = inventory_alert_status_label('danger', stock, min_stock, safety_stock)
+        lines.append(f'⚠️ 库存{label}（{safety_stock}{material_info["unit"]}），建议关注')
     
     if other_candidates:
         lines.extend(['', '【其他相似物料】'])
@@ -19557,7 +19557,7 @@ def _build_stock_query_llm_prompt(user_message, material_info, other_candidates=
         '1. 直接回答用户问题，不要绕弯',
         '2. 包含关键信息：物料名称、规格、当前库存、单位',
         '3. 如果用户问"够不够/还能用吗"，结合当前库存与最低/安全库存给出明确判断（够/不够）',
-        '4. 如果库存低于最低/安全库存，主动提醒补货',
+        '4. 如果库存达到或低于最低/安全库存线，按库存状态提示提醒补货',
         '5. 如果有多个相似物料，简要提及（避免混淆）',
         '6. 语气自然友好，像仓库管理员一样专业',
         '7. 回复长度控制在 100 字以内',
@@ -30505,7 +30505,7 @@ def _collect_inventory_rows(filters):
 #
 # 口径（先定义后实现，后续写入《报表指标口径字典》）：
 # - 库存状态：min_stock>0 且 stock<=0 → 缺货；min_stock>0 且 stock<=min_stock →
-#   低于最低库存；未设最低库存（min_stock<=0）不预警；
+#   按实际数量标注等于或低于最低库存；未设最低库存（min_stock<=0）不预警；
 # - 建议补货量：预警时补至最高库存（未设最高则补至最低库存），正常为 0；
 # - ABC 分类：筛选后物料按库存金额（stock×当前价）降序，累计占比（不含自身）
 #   <70% → A、<90% → B、其余 C；金额合计为 0 时全部归 C；
@@ -30569,15 +30569,11 @@ def _inventory_analysis_columns():
 
 
 def _inventory_stock_status(stock, min_stock):
-    """库存状态：缺货 / 低于最低库存 / 正常（未设最低库存不预警）。
-
-    AI-CI-GREEN-005-F01：判定对象是 min_stock，故对外叫「低于最低库存」；
-    danger 档用的是另一套阈值、有另一套叫法，完整对照见 models/master_data.py。
-    """
+    """经营分析只比最低库存，缺货单列，其余预警复用库存预警页文案。"""
     if min_stock > 0 and stock <= 0:
         return '缺货'
     if min_stock > 0 and stock <= min_stock:
-        return '低于最低库存'
+        return inventory_alert_status_label('low', stock, min_stock, None)
     return '正常'
 
 
