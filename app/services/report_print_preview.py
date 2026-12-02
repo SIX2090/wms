@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils import get_column_letter, range_boundaries
 
-from doc_print_excel import generate_report_builtin_template
+from doc_print_excel import generate_report_builtin_template, report_print_item_fields
 from print_fill import _Filler, _color_to_hex, _has_item_placeholder, validate_template_file
 from services.excel_print_layout import (print_cell_width, print_column_width, print_row_height,
                                          worksheet_fixed_print_scale, worksheet_print_paper)
@@ -217,8 +217,7 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
         if content is None:
             raise ValueError('报表没有可打印的字段')
         raw = content.getvalue()
-    from print_display import _field_paths
-    item_fields = _field_paths('item', columns=[column['field'] for column in columns])
+    item_fields = report_print_item_fields(report_type, columns)
     error = validate_template_file(raw, item_fields=item_fields)
     if error:
         raise ValueError(error)

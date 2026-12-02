@@ -940,6 +940,10 @@ def _dynamic_report_template(report_type, template):
     target = report_target_code(report_type)
     if report_type == 'inventory':
         return template.excel_template_path == f'/static/uploads/print_templates/{_builtin_filename(target)}'
+    if report_type == 'warehouse_monthly':
+        return template.excel_template_path in {
+            f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
+            for suffix in ('default', 'fee_v2', 'quantity')}
     if report_type in ('check', 'summary', 'requisition', 'subcontract'):
         return template.excel_template_path in {
             f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
@@ -995,7 +999,9 @@ def _report_builtin_abspath(static_folder, report_type, title, columns):
     os.makedirs(abs_dir, exist_ok=True)
     target = report_target_code(report_type)
     filename = _builtin_filename(target)
-    if report_type == 'inventory_turnover':
+    if report_type == 'warehouse_monthly' and not any(col['field'] == 'inventory_amount' for col in columns):
+        filename = f'builtin_{target}_quantity.xlsx'
+    elif report_type == 'inventory_turnover':
         variant = 'price' if any(col['field'] == 'inventory_amount' for col in columns) else 'quantity'
         filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
@@ -1023,6 +1029,15 @@ def _report_builtin_abspath(static_folder, report_type, title, columns):
     return path
 
 
+def report_print_item_fields(report_type, columns):
+    from print_display import _field_paths
+    if report_type == 'warehouse_monthly':
+        # 既有月报纸样允许保留金额占位格。行数据经开关筛选后，缺失的值填空。
+        from app import _warehouse_monthly_columns
+        columns = _warehouse_monthly_columns()
+    return _field_paths('item', columns=[col['field'] for col in columns or []])
+
+
 def render_report_excel_print(report_type, title, columns, rows,
                               template_id=None, static_folder=None,
                               date_str=None, resolved_layout=None):
@@ -1035,8 +1050,7 @@ def render_report_excel_print(report_type, title, columns, rows,
     from datetime import datetime
     from openpyxl import load_workbook
     from print_fill import _Filler, template_file_abspath  # 同包私有工具复用
-    from print_display import _field_paths
-    item_fields = _field_paths('item', columns=[column['field'] for column in columns or []])
+    item_fields = report_print_item_fields(report_type, columns)
     target_code = report_target_code(report_type)
     if resolved_layout is not None:
         _, path = resolved_layout

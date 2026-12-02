@@ -55,6 +55,7 @@ def monthly(request, monkeypatch, tmp_path):
         txn('UNKNOWN', 888, '2026-09-01', wh=None)
         txn('FUTURE', 999, '2026-11-01')
         m.set_system_setting('location_management_enabled', request.param)
+        m.set_system_setting('price_dimension_enabled', '1')
         m.db.session.commit()
         case = dict(a=a.id, b=b.id, empty=empty.id, user=user.id, mats=mats)
     client = m.app.test_client()

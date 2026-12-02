@@ -29809,7 +29809,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     inbound_detail = report_type == 'in_detail'
     include_prices = (
         report_type not in (
-            'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory_turnover',
+            'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory_turnover', 'warehouse_monthly',
             'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
         ) or price_dimension_enabled()
     )
@@ -32317,7 +32317,12 @@ def _monthly_txn_price_map(transactions):
 
 def _build_warehouse_monthly_report(filters):
     from services.warehouse_monthly_report import build_warehouse_monthly_report
-    return build_warehouse_monthly_report(filters)
+    from services.report_print_preview import visible_report_data
+    columns, rows, summary = build_warehouse_monthly_report(filters)
+    if not filters.get('include_prices', True):
+        columns, rows = visible_report_data(columns, rows, include_prices=False)
+        summary.pop('amount', None)
+    return columns, rows, summary
 
 
 def _build_purchase_order_execution_report(filters):
