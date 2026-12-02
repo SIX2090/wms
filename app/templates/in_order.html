@@ -199,8 +199,10 @@
                     <th data-column-key="spec" title="规格">规格</th>
                     <th data-column-key="unit" title="单位">单位</th>
                     <th data-column-key="quantity" title="数量">数量</th>
+                    {% if price_dimension_enabled %}
                     <th data-column-key="price" title="单价">单价</th>
                     <th data-column-key="amount" data-sortable="total_amount" class="sortable-header" title="金额">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    {% endif %}
                     <th data-column-key="purpose" data-sortable="purpose" class="sortable-header" title="用途">用途 {% if sort_by=='purpose' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="contract_no" title="合同编号">合同编号</th>
                     <th data-column-key="project_name" title="工程名称">工程名称</th>
@@ -233,8 +235,10 @@
                     <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                     <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                     <td data-column-key="quantity">{{ "%.2f"|format(item.quantity) if item.material else '-' }}</td>
+                    {% if price_dimension_enabled %}
                     <td data-column-key="price">{% if item.material %}¥{{ "%.2f"|format(item.price) }}{% else %}-{% endif %}</td>
                     <td data-column-key="amount">{% if item.material %}¥{{ "%.2f"|format(item.amount) }}{% else %}-{% endif %}</td>
+                    {% endif %}
                     <td data-column-key="purpose">{{ item.in_order.purpose or '-' }}</td>
                     <td data-column-key="contract_no">{{ item.contract_no or item.in_order.contract_no or '-' }}</td>
                     <td data-column-key="project_name">{{ item.project_name or item.in_order.project_name or '-' }}</td>
@@ -290,7 +294,7 @@
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="20" class="text-center text-muted py-4">
+                    <td colspan="{{ 20 if price_dimension_enabled else 18 }}" class="text-center text-muted py-4">
                         <i class="bi bi-inbox d-block mb-2" style="font-size:2rem;color:#adb5bd;"></i>
                         <div class="mb-3">暂无入库明细</div>
                         {% if can_manage_in_orders %}

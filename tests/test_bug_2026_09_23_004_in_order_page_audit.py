@@ -370,29 +370,36 @@ def test_t3o_out_order_per_page_select_on_single_page(client_out):
 # ==========================================================================
 # A-2：金额列排序必须按「明细行金额」
 # ==========================================================================
-def test_t5_amount_sort_is_actually_sorted(client):
+@pytest.fixture
+def priced_inbound_client(client, wms_env):
+    wms_env.set_system_setting('price_dimension_enabled', '1')
+    wms_env.db.session.commit()
+    return client
+
+
+def test_t5_amount_sort_is_actually_sorted(priced_inbound_client):
     """A-2：sort=total_amount 必须按可见的明细行金额排序。
 
     旧实现排序键打到单据头冗余列（一单多行共享同值，无法区分先后），
     ORDER BY 退化成主键序，可见的金额列完全无序。修复前本用例必红。
     """
-    asc = _amounts(client.get("/in_order?type=purchase_in&per_page=200"
+    asc = _amounts(priced_inbound_client.get("/in_order?type=purchase_in&per_page=200"
                               "&sort=total_amount&order=asc").get_data(as_text=True))
-    desc = _amounts(client.get("/in_order?type=purchase_in&per_page=200"
+    desc = _amounts(priced_inbound_client.get("/in_order?type=purchase_in&per_page=200"
                                "&sort=total_amount&order=desc").get_data(as_text=True))
     assert len(asc) >= 20, f"样本太少，无法判定排序：{len(asc)}"
     assert _is_sorted(asc, True), f"金额升序结果并非升序（A-2 回归）：{asc[:12]}"
     assert _is_sorted(desc, False), f"金额降序结果并非降序（A-2 回归）：{desc[:12]}"
 
 
-def test_t6_amount_asc_differs_from_desc(client):
+def test_t6_amount_asc_differs_from_desc(priced_inbound_client):
     """A-2：金额升序与降序的结果必须不同。
 
     若排序键实际未生效（退化为主键序），asc 与 desc 会得到同一序列。
     """
-    asc = _amounts(client.get("/in_order?type=purchase_in&per_page=200"
+    asc = _amounts(priced_inbound_client.get("/in_order?type=purchase_in&per_page=200"
                               "&sort=total_amount&order=asc").get_data(as_text=True))
-    desc = _amounts(client.get("/in_order?type=purchase_in&per_page=200"
+    desc = _amounts(priced_inbound_client.get("/in_order?type=purchase_in&per_page=200"
                                "&sort=total_amount&order=desc").get_data(as_text=True))
     assert asc != desc, "金额 asc 与 desc 结果完全相同，说明排序未生效（A-2 回归）"
 
