@@ -385,7 +385,7 @@ def test_aud007_stale_list_single_complete_blocked_until_refresh():
 
         # 2. 甲打开详情并将数量从 3 改为 30
         detail_html_a = client_a.get(f"/out_order/{order.id}").get_data(as_text=True)
-        m_meta = re.search(r'<meta\s+name="wms-document-revision"\s+content="([^"]+)"', detail_html_a)
+        m_meta = re.search(r'<meta\s+name="document-revision"\s+content="([^"]+)"', detail_html_a)
         assert m_meta
         r_edit = client_a.post(
             "/out_order/item/update",
@@ -450,7 +450,7 @@ def test_aud007_batch_complete_reports_conflict_and_succeeded_orders_separately(
 
         # 甲把 IN-REV-1 数量从 3 改成 30，IN-REV-2 不动
         detail_a = client_a.get(f"/in_order/{in1.id}").get_data(as_text=True)
-        m_meta = re.search(r'<meta\s+name="wms-document-revision"\s+content="([^"]+)"', detail_a)
+        m_meta = re.search(r'<meta\s+name="document-revision"\s+content="([^"]+)"', detail_a)
         assert m_meta
         r_upd = client_a.post(
             "/in_order/item/update",
@@ -527,14 +527,14 @@ def test_aud007_peer_adjustment_list_stale_complete_blocked():
             date=date.today(),
             adjustment_type="surplus",
             warehouse=ids["wh_name"],
-            reason="初稿",
+            remark="初稿",
             status="pending",
             operator_id=ids["user_a"],
         )
         w.db.session.add(adj)
         w.db.session.flush()
         adj_item = w.AdjustmentOrderItem(
-            adjustment_id=adj.id,
+            adjustment_order_id=adj.id,
             material_id=ids["mat_id"],
             quantity=3.0,
             reason="初稿",

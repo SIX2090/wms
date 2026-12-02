@@ -83,19 +83,29 @@ def _setup_ctx():
             assert ok, err
         w.db.session.commit()
 
+        from flask import g
+        g.pop("_login_user", None)
+        orig_hooks = list(w.app.before_request_funcs.get(None, []))
+        def _clear_login_user():
+            g.pop("_login_user", None)
+        w.app.before_request_funcs[None] = [_clear_login_user, *orig_hooks]
+
         client = w.app.test_client()
         with client.session_transaction() as sess:
             sess["_user_id"] = str(user.id)
             sess["_fresh"] = True
 
-        yield w, client, {
-            "user_id": user.id,
-            "wh_id": wh.id,
-            "wh_name": wh.name,
-            "cust_id": cust.id,
-            "cust_name": cust.name,
-            "mat_id": mat.id,
-        }
+        try:
+            yield w, client, {
+                "user_id": user.id,
+                "wh_id": wh.id,
+                "wh_name": wh.name,
+                "cust_id": cust.id,
+                "cust_name": cust.name,
+                "mat_id": mat.id,
+            }
+        finally:
+            w.app.before_request_funcs[None] = orig_hooks
 
 
 @pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason="完整 Flask+SQLite 集成测试在隔离 Linux CI 运行")
