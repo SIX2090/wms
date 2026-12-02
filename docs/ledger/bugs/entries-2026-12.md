@@ -328,3 +328,23 @@
 - 修复：`/api/purchase_in_order/selectable` 补返回 `warehouse_id`；`out_order_add.html` 采购退货模式改用供应商数据源并提交隐藏 `supplier_id`，新增 `#sourceInOrderPanel` 展示原供应商、原仓及每行原入库量/已退量/剩余可退量并支持仓管按行勾选与填写本次退货数，选源后自动切换 `[name="warehouse_id"]` 至原仓并在人为改错供应商或仓库时显式警示；`out_order_detail.html` 退货编辑弹窗同步改为供应商下拉（兼容历史名称快照）。
 - 验证：Node VM 前端脚本回归、`test_document_validation_feedback.py` 与真实 Chrome 5 张截屏复核（`C:/wms_test_tmp/purchase-fix-batch1-20261202/screenshots/01_supplier_selector.png`～`05_partial_return_2_of_6_completed.png`）证明：供应商下拉不混客户、选 B 仓源单自动切至 B 仓并显可退量 6.00、甲货退乙与跨仓退货均 400 拦截、原收 6 件部分退 2 件完成精确扣减 B 仓 2 件且 A 仓零变化。
 - 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效）。
+
+## 已修复并纳入回归 · Android 原生 APP 现场专项审计第一批（2026-12-02）
+
+本批围绕现场专项审计报告（`C:/wms_test_tmp/android-audit-76227a2a-20261202/Android原生WMS_APP现场专项审计报告.md`）已拍板的三大业务决定推进第一批修复，覆盖 `AND-DEF-01` 与 `AND-DEF-03`；`AND-DEF-02`（采购退货防错）按指示并入采购审计 `D-01/D-02` 原任务（见上方 `BUG-2026-12-02-016`/`017`），未另写一套。本批未执行生产部署、WMS 服务重启与 APK 分发。
+
+### BUG-2026-12-02-019: production 角色可通过 Android 直接完成普通扫码出库并扣减库存
+
+- 审计编号：AND-DEF-01。修前 `POST /api/outbound/preflight` 与 `POST /api/outbound` 允许 `production` 角色直接执行普通扫码出库并实时扣减库存，且 Android 原生首页与底部导航均向 `production` 展示「出库」直接过账入口。
+- 根因与同类排查：`app/routes/native_api.py` 上述两接口挂 `@api_role_required('warehouse', 'production')`；Android `NavGraph.kt` 底部导航和 `HomeScreen.kt` 首页快捷瓷砖未按用户角色区分直接出库权限。同步核对 `OfflineQueueManager.kt`（L254-260, L367）与 `WmsRepository.kt`：服务端返 403 时离线队列立即转 `STATUS_AUTH_REQUIRED` 停止自动重试，在线直调返业务错误不入队列、不误显「已过账」。
+- 修复：后端将 `/api/outbound/preflight` 与 `/api/outbound` 收紧为 `@api_role_required('warehouse')`（仅管理员/仓管可直扣，工单领料仍走独立流程，普通领料草稿保留电脑端建稿能力）；Android `NavGraph.kt` 新增 `canDirectOutboundForRole`/`bottomTabsForRole` 对 `production` 隐藏底部「出库」页签并在 `Screen.Outbound` 增加只读权限守卫，`HomeScreen.kt` 对 `production` 隐藏「出库」快捷卡片并将「今日出库」改跳只读单据列表；新增 Kotlin 单元测试 `ProductionOutboundRoleGuardTest.kt` 与后端回归 `tests/test_android_audit_batch1_20261202.py`。
+- 验证：后端 LPAC 断网沙箱实测 `production` 调预检与提交均返 HTTP 403，单据、对应仓库余额与库存流水零变动；仓管正常扫码出库仍精确扣减 1 次。GitHub `Android APK Build #951`（`b9e54b69d`）编译并通过 `ProductionOutboundRoleGuardTest`（含 403 转 `STATUS_AUTH_REQUIRED` 后再次 `doSync()` 零重放验证）；真机实装 UI 与断网切网表现列为真机待验项。
+- 生效确认：代码提交 `b786571a0` / `b9e54b69d` 已纳入 `74884e186` 通过全部三项 CI 门禁（`Android APK Build #951`、`WMS CI #2520`、`WMS AI Verification #2814`）；生产服务重启与新版 APK 分发待另行确认。
+
+### BUG-2026-12-02-020: 手机网页确认出入库草稿未校验单据版本，他人改数后仍按旧认知直接过账
+
+- 审计编号：AND-DEF-03。仓管乙在 `/mobile` 打开数量为 3 的草稿后，甲在电脑将数量改为 30（或在乙已弹出确认框后才改数），乙继续点击确认时，后端未复核用户所见版本即按 30 直接完成过账；同时 `document_row_revision` 原将版本缓存挂在 `app_context` 级 `flask.g`，同一上下文跨请求可能复用旧版本号。
+- 根因与同类排查：`app/routes/mobile.py` 的 `scan_batch_draft` 未下发单据版本，`scan_draft_confirm` 在 `_acquire_order_write_lock` 写锁内未校验 `document_revision`；`app/templates/mobile_scan.html` 卡片未展示合计数量且点击确认前未锁定所见版本；`app/services/document_edit_guard.py` 缓存挂在 `flask.g` 且未支持 Bearer Token 用户标识。同步检查 `native_api.py` 移动端出入库列表/详情接口，补充对 `pending` 草稿返回 `document_revision` 与 `total_quantity`。
+- 修复：`document_edit_guard.py` 改用请求级 `flask.request` 缓存并支持可选 `user_id`；`mobile.py` 在草稿列表返回 `document_revision`、`scan_draft_confirm` 在过账写锁内校验 `document_revision`（兼容请求体与 `X-WMS-Document-Revision` 请求头），版本不一致返 HTTP 409 `DOCUMENT_EDIT_CONFLICT` 且不改库存；`mobile_scan.html` 展示草稿合计数量、点击后在 `window.confirm` 弹出前将所见版本锁定至 `btn.dataset.lockedRevision` 并随请求透传，遇 409 清旧 `requestId`、提示重新核对并自动刷新列表。
+- 验证：后端 LPAC 断网沙箱与 Node 虚拟 DOM 实测覆盖入库/出库草稿「甲把 3 改成 30 后乙旧页提交」及「确认框打开后才改数」两场景均返 409 且单据/余额/流水零变动，刷新获取新版本后正常完成；关联 15 模块回归 349 通过、3 跳过、0 失败，`test_material_mobile_api_transport.py` 212 项与 `lint_wms_rules.py` 0 违规全通过。另定位既有基线 `test_mobile_scan_draft_flow.py` 2 项 `PrintJob is None` 失败系 LPAC 沙箱注入 `WMS_EXTERNAL_OPERATIONS_PAUSED=1` 触发 `auto_print_on_submit_enabled() -> False` 所致，解除暂停后验证正常创建 `PrintJob`。
+- 生效确认：代码提交 `b786571a0` / `b9e54b69d` 已纳入 `74884e186` 通过全部三项 CI 门禁（`Android APK Build #951`、`WMS CI #2520`、`WMS AI Verification #2814`）；含 `mobile_scan.html` 模板改动，生产需重启 WMS 服务生效，待另行确认。
