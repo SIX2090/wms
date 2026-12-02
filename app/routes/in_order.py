@@ -443,6 +443,7 @@ def register_in_order_routes(app):
         from app import (InOrder, InOrderItem, Material, Supplier,
                          STOCK_COMPARE_EPSILON, _purchase_returned_quantity_by_source_item,
                          round_to_2_decimals)
+        from services.warehouse_identity import resolve_warehouse_text
         in_order_id = request.args.get('in_order_id', type=int) or 0
         supplier_id = request.args.get('supplier_id', type=int) or 0
         keyword = (request.args.get('search') or '').strip()
@@ -473,6 +474,9 @@ def register_in_order_routes(app):
         for order in orders:
             order_items = []
             supplier_name = order.supplier.name if order.supplier else ''
+            wh_obj = resolve_warehouse_text(order.warehouse or '') if (order.warehouse or '').strip() else None
+            warehouse_id = wh_obj.id if wh_obj else None
+            warehouse_name = wh_obj.name if wh_obj else (order.warehouse or '')
             for item in order.items:
                 material = item.material
                 returned = round_to_2_decimals(returned_map.get(item.id, 0))
@@ -486,7 +490,8 @@ def register_in_order_routes(app):
                     'supplier_id': order.supplier_id,
                     'supplier_name': supplier_name,
                     'date': order.date.strftime('%Y-%m-%d') if order.date else '',
-                    'warehouse': order.warehouse or '',
+                    'warehouse': warehouse_name,
+                    'warehouse_id': warehouse_id,
                     'material_id': item.material_id,
                     'material_code': material.code if material else '',
                     'material_name': material.name if material else '',
@@ -506,7 +511,8 @@ def register_in_order_routes(app):
                     'supplier_id': order.supplier_id,
                     'supplier_name': supplier_name,
                     'date': order.date.strftime('%Y-%m-%d') if order.date else '',
-                    'warehouse': order.warehouse or '',
+                    'warehouse': warehouse_name,
+                    'warehouse_id': warehouse_id,
                     'items': order_items,
                 })
         return jsonify({'status': 'success', 'orders': result_orders, 'items': flat_items})

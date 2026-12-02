@@ -87,7 +87,8 @@ def test_purchase_inbound_revert_check(flow_case, batch):
         oid, sid = source.id, line.id
     assert client.post(f'/in_order/{oid}/complete').get_json()['status'] == 'success'
     with w.app.app_context():
-        ret = w.OutOrder(order_no='RETURN', business_type='采购退货出库', warehouse='审计仓A', status='pending')
+        ret = w.OutOrder(order_no='RETURN', business_type='采购退货出库', warehouse='审计仓A',
+                         supplier_id=ids['supplier'], status='pending')
         w.db.session.add(ret)
         w.db.session.flush()
         w.db.session.add(w.OutOrderItem(out_order_id=ret.id, material_id=ids['mat'], quantity=4,
@@ -124,7 +125,8 @@ def test_purchase_return_completion_rechecks_source_fact(flow_case, batch, inval
         oid, sid = source.id, line.id
     assert client.post(f'/in_order/{oid}/complete').get_json()['status'] == 'success'
     with w.app.app_context():
-        ret = w.OutOrder(order_no='RETURN', business_type='采购退货出库', warehouse='审计仓A', status='pending')
+        ret = w.OutOrder(order_no='RETURN', business_type='采购退货出库', warehouse='审计仓A',
+                         supplier_id=ids['supplier'], status='pending')
         w.db.session.add(ret)
         w.db.session.flush()
         w.db.session.add(w.OutOrderItem(out_order_id=ret.id, material_id=ids['mat'], quantity=4,

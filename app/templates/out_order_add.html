@@ -536,26 +536,29 @@ textarea.form-control {
                     </div>
                 </div>
                 {% if is_purchase_return %}
-                <div class="col-md-3" id="sourceInOrderWrap">
+                <div class="col-md-3" id="sourceInOrderWrap" style="position:relative;">
                     <div class="mb-2">
                         <label class="form-label">来源采购入库单{% if purchase_return_requires_order %}<span class="text-danger">*</span>{% else %}<span class="text-muted">（可选）</span>{% endif %}</label>
                         <input type="text" class="form-control" id="sourceInOrderNo" name="source_in_order_no"
-                               placeholder="输入采购入库单号，如 IN20260920001"
+                               placeholder="搜索并选择已完成的采购入库单"
                                value="{{ prefill.source_in_order_no if prefill and prefill.source_in_order_no else '' }}"
                                autocomplete="off">
                         <input type="hidden" id="sourceInOrderId" name="source_in_order_id"
                                value="{{ prefill.source_in_order_id if prefill and prefill.source_in_order_id else '' }}">
-                        <div id="sourceInOrderDropdown" style="display:none;position:absolute;min-width:260px;max-height:220px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
+                        <div id="sourceInOrderDropdown" style="display:none;position:absolute;min-width:340px;max-height:260px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
                     </div>
                 </div>
                 {% endif %}
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">{{ party_label or '领料部门' }}</label>
+                        <label class="form-label">{{ party_label or '领料部门' }}{% if is_purchase_return %} <span class="text-danger">*</span>{% endif %}</label>
                         {% if is_sale_order or is_other_out or is_purchase_return %}
                         <div class="customer-input" style="position:relative;">
-                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或输入{{ party_label or '客户名称' }}" autocomplete="off" value="{{ prefill.customer if prefill and prefill.customer else '' }}">
-                            <div id="customerDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;min-width:100%;max-height:200px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
+                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或搜索{{ party_label or '客户名称' }}" autocomplete="off" value="{{ prefill.customer if prefill and prefill.customer else '' }}">
+                            {% if is_purchase_return %}
+                            <input type="hidden" id="supplierId" name="supplier_id" value="{{ prefill.supplier_id if prefill and prefill.supplier_id else '' }}">
+                            {% endif %}
+                            <div id="customerDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;min-width:100%;max-height:220px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
                         </div>
                         <input type="hidden" name="department_id" value="">
                         {% else %}
@@ -636,6 +639,51 @@ textarea.form-control {
                     </div>
                 </div>
             </div>
+
+            {% if is_purchase_return %}
+            <div id="sourceInOrderPanel" class="card border-primary-subtle mb-3" style="display:none;">
+                <div class="card-header bg-light d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
+                    <div class="d-flex flex-wrap align-items-center gap-3 small">
+                        <strong><i class="bi bi-link-45deg text-primary"></i> 来源采购入库单：<span id="sourceInOrderMetaNo">-</span></strong>
+                        <span>原供应商：<strong id="sourceInOrderMetaSupplier" class="text-primary">-</strong></span>
+                        <span>原入库仓库：<span id="sourceInOrderMetaWarehouse" class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">-</span></span>
+                        <span class="text-muted">入库日期：<span id="sourceInOrderMetaDate">-</span></span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="clearSourceInOrderBtn" onclick="clearSelectedSourceInOrder()">清除来源</button>
+                </div>
+                <div class="card-body py-2">
+                    <div id="sourceInOrderMismatchAlert" class="alert alert-danger py-2 px-3 mb-2 small d-none d-flex flex-wrap align-items-center justify-content-between gap-2" style="display:none;">
+                        <span id="sourceInOrderMismatchText"></span>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="alignSourceHeaderBtn" onclick="alignHeaderToSelectedSource()">恢复为原供应商与原仓</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle mb-2" id="sourceReturnableTable">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width:38px;" class="text-center"><input type="checkbox" id="sourceReturnSelectAll" checked></th>
+                                    <th>物料编码</th>
+                                    <th>物料名称</th>
+                                    <th>规格</th>
+                                    <th>单位</th>
+                                    <th class="text-end">原入库量</th>
+                                    <th class="text-end">已退量</th>
+                                    <th class="text-end">剩余可退量</th>
+                                    <th class="text-end"{% if price_dimension_enabled is defined and not price_dimension_enabled %} style="display:none;"{% endif %}>原单价</th>
+                                    <th style="width:130px;">本次退货数量</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sourceReturnableBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <span class="text-muted small">勾选本次需要退货的来源行并填写本次退货数量（可部分退货），点击带入后写入下方退货明细。</span>
+                        <button type="button" class="btn btn-sm btn-primary" id="applySourceReturnRowsBtn" onclick="applySelectedSourceReturnRows()">
+                            <i class="bi bi-box-arrow-in-down"></i> 带入勾选行到退货明细
+                        </button>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
             
             <div class="tplus-toolbar mb-3">
                 <button type="button" class="btn btn-primary" onclick="addRowAfterCurrent()">
@@ -724,6 +772,7 @@ textarea.form-control {
 const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
 const customers = {{ customers|tojson }};
+const suppliers = {{ (suppliers|default([]))|tojson }};
 const isSaleOrder = {{ is_sale_order|tojson }};
 const isOtherOut = {{ is_other_out|default(false)|tojson }};
 // P1-7 采购退货出库：退回给供应商（客户归属字段复用 customer），并关联来源采购入库单。
@@ -1430,10 +1479,14 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         items: items
     };
 
-    // P1-7 采购退货出库：带上来源采购入库单（单号或 id），后端解析并做防超退校验。
+    // P1-7 / D-01 采购退货出库：带上来源采购入库单（单号或 id）与稳定供应商 ID。
     if (isPurchaseReturn) {
         data.source_in_order_no = sourceInOrderNo;
         data.source_in_order_id = sourceInOrderId;
+        const supplierIdInput = document.getElementById('supplierId');
+        if (supplierIdInput && supplierIdInput.value.trim()) {
+            data.supplier_id = supplierIdInput.value.trim();
+        }
     }
     
     outOrderSubmitting = true;
@@ -1587,6 +1640,18 @@ document.addEventListener('DOMContentLoaded', function() {
     setupCustomerSearch();
     setupSourceInOrderSearch();
     setupHeaderContractSync();
+    if (isPurchaseReturn) {
+        const warehouseSelect = document.querySelector('[name="warehouse_id"]');
+        if (warehouseSelect) {
+            warehouseSelect.addEventListener('change', function() {
+                checkPurchaseReturnHeaderConsistency();
+            });
+        }
+        const initialSourceId = (document.getElementById('sourceInOrderId')?.value || '').trim();
+        if (initialSourceId) {
+            loadSourceInOrderById(initialSourceId, { syncHeader: !currentOrderId });
+        }
+    }
 
     // ==================== 监听基础资料更新广播 ====================
     try {
@@ -1603,8 +1668,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (type === 'unit_updated' || type === 'material_updated') {
                     refreshMaterials({ silent: true });
                 }
-                if (type === 'customer_updated') {
+                if (type === 'customer_updated' && !isPurchaseReturn) {
                     refreshCustomers({ silent: true });
+                }
+                if (type === 'supplier_updated' && isPurchaseReturn) {
+                    refreshSuppliers({ silent: true });
                 }
                 if (type === 'warehouse_updated') {
                     refreshWarehouses({ silent: true });
@@ -1645,9 +1713,14 @@ function refreshMaterials(options) {
     });
 }
 
+function getPartyList() {
+    return isPurchaseReturn ? suppliers : customers;
+}
+
 function showCustomerDropdown(list) {
     const dropdown = document.getElementById('customerDropdown');
     const input = document.getElementById('customerSearch');
+    const supplierIdInput = document.getElementById('supplierId');
     if (!dropdown || !input) return;
     if (!list.length) {
         dropdown.style.display = 'none';
@@ -1656,16 +1729,32 @@ function showCustomerDropdown(list) {
     dropdown.innerHTML = list.map(function(c) {
         const code = c.code ? '<span style="color:#999;margin-left:6px;">' + escapeHtml(c.code) + '</span>' : '';
         const phone = c.phone ? '<span style="color:#999;margin-left:6px;">' + escapeHtml(c.phone) + '</span>' : '';
-        return '<div class="customer-item" data-name="' + escapeHtml(c.name || '') + '" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>' + escapeHtml(c.name || '') + '</strong>' + code + phone + '</div>';
+        return '<div class="customer-item" data-id="' + escapeHtml(String(c.id || '')) + '" data-name="' + escapeHtml(c.name || '') + '" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>' + escapeHtml(c.name || '') + '</strong>' + code + phone + '</div>';
     }).join('');
     dropdown.querySelectorAll('.customer-item').forEach(function(item) {
         item.addEventListener('mousedown', function(event) {
             event.preventDefault();
             input.value = this.dataset.name || '';
+            if (isPurchaseReturn && supplierIdInput) {
+                supplierIdInput.value = this.dataset.id || '';
+                checkPurchaseReturnHeaderConsistency();
+            }
             dropdown.style.display = 'none';
         });
     });
     dropdown.style.display = 'block';
+}
+
+function syncSupplierIdFromText(rawName) {
+    const supplierIdInput = document.getElementById('supplierId');
+    if (!isPurchaseReturn || !supplierIdInput) return;
+    const name = String(rawName || '').trim();
+    if (!name) {
+        supplierIdInput.value = '';
+        return;
+    }
+    const exact = suppliers.find(function(s) { return String(s.name || '').trim() === name; });
+    supplierIdInput.value = exact ? String(exact.id) : '';
 }
 
 function setupCustomerSearch() {
@@ -1677,6 +1766,8 @@ function setupCustomerSearch() {
         showCustomerDropdown(filterCustomers(keyword));
     });
     input.addEventListener('input', function() {
+        syncSupplierIdFromText(this.value);
+        if (isPurchaseReturn) checkPurchaseReturnHeaderConsistency();
         showCustomerDropdown(filterCustomers(this.value.trim().toLowerCase()));
     });
     input.addEventListener('keydown', function(event) {
@@ -1688,7 +1779,10 @@ function setupCustomerSearch() {
 }
 
 function filterCustomers(keyword) {
-    return customers.filter(function(c) {
+    const partyList = (typeof getPartyList === 'function')
+        ? getPartyList()
+        : ((typeof isPurchaseReturn !== 'undefined' && isPurchaseReturn && typeof suppliers !== 'undefined') ? suppliers : customers);
+    return partyList.filter(function(c) {
         if (!keyword) return true;
         return String(c.name || '').toLowerCase().includes(keyword) ||
                String(c.code || '').toLowerCase().includes(keyword) ||
@@ -1709,6 +1803,18 @@ function refreshCustomers(options) {
         .catch(function(err){ notifyMaterialRefresh('客户刷新失败：' + err.message, 'danger', silent); return false; });
 }
 
+function refreshSuppliers(options) {
+    const silent = !!(options && options.silent);
+    return WMS.listCache.refresh(suppliers, '/api/suppliers')
+        .then(function(applied) {
+            if (applied) {
+                notifyMaterialRefresh('供应商列表已更新，共 ' + suppliers.length + ' 条', 'success', silent);
+            }
+            return applied;
+        })
+        .catch(function(err){ notifyMaterialRefresh('供应商刷新失败：' + err.message, 'danger', silent); return false; });
+}
+
 function refreshWarehouses(options) {
     const silent = !!(options && options.silent);
     const select = document.querySelector('[name="warehouse_id"]');
@@ -1722,38 +1828,290 @@ function refreshWarehouses(options) {
     }).catch(function(err) { notifyMaterialRefresh('仓库刷新失败：' + err.message, 'danger', silent); });
 }
 
-// ==================== P1-7 采购退货出库：来源采购入库单联想 ====================
+// ==================== P1-7 / D-05 采购退货出库：来源采购入库单联想与可退行选择 ====================
 let sourceInOrderTimer = null;
 let sourceInOrderSearchSeq = 0;
+let sourceInOrderCache = [];
+let selectedSourceInOrder = null;
+
+function setWarehouseSelectForSource(orderObj) {
+    const warehouseSelect = document.querySelector('[name="warehouse_id"]');
+    if (!warehouseSelect || !orderObj) return false;
+    let targetOption = null;
+    if (orderObj.warehouse_id !== null && orderObj.warehouse_id !== undefined && String(orderObj.warehouse_id) !== '') {
+        targetOption = Array.from(warehouseSelect.options).find(function(opt) {
+            return String(opt.value) === String(orderObj.warehouse_id);
+        });
+    }
+    if (!targetOption && orderObj.warehouse) {
+        targetOption = Array.from(warehouseSelect.options).find(function(opt) {
+            return String(opt.textContent || '').trim() === String(orderObj.warehouse).trim();
+        });
+    }
+    if (!targetOption) return false;
+    if (warehouseSelect.value !== targetOption.value) {
+        warehouseSelect.value = targetOption.value;
+        warehouseSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return true;
+}
+
+function checkPurchaseReturnHeaderConsistency() {
+    const alertBox = document.getElementById('sourceInOrderMismatchAlert');
+    const alertText = document.getElementById('sourceInOrderMismatchText');
+    if (!alertBox || !alertText) return;
+    const setAlertVisible = function(visible) {
+        if (alertBox.classList) alertBox.classList.toggle('d-none', !visible);
+        alertBox.style.display = visible ? 'flex' : 'none';
+    };
+    if (!isPurchaseReturn || !selectedSourceInOrder) {
+        setAlertVisible(false);
+        return;
+    }
+    const issues = [];
+    const currentSupplierId = (document.getElementById('supplierId')?.value || '').trim();
+    const currentSupplierName = (document.getElementById('customerSearch')?.value || '').trim();
+    const srcSupId = selectedSourceInOrder.supplier_id ? String(selectedSourceInOrder.supplier_id) : '';
+    const srcSupName = String(selectedSourceInOrder.supplier_name || '').trim();
+    if (srcSupId) {
+        if (currentSupplierId && currentSupplierId !== srcSupId) {
+            issues.push('当前退货供应商（' + (currentSupplierName || '未选') + '）与原入库单供应商（' + (srcSupName || 'ID#' + srcSupId) + '）不一致');
+        } else if (!currentSupplierId && currentSupplierName && srcSupName && currentSupplierName !== srcSupName) {
+            issues.push('当前退货供应商（' + currentSupplierName + '）与原入库单供应商（' + srcSupName + '）不一致');
+        }
+    }
+    const warehouseSelect = document.querySelector('[name="warehouse_id"]');
+    const currentWhId = warehouseSelect ? String(warehouseSelect.value || '').trim() : '';
+    const currentWhName = warehouseSelect && warehouseSelect.selectedOptions?.[0]
+        ? String(warehouseSelect.selectedOptions[0].textContent || '').trim() : '';
+    const srcWhId = selectedSourceInOrder.warehouse_id ? String(selectedSourceInOrder.warehouse_id) : '';
+    const srcWhName = String(selectedSourceInOrder.warehouse || '').trim();
+    if (srcWhName) {
+        const whMismatch = srcWhId ? (currentWhId !== srcWhId) : (currentWhName !== srcWhName);
+        if (whMismatch) {
+            issues.push('当前仓库（' + (currentWhName || '未选') + '）与原入库单仓库（' + srcWhName + '）不一致');
+        }
+    }
+    if (issues.length) {
+        alertText.textContent = '退货核对提醒：' + issues.join('；') + '。保存与完成将被后台拒绝。';
+        setAlertVisible(true);
+    } else {
+        setAlertVisible(false);
+    }
+}
+
+function alignHeaderToSelectedSource() {
+    if (!selectedSourceInOrder) return;
+    const customerInput = document.getElementById('customerSearch');
+    const supplierIdInput = document.getElementById('supplierId');
+    if (customerInput && selectedSourceInOrder.supplier_name) {
+        customerInput.value = selectedSourceInOrder.supplier_name;
+    }
+    if (supplierIdInput) {
+        supplierIdInput.value = selectedSourceInOrder.supplier_id ? String(selectedSourceInOrder.supplier_id) : '';
+    }
+    setWarehouseSelectForSource(selectedSourceInOrder);
+    checkPurchaseReturnHeaderConsistency();
+}
+
+function clearSelectedSourceInOrder() {
+    selectedSourceInOrder = null;
+    const input = document.getElementById('sourceInOrderNo');
+    const hidden = document.getElementById('sourceInOrderId');
+    const panel = document.getElementById('sourceInOrderPanel');
+    const body = document.getElementById('sourceReturnableBody');
+    if (input) input.value = '';
+    if (hidden) hidden.value = '';
+    if (body) body.innerHTML = '';
+    if (panel) panel.style.display = 'none';
+    checkPurchaseReturnHeaderConsistency();
+}
+
+function renderSelectedSourceInOrderPanel(orderObj) {
+    const panel = document.getElementById('sourceInOrderPanel');
+    const body = document.getElementById('sourceReturnableBody');
+    if (!panel || !body || !orderObj) return;
+    const metaNo = document.getElementById('sourceInOrderMetaNo');
+    const metaSupplier = document.getElementById('sourceInOrderMetaSupplier');
+    const metaWarehouse = document.getElementById('sourceInOrderMetaWarehouse');
+    const metaDate = document.getElementById('sourceInOrderMetaDate');
+    if (metaNo) metaNo.textContent = orderObj.order_no || '-';
+    if (metaSupplier) metaSupplier.textContent = orderObj.supplier_name || '-';
+    if (metaWarehouse) metaWarehouse.textContent = orderObj.warehouse || '-';
+    if (metaDate) metaDate.textContent = orderObj.date || '-';
+
+    const existingQtyBySourceId = {};
+    document.querySelectorAll('#materialTableBody tr').forEach(function(tr) {
+        const sid = (tr.querySelector('.line-source-in-item-id')?.value || '').trim();
+        const qtyVal = (tr.querySelector('.material-qty')?.value || '').trim();
+        if (sid && qtyVal) existingQtyBySourceId[sid] = qtyVal;
+    });
+
+    const items = Array.isArray(orderObj.items) ? orderObj.items : [];
+    const hidePriceStyle = priceDimensionEnabled ? '' : ' style="display:none;"';
+    body.innerHTML = items.map(function(item) {
+        const sid = String(item.in_order_item_id || '');
+        const remaining = Number(item.remaining_quantity || 0);
+        const defaultQty = existingQtyBySourceId[sid] || String(Number(remaining.toFixed(2)));
+        return '<tr data-source-item-id="' + escapeHtml(sid) + '">' +
+            '<td class="text-center"><input type="checkbox" class="source-return-check" checked></td>' +
+            '<td>' + escapeHtml(item.material_code || '') + '</td>' +
+            '<td>' + escapeHtml(item.material_name || '') + '</td>' +
+            '<td>' + escapeHtml(item.spec || '') + '</td>' +
+            '<td>' + escapeHtml(item.unit || '') + '</td>' +
+            '<td class="text-end">' + escapeHtml(Number(item.quantity || 0).toFixed(2)) + '</td>' +
+            '<td class="text-end">' + escapeHtml(Number(item.returned_quantity || 0).toFixed(2)) + '</td>' +
+            '<td class="text-end fw-semibold text-primary">' + escapeHtml(remaining.toFixed(2)) + '</td>' +
+            '<td class="text-end"' + hidePriceStyle + '>' + escapeHtml(Number(item.price || 0).toFixed(2)) + '</td>' +
+            '<td><input type="number" step="0.01" min="0.01" max="' + escapeHtml(remaining.toFixed(2)) + '" class="form-control form-control-sm source-return-qty" value="' + escapeHtml(defaultQty) + '"></td>' +
+            '</tr>';
+    }).join('');
+
+    const selectAll = document.getElementById('sourceReturnSelectAll');
+    if (selectAll) {
+        selectAll.checked = items.length > 0;
+        selectAll.onchange = function() {
+            const checked = this.checked;
+            body.querySelectorAll('.source-return-check').forEach(function(cb) { cb.checked = checked; });
+        };
+    }
+    panel.style.display = 'block';
+    checkPurchaseReturnHeaderConsistency();
+}
+
+function applySelectedSourceInOrder(orderObj, options) {
+    if (!orderObj) return;
+    const syncHeader = !!(options && options.syncHeader);
+    selectedSourceInOrder = orderObj;
+    const input = document.getElementById('sourceInOrderNo');
+    const hidden = document.getElementById('sourceInOrderId');
+    if (input) input.value = orderObj.order_no || '';
+    if (hidden) hidden.value = orderObj.id ? String(orderObj.id) : '';
+    if (syncHeader) {
+        // 原入库仓库必须明确切换到来源单原仓，不能悄悄沿用默认仓
+        setWarehouseSelectForSource(orderObj);
+        const customerInput = document.getElementById('customerSearch');
+        const supplierIdInput = document.getElementById('supplierId');
+        const currentCustomer = customerInput ? customerInput.value.trim() : '';
+        if (!currentCustomer && orderObj.supplier_name) {
+            if (customerInput) customerInput.value = orderObj.supplier_name;
+            if (supplierIdInput) supplierIdInput.value = orderObj.supplier_id ? String(orderObj.supplier_id) : '';
+        }
+    }
+    renderSelectedSourceInOrderPanel(orderObj);
+}
+
+function applySelectedSourceReturnRows() {
+    if (!selectedSourceInOrder || !Array.isArray(selectedSourceInOrder.items)) {
+        showToast('请先选择来源采购入库单', 'warning');
+        return;
+    }
+    const itemsById = {};
+    selectedSourceInOrder.items.forEach(function(it) {
+        itemsById[String(it.in_order_item_id)] = it;
+    });
+    const chosen = [];
+    const tableRows = document.querySelectorAll('#sourceReturnableBody tr');
+    for (const tr of tableRows) {
+        const cb = tr.querySelector('.source-return-check');
+        if (!cb || !cb.checked) continue;
+        const sid = tr.dataset.sourceItemId || '';
+        const item = itemsById[sid];
+        if (!item) continue;
+        const qtyInput = tr.querySelector('.source-return-qty');
+        const qty = Number(qtyInput ? qtyInput.value : 0);
+        const remaining = Number(item.remaining_quantity || 0);
+        if (!Number.isFinite(qty) || qty <= 0) {
+            showToast('物料 ' + (item.material_code || '') + ' 的本次退货数量必须大于 0', 'danger');
+            qtyInput?.focus?.();
+            return;
+        }
+        if (qty - remaining > 0.0001) {
+            showToast('物料 ' + (item.material_code || '') + ' 的本次退货数量不能超过剩余可退量 ' + remaining.toFixed(2), 'danger');
+            qtyInput?.focus?.();
+            return;
+        }
+        chosen.push({ item: item, qty: Number(qty.toFixed(2)) });
+    }
+    if (!chosen.length) {
+        showToast('请至少勾选一条可退明细行', 'warning');
+        return;
+    }
+    const tbody = document.getElementById('materialTableBody');
+    if (tbody) tbody.innerHTML = '';
+    chosen.forEach(function(entry) {
+        const item = entry.item;
+        let mat = findMaterialByCode(item.material_code);
+        if (!mat) {
+            mat = {
+                id: item.material_id,
+                code: item.material_code,
+                name: item.material_name,
+                brand: '',
+                spec: item.spec || '',
+                unit: { name: item.unit || '' },
+                stock: 0,
+                price: Number(item.price || 0)
+            };
+            materials.push(mat);
+        }
+        const row = addNewRow();
+        fillMaterialFields(row, mat);
+        const srcInput = row.querySelector('.line-source-in-item-id');
+        if (srcInput) srcInput.value = String(item.in_order_item_id || '');
+        row.querySelector('.material-qty').value = String(entry.qty);
+        row.querySelector('.material-price').value = Number(item.price || 0).toFixed(2);
+        calcAmount(row);
+    });
+    renumberRows();
+    calcTotal();
+    showToast('已带入 ' + chosen.length + ' 条来源可退明细，可直接核对数量后保存', 'success');
+}
+
+function loadSourceInOrderById(orderId, options) {
+    if (!orderId) return Promise.resolve(null);
+    return WMS.api.getRaw('/api/purchase_in_order/selectable?in_order_id=' + encodeURIComponent(String(orderId)))
+        .then(function(res) {
+            if (!res || res.status !== 'success' || !Array.isArray(res.orders) || !res.orders.length) {
+                return null;
+            }
+            applySelectedSourceInOrder(res.orders[0], options || { syncHeader: false });
+            return res.orders[0];
+        })
+        .catch(function() { return null; });
+}
 
 function showSourceInOrderDropdown(list) {
     const dropdown = document.getElementById('sourceInOrderDropdown');
     const input = document.getElementById('sourceInOrderNo');
     if (!dropdown || !input) return;
-    if (!list || !list.length) {
+    sourceInOrderCache = Array.isArray(list) ? list : [];
+    if (!sourceInOrderCache.length) {
         dropdown.style.display = 'none';
         return;
     }
-    dropdown.innerHTML = list.map(function(o) {
-        const supplier = o.supplier_name ? '<span style="color:#999;margin-left:6px;">' + escapeHtml(o.supplier_name) + '</span>' : '';
+    dropdown.innerHTML = sourceInOrderCache.map(function(o, idx) {
+        const supplier = o.supplier_name ? '<span style="color:#0d6efd;margin-left:6px;">' + escapeHtml(o.supplier_name) + '</span>' : '';
+        const wh = o.warehouse ? '<span style="background:#eef5ff;color:#1d4ed8;padding:1px 6px;border-radius:3px;margin-left:6px;font-size:12px;">' + escapeHtml(o.warehouse) + '</span>' : '';
         const date = o.date ? '<span style="color:#999;margin-left:6px;">' + escapeHtml(o.date) + '</span>' : '';
-        return '<div class="source-in-order-item" data-id="' + escapeHtml(String(o.id)) + '" data-no="' + escapeHtml(o.order_no || '') + '" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>' + escapeHtml(o.order_no || '') + '</strong>' + supplier + date + '</div>';
+        const lines = Array.isArray(o.items) ? '<span style="color:#666;margin-left:6px;">可退 ' + o.items.length + ' 行</span>' : '';
+        return '<div class="source-in-order-item" data-idx="' + idx + '" data-id="' + escapeHtml(String(o.id)) + '" data-no="' + escapeHtml(o.order_no || '') + '" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>' + escapeHtml(o.order_no || '') + '</strong>' + supplier + wh + date + lines + '</div>';
     }).join('');
     dropdown.querySelectorAll('.source-in-order-item').forEach(function(item) {
         item.addEventListener('mousedown', function(event) {
             event.preventDefault();
-            pickSourceInOrder(this.dataset.id, this.dataset.no);
+            const orderObj = sourceInOrderCache[parseInt(this.dataset.idx, 10)] || null;
+            pickSourceInOrder(this.dataset.id, this.dataset.no, orderObj);
         });
     });
-    // 记录定位基准：下拉挂在父容器（相对定位）下方
     const rect = input.getBoundingClientRect();
     dropdown.style.top = (input.offsetTop + input.offsetHeight + 2) + 'px';
     dropdown.style.left = input.offsetLeft + 'px';
-    dropdown.style.width = rect.width + 'px';
+    dropdown.style.minWidth = Math.max(rect.width, 340) + 'px';
     dropdown.style.display = 'block';
 }
 
-function pickSourceInOrder(id, orderNo) {
+function pickSourceInOrder(id, orderNo, orderObj) {
     ++sourceInOrderSearchSeq;
     clearTimeout(sourceInOrderTimer);
     const input = document.getElementById('sourceInOrderNo');
@@ -1762,6 +2120,11 @@ function pickSourceInOrder(id, orderNo) {
     if (input) input.value = orderNo || '';
     if (hidden) hidden.value = id || '';
     if (dropdown) dropdown.style.display = 'none';
+    if (orderObj) {
+        applySelectedSourceInOrder(orderObj, { syncHeader: true });
+    } else if (id) {
+        loadSourceInOrderById(id, { syncHeader: true });
+    }
 }
 
 function searchSourceInOrders() {
@@ -1812,6 +2175,12 @@ function setupSourceInOrderSearch() {
         dropdown.style.display = 'none';
         // 手工改动单号即视为解除既有 id 绑定（以文本为准，后端按单号解析）
         if (hidden) hidden.value = '';
+        if (!this.value.trim()) {
+            selectedSourceInOrder = null;
+            const panel = document.getElementById('sourceInOrderPanel');
+            if (panel) panel.style.display = 'none';
+            checkPurchaseReturnHeaderConsistency();
+        }
         clearTimeout(sourceInOrderTimer);
         sourceInOrderTimer = setTimeout(searchSourceInOrders, 250);
     });
