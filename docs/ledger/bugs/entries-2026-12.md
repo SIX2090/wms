@@ -304,3 +304,27 @@
 - 根因与修复：`app/routes/sales.py` 的 `sales_order_detail` 汇总该单待处理销售出库草稿占用量并计算可新建余量；`sales_order_detail.html` 顶部展示带直达链接的黄色提示横幅说明复用规则，明细输入上限改为可新建余量并标注「草稿占 X，可新建 Y」。
 - 验证：隔离浏览器与回归测试确认 10 件单下推 4 件草稿后页面展示横幅、`max="6.0"` 与「草稿占 4.0，可新建 6.0」；详情两种下推复用原草稿、选单返 400、列表批量返 `existing=true`。
 - 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 重启后本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
+
+### BUG-2026-12-02-016: 采购退货出库未核对供应商稳定标识、原仓、来源行及物料一致性
+
+- 审计编号：采购审计 D-01（第一批）。修前选择供应商甲在 B 仓的采购入库来源行却填退给供应商乙、或仍沿用 A 仓提交，保存与完成均返回 200 放行，发生跨供应商退货与跨仓误扣库存；且 `out_order` 仅存供应商名称文本 `customer`，供应商改名后无法稳定核对身份。
+- 根因与同类排查：`purchase_return_remaining_check` 原先只按 `source_in_order_item_id` 校验超退数量，未核对退货供应商、原入库供应商、原入库仓库、表头与行来源单归属及物料一致。全系统同类排查覆盖 `out_order`（保存、单头编辑、行数量编辑、复制、单张完成、批量完成）、移动端 `mobile_scan_draft_confirm`、`supplier` 删除保护与 3 处结构迁移入口；确认 Android、`native_api.py` 与 `app/ai` 无独立采购退货写入口。
+- 修复：`OutOrder` 新增可空列 `supplier_id`（历史单据留空不批量改旧账），同步 `auto_migrate_database`、`ensure_purchase_return_source_columns` 与 `fix_db_columns.py`；新增 `app/services/purchase_return_validation.py` 集中实现 `resolve_purchase_return_supplier` 与 `validate_purchase_return_order`（优先按稳定 `supplier_id` 核对覆盖供应商改名，并校验原单类型/状态、供应商一致、原仓一致、来源行归属、物料一致、禁止混单/混仓与可退量聚合）；`out_order.py` 与 `mobile.py` 全写入口统一接入，`supplier.py` 删除供应商增加关联采购退货拦截。
+- 验证：R8 修前基线 `ca64c9c31` 上 `tests/test_purchase_return_audit_batch1_20261202.py` 10 项全失败；修后 LPAC 断网沙箱新增 10 项、既有采购退货 6 文件 56 项、前端与通用消费者 7 文件 189 项及静态门禁 `lint_wms_rules.py` 0 违规全通过；真实 Chrome 隔离实测与 4 组并发回归（采购下推/入库完成/退货额度/库存扣减各精确 1 成功 1 拒绝）通过，证据见 `C:/wms_test_tmp/purchase-fix-batch1-20261202/`。
+- 生效确认：待确认（生产需按 `docs/SCHEMA_UPGRADE.md` 显式升级新增可空列 `out_order.supplier_id` 并重启 WMS 服务生效；历史单据保留原名称快照单列待确认，不批量改旧账）。
+
+### BUG-2026-12-02-017: 开启采购退货必须关联订单后完成入口未重检旧无来源草稿
+
+- 审计编号：采购审计 D-02（第一批）。`purchase_return_requires_order` 仅在新增保存拦截无来源单据；开启开关后，开关打开前遗留的无来源退货草稿在单张完成（含 `force=true`）、批量完成和手机确认时均被直接放行扣库存。
+- 根因与同类排查：`purchase_return_remaining_check` 遇无来源明细直接 `return True, ''`，且单张/批量/手机三个完成入口均未传入开关重检要求。全系统同类排查覆盖 `complete_out_order`、`batch_complete_out_order`、`mobile_scan_draft_confirm`、`add_out_order`、`update_out_order`、`update_out_order_item`，并与手工无采购订单的采购入库来源单口径交叉核对。
+- 修复：`purchase_return_remaining_check(out_order, check_requires_order=True)` 在开关开启时强制要求单头与每条明细均关联有效已完成采购入库单/行（允许来源采购入库单本身为手工无采购订单入库），拒绝后事务回滚保证单据状态、库存、流水与可退量零变动；关闭开关时保留合法手工无来源退货能力；同步更新 `test_bug_2026_09_22_005_batch_complete_purchase_return_gate.py` 按开/关双态验证。
+- 验证：R8 修前复现及修后 LPAC 回归、真实 Chrome 与隔离接口测试均验证三入口在开关开启下拦截旧无来源草稿且单据保持 `pending`、库存与流水零变动，来源为手工无 PO 采购入库单正常完成，关闭开关后手工无来源草稿正常完成。
+- 生效确认：待确认（待本批目标 SHA 远端 CI 验收完成后另行安排生产升级与重启 WMS 服务生效）。
+
+### BUG-2026-12-02-018: 采购退货页面复用客户搜索框且选源后未切回原仓或展示可退明细
+
+- 审计编号：采购审计 D-05（第一批页面问题）。修前采购退货新增页复用客户下拉数据（会把客户混入退货供应商候选），且选中 B 仓采购入库来源单后不显示原供应商、原仓与各行剩余可退量，表头仓库仍悄悄沿用默认 A 仓；详情页编辑退货单头亦为裸文本客户框。
+- 根因与同类排查：`out_order_add_page` 与 `out_order_detail` 未传供应商列表与 `supplier_id` 预填；`/api/purchase_in_order/selectable` 未返回 `warehouse_id`；`out_order_add.html` 将采购退货与销售出库共用客户搜索逻辑且缺少来源单可退明细面板与原仓自动切换。全系统同类排查覆盖 `out_order_add.html`、`out_order_detail.html` 与 `test_document_validation_feedback.py` Node VM 前端脚本消费者。
+- 修复：`/api/purchase_in_order/selectable` 补返回 `warehouse_id`；`out_order_add.html` 采购退货模式改用供应商数据源并提交隐藏 `supplier_id`，新增 `#sourceInOrderPanel` 展示原供应商、原仓及每行原入库量/已退量/剩余可退量并支持仓管按行勾选与填写本次退货数，选源后自动切换 `[name="warehouse_id"]` 至原仓并在人为改错供应商或仓库时显式警示；`out_order_detail.html` 退货编辑弹窗同步改为供应商下拉（兼容历史名称快照）。
+- 验证：Node VM 前端脚本回归、`test_document_validation_feedback.py` 与真实 Chrome 5 张截屏复核（`C:/wms_test_tmp/purchase-fix-batch1-20261202/screenshots/01_supplier_selector.png`～`05_partial_return_2_of_6_completed.png`）证明：供应商下拉不混客户、选 B 仓源单自动切至 B 仓并显可退量 6.00、甲货退乙与跨仓退货均 400 拦截、原收 6 件部分退 2 件完成精确扣减 B 仓 2 件且 A 仓零变化。
+- 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效）。

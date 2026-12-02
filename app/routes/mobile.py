@@ -1265,7 +1265,7 @@ def register_mobile_routes(app):
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400
                 elif order.business_type == '采购退货出库':
                     from app import purchase_return_remaining_check
-                    valid, message = purchase_return_remaining_check(order)
+                    valid, message = purchase_return_remaining_check(order, check_requires_order=True)
                     if not valid:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400

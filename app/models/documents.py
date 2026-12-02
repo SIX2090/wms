@@ -236,6 +236,7 @@ class OutOrder(db.Model):
     order_no = db.Column(db.String(50), unique=True, nullable=False)  # Outbound order number
     date = db.Column(db.Date, default=date.today)  # Out date
     department_id = db.Column(db.Integer, db.ForeignKey('department.id'))  # Department ID
+    supplier_id = db.Column(db.Integer, db.ForeignKey('supplier.id'))  # 采购退货出库退货供应商稳定ID（历史单据留空不批量回填）
     customer = db.Column(db.String(100))  # Legacy customer/department text
     business_type = db.Column(db.String(50))  # Business type
     warehouse = db.Column(db.String(100), nullable=False, default='')  # Warehouse name (AGENTS.md: 始终必填)
@@ -257,6 +258,7 @@ class OutOrder(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)  # Created time
 
     department = db.relationship('Department', backref='out_orders')  # Related department
+    supplier = db.relationship('Supplier', backref='purchase_return_out_orders', foreign_keys=[supplier_id])  # 采购退货供应商
     operator = db.relationship('User', backref='out_orders')  # Operator
     source_sales_order = db.relationship('SalesOrder', backref='outbound_orders', foreign_keys=[source_sales_order_id])  # 关联销售订单
     source_in_order = db.relationship('InOrder', backref='purchase_return_out_orders', foreign_keys=[source_in_order_id])  # P1-7 来源采购入库单
