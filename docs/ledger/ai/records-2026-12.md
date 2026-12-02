@@ -22,3 +22,14 @@
 - 隔离 Chromium 实点产品入库列表的栏目设置与勾选导出。旧版关闭价格后仍显示 5 元和 135 元，修复后两项隐藏，重新开启后可见原值。三次读取的入库数量均为 27 件。前后对照见 `C:/wms_test_tmp/inbound-price-dd4d6215-20261202/browser/` 下的 `before/verdict.json` 和 `after/verdict.json`。
 - 本项新增的 6 个用例在旧版全部复现问题。修复后运行包含这些用例的 10 个业务测试文件，共 256 项通过、0 项跳过，日志见同一审计目录的 `evidence/red.log` 和 `evidence/green.log`。另跑台账契约 10 项全部通过。
 - 生产已于北京时间 2026-12-02 17:22:16 运行版本 2026.12.10，部署提交 `aae3c172c42139aace9ced106e0dfb440d4b89a7`。生产入库列表模板与隔离浏览器验证的模板一致，见 `C:/wms_test_tmp/wms-20261202-inventory-price-aae3c172-deploy/price-acceptance.json`。登录后的按钮和导出在隔离库实测。
+
+### AI-SALES-AUDIT-FIX-20261202-001 销售管理审计缺陷修复与同口径隔离复验
+
+| 优先级 | 子项编号 | 状态 | 验收范围 |
+|---|---|---|---|
+| P1 | AI-SALES-AUDIT-FIX-20261202-001 | 进行中（待推送与目标 CI） | 销售退货跨客户校验、跨单合并发货对账、只读详情/列表工具栏、执行报表中文状态导出、列表筛选返回、待处理出库草稿提示与上限，及 SALES-DEF-02 排除回归锁定 |
+
+- 关联缺陷：`BUG-2026-12-02-010` 至 `BUG-2026-12-02-015`（对应审计编号 `SALES-DEF-01`、`SALES-DEF-03`～`SALES-DEF-06` 及第 7 项）；`SALES-DEF-02` 经独立等价草稿实测排除并写入回归锁定。原审计基线 `07d140b217996009e2b8bb56790745d7ac022ff0`（`2026.12.8`），当前本地开发基线 `f39285185eb4d2e2f8993abd604aedf00628d068`（`2026.12.10`）。
+- 隔离回归：在 LPAC + WFP 断网沙箱与内存 SQLite 运行 25 个销售相关测试文件（含新增 `tests/test_sales_audit_20261202_fixes.py` 及透传可写 `TEMP` 的 `test_reconciliation_in_explicit_guarded_child` 24 个子测试），共 **218 passed, 0 failed**；补齐 `sales_order.html`/`sales_outbound_list.html` 同类只读工具栏后复跑专项 5 项全通过。
+- 隔离浏览器与数据库复验（`http://127.0.0.1:62816`，`sqlite:///:memory:`，`errors=0`）：完成第一笔端到端主业务（A12/B3 → 确认 10×¥11.30/13% → 发 4/发 6 → 退 2 到 B 仓 A2/B5，发 10/¥113.00、退 2/¥22.60、净发 8/¥90.40）、历史改价（真实 `/material` 编辑弹窗读 `#edit_revision` 改 ¥88.88，旧单金额不变）、价格维度开启（读回生效值并验页面/Excel/打印预览）以及 7 项修前/修后对照；终态 4 种物料三账 100% 恒等。证据归档于 `C:/wms_test_tmp/sales-fix-07d140b2-20261202/销售管理审计问题修复与复验报告.md`。
+- 边界与待办：未测实体手机硬件扫码；尚未推送 `origin/main`、尚未执行目标 SHA GitHub CI 及生产重启部署（模板与路由改动须生产重启 WMS 服务生效）。

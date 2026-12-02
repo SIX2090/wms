@@ -321,6 +321,7 @@
 | AI-APP-AUDIT-FIX-20261115-001 | ai | records-2026-11.md |
 | MOB-SCANNER-FULLSCREEN-20261116-001 | ai | records-2026-11.md |
 | CI-ANDROID-REUSE-FIX-20261116-001 | ai | records-2026-11.md |
+| AI-SALES-AUDIT-FIX-20261202-001 | ai | records-2026-12.md |
 | AI-SALES-F01-FIX-01 | ai | records-unknown.md |
 | SM-P6-FIX-01 | ai | records-unknown.md |
 | AI-SALES-F01-FIX-02 | ai | records-unknown.md |
@@ -1092,6 +1093,12 @@
 | BUG-2026-12-02-007 | bugs | entries-2026-12.md |
 | BUG-2026-12-02-008 | bugs | entries-2026-12.md |
 | BUG-2026-12-02-009 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-010 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-011 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-012 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-013 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-014 | bugs | entries-2026-12.md |
+| BUG-2026-12-02-015 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
