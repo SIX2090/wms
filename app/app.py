@@ -30881,7 +30881,7 @@ def _out_detail_row(item):
         return None
     department_name = order.department.name if order.department else ''
     customer_text = (order.customer or '') if order.business_type in OUT_NON_REQUISITION_BUSINESS_TYPES else (
-        department_name or order.customer or order.purpose or '')
+        department_name or order.customer or '')
     return {
         'date': order.date.isoformat() if order.date else '',
         'order_no': order.order_no or '',
@@ -30911,11 +30911,12 @@ def _out_detail_row(item):
     }
 
 
-def _out_detail_party_expression():
+def _out_detail_party_expression(*, legacy_search=False):
+    # 历史“客户/领用单位”搜索允许在双方名称都为空时匹配用途。显示与排序只取实际名称。
+    fallback = func.coalesce(OutOrder.purpose, '') if legacy_search else ''
     return case((OutOrder.business_type.in_(OUT_NON_REQUISITION_BUSINESS_TYPES),
                  func.coalesce(OutOrder.customer, '')),
-                else_=func.coalesce(func.nullif(Department.name, ''), func.nullif(OutOrder.customer, ''),
-                                    OutOrder.purpose, ''))
+                else_=func.coalesce(func.nullif(Department.name, ''), func.nullif(OutOrder.customer, ''), fallback))
 
 
 def _filtered_out_detail_query(filters):
@@ -30984,7 +30985,7 @@ def _filtered_out_detail_query(filters):
         query = query.filter(OutOrder.picker.icontains(picker_keyword, autoescape=True))
     customer_keyword = (filters.get('customer') or '').strip()
     if customer_keyword:
-        query = query.filter(_out_detail_party_expression().icontains(customer_keyword, autoescape=True))
+        query = query.filter(_out_detail_party_expression(legacy_search=True).icontains(customer_keyword, autoescape=True))
     if filters.get('material_id'):
         query = query.filter(OutOrderItem.material_id == filters['material_id'])
     material_clause = _material_filter_clause(filters.get('material_code'))
