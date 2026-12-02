@@ -1379,9 +1379,11 @@
 
     function draftCard(orderType, o, label) {
         var count = Number(o.item_count) || 0;
+        var totalQty = o.total_quantity != null ? Number(o.total_quantity) : null;
+        var revision = typeof o.document_revision === 'string' ? o.document_revision : '';
         var actions = canConfirm
             ? '<div class="mobile-confirm-card-actions">'
-                + '<button type="button" class="btn btn-success btn-sm w-100" data-confirm="1" data-type="' + orderType + '" data-id="' + o.id + '">'
+                + '<button type="button" class="btn btn-success btn-sm w-100" data-confirm="1" data-type="' + orderType + '" data-id="' + o.id + '" data-revision="' + esc(revision) + '">'
                 + '<i class="bi bi-check2-circle"></i> 确认' + label + '并打印</button>'
                 + '</div>'
             : '';
@@ -1392,7 +1394,7 @@
             + '</div>'
             + '<div class="mobile-confirm-card-meta">'
             + '<span>仓库：' + esc(o.warehouse || '-') + '</span>'
-            + '<span>明细：' + count + ' 项</span>'
+            + '<span>明细：' + count + ' 项' + (totalQty !== null && !isNaN(totalQty) ? ' / 共 ' + totalQty : '') + '</span>'
             + '<span>时间：' + esc((o.created_at || '').slice(0, 16) || '-') + '</span>'
             + '</div>'
             + actions
@@ -1409,12 +1411,14 @@
         var type = btn.dataset.type;
         var id = btn.dataset.id;
         var label = type === 'in' ? '入库' : '出库';
+        // 在弹出确认框前锁定用户此刻看到的单据版本，避免确认框打开期间他人改数被静默覆盖。
+        btn.dataset.lockedRevision = typeof btn.dataset.revision === 'string' ? btn.dataset.revision : '';
         if (!window.confirm('确认该' + label + '草稿？将立即更新库存并发送打印任务。')) return;
         btn.disabled = true;
         btn.innerHTML = '<i class="bi bi-hourglass-split"></i> 确认中...';
         btn.dataset.requestId = btn.dataset.requestId || (window.crypto && window.crypto.randomUUID
             ? window.crypto.randomUUID() : 'confirm-' + Date.now() + '-' + Math.random().toString(16).slice(2));
-        WMS.api.postRaw('/mobile/api/scan_draft_confirm/' + id, {order_type: type, request_id: btn.dataset.requestId}).then(function(data) {
+        WMS.api.postRaw('/mobile/api/scan_draft_confirm/' + id, {order_type: type, request_id: btn.dataset.requestId, document_revision: btn.dataset.lockedRevision || btn.dataset.revision || ''}, {headers: {'X-WMS-Document-Revision': btn.dataset.lockedRevision || btn.dataset.revision || ''}}).then(function(data) {
             if (data.status !== 'success') throw data;
             if (window.showToast) window.showToast((data.msg || '确认成功') + '，请到桌面打印工作站查看打印结果', 'success');
             loadPending();
@@ -1422,6 +1426,13 @@
             btn.disabled = false;
             btn.innerHTML = '<i class="bi bi-check2-circle"></i> 确认' + label + '并打印';
             if (error && error.message === 'login') return;
+            var isConflict = error && (error.status === 409 || error.code === 'DOCUMENT_EDIT_CONFLICT');
+            if (isConflict) {
+                delete btn.dataset.requestId;
+                if (window.showToast) window.showToast((error.msg || error.message || '单据已被他人更新，请重新核对最新数量后再确认'), 'danger');
+                loadPending();
+                return;
+            }
             if (window.showToast) window.showToast((error && (error.msg || error.message)) || '确认失败，请重试', 'danger');
         });
     }

@@ -124,6 +124,9 @@ private fun overviewDrilldownArgs() = listOf(
 private fun encodeQueryValue(raw: String?): String =
     android.net.Uri.encode(raw.orEmpty()).replace("/", "%2F")
 
+internal fun canDirectOutboundForRole(role: String): Boolean =
+    !role.trim().equals("production", ignoreCase = true)
+
 @Composable
 internal fun bottomTabs(): List<BottomTab> = listOf(
     BottomTab(Screen.Home, "首页", Icons.Filled.Home, Icons.Outlined.Home),
@@ -132,6 +135,11 @@ internal fun bottomTabs(): List<BottomTab> = listOf(
     BottomTab(Screen.StockQuery, "查库存", Icons.Filled.Search, Icons.Outlined.Search),
     BottomTab(Screen.Profile, "我的", Icons.Filled.Person, Icons.Outlined.Person)
 )
+
+@Composable
+internal fun bottomTabsForRole(role: String): List<BottomTab> =
+    if (canDirectOutboundForRole(role)) bottomTabs()
+    else bottomTabs().filterNot { it.screen == Screen.Outbound }
 
 @Composable
 fun AppNavGraph(navController: NavHostController = rememberNavController()) {
@@ -206,7 +214,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     if (showBottomBar) {
                         WmsBottomBar(
                             currentRoute = currentRoute,
-                            tabs = bottomTabs(),
+                            tabs = bottomTabsForRole(authState.role),
                             onTabSelected = { screen ->
                                 navController.navigatePrimary(screen.route)
                             }
@@ -279,18 +287,41 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Outbound.route) {
-                    val outboundScanViewModel: ScanViewModel = viewModel(key = "outbound_scan", factory = ScanViewModel.Factory)
-                    val voiceDraftViewModel: VoiceOutDraftViewModel = viewModel()
-                    OutboundScreen(
-                        viewModel = outboundScanViewModel,
-                        onBack = { navController.popBackStack() },
-                        voicePrefillLines = voicePrefillLines,
-                        onVoicePrefillConsumed = { voicePrefillLines = emptyList() },
-                        voiceDraftOrderNo = voiceDraftOrderNo,
-                        onDismissVoiceDraft = { voiceDraftOrderNo = null },
-                        // 出库页换仓 → 单向回写语音建单流程，保证草稿仓库与界面一致
-                        onVoiceWarehouseChanged = { voiceDraftViewModel.selectWarehouse(it) }
-                    )
+                    if (!canDirectOutboundForRole(authState.role)) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "当前账号无直接出库权限",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "生产角色不能在手机端直接出库扣库存，请在电脑端提交领料草稿或按工单领料流程办理。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                                )
+                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
+                                    Text("返回")
+                                }
+                            }
+                        }
+                    } else {
+                        val outboundScanViewModel: ScanViewModel = viewModel(key = "outbound_scan", factory = ScanViewModel.Factory)
+                        val voiceDraftViewModel: VoiceOutDraftViewModel = viewModel()
+                        OutboundScreen(
+                            viewModel = outboundScanViewModel,
+                            onBack = { navController.popBackStack() },
+                            voicePrefillLines = voicePrefillLines,
+                            onVoicePrefillConsumed = { voicePrefillLines = emptyList() },
+                            voiceDraftOrderNo = voiceDraftOrderNo,
+                            onDismissVoiceDraft = { voiceDraftOrderNo = null },
+                            // 出库页换仓 → 单向回写语音建单流程，保证草稿仓库与界面一致
+                            onVoiceWarehouseChanged = { voiceDraftViewModel.selectWarehouse(it) }
+                        )
+                    }
                 }
 
                 composable(Screen.StockQuery.route) {

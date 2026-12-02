@@ -146,35 +146,43 @@ def _fingerprint(order, relationship):
                                      ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
-def _sign(family, order):
+def _sign(family, order, user_id=None):
+    actor_id = current_user.id if user_id is None else int(user_id)
     return URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').dumps({
-        'family': family, 'id': order.id, 'user': current_user.id,
+        'family': family, 'id': order.id, 'user': actor_id,
         'fingerprint': _fingerprint(order, DOCUMENTS[family][1]),
     })
 
 
-def document_row_revision(family, order):
-    """为列表页的待处理单据签发行级版本令牌，同请求同单据按缓存复用。"""
-    if not has_request_context() or not current_user.is_authenticated:
-        return ''
+def document_row_revision(family, order, user_id=None):
+    """为列表页或移动端待处理单据签发行级版本令牌，同请求同单据同用户按缓存复用。"""
+    if user_id is None:
+        if not has_request_context() or not current_user.is_authenticated:
+            return ''
+        actor_id = int(current_user.id)
+    else:
+        actor_id = int(user_id)
     if not order or family not in DOCUMENTS or not getattr(order, 'id', None):
         return ''
-    cache = getattr(g, '_document_row_revisions', None)
-    if cache is None:
-        cache = {}
-        g._document_row_revisions = cache
-    key = (family, int(order.id))
-    if key not in cache:
-        cache[key] = _sign(family, order)
-    return cache[key]
+    if has_request_context():
+        cache = getattr(request, '_document_row_revisions', None)
+        if cache is None:
+            cache = {}
+            request._document_row_revisions = cache
+        key = (family, int(order.id), actor_id)
+        if key not in cache:
+            cache[key] = _sign(family, order, user_id=actor_id)
+        return cache[key]
+    return _sign(family, order, user_id=actor_id)
 
 
-def verify_document_revision(family, order, token):
-    """在写锁内校验列表/批量提交携带的单据版本令牌是否仍与当前数据库快照一致。"""
+def verify_document_revision(family, order, token, user_id=None):
+    """在写锁内校验列表/批量/手机确认携带的单据版本令牌是否仍与当前数据库快照一致。"""
     if not isinstance(token, str) or not token.strip():
         return False, '单据版本无效，请刷新核对最新数量后再提交'
     if family not in DOCUMENTS or order is None:
         return False, '单据已不存在，请刷新后核对'
+    actor_id = current_user.id if user_id is None else int(user_id)
     try:
         expected = URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').loads(token)
     except BadSignature:
@@ -182,7 +190,7 @@ def verify_document_revision(family, order, token):
     if (not isinstance(expected, dict)
             or expected.get('family') != family
             or expected.get('id') != order.id
-            or expected.get('user') != current_user.id):
+            or expected.get('user') != actor_id):
         return False, '单据页面已变化，请刷新核对后再提交'
     if _fingerprint(order, DOCUMENTS[family][1]) != expected.get('fingerprint'):
         return False, '单据已被他人更新，请刷新核对最新数量后再提交'

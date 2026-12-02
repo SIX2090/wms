@@ -1085,6 +1085,8 @@ def register_mobile_routes(app):
                         remark=(line.target or '').strip() or None,
                     ))
             order.total_amount = sum(item.amount or 0 for item in order.items)
+            from services.document_edit_guard import document_row_revision
+            draft_family = 'in_order' if req.mode == 'in' else 'out_order'
             response = {
                 'status': 'success',
                 'success': True,
@@ -1094,6 +1096,7 @@ def register_mobile_routes(app):
                     'order_id': order.id,
                     'order_no': order.order_no,
                     'item_count': len(resolved),
+                    'document_revision': document_row_revision(draft_family, order, user_id=actor.id),
                 },
             }
             stage_document_response(response)
@@ -1130,6 +1133,7 @@ def register_mobile_routes(app):
 
         class ConfirmRequest(BaseModel):
             order_type: str = Field(pattern='^(in|out)$')
+            document_revision: Optional[str] = None
 
         payload = request.get_json(silent=True) or {}
         try:
@@ -1138,8 +1142,14 @@ def register_mobile_routes(app):
             return jsonify({'status': 'error', 'success': False, 'msg': f'参数校验失败：{exc}'}), 400
 
         from routes.print_queue import enqueue_auto_print_job
+        from services.document_edit_guard import HEADER as DOC_REV_HEADER, verify_document_revision
         actor = current_user if current_user.is_authenticated else get_bearer_user()
         auto_requisition = None
+        rev_token = (
+            c_req.document_revision
+            if c_req.document_revision is not None
+            else request.headers.get(DOC_REV_HEADER)
+        )
 
         try:
             if c_req.order_type == 'in':
@@ -1156,6 +1166,17 @@ def register_mobile_routes(app):
                 if not ok:
                     return jsonify({'status': 'error', 'success': False, 'msg': '该出库草稿已提交或不存在'}), 400
             order = locked
+            if rev_token is not None:
+                doc_family = 'in_order' if c_req.order_type == 'in' else 'out_order'
+                rev_ok, rev_err = verify_document_revision(doc_family, order, rev_token, user_id=actor.id)
+                if not rev_ok:
+                    db.session.rollback()
+                    return jsonify({
+                        'status': 'error',
+                        'success': False,
+                        'code': 'DOCUMENT_EDIT_CONFLICT',
+                        'msg': rev_err,
+                    }), 409
             if not (order.warehouse or '').strip():
                 default_wh = get_default_warehouse()
                 if not default_wh:

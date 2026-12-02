@@ -1186,7 +1186,7 @@ def register_native_api_routes(app):
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/api/outbound/preflight', methods=['POST'])
     @csrf.exempt
-    @api_role_required('warehouse', 'production')
+    @api_role_required('warehouse')
     def native_api_outbound_preflight(user):
         from pydantic import BaseModel, Field, ValidationError
         from app import api_json_error, api_json_success, parse_api_lines, resolve_request_warehouse
@@ -1219,7 +1219,7 @@ def register_native_api_routes(app):
 
     @app.route('/api/outbound', methods=['POST'])
     @csrf.exempt
-    @api_role_required('warehouse', 'production')
+    @api_role_required('warehouse')
     @mobile_api_idempotent('outbound')
     def native_api_outbound(user):
         from document_evidence import _decode_evidence, _save_evidence
@@ -2319,9 +2319,21 @@ def register_native_api_routes(app):
 
         result = _mobile_paginate(query, page, page_size)
         orders = result['items']
+        from flask_login import current_user
+        from app import get_bearer_user, round_to_2_decimals
+        from services.document_edit_guard import document_row_revision
+        actor = current_user if current_user.is_authenticated else get_bearer_user()
+        actor_id = actor.id if actor and getattr(actor, 'id', None) else None
+
+        def _attach_in_rev(o):
+            item = _in_order_payload(o)
+            item['total_quantity'] = round_to_2_decimals(sum((ln.quantity or 0) for ln in (o.items or [])))
+            if o.status == 'pending' and actor_id is not None:
+                item['document_revision'] = document_row_revision('in_order', o, user_id=actor_id)
+            return item
 
         return api_json_success({
-            'items': [_in_order_payload(o) for o in orders],
+            'items': [_attach_in_rev(o) for o in orders],
             'total': result['total'],
             'page': result['page'],
             'page_size': result['page_size'],
@@ -2334,8 +2346,11 @@ def register_native_api_routes(app):
     def mobile_api_in_order_detail(order_id):
         """移动端入库单详情（按仓库隔离，跨仓返回 404）"""
         from sqlalchemy.orm import joinedload
+        from flask_login import current_user
         from app import (InOrder, InOrderItem, Material, Unit, _in_order_detail_payload,
-                         _warehouse_document_match_clause, api_json_error, api_json_success, resolve_request_warehouse)
+                         _warehouse_document_match_clause, api_json_error, api_json_success,
+                         get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
         if wh_err:
@@ -2350,7 +2365,12 @@ def register_native_api_routes(app):
         if order is None:
             return api_json_error('入库单不存在', 404)
 
-        return api_json_success(_in_order_detail_payload(order))
+        payload = _in_order_detail_payload(order)
+        payload['total_quantity'] = round_to_2_decimals(sum((ln.quantity or 0) for ln in (order.items or [])))
+        actor = current_user if current_user.is_authenticated else get_bearer_user()
+        if order.status == 'pending' and actor and getattr(actor, 'id', None):
+            payload['document_revision'] = document_row_revision('in_order', order, user_id=actor.id)
+        return api_json_success(payload)
 
     @app.route('/api/mobile/out_order/list')
     @csrf.exempt
@@ -2358,10 +2378,12 @@ def register_native_api_routes(app):
     def mobile_api_out_order_list():
         """移动端出库单列表：分页 + 状态筛选（按仓库隔离）"""
         from sqlalchemy.orm import joinedload
+        from flask_login import current_user
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, OutOrder, OutOrderItem, Material,
                          _mobile_paginate, _out_order_payload,
                          _warehouse_document_match_clause, api_json_error,
-                         api_json_success, resolve_request_warehouse)
+                         api_json_success, get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
         if wh_err:
@@ -2389,9 +2411,18 @@ def register_native_api_routes(app):
 
         result = _mobile_paginate(query, page, page_size)
         orders = result['items']
+        actor = current_user if current_user.is_authenticated else get_bearer_user()
+        actor_id = actor.id if actor and getattr(actor, 'id', None) else None
+
+        def _attach_out_rev(o):
+            item = _out_order_payload(o)
+            item['total_quantity'] = round_to_2_decimals(sum((ln.quantity or 0) for ln in (o.items or [])))
+            if o.status == 'pending' and actor_id is not None:
+                item['document_revision'] = document_row_revision('out_order', o, user_id=actor_id)
+            return item
 
         return api_json_success({
-            'items': [_out_order_payload(o) for o in orders],
+            'items': [_attach_out_rev(o) for o in orders],
             'total': result['total'],
             'page': result['page'],
             'page_size': result['page_size'],
@@ -2404,8 +2435,11 @@ def register_native_api_routes(app):
     def mobile_api_out_order_detail(order_id):
         """移动端出库单详情（按仓库隔离，跨仓返回 404）"""
         from sqlalchemy.orm import joinedload
+        from flask_login import current_user
         from app import (OutOrder, OutOrderItem, Material, Unit, _out_order_detail_payload,
-                         _warehouse_document_match_clause, api_json_error, api_json_success, resolve_request_warehouse)
+                         _warehouse_document_match_clause, api_json_error, api_json_success,
+                         get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
         if wh_err:
@@ -2420,7 +2454,12 @@ def register_native_api_routes(app):
         if order is None:
             return api_json_error('出库单不存在', 404)
 
-        return api_json_success(_out_order_detail_payload(order))
+        payload = _out_order_detail_payload(order)
+        payload['total_quantity'] = round_to_2_decimals(sum((ln.quantity or 0) for ln in (order.items or [])))
+        actor = current_user if current_user.is_authenticated else get_bearer_user()
+        if order.status == 'pending' and actor and getattr(actor, 'id', None):
+            payload['document_revision'] = document_row_revision('out_order', order, user_id=actor.id)
+        return api_json_success(payload)
 
     @app.route('/api/mobile/contracts')
     @csrf.exempt

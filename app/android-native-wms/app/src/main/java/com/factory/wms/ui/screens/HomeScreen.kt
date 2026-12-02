@@ -194,7 +194,8 @@ fun HomeScreen(
             onRetry = { homeViewModel.loadDashboard() },
             onNavigate = onNavigate,
             onLogout = { showLogoutDialog = true },
-            modifier = Modifier.padding(padding)
+            modifier = Modifier.padding(padding),
+            role = uiState.role
         )
     }
     if (showLogoutDialog) {
@@ -239,9 +240,15 @@ internal fun HomeWorkbench(
     onRetry: () -> Unit,
     onNavigate: (Screen) -> Unit,
     onLogout: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    role: String = ""
 ) {
     val cards = remember { homeFunctionCards() }
+    val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
+    val startCards = remember(cards, allowDirectOutbound) {
+        if (allowDirectOutbound) cards.take(4)
+        else cards.take(4).filterNot { it.screen == Screen.Outbound }
+    }
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
         WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
             Row(
@@ -286,7 +293,10 @@ internal fun HomeWorkbench(
                     TodayMovementCell("今日入库", formatQty(dashboard.todayInQuantity),
                         "${dashboard.todayInOrders} 单", cell) { onNavigate(Screen.Inbound) }
                     TodayMovementCell("今日出库", formatQty(dashboard.todayOutQuantity),
-                        "${dashboard.todayOutOrders} 单", cell) { onNavigate(Screen.Outbound) }
+                        "${dashboard.todayOutOrders} 单", cell) {
+                        if (allowDirectOutbound) onNavigate(Screen.Outbound)
+                        else onNavigate(Screen.OverviewOrders)
+                    }
                 }
                 if (LocalDensity.current.fontScale > 1.3f) {
                     Column { movements(Modifier.fillMaxWidth()) }
@@ -316,7 +326,7 @@ internal fun HomeWorkbench(
                 }
             }
             HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(cards.take(4), onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(startCards, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("查询与报表", true) {
                 HomeTileGrid(cards.subList(8, 13), onNavigate, LocalDensity.current.fontScale > 1.3f)
