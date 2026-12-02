@@ -525,6 +525,52 @@ def test_p0_4_batch_and_single_export_formula_sanitization_and_alignment():
         assert str(srows[1][14]).startswith("'")
 
 
+def test_selected_inbound_export_preserves_order_and_all_document_lines():
+    import app as w
+    from bs4 import BeautifulSoup
+    from openpyxl import load_workbook
+
+    with w.app.app_context():
+        w, client, ids = _setup_case()
+        first, skipped, third, empty = [
+            w.InOrder(order_no=f"IN-SEQUENCE-{suffix}", warehouse=ids["wh_name"], status="pending")
+            for suffix in ("1", "2", "3", "4")
+        ]
+        w.db.session.add_all([first, skipped, third, empty])
+        w.db.session.flush()
+        for order, quantity in [(first, 31), (first, 4), (skipped, 20), (third, 27)]:
+            w.db.session.add(w.InOrderItem(in_order_id=order.id, material_id=ids["mat"],
+                                           quantity=quantity, price=1, amount=quantity))
+        w.db.session.commit()
+        selected = [str(third.id), empty.id, first.id, third.id, empty.id + 999]
+
+        def exported_rows(payload):
+            resp = client.post("/in_order/batch_export", json=payload)
+            assert resp.status_code == 200, resp.get_json(silent=True)
+            book = load_workbook(io.BytesIO(resp.data), read_only=True)
+            try:
+                return [(row[0], row[11]) for row in book.active.iter_rows(min_row=2, values_only=True)]
+            finally:
+                book.close()
+
+        assert exported_rows({"ids": selected}) == [
+            (third.order_no, 27), (empty.order_no, 0), (first.order_no, 31), (first.order_no, 4),
+        ]
+        for direction in ("asc", "desc"):
+            page = client.get("/in_order", query_string={"sort": "total_amount", "order": direction})
+            assert page.status_code == 200
+            table = BeautifulSoup(page.data, "html.parser").select_one("#inOrderTable")
+            assert table["data-amount-order"] == direction
+            expected = []
+            for tr in table.select("tbody tr"):
+                number = tr.select_one('[data-column-key="order_no"]').get_text(strip=True)
+                if number in {first.order_no, third.order_no, empty.order_no}:
+                    text = tr.select_one('[data-column-key="quantity"]').get_text(strip=True)
+                    expected.append((number, 0 if text == "-" else float(text)))
+            assert len(expected) == 4
+            assert exported_rows({"ids": selected, "amount_order": direction}) == expected
+
+
 def test_p0_5_p0_6_negative_price_and_invalid_supplier_contract_rejected():
     """P0-5 & P0-6: negative prices, nonexistent supplier_id, and non-int contract_id return 400."""
     import app as w

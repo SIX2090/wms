@@ -190,7 +190,10 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
     showConfirm(confirmMessage, {title: '批量处理入库单'}).then(function(confirmed) {
         if (!confirmed) return;
         if (url === '/in_order/batch_export') {
-            WMS.api.postResponse(url, {ids: ids})
+            const payload = {ids: ids};
+            const amountOrder = document.getElementById('inOrderTable').dataset.amountOrder;
+            if (amountOrder) payload.amount_order = amountOrder;
+            WMS.api.postResponse(url, payload)
             .then(function(response) {
                 const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
                 if (!contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') &&

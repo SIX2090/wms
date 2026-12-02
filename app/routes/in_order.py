@@ -3916,41 +3916,50 @@ def register_in_order_routes(app):
             return api_error('请选择要导出的入库单')
         if len(ids) > 1000:
             return api_error('单次批量导出不能超过 1000 条')
-        from sqlalchemy.orm import joinedload, selectinload
+        from sqlalchemy.orm import joinedload
         from app import InOrder, InOrderItem, Material, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
-        orders = InOrder.query.options(
+        query = db.session.query(InOrder, InOrderItem).outerjoin(
+            InOrderItem, InOrderItem.in_order_id == InOrder.id,
+        ).options(
             joinedload(InOrder.supplier),
-            selectinload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit),
-        ).filter(InOrder.id.in_(ids)).all()
-        if not orders:
+            joinedload(InOrderItem.material).joinedload(Material.unit),
+        ).filter(InOrder.id.in_(ids))
+        amount_order = payload.get('amount_order')
+        if amount_order in ('asc', 'desc'):
+            amount = db.func.coalesce(InOrderItem.amount, InOrder.total_amount)
+            query = query.order_by(amount.asc() if amount_order == 'asc' else amount.desc())
+        rows = query.order_by(InOrder.id, InOrderItem.id).all()
+        if not rows:
             return api_error('未找到符合条件的入库单')
+        if amount_order not in ('asc', 'desc'):
+            position = {order_id: i for i, order_id in enumerate(dict.fromkeys(ids))}
+            rows.sort(key=lambda row: position[row[0].id])
         wb = Workbook()
         ws = wb.active
         ws.title = '入库单批量导出'
         ws.append(['单据编号', '日期', '业务类型', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注'])
-        for order in orders:
-            if order.items:
-                for item in order.items:
-                    ws.append([_sanitize_excel_cell(v) for v in [
-                        order.order_no,
-                        order.date.strftime('%Y-%m-%d') if order.date else '',
-                        order.business_type or '采购入库',
-                        order.supplier.name if order.supplier else '',
-                        order.warehouse or '',
-                        item.material.code if item.material else '',
-                        item.material.name if item.material else '',
-                        item.material.spec if item.material else '',
-                        item.contract_no or '',
-                        item.project_name or '',
-                        item.material.unit.name if item.material and item.material.unit else '',
-                        float(item.quantity or 0),
-                        float(item.price or 0) if show_price else '',
-                        float(item.amount or 0) if show_price else '',
-                        '已完成' if order.status == 'completed' else '草稿',
-                        order.remark or ''
-                    ]])
+        for order, item in rows:
+            if item is not None:
+                ws.append([_sanitize_excel_cell(v) for v in [
+                    order.order_no,
+                    order.date.strftime('%Y-%m-%d') if order.date else '',
+                    order.business_type or '采购入库',
+                    order.supplier.name if order.supplier else '',
+                    order.warehouse or '',
+                    item.material.code if item.material else '',
+                    item.material.name if item.material else '',
+                    item.material.spec if item.material else '',
+                    item.contract_no or '',
+                    item.project_name or '',
+                    item.material.unit.name if item.material and item.material.unit else '',
+                    float(item.quantity or 0),
+                    float(item.price or 0) if show_price else '',
+                    float(item.amount or 0) if show_price else '',
+                    '已完成' if order.status == 'completed' else '草稿',
+                    order.remark or ''
+                ]])
             else:
                 ws.append([_sanitize_excel_cell(v) for v in [
                     order.order_no,
