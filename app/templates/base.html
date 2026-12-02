@@ -586,11 +586,17 @@
                             <a class="flyout-link" href="/ai/inventory_health"><i class="bi bi-heart-pulse"></i> 库存健康度</a>
                             {% endif %}
                             <a class="flyout-link" href="/ai/document_ocr"><i class="bi bi-file-earmark-text"></i> 单据OCR识别</a>
+                            {% if ai_menu_capabilities.get('supplier_evaluation', true) %}
                             <a class="flyout-link" href="/ai/supplier_evaluation"><i class="bi bi-building"></i> 供应商智能评估</a>
+                            {% endif %}
+                            {% if ai_menu_capabilities.get('location_recommendation', true) %}
                             {% if location_management_enabled %}
                             <a class="flyout-link" href="/ai/location_recommendation"><i class="bi bi-geo-alt"></i> 智能库位推荐</a>
                             {% endif %}
+                            {% endif %}
+                            {% if ai_menu_capabilities.get('demand_forecast', true) %}
                             <a class="flyout-link" href="/ai/demand_forecast"><i class="bi bi-graph-up"></i> 需求预测</a>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -741,16 +747,6 @@
             </li>
             {% endif %}
             <li class="nav-item">
-                <a class="nav-link" href="/ai/purchase_workbench">
-                    <i class="bi bi-easel"></i> 采购工作台
-                </a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="/ai/sales_workbench">
-                    <i class="bi bi-graph-up-arrow"></i> 销售工作台
-                </a>
-            </li>
-            <li class="nav-item">
                 <a class="nav-link" href="/transfer">
                     <i class="bi bi-arrow-left-right"></i> 库存调拨
                 </a>
@@ -773,6 +769,20 @@
             <li class="nav-item">
                 <a class="nav-link" href="/subcontract">
                     <i class="bi bi-truck"></i> 委外管理
+                </a>
+            </li>
+            {% endif %}
+            {% if current_user.role in ['admin', 'purchase', 'warehouse'] %}
+            <li class="nav-item">
+                <a class="nav-link" href="/ai/purchase_workbench">
+                    <i class="bi bi-easel"></i> 采购工作台
+                </a>
+            </li>
+            {% endif %}
+            {% if current_user.role in ['admin', 'sales', 'warehouse'] %}
+            <li class="nav-item">
+                <a class="nav-link" href="/ai/sales_workbench">
+                    <i class="bi bi-graph-up-arrow"></i> 销售工作台
                 </a>
             </li>
             {% endif %}

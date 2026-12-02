@@ -10,7 +10,6 @@
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 售后出库单管理</h2>
-        {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
             {% if can_manage_after_sale %}
             <a href="/after_sale_out/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增售后出库单</a>
@@ -23,16 +22,19 @@
                 <i class="bi bi-upload"></i> 导入
             </button>
             {% endif %}
+            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
             <a href="/after_sale_out/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
             <button type="button" class="btn btn-outline-primary btn-sm" data-document-list-action="after-sale-out-print">
                 <i class="bi bi-printer"></i> 打印
             </button>
+            {% endif %}
+            {% if can_manage_after_sale %}
             <form id="afterSaleOutImportForm" action="/after_sale_out/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="afterSaleOutImportFile" aria-label="导入售后出库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
             </form>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 </div>
 

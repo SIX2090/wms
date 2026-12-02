@@ -4,23 +4,25 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as list_macros %}
 {% block title %}库存盘点{% endblock %}
-{% block body_class %}{% if current_user.role not in ['admin', 'warehouse'] %}wms-no-global-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }}{% if current_user.role not in ['admin', 'warehouse'] %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 {% set can_edit = current_user.role in ['admin', 'warehouse'] %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-clipboard-check"></i> 库存盘点</h2>
-        {% if current_user.role in ['admin', 'warehouse'] %}
         <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            {% if can_edit %}
             <button type="button" class="btn btn-outline-danger btn-sm" id="batchDeleteBtn"><i class="bi bi-trash"></i> 删除已选</button>
             <a href="/export/template/check" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
             <button id="checkImportFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('checkImportFile').click()">
                 <i class="bi bi-upload"></i> 导入
             </button>
+            {% endif %}
             <a href="/check/export?warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
+            {% if can_edit %}
             <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                 <i class="bi bi-plus-lg"></i> 新增盘点单
             </button>
@@ -28,8 +30,8 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="checkImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('checkImportForm', 'checkImportFile')">
             </form>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 </div>
 

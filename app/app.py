@@ -4863,8 +4863,17 @@ def inject_query_helpers():
         'ai_llm_active': _ai_llm_configured(),
         # AI-C01-FIX-ROLE-UI-001-F01: keep the existing page decision for menu visibility.
         # Menu visibility uses the page permission decision without writing access audits.
-        'ai_menu_capabilities': {capability: _ai_capability_allowed(capability, source='page', audit=False)
-                                 for capability in ('replenishment_planning', 'replenishment_smart', 'inventory_health')},
+        'ai_menu_capabilities': {
+            capability: _ai_capability_allowed(capability, source='page', audit=False)
+            for capability in (
+                'replenishment_planning',
+                'replenishment_smart',
+                'inventory_health',
+                'supplier_evaluation',
+                'location_recommendation',
+                'demand_forecast',
+            )
+        },
         'now': datetime.now(),
         # BUG-2026-07-28-011 修复：登录页模板用得到
         'max_login_failures': max_login_failures,
@@ -33692,7 +33701,7 @@ def ai_replenishment_suggestions():
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
     # 无独立能力键，复用补货规划能力（同一页面族、同一角色集）。
     if not _ai_capability_allowed('replenishment_planning'):
-        return _ai_permission_denied_response('replenishment_planning')
+        return api_error(_ai_permission_denied_text('replenishment_planning'), 403)
     # WMS-AI-GATE-001：统计建议不门禁大模型——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
     
@@ -33773,7 +33782,7 @@ def ai_inventory_health():
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
     # 无独立能力键，复用库存健康能力（同一页面族、同一角色集）。
     if not _ai_capability_allowed('inventory_health'):
-        return _ai_permission_denied_response('inventory_health')
+        return api_error(_ai_permission_denied_text('inventory_health'), 403)
     # WMS-AI-GATE-001：健康度评分为纯规则计算——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
     
@@ -34568,6 +34577,7 @@ def api_ai_document_quality():
 
 @app.route('/ai/warehouse_workbench')
 @login_required
+@require_role('warehouse')
 def ai_warehouse_workbench_page():
     """AI-R10-F01 仓库 AI 工作台页面。"""
     return render_template('ai_warehouse_workbench.html')
@@ -34610,6 +34620,7 @@ def api_ai_warehouse_workbench():
 
 @app.route('/ai/purchase_workbench')
 @login_required
+@require_role('purchase', 'warehouse')
 def ai_purchase_workbench_page():
     """AI-R11-F01 采购到货 AI 工作台页面。"""
     return render_template('ai_purchase_workbench.html')
@@ -34657,6 +34668,7 @@ def api_ai_purchase_followup_workbench():
 
 @app.route('/ai/sales_workbench')
 @login_required
+@require_role('sales', 'warehouse')
 def ai_sales_workbench_page():
     """AI-SALES-F02 销售履约 AI 工作台页面。"""
     return render_template('ai_sales_workbench.html')
@@ -36325,11 +36337,27 @@ def api_ai_acceptance_go_no_go():
         app.logger.error(f'AI-R17-F02 签字 go/no-go 失败: {e}')
         return api_error('保存验收结论失败，请稍后重试', 500)
 
+def _ai_page_capability_denied_response(label):
+    msg = f'当前账号没有访问{label}的权限。'
+    if (
+        request.is_json
+        or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or (
+            request.accept_mimetypes.best_match(['application/json', 'text/html']) == 'application/json'
+            and request.accept_mimetypes['application/json'] >= request.accept_mimetypes['text/html']
+        )
+    ):
+        return api_error(msg, 403)
+    flash(msg, 'danger')
+    return redirect(url_for('index'))
+
 @app.route('/ai/supplier_evaluation')
 @login_required
 @require_role('warehouse', 'purchase')
 def ai_supplier_evaluation_page():
     """供应商智能评估页面"""
+    if not _ai_capability_allowed('supplier_evaluation', source='page'):
+        return _ai_page_capability_denied_response('供应商智能评估')
     return render_template('ai_supplier_evaluation.html')
 
 @app.route('/api/ai/supplier_evaluation', methods=['POST'])
@@ -36463,6 +36491,8 @@ def api_supplier_evaluation():
 @require_role('warehouse')
 def ai_location_recommendation():
     """智能库位推荐页面"""
+    if not _ai_capability_allowed('location_recommendation', source='page'):
+        return _ai_page_capability_denied_response('智能库位推荐')
     return render_template('ai_location_recommendation.html')
 
 @app.route('/api/ai/recommend_location', methods=['POST'])
@@ -36681,6 +36711,8 @@ def api_recommend_location():
 @require_role('warehouse', 'purchase')
 def ai_demand_forecast():
     """需求预测页面"""
+    if not _ai_capability_allowed('demand_forecast', source='page'):
+        return _ai_page_capability_denied_response('需求预测')
     return render_template('ai_demand_forecast.html')
 
 @app.route('/api/ai/demand_forecast', methods=['POST'])

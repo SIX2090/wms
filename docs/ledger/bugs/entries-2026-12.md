@@ -190,3 +190,34 @@
 - 修复：先汇总有实际消耗的启用物料，再按原规则选最多 50 种。有来源单据的出库与其反提交对冲，反提交后再次完成按剩余有效数量预测。没有来源单号的历史冲回不抵扣其他单据。
 - 验证：同一隔离回归修前 5 项失败、2 项通过，修后 7 项均通过。覆盖分类、105 种无消耗物料排在前面、50 种有效物料的上限、跨仓领用和跨 180 天反提交后重新完成 4 件。
 - 生效确认：生产需重启 WMS 服务生效，本批未执行生产部署。
+
+### BUG-2026-12-02-001: 盘点、调整及同类列表对只读账号隐藏导出按钮
+
+- 审计编号：A-DIFF-01。采购、销售、财务、查看员、生产、经理、普通用户 7 类只读账号可查看并打印盘点和调整列表，后端 `/adjustment/export` 与 `/check/export` 均返回 200，但页面将整个 `.wms-entry-toolbar`（含导出按钮）包在管理员/仓管判断内导致找不到导出入口。
+- 根因与同类排查：模板未将只读可访问的列表导出按钮与写操作按钮分开控制；同仓扫描全部带 `/export` 的列表模板，另发现 `after_sale_out.html` 与 `sales_order.html` 存在同样把导出按钮包在窄角色块内的问题。
+- 修复：拆分 `adjustment.html`、`check.html`、`after_sale_out.html`、`sales_order.html` 工具栏，使有导出权限的只读角色可见列表导出按钮并继续隐藏全部写操作按钮；`adjustment.html`、`check.html` 的只读 `body_class` 对齐 `transfer.html` 使用 `wms-read-only-actionbar`。
+- 验证：隔离回归测试 `tests/test_inventory_audit_20261202_four_fixes.py` 覆盖 9 类角色与 4 个列表；隔离 Chromium 用财务、查看员、采购、普通用户在 `/adjustment`、`/check` 筛选甲仓 `R&D+1` 并点击页面导出下载 8 份工作簿，均含甲仓记录且 0 混入乙仓对照单 `OTHER-B`，只读写接口仍 403 且库存零变动。
+- 生效确认：本地隔离验证通过，生产需重启 WMS 服务生效，尚未推送或部署。
+
+### BUG-2026-12-02-002: 结构化 AI 补货与库存健康度接口拒权时误返 HTTP 200 成功状态
+
+- 审计编号：C-DEF-01。销售、查看员、生产、经理、普通用户以及灰度 `off` 下的仓管、采购调用 `POST /api/ai/replenishment_suggestions` 与 `POST /api/ai/inventory_health` 时，响应返回 HTTP 200 且 `status='success'`，正文才提示无权限（未泄露受限物料数据），与同族 AI 分析接口返回 403 不一致。
+- 根因与同类排查：全仓 31 处 `_ai_permission_denied_response` 调用中，29 处为聊天会话处理器，仅上述 2 处属于独立结构化 POST API 却复用了聊天流 HTTP 200 拒权封装。
+- 修复：将 `/api/ai/replenishment_suggestions` 与 `/api/ai/inventory_health` 能力/灰度拒权返回改为 `api_error(_ai_permission_denied_text(...), 403)`；完整保留聊天流（如 `/api/ai/warehouse_assistant`）原有 HTTP 200 会话拒权契约。
+- 验证：隔离 `pytest` 验证上述无权及 `off` 场景全部返回 HTTP 403 与 `status='error'` 且无数据泄露，切 `all` 后授权角色返 200，聊天流“补货建议”仍返 200 会话拒权提示；隔离浏览器实测一致。
+- 生效确认：本地隔离验证通过，尚未推送或部署。
+
+### BUG-2026-12-02-003: 仓库、采购、销售 AI 工作台页面未校验角色，无权账号先看空壳页再报 403
+
+- 审计编号：C-DEF-02。无权角色直达 `/ai/warehouse_workbench`、`/ai/purchase_workbench` 时页面返回 200 渲染标题与空壳，随后加载数据接口才报 403。
+- 根因与同类排查：排查全部 `/ai/*_workbench` 页面路由，确认 `/ai/warehouse_workbench`、`/ai/purchase_workbench` 以及同构的 `/ai/sales_workbench` 均仅挂 `@login_required`，未与各自数据 API 的角色集合对齐；`base.html` 窄屏侧边栏中采购/销售工作台的角色包裹条件亦不对称。
+- 修复：为 `/ai/warehouse_workbench` 补 `@require_role('warehouse')`、`/ai/purchase_workbench` 补 `@require_role('purchase', 'warehouse')`、`/ai/sales_workbench` 补 `@require_role('sales', 'warehouse')`，并同步修正 `base.html` 窄屏侧边栏显示条件，统一菜单、页面与 API 三端授权集合。
+- 验证：隔离 `pytest` 与真实 Chromium 遍历 9 类角色验证三个工作台的菜单、HTML 页面、XHR 请求与数据 API 均三端一致，无权角色不再呈现空壳页，授权角色正常加载。
+- 生效确认：本地隔离验证通过，生产需重启 WMS 服务生效，尚未推送或部署。
+
+### BUG-2026-12-02-004: AI 灰度关闭时，分析页面入口、菜单与执行 API 门禁不一致
+
+- 审计编号：C-DEF-03。`ai_feature_rollout_mode='off'` 时，仓管可打开供应商评估、库位推荐、需求预测页面（200），采购可打开供应商评估、需求预测页面（200），点击执行后才被 POST API 返回 403。
+- 根因与修复：扩充 `app/app.py` 上下文处理器 `ai_menu_capabilities` 纳入 `supplier_evaluation`、`location_recommendation`、`demand_forecast`；为对应 3 个页面路由统一补齐 `_ai_capability_allowed(..., source='page')` 门禁（页面重定向首页并提示危险消息，XHR/JSON 返 403）；在 `base.html` 增加三项菜单能力守卫并嵌套保留 `{% if location_management_enabled %}`，不误伤纯规则页 `/ai/replenishment_live` 与 `/ai/inventory_health_live`。
+- 验证：隔离 `pytest`（新增 64 项 + 14 个相邻权限/菜单/AI 策略模块 354 项，合计 418 项全通过）与真实 Chromium 在 `off`/`all` 灰度切换及库位管理开关下端到端实测通过，验收前后隔离库业务快照零变动。
+- 生效确认：本地隔离验证通过，生产需重启 WMS 服务生效，尚未推送或部署。
