@@ -305,26 +305,45 @@ def _setup_two_operators_ctx():
         mat = w.Material(code="REV-M1", name="并发测试阀", unit_id=unit.id, stock=0, price=10, status="active")
         w.db.session.add(mat)
         w.db.session.flush()
-        w.apply_opening_balance(mat.id, 100.0, warehouse=wh, operator_id=user_a.id)
+        from services.warehouse_stock_service import apply_stock_delta
+        with w.app.test_request_context("/"):
+            ok, err = apply_stock_delta(
+                mat, 100.0,
+                transaction_type="in",
+                reference_type="opening_stock",
+                warehouse=wh,
+            )
+            assert ok, err
         w.db.session.commit()
 
         def login_client(uid: int):
+            from flask import g
+            g.pop("_login_user", None)
             c = w.app.test_client()
             with c.session_transaction() as sess:
                 sess["_user_id"] = str(uid)
                 sess["_fresh"] = True
             return c
 
-        yield w, login_client(user_a.id), login_client(user_b.id), {
-            "user_a": user_a.id,
-            "user_b": user_b.id,
-            "wh_id": wh.id,
-            "wh_name": wh.name,
-            "sup_id": sup.id,
-            "dept_id": dept.id,
-            "mat_id": mat.id,
-            "mat_code": mat.code,
-        }
+        # 防止同 app_context 内切换甲/乙客户端时残留 _login_user
+        from flask import g
+        orig_hooks = list(w.app.before_request_funcs.get(None, []))
+        def _clear_login_user():
+            g.pop("_login_user", None)
+        w.app.before_request_funcs[None] = [_clear_login_user, *orig_hooks]
+        try:
+            yield w, login_client(user_a.id), login_client(user_b.id), {
+                "user_a": user_a.id,
+                "user_b": user_b.id,
+                "wh_id": wh.id,
+                "wh_name": wh.name,
+                "sup_id": sup.id,
+                "dept_id": dept.id,
+                "mat_id": mat.id,
+                "mat_code": mat.code,
+            }
+        finally:
+            w.app.before_request_funcs[None] = orig_hooks
 
 
 def _extract_attr(html: str, marker: str) -> str:

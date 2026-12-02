@@ -71,8 +71,16 @@ def _setup_ctx():
         w.db.session.add(mat)
         w.db.session.flush()
 
-        # 通过正式期初建账写入 10 件，确保三账闭合
-        w.apply_opening_balance(mat.id, 10.0, warehouse=wh, operator_id=user.id)
+        # 通过唯一库存写入入口写入 10 件期初库存，确保三账闭合
+        from services.warehouse_stock_service import apply_stock_delta
+        with w.app.test_request_context("/"):
+            ok, err = apply_stock_delta(
+                mat, 10.0,
+                transaction_type="in",
+                reference_type="opening_stock",
+                warehouse=wh,
+            )
+            assert ok, err
         w.db.session.commit()
 
         client = w.app.test_client()

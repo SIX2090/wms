@@ -19,6 +19,7 @@ import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -71,6 +72,13 @@ def test_aud004_parse_material_segments_preserves_models_and_same_name_rows():
 @contextmanager
 def _setup_ctx():
     import app as w
+    from flask import g
+    from ai.history import _AI_CHAT_HISTORY, _CHANNEL_CONVERSATION
+    from ai.rate_guard import reset as reset_ai_rate
+
+    reset_ai_rate()
+    _AI_CHAT_HISTORY.clear()
+    _CHANNEL_CONVERSATION.clear()
 
     with w.app.app_context():
         w.app.config["TESTING"] = True
@@ -78,6 +86,11 @@ def _setup_ctx():
         w.db.session.remove()
         w.db.drop_all()
         w.db.create_all()
+
+        # 开启仓管角色的 AI 助手灰度权限（生产默认 off 仅 admin，此处开启 all 验证仓管真实入口）
+        w.set_system_setting("ai_feature_rollout_mode", "all")
+        g.pop("_system_setting_cache", None)
+        g.pop("_login_user", None)
 
         user = w.User(username="wx_wh", role="warehouse", password_hash="unused", must_change_password=False)
         wh = w.Warehouse(code="WX-WH1", name="微信主仓", status="active", is_default=True)
@@ -98,12 +111,17 @@ def _setup_ctx():
             sess["_user_id"] = str(user.id)
             sess["_fresh"] = True
 
-        yield w, client, {
-            "m_6204": m_6204.id,
-            "m_6205": m_6205.id,
-            "m_m8": m_m8.id,
-            "u_ge": u_ge.id,
-        }
+        try:
+            yield w, client, {
+                "m_6204": m_6204.id,
+                "m_6205": m_6205.id,
+                "m_m8": m_m8.id,
+                "u_ge": u_ge.id,
+            }
+        finally:
+            _AI_CHAT_HISTORY.clear()
+            _CHANNEL_CONVERSATION.clear()
+            reset_ai_rate()
 
 
 def _extract_confirm_token(resp_json: dict) -> str:
@@ -124,7 +142,7 @@ def _extract_confirm_token(resp_json: dict) -> str:
 def test_aud004_wechat_same_name_different_models_end_to_end_draft(message):
     """样本 B 端到端：确认页与最终保存草稿均保留 2 行轴承，型号、数量、单位逐行对应。"""
     with _setup_ctx() as (w, client, ids):
-        r_ai = client.post("/api/ai/warehouse_assistant", json={"message": message})
+        r_ai = client.post("/api/ai/warehouse_assistant", json={"request_id": str(uuid4()), "message": message})
         assert r_ai.status_code == 200, r_ai.get_json()
         data = r_ai.get_json()
         token = _extract_confirm_token(data)
@@ -177,7 +195,7 @@ def test_aud004_wechat_different_names_end_to_end_draft():
     with _setup_ctx() as (w, client, ids):
         r_ai = client.post(
             "/api/ai/warehouse_assistant",
-            json={"message": "明天发鑫达，6204 轴承 100 套，M8 螺母 500 个"},
+            json={"request_id": str(uuid4()), "message": "明天发鑫达，6204 轴承 100 套，M8 螺母 500 个"},
         )
         assert r_ai.status_code == 200
         token = _extract_confirm_token(r_ai.get_json())
@@ -225,7 +243,7 @@ def test_aud004_model_vs_material_code_ambiguity_requires_manual_confirmation():
 
         r_ai = client.post(
             "/api/ai/warehouse_assistant",
-            json={"message": "明天发鑫达，6204 轴承 100 套"},
+            json={"request_id": str(uuid4()), "message": "明天发鑫达，6204 轴承 100 套"},
         )
         assert r_ai.status_code == 200
         token = _extract_confirm_token(r_ai.get_json())
