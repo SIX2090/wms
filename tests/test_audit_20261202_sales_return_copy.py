@@ -158,6 +158,7 @@ def test_aud005a_linked_sales_return_copy_blocked_after_full_return():
 
         r_out = client.post(f"/out_order/{out_order.id}/complete")
         assert r_out.status_code == 200 and r_out.get_json()["status"] == "success", r_out.get_json()
+        w.db.session.expire_all()
         mat = w.db.session.get(w.Material, ids["mat_id"])
         assert float(mat.stock) == 5.0
 
@@ -189,9 +190,10 @@ def test_aud005a_linked_sales_return_copy_blocked_after_full_return():
         r_sr = client.post(f"/in_order/{sr_order.id}/complete")
         assert r_sr.status_code == 200 and r_sr.get_json()["status"] == "success", r_sr.get_json()
 
+        w.db.session.expire_all()
         mat = w.db.session.get(w.Material, ids["mat_id"])
         assert float(mat.stock) == 10.0
-        returned_before = w.get_sales_returned_quantities([so_item.id])
+        returned_before = w._sales_returned_quantity_by_source_item([so_item.id])
         assert float(returned_before.get(so_item.id, 0)) == 5.0
         txn_count_before = w.StockTransaction.query.filter_by(material_id=ids["mat_id"]).count()
         in_count_before = w.InOrder.query.count()
@@ -204,8 +206,9 @@ def test_aud005a_linked_sales_return_copy_blocked_after_full_return():
         assert "原销售订单" in body["msg"]
 
         # 4. 核对单据数、累计退货量、库存和流水均未变化
+        w.db.session.expire_all()
         assert w.InOrder.query.count() == in_count_before
-        returned_after = w.get_sales_returned_quantities([so_item.id])
+        returned_after = w._sales_returned_quantity_by_source_item([so_item.id])
         assert float(returned_after.get(so_item.id, 0)) == 5.0
         mat = w.db.session.get(w.Material, ids["mat_id"])
         assert float(mat.stock) == 10.0
@@ -278,6 +281,7 @@ def test_aud005a_unlinked_legacy_sales_return_manual_path_preserved():
 
         r_complete = client.post(f"/in_order/{legacy_sr.id}/complete")
         assert r_complete.status_code == 200 and r_complete.get_json()["status"] == "success", r_complete.get_json()
+        w.db.session.expire_all()
         mat = w.db.session.get(w.Material, ids["mat_id"])
         assert float(mat.stock) == 12.0
 
