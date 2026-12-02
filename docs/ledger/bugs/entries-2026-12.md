@@ -268,39 +268,39 @@
 - 审计编号：SALES-DEF-01。隔离复现客户乙可对客户甲销售订单 `SO26120001` 生成并完成退货 `SR26120002`（HTTP 200）；同名不同 ID 客户、混选两客户来源行、以及编辑草稿单头改客户后走批量/手机完成均被放行并改动库存。
 - 根因与修复：`app/routes/in_order.py` 新增/编辑销售退货及 `app/app.py` 共用写锁校验 `sales_return_remaining_check` 原先仅核对可退数量，未核对单头 `customer_id` 与来源销售订单及来源行所属 `customer_id`。现于保存前及写锁内统一按 `customer_id` 严格比对并拒绝混客户退货，保留同一客户 A 仓发货、B 仓退货及分次退/反提交正例，兼容原有桩对象单元测试。
 - 验证：修后上述 4 组负例在新增、编辑、单张/批量/手机完成均返 HTTP 400，单据保持 `pending`、库存与流水零变动；正例 `SO26120001`（发 10 件/¥113.00）退 2 件到 B 仓（`SR26120001`/¥22.60，净发 8 件/¥90.40）正常完成。
-- 生效确认：隔离浏览器与 25 个销售相关测试文件（218 项）全绿，本地提交待推送、目标 CI 和生产重启验收。
+- 生效确认：隔离浏览器与 25 个销售相关测试文件（218 项）全绿，业务修复合并发布提交 `282de548ffad58c5ebd650eb708661f42a4b4e46` 已通过 [WMS CI](https://github.com/SIX2090/wms/actions/runs/46881652083)、[WMS AI Verification](https://github.com/SIX2090/wms/actions/runs/46881652460)（Android 输入无变化，复用严格祖先 `2517fa38f3a05058bfba7ac0e7c9328bd8805a48` 的 [Android APK Build](https://github.com/SIX2090/wms/actions/runs/46842077397)），生产已于北京时间 2026-12-02 20:58:05 运行版本 `2026.12.12`（PID 12100），本地及公网只读验收通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
 
 ### BUG-2026-12-02-011: 跨订单合并发货后销售对账漏计行级出库明细并误报不一致
 
 - 审计编号：SALES-DEF-03。`SO26120010`（先发 3 件 + 合并发 6 件 = 9 件/¥130.00）与 `SO26120011`（合并发 3 件/¥45.00）经合并出库单 `OU26120006` 完成后，修前销售对账页面、打印预览与导出 Excel 将两单分别算成 3 件、0 件并报「不一致」，订单详情也漏列跨单合并出库单。
 - 根因与修复：对账上下文 `sales_reconciliation_context` 与导出路由 `export_sales_reconciliation_report` 仅按单头 `OutOrder.source_sales_order_id` 取数，遗漏单头为空、仅行级关联 `OutOrderItem.source_sales_order_item_id` 的跨单合并出库。新增 `_reconciliation_completed_items_by_order` 按行级来源归属并去重计次（兼容旧单头无行级来源历史明细），精确拆分跨单同料库存流水；同步补齐 `sales_order_detail` 关联出库单列表及内存对账 AST 测试符号与沙箱 `TEMP` 透传。
 - 验证：修后对账页 7/7 全部通过（100.0%），导出 Excel 中 `SO26120010` 为 9/9/¥130「通过」、`SO26120011` 为 3/3/¥45「通过」，详情页显示 `OU26120006`；反提交/重完成流水不双计，`test_reconciliation_in_explicit_guarded_child` 24 个子测试全绿。
-- 生效确认：隔离浏览器与自动化回归全绿，待推送、目标 CI 和生产重启生效。
+- 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
 
 ### BUG-2026-12-02-012: 只读角色查看销售订单详情及列表时误显写按钮且详情缺返回与打印
 
 - 审计编号：SALES-DEF-04。`finance`/`viewer`/`production`/`manager`/`user` 五类只读角色打开 `/sales/<id>?embedded=1` 时顶部全局工具栏误显「新增/删除/导入」，独立页与内嵌页均缺「返回列表」与「打印」按钮。同类排查发现 `sales_order.html` 与 `sales_outbound_list.html` 亦漏加只读工具栏类。
 - 根因与修复：`sales_order_detail.html`、`sales_order.html`、`sales_outbound_list.html` 按实际写权限补充 `wms-read-only-actionbar` body class；`sales_order_detail.html` 将「打印」与「返回列表」移出写角色分支，保留写角色原有按钮与后端 403 门禁。
 - 验证：隔离浏览器遍历 5 类只读角色与 2 类写角色，只读角色独立页和内嵌页均零写按钮且均见「打印」「← 返回列表」，后端删单仍返 403。
-- 生效确认：隔离验证通过，生产需重启 WMS 服务生效，待推送与目标 CI 验收。
+- 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 重启后本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
 
 ### BUG-2026-12-02-013: 销售订单执行报表导出 Excel 状态列输出英文枚举
 
 - 审计编号：SALES-DEF-05。修前 `/sales/execution_report/export` 导出工作簿的状态列直接写入 `closed`/`confirmed`，与页面及打印预览的中文状态不一致。
 - 根因与修复：`app/routes/sales.py` 中 `export_sales_execution_report` 未调用共享状态映射 `sales_status_label(order.status)`；修复后页面、打印预览与 Excel 三端统一输出中文（「已完成」「已确认」等）。
 - 验证：修后导出 `sales_execution.xlsx` 全部 7 条记录均为中文状态，零英文枚举，隔离回归通过。
-- 生效确认：隔离验证通过，待推送、目标 CI 和生产重启生效。
+- 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
 
 ### BUG-2026-12-02-014: 从带筛选销售订单列表进入详情后点返回丢失筛选与分页条件
 
 - 审计编号：SALES-DEF-06。列表链接未携带来源查询参数，详情页返回按钮写死 `/sales`，且 `document_list_return` 白名单遗漏 `customer_id`/`salesperson_id`/`shipment_status`。
-- 根因与修复：`sales_order.html` 详情与编辑链接改用 `filtered_detail_url`，`sales_order_detail.html` 返回按钮及删稿跳转统一透传 `filtered_list_return('/sales')`，`app/services/document_detail.py` 补全白名单参数。
+- 根因与修复：`sales_order.html` 详情与编辑链接改用 `filtered_detail_url`，`sales_order_detail.html` 返回按钮及删稿跳转统一透传 `filtered_list_return('/sales')`（并对独立 Jinja 渲染测试补齐未定义回退守卫），`app/services/document_detail.py` 补全白名单参数。
 - 验证：隔离浏览器在桌面壳页、内嵌页、双不同筛选标签页实点「返回列表」均准确还原各自 `status`/`search`/`page` 且互不串条件；直接打开详情回落 `/sales`。
-- 生效确认：隔离验证通过，生产需重启 WMS 服务生效，待推送与目标 CI 验收。
+- 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 重启后本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
 
 ### BUG-2026-12-02-015: 销售订单存在待处理出库草稿时详情页未提示占用且输入上限仍按未发总量显示
 
 - 审计编号：销售审计第 7 项。订单 10 件、已有 4 件待处理销售出库草稿且实际已发 0 时，详情页原输入框 `max="10.0"` 且缺少待处理草稿占用与复用提示。
 - 根因与修复：`app/routes/sales.py` 的 `sales_order_detail` 汇总该单待处理销售出库草稿占用量并计算可新建余量；`sales_order_detail.html` 顶部展示带直达链接的黄色提示横幅说明复用规则，明细输入上限改为可新建余量并标注「草稿占 X，可新建 Y」。
 - 验证：隔离浏览器与回归测试确认 10 件单下推 4 件草稿后页面展示横幅、`max="6.0"` 与「草稿占 4.0，可新建 6.0」；详情两种下推复用原草稿、选单返 400、列表批量返 `existing=true`。
-- 生效确认：隔离验证通过，生产需重启 WMS 服务生效，待推送与目标 CI 验收。
+- 生效确认：隔离验收、目标 SHA `282de548ffad58c5ebd650eb708661f42a4b4e46` 三项门禁工作流及生产 `2026.12.12` 重启后本地/公网只读验收均通过，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`。
