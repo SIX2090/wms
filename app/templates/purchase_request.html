@@ -167,7 +167,7 @@
                         <button class="btn btn-sm btn-outline-warning" onclick="revertOrder({{ order.id }})" title="反审">
                             <i class="bi bi-arrow-counterclockwise"></i>
                         </button>
-                        <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" onclick="completeOrder({{ order.id }})" title="完成">
+                        <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-revision="{{ document_row_revision('purchase_request', order) if document_row_revision is defined else '' }}" onclick="completeOrder({{ order.id }}, this)" title="完成">
                             <i class="bi bi-check-double"></i>
                         </button>
                         {% elif order.status == 'completed' %}
@@ -343,11 +343,13 @@ async function revertOrder(id) {
     .catch(err => showToast('反审失败：' + err.message, 'danger', 3600));
 }
 
-async function completeOrder(id) {
+async function completeOrder(id, button) {
     return WMS.runDocumentAction('completeOrder', async function() {
         const confirmed = await showConfirm('确认完成此采购申请单？', { title: '完成采购申请' });
         if (!confirmed) return;
-        return WMS.api.postRaw(`/purchase_request/${id}/complete`, {})
+        const rev = (button && button.dataset && button.dataset.documentRevision) || '';
+        const reqOpts = rev ? { headers: { 'X-WMS-Document-Revision': rev } } : undefined;
+        return WMS.api.postRaw(`/purchase_request/${id}/complete`, {}, reqOpts)
         .then(data => {
             if (data.status === 'success') {
                 showToast('采购申请已完成，正在刷新列表…', 'success');

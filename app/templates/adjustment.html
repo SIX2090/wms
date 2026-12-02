@@ -155,7 +155,7 @@
                             </a>
                             {{ document_print_menu('adjustment', adjustment.id, icon_only=true) }}
                             {% if can_edit and adjustment.status == 'pending' %}
-                            <button class="btn btn-sm btn-outline-success completeBtn" data-id="{{ adjustment.id }}" data-summary="{{ inventory_summary(adjustment) }}" title="确认调整库存">
+                            <button class="btn btn-sm btn-outline-success completeBtn" data-id="{{ adjustment.id }}" data-summary="{{ inventory_summary(adjustment) }}" data-document-revision="{{ document_row_revision('adjustment', adjustment) if document_row_revision is defined else '' }}" title="确认调整库存">
                                 <i class="bi bi-check-circle"></i>
                             </button>
                             {% elif can_edit and adjustment.status == 'completed' %}
@@ -204,7 +204,9 @@ document.querySelectorAll('.completeBtn').forEach(function(btn) {
         try {
             const confirmed = await showConfirm(button.dataset.summary, {title: '确认调整库存', okText: '确认入账'});
             if (!confirmed) return;
-            const res = await WMS.api.postRaw('/adjustment/' + id + '/complete');
+            const rev = (button.dataset && button.dataset.documentRevision) || '';
+            const reqOpts = rev ? {headers: {'X-WMS-Document-Revision': rev}} : undefined;
+            const res = await (reqOpts ? WMS.api.postRaw('/adjustment/' + id + '/complete', undefined, reqOpts) : WMS.api.postRaw('/adjustment/' + id + '/complete'));
             if (res.status === 'success') {
                 showToast(res.msg || '调整完成', 'success');
                 setTimeout(function(){ location.reload(); }, 650);

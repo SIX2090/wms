@@ -136,11 +136,25 @@ function batchOutOrderAction(url, emptyMessage, confirmMessage) {
     showConfirm(confirmMessage, {title: '批量处理' + outOrderBusinessLabel()}).then(function(confirmed) {
         if (!confirmed || batchOutOrderAction._busy) return;
         batchOutOrderAction._busy = true;
-        WMS.api.postRaw(url, {ids: ids})
+        var bodyPayload = {ids: ids};
+        if (url === '/out_order/batch_complete') {
+            var revisions = {};
+            var hasRevision = false;
+            document.querySelectorAll('#outOrderTable .check-item:checked').forEach(function(cb) {
+                var rev = (cb.dataset && cb.dataset.documentRevision) || (typeof cb.getAttribute === 'function' ? cb.getAttribute('data-document-revision') : '') || '';
+                if (rev && cb.value && !revisions[cb.value]) {
+                    revisions[cb.value] = rev;
+                    hasRevision = true;
+                }
+            });
+            if (hasRevision) bodyPayload.revisions = revisions;
+        }
+        WMS.api.postRaw(url, bodyPayload)
         .then(function(data) {
             if (data.status === 'success') {
-                showToast(data.msg || '操作成功', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
+                showToast(data.msg || '操作成功', hasConflicts ? 'warning' : 'success', hasConflicts ? 5000 : undefined);
+                setTimeout(function(){ location.reload(); }, hasConflicts ? 2200 : 650);
             } else {
                 batchOutOrderAction._busy = false;
                 showToast(data.msg || '操作失败', 'danger', 5000);
@@ -176,8 +190,10 @@ function singleOutOrderAction(url, confirmMessage, options) {
     return showConfirm(confirmMessage, options || {title: '处理' + outOrderBusinessLabel()}).then(function(confirmed) {
         if (!confirmed || singleOutOrderAction._busy) return;
         singleOutOrderAction._busy = true;
+        var revision = options && options.revision ? String(options.revision) : '';
+        var reqOptions = revision ? {headers: {'X-WMS-Document-Revision': revision}} : undefined;
         var submitUrl = function(targetUrl) {
-            return WMS.api.postRaw(targetUrl)
+            return (reqOptions ? WMS.api.postRaw(targetUrl, undefined, reqOptions) : WMS.api.postRaw(targetUrl))
             .then(function(data) {
                 if (data && data.status === 'success') {
                     showToast(data.msg || '操作成功', 'success');

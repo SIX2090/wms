@@ -38023,6 +38023,9 @@ def _wh_stock_guards(material_id, warehouse, qty):
     return [agg - qty >= -STOCK_COMPARE_EPSILON]
 
 
+from services.document_edit_guard import document_row_revision as _document_row_revision
+app.jinja_env.globals['document_row_revision'] = _document_row_revision
+
 # ==================== Application entrypoint ====================
 
 if __name__ == '__main__':

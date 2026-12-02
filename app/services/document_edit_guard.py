@@ -153,6 +153,42 @@ def _sign(family, order):
     })
 
 
+def document_row_revision(family, order):
+    """为列表页的待处理单据签发行级版本令牌，同请求同单据按缓存复用。"""
+    if not has_request_context() or not current_user.is_authenticated:
+        return ''
+    if not order or family not in DOCUMENTS or not getattr(order, 'id', None):
+        return ''
+    cache = getattr(g, '_document_row_revisions', None)
+    if cache is None:
+        cache = {}
+        g._document_row_revisions = cache
+    key = (family, int(order.id))
+    if key not in cache:
+        cache[key] = _sign(family, order)
+    return cache[key]
+
+
+def verify_document_revision(family, order, token):
+    """在写锁内校验列表/批量提交携带的单据版本令牌是否仍与当前数据库快照一致。"""
+    if not isinstance(token, str) or not token.strip():
+        return False, '单据版本无效，请刷新核对最新数量后再提交'
+    if family not in DOCUMENTS or order is None:
+        return False, '单据已不存在，请刷新后核对'
+    try:
+        expected = URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').loads(token)
+    except BadSignature:
+        return False, '单据页面校验失败，请刷新核对后再提交'
+    if (not isinstance(expected, dict)
+            or expected.get('family') != family
+            or expected.get('id') != order.id
+            or expected.get('user') != current_user.id):
+        return False, '单据页面已变化，请刷新核对后再提交'
+    if _fingerprint(order, DOCUMENTS[family][1]) != expected.get('fingerprint'):
+        return False, '单据已被他人更新，请刷新核对最新数量后再提交'
+    return True, None
+
+
 def opening_line_revision(opening, user_id):
     """Version of exactly the native opening-stock row that the user read."""
     return URLSafeSerializer(current_app.secret_key, salt='wms-opening-line-edit').dumps({
@@ -244,8 +280,12 @@ def guarded_document_write(view, *args, **kwargs):
             order = model.query.filter_by(id=identity).with_for_update().first()
         if order is None or _fingerprint(order, relationship) != expected.get('fingerprint'):
             db.session.rollback()
-            return jsonify(status='error', code='DOCUMENT_EDIT_CONFLICT',
-                           msg='单据已被其他操作更新，本次修改未保存，请保留输入并刷新核对后重试'), 409
+            conflict_msg = (
+                '单据已被其他操作更新，本次修改未保存，请保留输入并刷新核对后重试'
+                if request.endpoint in EDIT_ENDPOINTS
+                else '单据已被其他操作更新，请刷新核对最新数量和明细后再重新确认'
+            )
+            return jsonify(status='error', code='DOCUMENT_EDIT_CONFLICT', msg=conflict_msg), 409
     except OperationalError:
         db.session.rollback()
         return jsonify(status='error', msg='单据正在保存，请保留当前输入并稍后重试'), 503

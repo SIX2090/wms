@@ -231,7 +231,7 @@
             actionStates = [];
         }
 
-        async function runOne(ep, id, extraMsg) {
+        async function runOne(ep, id, extraMsg, revision) {
             if (!ep || busy) return;
             var url = (typeof ep === 'string') ? ep : ep.url;
             var msg = (typeof ep === 'object' && ep.confirm) ? ep.confirm : (extraMsg || '确认执行该操作？');
@@ -249,11 +249,12 @@
                 beginAction();
                 var ok = await showConfirm(msg, { title: opts.title || '操作确认' });
                 if (!ok) return;
-                var result = await WMS.api.postRaw(url);
+                var reqOpts = revision ? { headers: { 'X-WMS-Document-Revision': String(revision) } } : undefined;
+                var result = await (reqOpts ? WMS.api.postRaw(url, undefined, reqOpts) : WMS.api.postRaw(url));
                 await cb(result);
                 completed = !!(result && result.status === 'success');
             } catch (err) {
-                showToast('操作失败：' + ((err && err.message) || '请稍后重试'), 'danger', 3600);
+                showToast('操作失败：' + ((err && err.message) || '请稍后重试'), 'danger', 5000);
             } finally {
                 if (!completed) releaseAction();
             }
@@ -270,16 +271,28 @@
                 beginAction();
                 var ok = await showConfirm(msg, { title: opts.title || '操作确认' });
                 if (!ok) return;
-                var d = await WMS.api.postRaw(url, { ids: ids });
+                var bodyPayload = { ids: ids };
+                var revisions = {};
+                var hasRevision = false;
+                $table.querySelectorAll(checkSel + ':checked').forEach(function(cb) {
+                    var rev = (cb.dataset && cb.dataset.documentRevision) || (typeof cb.getAttribute === 'function' ? cb.getAttribute('data-document-revision') : '') || '';
+                    if (rev && cb.value && !revisions[cb.value]) {
+                        revisions[cb.value] = rev;
+                        hasRevision = true;
+                    }
+                });
+                if (hasRevision) bodyPayload.revisions = revisions;
+                var d = await WMS.api.postRaw(url, bodyPayload);
                 if (d && (d.status === 'success' || d.status === 'partial')) {
-                    showToast(d.msg || '操作成功', 'success', 2400);
-                    setTimeout(function() { window.location.reload(); }, 600);
+                    var hasConflicts = Array.isArray(d.conflicts) && d.conflicts.length > 0;
+                    showToast(d.msg || '操作成功', hasConflicts ? 'warning' : 'success', hasConflicts ? 5000 : 2400);
+                    setTimeout(function() { window.location.reload(); }, hasConflicts ? 2200 : 600);
                     completed = true;
                 } else {
-                    showToast((d && d.msg) || '操作失败', 'danger', 3600);
+                    showToast((d && d.msg) || '操作失败', 'danger', 5000);
                 }
             } catch (err) {
-                showToast('操作失败：' + ((err && err.message) || '请稍后重试'), 'danger', 3600);
+                showToast('操作失败：' + ((err && err.message) || '请稍后重试'), 'danger', 5000);
             } finally {
                 if (!completed) releaseAction();
             }
@@ -295,7 +308,8 @@
             var ep = opts.endpoints && opts.endpoints[key];
             if (!ep) { console.warn('bindListActions: 未配置 endpoints.' + key); return; }
             ev.preventDefault();
-            runOne(ep, id, btn.dataset.confirm);
+            var revision = (btn.dataset && btn.dataset.documentRevision) || (typeof btn.getAttribute === 'function' ? btn.getAttribute('data-document-revision') : '') || '';
+            runOne(ep, id, btn.dataset.confirm, revision || undefined);
         });
 
         // 3) 顶部批量按钮 data-batch-action

@@ -15,7 +15,14 @@
         "out-order-batch-delete": function(node) { batchOutOrderAction('/out_order/batch_delete', '请选择要删除的' + outOrderBusinessLabel(), '确认删除选中的' + outOrderBusinessLabel() + '？'); },
         "out-order-batch-complete": function(node) { batchOutOrderAction('/out_order/batch_complete', '请选择要完成的' + outOrderBusinessLabel(), '确认完成选中的' + outOrderBusinessLabel() + '？完成后会扣减库存。'); },
         "out-order-choose-import": function(node) { document.getElementById('outOrderImportFile').click(); },
-        "out-order-complete": function(node) { var id = orderId(node); if (id) singleOutOrderAction('/out_order/' + id + '/complete', '确认完成该' + outOrderBusinessLabel() + '？完成后会扣减库存。'); },
+        "out-order-complete": function(node) {
+            var id = orderId(node);
+            if (!id) return;
+            var rev = node.getAttribute('data-document-revision') || '';
+            var msg = '确认完成该' + outOrderBusinessLabel() + '？完成后会扣减库存。';
+            if (rev) singleOutOrderAction('/out_order/' + id + '/complete', msg, {title: '处理' + outOrderBusinessLabel(), revision: rev});
+            else singleOutOrderAction('/out_order/' + id + '/complete', msg);
+        },
         "out-order-delete": function(node) { var id = orderId(node); if (id) singleOutOrderAction('/out_order/' + id + '/delete', '确认删除该' + outOrderBusinessLabel() + '？'); },
         "out-order-revert": function(node) {
             var id = orderId(node);
@@ -25,7 +32,13 @@
         },
         "after-sale-out-choose-import": function(node) { document.getElementById('afterSaleOutImportFile').click(); },
         "after-sale-out-print": function(node) { printAfterSaleOutList(); },
-        "after-sale-out-completeOrder": function(node) { var id = orderId(node); if (id) completeOrder(id); },
+        "after-sale-out-completeOrder": function(node) {
+            var id = orderId(node);
+            if (!id) return;
+            var rev = node.getAttribute('data-document-revision') || '';
+            if (rev) completeOrder(id, rev);
+            else completeOrder(id);
+        },
         "after-sale-out-deleteOrder": function(node) { var id = orderId(node); if (id) deleteOrder(id); },
         "after-sale-out-revertOrder": function(node) { var id = orderId(node); if (id) revertOrder(id); }
     };

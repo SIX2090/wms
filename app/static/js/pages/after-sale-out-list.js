@@ -6,11 +6,12 @@ function toggleAll() {
     document.querySelectorAll('.order-check').forEach(cb => cb.checked = checkAll.checked);
 }
 
-function completeOrder(id) {
+function completeOrder(id, revision) {
     return WMS.runDocumentAction('completeOrder', function() {
         return showConfirm('确认完成此售后出库单？完成后将扣减库存。').then(function(ok) {
             if (!ok) return;
-            return WMS.api.postRaw(`/after_sale_out/${id}/complete`, {})
+            var reqOpts = revision ? { headers: { 'X-WMS-Document-Revision': String(revision) } } : undefined;
+            return WMS.api.postRaw(`/after_sale_out/${id}/complete`, {}, reqOpts)
             .then(data => {
                 if (data.status === 'success') {
                     showToast('操作成功', 'success');

@@ -119,7 +119,7 @@
                         </a>
                         {{ document_print_menu('after_sale_out', order.id, icon_only=true) }}
                         {% if can_manage_after_sale and order.status == 'pending' %}
-                        <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-list-action="after-sale-out-completeOrder" data-order-id="{{ order.id }}" title="完成">
+                        <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-list-action="after-sale-out-completeOrder" data-order-id="{{ order.id }}" data-document-revision="{{ document_row_revision('after_sale_out', order) if document_row_revision is defined else '' }}" title="完成">
                             <i class="bi bi-check"></i>
                         </button>
                         <button class="btn btn-sm btn-outline-danger" data-document-list-action="after-sale-out-deleteOrder" data-order-id="{{ order.id }}" title="删除">

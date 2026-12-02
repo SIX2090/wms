@@ -124,7 +124,7 @@
                                 {% if location_management_enabled and not (receive.location or '')|trim %}
                                 <input data-posting-location class="form-control form-control-sm" aria-label="实际库位" placeholder="补录实际库位" maxlength="100" required>
                                 {% endif %}
-                                <button data-document-action="completeReceive" class="btn btn-success btn-sm" onclick="completeReceive('{{ receive.id }}', this)">完成</button>
+                                <button data-document-action="completeReceive" class="btn btn-success btn-sm" data-document-revision="{{ document_row_revision('subcontract_receive', receive) if document_row_revision is defined else '' }}" onclick="completeReceive('{{ receive.id }}', this)">完成</button>
                                 <button class="btn btn-danger btn-sm" onclick="deleteReceive('{{ receive.id }}')">删除</button>
                                 {% elif receive.status == 'completed' %}
                                 <button class="btn btn-warning btn-sm" onclick="revertReceive('{{ receive.id }}')">反提交</button>
@@ -457,7 +457,9 @@ function completeReceive(id, button) {
         }
         return showConfirm('确定要完成此入库吗？').then(function(confirmed) {
             if (!confirmed) return;
-            return WMS.api.postRaw('/subcontract/receive/' + id + '/complete', bin ? {location: bin} : {}).then(function(data) {
+            const rev = (button && button.dataset && button.dataset.documentRevision) || '';
+            const reqOpts = rev ? {headers: {'X-WMS-Document-Revision': rev}} : undefined;
+            return WMS.api.postRaw('/subcontract/receive/' + id + '/complete', bin ? {location: bin} : {}, reqOpts).then(function(data) {
                 if (data && data.status === 'success') {
                     showToast('操作成功', 'success');
                     location.reload();

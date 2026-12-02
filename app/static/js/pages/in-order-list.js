@@ -211,7 +211,20 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
             .catch(function(error) { showToast('导出失败：' + error.message, 'danger', 5000); });
             return;
         }
-        WMS.api.postRaw(url, {ids: ids})
+        var bodyPayload = {ids: ids};
+        if (url === '/in_order/batch_complete') {
+            var revisions = {};
+            var hasRevision = false;
+            document.querySelectorAll('#inOrderTable .check-item:checked').forEach(function(cb) {
+                var rev = (cb.dataset && cb.dataset.documentRevision) || (typeof cb.getAttribute === 'function' ? cb.getAttribute('data-document-revision') : '') || '';
+                if (rev && cb.value && !revisions[cb.value]) {
+                    revisions[cb.value] = rev;
+                    hasRevision = true;
+                }
+            });
+            if (hasRevision) bodyPayload.revisions = revisions;
+        }
+        WMS.api.postRaw(url, bodyPayload)
         .then(function(data) {
             if (data.status === 'success') {
                 if (isPrint) {
@@ -219,8 +232,9 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
                     else showToast('打印失败：服务器未返回打印地址', 'danger', 5000);
                     return;
                 }
-                showToast(data.msg || '操作成功', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
+                showToast(data.msg || '操作成功', hasConflicts ? 'warning' : 'success', hasConflicts ? 5000 : undefined);
+                setTimeout(function(){ location.reload(); }, hasConflicts ? 2200 : 650);
             } else {
                 showToast(data.msg || '操作失败', 'danger', 5000);
             }

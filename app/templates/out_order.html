@@ -160,7 +160,7 @@
                 {% for item in items %}
                 <tr>
                     {% if can_batch_out %}
-                    <td data-column-key="chk" class="text-center"><input aria-label="选择出库单" type="checkbox" class="check-item" value="{{ item.out_order.id }}" {% if item.out_order.status != 'pending' %}disabled title="已完成单据不能删除"{% endif %}></td>
+                    <td data-column-key="chk" class="text-center"><input aria-label="选择出库单" type="checkbox" class="check-item" value="{{ item.out_order.id }}" {% if item.out_order.status == 'pending' %}data-document-revision="{{ document_row_revision('out_order', item.out_order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能删除"{% endif %}></td>
                     {% endif %}
                     <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                     {% set detail_url = url_for('out_order_detail', id=item.out_order.id, from_list=source_list_url|default(none)) %}
@@ -186,7 +186,7 @@
                             <i class="bi bi-eye"></i>
                         </a>
                         {% if item.out_order.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
-                        <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-document-list-action="out-order-complete" data-order-id="{{ item.out_order.id }}">
+                        <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-document-list-action="out-order-complete" data-order-id="{{ item.out_order.id }}" data-document-revision="{{ document_row_revision('out_order', item.out_order) if document_row_revision is defined else '' }}">
                             <i class="bi bi-check-circle"></i>
                         </button>
                         <button type="button" class="btn btn-sm btn-outline-danger" title="删除" data-document-list-action="out-order-delete" data-order-id="{{ item.out_order.id }}">

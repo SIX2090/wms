@@ -77,7 +77,7 @@
                 <tbody>
                     {% for order in pagination.items %}
                     <tr>
-                        <td><input type="checkbox" class="sales-outbound-check check-item" value="{{ order.id }}" {% if order.status != 'pending' %}disabled title="已完成单据不能批量完成或删除"{% endif %}></td>
+                        <td><input type="checkbox" class="sales-outbound-check check-item" value="{{ order.id }}" {% if order.status == 'pending' %}data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能批量完成或删除"{% endif %}></td>
                         <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                         <td><a href="{{ url_for('out_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
                         <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
@@ -96,7 +96,7 @@
                                 <i class="bi bi-eye"></i>
                             </a>
                             {% if order.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
-                            <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-action="complete" data-id="{{ order.id }}">
+                            <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-action="complete" data-id="{{ order.id }}" data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}">
                                 <i class="bi bi-check-circle"></i>
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-danger" title="删除" data-action="deleteOne" data-id="{{ order.id }}">

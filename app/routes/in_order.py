@@ -515,7 +515,7 @@ def register_in_order_routes(app):
     @app.route('/other_in_order')
     @login_required
     def in_order_list():
-        from sqlalchemy.orm import joinedload
+        from sqlalchemy.orm import joinedload, selectinload
         from app import (InOrder, InOrderItem, Material, PurchaseOrderItem, SalesOrderItem, Supplier,
                          _apply_header_or_item_contract_filters, _apply_in_order_search,
                          _apply_order_partner_text_filter,
@@ -569,6 +569,7 @@ def register_in_order_routes(app):
             joinedload(InOrder.customer),
             joinedload(InOrder.source_purchase_order),
             joinedload(InOrder.source_sales_order),
+            selectinload(InOrder.items),
             joinedload(InOrderItem.material).joinedload(Material.unit),
             joinedload(InOrderItem.source_purchase_order_item).joinedload(PurchaseOrderItem.purchase_order),
             joinedload(InOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order),
@@ -3500,10 +3501,13 @@ def register_in_order_routes(app):
                          validate_purchase_in_order_source,
                          validate_purchase_receive_quantity)
         # P2-3 收敛：批量完成与 complete_in_order 共用同一写入入口。
+        from services.document_edit_guard import verify_document_revision
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
+        raw_revisions = payload.get('revisions')
+        revisions = raw_revisions if isinstance(raw_revisions, dict) else {}
         select_all = payload.get('select_all', False)
         status_filter = payload.get('status', None)
 
@@ -3527,7 +3531,9 @@ def register_in_order_routes(app):
             orders = InOrder.query.options(joinedload(InOrder.items)).filter(InOrder.id.in_(ids)).all()
 
         completed = 0
+        completed_orders = []
         skipped = []
+        conflicts = []
         for order in list(orders):
             # 防止列表中重复 id 触发同一单据被处理两次
             order_id = order.id
@@ -3551,6 +3557,16 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 continue
             order = locked
+            order_rev = revisions.get(str(order_id))
+            if order_rev is None and order_id in revisions:
+                order_rev = revisions.get(order_id)
+            if order_rev is not None:
+                rev_ok, rev_err = verify_document_revision('in_order', order, order_rev)
+                if not rev_ok:
+                    skipped.append(f'{order.order_no}({rev_err})')
+                    conflicts.append({'id': order.id, 'order_no': order.order_no, 'msg': rev_err})
+                    db.session.rollback()
+                    continue
             ownership_error = _supplied_receipt_error(order)
             if ownership_error:
                 skipped.append(f'{order.order_no}({ownership_error})')
@@ -3651,6 +3667,7 @@ def register_in_order_routes(app):
                 )
                 db.session.commit()
                 completed += 1
+                completed_orders.append(order.order_no)
                 log_operation('入库', f'批量完成入库单：{order.order_no}', 'in_order', order.id)
                 if auto_requisition is not None:
                     log_operation('自动完成领料单', f'采购入库单：{order.order_no} 自动下推领料单：{auto_requisition.order_no}', 'out_order', auto_requisition.id)
@@ -3670,6 +3687,8 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 skipped.append(f'{order.order_no}(错误)')
         msg = f'批量审核完成，共审核 {completed} 张入库单'
+        if completed and skipped and completed_orders:
+            msg += f'（成功：{", ".join(completed_orders[:10])}）'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         # BUG-2026-09-23-004（A-5）：此前只要请求走到这里就回 status=success，
@@ -3695,13 +3714,28 @@ def register_in_order_routes(app):
             # msg 必须把每一张被跳过的**具体原因**带出去（如「入库日期晚于今天」
             # 「未入库数量…」）：既有回归锁 T1/T2 直接断言原因子串，前端也要靠它
             # 告诉用户到底为什么没生效。故此处复用与成功分支同源的 msg 构造。
-            return jsonify({
+            err_body = {
                 'status': 'error',
                 'msg': msg,
                 'skipped': skipped,
                 'completed': 0,
-            }), 400
-        return jsonify({'status': 'success', 'msg': msg, 'completed': completed})
+                'completed_orders': [],
+            }
+            if conflicts:
+                err_body['code'] = 'DOCUMENT_EDIT_CONFLICT'
+                err_body['conflicts'] = conflicts
+            return jsonify(err_body), (409 if conflicts else 400)
+        ok_body = {
+            'status': 'success',
+            'msg': msg,
+            'completed': completed,
+            'completed_orders': completed_orders,
+        }
+        if skipped:
+            ok_body['skipped'] = skipped
+        if conflicts:
+            ok_body['conflicts'] = conflicts
+        return jsonify(ok_body)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order/batch_revert', methods=['POST'])

@@ -418,7 +418,7 @@ def register_out_order_routes(app):
                          _apply_out_order_search, _apply_status_date_filters,
                          _get_order_list_filters, _warehouse_document_match_clause,
                          get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
-        from sqlalchemy.orm import joinedload
+        from sqlalchemy.orm import joinedload, selectinload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -432,6 +432,7 @@ def register_out_order_routes(app):
         # 按单据左连接明细展示，待完成但没有明细的单据也能查到。
         query = db.session.query(OutOrder, OutOrderItem).outerjoin(OutOrderItem, OutOrderItem.out_order_id == OutOrder.id).options(
             joinedload(OutOrder.department),
+            selectinload(OutOrder.items),
             joinedload(OutOrderItem.material).joinedload(Material.unit),
         )
         query = _apply_status_date_filters(query, OutOrder, status_filter, date_start, date_end)
@@ -1832,11 +1833,14 @@ def register_out_order_routes(app):
                          sync_sales_order_shipment,
                          validate_sales_outbound_warehouse)
         # P2-3 收敛：批量完成与 complete_out_order 共用同一写入入口。
+        from services.document_edit_guard import verify_document_revision
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta
         from sqlalchemy.orm import joinedload, selectinload
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
+        raw_revisions = payload.get('revisions')
+        revisions = raw_revisions if isinstance(raw_revisions, dict) else {}
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
         if not ids:
             return api_error('请选择要完成的出库单')
@@ -1845,7 +1849,9 @@ def register_out_order_routes(app):
         orders = OutOrder.query.options(joinedload(OutOrder.items)).filter(OutOrder.id.in_(ids)).all()
         label = _batch_out_order_title(orders)
         completed = 0
+        completed_orders = []
         skipped = []
+        conflicts = []
         for order in list(orders):
             # 防止列表中重复 id 触发同一单据被处理两次
             order_id = order.id
@@ -1865,6 +1871,16 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 continue
             order = locked
+            order_rev = revisions.get(str(order_id))
+            if order_rev is None and order_id in revisions:
+                order_rev = revisions.get(order_id)
+            if order_rev is not None:
+                rev_ok, rev_err = verify_document_revision('out_order', order, order_rev)
+                if not rev_ok:
+                    skipped.append(f'{order.order_no}({rev_err})')
+                    conflicts.append({'id': order.id, 'order_no': order.order_no, 'msg': rev_err})
+                    db.session.rollback()
+                    continue
             # BUG-2026-08-16-004 修复：批量完成补齐与单据版 complete_out_order
             # 一致的业务校验，防止批量入口绕过单据完成门禁。
             # ① 未来日期拒绝（BUG-DATE-2026-07-27-001 同款规则）
@@ -1955,6 +1971,7 @@ def register_out_order_routes(app):
                 )
                 db.session.commit()
                 completed += 1
+                completed_orders.append(order.order_no)
                 log_operation(f'批量完成{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', order_id)
             except ValueError as e:
                 db.session.rollback()
@@ -1964,6 +1981,8 @@ def register_out_order_routes(app):
                 app.logger.exception('批量完成出库单失败: %s', order.order_no)
                 skipped.append(f'{order.order_no}(处理失败，请稍后重试)')
         msg = f'批量完成，共完成 {completed} 张{label}' if completed else f'未完成任何{label}'
+        if completed and skipped and completed_orders:
+            msg += f'（成功：{", ".join(completed_orders[:10])}）'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         # BUG-2026-10-17-012-F03：与 in_order 的 BUG-2026-09-23-004 同口径——
@@ -1971,8 +1990,28 @@ def register_out_order_routes(app):
         if completed == 0:
             if not orders:
                 return jsonify({'status': 'error', 'msg': '未找到符合条件的出库单', 'completed': 0}), 400
-            return jsonify({'status': 'error', 'msg': msg, 'skipped': skipped, 'completed': 0}), 400
-        return jsonify({'status': 'success', 'msg': msg, 'completed': completed})
+            err_body = {
+                'status': 'error',
+                'msg': msg,
+                'skipped': skipped,
+                'completed': 0,
+                'completed_orders': [],
+            }
+            if conflicts:
+                err_body['code'] = 'DOCUMENT_EDIT_CONFLICT'
+                err_body['conflicts'] = conflicts
+            return jsonify(err_body), (409 if conflicts else 400)
+        ok_body = {
+            'status': 'success',
+            'msg': msg,
+            'completed': completed,
+            'completed_orders': completed_orders,
+        }
+        if skipped:
+            ok_body['skipped'] = skipped
+        if conflicts:
+            ok_body['conflicts'] = conflicts
+        return jsonify(ok_body)
 
     @app.route('/out_order/<int:id>/preview_template')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')

@@ -214,7 +214,7 @@
             <tbody>
                 {% for item in items %}
                 <tr>
-                    <td data-column-key="chk" class="text-center"><input aria-label="选择入库单" type="checkbox" class="check-item" value="{{ item.in_order.id }}" {% if item.in_order.status != 'pending' %}disabled title="已完成单据不能删除"{% endif %}></td>
+                    <td data-column-key="chk" class="text-center"><input aria-label="选择入库单" type="checkbox" class="check-item" value="{{ item.in_order.id }}" {% if item.in_order.status == 'pending' %}data-document-revision="{{ document_row_revision('in_order', item.in_order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能删除"{% endif %}></td>
                     <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                     {% set detail_url = url_for('in_order_detail', id=item.in_order.id, from_list=source_list_url|default(none)) %}
                     <td data-column-key="order_no">{% if can_view_in_order %}<a href="{{ detail_url }}" target="_blank" rel="noopener">{{ item.in_order.order_no }}</a>{% else %}{{ item.in_order.order_no }}{% endif %}</td>
