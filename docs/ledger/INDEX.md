@@ -211,6 +211,7 @@
 | AI-C02-FIX-DAILY-SUMMARY-20261129-001 | ai | completions-2026-11.md |
 | AI-MASTER-DATA-AUDIT-FIX-20261130-001 | ai | completions-2026-11.md |
 | AI-INVENTORY-AUDIT-FIX-20261201-001 | ai | completions-2026-12.md |
+| AI-INVENTORY-AUDIT-FIX-20261202-001 | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
@@ -319,7 +320,6 @@
 | AI-APP-AUDIT-FIX-20261115-001 | ai | records-2026-11.md |
 | MOB-SCANNER-FULLSCREEN-20261116-001 | ai | records-2026-11.md |
 | CI-ANDROID-REUSE-FIX-20261116-001 | ai | records-2026-11.md |
-| AI-INVENTORY-AUDIT-FIX-20261202-001 | ai | records-2026-12.md |
 | AI-SALES-F01-FIX-01 | ai | records-unknown.md |
 | SM-P6-FIX-01 | ai | records-unknown.md |
 | AI-SALES-F01-FIX-02 | ai | records-unknown.md |
