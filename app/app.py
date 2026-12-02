@@ -1648,9 +1648,6 @@ def auto_migrate_database():
             if 'source_in_order_no' not in _out_order_cols_p17:
                 cursor.execute("ALTER TABLE out_order ADD COLUMN source_in_order_no VARCHAR(50)")
                 modified = True
-            if 'supplier_id' not in _out_order_cols_p17:
-                cursor.execute("ALTER TABLE out_order ADD COLUMN supplier_id INTEGER")
-                modified = True
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_out_order_source_in_order_id ON out_order(source_in_order_id)"
             )
@@ -3069,8 +3066,6 @@ def ensure_purchase_return_source_columns(db_path: str | None = None):
                  'ALTER TABLE out_order ADD COLUMN source_in_order_id INTEGER'),
                 ('source_in_order_no',
                  'ALTER TABLE out_order ADD COLUMN source_in_order_no VARCHAR(50)'),
-                ('supplier_id',
-                 'ALTER TABLE out_order ADD COLUMN supplier_id INTEGER'),
             )),
             ('out_order_item', 'PRAGMA table_info(out_order_item)', (
                 ('source_in_order_item_id',
@@ -37496,17 +37491,50 @@ def validate_purchase_return_quantity(in_item, return_qty, material_code=''):
     return True, ''
 
 
-def purchase_return_remaining_check(out_order, *, check_requires_order=False):
-    """P1-7 / D-01 / D-02：采购退货出库整单防错真闸（保存/编辑/单张/批量/手机完成共用）。
+def purchase_return_remaining_check(out_order):
+    """P1-7：完成采购退货出库单前整单校验（防超退真闸，加锁后调用）。
 
-    委托至 ``services.purchase_return_validation.validate_purchase_return_order``：
-    核对退货供应商（稳定 supplier_id 优先，覆盖改名）、原入库供应商、来源行、
-    物料、原仓、来源单状态/类型及可退量；``check_requires_order=True`` 时在开关
-    ``purchase_return_requires_order`` 开启下拒绝整单或行级无来源退货草稿。
+    与 sales_return_remaining_check 同构：有来源明细逐行校验，
+    无来源明细跳过（历史退货可不关联原单）。原行已不存在时跳过
+    （数据异常另行治理，保持与既有先例一致）。
     返回 (ok, error_msg)。
     """
-    from services.purchase_return_validation import validate_purchase_return_order
-    return validate_purchase_return_order(out_order, check_requires_order=check_requires_order)
+    from sqlalchemy.orm import selectinload
+    if not out_order or not out_order.items:
+        return True, ''
+    source_item_ids = [
+        item.source_in_order_item_id
+        for item in out_order.items
+        if getattr(item, 'source_in_order_item_id', None)
+    ]
+    if not source_item_ids:
+        return True, ''
+    in_items = {
+        ii.id: ii
+        for ii in InOrderItem.query.options(
+            selectinload(InOrderItem.in_order)
+        ).filter(InOrderItem.id.in_(source_item_ids)).all()
+    }
+    returned_map = _purchase_returned_quantity_by_source_item(source_item_ids)
+    requested = {}
+    for item in out_order.items:
+        sid = getattr(item, 'source_in_order_item_id', None)
+        if sid:
+            requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
+    for sid, requested_quantity in requested.items():
+        ii = in_items.get(sid)
+        if not ii:
+            continue
+        if (not ii.in_order or ii.in_order.business_type != '采购入库'
+                or ii.in_order.status != 'completed'):
+            return False, '采购退货来源必须是已完成的采购入库单，请先核对或恢复来源单据'
+        returned = round_to_2_decimals(returned_map.get(sid, 0))
+        remaining = round_to_2_decimals((ii.quantity or 0) - returned)
+        return_qty = requested_quantity
+        if return_qty - remaining > STOCK_COMPARE_EPSILON:
+            io_no = ii.in_order.order_no if ii.in_order else f'item#{sid}'
+            return False, f'退货数量 {return_qty:.2f} 超过采购入库单 {io_no} 的可退数量 {remaining:.2f}'
+    return True, ''
 
 
 def build_sales_outbound_draft(order, selected_qty_by_item_id=None):

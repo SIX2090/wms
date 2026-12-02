@@ -213,12 +213,6 @@ def fix_columns(db_path=None):
             logger.info('已添加 out_order.source_in_order_no')
         else:
             logger.info('out_order.source_in_order_no 已存在')
-        if 'supplier_id' not in out_cols:
-            conn.execute('ALTER TABLE out_order ADD COLUMN supplier_id INTEGER')
-            conn.commit()
-            logger.info('已添加 out_order.supplier_id')
-        else:
-            logger.info('out_order.supplier_id 已存在')
 
     if _table_exists(conn, 'out_order_item'):
         out_item_cols = [r[1] for r in conn.execute('PRAGMA table_info(out_order_item)').fetchall()]

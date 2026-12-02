@@ -245,10 +245,6 @@ internal fun HomeWorkbench(
 ) {
     val cards = remember { homeFunctionCards() }
     val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
-    val startCards = remember(cards, allowDirectOutbound) {
-        if (allowDirectOutbound) cards.take(4)
-        else cards.take(4).filterNot { it.screen == Screen.Outbound }
-    }
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
         WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
             Row(
@@ -326,7 +322,7 @@ internal fun HomeWorkbench(
                 }
             }
             HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(startCards, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.take(4).filter { allowDirectOutbound || it.screen != Screen.Outbound }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("查询与报表", true) {
                 HomeTileGrid(cards.subList(8, 13), onNavigate, LocalDensity.current.fontScale > 1.3f)

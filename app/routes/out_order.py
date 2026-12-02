@@ -355,7 +355,6 @@ def register_out_order_routes(app):
                 order_no=generate_order_no(prefix),
                 date=date.today(),
                 department_id=source.department_id,
-                supplier_id=source.supplier_id,
                 customer=source.customer,
                 business_type=business_type,
                 warehouse=wh_obj.name,
@@ -522,15 +521,13 @@ def register_out_order_routes(app):
     def out_order_detail(id):
         from datetime import date
         from app import (Material, OutOrder,
-                         OutOrderItem, Supplier, get_active_warehouses,
+                         OutOrderItem, get_active_warehouses,
                          get_default_warehouse, get_recent_operation_logs,
-                         location_management_enabled, serialize_supplier,
-                         validate_inventory_warehouse,
+                         location_management_enabled, validate_inventory_warehouse,
                          get_warehouse_stock_quantities_for_materials)
         from sqlalchemy.orm import joinedload
         order = OutOrder.query.options(
             joinedload(OutOrder.department),
-            joinedload(OutOrder.supplier),
             joinedload(OutOrder.operator),
             joinedload(OutOrder.source_in_order),
             joinedload(OutOrder.source_sales_order),
@@ -550,14 +547,10 @@ def register_out_order_routes(app):
                 source_order = item.source_sales_order_item.sales_order
                 source_sales_orders[source_order.id] = source_order
         push_source = _active_outbound_allocations(order).first()
-        suppliers = (
-            [serialize_supplier(s) for s in Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()]
-            if order.business_type == '采购退货出库' else []
-        )
         return render_template('out_order_detail.html', order=order,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order')),
-                               box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), suppliers=suppliers, warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
+                               box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order/<int:id>/update', methods=['POST'])
@@ -568,9 +561,7 @@ def register_out_order_routes(app):
         from app import (Department, InOrder, OutOrder, api_error, assert_warehouse_active,
                          get_default_warehouse, is_future_date,
                          location_management_enabled, log_operation,
-                         parse_date_value, purchase_return_remaining_check,
-                         validate_inventory_warehouse)
-        from services.purchase_return_validation import resolve_purchase_return_supplier
+                         parse_date_value, validate_inventory_warehouse)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有草稿状态的出库/领料单可以编辑')
@@ -586,16 +577,12 @@ def register_out_order_routes(app):
 
         # 销售出库单保持仓库与来源销售订单一致，不允许在此修改仓库/库位
         is_sale = order.business_type == '销售出库'
-        is_purchase_return = order.business_type == '采购退货出库'
         if not is_sale:
             warehouse = (data.get('warehouse') or '').strip()
             # P1-6：同时收 warehouse_id（前端已改为传 ID）与 warehouse 名称（旧客户端兜底）。
             # data 在 JSON 模式是 dict（warehouse_id 为 int）、表单模式是 request.form（str），
             # 均不可 .strip()，交给 validate_inventory_warehouse 的 int() 处理。
             raw_warehouse_id = data.get('warehouse_id')
-            if not warehouse and not raw_warehouse_id and is_purchase_return and (order.warehouse or '').strip():
-                # 采购退货仅修改日期/来源单号等字段时保留原仓库，避免悄悄改回默认仓
-                warehouse = order.warehouse.strip()
             if not warehouse and not raw_warehouse_id:
                 default_wh = get_default_warehouse()
                 if default_wh:
@@ -629,18 +616,7 @@ def register_out_order_routes(app):
                 department_id = None
             department = db.session.get(Department, department_id) if department_id else None
             order.department_id = department.id if department else None
-        if is_purchase_return:
-            if 'supplier_id' in data or 'customer' in data:
-                supplier_obj, supplier_display, supplier_err = resolve_purchase_return_supplier(
-                    data.get('supplier_id'), data.get('customer')
-                )
-                if supplier_err:
-                    db.session.rollback()
-                    return jsonify({'status': 'error', 'msg': supplier_err}), 400
-                order.supplier_id = supplier_obj.id if supplier_obj else None
-                order.customer = supplier_display or None
-        else:
-            order.customer = (data.get('customer') or '').strip() or None
+        order.customer = (data.get('customer') or '').strip() or None
         order.picker = (data.get('picker') or '').strip() or None
         linked_sales_outbound = (
             order.business_type == '销售出库'
@@ -657,48 +633,35 @@ def register_out_order_routes(app):
         order.contract_no = (data.get('contract_no') or '').strip() or None
         order.project_name = (data.get('project_name') or '').strip() or None
         order.remark = (data.get('remark') or '').strip()
-        # P1-7 / D-01 / D-02 采购退货出库：草稿单头编辑时同步校验来源单、供应商与原仓一致。
-        if is_purchase_return:
-            has_src_fields = ('source_in_order_no' in data) or ('source_in_order_id' in data)
+        # P1-7 采购退货出库：草稿阶段允许修正来源采购入库单头（行级来源已在明细接口维护）。
+        if order.business_type == '采购退货出库':
             src_io_no = (data.get('source_in_order_no') or '').strip()
-            raw_src_io_id = data.get('source_in_order_id')
             if src_io_no:
+                # BUG-2026-09-22-010：来源解析必须与选源接口（/api/purchase_in_order/selectable
+                # 的 business_type=='采购入库' AND status=='completed'）同口径。
+                # 此处原为裸 query.filter_by(order_no=...) —— 单号一填进来就当来源认下，
+                # 不校验业务类型与状态：① 传销售退货入库/其他入库等非采购入库单号，
+                # 「仅采购退货出库单可关联采购入库来源」的类型防线被绕过，污染防超退
+                # 聚合口径（该聚合按 source_in_order_item_id 只认口径正确的行）；
+                # ② 传未完成的采购入库草稿，退货可锚定在尚未真实入库的货上，
+                # 库存账实分叉。两种都属于「用手填单号击穿 selectable 接口的过滤」。
                 src_io = InOrder.query.filter_by(
                     order_no=src_io_no,
                     business_type='采购入库',
                     status='completed',
                 ).first()
                 if not src_io:
+                    # 区分「不存在」与「存在但不合格」，给用户可执行的提示
                     exists = InOrder.query.filter_by(order_no=src_io_no).first()
-                    db.session.rollback()
                     if exists:
                         return jsonify({'status': 'error', 'msg':
                                         f'来源单据 {src_io_no} 不是已完成的采购入库单，不能作为退货来源'}), 400
                     return jsonify({'status': 'error', 'msg': f'来源采购入库单 {src_io_no} 不存在'}), 400
                 order.source_in_order_id = src_io.id
                 order.source_in_order_no = src_io.order_no
-            elif raw_src_io_id not in (None, '', 'None', 'null'):
-                try:
-                    src_io = db.session.get(InOrder, int(raw_src_io_id))
-                except (TypeError, ValueError):
-                    src_io = None
-                if not src_io:
-                    db.session.rollback()
-                    return jsonify({'status': 'error', 'msg': '来源采购入库单不存在'}), 400
-                if not (src_io.business_type == '采购入库' and src_io.status == 'completed'):
-                    db.session.rollback()
-                    return jsonify({'status': 'error', 'msg':
-                                    f'来源单据 {src_io.order_no} 不是已完成的采购入库单，不能作为退货来源'}), 400
-                order.source_in_order_id = src_io.id
-                order.source_in_order_no = src_io.order_no
-            elif has_src_fields:
+            elif str(data.get('source_in_order_id') or '').strip() in ('', 'None', 'null'):
                 order.source_in_order_id = None
                 order.source_in_order_no = None
-
-            valid_ret, ret_err = purchase_return_remaining_check(order, check_requires_order=True)
-            if not valid_ret:
-                db.session.rollback()
-                return jsonify({'status': 'error', 'msg': ret_err}), 400
 
         try:
             db.session.commit()
@@ -716,13 +679,12 @@ def register_out_order_routes(app):
     def out_order_add_page():
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (Customer, InOrder, Material, OutOrder, OutOrderItem, Supplier, Unit,
+        from app import (Customer, Material, OutOrder, OutOrderItem, Unit,
                          generate_order_no, get_active_warehouses,
                          get_default_warehouse, get_warehouse_stock_quantities,
                          location_management_enabled, purchase_return_requires_order,
                          sales_outbound_requires_order,
-                         serialize_customer, serialize_material_with_stock,
-                         serialize_supplier, serialize_unit,
+                         serialize_customer, serialize_material_with_stock, serialize_unit,
                          validate_inventory_warehouse)
         from sqlalchemy.orm import joinedload
         order_type = 'other_out' if request.path == '/other_out_order/add' else (request.args.get('type') or '').strip().lower()
@@ -735,11 +697,9 @@ def register_out_order_routes(app):
             materials = [m for m in materials if m.status != 'inactive']
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
-        suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         order = None
         if order_id:
             order = OutOrder.query.options(
-                joinedload(OutOrder.supplier),
                 joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit)
             ).get_or_404(order_id)
             if order.status != 'pending':
@@ -748,7 +708,9 @@ def register_out_order_routes(app):
                 return redirect(url_for('out_order_detail', id=order.id))
         is_sale_order = order.business_type == '销售出库' if order else order_type in ('sale', 'sales')
         is_other_out = order.business_type == '其他出库' if order else order_type in ('other', 'other_out')
-        # P1-7 / D-05 采购退货出库：type=purchase_return 进入；使用供应商选择器并关联来源采购入库单。
+        # P1-7 采购退货出库：type=purchase_return 进入；形态与销售出库一致（客户归属 + 客户搜索框），
+        # 但额外关联来源采购入库单（原单退货），并受开关 purchase_return_requires_order 约束。
+        # 镜像 P1-5（in_order.py 的 is_sales_return）。
         is_purchase_return = order.business_type == '采购退货出库' if order else order_type in ('purchase_return', 'return_out')
         departments = _out_order_departments(order)
         warehouses = get_active_warehouses()
@@ -756,42 +718,8 @@ def register_out_order_routes(app):
             'OO' if is_other_out else ('SO' if is_sale_order else ('PR' if is_purchase_return else 'OUT')))
         order_date = order.date.strftime('%Y-%m-%d') if order and order.date else datetime.now().strftime('%Y-%m-%d')
         # BUG-2026-10-17-015-F07：单据页库存按单据仓库口径；新增页用默认仓。
-        # D-05：若新建采购退货 URL 带入 source_in_order_id，优先预填原入库单仓库和原供应商。
-        prefill_source_in_id = str(order.source_in_order_id or '') if order else (request.args.get('source_in_order_id') or '').strip()
-        prefill_source_in_no = order.source_in_order_no if order else (request.args.get('source_in_order_no') or '').strip()
-        prefill_warehouse = (order.warehouse if order else request.args.get('warehouse')) or ''
-        prefill_customer = order.customer if order else (request.args.get('customer') or '').strip()
-        prefill_supplier_id = ''
-        if is_purchase_return:
-            if order:
-                if order.supplier_id:
-                    prefill_supplier_id = str(order.supplier_id)
-                    if order.supplier:
-                        prefill_customer = order.supplier.name
-                elif order.customer:
-                    matched_sup = next((s for s in suppliers if s.name == order.customer), None)
-                    if matched_sup:
-                        prefill_supplier_id = str(matched_sup.id)
-            else:
-                prefill_supplier_id = (request.args.get('supplier_id') or '').strip()
-                if prefill_source_in_id.isdigit():
-                    src_in = InOrder.query.options(joinedload(InOrder.supplier)).filter_by(
-                        id=int(prefill_source_in_id), business_type='采购入库', status='completed'
-                    ).first()
-                    if src_in:
-                        if not prefill_source_in_no:
-                            prefill_source_in_no = src_in.order_no or ''
-                        if not prefill_warehouse.strip() and src_in.warehouse:
-                            prefill_warehouse = src_in.warehouse
-                        if not prefill_supplier_id and src_in.supplier_id:
-                            prefill_supplier_id = str(src_in.supplier_id)
-                        if not prefill_customer and src_in.supplier:
-                            prefill_customer = src_in.supplier.name
-                if prefill_supplier_id.isdigit() and not prefill_customer:
-                    matched_sup = next((s for s in suppliers if s.id == int(prefill_supplier_id)), None)
-                    if matched_sup:
-                        prefill_customer = matched_sup.name
         stock_warehouse = get_default_warehouse()
+        prefill_warehouse = (order.warehouse if order else request.args.get('warehouse')) or ''
         if prefill_warehouse.strip():
             stock_warehouse, _wh_err = validate_inventory_warehouse(prefill_warehouse.strip())
             if stock_warehouse:
@@ -804,7 +732,6 @@ def register_out_order_routes(app):
                                         for material in materials],
                              units=[serialize_unit(unit) for unit in units],
                              customers=[serialize_customer(customer) for customer in customers],
-                             suppliers=[serialize_supplier(supplier) for supplier in suppliers],
                              departments=departments,
                              warehouses=warehouses,
                              default_warehouse=get_default_warehouse(),
@@ -830,14 +757,13 @@ def register_out_order_routes(app):
                                  'contract_no': order.contract_no if order else (request.args.get('contract_no') or '').strip(),
                                  'project_name': order.project_name if order else (request.args.get('project_name') or '').strip(),
                                  'remark': order.remark if order else (request.args.get('remark') or '').strip(),
-                                 'customer': prefill_customer,
-                                 'supplier_id': prefill_supplier_id,
+                                 'customer': order.customer if order else (request.args.get('customer') or '').strip(),
                                  'department_id': str(order.department_id or '') if order else (request.args.get('department_id') or '').strip(),
                                  'picker': order.picker if order else (request.args.get('picker') or '').strip(),
                                  'business_type': order.business_type if order else (request.args.get('business_type') or '').strip(),
                                  # P1-7：来源采购入库单号（由采购入库单页「采购退货」入口带入，可手工填写/修改）
-                                 'source_in_order_no': prefill_source_in_no,
-                                 'source_in_order_id': prefill_source_in_id,
+                                 'source_in_order_no': order.source_in_order_no if order else (request.args.get('source_in_order_no') or '').strip(),
+                                 'source_in_order_id': str(order.source_in_order_id or '') if order else (request.args.get('source_in_order_id') or '').strip(),
                              },
                              order_id=order.id if order else None,
                              order_no=order_no,
@@ -986,23 +912,20 @@ def register_out_order_routes(app):
                 if not project_name:
                     project_name = contract_obj.project_name or ''
 
-            # P1-7 / D-01 采购退货出库：用稳定 supplier_id 解析退货供应商；解析来源采购入库单。
+            # P1-7 采购退货出库：退货供应商必填；解析来源采购入库单（支持 id 或单号）。
             is_purchase_return = business_type == '采购退货出库'
             source_in_order = None
-            resolved_supplier_id = None
             if is_purchase_return:
-                from services.purchase_return_validation import resolve_purchase_return_supplier
-                supplier_obj, customer, supplier_err = resolve_purchase_return_supplier(
-                    data.get('supplier_id'), customer
-                )
-                if supplier_err:
-                    return jsonify({'status': 'error', 'msg': supplier_err}), 400
-                resolved_supplier_id = supplier_obj.id if supplier_obj else None
+                if not customer:
+                    return jsonify({'status': 'error', 'msg': '采购退货出库单必须选择退货供应商'}), 400
                 src_io_id = data.get('source_in_order_id')
                 src_io_no = (data.get('source_in_order_no') or '').strip()
                 # BUG-2026-09-22-010：两条解析路径（按 id / 按单号）都必须与选源接口
                 # /api/purchase_in_order/selectable 同口径——只认
                 # business_type=='采购入库' AND status=='completed' 的入库单。
+                # 原实现按 id 或单号裸查，非采购入库类型（销售退货入库/其他入库…）
+                # 与未完成草稿都能被认作退货来源，击穿类型防线并让退货锚定在
+                # 尚未真实入库的货上（库存账实分叉）。
                 if src_io_id not in (None, '', 'None', 'null'):
                     try:
                         candidate = db.session.get(InOrder, int(src_io_id))
@@ -1072,7 +995,6 @@ def register_out_order_routes(app):
             order.date = order_date
             order.business_type = business_type
             order.department_id = department_id
-            order.supplier_id = resolved_supplier_id if is_purchase_return else None
             order.customer = customer
             order.picker = picker or None
             order.warehouse = warehouse
@@ -1177,7 +1099,9 @@ def register_out_order_routes(app):
                     return api_error('同一物料有多条销售来源，请重新打开出库单并核对明细', 409)
                 if not preserved_source_id:
                     preserved_source_id = next(iter(candidates), None)
-                # P1-7 / D-01 采购退货出库：来源采购入库行校验（表头来源单/来源行/物料一致与可退量）。
+                # P1-7 采购退货出库：来源采购入库行（可选关联，有则防超退）。
+                # 优先行级 source_in_order_item_id；头级给了来源入库单但行级未指明时，
+                # 按物料在该单内唯一匹配自动链接。
                 source_in_order_item_id = None
                 src_ii_id = submitted_item.get('source_in_order_item_id')
                 source_ii = None
@@ -1192,23 +1116,10 @@ def register_out_order_routes(app):
                     if not source_ii or source_ii.material_id != material.id or not source_ii.in_order:
                         db.session.rollback()
                         return api_error(f'采购入库来源明细无效：{material.code}')
-                    if source_in_order is not None and source_ii.in_order_id != source_in_order.id:
-                        db.session.rollback()
-                        return api_error(
-                            f'物料 {material.code} 的来源入库行不属于来源采购入库单 {source_in_order.order_no}，请重新选择'
-                        )
                 elif is_purchase_return and source_in_order is not None:
                     candidates = [ii for ii in source_in_order.items if ii.material_id == material.id]
                     if len(candidates) == 1:
                         source_ii = candidates[0]
-                    elif len(candidates) == 0:
-                        db.session.rollback()
-                        return api_error(f'物料 {material.code} 不在来源采购入库单 {source_in_order.order_no} 中，不能退货')
-                    else:
-                        db.session.rollback()
-                        return api_error(
-                            f'来源采购入库单 {source_in_order.order_no} 存在多行物料 {material.code}，请明确选择对应的来源入库明细行'
-                        )
                 if source_ii is not None:
                     valid_ret, ret_msg = validate_purchase_return_quantity(source_ii, quantity, material.code)
                     if not valid_ret:
@@ -1246,7 +1157,18 @@ def register_out_order_routes(app):
                 ))
 
             recalculate_order_total(order)
-            # P1-7 / D-01 / D-02 采购退货出库：先写入单头来源聚合，再执行统一整单全要素校验。
+            # Aggregate all current rows by their actual source line before saving.
+            from app import sales_outbound_remaining_check, purchase_return_remaining_check
+            db.session.flush()
+            db.session.expire(order, ['items'])
+            check = (purchase_return_remaining_check if is_purchase_return
+                     else sales_outbound_remaining_check if business_type == '销售出库' else None)
+            if check:
+                valid, message = check(order)
+                if not valid:
+                    db.session.rollback()
+                    return api_error(message)
+            # P1-7 采购退货出库：单头聚合来源采购入库单 + 冗余单号（原单变更后历史单据不变）。
             if is_purchase_return:
                 if source_in_order_ids and len(source_in_order_ids) == 1:
                     src_io = db.session.get(InOrder, next(iter(source_in_order_ids)))
@@ -1256,23 +1178,11 @@ def register_out_order_routes(app):
                 elif source_in_order is not None:
                     order.source_in_order_id = source_in_order.id
                     order.source_in_order_no = source_in_order.order_no
-                else:
-                    order.source_in_order_id = None
-                    order.source_in_order_no = None
-            # Aggregate all current rows by their actual source line before saving.
-            from app import sales_outbound_remaining_check, purchase_return_remaining_check
-            db.session.flush()
-            db.session.expire(order, ['items'])
-            if is_purchase_return:
-                valid, message = purchase_return_remaining_check(order, check_requires_order=True)
-                if not valid:
+                # 开关 purchase_return_requires_order（默认开）：必须关联来源采购入库单。
+                has_source = bool(source_in_order_ids) or (order.source_in_order_id is not None)
+                if purchase_return_requires_order() and not has_source:
                     db.session.rollback()
-                    return api_error(message)
-            elif business_type == '销售出库':
-                valid, message = sales_outbound_remaining_check(order)
-                if not valid:
-                    db.session.rollback()
-                    return api_error(message)
+                    return jsonify({'status': 'error', 'msg': '采购退货必须关联来源采购入库单（如需免关联，请在系统设置关闭「采购退货必须关联订单」）'}), 400
             try:
                 db.session.flush()
                 result = {
@@ -1442,8 +1352,7 @@ def register_out_order_routes(app):
     @login_required
     def update_out_order_item():
         from app import (_acquire_order_write_lock, InOrderItem, Material, OutOrder, OutOrderItem, api_error,
-                         log_operation, purchase_return_remaining_check,
-                         purchase_return_requires_order, recalculate_order_total, round_to_2_decimals,
+                         log_operation, recalculate_order_total, round_to_2_decimals,
                          sales_outbound_remaining_check, validate_purchase_return_quantity)
         item_id = request.form.get('id', type=int)
         if not item_id:
@@ -1514,21 +1423,17 @@ def register_out_order_routes(app):
         # 行级校验，让限额改不动，而不是等完成时才发现。
         if order.business_type == '采购退货出库':
             if not item.source_in_order_item_id:
-                if purchase_return_requires_order() or order.source_in_order_id or any(
-                    row.source_in_order_item_id for row in order.items
-                ):
-                    return fail('采购退货出库明细必须关联来源采购入库行，'
-                                '当前行无来源，无法修改数量')
-            else:
-                source_item = db.session.get(InOrderItem, item.source_in_order_item_id)
-                if not source_item:
-                    return fail('来源采购入库明细不存在，请重新关联来源')
-                qty_ok, qty_msg = validate_purchase_return_quantity(
-                    source_item, quantity + sum((row.quantity or 0) for row in order.items
-                        if row.id != item.id and row.source_in_order_item_id == item.source_in_order_item_id),
-                    item.material.code if item.material else str(item.material_id))
-                if not qty_ok:
-                    return fail(qty_msg)
+                return fail('采购退货出库明细必须关联来源采购入库行，'
+                            '当前行无来源，无法修改数量')
+            source_item = db.session.get(InOrderItem, item.source_in_order_item_id)
+            if not source_item:
+                return fail('来源采购入库明细不存在，请重新关联来源')
+            qty_ok, qty_msg = validate_purchase_return_quantity(
+                source_item, quantity + sum((row.quantity or 0) for row in order.items
+                    if row.id != item.id and row.source_in_order_item_id == item.source_in_order_item_id),
+                item.material.code if item.material else str(item.material_id))
+            if not qty_ok:
+                return fail(qty_msg)
 
         try:
             item.quantity = quantity
@@ -1540,12 +1445,6 @@ def register_out_order_routes(app):
                 db.session.flush()
                 db.session.expire(order, ['items'])
                 remaining_ok, remaining_msg = sales_outbound_remaining_check(order)
-                if not remaining_ok:
-                    return fail(remaining_msg)
-            elif order.business_type == '采购退货出库':
-                db.session.flush()
-                db.session.expire(order, ['items'])
-                remaining_ok, remaining_msg = purchase_return_remaining_check(order, check_requires_order=True)
                 if not remaining_ok:
                     return fail(remaining_msg)
             recalculate_order_total(order)
@@ -1688,9 +1587,10 @@ def register_out_order_routes(app):
                 if not remaining_ok:
                     db.session.rollback()
                     return api_error(remaining_err or '出库数量超过销售订单未发货数量')
-            # P1-7 / D-01 / D-02 采购退货出库：完成前整单全要素校验（加锁后调用，含开关重检）。
+            # P1-7 采购退货出库：完成前整单防超退真闸（加锁后调用，与销售出库同构）。
+            # 有来源明细逐行校验 退货量 ≤ 原采购入库行 quantity − 已退量聚合；无来源跳过。
             if order.business_type == '采购退货出库':
-                remaining_ok, remaining_err = purchase_return_remaining_check(order, check_requires_order=True)
+                remaining_ok, remaining_err = purchase_return_remaining_check(order)
                 if not remaining_ok:
                     db.session.rollback()
                     return api_error(remaining_err or '退货数量超过采购入库单可退数量')
@@ -2025,10 +1925,12 @@ def register_out_order_routes(app):
                     skipped.append(f'{order.order_no}({remaining_err or "出库数量超过销售订单未发货数量"})')
                     db.session.rollback()
                     continue
-            # ③-b 采购退货出库整单防错真闸（BUG-2026-09-22-005 / D-01 / D-02）：
-            # 批量完成与单张完成同口径，含开关重检、供应商一致、原仓一致、物料一致与可退量。
+            # ③-b 采购退货出库整单防超退（BUG-2026-09-22-005）：单据版
+            # complete_out_order 已有 P1-7 真闸，批量入口此前漏配，草稿改大后
+            # 批量放行会超量退货。有来源明细逐行校验 退货量 ≤ 原采购入库行
+            # quantity − 已退量聚合；无来源跳过，与单据版语义一致。
             if order.business_type == '采购退货出库':
-                remaining_ok, remaining_err = purchase_return_remaining_check(order, check_requires_order=True)
+                remaining_ok, remaining_err = purchase_return_remaining_check(order)
                 if not remaining_ok:
                     skipped.append(f'{order.order_no}({remaining_err or "退货数量超过采购入库单可退数量"})')
                     db.session.rollback()

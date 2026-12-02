@@ -167,10 +167,6 @@ def register_supplier_routes(app):
                 if sup.purchase_request_items:
                     return api_error(f'供应商“{sup.name}”已有关联采购申请明细，不能删除')
 
-                # 采购退货出库单通过 supplier_id 绑定稳定供应商身份，存在关联单据时禁止删除
-                if sup.purchase_return_out_orders:
-                    return api_error(f'供应商“{sup.name}”已有关联采购退货出库单，不能删除')
-
                 db.session.delete(sup)
         try:
             db.session.commit()

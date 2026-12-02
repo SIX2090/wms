@@ -215,7 +215,7 @@ class TestPurchaseReturnE2E:
                                    self.io_a_id,   # 单头 A
                                    [{"code": mat.code, "quantity": 5.0, "price": 3.0,
                                      "source_in_order_item_id": self.ii_a2_id}])  # 行级 A2
-            body = r.get_json(silent=True) or r.get_data(as_text=True)
+            body = r.get_json() if r.status_code == 200 else r.get_data(as_text=True)
             # 记录行为：若允许，单头聚合应跟随行级来源（A2）；若拒绝，返回明确错误
             if r.status_code == 200 and isinstance(body, dict) and body.get("status") == "success":
                 order = db.session.get(OutOrder, body["id"])

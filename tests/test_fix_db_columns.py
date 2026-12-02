@@ -333,7 +333,6 @@ def test_p15_ddl_matches_app_py_antidrift():
 _P17_EXPECTED = (
     ('out_order', 'source_in_order_id'),
     ('out_order', 'source_in_order_no'),
-    ('out_order', 'supplier_id'),
     ('out_order_item', 'source_in_order_item_id'),
 )
 
@@ -381,7 +380,6 @@ def test_p17_ddl_matches_app_py_antidrift():
     expected_ddl = {
         ('out_order', 'source_in_order_id'): 'ADD COLUMN source_in_order_id INTEGER',
         ('out_order', 'source_in_order_no'): 'ADD COLUMN source_in_order_no VARCHAR(50)',
-        ('out_order', 'supplier_id'): 'ADD COLUMN supplier_id INTEGER',
         ('out_order_item', 'source_in_order_item_id'):
             'ADD COLUMN source_in_order_item_id INTEGER',
     }
@@ -390,10 +388,9 @@ def test_p17_ddl_matches_app_py_antidrift():
         assert f"'{col}'" in app_src, f'app.py 未登记 {col}'
         assert col in app_src
 
-    # 四列在 app.py auto_migrate_database 里都是整句字面量，可直接逐字比对
+    # 三列在 app.py auto_migrate_database 里都是整句字面量，可直接逐字比对
     assert 'ALTER TABLE out_order ADD COLUMN source_in_order_id INTEGER' in app_src
     assert 'ALTER TABLE out_order ADD COLUMN source_in_order_no VARCHAR(50)' in app_src
-    assert 'ALTER TABLE out_order ADD COLUMN supplier_id INTEGER' in app_src
     assert 'ALTER TABLE out_order_item ADD COLUMN source_in_order_item_id INTEGER' in app_src
 
 

@@ -143,9 +143,9 @@ def test_t1_batch_complete_blocks_over_return():
         _seed_stock(seed["material"], seed["wh"], 50)
         in_order_id, ii_id = _make_in_order(seed["material"], seed["wh"], 10)
         good_id = _make_return_draft("PR-BC-GOOD", seed["material"], seed["wh"],
-                                      in_order_id, ii_id, 6, customer="退货供应商")
+                                      in_order_id, ii_id, 6, customer="退货供应商甲")
         bad_id = _make_return_draft("PR-BC-BAD", seed["material"], seed["wh"],
-                                    in_order_id, ii_id, 11, customer="退货供应商")
+                                    in_order_id, ii_id, 11, customer="退货供应商乙")
         seed_data.update(material_id=seed["material"].id, good_id=good_id, bad_id=bad_id)
 
     client = _make_client()
@@ -167,21 +167,18 @@ def test_t1_batch_complete_blocks_over_return():
         assert stock == 44, f"库存只应扣合法单 6（50-6），实际 {stock}"
 
 
-def test_t2_batch_complete_no_source_rows_respects_requires_order_switch():
-    """T2（D-02 业务规则）：开启「采购退货必须关联订单」时批量完成必须拒绝无来源草稿；
-    关闭该开关时允许手工无来源退货草稿完成。"""
-    from app import set_system_setting
+def test_t2_batch_complete_no_source_rows_not_blocked():
+    """T2：无来源行不受闸门误伤（与单据版 purchase_return_remaining_check
+    语义一致：无来源行跳过校验，兼容开关关闭期间的历史退货单）。"""
     seed_data = {}
 
     with app_module.app.app_context():
         _reset_db()
         seed = _seed_base()
         _seed_stock(seed["material"], seed["wh"], 10)
-        set_system_setting("purchase_return_requires_order", "1")
-        # DB 直造无来源草稿（模拟开关开启前遗留的无来源草稿）
+        # DB 直造无来源草稿（模拟 purchase_return_requires_order 关闭期间的存量单）
         order = OutOrder(order_no="PR-BC-NOSRC", date=datetime.date.today(),
                          business_type="采购退货出库", customer="退货供应商",
-                         supplier_id=seed["supplier"].id,
                          warehouse=seed["wh"].name, status="pending")
         db.session.add(order)
         db.session.flush()
@@ -192,29 +189,15 @@ def test_t2_batch_complete_no_source_rows_respects_requires_order_switch():
         seed_data.update(order_id=order.id, material_id=seed["material"].id)
 
     client = _make_client()
-    # 开关开启：批量完成必须跳过无来源草稿，单据状态与库存不变
-    resp_blocked = client.post("/out_order/batch_complete",
-                               json={"ids": [seed_data["order_id"]]})
-    data_blocked = resp_blocked.get_json()
-    assert data_blocked["completed"] == 0, f"开关开启时无来源草稿不得完成：{data_blocked}"
-    assert "PR-BC-NOSRC" in data_blocked.get("msg", ""), data_blocked
-    with app_module.app.app_context():
-        order = db.session.get(OutOrder, seed_data["order_id"])
-        assert order.status == "pending", "被拒草稿必须保持 pending"
-        assert db.session.get(Material, seed_data["material_id"]).stock == 10
-        set_system_setting("purchase_return_requires_order", "0")
-        db.session.commit()
-
-    # 关闭开关后：手工无来源退货草稿允许正常批量完成
     resp = client.post("/out_order/batch_complete",
                        json={"ids": [seed_data["order_id"]]})
     assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
     data = resp.get_json()
     assert data["status"] == "success", data
-    assert data["completed"] == 1, f"开关关闭时无来源草稿应允许完成：{data}"
+    assert data["completed"] == 1, f"无来源行草稿不应被防超退闸误伤：{data}"
 
     with app_module.app.app_context():
         order = db.session.get(OutOrder, seed_data["order_id"])
-        assert order.status == "completed", "开关关闭后无来源草稿应正常完成"
+        assert order.status == "completed", "无来源草稿应正常完成"
         stock = db.session.get(Material, seed_data["material_id"]).stock
         assert stock == 8, f"库存应扣 2（10-2），实际 {stock}"

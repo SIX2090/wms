@@ -106,7 +106,7 @@ class ProductionOutboundRoleGuardTest {
         val req = OutboundRequest(
             lines = listOf(ScanLine(material_code = "MAT-01", quantity = 2.0)),
             warehouse = "A仓",
-            warehouse_code = "WHA"
+            warehouseCode = "WHA"
         )
         val ok = manager.enqueue(
             requestId = "prod-out-403",
@@ -118,7 +118,7 @@ class ProductionOutboundRoleGuardTest {
         )
         assertTrue(ok)
 
-        manager.syncNow()
+        manager.doSync()
         assertEquals(1, sendCount)
         val row = dao.listAll().single { it.requestId == "prod-out-403" }
         assertEquals(PendingOperationEntity.STATUS_AUTH_REQUIRED, row.status)
@@ -127,7 +127,7 @@ class ProductionOutboundRoleGuardTest {
         assertEquals(1, manager.failedCount.value)
 
         // 再次触发同步不得无限重放已被 403 拒绝的出库记录
-        manager.syncNow()
+        manager.doSync()
         assertEquals(1, sendCount)
     }
 }

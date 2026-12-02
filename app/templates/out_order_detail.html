@@ -605,20 +605,8 @@ MAT003,20,10.00"></textarea>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-medium">{{ '客户/领用单位' if order.business_type == '其他出库' else ('客户名称' if order.business_type == '销售出库' else ('退货供应商' if order.business_type == '采购退货出库' else '领料部门')) }}</label>
-                            {% if order.business_type == '采购退货出库' %}
-                            <select class="form-select" name="supplier_id" onchange="var c=document.getElementById('editReturnSupplierCustomer');if(c){c.value=this.value?(this.options[this.selectedIndex].dataset.name||''):'';}">
-                                <option value="">请选择退货供应商</option>
-                                {% for sup in (suppliers|default([])) %}
-                                <option value="{{ sup.id }}" data-name="{{ sup.name }}" {% if order.supplier_id == sup.id or (not order.supplier_id and order.customer == sup.name) %}selected{% endif %}>{{ sup.name }}</option>
-                                {% endfor %}
-                                {% if order.customer and not order.supplier_id and order.customer not in ((suppliers|default([]))|map(attribute='name')|list) %}
-                                <option value="" data-name="{{ order.customer }}" selected>{{ order.customer }}（历史名称快照）</option>
-                                {% endif %}
-                            </select>
-                            <input type="hidden" name="customer" id="editReturnSupplierCustomer" value="{{ order.customer or '' }}">
-                            <input type="hidden" name="department_id" value="">
-                            {% elif order.business_type in ('其他出库', '销售出库') %}
-                            <input type="text" class="form-control" name="customer" maxlength="100" value="{{ order.customer or '' }}" placeholder="请输入客户名称">
+                            {% if order.business_type in ('其他出库', '销售出库', '采购退货出库') %}
+                            <input type="text" class="form-control" name="customer" maxlength="100" value="{{ order.customer or '' }}" placeholder="请输入{{ '退货供应商' if order.business_type == '采购退货出库' else '客户名称' }}">
                             <input type="hidden" name="department_id" value="">
                             {% else %}
                             <select class="form-select" name="department_id">

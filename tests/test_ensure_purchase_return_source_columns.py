@@ -52,7 +52,6 @@ CREATE TABLE out_order_item (
 _EXPECTED = (
     ("out_order", "source_in_order_id"),
     ("out_order", "source_in_order_no"),
-    ("out_order", "supplier_id"),
     ("out_order_item", "source_in_order_item_id"),
 )
 
@@ -121,7 +120,6 @@ def test_no_op_when_schema_already_current(tmp_path):
         conn.executescript(_OLD_SCHEMA)
         conn.execute("ALTER TABLE out_order ADD COLUMN source_in_order_id INTEGER")
         conn.execute("ALTER TABLE out_order ADD COLUMN source_in_order_no VARCHAR(50)")
-        conn.execute("ALTER TABLE out_order ADD COLUMN supplier_id INTEGER")
         conn.execute(
             "ALTER TABLE out_order_item ADD COLUMN source_in_order_item_id INTEGER"
         )
