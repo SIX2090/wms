@@ -2259,6 +2259,11 @@ def register_in_order_routes(app):
             return api_error('原入库单没有明细，不能复制')
 
         business_type = source.business_type or '采购入库'
+        if (source.source_sales_order_id
+                or source.source_sales_order_no
+                or any(row.source_sales_order_item_id for row in source.items)
+                or (business_type == '销售退货入库' and '来源销售订单' in (source.purpose or ''))):
+            return api_error('请从原销售订单发起销售退货，不能直接复制已关联的销售退货单', 409)
         source_item_updates = []
         copied_quantity_by_source = {}
         affected_purchase_orders = set()
