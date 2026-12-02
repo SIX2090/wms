@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% set can_manage_sales = current_user.role in ['admin', 'warehouse', 'purchase', 'sales'] %}
+{% set sales_return_url = filtered_list_return('/sales') %}
 {% block title %}销售订单 {{ order.order_no }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_sales %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
@@ -32,15 +35,15 @@
                     <span><i class="bi bi-person"></i> {{ order.salesperson.name if order.salesperson else '-' }}</span>
                 </div>
             </div>
-            {% if current_user.role in ['admin', 'warehouse', 'purchase', 'sales'] %}
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
                 {{ document_print_menu('sales_order', order.id) }}
+                <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ sales_return_url }}"><i class="bi bi-arrow-left"></i> 返回列表</a>
+                {% if can_manage_sales %}
                 <button type="button" class="btn btn-sm btn-outline-info" onclick="showAiAnomalyAnalysis()" title="AI 异常分析">
                     <i class="bi bi-robot"></i> AI 异常分析
                 </button>
-                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_order_list') }}"><i class="bi bi-arrow-left"></i> 返回列表</a>
                 {% if order.status=='draft' %}
-                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_edit_page', id=order.id) }}"><i class="bi bi-pencil-square"></i> 修改订单</a>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_edit_page', id=order.id, from_list=sales_return_url if request.args.get('from_list') else none) }}"><i class="bi bi-pencil-square"></i> 修改订单</a>
                 <button class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
                 {% elif order.status=='confirmed' and order.shipment_status != 'shipped' %}
@@ -48,8 +51,8 @@
                 <button class="btn btn-sm btn-outline-success" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-check2-square"></i> 按选定数量下推</button>
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('cancel_sales_order', id=order.id) }}','取消销售订单？')">取消订单</button>
                 {% endif %}
+                {% endif %}
             </div>
-            {% endif %}
         </div>
     </div>
 
@@ -148,6 +151,12 @@
     </div>
 
   <!-- 明细表格 -->
+  {% if pending_sales_outbound_orders is defined and pending_sales_outbound_orders %}
+  <div class="alert alert-warning py-2 px-3 mb-3 small" data-pending-sales-outbound-banner>
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
+  </div>
+  {% endif %}
   <div class="order-table-container">
     <div class="order-toolbar">
         <div class="table-header-custom">
@@ -199,7 +208,12 @@
             <td>{{ item.contract_no or order.contract_no or '-' }}</td>
             <td>{{ item.project_name or order.project_name or '-' }}</td>
             <td>{{ item.remark or '' }}</td>
-            {% if order.status=='confirmed' and order.shipment_status != 'shipped' %}<td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" type="number" min="0" max="{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) }}" step="0.01" placeholder="未选"></td>{% endif %}
+            {% if order.status=='confirmed' and order.shipment_status != 'shipped' %}
+            {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) %}
+            {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(2) %}
+            {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(2) %}
+            <td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" data-unshipped="{{ _row_unshipped }}" data-draft-occupied="{{ _row_draft_occ }}" data-creatable="{{ _row_creatable }}" type="number" min="0" max="{{ _row_creatable }}" step="0.01" placeholder="未选">{% if _row_draft_occ > 0 %}<div class="text-warning" style="font-size:11px;">草稿占 {{ _row_draft_occ }}，可新建 {{ _row_creatable }}</div>{% endif %}</td>
+            {% endif %}
           </tr>
           {% endfor %}
           <tr class="table-light">
@@ -309,7 +323,7 @@ function postAction(url, msg) {
       if (!confirmed) return;
       return WMS.api.postRaw(url).then(function(d) {
         if (d && d.status === 'success') {
-          if (d.msg && d.msg.indexOf('删除') >= 0) location.href = '{{ url_for('sales_order_list') }}';
+          if (d.msg && d.msg.indexOf('删除') >= 0) location.href = {{ sales_return_url|tojson }};
           else {
             showToast(d.msg || '操作成功', 'success');
             return waitForSalesDetailNavigation(function() { location.reload(); });

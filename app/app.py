@@ -37339,9 +37339,9 @@ def validate_sales_return_quantity(sales_item, return_qty, material_code=''):
 
 
 def sales_return_remaining_check(in_order):
-    """P1-5：完成销售退货入库单前整单校验（防超退真闸，加锁后调用）。
+    """P1-5：完成销售退货入库单前整单校验（防超退 + 客户归属真闸，加锁后调用）。
 
-    与 sales_outbound_remaining_check 同构：有来源明细逐行校验，
+    与 sales_outbound_remaining_check 同构：有来源明细逐行校验客户 ID 一致与可退余量，
     无来源明细跳过（历史退货可不关联原单）。原行已不存在时跳过
     （数据异常另行治理，保持与既有先例一致）。
     返回 (ok, error_msg)。
@@ -37349,6 +37349,13 @@ def sales_return_remaining_check(in_order):
     from sqlalchemy.orm import selectinload
     if not in_order or not in_order.items:
         return True, ''
+    has_customer_attr = hasattr(in_order, 'customer_id')
+    header_customer_id = getattr(in_order, 'customer_id', None) if has_customer_attr else None
+    header_source_so_id = getattr(in_order, 'source_sales_order_id', None)
+    if has_customer_attr and header_source_so_id:
+        header_so = db.session.get(SalesOrder, header_source_so_id)
+        if header_so and (not header_customer_id or header_so.customer_id != header_customer_id):
+            return False, f'退货客户与销售订单 {header_so.order_no} 所属客户不一致，不能跨客户退货'
     source_item_ids = [
         item.source_sales_order_item_id
         for item in in_order.items
@@ -37363,10 +37370,20 @@ def sales_return_remaining_check(in_order):
         ).filter(SalesOrderItem.id.in_(source_item_ids)).all()
     }
     returned_map = _sales_returned_quantity_by_source_item(source_item_ids)
+    seen_source_customers = set()
     requested = {}
     for item in in_order.items:
         sid = getattr(item, 'source_sales_order_item_id', None)
         if sid:
+            si = sales_items.get(sid)
+            if si and si.sales_order:
+                source_customer_id = si.sales_order.customer_id
+                if source_customer_id is not None:
+                    seen_source_customers.add(source_customer_id)
+                if has_customer_attr and (not header_customer_id or source_customer_id != header_customer_id):
+                    return False, f'退货客户与销售订单 {si.sales_order.order_no} 所属客户不一致，不能跨客户退货'
+                if len(seen_source_customers) > 1:
+                    return False, f'退货明细包含多个不同客户的销售订单（含 {si.sales_order.order_no}），不能混单退货'
             requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
     for sid, requested_quantity in requested.items():
         si = sales_items.get(sid)

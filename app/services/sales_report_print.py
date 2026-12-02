@@ -127,7 +127,68 @@ def _reconciliation_warehouse_aliases(warehouses):
     return aliases
 
 
-def _reconciliation_warehouse_issue(order, selected, aliases):
+def _reconciliation_completed_items_by_order(orders):
+    """Collect completed sales-outbound items per sales order without losing merged picks.
+
+    Returns (items_by_order_id, outbounds_by_order_id):
+    - Authoritative row-level link: OutOrderItem.source_sales_order_item_id -> SalesOrderItem.sales_order_id
+      (covers cross-order merged outbounds whose header source_sales_order_id is NULL).
+    - Legacy header fallback: completed sales outbounds with OutOrder.source_sales_order_id == order.id
+      whose item has no source_sales_order_item_id.
+    - Every OutOrderItem.id is counted at most once per order.
+    """
+    from sqlalchemy.orm import selectinload
+    from app import OutOrder, OutOrderItem, SalesOrderItem
+    order_ids = [order.id for order in orders if order and order.id]
+    items_by_order = {oid: [] for oid in order_ids}
+    outbounds_by_order = {oid: {} for oid in order_ids}
+    if not order_ids:
+        return items_by_order, {oid: [] for oid in order_ids}
+
+    seen_item_ids = {oid: set() for oid in order_ids}
+
+    # 1. 行级销售来源关联（含跨订单合并下推生成的销售出库单）
+    so_id_col = getattr(SalesOrderItem, 'sales_order_id', None)
+    if so_id_col is None:
+        so_id_col = getattr(SalesOrderItem, 'order_id')
+    row_query = (
+        db.session.query(OutOrderItem, OutOrder, so_id_col)
+        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+        .join(SalesOrderItem, OutOrderItem.source_sales_order_item_id == SalesOrderItem.id)
+        .filter(
+            so_id_col.in_(order_ids),
+            OutOrder.status == 'completed',
+        )
+    )
+    if hasattr(OutOrder, 'business_type'):
+        row_query = row_query.filter(OutOrder.business_type == '销售出库')
+    row_linked = row_query.options(selectinload(OutOrder.items)).all()
+    for out_item, outbound, so_id in row_linked:
+        if out_item.id in seen_item_ids[so_id]:
+            continue
+        seen_item_ids[so_id].add(out_item.id)
+        items_by_order[so_id].append((outbound, out_item))
+        outbounds_by_order[so_id][outbound.id] = outbound
+
+    # 2. 兼容确有依据的旧单头关联（仅补入无行级 source_sales_order_item_id 的历史明细）
+    for order in orders:
+        so_id = order.id
+        for outbound in (order.outbound_orders or ()):
+            if outbound.status != 'completed' or getattr(outbound, 'business_type', '销售出库') != '销售出库':
+                continue
+            for out_item in (outbound.items or ()):
+                if out_item.source_sales_order_item_id:
+                    continue
+                if out_item.id in seen_item_ids[so_id]:
+                    continue
+                seen_item_ids[so_id].add(out_item.id)
+                items_by_order[so_id].append((outbound, out_item))
+                outbounds_by_order[so_id][outbound.id] = outbound
+
+    return items_by_order, {oid: list(omap.values()) for oid, omap in outbounds_by_order.items()}
+
+
+def _reconciliation_warehouse_issue(order, selected, aliases, completed_outbounds=None):
     """Only uniquely mapped names/codes can establish a shared warehouse."""
     def _matches(value):
         if not isinstance(value, str) or not value.strip(' '):
@@ -141,7 +202,10 @@ def _reconciliation_warehouse_issue(order, selected, aliases):
             return '历史订单仓库归属不明确'
     elif order.warehouse and not _matches(order.warehouse):
         return '订单仓库名称或编码与仓库 ID 不一致或有歧义'
-    for outbound in order.outbound_orders:
+    outbounds_to_check = completed_outbounds if completed_outbounds is not None else [
+        outbound for outbound in (order.outbound_orders or ()) if outbound.status == 'completed'
+    ]
+    for outbound in outbounds_to_check:
         if outbound.status == 'completed' and not _matches(outbound.warehouse):
             return '已完成出库单跨仓或仓库归属不明确'
     return None
@@ -163,35 +227,40 @@ def sales_reconciliation_context():
         query = query.filter(_reconciliation_warehouse_filter(SalesOrder, selected_warehouse))
         orders = query.options(selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
     aliases = _reconciliation_warehouse_aliases(Warehouse.query.all()) if selected_warehouse else {}
+    items_by_order, outbounds_by_order = _reconciliation_completed_items_by_order(orders)
     rows = []
     for order in orders:
-        completed_orders = [outbound for outbound in order.outbound_orders if outbound.status == 'completed']
-        warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases)
+        matched_pairs = items_by_order.get(order.id, [])
+        completed_orders = outbounds_by_order.get(order.id, [])
+        warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases, completed_outbounds=completed_orders)
         completed_quantities = []
         completed_amounts = []
         inventory_qty = 0
-        inventory_keys = set()
-        for outbound in completed_orders if not warehouse_reason else ():
-            for item in outbound.items:
-                if item.source_sales_order_item_id:
-                    source = db.session.get(SalesOrderItem, item.source_sales_order_item_id)
-                    if not source or source.sales_order_id != order.id:
-                        continue
-                completed_quantities.append(item.quantity)
-                completed_amounts.append(item.amount)
-                # One material may occupy several detail rows, while this query
-                # already sums every transaction for the document/material pair.
-                inventory_key = (outbound.id, item.material_id)
-                if inventory_key not in inventory_keys:
-                    inventory_keys.add(inventory_key)
-                    # PC-P1-06：净出库流水须同时汇总 out（负）与 revert_out（正），避免反提交再完成导致流水双计
-                    net_out = -float(db.session.query(func.coalesce(func.sum(StockTransaction.quantity), 0)).filter(
-                        StockTransaction.reference_type == 'out_order',
-                        StockTransaction.reference_id == outbound.id,
-                        StockTransaction.material_id == item.material_id,
-                        StockTransaction.transaction_type.in_(('out', 'revert_out')),
-                    ).scalar() or 0)
-                    inventory_qty += max(0.0, net_out)
+        # 按 (outbound.id, material_id) 统计本单归属数量，避免跨单合并同料重复计入他单流水
+        order_mat_qty = {}
+        outbound_by_id = {}
+        for outbound, item in (matched_pairs if not warehouse_reason else ()):
+            completed_quantities.append(item.quantity)
+            completed_amounts.append(item.amount)
+            key = (outbound.id, item.material_id)
+            order_mat_qty[key] = order_mat_qty.get(key, 0.0) + float(item.quantity or 0)
+            outbound_by_id[outbound.id] = outbound
+        for (outbound_id, material_id), own_qty in order_mat_qty.items():
+            # PC-P1-06：净出库流水须同时汇总 out（负）与 revert_out（正），避免反提交再完成导致流水双计
+            net_out = -float(db.session.query(func.coalesce(func.sum(StockTransaction.quantity), 0)).filter(
+                StockTransaction.reference_type == 'out_order',
+                StockTransaction.reference_id == outbound_id,
+                StockTransaction.material_id == material_id,
+                StockTransaction.transaction_type.in_(('out', 'revert_out')),
+            ).scalar() or 0)
+            net_out = max(0.0, net_out)
+            outbound = outbound_by_id[outbound_id]
+            doc_mat_total = sum(float(row.quantity or 0) for row in (outbound.items or ()) if row.material_id == material_id)
+            if doc_mat_total - own_qty > STOCK_COMPARE_EPSILON:
+                # 跨单合并出库包含其他订单的同物料明细：若整单流水与整单明细平齐则按本单明细计入，否则按比例/上限截取
+                inventory_qty += own_qty if abs(net_out - doc_mat_total) <= STOCK_COMPARE_EPSILON else min(net_out, own_qty)
+            else:
+                inventory_qty += net_out
         shipped_qty, completed_qty, quantity_diff, quantity_ok = _reconciliation_quantities(
             (item.shipped_quantity for item in order.items), completed_quantities, STOCK_COMPARE_EPSILON)
         amount_diff, amount_ok = _reconciliation_amounts(order.shipped_amount, completed_amounts)

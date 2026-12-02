@@ -130,7 +130,7 @@ def main():
 
 
 def test_reconciliation_in_explicit_guarded_child():
-    env = {key: os.environ[key] for key in ('SYSTEMROOT', 'WINDIR') if key in os.environ}
+    env = {key: os.environ[key] for key in ('SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR') if key in os.environ}
     result = subprocess.run([sys.executable, '-I', '-S', '-B', '-X', 'utf8', __file__],
                             env=env, capture_output=True, text=True, encoding='utf-8', timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

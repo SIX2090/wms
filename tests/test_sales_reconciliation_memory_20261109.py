@@ -188,6 +188,7 @@ def main():
            'request': request, 'db': types.SimpleNamespace(session=session, or_=or_, and_=and_),
            'Warehouse': Warehouse, 'Customer': Customer, 'Employee': Employee,
            'Material': Material, 'SalesOrder': SalesOrder, 'SalesOrderItem': SalesOrderItem,
+           'OutOrder': OutOrder, 'OutOrderItem': OutOrderItem,
            'StockTransaction': StockTransaction, 'STOCK_COMPARE_EPSILON': 1e-6,
            'sales_status_label': lambda value: value,
            '_require_report_warehouse': require_synthetic_warehouse}
@@ -221,6 +222,7 @@ def main():
              function('app/services/sales_report_print.py', '_reconciliation_quantities'),
              function('app/services/sales_report_print.py', '_reconciliation_warehouse_filter'),
              function('app/services/sales_report_print.py', '_reconciliation_warehouse_aliases'),
+             function('app/services/sales_report_print.py', '_reconciliation_completed_items_by_order'),
              function('app/services/sales_report_print.py', '_reconciliation_warehouse_issue'),
              function('app/services/sales_report_print.py', 'sales_reconciliation_context'),
              function('app/services/sales_report_print.py', 'collect_sales_report_print'),

@@ -723,17 +723,53 @@ def register_sales_routes(app):
         from datetime import date
         from sqlalchemy.orm import joinedload
         from app import (AfterSaleOutOrder, Material, OutOrder, OutOrderItem, SalesOrder,
-                         SalesOrderItem, sales_shipment_status_label, sales_status_label)
+                         SalesOrderItem, STOCK_COMPARE_EPSILON, round_to_2_decimals,
+                         sales_shipment_status_label, sales_status_label)
         order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
+        item_ids = [item.id for item in order.items]
+        out_filter = db.or_(
+            OutOrder.source_sales_order_id == order.id,
+            OutOrder.purpose == f'来源销售订单 {order.order_no}',
+        )
+        if item_ids:
+            row_linked_out_ids = [
+                row[0] for row in db.session.query(OutOrderItem.out_order_id)
+                .filter(OutOrderItem.source_sales_order_item_id.in_(item_ids))
+                .distinct().all()
+            ]
+            if row_linked_out_ids:
+                out_filter = db.or_(out_filter, OutOrder.id.in_(row_linked_out_ids))
         related_sales_out_orders = OutOrder.query.options(
             joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
         ).filter(
-            db.or_(
-                OutOrder.source_sales_order_id == order.id,
-                OutOrder.purpose == f'来源销售订单 {order.order_no}',
-            ),
+            out_filter,
             OutOrder.business_type == '销售出库',
         ).order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
+        # 第7项：准确统计当前待处理销售出库草稿对各订单行的占用量与剩余可新建上限
+        pending_sales_outbound_orders = [o for o in related_sales_out_orders if o.status == 'pending']
+        pending_draft_qty_by_item = {item.id: 0.0 for item in order.items}
+        items_by_material = {}
+        for item in order.items:
+            items_by_material.setdefault(item.material_id, []).append(item.id)
+        for draft in pending_sales_outbound_orders:
+            for out_item in (draft.items or ()):
+                sid = out_item.source_sales_order_item_id
+                if sid in pending_draft_qty_by_item:
+                    pending_draft_qty_by_item[sid] = round_to_2_decimals(
+                        pending_draft_qty_by_item[sid] + float(out_item.quantity or 0)
+                    )
+                elif not sid and draft.source_sales_order_id == order.id:
+                    cands = items_by_material.get(out_item.material_id, [])
+                    if len(cands) == 1:
+                        pending_draft_qty_by_item[cands[0]] = round_to_2_decimals(
+                            pending_draft_qty_by_item[cands[0]] + float(out_item.quantity or 0)
+                        )
+        creatable_qty_by_item = {}
+        for item in order.items:
+            unshipped = max(0.0, round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0)))
+            occupied = pending_draft_qty_by_item.get(item.id, 0.0)
+            creatable = round_to_2_decimals(max(0.0, unshipped - occupied))
+            creatable_qty_by_item[item.id] = 0.0 if creatable <= STOCK_COMPARE_EPSILON else creatable
         related_after_sale_orders = AfterSaleOutOrder.query.filter(
             AfterSaleOutOrder.source_sales_order_id == order.id,
         ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.id.desc()).all()
@@ -741,6 +777,9 @@ def register_sales_routes(app):
             'sales_order_detail.html',
             order=order,
             related_sales_out_orders=related_sales_out_orders,
+            pending_sales_outbound_orders=pending_sales_outbound_orders,
+            pending_draft_qty_by_item=pending_draft_qty_by_item,
+            creatable_qty_by_item=creatable_qty_by_item,
             related_after_sale_orders=related_after_sale_orders,
             today=date.today(),
             status_label=sales_status_label,
@@ -1875,7 +1914,8 @@ def register_sales_routes(app):
         import io
         from sqlalchemy.orm import selectinload
         from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON
-        from services.sales_report_print import (_reconciliation_amounts, _reconciliation_excel_amount,
+        from services.sales_report_print import (_reconciliation_amounts, _reconciliation_completed_items_by_order,
+            _reconciliation_excel_amount,
             _reconciliation_quantities, _reconciliation_warehouse_filter, _reconciliation_warehouse_aliases,
             _reconciliation_warehouse_issue, _RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE)
         from openpyxl import Workbook
@@ -1902,12 +1942,16 @@ def register_sales_routes(app):
         aliases = _reconciliation_warehouse_aliases(Warehouse.query.all())
         workbook = Workbook(); sheet = workbook.active; sheet.title = '销售对账'; sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', '订单已发货金额', '对账状态'])
         workbook.create_sheet('归属说明').append([_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE])
-        for order in query.options(selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)).all():
-            completed_quantities = (item.quantity for outbound in order.outbound_orders if outbound.status == 'completed' for item in outbound.items if not item.source_sales_order_item_id or (item.source_sales_order_item and item.source_sales_order_item.sales_order_id == order.id))
+        orders = query.options(selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
+        items_by_order, outbounds_by_order = _reconciliation_completed_items_by_order(orders)
+        for order in orders:
+            matched_pairs = items_by_order.get(order.id, [])
+            completed_orders = outbounds_by_order.get(order.id, [])
+            completed_quantities = [item.quantity for _, item in matched_pairs]
             shipped_qty, completed_qty, quantity_diff, quantity_ok = _reconciliation_quantities((item.shipped_quantity for item in order.items), completed_quantities, STOCK_COMPARE_EPSILON)
-            completed_amounts = (item.amount for outbound in order.outbound_orders if outbound.status == 'completed' for item in outbound.items if not item.source_sales_order_item_id or (item.source_sales_order_item and item.source_sales_order_item.sales_order_id == order.id))
+            completed_amounts = [item.amount for _, item in matched_pairs]
             amount_diff, amount_ok = _reconciliation_amounts(order.shipped_amount, completed_amounts)
-            warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases)
+            warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases, completed_outbounds=completed_orders)
             if warehouse_reason:
                 completed_qty, quantity_diff, amount_diff, quantity_ok, amount_ok = None, None, None, False, False
             ok = amount_ok and quantity_ok
@@ -2094,7 +2138,7 @@ def register_sales_routes(app):
     def export_sales_execution_report():
         import io
         from openpyxl import Workbook
-        from app import _sales_report_orders, round_to_2_decimals
+        from app import _sales_report_orders, round_to_2_decimals, sales_status_label
         from utils import _sanitize_excel_cell
         rows = []
         for order in _sales_report_orders():
@@ -2102,12 +2146,12 @@ def register_sales_routes(app):
             shipped_qty = sum((item.shipped_quantity or 0) for item in order.items)
             amount = float(order.total_amount or 0)
             shipped_amount = float(order.shipped_amount or 0)
-            # SALES-AUDIT-009：补齐合同单号与工程名称
+            # SALES-AUDIT-009：补齐合同单号与工程名称；SALES-DEF-05：状态统一使用中文映射
             rows.append([
                 order.order_no, order.date.strftime('%Y-%m-%d') if order.date else '',
                 order.customer.name if order.customer else '',
                 order.contract_no or '', order.project_name or '',
-                order.status,
+                sales_status_label(order.status),
                 round_to_2_decimals(total_qty), round_to_2_decimals(shipped_qty),
                 round_to_2_decimals(max(total_qty - shipped_qty, 0)),
                 round_to_2_decimals(amount), round_to_2_decimals(shipped_amount),

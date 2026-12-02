@@ -1066,6 +1066,13 @@ def register_in_order_routes(app):
         ownership_error = _supplied_receipt_error(prospective)
         if ownership_error:
             return fail(ownership_error)
+        if new_business_type == '销售退货入库':
+            if not new_customer_id:
+                return fail('销售退货入库单必须选择退货客户')
+            from app import sales_return_remaining_check
+            ret_ok, ret_msg = sales_return_remaining_check(prospective)
+            if not ret_ok:
+                return fail(ret_msg)
 
         warehouse = (data.get('warehouse') or '').strip()
         raw_warehouse_id = data.get('warehouse_id')
@@ -1602,6 +1609,8 @@ def register_in_order_routes(app):
                             return fail(f'销售订单来源明细无效：{material.code}')
                         if not source_si.sales_order:
                             return fail(f'销售订单来源明细无效：{material.code}')
+                        if not order.customer_id or source_si.sales_order.customer_id != order.customer_id:
+                            return fail(f'退货客户与销售订单 {source_si.sales_order.order_no} 所属客户不一致，不能跨客户退货')
                         valid_ret, ret_msg = validate_sales_return_quantity(source_si, quantity, material.code)
                         if not valid_ret:
                             return fail(ret_msg)
