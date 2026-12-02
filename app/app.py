@@ -14612,10 +14612,19 @@ def _ai_material_match_one(code='', name='', spec='', barcode=''):
     spec = (spec or '').strip()
     barcode = (barcode or '').strip()
 
-    # Priority 1: exact code match
+    # Priority 1: exact code match (guard against model/spec colliding with another material's code)
     if code:
         material = Material.query.options(joinedload(Material.unit)).filter(db.func.lower(Material.code) == code.lower()).first()
         if material:
+            if name:
+                name_spec_match = find_material_by_name_spec_brand(name, spec, active_only=True)
+                if name_spec_match and name_spec_match.id != material.id:
+                    return None, 'multiple'
+                if spec and code.lower() == spec.lower():
+                    norm_target = name.replace(' ', '').lower()
+                    norm_mat_name = (material.name or '').replace(' ', '').lower()
+                    if norm_target and norm_target not in norm_mat_name and norm_mat_name not in norm_target:
+                        return None, 'multiple'
             return material, 'exact_code'
 
     # Priority 2: exact name + spec match
@@ -14643,7 +14652,7 @@ def _ai_material_match_one(code='', name='', spec='', barcode=''):
             return learned.material, 'learned_alias'
 
     # Priority 4: single fuzzy candidate
-    keywords = [part for part in (code, name, spec, barcode) if part]
+    keywords = list(dict.fromkeys(part for part in (code, name, spec, barcode) if part))
     if keywords:
         filters = []
         for keyword in keywords:
@@ -14754,21 +14763,56 @@ def _ai_extract_document_from_text(message):
     from ai.read_queries import parse_material_segments, material_label_parts
     parsed_segments = (_ai_parse_wechat_material_segments(text) if _ai_is_wechat_delivery_notice(text)
                        else parse_material_segments(text))
-    raw_rows = [(row['name'], row['quantity'], row.get('unit') or '') for row in parsed_segments]
-    for token, quantity, unit_text in raw_rows:
-        token = token.strip()
-        if token in skip or token.lower() in skip:
-            continue
-        if re.fullmatch(r'\d+(?:\.\d+)?', token):
-            continue
-        key = token.lower()
-        if key in seen_tokens:
-            continue
+    for row in parsed_segments:
+        raw_code = (row.get('code') or '').strip()
+        raw_name = (row.get('name') or '').strip()
+        raw_spec = (row.get('spec') or '').strip()
+        quantity = row.get('quantity') or 0
+        unit_text = (row.get('unit') or '').strip()
+        raw_text = (row.get('raw') or raw_name or raw_code).strip()
         if quantity <= 0:
             continue
-        parts = material_label_parts(token)
-        items.append({'code': token, 'name': parts['name'], 'spec':parts['spec'], 'quantity': quantity, 'unit': unit_text or '', 'raw': token})
-        seen_tokens.add(key)
+        if raw_code:
+            name_val = (row.get('parsed_name') or raw_name).strip()
+            spec_val = raw_spec or raw_code
+            code_val = raw_code
+            if not name_val or name_val in skip or name_val.lower() in skip:
+                continue
+            key = (code_val.lower(), name_val.lower(), spec_val.lower())
+            if key in seen_tokens:
+                continue
+            items.append({
+                'code': code_val,
+                'name': name_val,
+                'spec': spec_val,
+                'quantity': quantity,
+                'unit': unit_text,
+                'raw': raw_text,
+                'raw_text': raw_text,
+            })
+            seen_tokens.add(key)
+        else:
+            token = raw_name
+            if not token or token in skip or token.lower() in skip:
+                continue
+            if re.fullmatch(r'\d+(?:\.\d+)?', token):
+                continue
+            parts = material_label_parts(token)
+            name_val = parts['name']
+            spec_val = parts['spec']
+            key = (token.lower(), name_val.lower(), spec_val.lower())
+            if key in seen_tokens:
+                continue
+            items.append({
+                'code': token,
+                'name': name_val,
+                'spec': spec_val,
+                'quantity': quantity,
+                'unit': unit_text,
+                'raw': raw_text,
+                'raw_text': raw_text,
+            })
+            seen_tokens.add(key)
     if not items:
         return None
     extracted = {'document_type': doc_type, 'items': items, 'source_text': text}

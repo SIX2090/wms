@@ -40,14 +40,28 @@ def parse_material_segments(text):
             segment = re.sub(r'^再确认一下\s+', '', segment, count=1)
         # An explicit code/name[/spec]/quantity line preserves all identifier
         # digits and the complete name. Never strip a verb from a material name.
-        structured = re.fullmatch(
+        lead_stripped = re.sub(
+            r'^(?:【[^】]*】\s*)?(?:(?:请(?:帮我)?|帮我)?(?:开(?:一张)?|生成|创建|新增|做一张)?'
+            r'(?:送货单|采购入库单?|入库单?|领料单?|出库单?|销售出库单?|到货通知|发货通知)(?:草稿)?\s*[:：]?\s*'
+            r'|(?:今天|明天|后天|上午|下午|晚上)?\s*(?:发货|送货|出货|来货|到货|发|送)\s*[:：]?\s*)',
+            '', segment
+        )
+        structured_pattern = (
             r'([A-Za-z0-9][A-Za-z0-9_.*/×\-]*)\s+([^\s\d][^\s]*)\s+'
-            r'(?:(.+?)\s+)?(-?\d+(?:\.\d+)?)\s*(' + unit + r')?', segment)
+            r'(?:(.+?)\s+)?(-?\d+(?:\.\d+)?)\s*(' + unit + r')?'
+        )
+        structured_source = segment
+        structured = re.fullmatch(structured_pattern, segment)
+        if not (structured and re.search(r'[\u4e00-\u9fff]', structured[2])) and lead_stripped and lead_stripped != segment:
+            candidate = re.fullmatch(structured_pattern, lead_stripped)
+            if candidate and re.search(r'[\u4e00-\u9fff]', candidate[2]):
+                structured = candidate
+                structured_source = lead_stripped
         if structured and re.search(r'[\u4e00-\u9fff]', structured[2]):
             if 0 < Decimal(structured[4]) <= 1_000_000_000:
                 row = {'code':structured[1], 'name':structured[2],
                        'parsed_name':structured[2], 'spec':structured[3] or '',
-                       'quantity':float(structured[4]), 'unit':structured[5] or '', 'raw':segment}
+                       'quantity':float(structured[4]), 'unit':structured[5] or '', 'raw':structured_source}
                 if not (reaffirm and any(all(previous.get(k,'') == row.get(k,'') for k in ('code','name','spec','quantity','unit')) for previous in rows)):
                     rows.append(row)
             continue
