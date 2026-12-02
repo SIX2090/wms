@@ -4863,17 +4863,8 @@ def inject_query_helpers():
         'ai_llm_active': _ai_llm_configured(),
         # AI-C01-FIX-ROLE-UI-001-F01: keep the existing page decision for menu visibility.
         # Menu visibility uses the page permission decision without writing access audits.
-        'ai_menu_capabilities': {
-            capability: _ai_capability_allowed(capability, source='page', audit=False)
-            for capability in (
-                'replenishment_planning',
-                'replenishment_smart',
-                'inventory_health',
-                'supplier_evaluation',
-                'location_recommendation',
-                'demand_forecast',
-            )
-        },
+        'ai_menu_capabilities': {capability: _ai_capability_allowed(capability, source='page', audit=False)
+                                 for capability in ('replenishment_planning', 'replenishment_smart', 'inventory_health', 'supplier_evaluation', 'location_recommendation', 'demand_forecast')},
         'now': datetime.now(),
         # BUG-2026-07-28-011 修复：登录页模板用得到
         'max_login_failures': max_login_failures,
