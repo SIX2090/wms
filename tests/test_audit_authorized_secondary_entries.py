@@ -134,11 +134,18 @@ for (const [index, classes] of input.classes.entries()) {
 ''', dict(functions=functions, classes=[page.body.get('class', []) for page in pages]))
 
 
-@pytest.mark.parametrize('kind', ['sales', 'purchase', 'warehouse'])
-def test_workbench_ops_links_match_admin_route_permission(role_accounts, kind):
+@pytest.mark.parametrize('kind,allowed_roles', [
+    ('sales', ('admin', 'warehouse', 'sales')),
+    ('purchase', ('admin', 'warehouse', 'purchase')),
+    ('warehouse', ('admin', 'warehouse')),
+])
+def test_workbench_ops_links_match_admin_route_permission(role_accounts, kind, allowed_roles):
     for role in ('admin', 'warehouse', 'sales', 'purchase'):
         client = role_accounts(role)
         response = client.get(f'/ai/{kind}_workbench?embedded=1')
+        if role not in allowed_roles:
+            assert response.status_code == 302 and urlsplit(response.location).path == '/'
+            continue
         assert response.status_code == 200
         page = BeautifulSoup(response.text, 'html.parser')
         back = page.select_one('.embedded-content a[href="/ai/ops"]')
