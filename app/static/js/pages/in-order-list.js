@@ -232,6 +232,13 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
                     else showToast('打印失败：服务器未返回打印地址', 'danger', 5000);
                     return;
                 }
+                var isZeroEffect = (typeof data.reverted === 'number' && data.reverted === 0)
+                    || (typeof data.deleted === 'number' && data.deleted === 0)
+                    || (typeof data.completed === 'number' && data.completed === 0);
+                if (isZeroEffect) {
+                    showToast(data.msg || '未处理任何入库单', 'danger', 5000);
+                    return;
+                }
                 var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
                 var hasSkipped = Array.isArray(data.skipped) && data.skipped.length > 0;
                 var isPartial = hasConflicts || hasSkipped;

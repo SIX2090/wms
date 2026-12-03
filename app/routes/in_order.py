@@ -4028,8 +4028,6 @@ def register_in_order_routes(app):
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         if not orders:
             return jsonify({'status': 'error', 'msg': '未找到符合条件的入库单', 'reverted': 0, 'skipped': skipped}), 400
-        if reverted == 0:
-            return jsonify({'status': 'error', 'msg': msg, 'reverted': 0, 'skipped': skipped})
         return jsonify({'status': 'success', 'msg': msg, 'reverted': reverted, 'skipped': skipped})
 
     @app.route('/in_order/batch_print', methods=['POST'])

@@ -45,11 +45,12 @@ def test_aud008_batch_select_all_and_zero_effect_contracts_ast():
     assert '_build_batch_in_order_select_all_query' in comp_src
     assert '_build_batch_in_order_select_all_query' in rev_src
     assert "if deleted_count == 0:" in del_src and "'status': 'error'" in del_src
-    assert "if reverted == 0:" in rev_src and "'status': 'error'" in rev_src
+    assert "未反审任何入库单" in rev_src
 
     in_js = IN_ORDER_JS.read_text(encoding='utf-8')
     out_js = OUT_ORDER_JS.read_text(encoding='utf-8')
     assert 'data.skipped' in in_js and "isPartial ? 'warning' : 'success'" in in_js
+    assert 'isZeroEffect' in in_js
     assert 'data.skipped' in out_js and "isPartial ? 'warning' : 'success'" in out_js
 
 
@@ -124,6 +125,16 @@ async function runCase(respStatus, respBody) {
   assert.equal(partial.toasts[0].t, 'warning');
   assert.equal(partial.timers.length, 1);
   assert.equal(partial.timers[0].ms, 2200);
+
+  const revZero = await runCase(200, {
+    status: 'success',
+    msg: '未反审任何入库单，跳过 2 张：IN-1, IN-2',
+    reverted: 0,
+    skipped: ['IN-1', 'IN-2'],
+  });
+  assert.equal(revZero.toasts.length, 1);
+  assert.equal(revZero.toasts[0].t, 'danger');
+  assert.equal(revZero.timers.length, 0);
 
   const allOk = await runCase(200, {
     status: 'success',
@@ -340,7 +351,8 @@ def test_aud008b_batch_delete_and_revert_three_states():
         b3 = r_ok.get_json()
         assert b3['status'] == 'success' and b3['deleted'] == 1 and b3['skipped'] == []
 
-        # 4) 批量反提交全部跳过（传草稿）-> status='error'（不再返回假绿色 success）
+        # 4) 批量反提交全部跳过（传草稿）-> 保留既有 HTTP 200 契约同时明确 reverted=0 与跳过原因（前端按 isZeroEffect 弹 danger）
         r_rev_skip = c.post('/in_order/batch_revert', json={'ids': [blk_id]})
         b_rev = r_rev_skip.get_json()
-        assert b_rev['status'] == 'error' and b_rev['reverted'] == 0 and len(b_rev['skipped']) == 1
+        assert r_rev_skip.status_code == 200 and b_rev['reverted'] == 0 and len(b_rev['skipped']) == 1
+        assert '未反审任何入库单' in b_rev['msg']
