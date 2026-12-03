@@ -43,7 +43,8 @@ def test_t2_repository_passes_warehouse_on_every_page():
     src = REPO.read_text(encoding="utf-8")
     body = src[src.index("suspend fun getDailyReport("):]
     body = body[:body.index("\n    suspend fun getOpeningStock")]
-    assert "warehouseId: String? = null" in body, "getDailyReport 必须接受 warehouseId"
+    # AUD-001b：已收紧为非空 String，禁止再退回可空默认值
+    assert "warehouseId: String" in body and "warehouseId: String? = null" not in body, "getDailyReport 必须强制接收非空 warehouseId"
     # R1：逐页拉取时也必须带上，否则第 2 页起会退回默认仓
     assert body.count("api.dailyReportDetail(") == 2
     assert body.count("api.dailyReportDetail(type, date, warehouseId") == 2

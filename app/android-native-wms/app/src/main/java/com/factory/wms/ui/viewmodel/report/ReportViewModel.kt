@@ -103,8 +103,8 @@ class ReportViewModel internal constructor(
                     )
                 }
                 val state = _uiState.value
-                val selectedWarehouseId = state.selectedWarehouseId?.trim()
-                check(!selectedWarehouseId.isNullOrEmpty()) { "请先选择仓库；系统未配置有效默认仓库" }
+                check(!state.selectedWarehouseId.isNullOrBlank()) { "请先选择仓库；系统未配置有效默认仓库" }
+                val selectedWarehouseId = state.selectedWarehouseId.trim()
                 val resolvedQuery = Triple(state.reportType, state.date, selectedWarehouseId)
                 loadingQuery = resolvedQuery
                 val data = fetchReport(

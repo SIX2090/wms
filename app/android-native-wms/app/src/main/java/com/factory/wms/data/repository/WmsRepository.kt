@@ -1310,8 +1310,7 @@ class WmsRepository(
         date: String? = null,
         warehouseId: String
     ): Result<DailyReportData> {
-        val resolvedWarehouseId = warehouseId.trim()
-        if (resolvedWarehouseId.isEmpty()) {
+        if (warehouseId.isBlank()) {
             return Result.failure(IllegalArgumentException("请选择仓库"))
         }
         ensureSession()
@@ -1321,7 +1320,7 @@ class WmsRepository(
         //
         // BUG-2026-09-10-011：改用 safeCall，服务端业务提示（如日期/仓库参数非法）
         // 原样透传给页面，不再被"网络错误"覆盖。
-        val first = safeCall { api.dailyReportDetail(type, date, resolvedWarehouseId, page = 1, pageSize = 20) }
+        val first = safeCall { api.dailyReportDetail(type, date, warehouseId.trim(), page = 1, pageSize = 20) }
             .getOrElse { return Result.failure(it) }
         if (first.totalPages <= 1) {
             return Result.success(first)
@@ -1329,7 +1328,7 @@ class WmsRepository(
         val allItems = first.items.toMutableList()
         for (page in 2..first.totalPages) {
             val data = safeCall {
-                api.dailyReportDetail(type, date, resolvedWarehouseId, page = page, pageSize = 20)
+                api.dailyReportDetail(type, date, warehouseId.trim(), page = page, pageSize = 20)
             }.getOrElse { return Result.failure(it) }
             allItems.addAll(data.items)
         }
