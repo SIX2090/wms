@@ -119,7 +119,8 @@ class QueueOwnershipContract(unittest.TestCase):
         viewmodel = (ui / 'viewmodel/scan/ScanViewModel.kt').read_text(encoding='utf-8')
         self.assertIn('queue.displayState.collect', viewmodel)
         self.assertIn('snapshot.forSession(RetrofitClient.sessionSnapshot())', viewmodel)
-        self.assertIn('offlineSyncMessage = display.message', viewmodel)
+        self.assertIn('offlineSyncMessage = display.bannerMessage', viewmodel)
+        self.assertIn('get() = message ?: if (pendingCount > 0)', self.read('model/QueueDisplayState.kt'))
         self.assertIn('offlineRetryAvailable = display.canRetry', viewmodel)
         banner = (ui / 'components/WmsComponents.kt').read_text(encoding='utf-8').split('fun PendingSyncBanner(', 1)[1]
         self.assertIn('if (canRetry && !readError)', banner)

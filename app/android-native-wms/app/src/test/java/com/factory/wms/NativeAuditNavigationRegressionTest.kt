@@ -62,6 +62,10 @@ class NativeAuditNavigationRegressionTest {
     private lateinit var nav:NavHostController
     private lateinit var parent:ScanViewModel
     private val archiveDeletePaths = CopyOnWriteArrayList<String>()
+    private val warehouseCapabilities = mapOf(
+        "stocktake" to true, "object_recognize" to true,
+        "material_image_write" to true, "material_label_print" to true
+    )
     @Before fun before() {
         Dispatchers.setMain(main)
         DataStoreTestReset.resetWmsSettingsDataStore()
@@ -82,6 +86,10 @@ class NativeAuditNavigationRegressionTest {
                     .setBody("""{"status":"error","msg":"物料不存在"}""")
             }
             val data=when {
+                path == "/api/mobile/profile" -> Gson().toJson(mapOf(
+                    "id" to 91, "username" to "nav-auditor", "role" to "warehouse",
+                    "capabilities" to warehouseCapabilities
+                ))
                 request.path!!.startsWith("/api/warehouses") -> """{"items":[{"id":1,"code":"A","name":"Warehouse A","is_default":true}]}"""
                 request.path!!.startsWith("/api/stocktake/check_orders") -> """{"orders":[{"id":11,"check_no":"CHECK-A","warehouse":"Warehouse A"}]}"""
                 request.path!!.startsWith("/api/mobile/location/options") -> """{"enabled":false,"items":[],"page":1,"total_pages":1}"""
@@ -107,12 +115,13 @@ class NativeAuditNavigationRegressionTest {
         server.start()
         val app=ApplicationProvider.getApplicationContext<Application>()
         stores=NativeAuditLocalStores(app)
-        runBlocking { WmsRepository(app).saveLoginInfo("synthetic-nav-token",server.url("/").toString(),"nav-auditor","warehouse",91) }
+        runBlocking { WmsRepository(app).saveLoginInfo("synthetic-nav-token",server.url("/").toString(),"nav-auditor","warehouse",91,warehouseCapabilities) }
+        val signedIn = RetrofitClient.sessionSnapshot()
         activity=Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val auth=ViewModelProvider(activity.get())[AuthViewModel::class.java]
         repeat(50){main.scheduler.runCurrent();Shadows.shadowOf(Looper.getMainLooper()).idle();Thread.sleep(10)}
-        state<AuthUiState>(auth).value=AuthUiState(isLoggedIn=true,username="nav-auditor",role="warehouse",baseUrl=server.url("/").toString())
-        RetrofitClient.setSession(server.url("/").toString(),"synthetic-nav-token",91)
+        state<AuthUiState>(auth).value=AuthUiState(isLoggedIn=true,username="nav-auditor",role="warehouse",baseUrl=signedIn.server,capabilities=warehouseCapabilities)
+        RetrofitClient.setSession(signedIn.server,signedIn.token,signedIn.userId,signedIn.accountScope)
         activity.get().setContent {
             key(graphInstance.intValue) {
                 val controller = rememberNavController()
