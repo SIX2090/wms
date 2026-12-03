@@ -126,7 +126,7 @@
 |---|---|---|---|
 | `deduct_stock_atomic` | `app/app.py:5211` | 原子扣减总账 + 写 `out`/`adjustment_out` 等流水 | ❌ 由调用方负责 |
 | `add_stock` | `app/app.py:5279` | 原子增加总账 + 写 `in`/`adjustment_in` 等流水 | ❌ 由调用方负责 |
-| `_apply_opening_stock_balance` | `app/app.py:8935` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
+| `_apply_opening_stock_balance` | `app/app.py:8952` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
 | `add_stock_transaction` | `app/app.py:5552` | **只写流水，不动总账**（调拨/审计用） | ❌ 由调用方负责 |
 
 **新代码不要直接调上面这些原语**（P1-7，2026-09-25）。三账写入已收敛到
@@ -335,7 +335,7 @@ warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))  # Warehouse
 
 - **B1（已做）**：新增 `warehouse_id` 外键列 + 索引 `idx_stock_txn_warehouse_id`。
 - **B2（已做）**：写入端（`add_stock` / `deduct_stock_atomic` / `add_stock_transaction`）统一落 `warehouse_id`。
-- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:31937`）幂等回填历史行。
+- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:31964`）幂等回填历史行。
 - **兼容读取**：优先使用 `warehouse_id`。对外键为空的流水，旧文本同时按仓库名、编码和库位名核对，只有全部匹配都指向同一仓库时才纳入该仓。兼容读取和回填共用这条判据。空位置仍按可核实的来源单据解析。
 - **每日巡检**：对仓库外键为空、位置有旧文本且有明确来源单据仓库的流水，按物料、单据和旧位置汇总净额。位置无法唯一匹配，或匹配仓库与当前来源单据仓不同，月报显示待核对的组数，并列出示例单号、旧位置和仓库 ID。结果供人工核对。
 
@@ -499,8 +499,8 @@ return 1 if (summary["mismatch_ledger_vs_location"]        # ①≠②
 ```
 
 > 注：用 CLI 跑真库时不易复现，因为未强禁用数据库初始化时，app 启动的 `backfill_stock_txn_warehouse_id`
-> （`app/app.py:31937`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
-> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:31937`，符合 §3.2）——
+> （`app/app.py:31964`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
+> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:31964`，符合 §3.2）——
 > 这些行永远落在双重盲区里。
 
 ### 为什么这是缺陷而不是有意设计
@@ -625,3 +625,5 @@ if not is_stock_sufficient(available, quantity):
 2026-11-05（IA-05/06）：JSON输入边界校验同步app.py定位行号，库存来源、仓库归属和写入规则未变。
 
 2026-11-22 旧库升级按仓库名称、编码、已归属库位和来源单据核对归属。位置与来源仓冲突的旧流水保留空外键及原数量，可在账簿巡检中定位。在多仓库存查询、库存台账和仓库月报中，这类流水不进入任一仓的结存。销售订单名称与其他仓编码重名时保留待核。
+
+2026-12-03 现场确认。移动收发和盘点清单有明细后锁定作业仓。扫码卡板只记实盘，批次内同一物料的合计与首次冻结数比较一次，未盘齐时差异待定。库存与报表查询必须传入页面所选仓库，开启库位管理时流水记录实际库位。停用物料允许登记实际期初余额，既有历史盘点行可继续盘点。
