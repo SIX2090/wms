@@ -224,6 +224,10 @@ def main():
     InventoryCheckItem.has_actual_count = property(env['has_actual_count'])
     env['validate_inventory_warehouse'] = lambda name: (env['_resolve_check_warehouse'](name), None)
     guard_tree = ast.parse((root / 'app/services/document_edit_guard.py').read_text(encoding='utf-8-sig'))
+    # The actual guard reads the audit clock from the same isolated transaction as the check.
+    core_models = types.ModuleType('models.core')
+    core_models.OperationAudit = OperationAudit
+    sys.modules['models.core'] = core_models
     guard_nodes = [node for node in guard_tree.body if isinstance(node, (ast.Assign, ast.FunctionDef))]
     env.update(abort=abort, make_response=make_response, URLSafeSerializer=URLSafeSerializer,
                event=event, inspect=inspect, OperationalError=OperationalError)
