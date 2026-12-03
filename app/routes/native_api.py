@@ -123,6 +123,46 @@ def _mobile_capability_allowed(user, capability, drafts=False):
     )
 
 
+def _mobile_media_capability_allowed(user, capability):
+    """只读评估媒体类 AI 能力（与 mobile_ai_access._media_access_error 同源，不扩大授权、不写拒绝审计）。"""
+    from ai.ops.rollout_control import evaluate_rollout_access
+    from ai.policies import is_ai_capability_allowed_for_role
+    from app import _ai_allowed_user_ids, _ai_global_enabled, _ai_rollout_mode
+
+    role = getattr(user, 'role', None)
+    decision = evaluate_rollout_access(
+        capability=capability,
+        role=role,
+        user_id=getattr(user, 'id', None),
+        risk_level='read',
+        mode=_ai_rollout_mode(),
+        allowed_user_ids=_ai_allowed_user_ids(),
+        global_enabled=_ai_global_enabled(),
+    )
+    return bool(decision.allowed and is_ai_capability_allowed_for_role(capability, role))
+
+
+def _mobile_user_capabilities(user):
+    """AND-DEF-08：按当前账号角色与真实 AI 灰度/开关计算客户端可见能力（只读，绝不放宽后端门禁）。"""
+    from app import _ai_global_enabled
+
+    role = (getattr(user, 'role', None) or '').strip().lower()
+    is_warehouse_writer = role in ('admin', 'warehouse')
+    is_inbound_draft_writer = role in ('admin', 'warehouse', 'purchase')
+    ai_on = bool(_ai_global_enabled())
+    return {
+        'direct_inbound': is_warehouse_writer,
+        'direct_outbound': is_warehouse_writer,
+        'stocktake': is_warehouse_writer,
+        'opening_stock_edit': is_warehouse_writer,
+        'inbound_draft': is_inbound_draft_writer,
+        'document_ocr': bool(is_inbound_draft_writer and _mobile_media_capability_allowed(user, 'document_recognition')),
+        'object_recognize': bool(_mobile_media_capability_allowed(user, 'material_recognition')),
+        'voice_out_draft': bool(is_warehouse_writer and _mobile_capability_allowed(user, 'voice_out_draft', drafts=True)),
+        'assistant_chat': bool(is_warehouse_writer and ai_on and _mobile_capability_allowed(user, 'knowledge_base', drafts=False)),
+    }
+
+
 def _append_crash_report(report, username):
     """把一条移动端崩溃报告以 JSON 行追加到 logs/crash_reports.log。
 
@@ -998,7 +1038,8 @@ def register_native_api_routes(app):
                     'username': user.username,
                     'name': user.username,
                     'role': user.role,
-                }
+                },
+                'capabilities': _mobile_user_capabilities(user),
             }, '登录成功')
         except Exception as e:
             db.session.rollback()
@@ -3246,6 +3287,7 @@ def register_native_api_routes(app):
             'username': user.username,
             'name': user.username,
             'role': user.role,
+            'capabilities': _mobile_user_capabilities(user),
             'last_login_at': user.last_login_at.isoformat() if user.last_login_at else '',
             'last_login_ip': user.last_login_ip or '',
             'must_change_password': user.must_change_password or False,

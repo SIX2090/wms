@@ -414,9 +414,9 @@ class OfflineQueueManager internal constructor(
      */
     private fun buildSummary(ok: Int, fail: Int, total: Int): String = when {
         total == 0 -> "本次没有可补传记录"
-        ok == total -> "已同步 $ok 条离线记录"
-        ok > 0 -> "已同步 $ok 条，$fail 条待重试"
-        else -> "$fail 条同步失败，已保留在本机待处理"
+        ok == total -> "已同步过账 $ok 条离线记录"
+        ok > 0 -> "已同步过账 $ok 条，$fail 条待处理"
+        else -> "$fail 条同步失败，仍暂存本机（未过账）待处理"
     }
 
     /** 人工重试失败记录（UI"重试"按钮）。 */

@@ -179,7 +179,7 @@ class WmsRepository(
          */
         class OfflineQueuedException(
             val operationLabel: String
-        ) : Exception("网络不可用，$operationLabel 已暂存，联网后自动提交")
+        ) : Exception("已暂存手机，尚待同步（尚未过账）：$operationLabel，联网后自动补传")
 
         const val DATASTORE_TIMEOUT_MS = 5_000L
 
@@ -198,6 +198,7 @@ class WmsRepository(
         private const val KEY_USER_ID = "owner_user_id"
         private const val KEY_TOKEN_SERVER = "token_server"
         private val KEY_ROLE = stringPreferencesKey("role")
+        private val KEY_CAPABILITIES = stringPreferencesKey("mobile_capabilities_json")
         // BUG-2026-09-03-003 断点续盘：盘点草稿 JSON（DataStore）
         private val KEY_STOCKTAKE_DRAFT = stringPreferencesKey("stocktake_draft")
     }
@@ -306,6 +307,30 @@ class WmsRepository(
             } ?: true
         }.getOrDefault(false)
 
+    private fun digestEditDraftScope(parts: List<String>): String {
+        val scope = Gson().toJson(parts)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(scope.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "scan_edit_$digest"
+    }
+
+    /** AND-DEF-12：旧版按 (server, username, operation) 计算的草稿键，用于老用户升级一次性迁移恢复。 */
+    internal suspend fun legacyUsernameEditDraftKey(operation: String): String {
+        require(operation == "inbound" || operation == "outbound")
+        val preferences = withDataStoreFallback(null) {
+            context.dataStore.data.first()
+        } ?: throw IllegalStateException("请先登录再恢复清单")
+        val server = preferences[KEY_BASE_URL].orEmpty().trimEnd('/')
+        val username = preferences[KEY_USERNAME].orEmpty()
+        check(server.isNotBlank() && username.isNotBlank()) { "请先登录再恢复清单" }
+        return digestEditDraftScope(listOf(server, username, operation))
+    }
+
+    /**
+     * AND-DEF-12：编辑草稿键优先使用稳定 userId（与 stocktakeDraftKey 对齐），
+     * 防止同服务器删除后重建同名账号串读前任草稿；无 userId 的旧登录缓存回退 username。
+     */
     suspend fun editDraftKey(operation: String): String {
         require(operation == "inbound" || operation == "outbound")
         val preferences = withDataStoreFallback(null) {
@@ -314,11 +339,42 @@ class WmsRepository(
         val server = preferences[KEY_BASE_URL].orEmpty().trimEnd('/')
         val username = preferences[KEY_USERNAME].orEmpty()
         check(server.isNotBlank() && username.isNotBlank()) { "请先登录再恢复清单" }
-        val scope = Gson().toJson(listOf(server, username, operation))
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(scope.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        return "scan_edit_$digest"
+        val stableUserId = RetrofitClient.sessionSnapshot().userId ?: getSavedUserId()
+        return if (stableUserId != null && stableUserId > 0) {
+            digestEditDraftScope(listOf(server, "uid:$stableUserId", operation))
+        } else {
+            digestEditDraftScope(listOf(server, username, operation))
+        }
+    }
+
+    /**
+     * AND-DEF-12：老版本升级一次性旧草稿恢复。
+     * 仅当目标稳定 userId 键无草稿、旧 username 键有草稿，且旧键归属锁尚未被其他 userId 占用时，
+     * 安全迁移至新键并锁定归属，防止后续重建同名新账号串读。
+     */
+    internal suspend fun migrateLegacyEditDraftIfOwned(targetKey: String, operation: String) {
+        val stableUserId = RetrofitClient.sessionSnapshot().userId ?: getSavedUserId() ?: return
+        if (stableUserId <= 0) return
+        val legacyKey = runCatching { legacyUsernameEditDraftKey(operation) }.getOrNull() ?: return
+        if (legacyKey == targetKey) return
+        val ownerPrefKey = stringPreferencesKey("${legacyKey}_owner")
+        withDataStoreFallback(Unit) {
+            context.dataStore.edit { prefs ->
+                val targetPref = stringPreferencesKey(targetKey)
+                val legacyPref = stringPreferencesKey(legacyKey)
+                val legacyJson = prefs[legacyPref]
+                val recordedOwner = prefs[ownerPrefKey]
+                if (prefs[targetPref] == null && legacyJson != null) {
+                    if (recordedOwner == null || recordedOwner == stableUserId.toString()) {
+                        prefs[targetPref] = legacyJson
+                        prefs.remove(legacyPref)
+                        prefs[ownerPrefKey] = stableUserId.toString()
+                    }
+                } else if (legacyJson == null && recordedOwner == null && prefs[targetPref] != null) {
+                    prefs[ownerPrefKey] = stableUserId.toString()
+                }
+            }
+        }
     }
 
     internal suspend fun hasEditDraft(key: String): Boolean = requireDataStore {
@@ -428,7 +484,14 @@ class WmsRepository(
         encryptedPrefs?.getInt(KEY_USER_ID, 0)?.takeIf { it > 0 }
     }.getOrNull()
 
-    suspend fun saveLoginInfo(token: String, baseUrl: String, username: String, role: String, userId: Int? = null) {
+    suspend fun saveLoginInfo(
+        token: String,
+        baseUrl: String,
+        username: String,
+        role: String,
+        userId: Int? = null,
+        capabilities: Map<String, Boolean>? = null
+    ) {
         authenticationMutex.withLock {
             // Token stored in EncryptedSharedPreferences
             // 写失败不阻断登录：内存态 token 已足够本次会话使用，仅"下次冷启动需重新登录"。
@@ -444,6 +507,11 @@ class WmsRepository(
                     it[KEY_BASE_URL] = baseUrl
                     it[KEY_USERNAME] = username
                     it[KEY_ROLE] = role
+                    if (capabilities != null) {
+                        it[KEY_CAPABILITIES] = Gson().toJson(capabilities)
+                    } else {
+                        it.remove(KEY_CAPABILITIES)
+                    }
                 }
             }
             RetrofitClient.setSession(baseUrl, token, userId)
@@ -477,7 +545,7 @@ class WmsRepository(
         }
         // DataStore 清空失败同样不应阻断登出：内存态 token 一定会被清掉，
         // 最坏情况是下次冷启动仍读到旧 baseUrl（用户改一次即恢复）。
-        withDataStoreFallback(Unit) { context.dataStore.edit { it.remove(KEY_BASE_URL); it.remove(KEY_USERNAME); it.remove(KEY_ROLE) } }
+        withDataStoreFallback(Unit) { context.dataStore.edit { it.remove(KEY_BASE_URL); it.remove(KEY_USERNAME); it.remove(KEY_ROLE); it.remove(KEY_CAPABILITIES) } }
         RetrofitClient.setToken(null)
         true
     }
@@ -494,6 +562,32 @@ class WmsRepository(
         }
     }
 
+    suspend fun getSavedCapabilities(): Map<String, Boolean>? {
+        val json = withDataStoreFallback<String?>(null) {
+            context.dataStore.data.map { it[KEY_CAPABILITIES] }.first()
+        } ?: return null
+        return runCatching {
+            val type = object : com.google.gson.reflect.TypeToken<Map<String, Boolean>>() {}.type
+            Gson().fromJson<Map<String, Boolean>>(json, type)
+        }.getOrNull()
+    }
+
+    suspend fun refreshProfileCapabilities(): Result<UserProfileData> {
+        ensureSession()
+        val result = safeCall { api.getProfile() }
+        result.getOrNull()?.let { profile ->
+            withDataStoreFallback(Unit) {
+                context.dataStore.edit {
+                    if (!profile.role.isNullOrBlank()) it[KEY_ROLE] = profile.role
+                    if (profile.capabilities != null) {
+                        it[KEY_CAPABILITIES] = Gson().toJson(profile.capabilities)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     suspend fun login(username: String, password: String, baseUrl: String): Result<LoginData> {
         return try {
             RetrofitClient.setBaseUrl(baseUrl)
@@ -501,8 +595,14 @@ class WmsRepository(
             if (response.isSuccessful) {
                 val envelope = response.body()
                 if (envelope != null && envelope.isOk() && envelope.data != null) {
-                    saveLoginInfo(envelope.data.token, baseUrl, envelope.data.user.username,
-                        envelope.data.user.role ?: "", envelope.data.user.id)
+                    saveLoginInfo(
+                        envelope.data.token,
+                        baseUrl,
+                        envelope.data.user.username,
+                        envelope.data.user.role ?: "",
+                        envelope.data.user.id,
+                        envelope.data.capabilities
+                    )
                     Result.success(envelope.data)
                 } else {
                     Result.failure(Exception(envelope?.displayMessage() ?: "登录失败"))

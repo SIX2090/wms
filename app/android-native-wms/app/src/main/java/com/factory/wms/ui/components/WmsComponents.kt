@@ -922,7 +922,7 @@ fun PendingSyncBanner(
                 } else message ?: if (isFailed) {
                     "记录已保留，请核对失败原因；历史归属不明的记录需联系管理员处理"
                 } else {
-                    "数据已保存，仅原账号连接原服务器时补传，无需重做"
+                    "已暂存手机，尚待同步（尚未过账）；原账号连接原服务器时自动补传，无需重做"
                 },
                 color = accent,
                 fontSize = 14.sp

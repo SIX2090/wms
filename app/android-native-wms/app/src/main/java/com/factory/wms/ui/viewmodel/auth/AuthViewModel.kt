@@ -20,6 +20,8 @@ data class AuthUiState(
     val username: String = "",
     val role: String = "",
     val baseUrl: String = "",
+    /** AND-DEF-08：服务端按角色与真实 AI 灰度下发的能力映射（只读展示过滤，不放宽后端门禁）。 */
+    val capabilities: Map<String, Boolean>? = null,
     val error: String? = null,
     val isRestoringSession: Boolean = false
 )
@@ -49,17 +51,19 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     val baseUrl = repository.getSavedBaseUrl()
                     val username = repository.getUsername()
                     val role = repository.getRole()
+                    val caps = repository.getSavedCapabilities()
                     if (!baseUrl.isNullOrBlank() &&
                         !repository.restoreSavedSession(expected)) {
                         return@withContext null
                     }
                     if (!token.isNullOrBlank() && !baseUrl.isNullOrBlank()) {
-                        Triple(username ?: "", role ?: "", baseUrl)
+                        Pair(Triple(username ?: "", role ?: "", baseUrl), caps)
                     } else {
                         null
                     }
                 }
                 if (restored != null) {
+                    val (identity, cachedCaps) = restored
                     // 自动登录的关键一步：进程被杀后 RetrofitClient.authToken 是内存态，
                     // 必须把持久化在 EncryptedSharedPreferences 的 token 重新注入内存，
                     // 否则重启后首个请求不带 Authorization → 401 → 拦截器触发登出清凭据，
@@ -68,10 +72,23 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                         if (state.isLoggedIn) state
                         else state.copy(
                             isLoggedIn = true,
-                            username = restored.first,
-                            role = restored.second,
-                            baseUrl = restored.third
+                            username = identity.first,
+                            role = identity.second,
+                            baseUrl = identity.third,
+                            capabilities = cachedCaps
                         )
+                    }
+                    // 后台静默刷新角色与最新 AI 灰度能力（失败不影响已恢复会话）
+                    viewModelScope.launch {
+                        repository.refreshProfileCapabilities().getOrNull()?.let { profile ->
+                            _uiState.update { cur ->
+                                if (!cur.isLoggedIn) cur
+                                else cur.copy(
+                                    role = profile.role?.takeIf { it.isNotBlank() } ?: cur.role,
+                                    capabilities = profile.capabilities ?: cur.capabilities
+                                )
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -114,6 +131,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             username = username,
                             role = data.user.role ?: "",
                             baseUrl = baseUrl,
+                            capabilities = data.capabilities,
                             error = null,
                             isRestoringSession = false
                         )

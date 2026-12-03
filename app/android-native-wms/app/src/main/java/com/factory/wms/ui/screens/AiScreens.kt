@@ -500,7 +500,7 @@ fun DocumentOcrScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        "入库草稿已生成",
+                                        "已保存草稿（未过账）",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Primary

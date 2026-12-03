@@ -99,6 +99,12 @@ fun InboundScreen(
             viewModel.clearSuccess()
         }
     }
+    LaunchedEffect(uiState.offlineQueuedNotice) {
+        uiState.offlineQueuedNotice?.let {
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.clearOfflineQueuedNotice()
+        }
+    }
 
     ScanScreenBase(
         // BUG-2026-09-18-007：标题不再写死"扫码入库"。
@@ -420,6 +426,12 @@ fun OutboundScreen(
             viewModel.clearSuccess()
         }
     }
+    LaunchedEffect(uiState.offlineQueuedNotice) {
+        uiState.offlineQueuedNotice?.let {
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.clearOfflineQueuedNotice()
+        }
+    }
 
     ScanScreenBase(
         // BUG-2026-09-18-007：同入库页，标题与底部 Tab「出库」统一。
@@ -712,7 +724,7 @@ private fun PrintConfirmationDialog(
                 modifier = Modifier.size(30.dp)
             )
         },
-        title = { Text("单据提交成功", fontWeight = FontWeight.SemiBold) },
+        title = { Text("已过账，单据已生成", fontWeight = FontWeight.SemiBold) },
         text = {
             Text(
                 info.orderNo?.let { "单号：$it\n现在加入打印队列？" }
@@ -1789,6 +1801,12 @@ fun StocktakeScreen(
         uiState.success?.let {
             snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
             viewModel.clearSuccess()
+        }
+    }
+    LaunchedEffect(uiState.offlineQueuedNotice) {
+        uiState.offlineQueuedNotice?.let {
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.clearOfflineQueuedNotice()
         }
     }
 

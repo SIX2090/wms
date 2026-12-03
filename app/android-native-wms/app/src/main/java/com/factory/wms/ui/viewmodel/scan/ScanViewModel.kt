@@ -76,6 +76,8 @@ data class ScanUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val success: String? = null,
+    /** AND-DEF-09：断网入离线队列专用提示，与在线已过账 success 分离，避免仓管误判已入账。 */
+    val offlineQueuedNotice: String? = null,
     // Material scan result
     val scannedMaterial: MaterialDto? = null,
     // Scan list for batch operations
@@ -265,6 +267,7 @@ class ScanViewModel(
             editDraftKey = key
             editDraftOperation = operation
             _uiState.value = ScanUiState(isLoading = true)
+            repository.migrateLegacyEditDraftIfOwned(key, operation)
             val storedDraft = repository.loadEditDraft(key)
             check(storedDraft != null || !repository.hasEditDraft(key)) { "原草稿未能读取，已保留原内容，请先核对或明确清空" }
             val recovery = QuantityDraftWriteFence.recovery(key) as? ScanEditDraft
@@ -502,6 +505,10 @@ class ScanViewModel(
 
     fun clearSuccess() {
         _uiState.value = _uiState.value.copy(success = null)
+    }
+
+    fun clearOfflineQueuedNotice() {
+        _uiState.value = _uiState.value.copy(offlineQueuedNotice = null)
     }
 
     fun clearScannedMaterial() {
@@ -1358,7 +1365,8 @@ class ScanViewModel(
                 onSuccess = { submitResult ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        success = "入库成功！单号: ${submitResult.order_no}",
+                        success = "已过账（入库单号: ${submitResult.order_no}）",
+                        offlineQueuedNotice = null,
                         scanLines = emptyList(),
                         evidence = emptyList(),
                         totalQuantity = 0.0,
@@ -1372,17 +1380,16 @@ class ScanViewModel(
                     )
                 },
                 onFailure = { e ->
-                    // AI-MOB-OFFLINE-01：断网但已暂存 → 当"成功"对待，
-                    // 清空已扫明细（数据已安全落本地队列，用户不必重扫），
-                    // 只在提示里说明"联网后自动提交"。
-                    // 若不区分，用户看到"失败"会重扫一遍 → 重复单据。
+                    // AI-MOB-OFFLINE-01 / AND-DEF-09：断网已入本地队列写入独立 offlineQueuedNotice，
+                    // 与在线已过账 success 彻底区分，明确告知尚未过账、联网自动补传。
                     if (e is OfflineQueuedException) {
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            success = e.message,
+                            success = null,
+                            offlineQueuedNotice = e.message,
                             submittedPrint = null,
                             error = null,
-                                scanLines = emptyList(),
+                            scanLines = emptyList(),
                             evidence = emptyList(),
                             totalQuantity = 0.0
                         )
@@ -1429,7 +1436,8 @@ class ScanViewModel(
                 onSuccess = { submitResult ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        success = "出库成功！单号: ${submitResult.order_no}",
+                        success = "已过账（出库单号: ${submitResult.order_no}）",
+                        offlineQueuedNotice = null,
                         scanLines = emptyList(),
                         evidence = emptyList(),
                         totalQuantity = 0.0,
@@ -1445,17 +1453,16 @@ class ScanViewModel(
                     )
                 },
                 onFailure = { e ->
-                    // AI-MOB-OFFLINE-01：断网但已暂存 → 当"成功"对待，
-                    // 清空已扫明细（数据已安全落本地队列，用户不必重扫），
-                    // 只在提示里说明"联网后自动提交"。
-                    // 若不区分，用户看到"失败"会重扫一遍 → 重复单据。
+                    // AI-MOB-OFFLINE-01 / AND-DEF-09：断网已入本地队列写入独立 offlineQueuedNotice，
+                    // 与在线已过账 success 彻底区分，明确告知尚未过账、联网自动补传。
                     if (e is OfflineQueuedException) {
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            success = e.message,
+                            success = null,
+                            offlineQueuedNotice = e.message,
                             submittedPrint = null,
                             error = null,
-                                scanLines = emptyList(),
+                            scanLines = emptyList(),
                             evidence = emptyList(),
                             totalQuantity = 0.0
                         )
@@ -1571,11 +1578,12 @@ class ScanViewModel(
             result.fold(
                 onSuccess = { submitResult ->
                     val msg = if (submitResult.check_no != null)
-                        "盘点成功！盘点单号: ${submitResult.check_no}"
-                    else "盘点提交成功"
+                        "已挂盘点批次（扫码单号: ${submitResult.check_no}）"
+                    else "已挂盘点批次"
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         success = msg,
+                        offlineQueuedNotice = null,
                         pendingSubmissionId = null,
                         scanLines = emptyList(),
                         totalQuantity = 0.0
@@ -1584,14 +1592,13 @@ class ScanViewModel(
                     persistStocktakeDraftNow()
                 },
                 onFailure = { e ->
-                    // AI-MOB-OFFLINE-01：断网但已暂存 → 当"成功"对待，
-                    // 清空已扫明细（数据已安全落本地队列，用户不必重扫），
-                    // 只在提示里说明"联网后自动提交"。
-                    // 若不区分，用户看到"失败"会重扫一遍 → 重复单据。
+                    // AI-MOB-OFFLINE-01 / AND-DEF-09：断网已入本地队列写入独立 offlineQueuedNotice，
+                    // 与在线提交成功彻底区分，明确告知尚未上传、联网自动补传。
                     if (e is OfflineQueuedException) {
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            success = e.message,
+                            success = null,
+                            offlineQueuedNotice = e.message,
                             error = null,
                             pendingSubmissionId = null,
                             scanLines = emptyList(),

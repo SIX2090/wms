@@ -401,3 +401,28 @@
 - 修复：AI 采购工作台与采购跟进任务明确并列展示 `采购待收`（`pending_receipt_qty`）与 `可再下推`（`remaining_qty`）；`/api/ai/purchase_followup_workbench` 与 `ai_purchase_workbench.html` 顶部新增「采购待收」与「可再下推」卡片，待到货/延期明细逐单展示待收与可再下推；`_ai_pf_query_over_receive` 与 `_ai_stage4_supplier_performance_report` 改用 `_purchase_item_effective_received_map` 按已完成实收判定；`purchase_order.html` 顶部卡片主值展示「采购待收（未实收）」并附注「草稿待入库 · 可再下推」（保留原有 `summary['pending_receive_qty']` 键兼容既有测试）；同步 `INVENTORY_TRUTH.md` 行号。
 - 验证：LPAC 隔离回归与真实 Chrome 截屏（`01_purchase_order_list_18_and_14.png`、`02_ai_replenishment_18.png`、`03_ai_purchase_workbench_18_and_14.png`）核验两单 10+8/4 件草稿原样本在补货预测、首页待办、采购单列表、采购到货 AI 工作台、AI 聊天采购工作台与供应商履约分析统一呈现待收 18、可再下推 14、短交 0、超收 0；尝试超可下推量再下推 7 件被 400 拦截；退货后订单毛收 4 / 报表净收 2 / 退货 2 / 可再下推 6 口径保持独立清晰。
 - 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署）。
+
+## 已修复并纳入回归 · Android 原生 APP 现场专项审计第三批（2026-12-03）
+
+本批按已拍板顺序完成第三批 Android 客户端专项修复，优先落地三态清晰区分（`AND-DEF-09`）、按角色与真实 AI 灰度显隐入口（`AND-DEF-08`，不扩权）以及同服务器同名重建账号草稿归属隔离与旧草稿安全迁移（`AND-DEF-12`）；`AND-DEF-05`（连续扫码去重）按指示保持 `ScannerDialog.kt` 未改，留待真机实测「镜头停留 2 秒」与「连续扫两件同码实物」后再定。本批未执行生产部署、生产服务重启与 APK 分发。
+
+### BUG-2026-12-03-007: Android 扫码提交未在界面上清晰区分「已过账有单号」「已保存草稿」「已暂存手机待同步」三态
+
+- 审计编号：AND-DEF-09。修前客户端虽已区分离线入队与暂存失败并有 `PendingSyncBanner`，但断网入队借用 `ScanUiState.success` 走短提示且文案仅写「已暂存，联网后自动提交」，在线成功仅写「入库成功/出库成功」，AI 草稿卡片仅写「草稿已创建」，现场易混淆是否已经真正过账。
+- 根因与修复：实核断网入队、联网补传、暂存失败与在线过账/建草稿路径后精准收敛提示语义：`WmsRepository.OfflineQueuedException` 与 `PendingSyncBanner` 明确写明「已暂存手机，尚待同步（尚未过账）」；`OfflineQueueManager.buildSummary` 明确区分为「已同步过账 N 条离线记录」与「仍暂存本机（未过账）待处理」；`ScanViewModel` 新增独立状态字段 `offlineQueuedNotice` 与 `clearOfflineQueuedNotice()`，在线过账写明「已过账（入库单号/出库单号: ...）」、盘点写明「已挂盘点批次（扫码单号: ...）」，断网入队置 `success = null` 并写入 `offlineQueuedNotice`；`ScanScreens.kt` 三页以 `SnackbarDuration.Long` 独立展示待同步提示并将打印弹窗标题改为「已过账，单据已生成」；`AiScreens.kt` 将草稿生成卡片标题改为「已保存草稿（未过账）」。
+- 验证：静态契约测试 `tests/test_android_audit_batch3_20261203.py` 与新增 Robolectric/Compose 单元测试 `Batch3UxCapabilitiesAndDraftTest` 覆盖 `OfflineQueuedException` 文案、`PendingSyncBanner` 渲染及 `OfflineQueueManager.doSync()` 联网补传后「已同步过账 1 条」提示；真机断网/切网与暂存失败交互列为真机待验项。
+- 生效确认：待确认（需新版 Android APK 构建与分发后生效，本批未执行生产部署或分发）。
+
+### BUG-2026-12-03-008: Android 首页与底部导航未按账号角色及服务端真实 AI 灰度显隐入口
+
+- 审计编号：AND-DEF-08。修前 `finance`/`viewer`/`purchase`/`production` 等非仓管账号在首页和底部导航仍可见无权使用的入库/盘点/盘点记录卡片，且在 AI 灰度保持 `admin_only` 时，仓管等非管理员仍能点击 AI 识单、识物与助手入口并在提交后遭遇 HTTP 403。
+- 根因与修复：坚守「不为消除 403 而扩大后端授权」红线，后端 `app/routes/native_api.py` 新增只读评估函数 `_mobile_media_capability_allowed`（与 `mobile_ai_access._media_access_error` 同源）与 `_mobile_user_capabilities`，在 `POST /api/login` 与 `GET /api/mobile/profile` 响应 `data` 补充 `capabilities`；Android `LoginData.kt`/`WmsApiService.kt`/`WmsRepository.kt`/`AuthViewModel.kt` 持久化并在会话恢复后静默刷新 `capabilities`；`NavGraph.kt` 新增 `MobileCapabilities.resolve` 与 `canDirectInboundForRole`，对非 `admin`/`warehouse` 隐藏入库与出库底栏 Tab 并补齐 `Screen.Inbound`/`Screen.Stocktake` 路由守卫；`HomeScreen.kt` 按 `MobileCapabilities` 动态过滤首页三大区块卡片及顶部今日出入库点击目标（保留 `role` 为空默认全显以兼容既有 UI 基线测试）。
+- 验证：LPAC 断网沙箱 `tests/test_android_audit_batch3_20261203.py` 覆盖 6 角色 × `admin_only`/`all` 双灰度验证登录与个人中心 `capabilities` 一致，且实测 `admin_only` 下仓管调用 `/api/mobile/assistant_chat` 与 `/api/mobile/voice_out_draft` 仍严格返 403（零扩权）；Android 单测 `Batch3UxCapabilitiesAndDraftTest` 验证 `warehouse`（`admin_only`）、`finance` 与 `purchase`（`all`）三类入口显隐；真机实装交互列为真机待验项。
+- 生效确认：待确认（需后端更新重启与新版 Android APK 分发后生产生效，本批未执行生产部署）。
+
+### BUG-2026-12-03-009: Android 编辑草稿键未绑定稳定 userId，同服务器重建同名账号可能串读前任未提交草稿
+
+- 审计编号：AND-DEF-12。核实原有 `editDraftKey()` 虽已包含服务器地址（更正原审计报告表述），但仅以 `(server, username, operation)` 生成键而未像 `stocktakeDraftKey()` 那样纳入稳定 `userId`；若同服务器删除旧账号并重建同名新账号，新账号登录将命中同一草稿键并恢复前任未提交入/出库清单。
+- 根因与修复：`WmsRepository.kt` 将 `editDraftKey(operation)` 升级为存在稳定 `userId` 时使用 `listOf(server, "uid:$stableUserId", operation)`（仍保留 `scan_edit_` 前缀；无 `userId` 时回退 `username` 兼容既有测试），并新增 `legacyUsernameEditDraftKey` 与 `migrateLegacyEditDraftIfOwned`：老版本升级用户首次恢复时一次性将旧 `username` 键草稿迁移至 `uid:$stableUserId` 并通过 `${legacyKey}_owner` 锁定归属，防止后续同名重建新 `userId` 认领；`ScanViewModel.restoreEditDraft` 读取前先执行安全迁移。
+- 验证：静态契约测试 `tests/test_android_audit_batch3_20261203.py`、`tests/test_bug_2026_09_13_020_edit_draft.py` 及新增 Robolectric 单测 `Batch3UxCapabilitiesAndDraftTest` 验证 `uid=5` 老草稿一次性恢复迁移与旧键清理，并证实同服务器重建同名 `uid=9` 账号草稿键完全隔离且无法认领旧草稿；真机冷启动恢复列为真机待验项。
+- 生效确认：待确认（需新版 Android APK 构建与分发后生效，本批未执行生产部署或分发）。

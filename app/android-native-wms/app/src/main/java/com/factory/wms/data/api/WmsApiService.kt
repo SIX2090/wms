@@ -13,6 +13,10 @@ interface WmsApiService {
     @POST("api/login")
     suspend fun login(@Body request: LoginRequest): Response<ApiEnvelope<LoginData>>
 
+    /** AND-DEF-08：冷启动恢复会话后刷新当前账号角色与真实 AI 灰度能力。 */
+    @GET("api/mobile/profile")
+    suspend fun getProfile(): Response<ApiEnvelope<UserProfileData>>
+
     @GET("api/material/search")
     suspend fun searchMaterial(
         @Query("keyword") keyword: String,

@@ -195,7 +195,8 @@ fun HomeScreen(
             onNavigate = onNavigate,
             onLogout = { showLogoutDialog = true },
             modifier = Modifier.padding(padding),
-            role = uiState.role
+            role = uiState.role,
+            capabilities = uiState.capabilities
         )
     }
     if (showLogoutDialog) {
@@ -241,10 +242,13 @@ internal fun HomeWorkbench(
     onNavigate: (Screen) -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
-    role: String = ""
+    role: String = "",
+    capabilities: Map<String, Boolean>? = null
 ) {
     val cards = remember { homeFunctionCards() }
     val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
+    val caps = com.factory.wms.ui.navigation.MobileCapabilities.resolve(role, capabilities)
+    val allowOutbound = allowDirectOutbound && caps.canDirectOutbound
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
         WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
             Row(
@@ -287,10 +291,13 @@ internal fun HomeWorkbench(
             if (dashboard != null) {
                 val movements: @Composable (Modifier) -> Unit = { cell ->
                     TodayMovementCell("今日入库", formatQty(dashboard.todayInQuantity),
-                        "${dashboard.todayInOrders} 单", cell) { onNavigate(Screen.Inbound) }
+                        "${dashboard.todayInOrders} 单", cell) {
+                        if (caps.canDirectInbound) onNavigate(Screen.Inbound)
+                        else onNavigate(Screen.OverviewOrders)
+                    }
                     TodayMovementCell("今日出库", formatQty(dashboard.todayOutQuantity),
                         "${dashboard.todayOutOrders} 单", cell) {
-                        if (allowDirectOutbound) onNavigate(Screen.Outbound)
+                        if (allowOutbound) onNavigate(Screen.Outbound)
                         else onNavigate(Screen.OverviewOrders)
                     }
                 }
@@ -322,13 +329,13 @@ internal fun HomeWorkbench(
                 }
             }
             HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(cards.take(4).filter { allowDirectOutbound || it.screen != Screen.Outbound }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.take(4).filter { caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("查询与报表", true) {
-                HomeTileGrid(cards.subList(8, 13), onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.subList(8, 13).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("资料与工具", true) {
-                HomeTileGrid(cards.subList(4, 8) + cards.last(), onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid((cards.subList(4, 8) + cards.last()).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             Spacer(Modifier.height(8.dp))
         }

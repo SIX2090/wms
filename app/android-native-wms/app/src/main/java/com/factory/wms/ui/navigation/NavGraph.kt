@@ -124,8 +124,79 @@ private fun overviewDrilldownArgs() = listOf(
 private fun encodeQueryValue(raw: String?): String =
     android.net.Uri.encode(raw.orEmpty()).replace("/", "%2F")
 
-internal fun canDirectOutboundForRole(role: String): Boolean =
-    !role.trim().equals("production", ignoreCase = true)
+internal data class MobileCapabilities(
+    val canDirectInbound: Boolean,
+    val canDirectOutbound: Boolean,
+    val canStocktake: Boolean,
+    val canOpeningStockEdit: Boolean,
+    val canDocumentOcr: Boolean,
+    val canObjectRecognize: Boolean,
+    val canVoiceOutDraft: Boolean,
+    val canAssistantChat: Boolean
+) {
+    fun isCardVisible(screen: Screen): Boolean = when (screen) {
+        Screen.Inbound -> canDirectInbound
+        Screen.Outbound -> canDirectOutbound
+        Screen.Stocktake, Screen.StocktakeRecord -> canStocktake
+        Screen.DocumentOcr -> canDocumentOcr
+        Screen.ObjectRecognize -> canObjectRecognize
+        Screen.AssistantChat -> canAssistantChat
+        else -> true
+    }
+
+    companion object {
+        /**
+         * AND-DEF-08：严格按当前账号角色与服务端实际启用能力过滤前端入口（绝不为消除 403 扩大授权）。
+         * role 为空且 serverCapabilities 为空仅出现在 UI 预览/基准测试默认参数中，保持全显以兼容既有视觉基线测试。
+         */
+        fun resolve(role: String, serverCapabilities: Map<String, Boolean>? = null): MobileCapabilities {
+            val normalized = role.trim().lowercase()
+            if (normalized.isEmpty() && serverCapabilities == null) {
+                return MobileCapabilities(
+                    canDirectInbound = true,
+                    canDirectOutbound = true,
+                    canStocktake = true,
+                    canOpeningStockEdit = true,
+                    canDocumentOcr = true,
+                    canObjectRecognize = true,
+                    canVoiceOutDraft = true,
+                    canAssistantChat = true
+                )
+            }
+            val isAdmin = normalized == "admin"
+            val isWarehouseWriter = normalized in setOf("admin", "warehouse")
+            val directIn = serverCapabilities?.get("direct_inbound") ?: isWarehouseWriter
+            val directOut = serverCapabilities?.get("direct_outbound") ?: isWarehouseWriter
+            val stocktake = serverCapabilities?.get("stocktake") ?: isWarehouseWriter
+            val openingEdit = serverCapabilities?.get("opening_stock_edit") ?: isWarehouseWriter
+            // AI 能力以服务端真实灰度为准；旧服务端未下发 capabilities 时仅管理员默认可见，避免非管理员误入 403。
+            val docOcr = serverCapabilities?.get("document_ocr") ?: isAdmin
+            val objRec = serverCapabilities?.get("object_recognize") ?: isAdmin
+            val voiceOut = serverCapabilities?.get("voice_out_draft") ?: isAdmin
+            val assistant = serverCapabilities?.get("assistant_chat") ?: isAdmin
+            return MobileCapabilities(
+                canDirectInbound = directIn,
+                canDirectOutbound = directOut,
+                canStocktake = stocktake,
+                canOpeningStockEdit = openingEdit,
+                canDocumentOcr = docOcr,
+                canObjectRecognize = objRec,
+                canVoiceOutDraft = voiceOut,
+                canAssistantChat = assistant
+            )
+        }
+    }
+}
+
+internal fun canDirectInboundForRole(role: String): Boolean {
+    val normalized = role.trim().lowercase()
+    return normalized.isEmpty() || normalized in setOf("admin", "warehouse")
+}
+
+internal fun canDirectOutboundForRole(role: String): Boolean {
+    val normalized = role.trim().lowercase()
+    return normalized.isEmpty() || normalized in setOf("admin", "warehouse")
+}
 
 @Composable
 internal fun bottomTabs(): List<BottomTab> = listOf(
@@ -138,8 +209,13 @@ internal fun bottomTabs(): List<BottomTab> = listOf(
 
 @Composable
 internal fun bottomTabsForRole(role: String): List<BottomTab> =
-    if (canDirectOutboundForRole(role)) bottomTabs()
-    else bottomTabs().filterNot { it.screen == Screen.Outbound }
+    bottomTabs().filter { tab ->
+        when (tab.screen) {
+            Screen.Inbound -> canDirectInboundForRole(role)
+            Screen.Outbound -> canDirectOutboundForRole(role)
+            else -> true
+        }
+    }
 
 @Composable
 fun AppNavGraph(navController: NavHostController = rememberNavController()) {
@@ -277,13 +353,36 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Inbound.route) {
-                    // BUG-2026-10-04-001：ScanViewModel 为 (Application, Long) 两参构造，
-                    // 无工厂 viewModel() 反射创建必然闪退，必须传 Factory（下同 3 处）
-                    val inboundScanViewModel: ScanViewModel = viewModel(key = "inbound_scan", factory = ScanViewModel.Factory)
-                    InboundScreen(
-                        viewModel = inboundScanViewModel,
-                        onBack = { navController.popBackStack() }
-                    )
+                    if (!canDirectInboundForRole(authState.role)) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "当前账号无直接入库权限",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "仅管理员或仓管角色可在手机端直接入库过账。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                                )
+                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
+                                    Text("返回")
+                                }
+                            }
+                        }
+                    } else {
+                        // BUG-2026-10-04-001：ScanViewModel 为 (Application, Long) 两参构造，
+                        // 无工厂 viewModel() 反射创建必然闪退，必须传 Factory（下同 3 处）
+                        val inboundScanViewModel: ScanViewModel = viewModel(key = "inbound_scan", factory = ScanViewModel.Factory)
+                        InboundScreen(
+                            viewModel = inboundScanViewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
                 }
 
                 composable(Screen.Outbound.route) {
@@ -335,12 +434,36 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Stocktake.route) {
-                    val stocktakeViewModel: ScanViewModel = viewModel(key = "stocktake", factory = ScanViewModel.Factory)
-                    StocktakeScreen(
-                        viewModel = stocktakeViewModel,
-                        onBack = { navController.popBackStack() },
-                        onRecognize = { navController.navigate(Screen.StocktakeRecognize.route) }
-                    )
+                    val caps = MobileCapabilities.resolve(authState.role, authState.capabilities)
+                    if (!caps.canStocktake) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "当前账号无手机盘点权限",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "仅管理员或仓管角色可提交手机扫码盘点。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                                )
+                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
+                                    Text("返回")
+                                }
+                            }
+                        }
+                    } else {
+                        val stocktakeViewModel: ScanViewModel = viewModel(key = "stocktake", factory = ScanViewModel.Factory)
+                        StocktakeScreen(
+                            viewModel = stocktakeViewModel,
+                            onBack = { navController.popBackStack() },
+                            onRecognize = { navController.navigate(Screen.StocktakeRecognize.route) }
+                        )
+                    }
                 }
 
                 composable(Screen.OpeningStock.route) {
