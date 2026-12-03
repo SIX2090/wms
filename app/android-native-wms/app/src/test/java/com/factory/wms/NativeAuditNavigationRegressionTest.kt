@@ -17,7 +17,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
@@ -40,21 +42,32 @@ import okhttp3.mockwebserver.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import org.junit.rules.TestRule
 import org.robolectric.*
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CopyOnWriteArrayList
 
+@Target(AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+private annotation class UseMainTestScheduler
+
 /** Actual application graph, actual recognition CTA and parent list across Navigation Compose owners. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[31],application=Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
 class NativeAuditNavigationRegressionTest {
     private val main=StandardTestDispatcher()
     private lateinit var stores:NativeAuditLocalStores
-    @get:Rule val compose=createEmptyComposeRule()
+    private lateinit var compose: ComposeTestRule
+    @get:Rule val composeRule = TestRule { base, description ->
+        // Only the asynchronous recognition callback needs to drive navigation on the main test scheduler.
+        compose = if (description.getAnnotation(UseMainTestScheduler::class.java) != null)
+            createEmptyComposeRule(effectContext = main) else createEmptyComposeRule()
+        compose.apply(base, description)
+    }
     private val graphInstance = mutableIntStateOf(0)
     private var savedNavigation: Bundle? = null
     private lateinit var activity:ActivityController<ComponentActivity>
@@ -62,6 +75,7 @@ class NativeAuditNavigationRegressionTest {
     private lateinit var nav:NavHostController
     private lateinit var parent:ScanViewModel
     private val archiveDeletePaths = CopyOnWriteArrayList<String>()
+    private val materialQueries = CopyOnWriteArrayList<okhttp3.HttpUrl>()
     private val warehouseCapabilities = mapOf(
         "stocktake" to true, "object_recognize" to true,
         "material_image_write" to true, "material_label_print" to true
@@ -93,7 +107,10 @@ class NativeAuditNavigationRegressionTest {
                 request.path!!.startsWith("/api/warehouses") -> """{"items":[{"id":1,"code":"A","name":"Warehouse A","is_default":true}]}"""
                 request.path!!.startsWith("/api/stocktake/check_orders") -> """{"orders":[{"id":11,"check_no":"CHECK-A","warehouse":"Warehouse A"}]}"""
                 request.path!!.startsWith("/api/mobile/location/options") -> """{"enabled":false,"items":[],"page":1,"total_pages":1}"""
-                request.path!!.startsWith("/api/material/info") -> """{"id":1,"code":"M001","name":"Recognized M001","spec":"S"}"""
+                path == "/api/material/info" -> {
+                    materialQueries.add(checkNotNull(request.requestUrl))
+                    """{"id":1,"code":"M001","name":"Recognized M001","spec":"S","status":"active"}"""
+                }
                 request.requestUrl?.encodedPath == "/mobile/api/material_archive/search" ->
                     """[{"id":17,"code":"ARCH-17","name":"档案查询记录"}]"""
                 request.requestUrl?.encodedPath == "/mobile/api/material_archive/17/images" ->
@@ -240,7 +257,7 @@ class NativeAuditNavigationRegressionTest {
         compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
     }
 
-    @Test fun recognitionReturnsLineToOriginalStocktakeWithWarehouseCheckAndArea() {
+    @Test @UseMainTestScheduler fun recognitionReturnsLineToOriginalStocktakeWithWarehouseCheckAndArea() {
         compose.runOnIdle{nav.navigate(Screen.Stocktake.route)}
         compose.waitUntil(10000){
             main.scheduler.runCurrent();Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -254,19 +271,28 @@ class NativeAuditNavigationRegressionTest {
             state<ScanUiState>(parent).value=current.copy(selectedWarehouse=WarehouseDto(1,"A","Warehouse A"),
                 selectedCheckOrder=CheckOrderDto(11,"CHECK-A"),selectedLocation="AREA-7",locationEnabled=false)
             nav.navigate(Screen.StocktakeRecognize.route)
-        }
-        compose.waitForIdle()
-        main.scheduler.runCurrent()
-        compose.runOnIdle {
-            val ai=ViewModelProvider(nav.currentBackStackEntry!!,ViewModelProvider.AndroidViewModelFactory.getInstance(activity.get().application))[AiViewModel::class.java]
+            val child = nav.getBackStackEntry(Screen.StocktakeRecognize.route)
+            val ai = ViewModelProvider(child, ViewModelProvider.AndroidViewModelFactory.getInstance(activity.get().application))[AiViewModel::class.java]
             state<AiUiState>(ai).value=AiUiState(recognizedMaterial=Gson().fromJson(
                 """{"extracted":{"code":"M001","name":"Recognized M001","quantity":3},"matches":[{"id":1,"code":"M001","name":"Recognized M001","spec":"S"}],"match_count":1}""",
                 RecognizeMaterialResult::class.java))
         }
-        compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
-        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+        main.scheduler.runCurrent()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("加入盘点清单").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        // The button validates the selected material's archive before returning to its stocktake.
+        compose.waitUntil(10000) {
+            main.scheduler.runCurrent()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+            nav.currentDestination?.route == Screen.Stocktake.route
+        }
         compose.runOnIdle {
             assertEquals(Screen.Stocktake.route,nav.currentDestination?.route)
+            assertTrue(materialQueries.any { it.queryParameter("code") == "M001" &&
+                it.queryParameter("warehouse") == "A" && it.queryParameter("check_id") == "11" })
+            assertNull(parent.uiState.value.materialWarnings["M001"])
             assertEquals("A",parent.uiState.value.selectedWarehouse?.code)
             assertEquals(11L,parent.uiState.value.selectedCheckOrder?.id)
             assertEquals("AREA-7",parent.uiState.value.selectedLocation)
@@ -276,10 +302,11 @@ class NativeAuditNavigationRegressionTest {
         }
         // The context above the list can occupy the first viewport; verify the actual
         // line remains visible after scrolling instead of assuming it starts onscreen.
-        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("1 行物料")), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, 1000f) }
-        compose.waitForIdle()
-        compose.onNodeWithText("编码 M001").performScrollTo().assertIsDisplayed()
+        val content = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("1 行物料")), useUnmergedTree = true)
+        val vertical = content.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        content.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, vertical.maxValue()) }
+        compose.mainClock.advanceTimeUntil { vertical.value() >= vertical.maxValue() - 1f }
+        compose.onNodeWithText("编码 M001").assertIsDisplayed()
     }
     @Test fun unreadableDraftRequiresExplicitConfirmationAndCancelRetainsOriginal() {
         val application=ApplicationProvider.getApplicationContext<Application>()

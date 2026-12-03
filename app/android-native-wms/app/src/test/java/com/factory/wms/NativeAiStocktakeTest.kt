@@ -23,6 +23,13 @@ import com.factory.wms.ui.viewmodel.ai.AiViewModel
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.scan.ScanUiState
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -31,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
@@ -42,13 +50,28 @@ class NativeAiStocktakeTest {
     private lateinit var ai: AiViewModel
     private lateinit var scan: ScanViewModel
     private var returned = false
+    private val client = RetrofitClient.sharedOkHttpClient()
+    private val interceptorField = OkHttpClient::class.java.getDeclaredField("interceptors").apply { isAccessible = true }
+    private val originalInterceptors = client.interceptors
+    private val materialRequests = CopyOnWriteArrayList<HttpUrl>()
 
     private fun item(code: String, name: String, spec: String) = MaterialDto(
         1, code, name, null, spec, "件", "紧固件", null, null, null, null, null)
 
     @Suppress("UNCHECKED_CAST")
     @Before fun before() {
-        RetrofitClient.setSession("http://127.0.0.1:9/", "synthetic-owner", 91)
+        interceptorField.set(client, originalInterceptors + Interceptor { chain ->
+            val request = chain.request()
+            val materialInfo = request.method == "GET" && request.url.encodedPath == "/api/material/info"
+            if (materialInfo) materialRequests += request.url
+            val json = if (materialInfo) {
+                """{"status":"success","data":{"id":1,"code":"WL-000238","name":"不锈钢内六角螺栓","spec":"M8×30","unit":"件","status":"active"}}"""
+            } else """{"status":"error"}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (materialInfo) 200 else 404).message("synthetic")
+                .body(json.toResponseBody("application/json".toMediaType())).build()
+        })
+        RetrofitClient.setSession("https://stocktake.example.invalid/", "synthetic-owner", 91)
         val app = ApplicationProvider.getApplicationContext<Application>()
         ai = AiViewModel(app); scan = ScanViewModel(app)
         val scanField = ScanViewModel::class.java.getDeclaredField("_uiState").also { it.isAccessible = true }
@@ -65,11 +88,29 @@ class NativeAiStocktakeTest {
         activity.get().setContent { WmsTheme(darkTheme = false) { StocktakeRecognizeScreen(ai, scan) { returned = true } } }
     }
     @After fun after() {
-        closeWmsTestViewModels(listOf(ai, scan))
-        RetrofitClient.setToken(null); RetrofitClient.setBaseUrl("")
-        val content = activity.get().findViewById<android.view.ViewGroup>(android.R.id.content)
-        for (index in 0 until content.childCount) (content.getChildAt(index) as? androidx.compose.ui.platform.ComposeView)?.disposeComposition()
-        disposeComposeActivity(activity)
+        try {
+            disposeComposeActivity(activity)
+            closeWmsTestViewModels(listOf(ai, scan))
+        } finally {
+            interceptorField.set(client, originalInterceptors)
+            RetrofitClient.setToken(null); RetrofitClient.setBaseUrl("")
+        }
+    }
+
+    private fun assertMaterialLookups(count: Int) {
+        assertEquals(count, materialRequests.size)
+        for (url in materialRequests) {
+            assertEquals("WL-000238", url.queryParameter("code"))
+            assertEquals("WH1", url.queryParameter("warehouse"))
+            assertEquals("1", url.queryParameter("check_id"))
+        }
+        assertTrue(scan.uiState.value.materialWarnings.isEmpty())
+    }
+
+    private fun awaitDuplicateDialog() {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("该物料已盘点").fetchSemanticsNodes().isNotEmpty()
+        }
     }
     @Test fun candidateRequiresHumanSelectionAndAllowsZero() {
         compose.onNodeWithText("盘点单：PD-20261115-003").assertIsDisplayed()
@@ -86,7 +127,9 @@ class NativeAiStocktakeTest {
         }
         compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("0")
         compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
+        compose.waitUntil(5_000) { returned }
         compose.runOnIdle {
+            assertMaterialLookups(1)
             assertTrue(returned)
             assertEquals("WL-000238", scan.uiState.value.scanLines.single().material_code)
             assertEquals(0.0, scan.uiState.value.scanLines.single().quantity, 0.0)
@@ -99,6 +142,7 @@ class NativeAiStocktakeTest {
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(scan.uiState.value.scanLines.isEmpty()); assertFalse(returned) }
+        assertMaterialLookups(0)
     }
     @Test fun duplicateShowsBothOutcomesAndAccumulatesOnlyAfterConfirmation() {
         compose.runOnIdle { scan.addScanLine(ScanLine("WL-000238", 126.0, location_code = "A 区",
@@ -106,11 +150,13 @@ class NativeAiStocktakeTest {
         compose.onNodeWithText("WL-000238").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("2")
         compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
+        awaitDuplicateDialog()
         compose.onNodeWithText("该物料已盘点").assertIsDisplayed()
         compose.onNodeWithText("累加后 128 件；替换后 2 件").assertIsDisplayed()
         compose.runOnIdle { assertEquals(126.0, scan.uiState.value.totalQuantity, 0.0); assertFalse(returned) }
         compose.onNodeWithText("累加").performClick()
         compose.runOnIdle { assertEquals(128.0, scan.uiState.value.totalQuantity, 0.0); assertTrue(returned) }
+        assertMaterialLookups(1)
     }
 
     @Test fun duplicateCancelPreservesAndReplacementUsesOnlyNewQuantity() {
@@ -119,11 +165,14 @@ class NativeAiStocktakeTest {
         compose.onNodeWithText("WL-000238").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("2")
         compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
+        awaitDuplicateDialog()
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle { assertEquals(126.0, scan.uiState.value.totalQuantity, 0.0); assertFalse(returned) }
         compose.onNodeWithText("加入盘点清单").performScrollTo().performClick()
+        awaitDuplicateDialog()
         compose.onNodeWithText("替换为本次数量").performClick()
         compose.runOnIdle { assertEquals(2.0, scan.uiState.value.totalQuantity, 0.0); assertTrue(returned) }
+        assertMaterialLookups(2)
     }
 
 }

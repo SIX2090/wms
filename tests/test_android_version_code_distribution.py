@@ -26,7 +26,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertFalse(api.posts)
 
     def test_held_code_never_creates_stable_record(self):
-        for code in (82, 83):
+        for code in (82, 83, 84):
             with self.subTest(code=code):
                 api = _ReleaseApi()
                 api.meta['versionCode'] = code
@@ -34,7 +34,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
                 self.assertFalse(api.posts)
 
     def test_held_apk_is_not_reserved_uploaded_or_published(self):
-        for code in (82, 83):
+        for code in (82, 83, 84):
             with self.subTest(code=code):
                 meta = dict(_ReleaseApi().meta, versionCode=code)
                 api = Mock(side_effect=AssertionError('held version reached distribution API'))
@@ -73,8 +73,8 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
             _MODULE._candidate_distributable(current.meta, api)
 
     def test_concurrent_candidates_compete_for_one_version_without_overwriting_a_record(self):
-        first = dict(_ReleaseApi().meta, versionCode=84)
-        tag = 'android-apk-digest-v84'
+        first = dict(_ReleaseApi().meta, versionCode=85)
+        tag = 'android-apk-digest-v85'
         tag_sha = 'e' * 40
         ref = dict(object=dict(type='tag', sha=tag_sha))
         for winner, allowed in ((first['sha256'], True), ('c' * 64, False)):
@@ -102,7 +102,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
                 if allowed:
                     self.assertTrue(_MODULE._candidate_distributable(first, api))
                 else:
-                    with self.assertRaisesRegex(ValueError, r'versionCode 84.*SHA-256'):
+                    with self.assertRaisesRegex(ValueError, r'versionCode 85.*SHA-256'):
                         _MODULE._candidate_distributable(first, api)
                 self.assertNotIn('PATCH', [method for _, method in calls])
 

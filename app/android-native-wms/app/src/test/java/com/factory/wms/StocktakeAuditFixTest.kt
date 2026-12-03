@@ -6,12 +6,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.factory.wms.data.api.RetrofitClient
+import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.WarehouseDto
+import com.factory.wms.data.repository.WmsRepository
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.stocktake.StocktakeRecordViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -21,6 +24,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -31,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Regression tests for 2026-11-25 stocktake/adjustment audit fixes (Android 3.9.49). */
@@ -125,6 +130,72 @@ class StocktakeAuditFixTest {
         val model = keep(ScanViewModel(application))
         model.updateStocktakeArea("Rack A 01 ")
         assertEquals("Rack A 01 ", model.uiState.value.selectedLocation)
+    }
+
+    private fun locationSettings(enabled: AtomicBoolean) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                when (request.requestUrl!!.encodedPath) {
+                    "/api/mobile/location/options" -> {
+                        if (enabled.get()) {
+                            ok("""{"enabled":true,"default_location":"DEFAULT","items":["DEFAULT"],"total_pages":1}""")
+                        } else {
+                            ok("""{"enabled":false,"items":[],"total_pages":1}""")
+                        }
+                    }
+                    else -> ok("""{"items":[]}""")
+                }
+        }
+    }
+
+    @Test
+    fun stocktakeLocationRefreshPreservesPalletRowsWithAndWithoutDefaultLocation() {
+        val enabled = AtomicBoolean(false)
+        locationSettings(enabled)
+        val model = keep(ScanViewModel(application))
+        model.selectWarehouse(WarehouseDto(1, "W1", "一仓"))
+        val areas = listOf("板一", "板二")
+        areas.forEach { area ->
+            assertTrue(model.addScanLine(ScanLine(material_code = "M1", quantity = 2.0, location_code = area)))
+        }
+        model.updateStocktakeArea("板三")
+        model.loadLocationOptions(force = true)
+        pumpUntil("location management disabled") { model.uiState.value.locationEnabled == false }
+        assertEquals("板三", model.uiState.value.selectedLocation)
+        assertEquals(areas, model.uiState.value.scanLines.map { it.location_code })
+
+        model.updateStocktakeArea("")
+        enabled.set(true)
+        model.loadLocationOptions(force = true)
+        pumpUntil("default for next pallet") { model.uiState.value.locationEnabled == true }
+        assertEquals("DEFAULT", model.uiState.value.selectedLocation)
+        assertEquals(areas, model.uiState.value.scanLines.map { it.location_code })
+    }
+
+    @Test
+    fun inboundAndOutboundRefreshApplyDocumentLocationToAllRows() {
+        val enabled = AtomicBoolean(true)
+        locationSettings(enabled)
+        runBlocking {
+            WmsRepository(application).saveLoginInfo("test-location-owner", server.url("/").toString(), "location-test", "warehouse", 73)
+        }
+        for (operation in listOf("inbound", "outbound")) {
+            enabled.set(true)
+            val model = keep(ScanViewModel(application))
+            runBlocking { model.restoreEditDraft(operation) }
+            assertFalse(model.uiState.value.isLoading)
+            model.selectWarehouse(WarehouseDto(1, "W1", "一仓"))
+            pumpUntil("$operation default") { model.uiState.value.selectedLocation == "DEFAULT" }
+            listOf("M1", "M2").forEach { code ->
+                assertTrue(model.addScanLine(ScanLine(material_code = code, quantity = 2.0)))
+            }
+            assertEquals(listOf("DEFAULT", "DEFAULT"), model.uiState.value.scanLines.map { it.location_code })
+            enabled.set(false)
+            model.loadLocationOptions()
+            pumpUntil("$operation disabled") { model.uiState.value.locationEnabled == false }
+            assertEquals("", model.uiState.value.selectedLocation)
+            assertEquals(listOf(null, null), model.uiState.value.scanLines.map { it.location_code })
+        }
     }
 
     @Test

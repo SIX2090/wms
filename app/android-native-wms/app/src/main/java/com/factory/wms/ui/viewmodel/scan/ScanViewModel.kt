@@ -451,8 +451,13 @@ class ScanViewModel(
                 _uiState.value = state.copy(locationEnabled = options.enabled,
                     locationOptions = options.items.orEmpty(), locationError = null)
                 if (state.pendingSubmissionId == null && !state.isLoading) {
-                    if (options.enabled == false) selectLocation("")
-                    else if (state.selectedLocation.isBlank()) options.defaultLocation?.let { selectLocation(it) }
+                    if (editDraftOperation != null) {
+                        if (options.enabled == false) selectLocation("")
+                        else if (state.selectedLocation.isBlank()) options.defaultLocation?.let(::selectLocation)
+                    } else if (options.enabled == true && state.selectedLocation.isBlank()) {
+                        // 盘点按卡板或区域分行，默认库位只用于下一行。
+                        options.defaultLocation?.let(::updateStocktakeArea)
+                    }
                 }
             }, onFailure = { error ->
                 _uiState.value = _uiState.value.copy(locationError = error.message ?: "库位配置加载失败，请重试")
