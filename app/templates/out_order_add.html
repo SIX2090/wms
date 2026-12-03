@@ -685,6 +685,7 @@ textarea.form-control {
             </div>
             {% endif %}
             
+            {% if can_create_out %}
             <div class="tplus-toolbar mb-3">
                 <button type="button" class="btn btn-primary" onclick="addRowAfterCurrent()">
                     <i class="bi bi-plus"></i> 添加物料
@@ -705,6 +706,7 @@ textarea.form-control {
                     <i class="bi bi-layout-three-columns"></i> 栏目设置
                 </button>
             </div>
+            {% endif %}
             <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；输入中文时回车仅确认汉字。</div>
             {% if not is_sale_order and not is_purchase_return %}
             <div class="text-muted small mb-2">可从 Excel / WPS 复制一列物料编码，在空白编码格直接粘贴，自动逐行带出物料；数量留空，{% if not is_other_out %}可在起始数量格粘贴一整列领料数量。{% else %}请填写数量后保存。{% endif %}</div>

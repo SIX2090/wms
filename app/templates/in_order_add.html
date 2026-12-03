@@ -174,6 +174,7 @@
                 <ol id="inOrderValidationList" class="wms-validation-list"></ol>
             </div>
             
+            {% if can_create_in %}
             <div class="tplus-toolbar mb-3">
                 <button type="button" class="btn btn-primary" onclick="addRowAfterCurrent()">
                     <i class="bi bi-plus"></i> 添加物料
@@ -199,6 +200,7 @@
                     <i class="bi bi-layout-three-columns"></i> 栏目设置
                 </button>
             </div>
+            {% endif %}
             <details class="text-muted small mb-2 wms-entry-hints">
                 <summary style="cursor:pointer;user-select:none;"><i class="bi bi-question-circle me-1"></i>操作提示（键盘选料{% if business_type == '采购入库' %} / Excel 粘贴数量 / 合同尾号补全{% endif %}）</summary>
                 <div class="pt-1 ps-3">

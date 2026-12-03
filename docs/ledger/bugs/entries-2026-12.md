@@ -426,3 +426,37 @@
 - 根因与修复：`WmsRepository.kt` 将 `editDraftKey(operation)` 升级为存在稳定 `userId` 时使用 `listOf(server, "uid:$stableUserId", operation)`（仍保留 `scan_edit_` 前缀；无 `userId` 时回退 `username` 兼容既有测试），并新增 `legacyUsernameEditDraftKey` 与 `migrateLegacyEditDraftIfOwned`：老版本升级用户首次恢复时一次性将旧 `username` 键草稿迁移至 `uid:$stableUserId` 并通过 `${legacyKey}_owner` 锁定归属，防止后续同名重建新 `userId` 认领；`ScanViewModel.restoreEditDraft` 读取前先执行安全迁移。
 - 验证：静态契约测试 `tests/test_android_audit_batch3_20261203.py`、`tests/test_bug_2026_09_13_020_edit_draft.py` 及新增 Robolectric 单测 `Batch3UxCapabilitiesAndDraftTest` 验证 `uid=5` 老草稿一次性恢复迁移与旧键清理，并证实同服务器重建同名 `uid=9` 账号草稿键完全隔离且无法认领旧草稿；真机冷启动恢复列为真机待验项。
 - 生效确认：待确认（需新版 Android APK 构建与分发后生效，本批未执行生产部署或分发）。
+
+## 已修复并纳入回归 · 采购管理功能审计第三批（2026-12-03）
+
+### BUG-2026-12-03-010: 采购订单与采购申请负单价被静默改写、停用物料可建采购申请且人工终结申请仍可继续转单
+
+- 审计编号：采购审计 D-06（第三批）。修前采购订单与采购申请（含 Excel 导入）传入负单价时经 `parse_float_value` 静默回退为物料默认价或 0 并返回 200 落库；停用物料在采购申请新增页未过滤且 `POST /purchase_request/add` 放行落库；人工点击「完成」终结（`status='completed'`）的采购申请仍可调用 `create_purchase_order` 继续生成新采购单。
+- 根因与同类排查：`parse_float_value` 遇负数返回默认值，导致 `purchase_order.py` 与 `purchase_request.py` 的保存及导入路径静默吞掉负价；`purchase_request.py` 缺少停用物料计数拦截；`create_purchase_order_from_request` 与 `purchase_request_detail.html` 将 `completed` 与 `approved` 一并放行。全系统同类排查覆盖采购单/采购申请手工保存、编辑、导入、前端表单与详情下推入口，核实合法分批转单仅在 `approved` 状态按行核对 `remaining_to_order` 推进，并保留既有全量下推后零新建的契约。
+- 修复：`app/utils.py` 新增 `parse_non_negative_price`（空值按默认、零价合法保留 `0.0`、负价与非有限数返 400 报错）；`purchase_order.py` 与 `purchase_request.py` 的保存与导入统一接入，并在 `purchase_request_add.html` 增加前端负预估单价校验；`purchase_request_add_page` 过滤停用物料，`add_purchase_request` 参照 `purchase_order.py` 拦截新增停用物料行；`create_purchase_order_from_request` 收紧为仅允许 `approved`（加锁亦仅锁 `approved`），明确拒绝人工终结的 `completed` 申请并保留合法分批按行剩余量校验；`purchase_request_detail.html` 对 `completed` 申请隐藏下推控件。
+- 验证：R8 修前基线 `7cb5586ba`（等价基线 `81aa9e533`）上 `tests/test_purchase_audit_batch3_20261203.py` 对应 3 项用例全失败；修后 LPAC 断网沙箱与独立隔离 Chrome 实测确认采购单/申请及导入的空价、零价、负价三态准确、停用物料禁请购、人工终结禁转单、已审批申请分批转 4 件 → 超量 7 件拒 400 → 补转 6 件成功且已全转后零新建；相邻 10 个测试文件 161 项全绿。
+- 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署）。
+
+### BUG-2026-12-03-011: 采购申请、采购订单与采购入库三路导入遇错编码静默新建无名称无单位物料
+
+- 审计编号：采购审计 D-07（第三批）。修前在采购申请、采购订单、采购入库三类 Excel 导入中填入系统不存在的错编码（如 `NO-SUCH-MAT-999`、`NO-SUCH-MAT-888`、`BAD-MAT-777`）且无名称无单位时，三条入口均返回 200 静默建出「名称=编码、无单位、单价=0」的垃圾物料并建单。
+- 根因与同类排查：三条导入路由在落库循环中直接调用 `_find_or_create_material` 或构造 `Material(code=..., name=material_name or material_code)`，缺乏导入前只读未知编码预检与人工确认闸门。全系统同类排查覆盖 `purchase_request.py`、`purchase_order.py`、`batch_import.py`（`/import/in_order`）及四个前端导入入口（`purchase_request.html`、`purchase_order.html`、`in_order.html`/`in-order-list.js`、`batch_import.html`），并核对既有 `test_p0_batch_import_in_order_batch_expiry.py` 与 4 组 Node VM 传输测试契约。
+- 修复：新增 `app/services/import_material_guard.py` 提供 `inspect_import_unknown_materials`（复用唯一判重函数 `find_material_by_name_spec_brand`）与 `build_unknown_materials_confirm_response`；三路后端支持 `preview=1` 只读预览与默认拦截（返回 HTTP 400 `UNKNOWN_MATERIALS_REQUIRE_CONFIRM` + 逐行未知编码清单，零建单零建垃圾物料；入库单接口同时在网页端带 `strict_unknown_material_check=1` 拦截全部未知编码、老直调接口按独立合法名称保持向后兼容），显式传 `confirm_create_materials=1` 时保留合法自动建档流程，绝不自动清理历史物料；`app/static/js/app.js` 新增共享预览确认弹窗 `WMS.handleImportUnknownMaterialsConfirm`（逐行表列未知编码与缺失字段、默认推荐取消修正、勾选确认后方允许自动建档导入）并接入四个网页导入入口。
+- 验证：R8 修前复现及修后 LPAC 沙箱全通过；真实 Chrome 截屏（`01_d07_unknown_material_preview_modal.png`）实测选择含 `NO-SUCH-MAT-999` 的 `.xlsx` 弹出逐行预览框，默认取消零建单零建垃圾料，勾选确认后成功建档且历史物料 `B3-HIST-OLD` 完好保留。
+- 生效确认：待确认（含前端脚本与 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署）。
+
+### BUG-2026-12-03-012: 无写权限角色访问采购相关新增页误显保存/导入/加行按钮，且入出库打印路由 Web 会话漏校角色矩阵
+
+- 审计编号：采购审计 D-08（第三批）。修前非 `admin`/`purchase` 角色访问 `/purchase_request/add`（及 `/edit`）时误显全局「新增/保存/导入/导入导出模板」与「添加物料」按钮；`warehouse`/`finance` 访问 `/purchase_order/add`、`production`/`finance` 访问 `/in_order/add`、`finance` 访问 `/out_order/add?type=purchase_return` 时仍渲染 `.tplus-toolbar` 写工具栏；同时 `/in_order/<id>/print` 与 `/out_order/<id>/print` 仅挂 `@print_token_or_login_required` 而未对 Web 登录态执行既有详情/打印角色矩阵（`viewer`/`manager`/`user` 可绕过详情 403 直访打印页）。
+- 根因与同类排查：按用户要求拆成「谁能导出」「能看哪些金额」「无写权限新增页是否显写按钮」三项核查：既有测试 `test_toolbar_role_visibility.py` 明确要求多类只读账号可访问 `/purchase_request/export`，故保持现有导出矩阵不变，新增金额限制单列待确认；对 4 个新增页模板与 `print_token_or_login_required` 进行全角色矩阵排查。
+- 修复：`purchase_request_add.html` 补齐 `can_manage_purchase_request`、`wms-no-global-actionbar`、只读提示、`<fieldset disabled>` 并按写权限显隐顶部保存与 `.tplus-toolbar`；`purchase_order_add.html`、`in_order_add.html`、`out_order_add.html` 将 `.tplus-toolbar` 包入对应写权限分支；`app/utils.py` 为 `print_token_or_login_required` 增加可选 `roles` 参数（保留 `ptoken` 打印代理免登绑定机制，Web 登录态对齐 `@require_role` 矩阵），并在 `/in_order/<id>/print` 与 `/out_order/<id>/print` 传入现有角色矩阵 `('warehouse', 'finance', 'purchase', 'production', 'sales')`。
+- 验证：LPAC 沙箱新测试及 `test_toolbar_role_visibility.py`、`test_purchase_order_read_permissions.py`、`test_archive_purchase_menu_permissions.py`、`test_inventory_audit_permissions.py`、`test_finance_role_readonly.py`、`test_bug_2026_08_24_002_ptoken_resource_binding.py` 全部通过（201 通过 / 2 跳过 / 0 失败）；真实 Chrome 截屏（`02_d08_finance_pr_add_readonly.png`）及 9 角色 HTTP 矩阵验证通过。
+- 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署；新增金额限制另行确认）。
+
+### BUG-2026-12-03-013: 采购执行表与采购申请导出/打印泄露英文状态，且执行表内置模板缓存导致开启价格维度后仍缺价格列
+
+- 审计编号：采购审计 D-09（第三批）。修前 `purchase_order_execution` 导出的 Excel 与打印预览状态列输出英文 `closed`/`partial`，`/purchase_request/export` 输出英文 `approved`；且在 `price_dimension_enabled='0'` 触发首次内置模板缓存后，再切换 `price_dimension_enabled='1'` 导出 `/print_excel` 或查看 `/print_preview` 仍复用旧无价格列静态模板，导致页面 API 有价格而 Excel/打印预览缺单价与金额列。
+- 根因与同类排查：`app/app.py` 的 `STATUS_LABELS` 仅含 5 个基础状态，缺失 `partial`/`closed`/`approved`/`rejected` 等采购与通用状态；`app/doc_print_excel.py` 的 `_dynamic_report_template` 与 `_report_builtin_abspath` 遗漏 `purchase_order_execution`、`supplier_purchase_summary`、`material_purchase_summary` 的 `price`/`quantity` 双变体动态内置模板分支。`price_dimension_enabled` 是否新增 `/system_settings` 网页入口按指示单列，不并入本批报表修复。
+- 修复：在 `app/app.py` 的 `STATUS_LABELS` 补齐 `partial`（部分入库）、`closed`（已关闭）、`approved`（已审批）、`rejected`（已驳回）等中文映射（保留 JSON API 原始英文状态码不变），同步更新 `INVENTORY_TRUTH.md` 3 处行号引用；`app/routes/export.py` 采购申请导出同步中文化状态与紧急程度；`app/doc_print_excel.py` 为采购执行表及同族供应商/物料采购汇总表补齐 `default`/`price`/`quantity` 动态模板识别与 `price`/`quantity` 独立内置模板路径。
+- 验证：R8 修前复现及修后 LPAC 沙箱全通过；真实 Chrome 截屏（`03_d09_price_off_page.png`、`04_d09_price_on_page.png`、`04_d09_price_on_print_preview.png`、`05_d09_price_off_again_page.png`）与实际下载 `.xlsx`（`?export=excel` 及 `/print_excel`）对照同一订单 `PO26120005` 证明：关→开→关三态切换下页面、直接 Excel、模板打印 Excel、打印预览四端价格列与金额（11.30 / 113.00 / 45.20 / 67.80）及中文状态（部分入库/已关闭/已审批/已完成/待处理）完全一致，JSON API 保持原英文状态码。证据见 `C:/wms_test_tmp/purchase-fix-batch3-20261203/`。
+- 生效确认：待确认（生产需重启 WMS 服务生效，未执行生产部署；是否新增价格开关网页设置入口单列待确认）。

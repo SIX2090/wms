@@ -76,6 +76,7 @@
             </a>
             <form id="inOrderImportForm" action="/import/in_order{{ import_query }}" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="strict_unknown_material_check" value="1">
                 <input type="file" id="inOrderImportFile" aria-label="导入入库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
             </form>
             {% endif %}

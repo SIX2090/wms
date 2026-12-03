@@ -146,6 +146,28 @@ def parse_float_value(value, default=0):
         return float(default) if default is not None else None
 
 
+def parse_non_negative_price(value, default=0.0, field_label='单价', item_label=''):
+    """严格解析非负单价：空值走 default，0 合法，负数或非有限数返回错误文案。
+
+    返回 ``(parsed_float_or_default, error_message_or_None)``。
+    与 ``parse_float_value`` 不同，遇到负数或非数字时绝不静默回退默认值。
+    """
+    prefix = item_label or ''
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return (float(default) if default is not None else None), None
+    if isinstance(value, bool):
+        return None, f'{prefix}{field_label}格式不正确'
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None, f'{prefix}{field_label}格式不正确'
+    if not math.isfinite(parsed):
+        return None, f'{prefix}{field_label}格式不正确'
+    if parsed < 0:
+        return None, f'{prefix}{field_label}不能小于0'
+    return parsed, None
+
+
 def parse_int_value(value, default=0, minimum=None, maximum=None):
     """安全地解析整型数值。
 
@@ -1015,23 +1037,51 @@ def _print_token_job_matches(payload, job_type, view_kwargs, query_args):
     return job.target_id is not None and job.target_id == view_kwargs.get(id_param)
 
 
-def print_token_or_login_required(f=None, *, job_type=None):
-    """打印页鉴权装饰器：Web 会话已登录 或 ptoken 有效且绑定单据一致 任一通过。
+def print_token_or_login_required(f=None, *, job_type=None, roles=None):
+    """打印页鉴权装饰器：Web 会话已登录（且满足可选角色要求）或 ptoken 有效且绑定单据一致。
 
-    - 浏览器（工作站守护页 iframe）：走原 @login_required 会话（不做绑定校验）
+    - 浏览器（工作站守护页 iframe）：走原 @login_required 会话（不做绑定校验）；
+      若路由显式声明 ``roles``，则按与 ``@require_role`` 一致的角色矩阵鉴权，
+      避免无单据查阅权限的账号绕过详情页直访打印页（D-08）。
     - Windows 打印代理拉起的浏览器：URL 带 ?ptoken=（短时效，服务端签发），
       且按 job_type 校验 ptoken 绑定的 PrintJob 目标单据与请求路径一致
       （BUG-2026-08-24-002），其余情况跳转登录页。
     """
+    allowed = set(roles) if roles is not None else None
+
+    def _wants_json_response():
+        if request.is_json or request.path.startswith(('/api/', '/mobile/api/', '/report/api/')):
+            return True
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return True
+        best = request.accept_mimetypes.best_match(['application/json', 'text/html'])
+        return best == 'application/json' and request.accept_mimetypes[best] >= request.accept_mimetypes['text/html']
+
+    def _deny(msg):
+        if _wants_json_response():
+            return jsonify({'status': 'error', 'msg': msg}), 403
+        flash(msg, 'danger')
+        return redirect(url_for('index'))
+
     def decorator(func):  # no-test:reason=装饰器工厂内部函数，能力由 test_print_token_or_login_required 覆盖
         @wraps(func)
         def decorated_function(*args, **kwargs):  # no-test:reason=装饰器内部函数，能力由 test_print_token_or_login_required 覆盖
             if current_user.is_authenticated:
+                if allowed is not None and current_user.role != 'admin':
+                    if is_read_only_role(current_user.role):
+                        if allowed == {'admin'}:
+                            return _deny('当前账号没有权限访问该页面')
+                        if (request.endpoint or '') not in READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS and read_only_path_denied():
+                            return _deny('当前账号没有权限访问该页面')
+                    elif current_user.role not in allowed:
+                        return _deny('当前账号没有权限执行此操作')
                 return func(*args, **kwargs)
             payload = verify_print_token(request.args.get('ptoken', ''))
             if payload and _print_token_job_matches(payload, job_type, kwargs, request.args):
                 return func(*args, **kwargs)
             return current_app.login_manager.unauthorized()
+        if allowed is not None:
+            decorated_function._required_roles = frozenset(allowed)
         return decorated_function
     if f is None:
         return decorator

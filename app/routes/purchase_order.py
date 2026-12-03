@@ -39,7 +39,7 @@ from flask_login import login_required
 from db import db
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
-from utils import require_role
+from utils import parse_non_negative_price, require_role
 from utils import round_money_product
 
 
@@ -365,17 +365,58 @@ def register_purchase_order_routes(app):
             'remark': ['备注'],
         }
         try:
+            from services.import_material_guard import (
+                build_unknown_materials_confirm_response,
+                inspect_import_unknown_materials,
+            )
+            preview_only = (
+                request.form.get('preview') or request.form.get('dry_run')
+                or request.args.get('preview') or request.args.get('dry_run') or ''
+            ).strip().lower() in ('1', 'true', 'yes', 'on')
+            confirm_create = (
+                request.form.get('confirm_create_materials')
+                or request.args.get('confirm_create_materials') or ''
+            ).strip().lower() in ('1', 'true', 'yes', 'on')
             ws, col_map, header_row = _read_import_sheet(file, aliases)
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
+            data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+            precheck_rows = []
+            for row_idx, row in enumerate(data_rows, start=2):
+                material_code = _get_excel_cell(row, col_map, 'material_code')
+                quantity = _get_excel_number(row, col_map, 'quantity')
+                if not material_code or quantity <= 0:
+                    continue
+                order_no_cell = _get_excel_cell(row, col_map, 'order_no')
+                if order_no_cell and PurchaseOrder.query.filter_by(order_no=order_no_cell).first():
+                    continue
+                precheck_rows.append({
+                    'row_no': row_idx,
+                    'order_no': order_no_cell,
+                    'material_code': material_code,
+                    'material_name': _get_excel_cell(row, col_map, 'material_name'),
+                    'spec': _get_excel_cell(row, col_map, 'spec'),
+                    'unit': _get_excel_cell(row, col_map, 'unit'),
+                })
+            unknown_summary = inspect_import_unknown_materials(precheck_rows)
+            if preview_only:
+                payload, status_code = build_unknown_materials_confirm_response(
+                    unknown_summary, '采购单', preview_only=True, total_rows=len(precheck_rows)
+                )
+                return jsonify(payload), status_code
+            if unknown_summary['unknown_count'] > 0 and not confirm_create:
+                payload, status_code = build_unknown_materials_confirm_response(
+                    unknown_summary, '采购单', preview_only=False, total_rows=len(precheck_rows)
+                )
+                return jsonify(payload), status_code
             orders_by_no = {}
             order_count = 0
             item_count = 0
             skip = 0
             skip_details = []
             warnings = []
-            for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            for row_idx, row in enumerate(data_rows, start=2):
                 material_code = _get_excel_cell(row, col_map, 'material_code')
                 quantity = _get_excel_number(row, col_map, 'quantity')
                 if not material_code or quantity <= 0:
@@ -412,7 +453,16 @@ def register_purchase_order_routes(app):
                     _get_excel_cell(row, col_map, 'unit'),
                     warnings=warnings,
                 )
-                price = _get_excel_number(row, col_map, 'price', material.price or 0)
+                raw_price_cell = row[col_map['price']] if ('price' in col_map and col_map['price'] < len(row)) else None
+                parsed_price, price_err = parse_non_negative_price(
+                    raw_price_cell,
+                    default=(material.price or 0),
+                    field_label='单价',
+                )
+                if price_err is not None:
+                    db.session.rollback()
+                    return api_error(f'第 {row_idx} 行：{price_err}')
+                price = round_to_2_decimals(parsed_price)
                 amount = round_money_product(quantity, price)
                 order.total_amount = round_to_2_decimals((order.total_amount or 0) + amount)
                 db.session.add(PurchaseOrderItem(
@@ -670,11 +720,23 @@ def register_purchase_order_routes(app):
                 raw_quantity = parse_float_value(item_data.get('quantity'), None)
                 price_input = item_data.get('price')
                 price_missing = price_input is None or (isinstance(price_input, str) and not price_input.strip())
-                if (old_line is not None and old_line.price is None and not price_missing
-                        and (isinstance(price_input, bool) or parse_float_value(price_input, None) is None)):
-                    db.session.rollback()
-                    return api_error('该历史明细缺少单价，请明确填写有效非负单价（可填0）')
-                raw_price = parse_float_value(price_input, material.price or 0)
+                if old_line is not None and old_line.price is None and not price_missing:
+                    parsed_price, price_err = parse_non_negative_price(price_input, default=None, field_label='单价')
+                    if price_err is not None or parsed_price is None:
+                        db.session.rollback()
+                        return api_error('该历史明细缺少单价，请明确填写有效非负单价（可填0）')
+                    raw_price = parsed_price
+                else:
+                    parsed_price, price_err = parse_non_negative_price(
+                        price_input,
+                        default=(material.price or 0),
+                        field_label='单价',
+                        item_label=f'物料 {material.code} 的',
+                    )
+                    if price_err is not None:
+                        db.session.rollback()
+                        return api_error(price_err)
+                    raw_price = parsed_price
                 quantity_unchanged = old_line is not None and raw_quantity == old_line.quantity
                 price_unchanged = old_line is not None and (
                     (old_line.price is None and price_missing)

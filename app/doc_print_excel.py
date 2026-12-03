@@ -956,6 +956,10 @@ def _dynamic_report_template(report_type, template):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
                                                 ('default', 'detail_v2_price', 'detail_v2_quantity')}
+    if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
+        prefix = f'/static/uploads/print_templates/builtin_{target}_'
+        return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
+                                                ('default', 'price', 'quantity')}
     return _legacy_builtin_template(target, template)
 
 
@@ -1007,6 +1011,9 @@ def _report_builtin_abspath(static_folder, report_type, title, columns):
     elif report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
         variant = 'price' if any(col['field'] == 'price' for col in columns) else 'quantity'
         filename = f'builtin_{target}_detail_v2_{variant}.xlsx'
+    elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
+        variant = 'price' if any(col.get('type') == 'money' for col in columns) else 'quantity'
+        filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('check', 'summary', 'requisition', 'subcontract'):
         filename = f'builtin_{target}_units_v3.xlsx'
     path = os.path.join(abs_dir, filename)

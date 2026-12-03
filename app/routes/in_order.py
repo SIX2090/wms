@@ -4216,7 +4216,7 @@ def register_in_order_routes(app):
         return _render_in_order_print(id)
 
     @app.route('/in_order/<int:id>/print')
-    @print_token_or_login_required(job_type='in_order')  # PRINT-ROUTING-F01-P3 + BUG-2026-08-24-002：ptoken 绑定目标入库单
+    @print_token_or_login_required(job_type='in_order', roles=('warehouse', 'finance', 'purchase', 'production', 'sales'))  # PRINT-ROUTING-F01-P3 + BUG-2026-08-24-002 + D-08
     def print_in_order(id):
         return _render_in_order_print(id)
 

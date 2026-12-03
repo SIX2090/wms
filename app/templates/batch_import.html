@@ -56,6 +56,7 @@
                 <p class="text-muted small">按表头名称自动匹配列。表头需含：单据编号、日期、业务类型、用途、仓库、库位、供应商/客户、物料编码、物料名称、规格、单位、数量、单价、金额、客供、合同编号、工程名称、备注</p>
                 <form class="import-form" data-url="/import/in_order" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="strict_unknown_material_check" value="1">
                     <div class="mb-3">
                         <label class="form-label">选择文件</label>
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
@@ -377,6 +378,26 @@ document.querySelectorAll('.import-form').forEach(function(form) {
                 resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(errMsg) + '</div>';
             }
         }).catch(function(err) {
+            if (typeof WMS !== 'undefined' && typeof WMS.handleImportUnknownMaterialsConfirm === 'function'
+                && err && err.data && err.data.requires_confirm) {
+                var fileEl = form.querySelector('input[type="file"]');
+                var pickedFile = fileEl && fileEl.files && fileEl.files[0];
+                return WMS.handleImportUnknownMaterialsConfirm(err, {
+                    url: url,
+                    form: form,
+                    file: pickedFile
+                }).then(function(res2) {
+                    if (res2 && res2.cancelled) {
+                        resultDiv.innerHTML = '<div class="alert alert-warning py-1 mb-1"><i class="bi bi-exclamation-triangle"></i> 已取消导入，请先核对并修正未知物料编码。</div>';
+                    } else if (res2 && res2.status === 'success') {
+                        resultDiv.innerHTML = '<div class="alert alert-success py-1 mb-1"><i class="bi bi-check-circle"></i> ' + escapeHtml(res2.msg) + '</div>';
+                    } else {
+                        resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((res2 && res2.msg) || '导入失败') + '</div>';
+                    }
+                }).catch(function(err2) {
+                    resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((err2 && err2.message) || '请求失败，请稍后重试') + '</div>';
+                });
+            }
             var msg = (err && err.message) ? err.message : '请求失败，请稍后重试';
             resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(msg) + '</div>';
         }).finally(function() {

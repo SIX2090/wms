@@ -287,7 +287,9 @@ def register_export_routes(app):
         query = _apply_purchase_request_search(query, search)
         sort_col = getattr(PurchaseRequest, sort_by, PurchaseRequest.created_at)
         requests_list = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).all()
+        urgency_labels = {'normal': '普通', 'urgent': '紧急', 'emergency': '特急'}
         for req in requests_list:
+            urgency_text = urgency_labels.get(req.urgency, req.urgency or '')
             if req.items:
                 for item in req.items:
                     # PC-P2-01：基础字段中和公式前缀，合同编号/工程名称/备注保留原文并强制 data_type='s'
@@ -296,7 +298,7 @@ def register_export_routes(app):
                         req.date.strftime('%Y-%m-%d') if req.date else '',
                         _sanitize_excel_cell(req.applicant or ''),
                         _sanitize_excel_cell(req.department or ''),
-                        _sanitize_excel_cell(req.urgency or ''),
+                        _sanitize_excel_cell(urgency_text),
                         _sanitize_excel_cell(item.material.code if item.material else ''),
                         _sanitize_excel_cell(item.material.name if item.material else ''),
                         _sanitize_excel_cell(item.material.spec if item.material else ''),
@@ -318,7 +320,7 @@ def register_export_routes(app):
                     req.date.strftime('%Y-%m-%d') if req.date else '',
                     _sanitize_excel_cell(req.applicant or ''),
                     _sanitize_excel_cell(req.department or ''),
-                    _sanitize_excel_cell(req.urgency or ''),
+                    _sanitize_excel_cell(urgency_text),
                     '', '', '', '', 0, 0, 0,
                     _status_label(req.status), '', '', '',
                 ])

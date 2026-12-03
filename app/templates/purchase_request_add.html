@@ -3,8 +3,10 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
+{% set can_manage_purchase_request = (current_user is not defined) or (current_user.role in ['admin', 'purchase']) %}
 
 {% block title %}{{ page_title or '新增采购申请单' }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_purchase_request %} wms-no-global-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -381,9 +383,11 @@ textarea.form-control {
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-cart-plus"></i> {{ page_title or '新增采购申请单' }}</h2>
     <div class="d-flex gap-2 flex-wrap">
+        {% if can_manage_purchase_request %}
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存
         </button>
+        {% endif %}
         <a data-wms-back href="/purchase_request" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
@@ -393,6 +397,8 @@ textarea.form-control {
 <div class="card">
     <div class="card-body">
         <form id="addForm">
+            {% if not can_manage_purchase_request %}<p class="alert alert-info py-2 small">当前账号仅支持查阅采购申请，新增与保存由采购或管理员办理。</p>{% endif %}
+            <fieldset id="purchaseRequestFields"{% if not can_manage_purchase_request %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="request_id" value="{{ request_id or '' }}">
             <input type="hidden" name="request_no" value="{{ request_no }}">
@@ -452,12 +458,14 @@ textarea.form-control {
                 </div>
             </div>
 
+            {% if can_manage_purchase_request %}
             <div class="tplus-toolbar mb-3">
                 <button type="button" class="btn btn-primary" onclick="addNewRow()">
                     <i class="bi bi-plus"></i> 添加物料
                 </button>
                 <a href="{{ url_for('print_templates', target_type='document', target_code='purchase_request') }}" target="_blank" rel="noopener" class="btn btn-outline-secondary ms-2">模板设置</a>
             </div>
+            {% endif %}
 
             <div class="tplus-table-wrapper">
                 <table id="materialTable" class="table table-sm mb-0">
@@ -491,7 +499,7 @@ textarea.form-control {
                 </table>
             </div>
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".quantity" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
-
+            </fieldset>
         </form>
     </div>
 </div>
@@ -1076,6 +1084,13 @@ function collectItems() {
         const unitInput = row.querySelector('.unit-name');
         const supplierIdInput = row.querySelector('.supplier-id');
         const supplierNameInput = row.querySelector('.supplier-name');
+        const rawEstPrice = (row.querySelector('.estimated-price').value || '').trim();
+        if (rawEstPrice !== '') {
+            const parsedEstPrice = Number(rawEstPrice);
+            if (!Number.isFinite(parsedEstPrice) || parsedEstPrice < 0) {
+                throw new Error('第 ' + (index + 1) + ' 行预估单价不能小于 0');
+            }
+        }
         return {
             line_id: requestLineId(row),
             material_id: codeInput.dataset.materialId || null,

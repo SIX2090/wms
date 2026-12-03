@@ -2151,7 +2151,7 @@ def register_out_order_routes(app):
         return _render_out_order_print(id)
 
     @app.route('/out_order/<int:id>/print')
-    @print_token_or_login_required(job_type='out_order')  # PRINT-ROUTING-F01-P3 + BUG-2026-08-24-002：ptoken 绑定目标出库单
+    @print_token_or_login_required(job_type='out_order', roles=('warehouse', 'finance', 'purchase', 'production', 'sales'))  # PRINT-ROUTING-F01-P3 + BUG-2026-08-24-002 + D-08
     def print_out_order(id):
         return _render_out_order_print(id)
 

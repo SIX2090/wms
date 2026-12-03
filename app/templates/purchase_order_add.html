@@ -485,6 +485,7 @@ textarea.form-control {
                 <ol id="purchaseOrderValidationList" class="wms-validation-list"></ol>
             </div>
 
+            {% if can_manage_purchase_order %}
             <div class="tplus-toolbar mb-3">
                 <button type="button" class="btn btn-primary" onclick="addNewRow()">
                     <i class="bi bi-plus"></i> 添加物料
@@ -493,6 +494,7 @@ textarea.form-control {
                     <i class="bi bi-copy"></i> 复制上一行
                 </button>
             </div>
+            {% endif %}
 
             <div class="tplus-table-wrapper">
                 <table id="materialTable">

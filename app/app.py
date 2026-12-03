@@ -29954,7 +29954,14 @@ REPORT_TYPE_ORDER = [
 ]
 STATUS_LABELS = {
     'pending': '待处理',
+    'partial': '部分入库',
     'completed': '已完成',
+    'closed': '已关闭',
+    'approved': '已审批',
+    'rejected': '已驳回',
+    'draft': '草稿',
+    'confirmed': '已确认',
+    'processing': '进行中',
     'cancelled': '已撤回',
     'void': '已作废',
     'deleted': '已删除',

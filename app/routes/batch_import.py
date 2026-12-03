@@ -601,13 +601,87 @@ def register_batch_import_routes(app):
             type_conflict = _import_type_conflict(ws, col_map, expected_type)
             if type_conflict:
                 return api_error(type_conflict)
+            from services.import_material_guard import (
+                build_unknown_materials_confirm_response,
+                inspect_import_unknown_materials,
+            )
+            preview_only = (
+                request.form.get('preview') or request.form.get('dry_run')
+                or request.args.get('preview') or request.args.get('dry_run') or ''
+            ).strip().lower() in ('1', 'true', 'yes', 'on')
+            confirm_create = (
+                request.form.get('confirm_create_materials')
+                or request.args.get('confirm_create_materials') or ''
+            ).strip().lower() in ('1', 'true', 'yes', 'on')
+            strict_unknown = (
+                request.form.get('strict_unknown_material_check')
+                or request.args.get('strict_unknown_material_check') or ''
+            ).strip().lower() in ('1', 'true', 'yes', 'on')
+            data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+            precheck_rows = []
+            existing_order_nos = set()
+            row_order_nos = {
+                str(r[col_map['order_no']]).strip()
+                for r in data_rows
+                if col_map['order_no'] < len(r) and r[col_map['order_no']] is not None and str(r[col_map['order_no']]).strip()
+            }
+            if row_order_nos:
+                existing_order_nos = {
+                    o[0] for o in db.session.query(InOrder.order_no).filter(InOrder.order_no.in_(list(row_order_nos))).all()
+                }
+            for row_idx, row in enumerate(data_rows, start=2):
+                def _pv(key):
+                    if key not in col_map:
+                        return ''
+                    idx = col_map[key]
+                    if idx >= len(row) or row[idx] is None:
+                        return ''
+                    return str(row[idx]).strip()
+                p_order_no = _pv('order_no')
+                p_code = _pv('material_code')
+                if not p_order_no or p_order_no in existing_order_nos or not p_code or len(p_code) > 50:
+                    continue
+                p_qty_idx = col_map.get('quantity')
+                try:
+                    p_qty = round_to_2_decimals(row[p_qty_idx]) if (p_qty_idx is not None and p_qty_idx < len(row) and row[p_qty_idx] is not None) else 0
+                except (ValueError, TypeError):
+                    p_qty = 0
+                if p_qty <= 0:
+                    continue
+                _, p_prc_err = _parse_nonneg_import_number(col_map, row, 'price', '单价')
+                _, p_amt_err = _parse_nonneg_import_number(col_map, row, 'amount', '金额')
+                if p_prc_err or p_amt_err:
+                    continue
+                precheck_rows.append({
+                    'row_no': row_idx,
+                    'order_no': p_order_no,
+                    'material_code': p_code,
+                    'material_name': sanitize_text_input(_pv('material_name'), max_len=100),
+                    'spec': sanitize_text_input(_pv('spec'), max_len=200),
+                    'unit': sanitize_text_input(_pv('unit'), max_len=20),
+                })
+            unknown_summary = inspect_import_unknown_materials(precheck_rows)
+            if preview_only:
+                payload, status_code = build_unknown_materials_confirm_response(
+                    unknown_summary, label, preview_only=True, total_rows=len(precheck_rows)
+                )
+                return jsonify(payload), status_code
+            need_block = (
+                (strict_unknown and unknown_summary['unknown_count'] > 0)
+                or (not strict_unknown and unknown_summary['incomplete_count'] > 0)
+            )
+            if need_block and not confirm_create:
+                payload, status_code = build_unknown_materials_confirm_response(
+                    unknown_summary, label, preview_only=False, total_rows=len(precheck_rows)
+                )
+                return jsonify(payload), status_code
             count = 0
             skip = 0
             skip_details = []
             warnings = []
             current_order = None
             current_items = []
-            for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            for row_idx, row in enumerate(data_rows, start=2):
                 def get_val(key):
                     if key not in col_map:
                         return ''
