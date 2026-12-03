@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -51,8 +50,8 @@ import com.factory.wms.ui.theme.Background
  * AI 拍照识别三页（识别单据/识物/识物盘点）的公共采集脚手架（AI-APP-FIX-405）。
  *
  * 收敛三页各自重复的约 200 行：图片选中状态、拍照/相册双通道、错误 Snackbar、
- * 渐变头部、图片预览卡（含右上角清除）、虚线空态卡、拍照/选择图片按钮对。
- * 页面只提供头部/空态文案与结果区 content。
+ * 渐变头部、图片预览卡（含右上角清除）、拍照/选择图片按钮对。
+ * 页面提供标题、作业上下文与结果区 content。
  *
  * @param error 页面 ViewModel 的瞬态错误；非空即 Snackbar 并回调 [onClearError]
  * @param onImageChanged 图片变化（相册选中/拍照成功/点清除）后的统一回调
@@ -63,14 +62,10 @@ import com.factory.wms.ui.theme.Background
 @Composable
 fun AiCaptureScaffold(
     title: String,
-    subtitle: String,
     accent: Color,
     onBack: () -> Unit,
     error: String?,
     onClearError: () -> Unit,
-    emptyIcon: ImageVector,
-    emptyTitle: String,
-    emptySubtitle: String,
     imageContentDescription: String,
     onImageChanged: () -> Unit,
     contextContent: (@Composable () -> Unit)? = null,
@@ -111,7 +106,6 @@ fun AiCaptureScaffold(
         topBar = {
             WmsGradientHeader(
                 title = title,
-                subtitle = subtitle,
                 accent = accent,
                 onBack = onBack,
                 blueBackground = true
@@ -138,7 +132,7 @@ fun AiCaptureScaffold(
                             contentDescription = imageContentDescription,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(240.dp)
+                                .height(180.dp)
                                 .clip(RoundedCornerShape(20.dp)),
                             contentScale = ContentScale.Fit
                         )
@@ -163,41 +157,17 @@ fun AiCaptureScaffold(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                ImageSourcePicker(
-                    accent = accent,
-                    onCamera = { launchCamera() },
-                    onPick = { imagePicker.launch("image/*") },
-                    cameraLabel = "重新拍照",
-                    albumLabel = "从相册选择",
-                    hasImage = true
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-            } else {
-                // 虚线空态卡（AI-APP-FIX-405：WmsEmptyState dashedBorder）
-                WmsCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    WmsEmptyState(
-                        icon = emptyIcon,
-                        title = emptyTitle,
-                        subtitle = emptySubtitle,
-                        accentColor = accent,
-                        dashedBorder = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                ImageSourcePicker(
-                    accent = accent,
-                    onCamera = { launchCamera() },
-                    onPick = { imagePicker.launch("image/*") }
-                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
-
+            val hasImage = selectedImageUri != null
+            ImageSourcePicker(
+                accent = accent,
+                onCamera = { launchCamera() },
+                onPick = { imagePicker.launch("image/*") },
+                cameraLabel = if (hasImage) "重新拍照" else "拍照",
+                hasImage = hasImage
+            )
+            if (hasImage) Spacer(modifier = Modifier.height(8.dp))
             content(selectedImageUri, snackbarHostState)
         }
     }

@@ -47,10 +47,8 @@ import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsErrorState
 import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsOutlinedActionButton
-import com.factory.wms.ui.components.WmsPillBadge
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.components.rememberCameraLauncherWithPermission
-import com.factory.wms.ui.components.WmsSectionHeader
 import com.factory.wms.ui.components.WmsTopBar
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.archive.MaterialArchiveViewModel
@@ -117,7 +115,6 @@ fun MaterialArchiveSearchScreen(
         topBar = {
             WmsTopBar(
                 title = "物料档案",
-                subtitle = "搜索物料 · 拍照上传档案图片（最多 $MAX_IMAGES 张）",
                 onBack = onBack
             )
         }
@@ -131,7 +128,7 @@ fun MaterialArchiveSearchScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 colors = CardDefaults.cardColors(containerColor = CardBackground)
@@ -142,13 +139,6 @@ fun MaterialArchiveSearchScreen(
                         .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(
-                        Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = Primary,
-                        modifier = Modifier.size(22.dp)
-                    )
                     OutlinedTextField(
                         value = uiState.keyword,
                         onValueChange = { viewModel.onKeywordChange(it) },
@@ -187,7 +177,7 @@ fun MaterialArchiveSearchScreen(
                     FilledIconButton(
                         onClick = { viewModel.search() },
                         enabled = !uiState.isLoading,
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(48.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = Primary
@@ -222,12 +212,6 @@ fun MaterialArchiveSearchScreen(
                             ?: "共 ${uiState.materials.size} 个匹配物料",
                         style = MaterialTheme.typography.bodySmall,
                         color = OnSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        "点击进入档案图片管理",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnSurfaceSecondary
                     )
                 }
             }
@@ -267,7 +251,7 @@ fun MaterialArchiveSearchScreen(
                             icon = Icons.Outlined.Inventory2,
                             // BUG-2026-09-14-035：进入即自动加载全部，空关键字仍为空 = 档案尚无物料
                             title = if (uiState.keyword.isBlank()) "暂无物料档案" else "未找到匹配的物料",
-                            subtitle = if (uiState.keyword.isBlank()) "可先在电脑端新建物料，或按编码/名称/规格/品牌搜索" else "换个关键字试试",
+                            compact = true,
                             accentColor = Primary
                         )
                     }
@@ -277,7 +261,7 @@ fun MaterialArchiveSearchScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(uiState.materials, key = { it.id ?: it.code ?: it.hashCode() }) { material ->
                             MaterialArchiveRow(
@@ -297,7 +281,7 @@ internal fun MaterialArchiveRow(
     material: MaterialArchiveDto,
     onClick: () -> Unit
 ) {
-    WmsCard(modifier = Modifier.fillMaxWidth(), onClick = onClick, contentPadding = PaddingValues(16.dp)) {
+    WmsCard(modifier = Modifier.fillMaxWidth(), onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(material.code?.takeIf { it.isNotBlank() } ?: "编码未获取",
@@ -441,7 +425,6 @@ fun MaterialArchiveDetailScreen(
         topBar = {
             WmsTopBar(
                 title = "物料档案图片",
-                subtitle = "${material.code ?: ""} ${material.name ?: ""}".trim(),
                 onBack = onBack
             )
         }
@@ -456,32 +439,22 @@ fun MaterialArchiveDetailScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = PrimaryContainer.copy(alpha = 0.45f)
                 ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            material.code ?: "",
-                            fontWeight = FontWeight.Bold,
-                            color = Primary,
-                            fontSize = 16.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f),
-                            softWrap = true
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        WmsPillBadge(
-                            text = "${images.size}/$MAX_IMAGES 张",
-                            icon = Icons.Outlined.Photo,
-                            activeColor = Primary,
-                            active = images.isNotEmpty()
-                        )
-                    }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        material.code ?: "",
+                        fontWeight = FontWeight.Bold,
+                        color = Primary,
+                        fontSize = 16.sp,
+                        fontFamily = FontFamily.Monospace,
+                        softWrap = true
+                    )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         material.name ?: "",
@@ -500,8 +473,8 @@ fun MaterialArchiveDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = OnSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
                     if (canPrintLabels) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         WmsOutlinedActionButton(
                             text = if (uiState.printing) "打印中…" else "打印标签",
                             icon = Icons.Outlined.Print,
@@ -520,20 +493,14 @@ fun MaterialArchiveDetailScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                 ) {
-                    WmsSectionHeader(
-                        title = "上传档案图片",
-                        icon = Icons.Outlined.CameraAlt,
-                        iconTint = Primary
-                    )
                     if (!canUpload) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            "每个物料最多上传 $MAX_IMAGES 张图片，已达上限，请先删除后再上传。",
+                            "已达 $MAX_IMAGES 张上限，删除后可继续上传。",
                             style = MaterialTheme.typography.bodySmall,
                             color = Error
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -619,14 +586,14 @@ fun MaterialArchiveDetailScreen(
                     WmsEmptyState(
                         icon = Icons.Outlined.Photo,
                         title = "暂无档案图片",
-                        subtitle = if (canWriteImages) "点击上方拍照 / 选择图片上传" else "尚未登记图片",
+                        compact = true,
                         accentColor = Primary
                     )
                 }
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val cellCount = images.size + if (canUpload) 1 else 0
                     (0 until cellCount).chunked(3).forEach { row ->

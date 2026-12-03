@@ -106,7 +106,6 @@ fun DailyReportScreen(
             // AI-APP-FIX-206：统一共享顶栏（状态栏图标适配），补手动刷新入口
             WmsTopBar(
                 title = "每日报表",
-                subtitle = "采购入库 · 领料单明细",
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = { viewModel.load() }, enabled = !uiState.isLoading, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
@@ -124,7 +123,7 @@ fun DailyReportScreen(
         LazyColumn(
             modifier = Modifier.padding(padding).fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "filters") {
                 Column {
@@ -172,7 +171,7 @@ fun DailyReportScreen(
                 uiState.report?.items?.isEmpty() != false -> item(key = "empty") {
                     WmsEmptyState(icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         title = "当日暂无${uiState.reportType.label}明细",
-                        subtitle = emptyStateHint(uiState.report) ?: "可翻日期回看，或确认单据已在电脑端点「完成」")
+                        subtitle = emptyStateHint(uiState.report).orEmpty(), compact = true)
                 }
                 else -> itemsIndexed(uiState.report?.items.orEmpty(),
                     key = { index, item -> "${item.materialCode}|${item.contractNo ?: ""}|$index" }) { _, item ->
@@ -185,21 +184,17 @@ fun DailyReportScreen(
     }
 
 }
-/**
- * 空态副文案：在「当日暂无X明细」标题之外补充可行动线索；无线索时返回 null
- * （调用方给默认副文案）。诊断字段来自服务端 diagnostics，旧版后端无该节点时
- * 为 null，必须判空。
- */
+/** 没有本类型的明细时，仅展示服务端查到的未完成单据或其他类型单据。 */
 private fun emptyStateHint(report: DailyReportData?): String? {
     val diag = report?.diagnostics ?: return null
     val pending = diag.pendingOrders ?: 0
     if (pending > 0) {
-        return "今日该仓还有 $pending 张单据未完成\n（电脑端录入后需点「完成」才会计入报表）"
+        return "所选日期有 $pending 张单据未完成。"
     }
     val others = diag.otherTypeOrders?.filter { (it.orders ?: 0) > 0 }.orEmpty()
     if (others.isNotEmpty()) {
         val desc = others.joinToString("、") { "${it.businessType ?: "未填写"} ${it.orders} 单" }
-        return "今日该仓有其他类型单据：$desc\n（不在本报表统计口径内）"
+        return "其他类型单据：$desc"
     }
     return null
 }
@@ -234,7 +229,7 @@ internal fun DailyReportItemRow(
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 WmsAdaptiveRecord(
                     quantityText = "${formatQty(item.quantity)} ${item.unit}",
@@ -315,7 +310,7 @@ internal fun DailyReportSummaryContent(summary: DailyReportSummary) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val measured = measurer.measure(quantity, style = valueStyle, softWrap = false).size.width
         val inline = density.fontScale <= 1.3f && measured < with(density) { ((maxWidth - 48.dp) / 3).toPx() }
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (inline) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     SummaryCell("单据", "${summary.orderCount}", modifier = Modifier.weight(1f))

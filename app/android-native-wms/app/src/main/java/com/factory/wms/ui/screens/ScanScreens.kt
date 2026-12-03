@@ -117,7 +117,6 @@ fun InboundScreen(
         // 进错了页面（现场反馈）。统一为业务动作名，与 Tab 一致；
         // "扫码"只作为其中一种录入方式出现在按钮文案里。
         title = "入库",
-        subtitle = "扫码或手动添加物料，完成入库",
         gradient = CardBlue,
         onBack = onBack,
         scanLines = uiState.scanLines,
@@ -328,8 +327,7 @@ fun InboundScreen(
                     if (uiState.inboundRemark.isNotBlank()) {
                         add("备注：${uiState.inboundRemark}" to 2)
                     }
-                    add("共 ${uiState.scanLines.size} 种物料，数量 ${formatQuantity(uiState.totalQuantity)}" to Int.MAX_VALUE)
-                    if (wh != null) add("确认提交入库？" to 1)
+                    add("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}" to Int.MAX_VALUE)
                 }
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     lines.forEach { (line, maxLines) ->
@@ -446,7 +444,6 @@ fun OutboundScreen(
         // 该页入口更多：扫码、手动添加、语音建单、首页/概览下钻，
         // 写死"扫码"会与"手工添加"的实际路径矛盾。
         title = "出库",
-        subtitle = "扫码或手动添加物料，完成出库",
         gradient = CardGreen,
         onBack = onBack,
         scanLines = uiState.scanLines,
@@ -706,7 +703,7 @@ fun OutboundScreen(
                     // BUG-2026-09-18-011：随按钮文案一并统一为「确认出库」。
                     // 原句「…确认提交出库？」与弹窗标题/主按钮的「确认出库」不同词，
                     // 同一屏出现"提交出库/确认出库"两套说法。
-                    Text("共 ${uiState.scanLines.size} 种物料，数量 ${formatQuantity(uiState.totalQuantity)}，确认出库？")
+                    Text("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}")
                     if (uiState.outboundRemark.isNotBlank()) Text("备注：${uiState.outboundRemark}")
                     ScanConfirmationLines(uiState.scanLines)
                     // 2026-09-12：展示所选领料部门/领料人，提交前最后确认
@@ -836,7 +833,6 @@ fun StockQueryScreen(
         topBar = {
             WmsGradientHeader(
                 title = "查库存",
-                subtitle = "输入关键词或扫描条码查询库存",
                 accent = CardOrange,
                 onBack = onBack
             )
@@ -1066,7 +1062,6 @@ fun StockQueryScreen(
                         WmsEmptyState(
                             icon = Icons.Outlined.Warehouse,
                             title = if (uiState.warehousesLoading) "正在加载查询仓库" else "请选择查询仓库",
-                            subtitle = "选仓后可输入关键词或扫描条码",
                             accentColor = CardOrange,
                             compact = true
                         )
@@ -1074,15 +1069,14 @@ fun StockQueryScreen(
                         WmsEmptyState(
                             icon = Icons.Outlined.Search,
                             title = "未找到包含「$manualCode」的物料",
-                            subtitle = "支持名称/规格/品牌模糊匹配，换个关键词试试",
+                            subtitle = "换个名称或编码试试",
                             accentColor = CardOrange,
                             compact = true
                         )
                     } else {
                         WmsEmptyState(
                             icon = Icons.Outlined.Search,
-                            title = "输入或扫描物料编码",
-                            subtitle = "支持名称、规格、品牌搜索",
+                            title = "待查询",
                             accentColor = CardOrange,
                             compact = true
                         )
@@ -1424,7 +1418,7 @@ private fun StockListSection(
             OutlinedTextField(
                 value = uiState.stockListKeyword,
                 onValueChange = onKeywordChange,
-                placeholder = { Text("输入编码/名称/规格筛选，留空看全部") },
+                placeholder = { Text("编码 / 名称 / 规格") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
@@ -1576,8 +1570,8 @@ private fun StockListSection(
             ) {
                 WmsEmptyState(
                     icon = Icons.Outlined.Search,
-                    title = "输入关键字或留空查询该仓全部物料",
-                    subtitle = "结果按仓库口径显示账面库存，可滚动分页加载",
+                    title = "暂无查询结果",
+                    compact = true,
                     accentColor = CardOrange
                 )
             }
@@ -1830,7 +1824,6 @@ fun StocktakeScreen(
         // 该页同样支持扫码、手工输入与"识物盘点"，且入口来自盘点单/首页，
         // 标题写"扫码"与 HomeScreen 的"盘点"入口语感不一致。
         title = "盘点",
-        subtitle = "扫码或手动录入实际库存，生成盘点差异",
         gradient = CardPurple,
         onBack = onBack,
         scanLines = uiState.scanLines,
@@ -2026,7 +2019,7 @@ fun StocktakeScreen(
                     co == null -> "尚未选择盘点单，请先选择进行中的盘点单（电脑端创建后此处选择）"
                     else -> "盘点仓库：${wh.code} ${wh.name.orEmpty()}\n" +
                         "盘点单：${co.checkNo}\n" +
-                        "共 ${uiState.scanLines.size} 种物料，确认提交盘点？"
+                        "${uiState.scanLines.size} 行盘点明细"
                 }
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(base)
@@ -2039,7 +2032,7 @@ fun StocktakeScreen(
                     ) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "⚠️ 未填写盘点库位：若盘点结果存在差异，服务端将要求补填库位",
+                            "存在盘点差异时需补填库位",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -2068,7 +2061,7 @@ private fun CheckOrderSelectorCard(
             order.itemCount?.let { "已录 $it 行" }
         ).joinToString(" · ")
         ordersEmpty -> "该仓库暂无进行中的盘点单，请先在电脑端创建"
-        else -> "盘点结果将统一记录到该盘点单"
+        else -> "请选择盘点单"
     }
     Card(
         onClick = onClick,
@@ -2161,7 +2154,7 @@ private fun CheckOrderPickerDialog(
                     Modifier.verticalScroll(rememberScrollState())
                 ) {
                     Text("该仓库暂无进行中的盘点单。")
-                    Text("请先在电脑端「盘点管理」创建盘点单后再盘，所有盘点结果将统一记录到该单。")
+                    Text("请先在电脑端「盘点管理」创建盘点单。")
                 }
                 else -> Column(
                     Modifier.verticalScroll(rememberScrollState())

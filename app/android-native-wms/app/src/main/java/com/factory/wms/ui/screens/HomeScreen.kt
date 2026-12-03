@@ -27,6 +27,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.factory.wms.ui.components.WmsQuantityText
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -286,9 +289,19 @@ internal fun HomeWorkbench(
                         labelStyle = MaterialTheme.typography.titleLarge
                     )
                 }
-                if (LocalDensity.current.fontScale < 1.6f) {
-                    Image(painterResource(R.drawable.warehouse_model), contentDescription = null,
-                        modifier = Modifier.width(108.dp).height(66.dp))
+            }
+            Surface(color = CardBackground, shape = MaterialTheme.shapes.medium) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HomeMetricTile(
+                        "待处理单据", if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
+                        Primary.readableOn(CardBackground), { onNavigate(Screen.OverviewOrders) }, Modifier.weight(1f)
+                    )
+                    HomeMetricTile(
+                        "库存告警", dashboard?.alertCount?.toString() ?: "—",
+                        if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
+                        { onNavigate(Screen.OverviewAlerts) }, Modifier.weight(1f)
+                    )
                 }
             }
             HorizontalDivider(color = OnPrimary.copy(alpha = 0.22f))
@@ -317,28 +330,13 @@ internal fun HomeWorkbench(
             if (dashboard == null) {
                 if (isLoading) DashboardOverviewSkeleton() else DashboardOverviewError(onRetry = onRetry)
             }
-            Surface(color = CardBackground, shape = MaterialTheme.shapes.medium) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HomeMetricTile(
-                        "待处理单据",
-                        if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
-                        OnSurface, { onNavigate(Screen.OverviewOrders) }, Modifier.weight(1f)
-                    )
-                    HomeMetricTile(
-                        "库存告警", dashboard?.alertCount?.toString() ?: "—",
-                        if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurface,
-                        { onNavigate(Screen.OverviewAlerts) }, Modifier.weight(1f)
-                    )
-                }
-            }
             HomeCollapsibleSection("开始作业", true) {
                 HomeTileGrid(cards.take(4).filter { caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
-            HomeCollapsibleSection("查询与报表", true) {
+            HomeCollapsibleSection("查询与报表", false) {
                 HomeTileGrid(cards.subList(8, 13).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
-            HomeCollapsibleSection("资料与工具", true) {
+            HomeCollapsibleSection("资料与工具", false) {
                 HomeTileGrid((cards.subList(4, 8) + cards.last()).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             Spacer(Modifier.height(8.dp))
@@ -378,7 +376,8 @@ private fun HomeCollapsibleSection(
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .clickable(onClickLabel = if (expanded) "收起$title" else "展开$title") { expanded = !expanded }
+                    .clickable(role = Role.Button, onClickLabel = if (expanded) "收起$title" else "展开$title") { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -387,7 +386,7 @@ private fun HomeCollapsibleSection(
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold, color = OnSurface)
                 Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "收起" else "展开", tint = OnSurfaceVariant,
+                    contentDescription = null, tint = OnSurfaceVariant,
                     modifier = Modifier.size(20.dp))
             }
             if (expanded) {

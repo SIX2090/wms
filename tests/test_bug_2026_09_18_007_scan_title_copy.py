@@ -10,7 +10,7 @@
 把一种录入手式写进业务页标题，对另外几种入口就是错的。
 
 修复契约（R6：同根因消费点必须一次修干净，不留下游第二套口径）：
-    T1 三个扫描页标题为业务动作名（入库/出库/盘点），副标题说明录入方式；
+    T1 三个扫描页标题为业务动作名（入库/出库/盘点），入口按钮说明录入方式；
     T2 Screen.kt 的路由标题同步（这是本页之外第二套标题口径）；
     T3 底部 Tab 与首页功能卡与 Screen 标题一致，不留跨页口径分裂；
     T4 登录页功能范围陈述不再只把"扫码"挂在入库上；
@@ -37,14 +37,14 @@ login_src = LOGIN.read_text(encoding="utf-8")
 
 
 def test_scan_page_titles_are_action_names():
-    """T1：三个页面标题去掉「扫码」前缀，副标题补回录入手式。"""
+    """T1：页面以业务动作命名，扫码和手工入口均可见。"""
     assert 'title = "入库",' in screens_src
     assert 'title = "出库",' in screens_src
     assert 'title = "盘点",' in screens_src
-    # 副标题必须说明支持扫码与手动，信息不丢失
-    assert 'subtitle = "扫码或手动添加物料，完成入库",' in screens_src
-    assert 'subtitle = "扫码或手动添加物料，完成出库",' in screens_src
-    assert 'subtitle = "扫码或手动录入实际库存，生成盘点差异",' in screens_src
+    base = (SRC / "ui/screens/ScanScreenBase.kt").read_text(encoding="utf-8")
+    assert 'text = "扫码添加", onClick = startScan' in base
+    assert 'text = "手动添加",' in base and 'onClick = onShowScanner' in base
+    assert screens_src.count('ScanScreenBase(') == 3
     # 标题里不得再出现写死的扫码
     assert 'title = "扫码入库"' not in screens_src
     assert 'title = "扫码出库"' not in screens_src
@@ -73,7 +73,8 @@ def test_bottom_tab_and_home_card_consistent():
 
 def test_login_scope_text_not_scan_only():
     """T4：登录页功能范围陈述不再把"扫码"只挂在入库上。"""
-    assert '"入库 · 出库 · 盘点 · 识物"' in login_src
+    assert 'Text("仓库工作台"' in login_src
+    assert 'WmsPrimaryButton("登录"' in login_src
     assert '"扫码入库 · 出库 · 盘点 · 识物"' not in login_src
 
 

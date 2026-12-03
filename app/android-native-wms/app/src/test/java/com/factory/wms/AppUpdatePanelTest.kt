@@ -6,6 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.test.core.app.ApplicationProvider
 import com.factory.wms.ui.theme.WmsTheme
 import com.factory.wms.update.*
@@ -26,6 +29,28 @@ import org.robolectric.annotation.Config
 class AppUpdatePanelTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun connectionClosedShowsManualDownloadAndOpensWarehouseAddress() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val downloads = UpdateDownloadClient(UpdateDownloadClient.client().newBuilder().addInterceptor {
+            throw java.io.IOException("connection closed")
+        }.build())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val manager = AppUpdateManager(context, downloads = downloads, scope = scope, io = Dispatchers.Unconfined)
+        var opened = ""
+        val handler = object : UriHandler { override fun openUri(uri: String) { opened = uri } }
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            controller.get().setContent {
+                CompositionLocalProvider(LocalUriHandler provides handler) { WmsTheme { AppUpdatePanel(manager) } }
+            }
+            compose.onNodeWithText("手动下载").assertDoesNotExist()
+            compose.onNodeWithText("检查更新").performClick()
+            compose.onNodeWithText("更新未完成：未能连接更新服务，请重试或使用手动下载").assertIsDisplayed()
+            compose.onNodeWithText("手动下载").performClick()
+            assertEquals("https://gd2026.top/mobile/app", opened)
+        } finally { scope.cancel(); disposeComposeActivity(controller) }
+    }
+
     @Test fun checkButtonExecutesRealManagerAndDisplaysResultWithoutNetworkOrDatabase() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
@@ -43,6 +68,8 @@ class AppUpdatePanelTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         try {
             controller.get().setContent { WmsTheme { AppUpdatePanel(manager) } }
+            assertEquals("", manager.state.value.message)
+            compose.onNodeWithText("自动检查并下载已验收版本").assertDoesNotExist()
             compose.onNodeWithText("检查更新").assertIsEnabled().performClick()
             compose.onNodeWithText("暂无已验收的更新，当前版本仍可使用").assertIsDisplayed()
             assertEquals(1, checks)

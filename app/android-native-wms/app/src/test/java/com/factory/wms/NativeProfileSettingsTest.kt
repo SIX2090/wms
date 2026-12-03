@@ -72,6 +72,7 @@ class NativeProfileSettingsTest {
         }
     }
     @Test fun fullRowsToggleIndependentlyAndPersist() {
+        compose.onNodeWithText("版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
         compose.onNodeWithText("扫码提示音").performScrollTo().assertIsOn().performClick()
         compose.runOnIdle { assertFalse(ScanFeedback.soundEnabled); assertTrue(ScanFeedback.vibrationEnabled) }
         compose.onNodeWithText("扫码震动").performScrollTo().assertIsOn().performClick()

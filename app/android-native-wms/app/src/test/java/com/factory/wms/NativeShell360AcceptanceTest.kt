@@ -98,8 +98,8 @@ class NativeShell360AcceptanceTest(private val scale: Float, private val dark: B
             assertTrue("Tab label clipped below bar: $label", b.bottom <= bar.bottom + 1.dp)
             node.assertIsDisplayed()
         }
-        val iconCenters = listOf("首页", "入库", "出库", "查库存", "我的").map { label ->
-            val bounds = compose.onNodeWithContentDescription(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val iconCenters = listOf(Screen.Home, Screen.Inbound, Screen.Outbound, Screen.StockQuery, Screen.Profile).map { tab ->
+            val bounds = compose.onNodeWithTag("tab-icon-${tab.route}", useUnmergedTree = true).getUnclippedBoundsInRoot()
             (bounds.top.value + bounds.bottom.value) / 2f
         }
         assertTrue("Navigation icons should share a baseline", iconCenters.max() - iconCenters.min() <= 1f)

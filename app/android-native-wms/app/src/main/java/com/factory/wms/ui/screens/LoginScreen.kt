@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import com.factory.wms.BuildConfig
@@ -63,17 +62,14 @@ internal fun LoginForm(initialBaseUrl: String, isLoading: Boolean, modifier: Mod
         if (loginEnabled) onLogin(username, password, baseUrl)
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()
-        .padding(horizontal = 16.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        .padding(horizontal = 16.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         WmsIdentityPanel(Modifier.widthIn(max = 480.dp)) {
-            Text("WMS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = OnPrimary)
-            Text("仓库工作台", style = MaterialTheme.typography.headlineLarge, color = OnPrimary)
-            Text("入库 · 出库 · 盘点 · 识物", style = MaterialTheme.typography.bodyMedium, color = OnPrimary)
+            Text("仓库工作台", style = MaterialTheme.typography.headlineSmall, color = OnPrimary)
         }
         Surface(modifier = Modifier.widthIn(max = 480.dp), color = CardBackground,
             border = androidx.compose.foundation.BorderStroke(1.dp, BorderSoft), shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("登录工作台", style = MaterialTheme.typography.titleLarge)
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(username, { username = it }, label = { Text("用户名") },
                     leadingIcon = { Icon(Icons.Outlined.Person, null) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
@@ -98,15 +94,14 @@ internal fun LoginForm(initialBaseUrl: String, isLoading: Boolean, modifier: Mod
                 }
                 // 保留服务器可配置能力，收起不清空地址，也不保存或更改真实账号凭据。
                 if (showConnection) {
-                    OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("服务器地址") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true, shape = MaterialTheme.shapes.medium,
-                        supportingText = { if (baseUrl.isNotBlank()) Text(baseUrl, softWrap = true) },
+                    OutlinedTextField(baseUrl, { baseUrl = it.filterNot { ch -> ch == '\n' || ch == '\r' } },
+                        label = { Text("服务器地址") }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }))
                 }
             }
         }
-        Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium,
+        Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelLarge,
             color = OnSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }

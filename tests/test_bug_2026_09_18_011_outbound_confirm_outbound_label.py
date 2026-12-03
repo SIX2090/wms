@@ -102,9 +102,9 @@ def test_t3_dialog_copy_aligned():
     # 弹窗标题
     assert re.search(r'title\s*=\s*"确认出库"', body), \
         '弹窗标题不是「确认出库」'
-    # 弹窗正文：应为「…，确认出库？」
-    assert re.search(r'Text\("共 \$\{uiState\.scanLines\.size\} 种物料[^"]*确认出库？"\)', body), \
-        '弹窗正文未统一为「确认出库？」'
+    # 按钮已经给出动作，正文提供决定所需的实际行数与数量。
+    assert 'Text("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}")' in body
+    assert 'ScanConfirmationLines(uiState.scanLines)' in body
     assert '确认提交出库' not in body, '弹窗正文仍是「确认提交出库」'
     # 主按钮
     assert re.search(r'confirmLabel\s*=\s*"确认出库"', body), \

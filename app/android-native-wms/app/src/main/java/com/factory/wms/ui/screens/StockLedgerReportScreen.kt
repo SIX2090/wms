@@ -134,7 +134,6 @@ fun StockLedgerReportScreen(
             // AI-APP-FIX-401：自绘 TopAppBar → 统一 WmsTopBar（含状态栏图标处理）
             WmsTopBar(
                 title = "库存台账",
-                subtitle = "单物料流水 · 按仓展示",
                 onBack = onBack
             )
         }
@@ -148,7 +147,7 @@ fun StockLedgerReportScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item(key = "filters") {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -185,15 +184,10 @@ fun StockLedgerReportScreen(
                                     val m = uiState.selectedMaterial
                                     if (m == null) {
                                         Text(
-                                            "点击选择物料",
+                                            "请先选择物料",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             color = Primary
-                                        )
-                                        Text(
-                                            "库存台账按单一物料查询",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     } else {
                                         Text(
@@ -314,15 +308,6 @@ fun StockLedgerReportScreen(
                     }
                 }
                 when {
-                    uiState.selectedMaterial == null && !uiState.isLoading -> item {
-                        // 引导空态：台账按单一物料查询，先选物料
-                        WmsEmptyState(
-                            icon = Icons.AutoMirrored.Outlined.MenuBook,
-                            title = "请先选择物料",
-                            subtitle = "点击上方卡片搜索并选择物料，查看它的库存流水账",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                     // AI-APP-FIX-202：首屏（列表为空）转圈 → 骨架列表
                     uiState.isLoading && uiState.items.isEmpty() -> item {
                         WmsListSkeleton(modifier = Modifier.fillMaxWidth())
@@ -336,11 +321,11 @@ fun StockLedgerReportScreen(
                             onRetry = { viewModel.refreshWithWarehouses() }
                         )
                     }
-                    uiState.queried && uiState.items.isEmpty() -> item {
+                    uiState.selectedMaterial != null && uiState.queried && uiState.items.isEmpty() -> item {
                         WmsEmptyState(
                             icon = Icons.AutoMirrored.Outlined.MenuBook,
                             title = "该范围内无库存流水",
-                            subtitle = "可换个仓库/物料，或点「全部流水」扩大范围",
+                            compact = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -643,7 +628,7 @@ internal fun StockLedgerItemRow(item: StockLedgerItem, locationEnabled: Boolean 
         Column(
             modifier = Modifier
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // 单据类型 + 单号（台账溯源主信息）
@@ -716,7 +701,7 @@ internal fun StockLedgerItemRow(item: StockLedgerItem, locationEnabled: Boolean 
 internal fun LedgerSummaryContent(summary: StockLedgerSummary) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LedgerSummaryCell("期初", formatQty(summary.openingBalance), modifier = Modifier.weight(1f))

@@ -70,7 +70,7 @@ def test_scan_screen_base_dialog_supports_keyword():
 
     # 输入框提示已改为可搜名称/规格/品牌
     assert "物料编码 / 名称 / 规格 / 品牌" in src, "输入框 label 未更新为多字段提示"
-    assert "输入物料编码，或搜索名称、规格、品牌" in src, "输入框 placeholder 未说明搜索字段"
+    assert "输入物料编码，或搜索名称、规格、品牌" not in src, "相同搜索字段不应在一处重复提示"
 
     # 候选列表渲染 + 点选回填
     assert "materialSuggestions.forEachIndexed" in src, "弹窗未渲染候选列表"
@@ -119,7 +119,7 @@ def test_all_four_callers_wire_keyword_search():
     assert "heightIn(max = 220.dp)" in opening, "期初候选区未限高"
     assert "viewModel.clearMaterialSuggestions()" in opening, "期初未在关闭时清空候选"
     assert "物料编码 / 名称 / 规格 / 品牌" in opening, "期初输入框 label 未更新"
-    assert "输入物料编码，或搜索名称、规格、品牌" in opening, "期初手动添加提示未说明搜索字段"
+    assert "输入物料编码，或搜索名称、规格、品牌" not in opening, "期初检索标签已列出搜索字段"
 
 
 def test_opening_viewmodel_has_suggestion_state_and_debounce():

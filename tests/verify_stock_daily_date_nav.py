@@ -68,7 +68,10 @@ check("T3d 历史日期数据截至显示（generatedAt 空时 --:--）", 'uiSta
 check("T4 空态主文案为「该仓当天无结存物料」", "该仓当天无结存物料" in screen)
 
 # T5 文案对齐
-check("T5a 页头副标题「各物料每日结存 · 按仓展示」", "各物料每日结存 · 按仓展示" in screen)
+check("T5a 库存日报直接显示所选日期和仓库", 'title = "库存日报"' in screen
+      and '各物料每日结存 · 按仓展示' not in screen
+      and 'WmsDateNavRow(' in screen and 'date = uiState.date' in screen
+      and 'WarehouseSelector(' in screen and 'selectedId = uiState.selectedWarehouseId' in screen)
 # BUG-2026-09-26-001：首页卡片副标题已精简为「按仓每日结存」（3 列紧凑网格下
 # 原长文案必然被 Ellipsis 截断）。此处同步更新断言以匹配新文案。
 check("T5b 首页卡片副标题「按仓每日结存」", "按仓每日结存" in home)

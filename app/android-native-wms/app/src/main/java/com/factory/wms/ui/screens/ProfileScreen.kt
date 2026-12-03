@@ -137,12 +137,20 @@ fun ProfileScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            ProfileSectionCard("版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") {
+                appUpdates?.let { AppUpdatePanel(it) }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
             // ── 服务器信息 ──
             ProfileSectionCard("服务器信息") {
-                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
-                    SelectionContainer(Modifier.fillMaxWidth()) {
-                        Text(uiState.baseUrl, modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.bodyMedium, softWrap = true)
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SelectionContainer {
+                            Text(uiState.baseUrl, modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.bodyMedium, softWrap = true)
+                        }
                     }
                     TextButton(onClick = {
                         val copied = runCatching {
@@ -151,7 +159,7 @@ fun ProfileScreen(
                         }.isSuccess
                         scope.launch { snackbar.showSnackbar(if (copied) "服务器地址已复制" else "复制失败，请长按地址复制") }
                     }, enabled = uiState.baseUrl.isNotBlank(),
-                        modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
+                        modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = null)
                         Spacer(Modifier.width(4.dp)); Text("复制")
                     }
@@ -162,28 +170,13 @@ fun ProfileScreen(
 
             // ── 扫码设置（AI-MOB-SCAN-UX-01）──
             ProfileSectionCard("扫码设置") {
-                Text("用于连续扫码时的操作反馈", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
                 ProfileToggleRow(icon = Icons.AutoMirrored.Outlined.VolumeUp, label = "扫码提示音",
-                    description = "区分成功与失败", checked = scanSoundEnabled,
+                    checked = scanSoundEnabled,
                     onCheckedChange = { value -> scanSoundEnabled = value; ScanFeedback.setSoundEnabled(context, value) })
                 ProfileToggleRow(icon = Icons.Outlined.Vibration, label = "扫码震动",
-                    description = "区分成功与失败", checked = scanVibrationEnabled,
+                    checked = scanVibrationEnabled,
                     onCheckedChange = { value -> scanVibrationEnabled = value; ScanFeedback.setVibrationEnabled(context, value) },
                     showDivider = false)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // ── 应用信息 ──
-            ProfileSectionCard("应用信息") {
-                ProfileRow(
-                    icon = Icons.Outlined.Info,
-                    label = "版本",
-                    value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    showDivider = false
-                )
-                appUpdates?.let { AppUpdatePanel(it) }
             }
 
             if (BuildConfig.VOICE_UI_ENABLED) {
@@ -339,7 +332,6 @@ private fun ProfileSectionCard(
 private fun ProfileToggleRow(
     icon: ImageVector,
     label: String,
-    description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     showDivider: Boolean = true
@@ -363,20 +355,8 @@ private fun ProfileToggleRow(
                 Icon(icon, null, tint = OnSurfaceVariant, modifier = Modifier.size(18.dp))
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                // 副标题说明"开了会怎样"——只有开关没有说明，用户不敢乱动
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(modifier = Modifier.width(8.dp))
             Switch(checked = checked, onCheckedChange = null)
         }

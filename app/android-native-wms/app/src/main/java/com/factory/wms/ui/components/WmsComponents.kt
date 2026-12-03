@@ -160,7 +160,7 @@ fun WmsTopBar(
 @Composable
 fun WmsGradientHeader(
     title: String,
-    subtitle: String?,
+    subtitle: String? = null,
     accent: Color,
     onBack: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -170,7 +170,7 @@ fun WmsGradientHeader(
         else accent.copy(alpha = 0.05f).compositeOver(MaterialTheme.colorScheme.surface)
     StatusBarIconEffect(darkIcons = headerColor.luminance() > 0.5f)
     Surface(color = headerColor) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp)
+        Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = if (subtitle.isNullOrBlank()) 56.dp else 64.dp)
             .padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
                 IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
@@ -230,7 +230,7 @@ fun WmsCard(
 fun WmsEmptyState(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     modifier: Modifier = Modifier,
     accentColor: Color = Primary,
     /** AI-APP-FIX-405：AI 采集页空态的虚线圆角图标井样式（替代圆环井）。 */
@@ -277,14 +277,16 @@ fun WmsEmptyState(
             fontWeight = FontWeight.SemiBold,
             color = OnSurface
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = OnSurfaceVariant,
-            textAlign = TextAlign.Center,
-            lineHeight = if (dashedBorder) 20.sp else androidx.compose.ui.unit.TextUnit.Unspecified
-        )
+        if (subtitle.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = OnSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = if (dashedBorder) 20.sp else androidx.compose.ui.unit.TextUnit.Unspecified
+            )
+        }
     }
 }
 

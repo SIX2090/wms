@@ -59,7 +59,8 @@ class NativeArchiveImagesTest(private val scale: Float, private val dark: Boolea
     @Test fun readOnlyAccountKeepsPhotosAndLosesAllWriteActions() {
         compose.runOnIdle { mayWrite = false }
         compose.onNodeWithText("物料图片 4/5").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("上传档案图片").assertDoesNotExist()
+        compose.onNodeWithText("拍照上传").assertDoesNotExist()
+        compose.onNodeWithText("相册上传").assertDoesNotExist()
         compose.onNodeWithText("添加图片").assertDoesNotExist()
         compose.onNodeWithText("打印标签").assertDoesNotExist()
         compose.onAllNodesWithContentDescription("删除", useUnmergedTree = true).assertCountEquals(0)
@@ -80,8 +81,9 @@ class NativeArchiveImagesTest(private val scale: Float, private val dark: Boolea
         compose.onNodeWithText("相册上传").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("打印标签").performScrollTo().assertIsDisplayed()
     }
-    @Test fun materialCodeRemainsFullyReadableBesideImageCount() {
+    @Test fun materialCodeAppearsOnceAndRemainsFullyReadable() {
         val code = "WL-000238-LONG-CODE-2026-EXTRA"
+        compose.onAllNodesWithText(code, substring = true, useUnmergedTree = true).assertCountEquals(1)
         val node = compose.onNodeWithText(code, useUnmergedTree = true).performScrollTo()
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

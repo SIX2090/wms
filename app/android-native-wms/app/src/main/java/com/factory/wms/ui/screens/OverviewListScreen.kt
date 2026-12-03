@@ -91,9 +91,8 @@ fun OverviewListScreen(
         topBar = {
             WmsGradientHeader(
                 title = if (target == OverviewTarget.ALERT) "库存告警" else "待处理单据",
-                subtitle = buildString {
-                    append(if (target == OverviewTarget.ALERT) "达到或低于安全库存的物料" else "待处理的出入库单")
-                    if (warehouseName.isNotBlank()) append(" · $warehouseName")
+                subtitle = warehouseName.ifBlank {
+                    if (warehouseId.isBlank()) "请选择仓库" else "仓库 ID $warehouseId"
                 },
                 accent = accent,
                 onBack = onBack
@@ -251,7 +250,7 @@ private fun AlertList(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            "共 ${state.total} 项达到或低于安全库存",
+            "达到或低于安全库存 · ${state.total} 项",
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -293,10 +292,10 @@ internal fun AlertRow(item: AlertItemDto, accent: Color) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Outlined.WarningAmber, contentDescription = null,
                     tint = accent.readableOn(CardBackground), modifier = Modifier.size(20.dp))
-                Text("库存告警 · 缺口", fontSize = 14.sp, color = accent.readableOn(CardBackground))
+                Text("缺口", fontSize = 14.sp, color = accent.readableOn(CardBackground))
+                Text(value(item.gap), modifier = Modifier.weight(1f), fontSize = 20.sp, fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold, color = accent.readableOn(CardBackground), softWrap = true)
             }
-            Text(value(item.gap), modifier = Modifier.fillMaxWidth(), fontSize = 20.sp, fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold, color = accent.readableOn(CardBackground), softWrap = true)
             Text("现有 ${value(item.stock)}  /  安全库存 ${value(safetyStock)}", fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
         }
@@ -338,7 +337,7 @@ private fun OrderList(
             WmsEmptyState(
                 icon = Icons.Outlined.Inbox,
                 title = "当前筛选下没有单据",
-                subtitle = "换个状态筛选试试",
+                subtitle = "",
                 accentColor = accent
             )
         }

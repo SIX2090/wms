@@ -117,7 +117,6 @@ fun StockDailyReportScreen(
             // AI-APP-FIX-401：自绘 TopAppBar → 统一 WmsTopBar
             WmsTopBar(
                 title = "库存日报",
-                subtitle = "各物料每日结存 · 按仓展示",
                 onBack = onBack
             )
         }
@@ -224,11 +223,7 @@ fun StockDailyReportScreen(
                         WmsEmptyState(
                             icon = Icons.Outlined.Inventory2,
                             title = if (uiState.keyword.isBlank()) "该仓当天无结存物料" else "未找到匹配物料",
-                            subtitle = if (uiState.keyword.isBlank()) {
-                                "该仓没有库存大于 0 的物料\n（可换个仓库，或翻日期回看历史结存）"
-                            } else {
-                                "「${uiState.keyword}」在该仓无匹配，换个关键词试试"
-                            },
+                            compact = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -295,7 +290,7 @@ internal fun StockDailyItemRow(item: StockDailyItem) {
         Column(
             modifier = Modifier
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             WmsAdaptiveRecord(
                 quantityText = "${formatQty(item.stock)} ${item.unit.orEmpty()}".trim(),
@@ -357,7 +352,7 @@ internal fun StockDailyItemRow(item: StockDailyItem) {
 internal fun StockDailySummaryContent(summary: StockDailySummary) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StockDailySummaryCell("物料", "${summary.totalMaterials}", modifier = Modifier.weight(1f))

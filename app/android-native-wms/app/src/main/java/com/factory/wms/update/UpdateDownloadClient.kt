@@ -2,6 +2,7 @@ package com.factory.wms.update
 
 import com.google.gson.JsonParser
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,10 +13,26 @@ import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
+internal const val MANUAL_UPDATE_URL = "https://gd2026.top/mobile/app"
+private const val MIRROR = "https://gd2026.top/mobile/updates/"
+private val stableTag = Regex("android-mobile-stable-v([1-9][0-9]*)-([0-9a-f]{40})")
+private val mirrorPath = Regex("channel\\.json|${stableTag.pattern}/update\\.json|[0-9a-f]{64}\\.apk")
+
+private class TransferFailure(val failure: IOException) : IOException(failure)
+
+private inline fun <T> transfer(action: () -> T): T = try {
+    action()
+} catch (error: IOException) {
+    throw TransferFailure(error)
+}
+
 /** Deliberately independent of RetrofitClient, its tokens, cookie jar and interceptors. */
 internal class UpdateDownloadClient(private val calls: Call.Factory = client()) {
-    private fun response(address: String): Response {
-        var url = checkedUpdateUrl(address)
+    private fun response(address: String, mirror: Boolean = false): Response {
+        var url = if (mirror) {
+            require(address.startsWith(MIRROR) && mirrorPath.matches(address.removePrefix(MIRROR))) { "更新备用地址无效" }
+            address.toHttpUrl()
+        } else checkedUpdateUrl(address)
         repeat(6) {
             val response = calls.newCall(Request.Builder().url(url)
                 .header("Accept", if (url.host == "api.github.com")
@@ -24,6 +41,7 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
             if (response.code in listOf(301, 302, 303, 307, 308)) {
                 val next = response.header("Location")
                 response.close()
+                require(!mirror) { "备用更新地址发生跳转，请联系管理员" }
                 url = checkedUpdateUrl(requireNotNull(next?.let { url.resolve(it)?.toString() }) {
                     "更新下载跳转无效"
                 })
@@ -44,7 +62,7 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
         throw IOException("更新下载跳转次数过多")
     }
 
-    private fun json(address: String): String = response(address).use { response ->
+    private fun json(address: String, mirror: Boolean = false): String = response(address, mirror).use { response ->
         val stream = requireNotNull(response.body).byteStream()
         val bytes = stream.readBytesLimited(1024 * 1024)
         bytes.toString(Charsets.UTF_8)
@@ -52,22 +70,27 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
 
     fun latest(): UpdateRelease? {
         try {
-            return retryConnection {
-                val pointer = JsonParser.parseString(json(UPDATE_CHANNEL)).asJsonObject
-                val tag = pointer["tag"].asString
-                val match = requireNotNull(Regex("android-mobile-stable-v([1-9][0-9]*)-([0-9a-f]{40})")
-                    .matchEntire(tag)) { "更新清单未指向稳定版本" }
-                val metadata = UpdateRelease.parse(json(
-                    "https://github.com/$UPDATE_REPO/releases/download/$tag/update.json"))
-                require(metadata.tag == tag && metadata.versionCode == match.groupValues[1].toLong() &&
-                    metadata.commitSha == match.groupValues[2]) { "稳定版本来源不匹配" }
-                metadata
-            }
+            return retryConnection { staticRelease(mirror = false) }
         } catch (_: IOException) {
             // Older deployments may not have public files yet. Keep the original
             // immutable-record query as a transport fallback, never a candidate/latest alias.
         }
-        return retryConnection { latestFromApi() }
+        return try {
+            retryConnection { latestFromApi() }
+        } catch (_: IOException) {
+            retryConnection { staticRelease(mirror = true) }
+        }
+    }
+
+    private fun staticRelease(mirror: Boolean): UpdateRelease {
+        val pointer = json(if (mirror) MIRROR + "channel.json" else UPDATE_CHANNEL, mirror)
+        val tag = JsonParser.parseString(pointer).asJsonObject["tag"].asString
+        val match = requireNotNull(stableTag.matchEntire(tag)) { "更新清单未指向稳定版本" }
+        val base = if (mirror) MIRROR else "https://github.com/$UPDATE_REPO/releases/download/"
+        val metadata = UpdateRelease.parse(json("${base}${tag}/update.json", mirror))
+        require(metadata.tag == tag && metadata.versionCode == match.groupValues[1].toLong() &&
+            metadata.commitSha == match.groupValues[2]) { "稳定版本来源不匹配" }
+        return metadata
     }
 
     private fun latestFromApi(): UpdateRelease? {
@@ -76,7 +99,7 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
             .asJsonArray
         val tags = refs.mapNotNull { entry ->
             val ref = entry.asJsonObject["ref"].asString.removePrefix("refs/tags/")
-            Regex("android-mobile-stable-v([1-9][0-9]*)-([0-9a-f]{40})").matchEntire(ref)
+            stableTag.matchEntire(ref)
                 ?.let { Triple(it.groupValues[1].toLong(), ref, it.groupValues[2]) }
         }.sortedByDescending { it.first }
         for ((code, tag, sha) in tags) {
@@ -91,14 +114,23 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
     }
 
     fun download(release: UpdateRelease, destination: File, progress: (Int) -> Unit) {
-        retryConnection { downloadOnce(release, destination, progress) }
+        try {
+            retryConnection { downloadOnce(release, destination, progress, mirror = false) }
+        } catch (_: TransferFailure) {
+            try {
+                retryConnection { downloadOnce(release, destination, progress, mirror = true) }
+            } catch (error: TransferFailure) {
+                throw error.failure
+            }
+        }
     }
 
-    private fun downloadOnce(release: UpdateRelease, destination: File, progress: (Int) -> Unit) {
+    private fun downloadOnce(release: UpdateRelease, destination: File, progress: (Int) -> Unit, mirror: Boolean) {
         require(release.size in 1..MAX_APK_BYTES)
         val temporary = File(destination.parentFile, destination.name + ".part")
         try {
-            response(release.url).use { response ->
+            val address = if (mirror) "$MIRROR${release.sha256}.apk" else release.url
+            transfer { response(address, mirror) }.use { response ->
                 val body = requireNotNull(response.body)
                 require(body.contentLength() == -1L || body.contentLength() == release.size) {
                     "更新包长度不匹配"
@@ -108,7 +140,7 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
                     var total = 0L
                     var last = -1
                     while (true) {
-                        val count = source.read(buffer)
+                        val count = transfer { source.read(buffer) }
                         if (count < 0) break
                         total += count
                         require(total <= release.size) { "更新包超过预期大小" }
@@ -129,8 +161,9 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
     private fun <T> retryConnection(action: () -> T): T {
         repeat(2) { attempt ->
             try { return action() } catch (error: IOException) {
-                val transient = error is SocketTimeoutException || error is SocketException ||
-                    error is UnknownHostException
+                val cause = (error as? TransferFailure)?.failure ?: error
+                val transient = cause is SocketTimeoutException || cause is SocketException ||
+                    cause is UnknownHostException
                 if (!transient || attempt == 1 || Thread.currentThread().isInterrupted) throw error
                 Thread.sleep(300)
             }

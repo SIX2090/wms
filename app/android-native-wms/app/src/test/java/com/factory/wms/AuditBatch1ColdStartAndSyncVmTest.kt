@@ -8,6 +8,8 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -546,7 +548,7 @@ class AuditBatch1ColdStartAndSyncVmTest {
             compose.waitForIdle()
             assertTrue(
                 "会话恢复完成前不应闪现登录页",
-                compose.onAllNodesWithText("登录工作台").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodes(hasSetTextAction() and hasText("用户名")).fetchSemanticsNodes().isEmpty()
             )
             assertTrue(
                 "会话恢复完成前不应提前挂载首页",
@@ -568,7 +570,7 @@ class AuditBatch1ColdStartAndSyncVmTest {
             while (System.currentTimeMillis() < deadline) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 compose.waitForIdle()
-                if (compose.onAllNodesWithText("登录工作台").fetchSemanticsNodes().isNotEmpty()) {
+                if (compose.onAllNodes(hasSetTextAction() and hasText("用户名")).fetchSemanticsNodes().isNotEmpty()) {
                     sawLoginScreen = true
                 }
                 if (compose.onAllNodesWithText("开始作业").fetchSemanticsNodes().isNotEmpty()) {

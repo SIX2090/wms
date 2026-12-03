@@ -98,8 +98,9 @@ def test_home_keeps_all_destinations_and_profile_shows_selectable_full_address()
     home = read("ui/screens/HomeScreen.kt")
     assert home.count("FunctionCard(") == 15
     # 三个业务分组均可收起，初次进入可直接选择作业。
-    for title in ('开始作业', '查询与报表', '资料与工具'):
-        assert f'HomeCollapsibleSection("{title}", true)' in home, f"缺少折叠分组「{title}」"
+    assert 'HomeCollapsibleSection("开始作业", true)' in home
+    for title in ('查询与报表', '资料与工具'):
+        assert f'HomeCollapsibleSection("{title}", false)' in home
     assert '"当前服务器"' not in home
     profile = read("ui/screens/ProfileScreen.kt")
     server = profile.split('ProfileSectionCard("服务器信息")', 1)[1].split('// ── 扫码设置', 1)[0]

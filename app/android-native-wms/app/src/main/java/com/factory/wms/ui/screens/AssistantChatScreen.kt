@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.factory.wms.ui.components.StatusBarIconEffect
-import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.ai.AssistantChatMessage
@@ -331,16 +330,14 @@ fun AssistantChatScreen(
         topBar = {
             WmsGradientHeader(
                 title = "AI 助手",
-                subtitle = "查库存 · 查单号 · 今日概况 · 分析问答",
                 accent = Primary,
                 onBack = onBack,
                 trailing = {
-                    IconButton(modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), onClick = {
-                        // AUDIT-2026-10-07-P5：清空前确认——误触即丢整段对话且无恢复入口
-                        if (uiState.messages.isNotEmpty()) {
-                            showClearConfirm = true
-                        }
-                    }) {
+                    IconButton(
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        enabled = uiState.messages.isNotEmpty(),
+                        onClick = { showClearConfirm = true }
+                    ) {
                         Icon(
                             Icons.Outlined.DeleteSweep,
                             contentDescription = "清空对话",
@@ -365,9 +362,6 @@ fun AssistantChatScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)
             ) {
-                if (uiState.messages.isEmpty()) {
-                    item { AssistantEmptyHint() }
-                }
                 items(uiState.messages, key = { it.id }) { message ->
                     AssistantMessageBubble(message) { img -> viewerImage.value = img }
                 }
@@ -525,7 +519,7 @@ fun AssistantChatScreen(
                             value = input,
                             onValueChange = { if (it.length <= 2000) input = it },
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("输入仓库问题，最多 2000 字", fontSize = 14.sp) },
+                            placeholder = { Text("输入仓库问题（限 2000 字）", fontSize = 14.sp) },
                             shape = RoundedCornerShape(22.dp),
                             maxLines = 4,
                             textStyle = MaterialTheme.typography.bodyLarge,
@@ -636,22 +630,6 @@ fun AssistantChatScreen(
                 }
             )
         }
-    }
-}
-
-/** 空态引导：列出高频问法，降低首次使用门槛。 */
-@Composable
-private fun AssistantEmptyHint() {
-    WmsCard(modifier = Modifier.fillMaxWidth()) {
-        Text("可以直接问我", style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold, color = OnSurface)
-        Spacer(Modifier.height(8.dp))
-        listOf("A001 还有多少库存", "今天概况", "查 IN26050001", "低库存报告", "帮我巡检仓库")
-            .forEachIndexed { index, hint ->
-                if (index > 0) HorizontalDivider(color = DividerSoft)
-                Text(hint, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
-            }
     }
 }
 

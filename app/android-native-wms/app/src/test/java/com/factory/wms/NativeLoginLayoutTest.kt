@@ -48,7 +48,7 @@ class NativeLoginLayoutTest(private val scale: Float, private val dark: Boolean)
         toggle.performClick()
         compose.onNodeWithContentDescription("隐藏密码", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("连接设置").performScrollTo().performClick()
-        val full = compose.onNode(hasText(address) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo()
+        val full = compose.onNode(hasText(address) and hasSetTextAction()).performScrollTo()
         val layouts = mutableListOf<TextLayoutResult>()
         full.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(address.length, layouts.single().getLineEnd(layouts.single().lineCount - 1, visibleEnd = true))

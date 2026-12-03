@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.size
@@ -67,7 +68,6 @@ import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPillBadge
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
-import com.factory.wms.ui.navigation.Screen
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.readableOn
@@ -119,7 +119,7 @@ fun StocktakeRecordScreen(
             // AI-APP-FIX-401：自绘 TopAppBar → 统一 WmsTopBar
             WmsTopBar(
                 title = "盘点记录",
-                subtitle = if (uiState.total > 0) "共 ${uiState.total} 条本人盘点记录" else "本人盘点记录回查",
+                subtitle = if (uiState.total > 0) "本人 ${uiState.total} 条" else "本人记录",
                 onBack = onBack,
                 actions = {
                     // AI-APP-FIX-406：Restore → Refresh（Restore 语义是"还原"，易误解）；
@@ -184,11 +184,7 @@ fun StocktakeRecordScreen(
                     WmsEmptyState(
                         icon = Icons.Filled.History,
                         title = if (uiState.showVoided) "没有已作废的盘点记录" else "还没有盘点记录",
-                        subtitle = if (uiState.showVoided) {
-                            "被作废的盘点单会在这里留痕，便于对账"
-                        } else {
-                            "在「${Screen.Stocktake.title}」页面选择进行中的盘点单并提交后，记录会出现在这里"
-                        },
+                        compact = true,
                         modifier = Modifier.fillMaxSize(),
                         accentColor = CardPurple
                     )
@@ -207,7 +203,7 @@ fun StocktakeRecordScreen(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                             horizontal = 16.dp, vertical = 4.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // BUG-2026-09-14-031：`key = { it.id }` 看似安全（id 非空 Long），但该字段
                         // 有默认值 0，Gson 反序列化遇缺失/异常响应会落 0——同页多条即 key 冲突崩溃。
@@ -279,7 +275,7 @@ internal fun StocktakeRecordCard(record: StocktakeRecordDto, onClick: (() -> Uni
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(record.checkNo?.takeIf { it.isNotBlank() } ?: "单号未获取",
                     modifier = Modifier.weight(1f), fontFamily = FontFamily.Monospace,
@@ -415,7 +411,7 @@ private fun StocktakeRecordDetailDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(360.dp),
+                                .heightIn(max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             itemsIndexed(

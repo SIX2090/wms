@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -778,7 +779,8 @@ internal fun WmsBottomBar(
                     icon = {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label
+                            contentDescription = null,
+                            modifier = Modifier.testTag("tab-icon-${tab.screen.route}")
                         )
                     },
                     label = {

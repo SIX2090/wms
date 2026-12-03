@@ -146,10 +146,6 @@ fun OpeningStockScreen(
         topBar = {
             WmsGradientHeader(
                 title = "期初库存",
-                subtitle = when (tab) {
-                    OpeningStockTab.ENTRY -> "选择日期+仓库，扫码录入初始化库存"
-                    OpeningStockTab.BUILT -> if (canEdit) "查看并修改本仓已建账明细" else "按仓库查询已建账明细"
-                },
                 accent = CardCyan,
                 onBack = { requestBack() }
             )
@@ -422,7 +418,6 @@ fun OpeningStockScreen(
                             viewModel.searchMaterialSuggestions(it)
                         },
                         label = { Text("物料编码 / 名称 / 规格 / 品牌") },
-                        placeholder = { Text("输入物料编码，或搜索名称、规格、品牌") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -771,7 +766,7 @@ fun OpeningStockScreen(
             onDismissRequest = { showClearConfirm = false },
             shape = RoundedCornerShape(20.dp),
             title = { Text("清空已录明细", fontWeight = FontWeight.SemiBold) },
-            text = { Text("将清空已录入的 ${uiState.lines.size} 条明细，不可恢复。确认清空？") },
+            text = { Text("将删除 ${uiState.lines.size} 行明细，无法撤销。") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
@@ -1266,14 +1261,14 @@ private fun EntrySection(
                 item {
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 160.dp)
+                            .padding(vertical = 4.dp)
                             .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
                         WmsEmptyState(
                             icon = ImageVector.vectorResource(R.drawable.wms_scan),
                             title = "暂无期初物料",
-                            subtitle = "点击下方按钮扫码或手动添加",
+                            compact = true,
                             accentColor = CardCyan
                         )
                     }

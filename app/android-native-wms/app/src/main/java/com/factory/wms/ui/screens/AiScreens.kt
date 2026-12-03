@@ -52,7 +52,6 @@ import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.ui.components.AiCaptureScaffold
-import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsOutlinedActionButton
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.theme.*
@@ -95,14 +94,10 @@ fun DocumentOcrScreen(
     // AI-APP-FIX-405：采集区（拍照/相册/预览/空态/错误提示）统一由 AiCaptureScaffold 提供
     AiCaptureScaffold(
         title = "识别单据",
-        subtitle = "拍照识别送货单/入库单等单据",
         accent = CardTeal,
         onBack = onBack,
         error = uiState.error,
         onClearError = { viewModel.clearError() },
-        emptyIcon = Icons.Outlined.Description,
-        emptyTitle = "拍照或选择单据图片",
-        emptySubtitle = "支持送货单、入库单、出库单等\n识别后请核对，再生成入库草稿",
         imageContentDescription = "单据图片",
         onImageChanged = { viewModel.clearOcrResult() }
     ) { imageUri, _ ->
@@ -134,17 +129,14 @@ fun DocumentOcrScreen(
 
             // OCR Results
             uiState.ocrResult?.let { result ->
-                Spacer(modifier = Modifier.height(20.dp))
-                Text("识别完成，请核对后生成草稿", style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface)
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "识别结果",
+                        "核对识别结果",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -411,7 +403,7 @@ fun DocumentOcrScreen(
                         onValueChange = { viewModel.updateDraftSupplierName(it) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("供应商（选填）") },
-                        placeholder = { Text("识别到供应商将自动填入，可核对修改") },
+                        placeholder = { Text("输入供应商名称") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -455,7 +447,7 @@ fun DocumentOcrScreen(
                     }
 
                     // 确认生成草稿按钮（AI-APP-FIX-404：自绘主按钮 → WmsPrimaryButton）
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     WmsPrimaryButton(
                         text = if (uiState.draftSubmitting) "生成中..." else "生成入库草稿",
                         onClick = {
@@ -585,7 +577,7 @@ fun DocumentOcrScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -607,14 +599,10 @@ fun ObjectRecognizeScreen(
     // AI-APP-FIX-405：采集区统一由 AiCaptureScaffold 提供
     AiCaptureScaffold(
         title = "识物",
-        subtitle = "拍照识别物料，自动匹配信息",
         accent = CardPink,
         onBack = onBack,
         error = uiState.error,
         onClearError = { viewModel.clearError() },
-        emptyIcon = Icons.Outlined.CameraAlt,
-        emptyTitle = "拍照识别物料",
-        emptySubtitle = "拍摄物料标签、实物或包装\nAI自动识别并匹配物料信息",
         imageContentDescription = "物料图片",
         onImageChanged = { viewModel.clearRecognizedMaterial() }
     ) { imageUri, _ ->
@@ -646,7 +634,7 @@ fun ObjectRecognizeScreen(
 
             // Recognition results
             uiState.recognizedMaterial?.let { result ->
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     "识别结果",
                     style = MaterialTheme.typography.titleMedium,
@@ -843,7 +831,7 @@ fun ObjectRecognizeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -915,14 +903,10 @@ fun StocktakeRecognizeScreen(
     // AI-APP-FIX-405：采集区统一由 AiCaptureScaffold 提供
     AiCaptureScaffold(
         title = "识物盘点",
-        subtitle = "拍照识别物料或标签，录入盘点数量",
         accent = CardPurple,
         onBack = onBack,
         error = uiState.error,
         onClearError = { aiViewModel.clearError() },
-        emptyIcon = Icons.Outlined.CameraAlt,
-        emptyTitle = "拍照识别物料标签",
-        emptySubtitle = "拍摄物料、标签或包装\n识别后请人工核对并加入清单",
         imageContentDescription = "物料图片",
         onImageChanged = {
             countQty = "1"
@@ -967,7 +951,7 @@ fun StocktakeRecognizeScreen(
 
             // Recognition results
             uiState.recognizedMaterial?.let { result ->
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     "识别结果",
                     style = MaterialTheme.typography.titleMedium,
@@ -1212,7 +1196,7 @@ fun StocktakeRecognizeScreen(
                 }
 
                 // 添加到盘点清单（AI-APP-FIX-404：自绘主按钮 → WmsPrimaryButton）
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 WmsPrimaryButton(
                     text = "加入盘点清单",
                     onClick = {
@@ -1263,7 +1247,7 @@ fun StocktakeRecognizeScreen(
                 WmsOutlinedActionButton("返回盘点", onClick = onBack, modifier = Modifier.fillMaxWidth(), color = CardPurple)
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
     }
 }
 

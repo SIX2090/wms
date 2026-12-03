@@ -166,5 +166,6 @@ def test_t8_profile_toggle_wired():
     assert "ScanFeedback.setSoundEnabled" in src and "ScanFeedback.setVibrationEnabled" in src
     assert 'label = "扫码提示音"' in src and 'label = "扫码震动"' in src
     assert "ProfileToggleRow" in src and "Switch(" in src
-    assert re.search(r"description\s*:", src)
+    assert '区分成功与失败' not in src
+    assert 'toggleable(' in src and 'Role.Switch' in src
     # Actual migrated preferences, independent channels and full-row toggles are tested in Android.

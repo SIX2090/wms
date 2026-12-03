@@ -159,7 +159,10 @@ class NativeWorkbenchTest(private val fontScale: Float, private val dark: Boolea
         // 验证分组能收起、展开，且每个入口仍能下钻。
         for (section in listOf("查询与报表", "资料与工具")) {
             val sample = if (section == "查询与报表") "每日报表" else "期初库存"
-            compose.onNodeWithText(sample).assertExists()
+            compose.onNodeWithText(sample).assertDoesNotExist()
+            compose.onNode(hasClickAction() and hasAnyDescendant(hasText(section)), useUnmergedTree = true)
+                .performScrollTo().performClick()
+            compose.onNodeWithText(sample).performScrollTo().assertIsDisplayed()
             compose.onNode(hasClickAction() and hasAnyDescendant(hasText(section)), useUnmergedTree = true)
                 .performScrollTo().performClick()
             compose.onNodeWithText(sample).assertDoesNotExist()
@@ -205,17 +208,19 @@ class NativeWorkbenchTest(private val fontScale: Float, private val dark: Boolea
         capture("home-polished")
     }
 
-    @Test fun profileFeedbackDescriptionsRemainReadable() {
+    @Test fun profileFeedbackRowsKeepOneFullLabelAndTogglePerSetting() {
         val auth = AuthViewModel(app).also { models += it }
         content { ProfileScreen(auth) {} }
-        val descriptions = compose.onAllNodesWithText("区分成功与失败", useUnmergedTree = true)
-        assertEquals(2, descriptions.fetchSemanticsNodes().size)
-        for (i in 0..1) {
+        compose.onNodeWithText("区分成功与失败").assertDoesNotExist()
+        compose.onNodeWithText("用于连续扫码时的操作反馈").assertDoesNotExist()
+        for (label in listOf("扫码提示音", "扫码震动")) {
             val layouts = mutableListOf<TextLayoutResult>()
-            descriptions[i].performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            compose.onNodeWithText(label).performScrollTo().assertIsToggleable()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
-            assertFalse("Feedback description is clipped", layout.didOverflowHeight)
-            if (fontScale <= 1.3f) assertEquals("Feedback description wraps too early", 1, layout.lineCount)
+            assertFalse("Feedback setting is clipped", layout.didOverflowHeight)
+            assertEquals(label.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
         }
     }
 
@@ -226,7 +231,8 @@ class NativeWorkbenchTest(private val fontScale: Float, private val dark: Boolea
         content { Box(Modifier.fillMaxWidth().height(704.dp)) {
             HomeWorkbench(data, false, warehouses, "1", {}, {}, {}, {})
         } }
-        // 查询与报表默认展开。
+        compose.onNodeWithText("库存日报").assertDoesNotExist()
+        compose.onNodeWithText("查询与报表").performScrollTo().performClick()
         val shortcut = compose.onNodeWithText("库存日报")
         shortcut.performScrollTo().assertIsDisplayed()
         val full = shortcut.getUnclippedBoundsInRoot()

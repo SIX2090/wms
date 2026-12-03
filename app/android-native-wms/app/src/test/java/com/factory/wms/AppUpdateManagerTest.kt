@@ -81,9 +81,12 @@ class AppUpdateManagerTest {
         var badSignature = false
         var failChecks = false
         var timeoutChecks = false
+        var closeConnections = false
         var currentRelease = release
         val client = UpdateDownloadClient(UpdateDownloadClient.client().newBuilder().addInterceptor { chain ->
             val request = chain.request()
+            if (closeConnections) throw java.io.IOException("connection closed")
+            if (request.url.host == "gd2026.top" && timeoutChecks) throw SocketTimeoutException("Read timed out")
             if (request.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") return@addInterceptor Response.Builder()
                 .request(request).protocol(Protocol.HTTP_1_1).code(404).message("synthetic missing channel")
                 .body(byteArrayOf().toResponseBody()).build()
@@ -185,6 +188,15 @@ class AppUpdateManagerTest {
         h.timeoutChecks = false
         manager.check(); runCurrent()
         assertTrue(manager.state.value.ready)
+    }
+
+    @Test fun closedPublicationConnectionsGiveOperatorAChineseRecoveryAction() = runTest {
+        val h = Harness(this); h.closeConnections = true
+        val manager = h.manager()
+        manager.check(); runCurrent()
+        assertEquals("更新未完成：未能连接更新服务，请重试或使用手动下载", manager.state.value.message)
+        assertFalse(manager.state.value.ready)
+        assertEquals(0, h.installer.created)
     }
 
     @Test fun grantedPermissionOnReturnInstallsOnceAndBlocksNewBusiness() = runTest {

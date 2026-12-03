@@ -77,7 +77,7 @@ enum class ScanBarcodeResult { Added, Pending, NeedsConfirmation, Rejected }
 @Composable
 fun ScanScreenBase(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     gradient: Color,
     onBack: () -> Unit,
     scanLines: List<ScanLine>,
@@ -179,7 +179,7 @@ fun ScanScreenBase(
     if (showDiscardQuantityEdits) {
         AlertDialog(onDismissRequest = { showDiscardQuantityEdits = false },
             title = { Text("数量尚未确认") },
-            text = { Text("返回将放弃未确认的数量输入，已确认的数量保持不变。") },
+            text = { Text("返回会放弃这次修改的数量。") },
             confirmButton = { TextButton(onClick = {
                 viewModel.clearQuantityDrafts(); showDiscardQuantityEdits = false; onBack()
             }) { Text("放弃输入并返回") } },
@@ -315,8 +315,10 @@ fun ScanScreenBase(
                 if (details != null || showEvidenceCapture) {
                     WmsExpandableSection(
                         title = "更多信息（选填）",
-                        summary = "已填 $detailsCount 项" +
-                            if (showEvidenceCapture) " · 照片 ${scanState.evidence.size}/3" else ""
+                        summary = listOfNotNull(
+                            "已填 $detailsCount 项".takeIf { detailsCount > 0 },
+                            "照片 ${scanState.evidence.size}/3".takeIf { showEvidenceCapture && scanState.evidence.isNotEmpty() }
+                        ).joinToString(" · ")
                     ) {
                         details?.invoke()
                         if (showEvidenceCapture) {
@@ -440,10 +442,8 @@ fun ScanScreenBase(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${scanLines.size} 行物料", style = MaterialTheme.typography.titleSmall)
-                            Text("合计：${formatQuantity(totalQuantity)}", style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text("${scanLines.size} 行物料", modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall)
                         TextButton(
                             onClick = { showClearConfirmation = true },
                             enabled = !isLoading && scanState.pendingSubmissionId == null
@@ -519,20 +519,16 @@ fun ScanScreenBase(
                         item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                 } else {
-                    // Empty state（清单为空时不再 weight(1f) 抢高：顶部区自己可滚）
-                    // AI-APP-UI-002：原先写死 height(180.dp)，而 WmsEmptyState 内容
-                    // （96dp 图标环 + 标题 + 副标题 + 32dp 上下内边距 ≈ 220dp）超出
-                    // 被裁剪——副标题常年显示不全。改为内容自适应 + 最小高度约束。
+                    // 空清单只显示当前状态，扫码和手动入口始终固定在下方。
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 180.dp),
+                            .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         WmsEmptyState(
                             icon = ImageVector.vectorResource(R.drawable.wms_scan),
-                            title = "开始添加物料",
-                            subtitle = "扫码或手工录入，添加后核对数量",
+                            title = "还没有物料",
                             accentColor = gradient,
                             compact = true
                         )
@@ -700,7 +696,6 @@ fun ScanScreenBase(
                         value = manualCode,
                         onValueChange = onManualCodeChange,
                         label = { Text("物料编码 / 名称 / 规格 / 品牌") },
-                        placeholder = { Text("输入物料编码，或搜索名称、规格、品牌") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),

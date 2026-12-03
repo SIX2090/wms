@@ -50,6 +50,11 @@ class NativeHomeBaselineTest {
         compose.onNodeWithText("一号仓").assertIsDisplayed()
         compose.onNodeWithText("126").assertIsDisplayed()
         compose.onNodeWithText("84").assertIsDisplayed()
+        val warehouseTop = compose.onNodeWithText("一号仓").getUnclippedBoundsInRoot().top
+        val pendingTop = compose.onNodeWithText("待处理单据").getUnclippedBoundsInRoot().top
+        val incomingTop = compose.onNodeWithText("今日入库").getUnclippedBoundsInRoot().top
+        assertTrue("Selected warehouse and pending work should precede movement totals",
+            warehouseTop < pendingTop && pendingTop < incomingTop)
         val tiles = listOf("入库", "出库", "查库存").map { compose.onNodeWithText(it) }
         tiles.forEach { it.performScrollTo().assertIsDisplayed() }
         val bounds = tiles.map { it.getUnclippedBoundsInRoot() }
@@ -70,7 +75,10 @@ class NativeHomeBaselineTest {
         // 验证折叠与重新展开后，14 个目的地仍全部可达。
         for (section in listOf("查询与报表", "资料与工具")) {
             val sample = if (section == "查询与报表") "每日报表" else "期初库存"
-            compose.onNodeWithText(sample).assertExists()
+            compose.onNodeWithText(sample).assertDoesNotExist()
+            compose.onNode(hasClickAction() and hasAnyDescendant(hasText(section)), useUnmergedTree = true)
+                .performScrollTo().performClick()
+            compose.onNodeWithText(sample).performScrollTo().assertIsDisplayed()
             compose.onNode(hasClickAction() and hasAnyDescendant(hasText(section)), useUnmergedTree = true)
                 .performScrollTo().performClick()
             compose.onNodeWithText(sample).assertDoesNotExist()

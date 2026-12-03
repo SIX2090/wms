@@ -23,7 +23,7 @@ import java.io.File
 import java.util.UUID
 
 internal data class UpdateUiState(
-    val message: String = "自动检查并下载已验收版本", val progress: Int? = null,
+    val message: String = "", val progress: Int? = null,
     val busy: Boolean = false, val ready: Boolean = false, val installing: Boolean = false
 )
 
@@ -206,6 +206,9 @@ internal class AppUpdateManager(
                     is java.net.SocketTimeoutException -> "连接更新服务超时，请稍后重试或切换网络"
                     is java.net.UnknownHostException -> "无法连接更新服务，请检查网络后重试"
                     is java.net.SocketException -> "更新连接中断，请稍后重试或切换网络"
+                    is java.io.IOException -> e.message?.takeIf { it.startsWith("更新服务") }
+                        ?: "未能连接更新服务，请重试或使用手动下载"
+                    is com.google.gson.JsonParseException -> "更新清单无法读取，请稍后重试或联系管理员"
                     else -> e.message ?: "请稍后重试"
                 }
                 mutable.value = UpdateUiState("更新未完成：$reason")

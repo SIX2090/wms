@@ -104,10 +104,14 @@ class UpdateChannelTest {
     @Test fun rateLimitAndPlainForbiddenAreDistinguishedAndNotRetried() {
         for (limited in listOf(false, true)) {
             var apiCalls = 0
+            var mirrorCalls = 0
             val c = client { req ->
                 if (req.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") reply(req, "", 404)
                 else {
-                    apiCalls++
+                    if (req.url.host == "api.github.com") apiCalls++ else {
+                        assertEquals("https://gd2026.top/mobile/updates/channel.json", req.url.toString())
+                        mirrorCalls++
+                    }
                     reply(req, "", 403).newBuilder().apply {
                         if (limited) header("X-RateLimit-Remaining", "0")
                     }.build()
@@ -116,6 +120,7 @@ class UpdateChannelTest {
             val error = assertThrows(IOException::class.java) { c.latest() }
             assertTrue(error.message!!.contains(if (limited) "限流" else "拒绝访问"))
             assertEquals(1, apiCalls)
+            assertEquals(1, mirrorCalls)
         }
     }
 
@@ -142,15 +147,106 @@ class UpdateChannelTest {
     }
 
     @Test fun exhaustedTimeoutsPreserveExistingApkAndRemovePartialFile() {
-        var attempts = 0
+        val attempts = mutableListOf<String>()
         val output = File(context.cacheDir, "channel-failed-retry.apk")
         output.writeText("existing verified update")
-        val c = client { _ -> attempts++; throw SocketTimeoutException("Read timed out") }
+        val c = client { request -> attempts += request.url.toString(); throw SocketTimeoutException("Read timed out") }
         try {
             assertThrows(SocketTimeoutException::class.java) { c.download(release, output) {} }
-            assertEquals(2, attempts)
+            val mirror = "https://gd2026.top/mobile/updates/${release.sha256}.apk"
+            assertEquals(listOf(release.url, release.url, mirror, mirror), attempts)
             assertEquals("existing verified update", output.readText())
             assertFalse(File(output.parentFile, output.name + ".part").exists())
         } finally { output.delete() }
+    }
+
+    @Test fun warehouseMirrorProvidesExactRecordAndContentAfterBothPublicationHostsDisconnect() {
+        val requests = mutableListOf<String>()
+        val mirror = "https://gd2026.top/mobile/updates/"
+        val c = client { req ->
+            requests += req.url.toString()
+            assertNull(req.header("Authorization")); assertNull(req.header("Cookie"))
+            when (req.url.toString()) {
+                mirror + "channel.json" -> reply(req, Gson().toJson(mapOf("tag" to release.tag)))
+                mirror + release.tag + "/update.json" -> reply(req, release.toJson())
+                mirror + release.sha256 + ".apk" -> reply(req, bytes.decodeToString())
+                else -> throw IOException("connection closed")
+            }
+        }
+        val discovered = c.latest()
+        assertEquals(release, discovered)
+        val destination = File(context.cacheDir, "warehouse-update.apk")
+        try {
+            c.download(requireNotNull(discovered), destination) {}
+            assertArrayEquals(bytes, destination.readBytes())
+            assertEquals(listOf(
+                UPDATE_CHANNEL, "$UPDATE_API/git/matching-refs/tags/$STABLE_PREFIX",
+                mirror + "channel.json", mirror + release.tag + "/update.json",
+                release.url, mirror + release.sha256 + ".apk"
+            ), requests)
+        } finally { destination.delete() }
+    }
+
+    @Test fun transientWarehouseConnectionCanRecoverDuringDiscoveryAndDownload() {
+        var pointers = 0
+        var downloads = 0
+        val c = client { req ->
+            if (req.url.host != "gd2026.top") throw IOException("connection closed")
+            when (req.url.encodedPath) {
+                "/mobile/updates/channel.json" -> {
+                    if (++pointers == 1) throw SocketTimeoutException("connect timed out")
+                    reply(req, Gson().toJson(mapOf("tag" to release.tag)))
+                }
+                "/mobile/updates/${release.tag}/update.json" -> reply(req, release.toJson())
+                "/mobile/updates/${release.sha256}.apk" -> {
+                    if (++downloads == 1) throw SocketTimeoutException("connect timed out")
+                    reply(req, bytes.decodeToString())
+                }
+                else -> error("Unexpected mirror path")
+            }
+        }
+        val obtained = requireNotNull(c.latest())
+        val destination = File(context.cacheDir, "retried-warehouse-update.apk")
+        try {
+            c.download(obtained, destination) {}
+            assertEquals(release, obtained)
+            assertEquals(2, pointers); assertEquals(2, downloads)
+            assertArrayEquals(bytes, destination.readBytes())
+        } finally { destination.delete() }
+    }
+
+    @Test fun mirrorKeepsReleaseIdentityAndStopsBeforeAnyRedirect() {
+        for (redirect in listOf(false, true)) {
+            val seen = mutableListOf<String>()
+            val c = client { req ->
+                seen += req.url.host
+                when {
+                    req.url.host != "gd2026.top" -> throw IOException("connection closed")
+                    redirect -> reply(req, "", 302).newBuilder()
+                        .header("Location", "https://github.com/unexpected").build()
+                    req.url.encodedPath.endsWith("/channel.json") ->
+                        reply(req, Gson().toJson(mapOf("tag" to release.tag)))
+                    else -> reply(req, release.copy(commitSha = "c".repeat(40)).toJson())
+                }
+            }
+            assertThrows(IllegalArgumentException::class.java) { c.latest() }
+            assertEquals(if (redirect) listOf("github.com", "api.github.com", "gd2026.top")
+                else listOf("github.com", "api.github.com", "gd2026.top", "gd2026.top"), seen)
+        }
+    }
+
+    @Test fun damagedMirrorBytesCannotReplacePreviousPackage() {
+        val c = client { req ->
+            if (req.url.host == "github.com") throw IOException("connection closed")
+            assertEquals("https://gd2026.top/mobile/updates/${release.sha256}.apk", req.url.toString())
+            reply(req, "x".repeat(bytes.size))
+        }
+        val destination = File(context.cacheDir, "unchanged.apk")
+        destination.writeText("previous")
+        try {
+            assertThrows(IllegalArgumentException::class.java) { c.download(release, destination) {} }
+            assertEquals("previous", destination.readText())
+            assertFalse(File(destination.parentFile, destination.name + ".part").exists())
+        } finally { destination.delete() }
     }
 }

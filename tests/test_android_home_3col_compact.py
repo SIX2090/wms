@@ -55,9 +55,9 @@ def _extract_function(source: str, signature: str) -> str:
 
 def test_home_groups_prioritize_primary_tasks():
     src = _read()
-    # 工作台的三个业务分组初次进入都展开。
-    for title in ('开始作业', '查询与报表', '资料与工具'):
-        assert f'HomeCollapsibleSection("{title}", true)' in src
+    assert 'HomeCollapsibleSection("开始作业", true)' in src
+    for title in ('查询与报表', '资料与工具'):
+        assert f'HomeCollapsibleSection("{title}", false)' in src
     # Fourteen actual navigation callbacks are exercised in NativeHomeBaselineTest.
 
 

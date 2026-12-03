@@ -126,7 +126,6 @@ fun InOutDetailReportScreen(
             // AI-APP-FIX-401：自绘 TopAppBar → 统一 WmsTopBar
             WmsTopBar(
                 title = "出入库明细",
-                subtitle = "日期范围流水 · 按仓展示",
                 onBack = onBack
             )
         }
@@ -140,7 +139,7 @@ fun InOutDetailReportScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item(key = "filters") {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -150,7 +149,7 @@ fun InOutDetailReportScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface
@@ -274,11 +273,7 @@ fun InOutDetailReportScreen(
                         WmsEmptyState(
                             icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                             title = if (filtered) "未找到匹配流水" else "该范围内无出入库流水",
-                            subtitle = if (filtered) {
-                                "换个关键词或方向条件试试"
-                            } else {
-                                "可换个仓库，或翻日期扩大范围"
-                            },
+                            compact = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -382,7 +377,7 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
         Column(
             modifier = Modifier
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // 带符号数量：区分入库、实际出库与入库更正（不再把入库更正误标为出库方向）
             val movement = inOutDetailMovementDisplay(item)
@@ -461,7 +456,7 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
 internal fun InOutSummaryContent(summary: InOutDetailSummary) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))

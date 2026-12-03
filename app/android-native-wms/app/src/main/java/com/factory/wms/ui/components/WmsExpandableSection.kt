@@ -34,8 +34,10 @@ fun WmsExpandableSection(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(summary, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (summary.isNotBlank()) {
+                    Text(summary, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                 contentDescription = null, tint = MaterialTheme.colorScheme.primary)
