@@ -1,0 +1,114 @@
+"""Offline release-record regressions for Android version-code collisions and holds."""
+import json
+from pathlib import Path
+import re
+import unittest
+from urllib.error import HTTPError
+from unittest.mock import Mock
+
+from tests.test_android_update_channel import _ChannelApi, _MODULE as channel
+from tests.test_android_update_release import _MODULE, _ReleaseApi
+
+
+class AndroidVersionCodeDistributionTest(unittest.TestCase):
+    def test_promote_rejects_equal_version_code_with_different_published_apk(self):
+        # Digests from the published candidate assets of Android runs #957 and #960.
+        earlier = '8533fcff842932e3604c6750d4c6b9f54cda7a2f2d348d08450b029c16bd4994'
+        later = '19c17c3af417d2f476168cdcedbee625e86a115c810006085097bccb0a1c30c3'
+        api = _ReleaseApi()
+        api.meta.update(versionCode=80, sha256=later)
+        api.stable(80)
+        api.meta['sha256'] = earlier
+        api.candidate['assets'][0]['digest'] = 'sha256:' + earlier
+
+        with self.assertRaisesRegex(ValueError, r'versionCode 80.*SHA-256'):
+            _MODULE._promote(api.sha, api)
+        self.assertFalse(api.posts)
+
+    def test_held_code_never_creates_stable_record(self):
+        api = _ReleaseApi()
+        api.meta['versionCode'] = 82
+        self.assertEqual('distribution_held', _MODULE._promote(api.sha, api))
+        self.assertFalse(api.posts)
+
+    def test_held_apk_is_not_reserved_uploaded_or_published(self):
+        meta = dict(_ReleaseApi().meta, versionCode=82)
+        api = Mock(side_effect=AssertionError('held version reached distribution API'))
+        self.assertFalse(_MODULE._candidate_distributable(meta, api))
+        api.assert_not_called()
+        channel_api = _ChannelApi()
+        channel_api.tag = 'android-mobile-stable-v82-' + channel_api.sha
+        self.assertEqual('no_stable_record', channel._publish_channel(channel_api, channel_api.upload))
+        self.assertFalse(channel_api.uploads)
+        self.assertEqual([('/git/matching-refs/tags/android-mobile-stable-v', 'GET')], channel_api.calls)
+
+    def test_unpromoted_apk_on_an_older_page_blocks_candidate_and_promotion(self):
+        previous = _ReleaseApi()
+        prior_meta = dict(previous.meta, versionCode=80)
+        old = dict(previous.candidate, tag_name='android-apk-900-attempt-1', body=json.dumps(prior_meta))
+        current = _ReleaseApi()
+        current.meta.update(versionCode=80, sha256='c' * 64)
+        current.candidate['assets'][0]['digest'] = 'sha256:' + current.meta['sha256']
+
+        def api(path, **kwargs):
+            if path.startswith('/git/ref/tags/'):
+                raise HTTPError(path, 404, 'new version', {}, None)
+            if path == '/releases?per_page=50&page=1':
+                return [dict(tag_name='other-release')] * 50
+            if path == '/releases?per_page=50&page=2':
+                return [old]
+            return current(path, **kwargs)
+
+        for action in (lambda: _MODULE._candidate_distributable(current.meta, api),
+                       lambda: _MODULE._promote(current.sha, api)):
+            with self.assertRaisesRegex(ValueError, r'versionCode 80.*SHA-256.*android-apk-900-attempt-1'):
+                action()
+        self.assertFalse(current.posts)
+        old['assets'][0]['digest'] = 'sha256:' + 'e' * 64
+        with self.assertRaisesRegex(ValueError, 'asset digest/identity mismatch'):
+            _MODULE._candidate_distributable(current.meta, api)
+
+    def test_concurrent_candidates_compete_for_one_version_without_overwriting_a_record(self):
+        first = dict(_ReleaseApi().meta, versionCode=83)
+        tag = 'android-apk-digest-v83'
+        tag_sha = 'e' * 40
+        ref = dict(object=dict(type='tag', sha=tag_sha))
+        for winner, allowed in ((first['sha256'], True), ('c' * 64, False)):
+            calls = []
+
+            def api(path, *, method='GET', data=None):
+                calls.append((path, method))
+                if path == '/git/ref/tags/' + tag:
+                    if len(calls) == 1:
+                        raise HTTPError(path, 404, 'new version', {}, None)
+                    return ref
+                if path.startswith('/releases?'):
+                    return []
+                if (path, method) == ('/git/tags', 'POST'):
+                    self.assertEqual(first['sha256'], data['message'])
+                    return dict(sha=tag_sha)
+                if (path, method) == ('/git/refs', 'POST'):
+                    self.assertEqual('refs/tags/' + tag, data['ref'])
+                    raise HTTPError(path, 422, 'already claimed by another run', {}, None)
+                if path == '/git/tags/' + tag_sha:
+                    return dict(tag=tag, message=winner)
+                self.fail(path)
+
+            with self.subTest(winner=winner):
+                if allowed:
+                    self.assertTrue(_MODULE._candidate_distributable(first, api))
+                else:
+                    with self.assertRaisesRegex(ValueError, r'versionCode 83.*SHA-256'):
+                        _MODULE._candidate_distributable(first, api)
+                self.assertNotIn('PATCH', [method for _, method in calls])
+
+    def test_every_apk_exit_in_workflow_is_guarded_after_signed_binary_check(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/android-build.yml').read_text('utf-8')
+        steps = re.findall(r'(?ms)^      - name: (.+?)(?=^      - |^  [\w-]+:|\Z)', workflow)
+        target_steps = [step for step in steps if 'name: app-release\n' in step or 'files: wms-mobile-scan.apk' in step]
+        self.assertEqual(2, len(target_steps))
+        for step in target_steps:
+            self.assertIn("if: steps.candidate.outputs.publish == 'true'", step)
+            self.assertLess(workflow.index('--github-output'), workflow.index(step))
+        self.assertLess(workflow.index('run: ./gradlew assembleRelease'), workflow.index('--github-output'))

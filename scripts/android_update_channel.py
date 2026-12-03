@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from android_update_release import (
-    _NoRedirect, _PREFIX, _REPO, _WORKFLOWS, _api, _green_runs, _validate_metadata,
+    HELD_VERSION_CODES, _NoRedirect, _PREFIX, _REPO, _WORKFLOWS, _api, _green_runs, _validate_metadata,
 )
 
 _CHANNEL = "android-mobile-stable-channel"
@@ -58,6 +58,8 @@ def _publish_channel(api=_api, upload=_upload_asset):
         tag = ref["ref"].removeprefix("refs/tags/")
         match = re.fullmatch(r"android-mobile-stable-v([1-9][0-9]*)-([0-9a-f]{40})", tag)
         if not match:
+            continue
+        if int(match[1]) in HELD_VERSION_CODES:
             continue
         release = api("/releases/tags/" + tag)
         if not release.get("draft") and not release.get("prerelease"):

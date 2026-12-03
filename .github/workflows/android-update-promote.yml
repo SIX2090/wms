@@ -24,6 +24,8 @@ jobs:
       github.repository == 'SIX2090/wms' &&
       contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)
     runs-on: ubuntu-24.04
+    outputs:
+      decision: ${{ steps.promote.outputs.decision }}
     steps:
       # This workflow never executes PR/fork artifacts or writes main.
       - uses: actions/checkout@v5
@@ -34,14 +36,19 @@ jobs:
         with:
           python-version: '3.11'
       - name: Promote exact green target, otherwise retain current stable version
+        id: promote
         if: hashFiles('scripts/android_update_release.py') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: python scripts/android_update_release.py promote --sha "$TARGET_SHA"
+        run: |
+          decision=$(python scripts/android_update_release.py promote --sha "$TARGET_SHA")
+          echo "$decision"
+          echo "decision=$decision" >> "$GITHUB_OUTPUT"
 
   publish-channel:
     needs: promote
+    if: needs.promote.outputs.decision != 'distribution_held'
     runs-on: ubuntu-24.04
     # Only discovery writes serialize. Required CI and immutable SHA promotions
     # remain independent; superseded pending discovery jobs may be coalesced.

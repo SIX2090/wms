@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from urllib.error import HTTPError
 from urllib.parse import urlencode, unquote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -22,6 +23,8 @@ _API = f"https://api.github.com/repos/{_REPO}"
 _PREFIX = "android-mobile-stable-v"
 _CERTIFICATE = "2f50f0d7552be34d83316ee5d1e88b328a5914b1a08c552f5d0d0f2dd5619e4c"
 _WORKFLOWS = ("android-build.yml", "ci.yml", "verify.yml")
+# These versions may be built and tested; APK distribution requires separate approval.
+HELD_VERSION_CODES = frozenset({82})
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -120,6 +123,88 @@ def _green_runs(sha, api):
     return result
 
 
+def _check_digest(code, expected, actual, source):
+    if actual != expected:
+        raise ValueError(f"versionCode {code}: APK SHA-256 conflict at {source} "
+                         f"(recorded {actual}, candidate {expected}); increment versionCode")
+
+
+def _verify_asset(release, meta):
+    assets = [a for a in release["assets"] if a["name"] == "wms-mobile-scan.apk"]
+    if len(assets) != 1 or assets[0].get("state") != "uploaded" or \
+            assets[0].get("size") != meta["size"] or \
+            assets[0].get("digest") != "sha256:" + meta["sha256"] or \
+            assets[0].get("browser_download_url") != meta["url"]:
+        raise ValueError("APK asset digest/identity mismatch")
+
+
+def _check_published_history(meta, api):
+    # The fixed-signed mobile package introduced structured attempt-specific releases.
+    # Old candidate tags do not encode the version, so inspect every page of records.
+    page = 1
+    while True:
+        releases = api(f"/releases?per_page=50&page={page}")
+        if not isinstance(releases, list):
+            raise ValueError("invalid release history")
+        for release in releases:
+            tag = release["tag_name"]
+            candidate = re.fullmatch(r"android-apk-([0-9]+)-attempt-([0-9]+)", tag)
+            stable = re.fullmatch(rf"{_PREFIX}{meta['versionCode']}-[0-9a-f]{{40}}", tag)
+            if release.get("draft") or not (candidate or stable):
+                continue
+            record = json.loads(release["body"])
+            if record.get("packageName") != meta["packageName"] or record["versionCode"] != meta["versionCode"]:
+                continue
+            if candidate:
+                _validate_metadata(record, release["target_commitish"], candidate[1], candidate[2])
+                _verify_asset(release, record)
+            _check_digest(meta["versionCode"], meta["sha256"], record["sha256"], tag)
+        if len(releases) < 50:
+            return
+        page += 1
+
+
+def _reserve_version(meta, api):
+    """Only the first APK may claim this code. Parallel publishers reread the winner."""
+    code = meta['versionCode']
+    tag = f"android-apk-digest-v{code}"
+    ref_path = f"/git/ref/tags/{tag}"
+
+    def verify(ref):
+        target = ref['object']
+        if target['type'] != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target['sha']):
+            raise ValueError(f"invalid APK digest ref for versionCode {code}")
+        record = api('/git/tags/' + target['sha'])
+        if record['tag'] != tag:
+            raise ValueError(f"invalid APK digest record for versionCode {code}")
+        _check_digest(code, meta['sha256'], record['message'].strip(), tag)
+
+    try:
+        ref = api(ref_path)
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+    else:
+        verify(ref)
+        return
+    _check_published_history(meta, api)
+    obj = api('/git/tags', method='POST', data=dict(tag=tag, message=meta['sha256'],
+        object=meta['commitSha'], type='commit'))
+    try:
+        api('/git/refs', method='POST', data=dict(ref=f'refs/tags/{tag}', sha=obj['sha']))
+    except HTTPError as error:
+        if error.code not in (409, 422):
+            raise
+        verify(api(ref_path))
+
+
+def _candidate_distributable(meta, api=_api):
+    if meta['versionCode'] in HELD_VERSION_CODES:
+        return False
+    _reserve_version(meta, api)
+    return True
+
+
 def _promote(sha, api=_api):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full SHA required")
@@ -137,12 +222,10 @@ def _promote(sha, api=_api):
         raise ValueError("APK candidate provenance mismatch")
     meta = json.loads(candidate["body"])
     _validate_metadata(meta, sha, number, attempt)
-    assets = [a for a in candidate["assets"] if a["name"] == "wms-mobile-scan.apk"]
-    if len(assets) != 1 or assets[0].get("state") != "uploaded" or \
-            assets[0].get("size") != meta["size"] or \
-            assets[0].get("digest") != "sha256:" + meta["sha256"] or \
-            assets[0].get("browser_download_url") != meta["url"]:
-        raise ValueError("APK asset digest/identity mismatch")
+    if meta['versionCode'] in HELD_VERSION_CODES:
+        return 'distribution_held'
+    _verify_asset(candidate, meta)
+    _check_published_history(meta, api)
     refs = api(f"/git/matching-refs/tags/{_PREFIX}")
     previous = []
     for ref in refs:
@@ -151,6 +234,8 @@ def _promote(sha, api=_api):
             # A tag without a published stable release is not an accepted predecessor.
             release = api("/releases/tags/" + ref["ref"].removeprefix("refs/tags/"))
             if not release.get("draft") and not release.get("prerelease"):
+                if int(match[1]) == meta['versionCode']:
+                    _check_digest(meta['versionCode'], meta['sha256'], json.loads(release['body'])['sha256'], ref['ref'])
                 previous.append((int(match[1]), release))
     if previous:
         code, stable = max(previous, key=lambda item: item[0])
@@ -180,13 +265,35 @@ def _main():
     for option in ("apk", "aapt", "apksigner", "sha", "run-number", "output"):
         candidate.add_argument("--" + option, required=True)
     candidate.add_argument("--run-attempt", type=int, default=1)
+    candidate.add_argument("--github-output", type=Path)
     promote = sub.add_parser("promote")
     promote.add_argument("--sha", required=True)
     args = parser.parse_args()
     if args.command == "candidate":
         meta = _candidate(Path(args.apk), args.aapt, args.apksigner, args.sha, args.run_number, args.run_attempt)
+        if args.github_output:
+            publish = _candidate_distributable(meta)
+            with args.github_output.open('a', encoding='utf-8') as output:
+                print('publish=' + str(publish).lower(), file=output)
+            if not publish:
+                print(f"Distribution held for versionCode {meta['versionCode']}")
+                return
+        else:
+            # A metadata-only invocation reads prior release evidence without creating a tag.
+            # Refuse to generate a publishable record for a held or colliding APK.
+            if meta['versionCode'] in HELD_VERSION_CODES:
+                raise ValueError(f"Distribution held for versionCode {meta['versionCode']}")
+            _check_published_history(meta, _api)
         Path(args.output).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     else:
+        # Held builds intentionally have no public candidate for _promote to retrieve.
+        gradle = Path(__file__).resolve().parents[1] / 'app/android-native-wms/app/build.gradle.kts'
+        codes = re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle.read_text('utf-8'), re.M)
+        if len(codes) != 1:
+            raise ValueError('cannot identify checkout Android versionCode')
+        if int(codes[0]) in HELD_VERSION_CODES:
+            print('distribution_held')
+            return
         print(_promote(args.sha))
 
 

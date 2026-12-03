@@ -3,7 +3,9 @@ package com.factory.wms
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import androidx.test.core.app.ApplicationProvider
 import com.factory.wms.update.*
@@ -64,6 +66,12 @@ class AppUpdateManagerTest {
     }
 
     private inner class Harness(private val test: TestScope) {
+        val installedApk = File(context.filesDir, "installed-test.apk").apply { writeBytes(bytes) }
+        private val installedContext = object : ContextWrapper(context) {
+            override fun getApplicationInfo() = ApplicationInfo(context.applicationInfo).apply {
+                sourceDir = installedApk.absolutePath
+            }
+        }
         val installer = Installer()
         val gate = UpdateBusinessGate()
         val dispatcher = StandardTestDispatcher(test.testScheduler)
@@ -94,10 +102,41 @@ class AppUpdateManagerTest {
                 .message("synthetic").body(content.toResponseBody()).build()
         }.build())
         fun manager(version: Long = 40, ownGate: UpdateBusinessGate = gate) = AppUpdateManager(
-            context, client, installer, { file, _ ->
+            installedContext, client, installer, { file, _ ->
                 verified++; assertArrayEquals(bytes, file.readBytes())
                 require(!badSignature) { "synthetic invalid signature" }
             }, ownGate, test.backgroundScope, { 1_000_000L + test.testScheduler.currentTime }, version, dispatcher)
+    }
+
+    @Test fun equalCodeAndMatchingInstalledApkReportsVerifiedCurrentVersion() = runTest {
+        val h = Harness(this)
+        val manager = h.manager(version = release.versionCode)
+        manager.check(); runCurrent()
+        assertTrue(manager.state.value.message.contains("已安装包与稳定版一致"))
+        assertEquals(0, h.downloads)
+        assertEquals(0, h.installer.created)
+    }
+
+    @Test fun equalCodeButDifferentInstalledApkExplainsThatHigherVersionIsRequired() = runTest {
+        val h = Harness(this)
+        h.installedApk.writeText("different installed APK")
+        val manager = h.manager(version = release.versionCode)
+        manager.check(); runCurrent()
+        assertTrue(manager.state.value.message.contains("已安装包与稳定版不一致"))
+        assertTrue(manager.state.value.message.contains("更高版本"))
+        assertFalse(manager.state.value.ready)
+        assertEquals(0, h.downloads)
+        assertEquals(0, h.installer.created)
+    }
+
+    @Test fun higherCodeWithDifferentApkDownloadsAndVerifiesNewVersion() = runTest {
+        val h = Harness(this)
+        h.installedApk.writeText("previous installed APK")
+        val manager = h.manager(version = release.versionCode - 1)
+        manager.check(); runCurrent()
+        assertTrue(manager.state.value.ready)
+        assertEquals(1, h.downloads)
+        assertEquals(1, h.verified)
     }
 
     @Test fun foregroundIntervalAndManualCheckWithoutDuplicateDownload() = runTest {

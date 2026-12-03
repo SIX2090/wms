@@ -123,7 +123,23 @@ jobs:
         working-directory: app/android-native-wms
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
+      - name: Verify candidate APK and generate bound metadata
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: >-
+          python scripts/android_update_release.py candidate
+          --apk app/android-native-wms/app/build/outputs/apk/release/app-release.apk
+          --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          --sha "$TARGET_SHA" --run-number "$RUN_NUMBER" --run-attempt "$RUN_ATTEMPT"
+          --output android-update-candidate.json --github-output "$GITHUB_OUTPUT"
+
       - name: Upload APK
+        if: steps.candidate.outputs.publish == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: app-release
@@ -152,22 +168,11 @@ jobs:
       # 候选保持 prerelease=false + make_latest=true，兼容既有 /latest/download 人工直链。
       # 旧 release `android-apk` 原样保留，避免旧直链 404。
       - name: Rename APK for release
+        if: steps.candidate.outputs.publish == 'true'
         run: cp app/android-native-wms/app/build/outputs/apk/release/app-release.apk wms-mobile-scan.apk
 
-      - name: Verify candidate APK and generate bound metadata
-        env:
-          TARGET_SHA: ${{ github.sha }}
-          RUN_NUMBER: ${{ github.run_number }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: >-
-          python scripts/android_update_release.py candidate
-          --apk wms-mobile-scan.apk
-          --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt"
-          --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          --sha "$TARGET_SHA" --run-number "$RUN_NUMBER" --run-attempt "$RUN_ATTEMPT"
-          --output android-update-candidate.json
-
       - name: Publish APK to Release
+        if: steps.candidate.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "android-apk-${{ github.run_number }}-attempt-${{ github.run_attempt }}"

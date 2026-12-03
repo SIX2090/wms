@@ -34,6 +34,8 @@ class _ReleaseApi:
 
     def __call__(self, path, *, method="GET", data=None):
         self.calls.append(path)
+        if path == '/releases?per_page=50&page=1':
+            return []
         if method == "POST":
             self.posts.append(data)
             return dict(id=123)

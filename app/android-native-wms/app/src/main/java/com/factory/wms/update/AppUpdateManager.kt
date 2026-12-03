@@ -58,6 +58,15 @@ internal class AppUpdateManager(
     private var autoInstall = true
     private var monitor: Job? = null
 
+    private fun installedPackageMessage(release: UpdateRelease, matched: String): String {
+        val digest = runCatching { File(context.applicationInfo.sourceDir).sha256() }.getOrNull()
+        return when (digest) {
+            release.sha256 -> matched
+            null -> "无法核对当前安装包，请联系管理员核对稳定版本"
+            else -> "版本码相同，但已安装包与稳定版不一致，请联系管理员发布更高版本"
+        }
+    }
+
     /** Called before queue warmup, so a surviving session cannot race replay. */
     fun recover() {
         File(directory, "update.apk.part").delete()
@@ -67,7 +76,10 @@ internal class AppUpdateManager(
             apk.delete()
             prefs.edit().remove("target").apply()
             synchronized(stateLock) { target = null }
-            mutable.value = UpdateUiState("更新完成，当前版本 ${BuildConfig.VERSION_NAME}")
+            val message = if (version == parsedTarget.versionCode) {
+                installedPackageMessage(parsedTarget, "更新完成，当前版本 ${BuildConfig.VERSION_NAME}")
+            } else "当前已安装更高版本 ${BuildConfig.VERSION_NAME}"
+            mutable.value = UpdateUiState(message)
             return
         }
         val savedSession = prefs.getInt("session", -1)
@@ -164,8 +176,14 @@ internal class AppUpdateManager(
                 prefs.edit().putLong("last_check", now()).apply()
                 val release = withContext(io) { downloads.latest() }
                 if (release == null || release.versionCode <= version) {
-                    mutable.value = UpdateUiState(if (release == null)
-                        "暂无已验收的更新，当前版本仍可使用" else "当前没有更高的稳定版本")
+                    val message = when {
+                        release == null -> "暂无已验收的更新，当前版本仍可使用"
+                        release.versionCode == version -> withContext(io) {
+                            installedPackageMessage(release, "当前没有更高的稳定版本，已安装包与稳定版一致")
+                        }
+                        else -> "当前没有更高的稳定版本"
+                    }
+                    mutable.value = UpdateUiState(message)
                     return@launch
                 }
                 release.validate(context.packageName, version, Build.VERSION.SDK_INT)
