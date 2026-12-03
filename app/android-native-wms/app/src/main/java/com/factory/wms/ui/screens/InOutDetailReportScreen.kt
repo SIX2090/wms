@@ -386,7 +386,9 @@ internal fun InOutDetailItemRow(item: InOutDetailItem) {
         ) {
             // 带符号数量：区分入库、实际出库与入库更正（不再把入库更正误标为出库方向）
             val movement = inOutDetailMovementDisplay(item)
-            val qtyText = movement.qtyText
+            val qtyText = (if (item.quantity < 0) "-" else "+") +
+                formatQty(kotlin.math.abs(item.quantity)) +
+                (item.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
             val accentColor = when {
                 movement.isActualOutbound -> Error
                 movement.isCorrection -> MaterialTheme.colorScheme.tertiary

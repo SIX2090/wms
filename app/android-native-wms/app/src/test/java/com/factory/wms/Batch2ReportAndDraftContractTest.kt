@@ -182,8 +182,10 @@ class Batch2ReportAndDraftContractTest {
                 Response.success(
                     ApiEnvelope(
                         status = "success",
+                        success = true,
                         msg = "入库提交成功",
-                        data = SubmitResult(id = 101, order_no = "IN-REPLAY-B")
+                        message = "入库提交成功",
+                        data = SubmitResult(id = 101, order_no = "IN-REPLAY-B", check_no = null)
                     )
                 )
             } as WmsApiService)

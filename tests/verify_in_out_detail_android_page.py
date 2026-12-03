@@ -124,8 +124,11 @@ check("T4d 汇总卡三格（笔数/入库合计/出库合计）",
       and 'InOutSummaryCell("出库合计"' in screen)
 check("T4e 空态区分过滤/无流水两种文案",
       "该范围内无出入库流水" in screen and "未找到匹配流水" in screen)
-check("T4f 数量带符号着色（出库 -红 / 入库 +绿）",
-      'if (isOut) "-" else "+"' in screen and "if (isOut) Error else Success" in screen)
+check("T4f 数量带符号着色（出库 -红 / 入库 +绿 / 区分入库更正）",
+      'if (item.quantity < 0) "-" else "+"' in screen
+      and "movement.isActualOutbound -> Error" in screen
+      and "else -> Success" in screen
+      and 'isInCorrection -> "入库更正"' in screen)
 check("T4g 滚动到底自动翻页 + 已加载全部 footer",
       "shouldLoadMore" in screen and "已加载全部" in screen)
 check("T4h spec 判空展示（BUG-2026-08-24-007）", "if (!item.spec.isNullOrBlank())" in screen)
