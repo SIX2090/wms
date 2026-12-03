@@ -1129,6 +1129,7 @@ def register_mobile_routes(app):
                          _acquire_order_write_lock)
         from services.document_stock_audit import stage_stock_document_snapshot
         from services.in_order_completion import (
+            check_purchase_order_not_closed_for_inbound,
             check_purchase_over_receive_for_order,
             check_supplied_receipt_order,
             execute_auto_push_requisition,
@@ -1214,6 +1215,10 @@ def register_mobile_routes(app):
                 if not valid_source:
                     db.session.rollback()
                     return jsonify({'status': 'error', 'success': False, 'msg': source_msg}), 400
+                po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=True)
+                if not po_open_ok:
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'success': False, 'msg': po_open_msg}), 400
                 over_ok, over_msg = check_purchase_over_receive_for_order(order)
                 if not over_ok:
                     db.session.rollback()

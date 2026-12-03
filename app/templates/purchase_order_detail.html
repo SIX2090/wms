@@ -414,10 +414,10 @@ function closePurchaseOrder(id) {
                 showToast(data.msg || '采购单已关闭', 'success');
                 setTimeout(function() { location.reload(); }, 500);
             } else {
-                showToast('关闭失败：' + ((data && data.msg) || '未知错误'), 'danger', 3600);
+                showToast('关闭失败：' + ((data && data.msg) || '未知错误'), 'danger', 6000);
             }
         })
-        .catch(err => showToast('关闭失败：' + err.message, 'danger', 3600));
+        .catch(err => showToast('关闭失败：' + err.message, 'danger', 6000));
     });
 }
 

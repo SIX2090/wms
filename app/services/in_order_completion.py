@@ -15,6 +15,119 @@ def check_supplied_receipt_order(order):
     return None
 
 
+def find_pending_in_orders_for_purchase_order(purchase_order_id):
+    """查询与采购订单关联（表头或明细行级）且尚未完成的采购入库草稿列表（按 ID 升序去重）。"""
+    from sqlalchemy import or_
+    from app import InOrder, InOrderItem, PurchaseOrderItem, db
+
+    if not purchase_order_id:
+        return []
+    line_subq = (
+        db.session.query(InOrderItem.in_order_id)
+        .join(PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id)
+        .filter(PurchaseOrderItem.purchase_order_id == purchase_order_id)
+    )
+    return (
+        InOrder.query.filter(
+            InOrder.status == 'pending',
+            or_(
+                InOrder.source_purchase_order_id == purchase_order_id,
+                InOrder.id.in_(line_subq),
+            ),
+        )
+        .populate_existing()
+        .order_by(InOrder.id.asc())
+        .all()
+    )
+
+
+def get_purchase_order_completed_receipt_signature(purchase_order_id):
+    """返回采购订单当前已完成关联入库事实签名 (completed_order_count, completed_qty_sum)。
+
+    供关单锁前/锁后比对，防止 partial -> partial 场景下并发完成入库与关单同时成功。
+    """
+    from sqlalchemy import func as sa_func, or_
+    from app import InOrder, InOrderItem, PurchaseOrderItem, db, round_to_2_decimals
+
+    if not purchase_order_id:
+        return (0, 0.0)
+    line_subq = (
+        db.session.query(InOrderItem.in_order_id)
+        .join(PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id)
+        .filter(PurchaseOrderItem.purchase_order_id == purchase_order_id)
+    )
+    completed_ids = [
+        row[0]
+        for row in db.session.query(InOrder.id)
+        .filter(
+            InOrder.status == 'completed',
+            or_(
+                InOrder.source_purchase_order_id == purchase_order_id,
+                InOrder.id.in_(line_subq),
+            ),
+        )
+        .all()
+    ]
+    if not completed_ids:
+        return (0, 0.0)
+    qty_sum = (
+        db.session.query(sa_func.coalesce(sa_func.sum(InOrderItem.quantity), 0))
+        .filter(InOrderItem.in_order_id.in_(completed_ids))
+        .scalar()
+        or 0
+    )
+    return (len(completed_ids), round_to_2_decimals(qty_sum))
+
+
+def check_purchase_order_not_closed_for_inbound(order, *, lock_purchase_orders=True):
+    """校验入库单关联的所有采购订单当前均未关闭（D-04）。
+
+    不自动删除草稿，也不自动重开采购订单；发现任一关联采购订单为 closed 时返回
+    (False, 提示先重新打开采购单的中文错误信息)。
+    """
+    from app import PurchaseOrder, PurchaseOrderItem, db
+
+    if not order:
+        return True, None
+    po_ids = set()
+    if getattr(order, 'source_purchase_order_id', None):
+        po_ids.add(int(order.source_purchase_order_id))
+    missing_item_ids = set()
+    for item in (order.items or []):
+        src = getattr(item, 'source_purchase_order_item', None)
+        if src is not None and getattr(src, 'purchase_order_id', None):
+            po_ids.add(int(src.purchase_order_id))
+        elif getattr(item, 'source_purchase_order_item_id', None):
+            missing_item_ids.add(int(item.source_purchase_order_item_id))
+    if missing_item_ids:
+        rows = (
+            db.session.query(PurchaseOrderItem.purchase_order_id)
+            .filter(PurchaseOrderItem.id.in_(missing_item_ids))
+            .all()
+        )
+        for (pid,) in rows:
+            if pid:
+                po_ids.add(int(pid))
+    if not po_ids:
+        return True, None
+
+    query = PurchaseOrder.query.filter(PurchaseOrder.id.in_(sorted(po_ids))).populate_existing()
+    if lock_purchase_orders and db.engine.dialect.name != 'sqlite':
+        query = query.order_by(PurchaseOrder.id.asc()).with_for_update()
+    pos = query.all()
+    closed_nos = sorted({
+        (po.order_no or f'PO#{po.id}')
+        for po in pos
+        if (po.status or '').strip() == 'closed'
+    })
+    if closed_nos:
+        return (
+            False,
+            f'关联采购订单 {"、".join(closed_nos)} 已关闭，请先重新打开采购单后再完成入库',
+        )
+    return True, None
+
+
 def check_purchase_over_receive_for_order(order):
     """Validate purchase over-receive limits for a pending inbound order under write lock."""
     from sqlalchemy import func as sa_func

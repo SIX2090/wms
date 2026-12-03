@@ -2234,6 +2234,13 @@ def register_in_order_routes(app):
             return fail('采购入库必须关联采购订单，请从采购订单下推或选单生成入库单')
         source_item = item.source_purchase_order_item
         if source_item and quantity_changed:
+            from app import PurchaseOrder
+            source_po = (
+                db.session.get(PurchaseOrder, source_item.purchase_order_id, populate_existing=True)
+                if source_item.purchase_order_id else None
+            )
+            if source_po and (source_po.status or '').strip() == 'closed':
+                return fail(f'关联采购订单 {source_po.order_no or f"PO#{source_po.id}"} 已关闭，请先重新打开采购单后再修改入库数量')
             reservation_error = _purchase_reservation_error(source_item, old_quantity)
             if reservation_error:
                 return fail(reservation_error)
@@ -2539,6 +2546,10 @@ def register_in_order_routes(app):
         valid_source, source_msg = validate_purchase_in_order_source(order)
         if not valid_source:
             return api_error(source_msg)
+        from services.in_order_completion import check_purchase_order_not_closed_for_inbound
+        po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=False)
+        if not po_open_ok:
+            return api_error(po_open_msg)
 
         force_submit = request.args.get('force', '').lower() in ('true', '1', 'yes')
         if not force_submit:
@@ -2594,7 +2605,14 @@ def register_in_order_routes(app):
                 if not ret_ok:
                     db.session.rollback()
                     return api_error(ret_msg)
-            from services.in_order_completion import check_purchase_over_receive_for_order
+            from services.in_order_completion import (
+                check_purchase_order_not_closed_for_inbound,
+                check_purchase_over_receive_for_order,
+            )
+            po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=True)
+            if not po_open_ok:
+                db.session.rollback()
+                return api_error(po_open_msg)
             po_ok, po_msg = check_purchase_over_receive_for_order(order)
             if not po_ok:
                 db.session.rollback()
@@ -3715,12 +3733,18 @@ def register_in_order_routes(app):
                 skipped.append(f'{order.order_no}(未填写库位)')
                 db.session.rollback()
                 continue
-            # ③ 超收复核：复用共享校验函数（扣除本单草稿预留，同时拦截真实超收）。
+            # ③ 关联采购订单关闭与超收复核：复用共享校验函数。
             from services.in_order_completion import (
+                check_purchase_order_not_closed_for_inbound,
                 check_purchase_over_receive_for_order,
                 execute_auto_push_requisition,
                 sync_in_order_purchase_order_statuses,
             )
+            po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=True)
+            if not po_open_ok:
+                skipped.append(f'{order.order_no}({po_open_msg})')
+                db.session.rollback()
+                continue
             over_ok, over_msg = check_purchase_over_receive_for_order(order)
             if not over_ok:
                 skipped.append(f'{order.order_no}({over_msg})')

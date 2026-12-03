@@ -80,8 +80,26 @@ async function loadWorkbench() {
         const wb = data.workbench;
 
         // 渲染汇总卡片
+        const pendingReceiptQty = Number(wb.pending_receipt_qty || 0).toFixed(2);
+        const remainingToPushQty = Number(wb.remaining_to_push_qty || 0).toFixed(2);
         summary.innerHTML = `
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
+                <div class="card h-100 border-info">
+                    <div class="card-body p-2 text-center">
+                        <div class="text-muted small" title="有效采购订单尚未完成实收的数量">采购待收</div>
+                        <div class="h4 mb-0 text-info" id="wbPendingReceiptQty">${escapeHtml(pendingReceiptQty)}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-2">
+                <div class="card h-100 border-warning">
+                    <div class="card-body p-2 text-center">
+                        <div class="text-muted small" title="扣除草稿占用后的可再下推数量">可再下推</div>
+                        <div class="h4 mb-0 text-warning" id="wbRemainingToPushQty">${escapeHtml(remainingToPushQty)}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-2">
                 <div class="card h-100 border-primary">
                     <div class="card-body p-2 text-center">
                         <div class="text-muted small">需关注总数</div>
@@ -89,7 +107,7 @@ async function loadWorkbench() {
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
                 <div class="card h-100 border-success">
                     <div class="card-body p-2 text-center">
                         <div class="text-muted small">待跟进供应商</div>
@@ -97,7 +115,7 @@ async function loadWorkbench() {
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
                 <div class="card h-100 border-secondary">
                     <div class="card-body p-2 text-center">
                         <div class="text-muted small">业务队列</div>
@@ -105,7 +123,7 @@ async function loadWorkbench() {
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
                 <div class="card h-100 border-success">
                     <div class="card-body p-2 text-center">
                         <div class="text-muted small">只读校验</div>

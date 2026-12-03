@@ -1091,9 +1091,22 @@ def register_purchase_order_routes(app):
     @login_required
     def close_purchase_order(id):
         from app import PurchaseOrder, _acquire_order_write_lock, api_error, log_operation
+        from services.in_order_completion import (
+            find_pending_in_orders_for_purchase_order,
+            get_purchase_order_completed_receipt_signature,
+        )
         order = PurchaseOrder.query.get_or_404(id)
         if order.status not in ('pending', 'partial'):
             return api_error('只有未入库或部分入库的采购单可以关闭')
+        pending_drafts = find_pending_in_orders_for_purchase_order(id)
+        if pending_drafts:
+            draft_nos = [d.order_no or f'IN#{d.id}' for d in pending_drafts]
+            return jsonify({
+                'status': 'error',
+                'msg': f'存在未完成的关联采购入库草稿（{"、".join(draft_nos)}），请先完成或删除草稿后再关闭采购单',
+                'pending_in_order_nos': draft_nos,
+            }), 400
+        before_receipt_sig = get_purchase_order_completed_receipt_signature(id)
         payload = request.get_json(silent=True) or request.form
         reason = (payload.get('reason') or '').strip()
         try:
@@ -1101,6 +1114,18 @@ def register_purchase_order_routes(app):
             if not ok or not locked:
                 return api_error('采购单状态已变更，请刷新后重试', 409)
             order = locked
+            pending_drafts = find_pending_in_orders_for_purchase_order(id)
+            if pending_drafts:
+                db.session.rollback()
+                draft_nos = [d.order_no or f'IN#{d.id}' for d in pending_drafts]
+                return jsonify({
+                    'status': 'error',
+                    'msg': f'存在未完成的关联采购入库草稿（{"、".join(draft_nos)}），请先完成或删除草稿后再关闭采购单',
+                    'pending_in_order_nos': draft_nos,
+                }), 400
+            if get_purchase_order_completed_receipt_signature(id) != before_receipt_sig:
+                db.session.rollback()
+                return api_error('采购单收货状态已变更，请刷新后重试', 409)
             order.status = 'closed'
             if reason:
                 order.remark = ((order.remark or '') + f'\n关闭原因：{reason}').strip()

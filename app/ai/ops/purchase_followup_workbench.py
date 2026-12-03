@@ -194,7 +194,7 @@ def build_purchase_followup_workbench(
         count=count,
         items=_to_items(items),
         jump_url='/purchase_order',
-        metric_scope='expected_date>=today 且 status in (pending,partial)',
+        metric_scope='expected_date>=today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
         time_range='未来到期',
         empty_hint='暂无待到货采购订单',
     ))
@@ -208,7 +208,7 @@ def build_purchase_followup_workbench(
         count=count,
         items=_to_items(items),
         jump_url='/purchase_order',
-        metric_scope='expected_date<today 且 status in (pending,partial)',
+        metric_scope='expected_date<today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
         time_range='已过期未到货',
         empty_hint='暂无延期采购订单',
     ))
@@ -236,7 +236,7 @@ def build_purchase_followup_workbench(
         count=count,
         items=_to_items(items),
         jump_url='/purchase_order',
-        metric_scope='PurchaseOrderItem.received_quantity > quantity',
+        metric_scope='已完成实收数量 > 订购数量(completed_qty>quantity)',
         time_range='全部在途订单',
         empty_hint='暂无超收明细',
     ))

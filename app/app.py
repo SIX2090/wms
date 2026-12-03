@@ -11776,13 +11776,18 @@ def _ai_stage4_supplier_performance_report(days=90, limit=12):
             PurchaseOrder.supplier_id == row.id,
             PurchaseOrder.date >= cutoff,
         ).all()
+        effective_map = _purchase_item_effective_received_map([o.id for o in orders])
         overdue = 0
         remaining_qty = 0
         for order in orders:
-            # P2-9 口径对齐：行级 max(0) 与 get_purchase_in_transit 一致
-            # （超收行不计负数在途）。此处保留逐单 Python 循环而非改调统一函数，
-            # 因同一循环还服务 overdue 判定（需要逐单 remaining），拆开会 N+1。
-            remaining = sum(max((item.quantity or 0) - (item.received_quantity or 0), 0) for item in order.items or [])
+            # D-03 / AUD-009a：未到货数量按有效已完成实收计算（排除未完成草稿占用），行级 max(0)
+            remaining = sum(
+                max(
+                    (item.quantity or 0) - effective_map.get(item.id, round_to_2_decimals(item.received_quantity or 0)),
+                    0,
+                )
+                for item in order.items or []
+            )
             remaining_qty += remaining
             if order.expected_date and order.expected_date < today_value and remaining > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed'):
                 overdue += 1
@@ -12208,6 +12213,7 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
     if not purchase_order_to_in_order_enabled():
         return None, '系统已关闭采购订单下推入库单'
     source_items = _locked_purchase_push_items(PurchaseOrderItem.purchase_order_id == order.id)
+    order = db.session.get(PurchaseOrder, order.id, populate_existing=True) or order
     if order.status == 'completed':
         return None, '该采购单已全部入库'
     if order.status == 'closed':
@@ -17231,7 +17237,10 @@ def _ai_pf_query_pending_arrival():
             PurchaseOrder.expected_date >= today,
         ).count()
         records = (
-            PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
+            PurchaseOrder.query.options(
+                joinedload(PurchaseOrder.supplier),
+                selectinload(PurchaseOrder.items),
+            )
             .filter(
                 PurchaseOrder.status.in_(['pending', 'partial']),
                 PurchaseOrder.expected_date >= today,
@@ -17240,17 +17249,34 @@ def _ai_pf_query_pending_arrival():
             .limit(5)
             .all()
         )
+        effective_map = _purchase_item_effective_received_map([o.id for o in records])
         items = []
         for o in records:
             days_until = (o.expected_date - today).days if o.expected_date else 0
+            pending_receipt = round_to_2_decimals(sum(
+                max((it.quantity or 0) - effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0)), 0)
+                for it in (o.items or [])
+            ))
+            remaining_to_push = round_to_2_decimals(sum(
+                max((it.quantity or 0) - (it.received_quantity or 0), 0)
+                for it in (o.items or [])
+            ))
             items.append({
                 'id': o.id,
                 'title': o.order_no or f'采购单#{o.id}',
                 'subtitle': (o.supplier.name if o.supplier else '') or '无供应商',
-                'detail': f'应到 {o.expected_date.strftime("%Y-%m-%d") if o.expected_date else "未定"}（{days_until} 天后）',
+                'detail': (
+                    f'应到 {o.expected_date.strftime("%Y-%m-%d") if o.expected_date else "未定"}（{days_until} 天后）'
+                    f' · 待收 {normalize_stock_quantity(pending_receipt)}，可再下推 {normalize_stock_quantity(remaining_to_push)}'
+                ),
                 'jump_url': f'/purchase_order/{o.id}',
-                'metric_scope': 'expected_date>=today 且 status in (pending,partial)',
-                'extra': {'status': o.status, 'expected_date': o.expected_date.isoformat() if o.expected_date else ''},
+                'metric_scope': 'expected_date>=today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
+                'extra': {
+                    'status': o.status,
+                    'expected_date': o.expected_date.isoformat() if o.expected_date else '',
+                    'pending_receipt_qty': pending_receipt,
+                    'remaining_to_push_qty': remaining_to_push,
+                },
             })
         return count, items
     except Exception as exc:  # noqa: BLE001
@@ -17267,7 +17293,10 @@ def _ai_pf_query_delayed_arrival():
             PurchaseOrder.expected_date < today,
         ).count()
         records = (
-            PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
+            PurchaseOrder.query.options(
+                joinedload(PurchaseOrder.supplier),
+                selectinload(PurchaseOrder.items),
+            )
             .filter(
                 PurchaseOrder.status.in_(['pending', 'partial']),
                 PurchaseOrder.expected_date < today,
@@ -17276,17 +17305,35 @@ def _ai_pf_query_delayed_arrival():
             .limit(5)
             .all()
         )
+        effective_map = _purchase_item_effective_received_map([o.id for o in records])
         items = []
         for o in records:
             delayed_days = (today - o.expected_date).days if o.expected_date else 0
+            pending_receipt = round_to_2_decimals(sum(
+                max((it.quantity or 0) - effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0)), 0)
+                for it in (o.items or [])
+            ))
+            remaining_to_push = round_to_2_decimals(sum(
+                max((it.quantity or 0) - (it.received_quantity or 0), 0)
+                for it in (o.items or [])
+            ))
             items.append({
                 'id': o.id,
                 'title': o.order_no or f'采购单#{o.id}',
                 'subtitle': (o.supplier.name if o.supplier else '') or '无供应商',
-                'detail': f'应到 {o.expected_date.strftime("%Y-%m-%d") if o.expected_date else ""}，已延期 {delayed_days} 天',
+                'detail': (
+                    f'应到 {o.expected_date.strftime("%Y-%m-%d") if o.expected_date else ""}，已延期 {delayed_days} 天'
+                    f' · 待收 {normalize_stock_quantity(pending_receipt)}，可再下推 {normalize_stock_quantity(remaining_to_push)}'
+                ),
                 'jump_url': f'/purchase_order/{o.id}',
-                'metric_scope': 'expected_date<today 且 status in (pending,partial)',
-                'extra': {'status': o.status, 'delayed_days': delayed_days, 'expected_date': o.expected_date.isoformat() if o.expected_date else ''},
+                'metric_scope': 'expected_date<today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
+                'extra': {
+                    'status': o.status,
+                    'delayed_days': delayed_days,
+                    'expected_date': o.expected_date.isoformat() if o.expected_date else '',
+                    'pending_receipt_qty': pending_receipt,
+                    'remaining_to_push_qty': remaining_to_push,
+                },
             })
         return count, items
     except Exception as exc:  # noqa: BLE001
@@ -17397,31 +17444,40 @@ def _ai_pf_query_short_delivery():
         return 0, []
 
 def _ai_pf_query_over_receive():
-    """AI-R11 超收：PurchaseOrderItem received_quantity>quantity。返回 (count, list[dict])。"""
+    """AI-R11 超收（D-03）：按已完成有效实收量 > 订购量判定，避免将未完成草稿占用误报为已到超收。"""
     try:
-        count = PurchaseOrderItem.query.filter(
-            PurchaseOrderItem.received_quantity > PurchaseOrderItem.quantity,
-        ).count()
-        records = (
-            PurchaseOrderItem.query
+        candidate_items = (
+            PurchaseOrderItem.query.options(
+                joinedload(PurchaseOrderItem.purchase_order),
+                joinedload(PurchaseOrderItem.material),
+            )
             .filter(PurchaseOrderItem.received_quantity > PurchaseOrderItem.quantity)
             .order_by(PurchaseOrderItem.id.desc())
-            .limit(5)
             .all()
         )
+        effective_map = _purchase_item_effective_received_map([
+            it.purchase_order_id for it in candidate_items if it.purchase_order_id
+        ])
+        matched = []
+        for it in candidate_items:
+            order_qty = round_to_2_decimals(it.quantity or 0)
+            eff_received = effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0))
+            over = round_to_2_decimals(eff_received - order_qty)
+            if over > STOCK_COMPARE_EPSILON:
+                matched.append((it, order_qty, eff_received, over))
+        count = len(matched)
         items = []
-        for it in records:
+        for it, order_qty, eff_received, over in matched[:5]:
             po = it.purchase_order
             material = it.material
-            over = (it.received_quantity or 0) - (it.quantity or 0)
             items.append({
                 'id': it.id,
                 'title': f'{po.order_no if po else ""} - {(material.code if material else "")}',
                 'subtitle': (material.name if material else '') or '未知物料',
-                'detail': f'应到 {it.quantity or 0} 已到 {it.received_quantity or 0}，超收 {over}',
+                'detail': f'订购 {order_qty}，实收 {eff_received}，超收 {over}',
                 'jump_url': f'/purchase_order/{po.id}' if po else '/purchase_order',
-                'metric_scope': 'PurchaseOrderItem.received_quantity > quantity',
-                'extra': {'quantity': it.quantity or 0, 'received': it.received_quantity or 0, 'over': over},
+                'metric_scope': '已完成实收数量 > 订购数量(completed_qty>quantity)',
+                'extra': {'quantity': order_qty, 'received': eff_received, 'over': over},
             })
         return count, items
     except Exception as exc:  # noqa: BLE001
@@ -22588,7 +22644,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
     price_risk_count = len(price_risk_cards)
     lines = [
         '**采购工作台**',
-        f'- 未完成采购订单：{summary.get("open_count", 0)} 张，未入库数量合计 {normalize_stock_quantity(summary.get("remaining_qty", 0))}。',
+        f'- 未完成采购订单：{summary.get("open_count", 0)} 张，采购待收 {normalize_stock_quantity(summary.get("pending_receipt_qty", 0))}（可再下推 {normalize_stock_quantity(summary.get("remaining_qty", 0))}）。',
         f'- 逾期采购：{summary.get("overdue_count", 0)} 张，优先催交或调整预计到货。',
         f'- 待处理请购：{pending_request_count} 张，建议先处理紧急和低库存关联项。',
         f'- 低库存补货：{low_count} 项，优先转采购申请或采购订单。',
@@ -23877,7 +23933,7 @@ def _ai_run_purchase_followup_agent():
             '在途采购订单扫描',
             'purchase_insights',
             '待处理或部分入库的采购订单',
-            f'在途订单：{summary.get("open_count", 0)} 张；剩余数量：{normalize_stock_quantity(summary.get("remaining_qty", 0))}；逾期：{summary.get("overdue_count", 0)} 张。',
+            f'在途订单：{summary.get("open_count", 0)} 张；采购待收：{normalize_stock_quantity(summary.get("pending_receipt_qty", 0))}（可再下推：{normalize_stock_quantity(summary.get("remaining_qty", 0))}）；逾期：{summary.get("overdue_count", 0)} 张。',
             '打开采购订单',
             url_for('purchase_order_list'),
         )
@@ -35144,6 +35200,10 @@ def api_ai_purchase_followup_workbench():
         ro_valid, ro_violations = _pf_validate_ro(snapshot)
         scope_valid, scope_violations = _pf_validate_scope(snapshot)
         result = snapshot.to_dict()
+        po_summary = build_purchase_order_todo_summary()
+        result['pending_receipt_qty'] = round_to_2_decimals(po_summary.get('pending_receipt_qty', 0))
+        result['remaining_to_push_qty'] = round_to_2_decimals(po_summary.get('remaining_qty', 0))
+        result['open_order_count'] = int(po_summary.get('open_count', 0) or 0)
         result['read_only_valid'] = ro_valid
         result['metric_scope_valid'] = scope_valid
         if ro_violations:

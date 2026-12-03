@@ -383,3 +383,21 @@
 - 根因与修复：三个移动端出库入口统一将来源标记固定记录在 `purpose`（`'Android原生端提交'` / `'语音建单（待确认）'` / `'手机扫码出库（待确认）'`），`remark` 优先保留用户传入备注（trim 截断至 200 字），留空时才写入原默认兜底文案；Android `ScanRequests.kt` 的 `OutboundRequest` 补齐可选 `remark` 字段。
 - 验证：LPAC 隔离实测覆盖 `/api/outbound`、`/api/mobile/voice_out_draft` 与 `/mobile/api/scan_batch_draft`（`mode='out'`）均完整保留用户备注且 `purpose` 独立保存来源标记；关联 13 模块回归 113 通过、2 跳过、0 失败；Android Kotlin 单测验证 `OutboundRequest.remark` 序列化。
 - 生效确认：待确认（本批未执行生产部署）。
+
+## 已修复并纳入回归 · 采购管理功能审计第二批（2026-12-03）
+
+### BUG-2026-12-03-005: 采购订单有未完成入库草稿仍可关单，且已关闭订单的遗留草稿仍可穿透完成入库
+
+- 审计编号：采购审计 D-04（第二批）。修前 `POST /purchase_order/<id>/close` 未校验是否存在未完成关联采购入库草稿（单单表头或跨单行级关联），直接将采购单置为 `closed`；历史已关闭采购单遗留的未完成入库草稿在单张完成（含 `?force=true`）、批量完成、手机端草稿确认及修改数量时均未被拦，直接增加库存却不改变已关闭状态；采购员关单与仓管同时完成收货并发执行会两边同时返回 200 留下矛盾状态。
+- 根因与同类排查：`close_purchase_order` 缺少未完成关联草稿锁前/锁后核对与已完成实收签名比对；各入库完成与数量修改入口未在写锁内复核关联采购订单最新状态。全系统同类排查覆盖 `purchase_order.py`（关单、下推）、`in_order.py`（单张完成、批量完成、明细改数）、`mobile.py`（`mobile_scan_draft_confirm`）、`app.py`（`_create_in_order_from_purchase_order_core` 锁后刷新），并核实 `native_api.py` 原生入库不关联采购订单。
+- 修复：`app/services/in_order_completion.py` 新增 `find_pending_in_orders_for_purchase_order`、`get_purchase_order_completed_receipt_signature` 与 `check_purchase_order_not_closed_for_inbound`；`close_purchase_order` 在锁前与写锁内双重阻止存在未完成关联草稿的关单并返回草稿单号列表，同时校验已完成实收签名防 `partial -> partial` 并发双成功；单张完成、批量完成、手机草稿确认与草稿改数统一在写锁内阻断已关闭采购单遗留草稿并提示「请先重新打开采购单后再完成入库」（不自动删草稿、不自动重开采购单）；`purchase_order_detail.html` 延长关单错误提示展示时长。
+- 验证：R8 修前基线 `843192934` 上 `tests/test_purchase_audit_batch2_20261203.py` 8 项全失败（实测复现关单 200 与并发双成功矛盾）；修后 LPAC 沙箱 8/8 通过、相邻回归 247 项全通过；独立隔离实例（`http://127.0.0.1:18972`，`batch2_verify.db`）真实 Chrome 实点与多线程 HTTP 并发（`pending`/`partial` 双初态关单 vs 收货互斥 + 保留的 4 组并发回归）全部通过、三账恒等，证据见 `C:/wms_test_tmp/purchase-fix-batch2-20261203/`。
+- 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署）。
+
+### BUG-2026-12-03-006: 采购工作台、履约分析与采购单汇总卡片未统一区分采购待收与可再下推双口径
+
+- 审计编号：采购审计 D-03 / 全栈复核 AUD-009a 收口（第二批，基于 `bea1bf665` 补全全部遗漏消费点）。修前在两单订 10 和 8、仅建 4 件入库草稿且实收 0 的样本下，AI 聊天「采购工作台」与采购跟进任务仍将扣草稿占用后的 `remaining_qty`（14）输出为「未入库数量合计/剩余数量」，供应商履约分析将未到货数量算成 14，`/ai/purchase_workbench` 顶部缺少全盘「采购待收（18）」与「可再下推（14）」汇总且超收明细将未完成超量草稿误报为「已到超收」，采购单管理顶部卡片仅把 4 件草稿标为「待入库数量」。
+- 根因与同类排查：`bea1bf665` 已将补货预测、短交业务依据与 `get_purchase_in_transit` 收口为未完成实收口径，但上述 5 处消费点仍直接读取 `remaining_qty` 或 `PurchaseOrderItem.received_quantity`。本次继续保持 `PurchaseOrderItem.received_quantity` 草稿占用语义不变，防止重复下推。
+- 修复：AI 采购工作台与采购跟进任务明确并列展示 `采购待收`（`pending_receipt_qty`）与 `可再下推`（`remaining_qty`）；`/api/ai/purchase_followup_workbench` 与 `ai_purchase_workbench.html` 顶部新增「采购待收」与「可再下推」卡片，待到货/延期明细逐单展示待收与可再下推；`_ai_pf_query_over_receive` 与 `_ai_stage4_supplier_performance_report` 改用 `_purchase_item_effective_received_map` 按已完成实收判定；`purchase_order.html` 顶部卡片主值展示「采购待收（未实收）」并附注「草稿待入库 · 可再下推」（保留原有 `summary['pending_receive_qty']` 键兼容既有测试）；同步 `INVENTORY_TRUTH.md` 行号。
+- 验证：LPAC 隔离回归与真实 Chrome 截屏（`01_purchase_order_list_18_and_14.png`、`02_ai_replenishment_18.png`、`03_ai_purchase_workbench_18_and_14.png`）核验两单 10+8/4 件草稿原样本在补货预测、首页待办、采购单列表、采购到货 AI 工作台、AI 聊天采购工作台与供应商履约分析统一呈现待收 18、可再下推 14、短交 0、超收 0；尝试超可下推量再下推 7 件被 400 拦截；退货后订单毛收 4 / 报表净收 2 / 退货 2 / 可再下推 6 口径保持独立清晰。
+- 生效确认：待确认（含 Jinja 模板改动，生产需重启 WMS 服务生效，未执行生产部署）。

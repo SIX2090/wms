@@ -1108,6 +1108,8 @@
 | BUG-2026-12-03-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-03-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-03-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-03-005 | bugs | entries-2026-12.md |
+| BUG-2026-12-03-006 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
