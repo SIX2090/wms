@@ -19,6 +19,9 @@ data class InboundDraftRequest(
     @SerializedName("business_type") val businessType: String? = null,
     val warehouse: String? = null,
     @SerializedName("warehouse_code") val warehouseCode: String? = null,
+    /** AND-DEF-10：保留用户确认的供应商标识/名称；未精确匹配或同名冲突时由后端留待人工选择。 */
+    @SerializedName("supplier_id") val supplierId: Int? = null,
+    @SerializedName("supplier_name") val supplierName: String? = null,
     val remark: String? = null,
     // 置 True 时，未匹配到建档物料的识别行将按 name/spec/unit 自动建档
     @SerializedName("auto_create_material") val autoCreateMaterial: Boolean = false
@@ -41,6 +44,10 @@ data class AutoCreatedMaterial(
 data class InboundDraftResult(
     @SerializedName("order_no") val orderNo: String?,
     val status: String?,
+    @SerializedName("supplier_id") val supplierId: Int? = null,
+    @SerializedName("supplier_name") val supplierName: String? = null,
+    @SerializedName("supplier_match_status") val supplierMatchStatus: String? = null,
+    @SerializedName("supplier_message") val supplierMessage: String? = null,
     val items: List<InboundDraftItem>? = emptyList(),
     @SerializedName("auto_created") val autoCreated: List<AutoCreatedMaterial>? = emptyList()
 )

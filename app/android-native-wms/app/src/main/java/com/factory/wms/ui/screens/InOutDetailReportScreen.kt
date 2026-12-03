@@ -348,6 +348,34 @@ private fun InOutSummaryCell(
     }
 }
 
+internal data class InOutDetailMovementDisplay(
+    val qtyText: String,
+    val directionDescription: String,
+    val isActualOutbound: Boolean,
+    val isCorrection: Boolean
+)
+
+internal fun inOutDetailMovementDisplay(item: InOutDetailItem): InOutDetailMovementDisplay {
+    val unitSuffix = item.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+    val dir = item.direction?.trim()?.lowercase().orEmpty()
+    val isInCorrection = dir == "in" && item.quantity < 0
+    val isOutCorrection = dir == "out" && item.quantity > 0
+    val isActualOut = (dir == "out" && item.quantity <= 0) || (dir.isBlank() && item.quantity < 0)
+    val sign = if (item.quantity < 0) "-" else "+"
+    val desc = when {
+        isInCorrection -> "入库更正"
+        isOutCorrection -> "出库更正"
+        isActualOut -> "出库方向"
+        else -> "入库方向"
+    }
+    return InOutDetailMovementDisplay(
+        qtyText = sign + formatQty(kotlin.math.abs(item.quantity)) + unitSuffix,
+        directionDescription = desc,
+        isActualOutbound = isActualOut,
+        isCorrection = isInCorrection || isOutCorrection
+    )
+}
+
 @Composable
 internal fun InOutDetailItemRow(item: InOutDetailItem) {
     WmsCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
@@ -356,11 +384,14 @@ internal fun InOutDetailItemRow(item: InOutDetailItem) {
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 带符号数量：入库 +绿 / 出库 -红（direction 与服务端口径一致）
-            val isOut = item.direction == "out" || item.quantity < 0
-            val qtyText = (if (isOut) "-" else "+") +
-                formatQty(kotlin.math.abs(item.quantity)) +
-                (item.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+            // 带符号数量：区分入库、实际出库与入库更正（不再把入库更正误标为出库方向）
+            val movement = inOutDetailMovementDisplay(item)
+            val qtyText = movement.qtyText
+            val accentColor = when {
+                movement.isActualOutbound -> Error
+                movement.isCorrection -> MaterialTheme.colorScheme.tertiary
+                else -> Success
+            }
             WmsAdaptiveRecord(
                 quantityText = qtyText,
                 identity = {
@@ -387,10 +418,10 @@ internal fun InOutDetailItemRow(item: InOutDetailItem) {
                         ).joinToString(" · ")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (isOut) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                                contentDescription = if (isOut) "出库方向" else "入库方向",
+                                imageVector = if (movement.isActualOutbound) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                                contentDescription = movement.directionDescription,
                                 modifier = Modifier.size(18.dp),
-                                tint = if (isOut) Error else Success
+                                tint = accentColor
                             )
                             if (meta.isNotBlank()) {
                                 Text(
@@ -413,7 +444,7 @@ internal fun InOutDetailItemRow(item: InOutDetailItem) {
                         textAlign = TextAlign.End,
                         softWrap = true,
                         modifier = Modifier.fillMaxWidth(),
-                        color = if (isOut) Error else Success
+                        color = accentColor
                     )
                 }
             )

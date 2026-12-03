@@ -54,6 +54,8 @@ data class OutboundRequest(
     val picker: String? = null,
     /** 合同编号（选填）：命中合同档案由后端回填 contract_id/工程名称 */
     @SerializedName("contract_no") val contractNo: String? = null,
+    /** 出库备注（选填）：后端独立保存，不再被来源标记覆盖 */
+    val remark: String? = null,
     val evidence: List<String> = emptyList()
 )
 

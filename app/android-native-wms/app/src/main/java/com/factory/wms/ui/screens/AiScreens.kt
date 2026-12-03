@@ -402,6 +402,18 @@ fun DocumentOcrScreen(
                         }
                     }
 
+                    // AND-DEF-10：展示并保留用户确认的供应商名称（同名/未精确匹配由后端留待人工选择）
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = uiState.draftSupplierName,
+                        onValueChange = { viewModel.updateDraftSupplierName(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("供应商（选填）") },
+                        placeholder = { Text("识别到供应商将自动填入，可核对修改") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+
                     // 自动建档开关
                     Spacer(modifier = Modifier.height(16.dp))
                     Surface(
@@ -500,6 +512,21 @@ fun DocumentOcrScreen(
                                         "单号：$it（状态：${draft.status ?: "pending"}）",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = OnSurfaceVariant
+                                    )
+                                }
+                                if (draft.supplierMatchStatus == "matched" && !draft.supplierName.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "供应商：${draft.supplierName}（已关联）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Primary
+                                    )
+                                } else if (!draft.supplierMessage.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        draft.supplierMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.tertiary
                                     )
                                 }
                                 if (!draft.items.isNullOrEmpty()) {

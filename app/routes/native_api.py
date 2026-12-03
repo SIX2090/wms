@@ -1298,22 +1298,21 @@ def register_native_api_routes(app):
             receiver_text = (payload.get('receiver') or '').strip() or None
             picker_text = (payload.get('picker') or '').strip() or None
 
+            remark_input = (payload.get('remark') or '').strip()[:200] or 'Android原生端提交'
             order = OutOrder(
                 order_no=generate_order_no('OU'),
                 date=date.today(),
                 customer=(department.name if department else receiver_text) or None,
-                # BUG-2026-09-10-002：手机原生端出库此前固定写 'Android扫码出库'，
-                # 与 PC 领料单（'领料单'）不是一个业务类型，后果：①每日报表领料单
-                # 口径查不到手机出的库；②PC 领料单列表也看不到手机单据。
-                # 手机端出库即仓库领料，统一写 '领料单'（来源仍由 purpose/remark 区分）。
+                # BUG-2026-09-10-002：手机原生端出库即仓库领料，业务类型与 PC 领料单统一为「领料单」；
                 # 历史 'Android扫码出库' 单据由 daily_detail 报表口径兼容命中。
+                # AND-DEF-11：来源标记保留在 purpose，用户备注独立保存在 remark。
                 business_type='领料单',
                 warehouse=order_warehouse,
                 department_id=department.id if department else None,
                 picker=picker_text,
                 purpose='Android原生端提交',
                 location=document_location,
-                remark='Android原生端提交',
+                remark=remark_input,
                 status='completed',
                 operator_id=user.id,
                 contract_id=order_contract_id,
@@ -1478,11 +1477,14 @@ def register_native_api_routes(app):
             )
             db.session.add(check)
             db.session.flush()
-            # INV-AUDIT-003-FIX-01：盘点账面按仓库级库存取数，优先沿用批次已冻结的同料账面。
+            # INV-AUDIT-003-FIX-01 / AND-DEF-07：盘点账面完全由服务端按批次冻结数或仓级账面确定，
+            # 绝不采信客户端传入的 system_stock；停用物料区分既有历史盘点行（允许继续盘点）与新录入（拒绝）。
             warehouse_stock_map = get_warehouse_stock_quantities(wh_obj)
             frozen_by_material = {}
+            existing_material_ids = set()
             for existing_row in sorted(batch.items, key=lambda r: r.id or 0):
                 if existing_row.material_id:
+                    existing_material_ids.add(existing_row.material_id)
                     frozen_by_material.setdefault(existing_row.material_id, existing_row.system_stock)
             locations_enabled = location_management_enabled()
             for index, line in enumerate(lines, start=1):
@@ -1497,13 +1499,16 @@ def register_native_api_routes(app):
                 if not material:
                     db.session.rollback()
                     return api_json_error(f'第 {index} 行物料不存在：{code}')
+                if (material.status or 'active') == 'inactive' and material.id not in existing_material_ids:
+                    db.session.rollback()
+                    return api_json_error(f'第 {index} 行物料 {code} 已停用，不能新增到盘点单', 400)
                 default_book = (
                     frozen_by_material[material.id]
                     if material.id in frozen_by_material
                     else (warehouse_stock_map.get(material.id) or 0)
                 )
-                system_stock = round_to_2_decimals(parse_float_value(line.get('system_stock'), default_book))
-                actual_stock = round_to_2_decimals(parse_float_value(line.get('actual_stock'), system_stock))
+                system_stock = round_to_2_decimals(default_book)
+                actual_stock = round_to_2_decimals(parse_float_value(line.get('actual_stock'), 0))
                 db.session.add(InventoryCheckScanItem(
                     check_scan_id=check.id,
                     material_id=material.id,
@@ -2723,7 +2728,7 @@ def register_native_api_routes(app):
                          normalize_stock_quantity,
                          resolve_request_warehouse, round_to_2_decimals)
 
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
             return api_json_error(wh_err, 400)
 
@@ -2900,7 +2905,7 @@ def register_native_api_routes(app):
                          _material_filter_clause,
                          LEDGER_ROW_LIMIT, REFERENCE_TYPE_LABELS, _ledger_out_order_labels)
 
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
             return api_json_error(wh_err, 400)
 
@@ -3175,15 +3180,19 @@ def register_native_api_routes(app):
 
         items = []
         for row in page_rows:
-            # Installed Android clients render nonnegative movement magnitudes.
-            # The period totals above already use the original business direction.
-            quantity = 0.0 if row.get('opening_quantity') else (row.get('quantity') or 0.0)
+            # AND-DEF-04 / 2026-12-03 业务决定：保留原业务方向有符号流水（如入库更正 -2 归属 in_quantity=-2、out_quantity=0），
+            # 绝不把入库更正塞进 out_quantity 显示为实际出库；同时透传净变动 quantity。
+            is_opening = bool(row.get('opening_quantity'))
+            in_qty = 0.0 if is_opening else float(row.get('in_quantity') or 0.0)
+            out_qty = 0.0 if is_opening else float(row.get('out_quantity') or 0.0)
+            signed_qty = 0.0 if is_opening else float(row.get('quantity') or 0.0)
             items.append({
                 'date': row.get('date') or '',
                 'reference_type': row.get('reference_type') or '',
                 'reference_no': row.get('reference_no') or '',
-                'in_quantity': round(max(quantity, 0), 4),
-                'out_quantity': round(max(-quantity, 0), 4),
+                'in_quantity': round(in_qty, 4),
+                'out_quantity': round(out_qty, 4),
+                'quantity': round(signed_qty, 4),
                 'balance_quantity': round(row.get('balance_quantity') or 0, 4),
                 'operator': row.get('operator') or '',
                 'location': row.get('location') or '',
@@ -3720,7 +3729,7 @@ def register_native_api_routes(app):
         """
         from datetime import date
         from pydantic import BaseModel, Field, field_validator
-        from app import (InOrder, InOrderItem, Material, Warehouse,
+        from app import (InOrder, InOrderItem, Material, Supplier, Warehouse,
                          api_json_error, api_json_success, generate_order_no,
                          get_default_warehouse, location_management_enabled,
                          location_required_on_save, purchase_in_order_requires_order,
@@ -3741,6 +3750,9 @@ def register_native_api_routes(app):
             business_type: str = '其他入库'
             warehouse: str | None = None
             warehouse_code: str | None = None
+            supplier_id: int | None = None
+            supplier_name: str | None = None
+            supplier: str | None = None
             remark: str | None = None
             # 置 True 时，未匹配到建档物料的识别行将按 name/spec/unit 自动建档
             auto_create_material: bool = False
@@ -3842,13 +3854,74 @@ def register_native_api_routes(app):
             if business_type == '采购入库' and purchase_in_order_requires_order():
                 return api_json_error('系统要求采购入库必须关联采购订单，请从采购订单下推或选单生成', 403)
 
+            # AND-DEF-10：保留用户确认的供应商；同名/编码冲突/简称多候选/未建档无法唯一匹配时留待人工选择。
+            supplier = None
+            supplier_match_status = 'none'
+            supplier_candidates = []
+            supplier_message = ''
+            supplier_text = (req.supplier_name or req.supplier or '').strip()
+            if req.supplier_id is not None:
+                supplier = db.session.get(Supplier, req.supplier_id)
+                if supplier is None:
+                    db.session.rollback()
+                    return api_json_error('请选择有效的供应商', 400)
+                supplier_match_status = 'matched'
+            elif supplier_text:
+                exact_hits = Supplier.query.filter(
+                    db.or_(Supplier.code == supplier_text, Supplier.name == supplier_text)
+                ).order_by(Supplier.id.asc()).all()
+                if not exact_hits:
+                    lowered = supplier_text.lower()
+                    exact_hits = Supplier.query.filter(
+                        db.or_(
+                            db.func.lower(Supplier.code) == lowered,
+                            db.func.lower(Supplier.name) == lowered,
+                        )
+                    ).order_by(Supplier.id.asc()).all()
+                if len(exact_hits) == 1:
+                    supplier = exact_hits[0]
+                    supplier_match_status = 'matched'
+                elif len(exact_hits) > 1:
+                    supplier_match_status = 'ambiguous'
+                    supplier_candidates = [
+                        {'id': s.id, 'code': s.code or '', 'name': s.name or ''}
+                        for s in exact_hits[:10]
+                    ]
+                    supplier_message = f'供应商「{supplier_text}」匹配到 {len(exact_hits)} 个候选，请到电脑端人工选择'
+                else:
+                    fuzzy_hits = Supplier.query.filter(
+                        Supplier.name.contains(supplier_text)
+                    ).order_by(Supplier.id.asc()).limit(10).all()
+                    if len(fuzzy_hits) > 1:
+                        supplier_match_status = 'ambiguous'
+                        supplier_candidates = [
+                            {'id': s.id, 'code': s.code or '', 'name': s.name or ''}
+                            for s in fuzzy_hits
+                        ]
+                        supplier_message = f'供应商「{supplier_text}」存在 {len(fuzzy_hits)} 个相似候选，请到电脑端人工选择'
+                    else:
+                        supplier_match_status = 'unmatched'
+                        supplier_candidates = [
+                            {'id': s.id, 'code': s.code or '', 'name': s.name or ''}
+                            for s in fuzzy_hits
+                        ]
+                        supplier_message = f'供应商「{supplier_text}」未精确匹配，已保留原名称待人工选择'
+
+            base_remark = (req.remark or '').strip()
+            if supplier_match_status in ('ambiguous', 'unmatched') and supplier_text:
+                sup_note = f'待人工选择供应商：{supplier_text}'
+                final_remark = f'{base_remark}；{sup_note}' if base_remark else sup_note
+            else:
+                final_remark = base_remark or '移动端拍照识别，经人工确认生成草稿'
+
             order = InOrder(
                 order_no=generate_order_no('IN'),
                 date=date.today(),
                 warehouse=warehouse.name if warehouse else None,
+                supplier_id=supplier.id if supplier else None,
                 business_type=business_type,
                 purpose='移动端识别单据确认',
-                remark=(req.remark or '')[:200] or '移动端拍照识别，经人工确认生成草稿',
+                remark=final_remark[:200],
                 status='pending',
                 operator_id=user.id,
                 total_amount=0,
@@ -3879,10 +3952,17 @@ def register_native_api_routes(app):
             msg = '入库草稿已生成'
             if auto_created:
                 msg += f'，同时自动建档 {len(auto_created)} 个物料'
+            if supplier_message:
+                msg += f'；{supplier_message}'
             db.session.flush()
             response = api_json_success({
                 'order_no': order.order_no,
                 'status': 'pending',
+                'supplier_id': supplier.id if supplier else None,
+                'supplier_name': supplier.name if supplier else (supplier_text or None),
+                'supplier_match_status': supplier_match_status,
+                'supplier_candidates': supplier_candidates,
+                'supplier_message': supplier_message,
                 'auto_created': auto_created,
                 'items': [
                     {'code': row['material'].code, 'name': row['material'].name,
@@ -3970,6 +4050,7 @@ def register_native_api_routes(app):
             warehouse: str | None = None
             warehouse_code: str | None = None
             picker: str | None = None
+            remark: str | None = None
             # true=只解析匹配（消歧用）；false=建草稿
             dry_run: bool = True
             # 消歧后用户选定的物料编码/数量（dry_run=false 时必填）
@@ -4088,7 +4169,7 @@ def register_native_api_routes(app):
                 warehouse=warehouse.name,
                 location=location,
                 purpose='语音建单（待确认）',
-                remark=(f'语音建单：{parsed["raw"]}'[:200]),
+                remark=((req.remark or '').strip()[:200] or (f'语音建单：{parsed["raw"]}'[:200])),
                 picker=(req.picker or '').strip()[:50] or None,
                 status='pending',  # 草稿：人工确认后才 deduct_stock
                 operator_id=user.id,

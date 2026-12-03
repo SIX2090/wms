@@ -774,6 +774,11 @@ def register_mobile_routes(app):
                                f'与当前盘点仓库「{warehouse.name}」不一致，请重新选择')
                     db.session.rollback()
                     return jsonify({'status': 'error', 'success': False, 'msg': message}), 400
+                existing_material_ids = {it.material_id for it in batch.items if it.material_id}
+                if (material.status or 'active') == 'inactive' and material.id not in existing_material_ids:
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'success': False,
+                                    'msg': f'物料 {code} 已停用，不能新增到盘点单'}), 400
                 # 在写锁内计算仓库级库存，优先沿用批次已冻结的该物料账面，避免手机记录与电脑账面口径偏离。
                 warehouse_stock_map = get_warehouse_stock_quantities(warehouse)
                 frozen_row = next(
@@ -1067,8 +1072,8 @@ def register_mobile_routes(app):
                     business_type='领料单',
                     warehouse=warehouse.name,
                     location=location,
-                    purpose=(req.remark or '手机扫码出库（待确认）')[:200] or '手机扫码出库（待确认）',
-                    remark='手机端扫码提交，待确认',
+                    purpose='手机扫码出库（待确认）',
+                    remark=((req.remark or '').strip()[:200] or '手机端扫码提交，待确认'),
                     status='pending',  # 草稿：人工确认后才 deduct_stock
                     operator_id=actor.id,
                 )

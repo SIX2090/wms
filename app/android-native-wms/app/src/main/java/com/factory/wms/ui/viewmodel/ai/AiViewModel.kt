@@ -28,6 +28,7 @@ data class AiUiState(
     // Inbound draft from OCR confirmation
     val warehouses: List<WarehouseDto> = emptyList(),
     val selectedWarehouse: WarehouseDto? = null,
+    val draftSupplierName: String = "",
     val draftSubmitting: Boolean = false,
     val draftResult: InboundDraftResult? = null,
     // FEATURE-2026-10-08-EXCEL：OCR 结果导出 Excel
@@ -53,7 +54,16 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearOcrResult() {
-        _uiState.value = _uiState.value.copy(ocrResult = null, ocrReply = null, draftResult = null)
+        _uiState.value = _uiState.value.copy(
+            ocrResult = null,
+            ocrReply = null,
+            draftSupplierName = "",
+            draftResult = null
+        )
+    }
+
+    fun updateDraftSupplierName(name: String) {
+        _uiState.value = _uiState.value.copy(draftSupplierName = name)
     }
 
     fun clearRecognizedMaterial() {
@@ -67,10 +77,13 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
             val result = repository.documentOcr(imagePart)
             result.fold(
                 onSuccess = { data ->
+                    val detectedSupplier = data?.supplier?.trim().orEmpty()
+                        .ifBlank { data?.extracted?.supplier?.trim().orEmpty() }
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         ocrResult = data,
-                        ocrReply = data?.reply
+                        ocrReply = data?.reply,
+                        draftSupplierName = detectedSupplier
                     )
                 },
                 onFailure = { e ->
@@ -212,10 +225,12 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = _uiState.value.copy(error = "请选择仓库")
             return
         }
+        val supplierName = _uiState.value.draftSupplierName.trim().ifBlank { null }
         val request = InboundDraftRequest(
             lines = lines,
             businessType = businessType,
             warehouseCode = warehouse.code,
+            supplierName = supplierName,
             remark = remark,
             autoCreateMaterial = autoCreateMaterial
         )

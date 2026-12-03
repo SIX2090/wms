@@ -570,8 +570,57 @@ private fun LedgerSummaryCell(
     }
 }
 
+internal data class StockLedgerMovementDisplay(
+    val text: String,
+    val directionDescription: String,
+    val isActualOutbound: Boolean,
+    val isCorrection: Boolean,
+    val showArrow: Boolean
+)
+
+internal fun stockLedgerMovementDisplay(item: StockLedgerItem): StockLedgerMovementDisplay {
+    return when {
+        item.inQuantity < 0 -> StockLedgerMovementDisplay(
+            text = "-" + formatQty(kotlin.math.abs(item.inQuantity)),
+            directionDescription = "入库更正",
+            isActualOutbound = false,
+            isCorrection = true,
+            showArrow = false
+        )
+        item.outQuantity < 0 -> StockLedgerMovementDisplay(
+            text = "+" + formatQty(kotlin.math.abs(item.outQuantity)),
+            directionDescription = "出库更正",
+            isActualOutbound = false,
+            isCorrection = true,
+            showArrow = false
+        )
+        item.inQuantity > 0 && item.outQuantity <= 0 -> StockLedgerMovementDisplay(
+            text = "+" + formatQty(item.inQuantity),
+            directionDescription = "入库方向",
+            isActualOutbound = false,
+            isCorrection = false,
+            showArrow = true
+        )
+        item.outQuantity > 0 && item.inQuantity <= 0 -> StockLedgerMovementDisplay(
+            text = "-" + formatQty(item.outQuantity),
+            directionDescription = "出库方向",
+            isActualOutbound = true,
+            isCorrection = false,
+            showArrow = true
+        )
+        else -> StockLedgerMovementDisplay(
+            text = "—",
+            directionDescription = "无变动",
+            isActualOutbound = false,
+            isCorrection = false,
+            showArrow = false
+        )
+    }
+}
+
 @Composable
 internal fun StockLedgerItemRow(item: StockLedgerItem) {
+    val movement = stockLedgerMovementDisplay(item)
     WmsCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Column(
             modifier = Modifier
@@ -581,14 +630,12 @@ internal fun StockLedgerItemRow(item: StockLedgerItem) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // 单据类型 + 单号（台账溯源主信息）
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val hasIn = item.inQuantity > 0
-                    val hasOut = item.outQuantity > 0
-                    if (hasIn != hasOut) {
+                    if (movement.showArrow) {
                         Icon(
-                            imageVector = if (hasOut) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                            contentDescription = if (hasOut) "出库方向" else "入库方向",
+                            imageVector = if (movement.isActualOutbound) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                            contentDescription = movement.directionDescription,
                             modifier = Modifier.size(18.dp),
-                            tint = if (hasOut) Error else Success
+                            tint = if (movement.isActualOutbound) Error else Success
                         )
                         Spacer(Modifier.width(4.dp))
                     }
@@ -622,21 +669,19 @@ internal fun StockLedgerItemRow(item: StockLedgerItem) {
             // 入/出量 + 行后结存（台账核心：running balance）
             // 数量使用完整行，保留全部数字、单位与正负号，并支持系统大字体。
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                val hasIn = item.inQuantity > 0
-                val hasOut = item.outQuantity > 0
                 Text(
-                    quantityDisplayText(when {
-                        hasIn -> "+" + formatQty(item.inQuantity)
-                        hasOut -> "-" + formatQty(item.outQuantity)
-                        else -> "—"
-                    }),
+                    quantityDisplayText(movement.text),
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End,
                     softWrap = true,
-                    color = if (hasOut && !hasIn) Error else Success
+                    color = when {
+                        movement.isActualOutbound -> Error
+                        movement.isCorrection -> MaterialTheme.colorScheme.tertiary
+                        else -> Success
+                    }
                 )
                 Text(
                     quantityDisplayText("结存 " + formatQty(item.balanceQuantity)),

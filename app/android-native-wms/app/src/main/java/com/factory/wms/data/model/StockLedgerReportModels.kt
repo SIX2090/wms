@@ -65,6 +65,8 @@ data class StockLedgerItem(
     @SerializedName("reference_no") val referenceNo: String? = null,
     @SerializedName("in_quantity") val inQuantity: Double,
     @SerializedName("out_quantity") val outQuantity: Double,
+    /** 有符号净变动（入库更正等负向调整场景，辅助与原业务方向联合展示） */
+    @SerializedName("quantity") val quantity: Double? = null,
     /** 该行发生后的结存（running balance，台账核心列） */
     @SerializedName("balance_quantity") val balanceQuantity: Double,
     @SerializedName("operator") val operator: String? = null,

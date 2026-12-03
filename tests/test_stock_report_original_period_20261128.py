@@ -103,7 +103,8 @@ def test_stock_reports_original_period(monthly, correction):
         assert ledger['summary']['total_in_quantity'] == 8
         assert ledger['summary']['total_out_quantity'] == 0
         assert [(row['in_quantity'], row['out_quantity'], row['balance_quantity'])
-                for row in ledger['items']] == [(10, 0, 10), (0, 2, 8)]
+                for row in ledger['items']] == [(10, 0, 10), (-2, 0, 8)]
+        assert '入库更正' in ledger['items'][1]['reference_type']
         for report, expected_headers in (
             ('material_movement', ('本期入库', '本期出库')),
             ('warehouse_monthly', ('入库数量', '出库数量')),

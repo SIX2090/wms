@@ -348,3 +348,38 @@
 - 修复：`document_edit_guard.py` 改用请求级 `flask.request` 缓存并支持可选 `user_id`；`mobile.py` 在草稿列表返回 `document_revision`、`scan_draft_confirm` 在过账写锁内校验 `document_revision`（兼容请求体与 `X-WMS-Document-Revision` 请求头），版本不一致返 HTTP 409 `DOCUMENT_EDIT_CONFLICT` 且不改库存；`mobile_scan.html` 展示草稿合计数量、点击后在 `window.confirm` 弹出前将所见版本锁定至 `btn.dataset.lockedRevision` 并随请求透传，遇 409 清旧 `requestId`、提示重新核对并自动刷新列表。
 - 验证：后端 LPAC 断网沙箱与 Node 虚拟 DOM 实测覆盖入库/出库草稿「甲把 3 改成 30 后乙旧页提交」及「确认框打开后才改数」两场景均返 409 且单据/余额/流水零变动，刷新获取新版本后正常完成；关联 15 模块回归 349 通过、3 跳过、0 失败，`test_material_mobile_api_transport.py` 212 项与 `lint_wms_rules.py` 0 违规全通过。另定位既有基线 `test_mobile_scan_draft_flow.py` 2 项 `PrintJob is None` 失败系 LPAC 沙箱注入 `WMS_EXTERNAL_OPERATIONS_PAUSED=1` 触发 `auto_print_on_submit_enabled() -> False` 所致，解除暂停后验证正常创建 `PrintJob`。
 - 生效确认：代码提交 `b786571a0` / `b9e54b69d` 已纳入 `74884e186` 通过全部三项 CI 门禁（`Android APK Build #951`、`WMS CI #2520`、`WMS AI Verification #2814`）；含 `mobile_scan.html` 模板改动，生产需重启 WMS 服务生效，待另行确认。
+
+## 已修复并纳入回归 · Android 原生 APP 现场专项审计第二批（2026-12-03）
+
+本批按已拍板顺序处理盘点扫码防线（`AND-DEF-07`）、三张库存报表统一业务日期/入库更正口径与漏仓提示及单据默认仓回归（`AND-DEF-04/06`）、AI 入库草稿供应商保留（`AND-DEF-10`）以及出库备注与来源标记分离（`AND-DEF-11`）。本批未执行生产部署、生产服务重启与 APK 分发。
+
+### BUG-2026-12-03-001: 移动盘点扫码优先采信客户端账面数且放行停用物料新录入
+
+- 审计编号：AND-DEF-07。修前在 LPAC 沙箱完整实跑四步链路确认：① 扫码记录 `InventoryCheckScanItem` 采信了客户端伪造的 `system_stock=999`（记为 `system=999, actual=7, diff=-992`）且放行不在盘点单中的停用新料（`actual=2`）；② 挂回盘点明细 `InventoryCheckItem` 时服务端冻结数纠正了正常料账面（`10→7, diff=-3`），但停用新料被新增进盘点单（`0→2, diff=+2`）；③ 完成盘点生成 2 张 `pending` 调整草稿（含停用新料盘盈 `+2`）；④ 完成调整单过账后，正常料按真实差异 `-3` 扣减（未按 `-992` 改错库存），但停用新料一路穿透入账 `+2` 库存。
+- 根因与同类排查：`app/routes/native_api.py` 的 `POST /api/stocktake` 使用 `parse_float_value(line.get('system_stock'), default_book)` 且未校验停用物料；同类排查发现 `app/routes/mobile.py` 的 `/mobile/api/scan_submit`（`mode='check'`）同样未拦截停用新料，与电脑端 `check.py:635` 不一致。
+- 修复：`POST /api/stocktake` 完全忽略入参 `system_stock`，始终由服务端按批次冻结数或仓级账面确定 `InventoryCheckScanItem.system_stock`；`native_api.py` 与 `mobile.py` 盘点入口统一按 `existing_material_ids` 区分新录入停用料（400 拒绝）与既有历史盘点行（允许继续盘点清零）。
+- 验证：LPAC 断网沙箱修前复现与修后四步全链路复验（`tests/test_android_audit_batch2_20261203.py::test_and_def_07_stocktake_four_step_pipeline_and_inactive_guard`）：停用新料在两条入口均 400 拒绝零入库；传伪造 `system_stock=999/888` 时步骤①扫码记录与步骤②盘点明细均为服务端冻结数（`10/4`），步骤③生成 `pending` 调整草稿（`-3/-4`、库存不变），步骤④过账后仓余额、总账与调整流水精确落为 `7.0/0.0`（既有历史停用料允许清零）。
+- 生效确认：待确认（本批未执行生产部署）。
+
+### BUG-2026-12-03-002: Android 三张库存报表漏仓校验不统一且台账/明细将入库更正误显为出库
+
+- 审计编号：AND-DEF-04 / AND-DEF-06 + 业务决定第 3 条。修前 `stock_daily` 与 `in_out_detail` 漏传仓库仍静默回退默认仓（与 `stock_ledger` 分裂）；`TRANSACTION_TYPE_LABELS` 与 `_collect_ledger_rows` 未对 `adjust_in_item`/`delete_in_item`/`add_in_item` 标明「入库更正」；`mobile_api_report_stock_ledger` 将 `-2` 入库更正塞进 `out_quantity=2`；Android `InOutDetailReportScreen.kt` 用 `item.quantity < 0` 将负向入库更正标成「出库方向」。
+- 根因与同类排查：`native_api.py` 两张报表调用默认 `allow_default=True`；`stock_ledger` 为迁就旧客户端把负向入库更正改写成正数 `out_quantity`。同时按既定口径核查单据写入接口（`inbound`/`outbound`/`stocktake`/`inbound_draft`）：保留现行「有默认仓允许回退、无默认仓拒绝」规则，重点核验选 B 仓不串默认 A 仓与离线队列重放保留原仓。
+- 修复：`stock_daily` 与 `in_out_detail` 改用 `resolve_request_warehouse(request.args, allow_default=False)` 统一漏仓返 400「请选择仓库」；`app.py` 补齐 `TRANSACTION_TYPE_LABELS` 入库更正标签并在 `_collect_ledger_rows` 标注 `（入库更正）`；`stock_ledger` 透传原业务方向有符号 `in_quantity`/`out_quantity`（入库更正 `-2` 为 `in_quantity=-2, out_quantity=0`）；Android `StockLedgerReportScreen.kt` 与 `InOutDetailReportScreen.kt` 新增更正展示判定，绝不将入库更正标成出库方向；同步更新 `INVENTORY_TRUTH.md` 行号引用与 `test_stock_report_original_period_20261128.py`。
+- 验证：LPAC 隔离实测覆盖 11 月入 10 / 12 月更正为 8（11 月期末 8、入库更正标明「入库更正」且 `out_quantity=0`）与 11 月收 10 / 12 月真退 2（11 月期末 10、12 月退 2），三表漏仓均返 400；单据选 B 仓、同幂等键重放与无默认仓拒单全部通过；Android Kotlin 单测 `Batch2ReportAndDraftContractTest` 验证两张报表更正渲染及离线队列重放严格保留 `WHB`。
+- 生效确认：待确认（需后端重启与新版 Android APK 分发后生产生效）。
+
+### BUG-2026-12-03-003: 移动端 AI 入库草稿丢弃用户确认的供应商且缺少同名/未匹配人工留白机制
+
+- 审计编号：AND-DEF-10。修前 `POST /api/mobile/inbound_draft` 与 Android `InboundDraftRequest`/`AiViewModel`/`AiScreens` 均未传递或处理供应商字段，OCR 识别到的供应商在生成草稿瞬间被静默丢弃（`InOrder.supplier_id` 恒为 `None`）。
+- 根因与同类排查：前后端入参模型缺少 `supplier_id`/`supplier_name`，且后端无同名/简称多候选/未建档消歧留白策略。与已修微信型号丢行（`AUD-004a/b`）分开独立验收。
+- 修复：后端 `InboundDraftRequest` 新增可选 `supplier_id`/`supplier_name`/`supplier`：有效 `supplier_id` 或精确唯一匹配写入 `InOrder.supplier_id`；无效 `supplier_id` 返 400；大小写重名、编码名称冲突、简称多候选或未建档无法唯一匹配时不乱选，`supplier_id` 留空、备注附注原识别供应商名称待人工选择，并在响应透传 `supplier_match_status`、`supplier_candidates` 与 `supplier_message`；Android `InboundDraftModels.kt`/`AiViewModel.kt`/`AiScreens.kt` 自动带出识别供应商、支持核对修改并展示关联/待人工选择提示。
+- 验证：LPAC 隔离实测覆盖唯一匹配写入 `supplier_id`、简称多候选与忽略大小写重名返回 `ambiguous` + 候选列表、未建档返回 `unmatched` 保留原名、非法 `supplier_id` 返 400，并单独验收同品名不同规格（`6204`/`6205`）双行保留与零库存变动；Android Kotlin 单测验证 `supplier_name` 序列化。
+- 生效确认：待确认（需后端更新与新版 Android APK 分发后生产生效）。
+
+### BUG-2026-12-03-004: 移动端出库接口硬编码覆盖用户备注，未将来源标记与用户备注分离
+
+- 审计编号：AND-DEF-11。修前 `POST /api/outbound` 将 `OutOrder.remark` 硬编码为 `'Android原生端提交'`，直接丢弃调用方提交的用户备注；同类排查发现 `POST /api/mobile/voice_out_draft` 缺少 `remark` 入参，且 `app/routes/mobile.py` 的 `/mobile/api/scan_batch_draft`（`mode='out'`）把用户备注塞进 `purpose` 而把 `remark` 硬编码为 `'手机端扫码提交，待确认'`。
+- 根因与修复：三个移动端出库入口统一将来源标记固定记录在 `purpose`（`'Android原生端提交'` / `'语音建单（待确认）'` / `'手机扫码出库（待确认）'`），`remark` 优先保留用户传入备注（trim 截断至 200 字），留空时才写入原默认兜底文案；Android `ScanRequests.kt` 的 `OutboundRequest` 补齐可选 `remark` 字段。
+- 验证：LPAC 隔离实测覆盖 `/api/outbound`、`/api/mobile/voice_out_draft` 与 `/mobile/api/scan_batch_draft`（`mode='out'`）均完整保留用户备注且 `purpose` 独立保存来源标记；关联 13 模块回归 113 通过、2 跳过、0 失败；Android Kotlin 单测验证 `OutboundRequest.remark` 序列化。
+- 生效确认：待确认（本批未执行生产部署）。
