@@ -222,8 +222,8 @@ def build_purchase_followup_workbench(
         count=count,
         items=_to_items(items),
         jump_url='/purchase_order',
-        metric_scope='PurchaseOrderItem.received_quantity < quantity',
-        time_range='全部在途订单',
+        metric_scope='已逾期未收齐(expected_date<today)或已结案/完成仍少收(completed_qty<quantity)',
+        time_range='逾期及已结案订单',
         empty_hint='暂无短交明细',
     ))
     total_attention += count

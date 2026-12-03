@@ -7109,14 +7109,47 @@ def purchase_order_status_label(status):
 # ==========================================================================
 
 def _purchase_in_transit_line_expr():
-    """行级在途数量表达式：max(quantity − coalesce(received_quantity, 0), 0)。"""
+    """行级未下推数量表达式：max(quantity − coalesce(received_quantity, 0), 0)。"""
     quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
     received = func.coalesce(PurchaseOrderItem.received_quantity, 0)
     return case((quantity <= received, 0), else_=quantity - received)
 
 
-def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial')):
-    """采购在途数量——P2-9 收口后的唯一入口（单值版）。
+def _purchase_pending_draft_receipts_subquery(order_ids=None):
+    """按采购订单明细统计待完成入库草稿占用数量，避免将草稿占用误算为已完成实收。"""
+    q = select(
+        InOrderItem.source_purchase_order_item_id.label('item_id'),
+        func.coalesce(func.sum(InOrderItem.quantity), 0).label('draft_quantity'),
+    ).join(InOrder, InOrderItem.in_order_id == InOrder.id).where(
+        InOrder.status == 'pending',
+        InOrderItem.source_purchase_order_item_id.isnot(None),
+    )
+    if order_ids is not None:
+        q = q.join(
+            PurchaseOrderItem,
+            InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
+        ).where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
+    return q.group_by(InOrderItem.source_purchase_order_item_id).subquery()
+
+
+def _purchase_pending_receipt_line_expr(completed_col, draft_col):
+    """行级采购待收表达式：有效采购订单尚未完成实收的数量（AUD-009a）。
+
+    - 存在关联待完成入库草稿时，扣除草稿占用，只按已完成实收扣减订购量；
+    - 无关联入库单的历史直写数据（draft=0 且 completed=0）兼容沿用 received_quantity。
+    """
+    quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
+    reserved = func.coalesce(PurchaseOrderItem.received_quantity, 0)
+    completed = func.coalesce(completed_col, 0)
+    draft = func.coalesce(draft_col, 0)
+    net_without_draft = case((reserved > draft, reserved - draft), else_=0)
+    effective_received = case((completed >= net_without_draft, completed), else_=net_without_draft)
+    return case((quantity <= effective_received, 0), else_=quantity - effective_received)
+
+
+def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial'),
+                            include_draft_as_pending=True):
+    """采购待收数量（单值版，默认口径为有效采购订单尚未完成实收的数量）。
 
     Args:
         material_id: 按物料过滤（可选）。
@@ -7124,15 +7157,34 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         statuses: 采购单状态过滤。补货/缺料/待办链路一律用默认值；
             仅当语义确需含 completed 尾差时显式传入（如供应商档案卡
             沿用原 != 'closed' 语义时传 ('pending','partial','completed')）。
+        include_draft_as_pending: 默认 True 返回尚未完成实收的采购待收量；
+            传入 False 时返回扣除草稿占用后的未下推量。
 
     Returns:
-        float: round_to_2_decimals 后的在途数量，无匹配行时为 0。
+        float: round_to_2_decimals 后的数量，无匹配行时为 0。
     """
-    query = db.session.query(
-        func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0)
-    ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
-        PurchaseOrder.status.in_(statuses)
-    )
+    if not include_draft_as_pending:
+        query = db.session.query(
+            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0)
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
+            PurchaseOrder.status.in_(statuses)
+        )
+    else:
+        open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids)
+        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
+        line_expr = _purchase_pending_receipt_line_expr(
+            receipts.c.received_quantity, drafts.c.draft_quantity,
+        )
+        query = db.session.query(
+            func.coalesce(func.sum(line_expr), 0)
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
+            receipts, receipts.c.item_id == PurchaseOrderItem.id
+        ).outerjoin(
+            drafts, drafts.c.item_id == PurchaseOrderItem.id
+        ).filter(
+            PurchaseOrder.status.in_(statuses)
+        )
     if material_id is not None:
         query = query.filter(PurchaseOrderItem.material_id == material_id)
     if supplier_id is not None:
@@ -7141,22 +7193,41 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
     return round_to_2_decimals(row[0] if row else 0)
 
 
-def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'partial')):
+def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'partial'),
+                                        include_draft_as_pending=True):
     """get_purchase_in_transit 的按物料批量版，返回 {material_id: qty}。
 
-    供缺料分析/补货候选/智能补货等逐物料消费点使用，单次查询防 N+1。
-    口径与单量版完全一致；material_ids 为空时返回 {}。
-    结果不含在途为 0（或无在途单）的物料键，消费方须以 .get(mid, 0) 取值。
+    默认返回有效采购订单尚未完成实收的“采购待收”数量，供补货预测、缺料分析、
+    智能补货等消费点使用，单次查询防 N+1；material_ids 为空时返回 {}。
     """
     if not material_ids:
         return {}
-    rows = db.session.query(
-        PurchaseOrderItem.material_id,
-        func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0),
-    ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
-        PurchaseOrderItem.material_id.in_(material_ids),
-        PurchaseOrder.status.in_(statuses),
-    ).group_by(PurchaseOrderItem.material_id).all()
+    if not include_draft_as_pending:
+        rows = db.session.query(
+            PurchaseOrderItem.material_id,
+            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0),
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
+            PurchaseOrderItem.material_id.in_(material_ids),
+            PurchaseOrder.status.in_(statuses),
+        ).group_by(PurchaseOrderItem.material_id).all()
+    else:
+        open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids)
+        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
+        line_expr = _purchase_pending_receipt_line_expr(
+            receipts.c.received_quantity, drafts.c.draft_quantity,
+        )
+        rows = db.session.query(
+            PurchaseOrderItem.material_id,
+            func.coalesce(func.sum(line_expr), 0),
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
+            receipts, receipts.c.item_id == PurchaseOrderItem.id
+        ).outerjoin(
+            drafts, drafts.c.item_id == PurchaseOrderItem.id
+        ).filter(
+            PurchaseOrderItem.material_id.in_(material_ids),
+            PurchaseOrder.status.in_(statuses),
+        ).group_by(PurchaseOrderItem.material_id).all()
     return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
 
 
@@ -7187,8 +7258,8 @@ def build_purchase_order_todo_summary():
     for status, count, amount in summary_rows:
         summary[f'{status}_count'] = count or 0
         summary[f'{status}_amount'] = round_to_2_decimals(amount or 0)
-    # P2-9 收口：在途口径改走统一函数（行级 max(0)），超收行不再以负数拉低汇总
-    summary['remaining_qty'] = get_purchase_in_transit()
+    # P2-9 收口：未下推量扣除草稿占用，行级 max(0) 防超收行拉低汇总
+    summary['remaining_qty'] = get_purchase_in_transit(include_draft_as_pending=False)
     # 首页待收货按已完成入库事实计算；remaining_qty 仍表示未下推量。
     summary['pending_receipt_qty'] = 0
     if summary['pending_count'] + summary['partial_count']:
@@ -17015,32 +17086,103 @@ def _ai_pf_query_delayed_arrival():
         app.logger.warning(f'查询延期到货异常: {exc}')
         return 0, []
 
+def _purchase_item_short_delivery_basis(po, item, effective_received, today):
+    """判定采购明细是否具备“供应商短交”业务依据（AUD-009a）。
+
+    正常未逾期且未结案的分批到货仅属于待收，不得报为供应商短交；
+    须有逾期未齐或已结案/完成仍少收等业务依据才认定为短交。
+    返回 (shortage_qty, basis_text) 或 (0.0, None)。
+    """
+    if po is None or item is None:
+        return 0.0, None
+    order_qty = round_to_2_decimals(item.quantity or 0)
+    shortage = round_to_2_decimals(order_qty - round_to_2_decimals(effective_received or 0))
+    if shortage <= STOCK_COMPARE_EPSILON:
+        return 0.0, None
+    status = (po.status or '').strip()
+    if status in ('pending', 'partial') and po.expected_date and po.expected_date < today:
+        delayed_days = (today - po.expected_date).days
+        return shortage, f'已逾期 {delayed_days} 天'
+    if status == 'closed':
+        return shortage, '订单已关闭但未收齐'
+    if status == 'completed':
+        return shortage, '订单已完成但实收不足'
+    return 0.0, None
+
+
+def _purchase_item_effective_received_map(order_ids):
+    """按采购订单集合批量计算每条采购明细的有效实收量（排除待完成草稿占用）。"""
+    ids = list({oid for oid in (order_ids or []) if oid})
+    if not ids:
+        return {}
+    receipts = _purchase_completed_receipts_subquery(order_ids=ids)
+    drafts = _purchase_pending_draft_receipts_subquery(order_ids=ids)
+    rows = db.session.query(
+        PurchaseOrderItem.id,
+        PurchaseOrderItem.received_quantity,
+        receipts.c.received_quantity,
+        drafts.c.draft_quantity,
+    ).outerjoin(
+        receipts, receipts.c.item_id == PurchaseOrderItem.id
+    ).outerjoin(
+        drafts, drafts.c.item_id == PurchaseOrderItem.id
+    ).filter(
+        PurchaseOrderItem.purchase_order_id.in_(ids)
+    ).all()
+    result = {}
+    for item_id, reserved_raw, completed_raw, draft_raw in rows:
+        reserved = round_to_2_decimals(reserved_raw or 0)
+        completed = round_to_2_decimals(completed_raw or 0)
+        draft = round_to_2_decimals(draft_raw or 0)
+        net_without_draft = round_to_2_decimals(max(reserved - draft, 0))
+        result[item_id] = round_to_2_decimals(max(completed, net_without_draft))
+    return result
+
+
 def _ai_pf_query_short_delivery():
-    """AI-R11 短交：PurchaseOrderItem received_quantity<quantity。返回 (count, list[dict])。"""
+    """AI-R11 短交（AUD-009a）：仅认定具备逾期或结案少收等业务依据的短交明细。返回 (count, list[dict])。"""
     try:
-        count = PurchaseOrderItem.query.filter(
-            PurchaseOrderItem.received_quantity < PurchaseOrderItem.quantity,
-        ).count()
-        records = (
-            PurchaseOrderItem.query
-            .filter(PurchaseOrderItem.received_quantity < PurchaseOrderItem.quantity)
-            .order_by(PurchaseOrderItem.id.desc())
-            .limit(5)
+        from datetime import date as _date
+        today = _date.today()
+        candidate_orders = (
+            PurchaseOrder.query.options(selectinload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material))
+            .filter(
+                db.or_(
+                    db.and_(
+                        PurchaseOrder.status.in_(['pending', 'partial']),
+                        PurchaseOrder.expected_date < today,
+                    ),
+                    PurchaseOrder.status.in_(['closed', 'completed']),
+                )
+            )
+            .order_by(PurchaseOrder.id.desc())
             .all()
         )
+        effective_map = _purchase_item_effective_received_map([o.id for o in candidate_orders])
+        matched = []
+        for po in candidate_orders:
+            for it in (po.items or []):
+                eff_received = effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0))
+                shortage, basis = _purchase_item_short_delivery_basis(po, it, eff_received, today)
+                if basis:
+                    matched.append((po, it, eff_received, shortage, basis))
+        count = len(matched)
         items = []
-        for it in records:
-            po = it.purchase_order
+        for po, it, eff_received, shortage, basis in matched[:5]:
             material = it.material
-            shortage = (it.quantity or 0) - (it.received_quantity or 0)
             items.append({
                 'id': it.id,
                 'title': f'{po.order_no if po else ""} - {(material.code if material else "")}',
                 'subtitle': (material.name if material else '') or '未知物料',
-                'detail': f'应到 {it.quantity or 0} 已到 {it.received_quantity or 0}，短交 {shortage}',
+                'detail': f'订购 {it.quantity or 0}，实收 {eff_received}，短交 {shortage}（{basis}）',
                 'jump_url': f'/purchase_order/{po.id}' if po else '/purchase_order',
-                'metric_scope': 'PurchaseOrderItem.received_quantity < quantity',
-                'extra': {'quantity': it.quantity or 0, 'received': it.received_quantity or 0, 'shortage': shortage},
+                'metric_scope': '已逾期未收齐(expected_date<today)或已结案/完成仍少收(completed_qty<quantity)',
+                'extra': {
+                    'quantity': it.quantity or 0,
+                    'received': eff_received,
+                    'shortage': shortage,
+                    'basis': basis,
+                },
             })
         return count, items
     except Exception as exc:  # noqa: BLE001
@@ -17167,10 +17309,14 @@ def _ai_pf_query_supplier_followup_list():
         today = _date.today()
         # 查所有在途订单（pending/partial）按供应商归组
         orders = (
-            PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
+            PurchaseOrder.query.options(
+                joinedload(PurchaseOrder.supplier),
+                selectinload(PurchaseOrder.items),
+            )
             .filter(PurchaseOrder.status.in_(['pending', 'partial']))
             .all()
         )
+        effective_map = _purchase_item_effective_received_map([o.id for o in orders])
         supplier_map: dict[int, dict] = {}
         for o in orders:
             sid = o.supplier_id or 0
@@ -17189,9 +17335,11 @@ def _ai_pf_query_supplier_followup_list():
                 supplier_map[sid]['pending_count'] += 1
             elif o.expected_date and o.expected_date < today:
                 supplier_map[sid]['delayed_count'] += 1
-            # 统计该订单的短交明细
+            # 统计该订单的短交明细（须具备逾期等业务依据，正常分批待收不计短交）
             for it in (o.items or []):
-                if (it.received_quantity or 0) < (it.quantity or 0):
+                eff_received = effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0))
+                _, basis = _purchase_item_short_delivery_basis(o, it, eff_received, today)
+                if basis:
                     supplier_map[sid]['short_delivery_count'] += 1
 
         result = []
