@@ -1084,7 +1084,8 @@ function collectItems() {
         const unitInput = row.querySelector('.unit-name');
         const supplierIdInput = row.querySelector('.supplier-id');
         const supplierNameInput = row.querySelector('.supplier-name');
-        const rawEstPrice = (row.querySelector('.estimated-price').value || '').trim();
+        const rawEstPriceVal = row.querySelector('.estimated-price').value;
+        const rawEstPrice = (rawEstPriceVal === null || rawEstPriceVal === undefined ? '' : String(rawEstPriceVal)).trim();
         if (rawEstPrice !== '') {
             const parsedEstPrice = Number(rawEstPrice);
             if (!Number.isFinite(parsedEstPrice) || parsedEstPrice < 0) {

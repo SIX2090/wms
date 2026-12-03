@@ -408,63 +408,268 @@ def test_d04_closed_po_legacy_draft_blocked_across_all_completion_and_edit_paths
         assert w.db.session.get(w.Material, ids['mat_id']).stock == stock_before + 7
 
 
-def test_d04_concurrent_close_and_complete_mutually_exclusive(env):
-    """D-04：验证“采购员关单”与“仓管完成收货”并发互斥（覆盖 pending 及 partial 两种初态）。"""
+def test_d04_concurrent_close_and_complete_mutually_exclusive(monkeypatch, request):
+    """D-04：真实独立连接下验证“采购员关单”与“仓管完成收货”并发互斥（覆盖 pending/partial 自由并发 + 临界区 409 拦截）。"""
+    import tempfile
     import threading
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
+    from sqlalchemy.pool import NullPool
+    from werkzeug.security import generate_password_hash
+    from scripts.verify_db_guard import require_isolated_test_runtime, validate_owned_test_file
+    from services.warehouse_stock_service import apply_opening_balance
+    from services.in_order_completion import find_pending_in_orders_for_purchase_order
+    import app as w
 
-    w, client_for, ids = env
+    profile = require_isolated_test_runtime()
+    monkeypatch.setitem(w.app.config, 'TESTING', True)
+    monkeypatch.setitem(w.app.config, 'WTF_CSRF_ENABLED', False)
+    monkeypatch.setattr('routes.print_queue.enqueue_auto_print_job', lambda *a, **k: None)
 
-    for case_name, pre_complete_qty, race_qty in (('from_pending', 0, 4), ('from_partial', 2, 4)):
+    with tempfile.TemporaryDirectory(prefix='d04-close-race-', dir=profile) as directory:
+        database = Path(directory) / 'd04_race.sqlite'
+        with database.open('xb'):
+            pass
+        assert validate_owned_test_file(database) == database
+        engine = create_engine(
+            URL.create('sqlite', database=str(database)),
+            poolclass=NullPool,
+            connect_args={'timeout': 20, 'check_same_thread': False},
+        )
         with w.app.app_context():
-            po_id, po_item_id = _create_po(w, ids, f'PO-RACE-{case_name}', 10)
-        wh_client = client_for(ids['wh_user_id'])
-        if pre_complete_qty > 0:
+            w.db.session.remove()
+            engines = w.db.engines
+            previous = engines[None]
+            engines[None] = engine
+        try:
+            with w.app.app_context():
+                w.db.create_all()
+                wh_a = w.Warehouse(code='WH-D04-R', name='并发A仓', is_default=True, status='active')
+                unit = w.Unit(code='PCS', name='件')
+                cat = w.MaterialCategory(code='CAT-D04-R', name='并发分类')
+                sup = w.Supplier(code='SUP-D04-R', name='并发供应商')
+                buyer_user = w.User(
+                    username='d04_race_buyer', password_hash=generate_password_hash('Buyer@2026'),
+                    role='purchase', status='normal', must_change_password=False,
+                )
+                wh_user = w.User(
+                    username='d04_race_wh', password_hash=generate_password_hash('Ware@2026'),
+                    role='warehouse', status='normal', must_change_password=False,
+                )
+                w.db.session.add_all([wh_a, unit, cat, sup, buyer_user, wh_user])
+                w.db.session.flush()
+                mat = w.Material(
+                    code='M-D04-R', name='并发轴承', spec='6204-R',
+                    category_id=cat.id, unit_id=unit.id, supplier_id=sup.id,
+                    price=11.30, stock=2, min_stock=10, max_stock=30,
+                )
+                w.db.session.add(mat)
+                w.db.session.flush()
+                ok, err = apply_opening_balance(mat, 2, warehouse=wh_a.name, operator_id=wh_user.id)
+                assert ok, err
+                w.set_system_setting('purchase_receipt_strict_order', '1')
+                w.set_system_setting('purchase_over_receive_control_mode', 'forbid')
+                w.db.session.commit()
+                ids = {
+                    'wh_a_name': wh_a.name,
+                    'sup_id': sup.id,
+                    'mat_id': mat.id,
+                    'buyer_id': buyer_user.id,
+                    'wh_user_id': wh_user.id,
+                }
+                w.db.session.remove()
+
+            def _client_for(user_id):
+                c = w.app.test_client()
+                with c.session_transaction() as sess:
+                    sess['_user_id'] = str(user_id)
+                    sess['user_id'] = str(user_id)
+                    sess['_fresh'] = True
+                return c
+
+            expected_stock = 2.0
+
+            # 1) 双独立连接自由并发竞争（pending 与 partial 两种初态）
+            for case_name, pre_complete_qty, race_qty in (('from_pending', 0, 4), ('from_partial', 2, 4)):
+                with w.app.app_context():
+                    po_id, po_item_id = _create_po(w, ids, f'PO-RACE-{case_name}', 10)
+                    w.db.session.remove()
+                wh_client = _client_for(ids['wh_user_id'])
+                if pre_complete_qty > 0:
+                    r_pre = wh_client.post(f'/purchase_order/{po_id}/create_in_order', json={
+                        'warehouse': ids['wh_a_name'],
+                        'items': [{'item_id': po_item_id, 'quantity': pre_complete_qty}],
+                    })
+                    assert r_pre.status_code == 200
+                    assert wh_client.post(f'/in_order/{r_pre.get_json()["id"]}/complete?force=true').status_code == 200
+                    expected_stock += pre_complete_qty
+
+                r_race = wh_client.post(f'/purchase_order/{po_id}/create_in_order', json={
+                    'warehouse': ids['wh_a_name'],
+                    'items': [{'item_id': po_item_id, 'quantity': race_qty}],
+                })
+                assert r_race.status_code == 200
+                race_in_id = r_race.get_json()['id']
+
+                barrier = threading.Barrier(2)
+                results, errors, connections = {}, [], set()
+                mutex = threading.Lock()
+
+                def _do_close():
+                    try:
+                        with w.app.app_context():
+                            conn = w.db.session.connection()
+                            with mutex:
+                                connections.add(id(conn.connection.driver_connection))
+                            c = _client_for(ids['buyer_id'])
+                            barrier.wait(timeout=10)
+                            resp = c.post(f'/purchase_order/{po_id}/close', json={'reason': '并发关单'})
+                            with mutex:
+                                results['close'] = (resp.status_code, resp.get_json(silent=True))
+                            w.db.session.remove()
+                    except Exception as exc:
+                        with mutex:
+                            errors.append(('close', repr(exc)))
+
+                def _do_complete():
+                    try:
+                        with w.app.app_context():
+                            conn = w.db.session.connection()
+                            with mutex:
+                                connections.add(id(conn.connection.driver_connection))
+                            c = _client_for(ids['wh_user_id'])
+                            barrier.wait(timeout=10)
+                            resp = c.post(f'/in_order/{race_in_id}/complete?force=true')
+                            with mutex:
+                                results['complete'] = (resp.status_code, resp.get_json(silent=True))
+                            w.db.session.remove()
+                    except Exception as exc:
+                        with mutex:
+                            errors.append(('complete', repr(exc)))
+
+                t1 = threading.Thread(target=_do_close)
+                t2 = threading.Thread(target=_do_complete)
+                t1.start()
+                t2.start()
+                t1.join(timeout=30)
+                t2.join(timeout=30)
+                assert not errors and not t1.is_alive() and not t2.is_alive(), errors
+                assert len(connections) == 2
+
+                close_ok = results['close'][0] == 200 and (results['close'][1] or {}).get('status') == 'success'
+                comp_ok = results['complete'][0] == 200 and (results['complete'][1] or {}).get('status') == 'success'
+                # 存在未完成草稿时入库必先完成；关单要么被拒（400/409），要么仅在入库先提交清零草稿后顺序关单
+                assert comp_ok is True, f'{case_name} 仓管完成收货应成功：{results}'
+                expected_stock += race_qty
+                with w.app.app_context():
+                    po_row = w.db.session.get(w.PurchaseOrder, po_id)
+                    in_row = w.db.session.get(w.InOrder, race_in_id)
+                    po_item_row = w.db.session.get(w.PurchaseOrderItem, po_item_id)
+                    assert in_row.status == 'completed'
+                    assert not (po_row.status == 'closed' and in_row.status == 'pending')
+                    assert float(po_item_row.received_quantity or 0) == float(pre_complete_qty + race_qty)
+                    assert find_pending_in_orders_for_purchase_order(po_id) == []
+                    if close_ok:
+                        assert po_row.status == 'closed'
+                    else:
+                        assert results['close'][0] in (400, 409), results['close']
+                        assert po_row.status == 'partial'
+                    mat_row = w.db.session.get(w.Material, ids['mat_id'])
+                    txn_sum = sum(float(t.quantity or 0) for t in w.StockTransaction.query.filter_by(material_id=ids['mat_id']).all())
+                    assert float(mat_row.stock) == expected_stock == txn_sum
+                    w.db.session.remove()
+
+            # 2) 确定性临界区对撞：close 读取 before_receipt_sig 后、进写锁前，complete 提交推进收货签名 -> 必返 409
+            with w.app.app_context():
+                po_id, po_item_id = _create_po(w, ids, 'PO-RACE-CRITICAL', 10)
+                w.db.session.remove()
+            wh_client = _client_for(ids['wh_user_id'])
             r_pre = wh_client.post(f'/purchase_order/{po_id}/create_in_order', json={
                 'warehouse': ids['wh_a_name'],
-                'items': [{'item_id': po_item_id, 'quantity': pre_complete_qty}],
+                'items': [{'item_id': po_item_id, 'quantity': 2}],
             })
             assert r_pre.status_code == 200
             assert wh_client.post(f'/in_order/{r_pre.get_json()["id"]}/complete?force=true').status_code == 200
+            expected_stock += 2.0
 
-        r_race = wh_client.post(f'/purchase_order/{po_id}/create_in_order', json={
-            'warehouse': ids['wh_a_name'],
-            'items': [{'item_id': po_item_id, 'quantity': race_qty}],
-        })
-        assert r_race.status_code == 200
-        race_in_id = r_race.get_json()['id']
+            r_race = wh_client.post(f'/purchase_order/{po_id}/create_in_order', json={
+                'warehouse': ids['wh_a_name'],
+                'items': [{'item_id': po_item_id, 'quantity': 4}],
+            })
+            assert r_race.status_code == 200
+            race_in_id = r_race.get_json()['id']
 
-        barrier = threading.Barrier(2)
-        results = {}
+            close_before_lock = threading.Event()
+            complete_committed = threading.Event()
+            crit_results, crit_errors = {}, []
+            orig_find_pending = find_pending_in_orders_for_purchase_order
+            orig_acquire_lock = w._acquire_order_write_lock
+            precheck_calls = {'n': 0}
 
-        def _do_close():
-            c = client_for(ids['buyer_id'])
-            barrier.wait()
-            resp = c.post(f'/purchase_order/{po_id}/close', json={'reason': '并发关单'})
-            results['close'] = (resp.status_code, resp.get_json(silent=True))
+            def _sim_find_pending(target_po_id):
+                if target_po_id == po_id and threading.current_thread().name == 'd04-crit-close':
+                    precheck_calls['n'] += 1
+                    if precheck_calls['n'] == 1:
+                        return []
+                return orig_find_pending(target_po_id)
 
-        def _do_complete():
-            c = client_for(ids['wh_user_id'])
-            barrier.wait()
-            resp = c.post(f'/in_order/{race_in_id}/complete?force=true')
-            results['complete'] = (resp.status_code, resp.get_json(silent=True))
+            def _sim_acquire_lock(model, record_id, *args, **kwargs):
+                if model is w.PurchaseOrder and record_id == po_id and threading.current_thread().name == 'd04-crit-close':
+                    close_before_lock.set()
+                    assert complete_committed.wait(timeout=15), '等待仓管完成入库提交超时'
+                return orig_acquire_lock(model, record_id, *args, **kwargs)
 
-        t1 = threading.Thread(target=_do_close)
-        t2 = threading.Thread(target=_do_complete)
-        t1.start()
-        t2.start()
-        t1.join(timeout=15)
-        t2.join(timeout=15)
+            monkeypatch.setattr('services.in_order_completion.find_pending_in_orders_for_purchase_order', _sim_find_pending)
+            monkeypatch.setattr(w, '_acquire_order_write_lock', _sim_acquire_lock)
 
-        close_ok = results['close'][0] == 200 and (results['close'][1] or {}).get('status') == 'success'
-        comp_ok = results['complete'][0] == 200 and (results['complete'][1] or {}).get('status') == 'success'
-        # 核心互斥断言：绝不允许采购员关单与仓管完成同时成功
-        assert not (close_ok and comp_ok), f'{case_name} 出现并发双成功矛盾：{results}'
-        # 存在未完成草稿时，关单必被拒绝（400/409），收货应能正常完成或与状态严格一致
-        assert close_ok is False, f'{case_name} 存在草稿时关单不应成功：{results}'
-        assert comp_ok is True, f'{case_name} 仓管完成收货应成功：{results}'
-        with w.app.app_context():
-            assert w.db.session.get(w.PurchaseOrder, po_id).status == 'partial'
-            assert w.db.session.get(w.InOrder, race_in_id).status == 'completed'
+            def _crit_close():
+                try:
+                    with w.app.app_context():
+                        c = _client_for(ids['buyer_id'])
+                        resp = c.post(f'/purchase_order/{po_id}/close', json={'reason': '临界区并发关单'})
+                        crit_results['close'] = (resp.status_code, resp.get_json(silent=True))
+                        w.db.session.remove()
+                except Exception as exc:
+                    crit_errors.append(('close', repr(exc)))
+
+            def _crit_complete():
+                try:
+                    with w.app.app_context():
+                        assert close_before_lock.wait(timeout=15), '等待关单进入写锁前超时'
+                        c = _client_for(ids['wh_user_id'])
+                        resp = c.post(f'/in_order/{race_in_id}/complete?force=true')
+                        crit_results['complete'] = (resp.status_code, resp.get_json(silent=True))
+                        w.db.session.remove()
+                except Exception as exc:
+                    crit_errors.append(('complete', repr(exc)))
+                finally:
+                    complete_committed.set()
+
+            tc1 = threading.Thread(target=_crit_close, name='d04-crit-close')
+            tc2 = threading.Thread(target=_crit_complete, name='d04-crit-complete')
+            tc1.start()
+            tc2.start()
+            tc1.join(timeout=30)
+            tc2.join(timeout=30)
+            assert not crit_errors and not tc1.is_alive() and not tc2.is_alive(), crit_errors
+            assert crit_results['complete'][0] == 200 and crit_results['complete'][1]['status'] == 'success', crit_results
+            assert crit_results['close'][0] == 409, crit_results
+            assert '收货状态已变更' in (crit_results['close'][1] or {}).get('msg', ''), crit_results
+            expected_stock += 4.0
+
+            with w.app.app_context():
+                assert w.db.session.get(w.PurchaseOrder, po_id).status == 'partial'
+                assert w.db.session.get(w.InOrder, race_in_id).status == 'completed'
+                assert float(w.db.session.get(w.PurchaseOrderItem, po_item_id).received_quantity or 0) == 6.0
+                mat_row = w.db.session.get(w.Material, ids['mat_id'])
+                txn_sum = sum(float(t.quantity or 0) for t in w.StockTransaction.query.filter_by(material_id=ids['mat_id']).all())
+                assert float(mat_row.stock) == expected_stock == txn_sum
+                w.db.session.remove()
+        finally:
+            with w.app.app_context():
+                w.db.session.remove()
+                engines[None] = previous
+            engine.dispose()
 
 
 def test_d03_report_sample_10_and_8_with_4_draft_across_all_surfaces(env):
