@@ -35,6 +35,10 @@ def client(monkeypatch):
     """测试客户端：内存库 + 系统设置置为已配置视觉模型。"""
     with flask_app.app_context():
         _db.create_all()
+        import app as app_mod
+        # 避免同 worker 先行测试（如 AI 开关关闭用例）残留 ai_feature_global_enabled='0' 污染本文件
+        app_mod.set_system_setting('ai_feature_global_enabled', '1')
+        _db.session.commit()
 
     # 绕过「请先启用大模型」前置校验
     monkeypatch.setattr(
@@ -120,6 +124,10 @@ def bearer_header():
 
     with flask_app.app_context():
         _db.create_all()
+        import app as app_mod
+        # 避免同 worker 先行测试（如 AI 开关关闭用例）残留 ai_feature_global_enabled='0' 污染本文件
+        app_mod.set_system_setting('ai_feature_global_enabled', '1')
+        _db.session.commit()
         user = User.query.filter_by(role='admin').first()
         if user is None:
             user = User(username='excel_admin', role='admin',

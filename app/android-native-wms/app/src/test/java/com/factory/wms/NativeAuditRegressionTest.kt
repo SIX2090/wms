@@ -270,7 +270,7 @@ class NativeAuditRegressionTest {
         vm.submitStocktake()
         val submitJobs=vm.viewModelScope.coroutineContext[Job]!!.children.filterNot { it in beforeSubmit }.toList()
         assertTrue("Submission must be scheduled",submitJobs.isNotEmpty())
-        pumpUntil("queued and page cleared"){vm.uiState.value.scanLines.isEmpty()&&vm.uiState.value.success!=null}
+        pumpUntil("queued and page cleared"){vm.uiState.value.scanLines.isEmpty()&&vm.uiState.value.offlineQueuedNotice!=null&&vm.uiState.value.success==null}
         pumpUntil("queued submission persistence completed"){submitJobs.none { it.isActive }}
         assertNull(repo.loadStocktakeDraft())
     }

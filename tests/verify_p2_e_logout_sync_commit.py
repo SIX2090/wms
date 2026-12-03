@@ -152,9 +152,9 @@ def test_t6_logout_removes_auth_metadata_preserves_drafts_and_clears_retrofit():
     assert edit, 'logout() 必须移除 DataStore 中的认证元数据'
     auth_cleanup = edit.group(1)
     removed = re.findall(r'it\.remove\(\s*([A-Z_]+)\s*\)', auth_cleanup)
-    assert set(removed) == {'KEY_BASE_URL', 'KEY_USERNAME', 'KEY_ROLE'} and len(removed) == 3
+    assert set(removed) == {'KEY_BASE_URL', 'KEY_USERNAME', 'KEY_ROLE', 'KEY_CAPABILITIES'} and len(removed) == 4
     remainder = re.sub(r'it\.remove\(\s*[A-Z_]+\s*\)', '', auth_cleanup)
-    assert not remainder.replace(';', '').strip(), 'DataStore 清理只能移除三个认证键，不能删除业务内容'
+    assert not remainder.replace(';', '').strip(), 'DataStore 清理只能移除认证元数据键，不能删除业务内容'
     assert 'clearStocktakeDraft(' not in body and 'saveEditDraft(' not in body
     assert 'finishNativeWrite(' not in body, '注销不能结束待核实请求'
     assert 'RetrofitClient.sessionSnapshot().generation != expectedGeneration' in body

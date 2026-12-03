@@ -112,6 +112,7 @@ class Batch3UxCapabilitiesAndDraftTest {
         val queuedEx = WmsRepository.Companion.OfflineQueuedException("入库")
         assertTrue(queuedEx.message.orEmpty().contains("已暂存手机，尚待同步（尚未过账）"))
 
+        var online = false
         val manager = OfflineQueueManager(db.pendingOperationDao(), { session ->
             RetrofitClient.apiServiceFor(session)
             @Suppress("UNCHECKED_CAST")
@@ -130,7 +131,7 @@ class Batch3UxCapabilitiesAndDraftTest {
                     )
                 )
             } as WmsApiService)
-        }, { true }, emptyFlow(), scope)
+        }, { online }, emptyFlow(), scope)
 
         val enqueued = manager.enqueue(
             requestId = "b3-sync-001",
@@ -145,6 +146,8 @@ class Batch3UxCapabilitiesAndDraftTest {
             session = RetrofitClient.sessionSnapshot()
         )
         assertTrue(enqueued)
+        assertEquals(1, manager.pendingCount.value)
+        online = true
         manager.doSync()
         assertTrue(manager.lastSyncMessage.value.orEmpty().contains("已同步过账 1 条"))
     }
