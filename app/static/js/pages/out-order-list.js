@@ -153,8 +153,10 @@ function batchOutOrderAction(url, emptyMessage, confirmMessage) {
         .then(function(data) {
             if (data.status === 'success') {
                 var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
-                showToast(data.msg || '操作成功', hasConflicts ? 'warning' : 'success', hasConflicts ? 5000 : undefined);
-                setTimeout(function(){ location.reload(); }, hasConflicts ? 2200 : 650);
+                var hasSkipped = Array.isArray(data.skipped) && data.skipped.length > 0;
+                var isPartial = hasConflicts || hasSkipped;
+                showToast(data.msg || '操作成功', isPartial ? 'warning' : 'success', isPartial ? 5000 : undefined);
+                setTimeout(function(){ location.reload(); }, isPartial ? 2200 : 650);
             } else {
                 batchOutOrderAction._busy = false;
                 showToast(data.msg || '操作失败', 'danger', 5000);

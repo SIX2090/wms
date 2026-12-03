@@ -74,6 +74,91 @@ def _load_in_order_for_print(order_id):
     ).get_or_404(order_id)
 
 
+def _build_batch_in_order_select_all_query(payload, *, forced_status=None):
+    """为入库单批量 select_all 路径构造受仓库、状态、类型、日期约束的查询（AUD-008a）。
+
+    多仓库环境下禁止无仓库条件的 select_all，避免跨仓批量审核/反审误伤其他仓库单据。
+    """
+    from app import (
+        InOrder, Warehouse, _apply_in_order_search,
+        _warehouse_document_match_clause, parse_date_value,
+    )
+    from services.warehouse_identity import resolve_warehouse_text
+
+    query = InOrder.query
+
+    raw_wh_id = payload.get('warehouse_id')
+    raw_wh = (payload.get('warehouse') or payload.get('warehouse_code') or '').strip()
+    wh_obj = None
+    if raw_wh_id not in (None, '', 'None', 'null'):
+        if not str(raw_wh_id).strip().isdigit():
+            return None, '仓库ID格式不正确'
+        wh_obj = db.session.get(Warehouse, int(str(raw_wh_id).strip()))
+        if wh_obj is None:
+            return None, '指定的仓库不存在'
+    elif raw_wh:
+        wh_obj = resolve_warehouse_text(raw_wh, strict=True)
+        if wh_obj is None:
+            return None, f'指定的仓库不存在：{raw_wh}'
+    elif Warehouse.query.count() > 1:
+        return None, '多仓库模式下禁止无仓库条件全选批量操作，请先筛选仓库或明确勾选单据'
+
+    if wh_obj is not None:
+        query = query.filter(_warehouse_document_match_clause(InOrder.warehouse, wh_obj))
+
+    status_filter = forced_status or (payload.get('status') or '').strip()
+    if status_filter:
+        query = query.filter(InOrder.status == status_filter)
+
+    type_alias = {
+        'purchase_in': '采购入库',
+        'product_in': '产品入库',
+        'other_in': '其他入库',
+        'sales_return': '销售退货入库',
+    }
+    raw_type = (payload.get('type') or '').strip()
+    raw_btype = (payload.get('business_type') or '').strip()
+    if raw_type:
+        if raw_type in type_alias:
+            query = query.filter(InOrder.business_type == type_alias[raw_type])
+        elif raw_type in type_alias.values():
+            query = query.filter(InOrder.business_type == raw_type)
+        else:
+            return None, f'不支持的入库类型：{raw_type}'
+    elif raw_btype:
+        if raw_btype in type_alias:
+            query = query.filter(InOrder.business_type == type_alias[raw_btype])
+        elif raw_btype in type_alias.values():
+            query = query.filter(InOrder.business_type == raw_btype)
+        else:
+            return None, f'不支持的入库类型：{raw_btype}'
+
+    raw_start = (payload.get('date_start') or payload.get('start_date') or '').strip()
+    raw_end = (payload.get('date_end') or payload.get('end_date') or '').strip()
+    if raw_start:
+        start_d = parse_date_value(raw_start)
+        if start_d is None:
+            return None, '开始日期格式不正确，应为 YYYY-MM-DD'
+        query = query.filter(InOrder.date >= start_d)
+    if raw_end:
+        end_d = parse_date_value(raw_end)
+        if end_d is None:
+            return None, '结束日期格式不正确，应为 YYYY-MM-DD'
+        query = query.filter(InOrder.date <= end_d)
+
+    raw_supplier_id = payload.get('supplier_id')
+    if raw_supplier_id not in (None, '', 'None', 'null'):
+        if not str(raw_supplier_id).strip().isdigit():
+            return None, '供应商ID格式不正确'
+        query = query.filter(InOrder.supplier_id == int(str(raw_supplier_id).strip()))
+
+    keyword = (payload.get('search') or payload.get('keyword') or '').strip()
+    if keyword:
+        query = _apply_in_order_search(query, keyword)
+
+    return query, None
+
+
 def _supplied_receipt_error(order):
     if any(row.is_customer_supplied for row in order.items):
         if order.business_type != '其他入库':
@@ -3477,11 +3562,27 @@ def register_in_order_routes(app):
             po_update_failed = True
             app.logger.exception('批量删除入库单后更新采购订单状态失败')
 
-        msg = f'批量删除完成，共删除 {deleted_count} 张入库单'
+        msg = f'批量删除完成，共删除 {deleted_count} 张入库单' if deleted_count else '未删除任何入库单'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         if po_update_failed:
             msg += '；但部分采购订单状态更新失败，请人工核对采购订单执行进度'
+        if deleted_count == 0:
+            if not orders:
+                return jsonify({
+                    'status': 'error',
+                    'msg': '未找到符合条件的入库单',
+                    'deleted': 0,
+                    'skipped': skipped,
+                    'po_update_failed': po_update_failed,
+                }), 400
+            return jsonify({
+                'status': 'error',
+                'msg': msg,
+                'deleted': 0,
+                'skipped': skipped,
+                'po_update_failed': po_update_failed,
+            }), 400
         return jsonify({
             'status': 'success',
             'msg': msg,
@@ -3518,9 +3619,11 @@ def register_in_order_routes(app):
         status_filter = payload.get('status', None)
 
         if select_all:
-            query = InOrder.query
-            if status_filter:
-                query = query.filter(InOrder.status == status_filter)
+            query, filter_err = _build_batch_in_order_select_all_query(
+                payload, forced_status=status_filter or 'pending'
+            )
+            if filter_err:
+                return api_error(filter_err)
             # BUG-2026-10-17-015-F03：select_all 无上限会把整表 pending 单据一次性
             # 载入并逐张加锁，内存/锁竞争不可控；与显式 ids 的 100 条上限对齐。
             total = query.count()
@@ -3763,7 +3866,11 @@ def register_in_order_routes(app):
         select_all = payload.get('select_all', False)
 
         if select_all:
-            query = InOrder.query.filter(InOrder.status == 'completed')
+            query, filter_err = _build_batch_in_order_select_all_query(
+                payload, forced_status='completed'
+            )
+            if filter_err:
+                return api_error(filter_err)
             total = query.count()
             if total > 500:
                 return jsonify({'status': 'error',
@@ -3914,13 +4021,15 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 app.logger.exception('批量反提交入库单失败: %s', order.order_no)
                 skipped.append(f'{order.order_no}(操作失败)')
-        msg = f'批量反审完成，共反审 {reverted} 张入库单'
+        msg = f'批量反审完成，共反审 {reverted} 张入库单' if reverted else '未反审任何入库单'
         if reverted_with_po_reservation:
             msg += f'（其中 {reverted_with_po_reservation} 张关联采购明细的收货预留仍由草稿占用，如需释放请删除草稿）'
         if skipped:
             msg += f'，跳过 {len(skipped)} 张：{", ".join(skipped[:10])}'
         if not orders:
             return jsonify({'status': 'error', 'msg': '未找到符合条件的入库单', 'reverted': 0, 'skipped': skipped}), 400
+        if reverted == 0:
+            return jsonify({'status': 'error', 'msg': msg, 'reverted': 0, 'skipped': skipped})
         return jsonify({'status': 'success', 'msg': msg, 'reverted': reverted, 'skipped': skipped})
 
     @app.route('/in_order/batch_print', methods=['POST'])
