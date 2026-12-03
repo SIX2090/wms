@@ -263,7 +263,7 @@ class TestMobileWarehouseScope(_BaseScope):
         resp = client.get(f"/api/mobile/stock/query?warehouse_id={self.wh_b_id}")
         items = {item["code"]: item for item in resp.get_json()["data"]["items"]}
         assert items["M001"]["stock"] == 95, items["M001"]
-        # B 仓无 M002 记录 → 0，不得回退全局 50
+        # M002 在 B 仓有期初行，当前库位数量为 0，不能回退全局 50。
         assert items["M002"]["stock"] == 0, items["M002"]
 
     def test_alert_list_uses_warehouse_quantities(self):

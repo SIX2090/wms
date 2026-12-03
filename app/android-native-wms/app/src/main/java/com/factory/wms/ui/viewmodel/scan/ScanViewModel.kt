@@ -169,7 +169,7 @@ data class ScanUiState(
      */
     val stockListSort: String = "",
     /**
-     * AI-MOB-STOCK-F02：库存筛选。空串表示不筛选。
+     * 库存筛选。默认显示本仓全部有记录的物料，手选条件在检索和换仓时继续有效。
      * 取值 all / nonzero / zero / low（AI-CI-GREEN-005-F04：low = 两级告警口径，
      * 即「库存 <= 安全库存」）。
      */
@@ -1157,7 +1157,11 @@ class ScanViewModel(
             return
         }
         val changed = _uiState.value.selectedWarehouse?.code != warehouse.code
-        if (changed) scanEntryGeneration++
+        val refreshList = changed && (current.stockListLoaded || current.stockListLoading || current.stockListLoadingMore)
+        if (changed) {
+            scanEntryGeneration++
+            clearStockList()
+        }
         _uiState.value = _uiState.value.copy(
             selectedWarehouse = warehouse,
             selectedLocation = if (changed) "" else _uiState.value.selectedLocation,
@@ -1165,6 +1169,7 @@ class ScanViewModel(
             locationOptions = if (changed) emptyList() else _uiState.value.locationOptions,
             locationError = if (changed) null else _uiState.value.locationError,
             scannedMaterial = if (changed) null else _uiState.value.scannedMaterial,
+            error = if (changed) null else _uiState.value.error,
             scanLines = if (changed && editDraftOperation != null)
                 _uiState.value.scanLines.map { it.copy(location_code = null) } else _uiState.value.scanLines,
             checkOrders = if (changed) emptyList() else _uiState.value.checkOrders,
@@ -1175,11 +1180,7 @@ class ScanViewModel(
             loadLocationOptions()
             _onWarehouseChanged?.invoke(warehouse)
             loadPendingCheckOrders()
-            // AI-MOB-STOCK-F01：换仓后清空列表结果，避免展示上一仓数据误导用户；
-            // 已查询过则按新仓自动重查（未查询过不主动拉取，保持"输入后才查"体验）。
-            val hadLoaded = _uiState.value.stockListLoaded
-            clearStockList()
-            if (hadLoaded) loadStockList()
+            if (refreshList) loadStockList()
         }
     }
 
@@ -1205,7 +1206,10 @@ class ScanViewModel(
             _uiState.value = _uiState.value.copy(stockListError = "所选仓库缺少编码，请重新选择仓库")
             return
         }
-        val kw = keyword ?: _uiState.value.stockListKeyword
+        if (keyword != null && keyword != _uiState.value.stockListKeyword) onStockListKeywordChange(keyword)
+        val state = _uiState.value
+        val kw = state.stockListKeyword
+        val generation = RetrofitClient.sessionSnapshot().generation
         // P2-2：先取消上一个列表请求再发新的，并用序号丢弃迟到响应
         val seq = ++stockListSequence
         stockListJob?.cancel()
@@ -1227,12 +1231,12 @@ class ScanViewModel(
         stockListJob = viewModelScope.launch {
             repository.queryStockPage(
                 whParam, kw.trim(), page = 1, pageSize = STOCK_LIST_PAGE_SIZE,
-                sort = _uiState.value.stockListSort.takeIf { it.isNotBlank() },
-                stockFilter = _uiState.value.stockListFilter.takeIf { it.isNotBlank() }
+                sort = state.stockListSort.takeIf { it.isNotBlank() },
+                stockFilter = state.stockListFilter.takeIf { it.isNotBlank() }
             )
                 .fold(
                     onSuccess = { data ->
-                        if (seq == stockListSequence) {
+                        if (isCurrentStockList(seq, warehouse, generation)) {
                             _uiState.value = _uiState.value.copy(
                                 stockListLoading = false,
                                 stockListItems = data.items,
@@ -1246,7 +1250,7 @@ class ScanViewModel(
                         }
                     },
                     onFailure = { e ->
-                        if (seq == stockListSequence) {
+                        if (isCurrentStockList(seq, warehouse, generation)) {
                             _uiState.value = _uiState.value.copy(
                                 stockListLoading = false,
                                 stockListError = e.message ?: "加载失败",
@@ -1275,8 +1279,9 @@ class ScanViewModel(
         // 序号在 loadStockList 里自增；用户改了关键词/排序后本页结果即为过期，
         // 不能再往新列表上追加（否则会出现"搜 A 却混入 B 的物料"）。
         val seq = stockListSequence
+        val generation = RetrofitClient.sessionSnapshot().generation
         _uiState.value = state.copy(stockListLoadingMore = true)
-        viewModelScope.launch {
+        stockListJob = viewModelScope.launch {
             repository.queryStockPage(
                 whParam, state.stockListKeyword.trim(), page = nextPage,
                 pageSize = STOCK_LIST_PAGE_SIZE,
@@ -1284,7 +1289,7 @@ class ScanViewModel(
                 stockFilter = state.stockListFilter.takeIf { it.isNotBlank() }
             ).fold(
                 onSuccess = { data ->
-                    if (seq == stockListSequence) {
+                    if (isCurrentStockList(seq, warehouse, generation)) {
                         _uiState.value = _uiState.value.copy(
                             stockListLoadingMore = false,
                             // 追加去重，避免翻页期间数据变动导致重复行
@@ -1306,7 +1311,7 @@ class ScanViewModel(
                     }
                 },
                 onFailure = { e ->
-                    if (seq == stockListSequence) {
+                    if (isCurrentStockList(seq, warehouse, generation)) {
                         _uiState.value = _uiState.value.copy(
                             stockListLoadingMore = false,
                             stockListError = e.message ?: "加载失败"
@@ -1319,6 +1324,9 @@ class ScanViewModel(
 
     /** 列表模式关键词变化（仅更新输入框值，由页面防抖后调用 loadStockList 触发查询）。 */
     fun onStockListKeywordChange(text: String) {
+        val state = _uiState.value
+        if (state.stockListKeyword == text) return
+        clearStockList()
         _uiState.value = _uiState.value.copy(stockListKeyword = text)
     }
 
@@ -1343,7 +1351,13 @@ class ScanViewModel(
 
     /** 切仓后清空列表结果，避免显示上一个仓库的数据误导用户。 */
     fun clearStockList() {
+        stockListSequence++
+        stockListJob?.cancel()
         _uiState.value = _uiState.value.copy(
+            stockListLoading = false,
+            stockListLoadingMore = false,
+            stockListKeywordMaterialTotal = null,
+            stockListServerTime = null,
             stockListItems = emptyList(),
             stockListPage = 0,
             stockListTotalPages = 0,
@@ -1351,6 +1365,12 @@ class ScanViewModel(
             stockListLoaded = false,
             stockListError = null
         )
+    }
+
+    private fun isCurrentStockList(sequence: Int, warehouse: WarehouseDto, generation: Long): Boolean {
+        val selected = _uiState.value.selectedWarehouse
+        return sequence == stockListSequence && selected?.id == warehouse.id &&
+            selected?.code == warehouse.code && generation == RetrofitClient.sessionSnapshot().generation
     }
 
     fun clearStockListError() {
@@ -1420,6 +1440,33 @@ class ScanViewModel(
 
     fun searchMaterialByCode(code: String, onResult: (Boolean) -> Unit = {}) {
         runStockQuery(code, allowFuzzy = false, onResult = onResult)
+    }
+
+    /** 查询全公司档案候选。仓库库存由点选后的精确查询取得。 */
+    fun searchStockArchive(keyword: String) {
+        val text = keyword.trim()
+        if (text.isEmpty()) return
+        clearScannedMaterial()
+        clearMaterialSuggestions()
+        val owner = RetrofitClient.sessionSnapshot()
+        val warehouse = _uiState.value.selectedWarehouse?.code
+        _uiState.value = _uiState.value.copy(isLoading = true)
+        stockQueryJob = viewModelScope.launch {
+            val result = repository.searchMaterialMatches(text)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation ||
+                warehouse != _uiState.value.selectedWarehouse?.code) {
+                _uiState.value = _uiState.value.copy(isLoading = false)
+                return@launch
+            }
+            val matches = result.getOrNull()
+            _uiState.value = _uiState.value.copy(
+                isLoading = false,
+                materialSuggestions = matches?.items.orEmpty().map { it.copy(stock = null) },
+                truncatedMaterialTotal = matches?.takeIf { it.truncated }?.total,
+                error = result.exceptionOrNull()?.message
+            )
+        }
     }
 
     fun queryMaterialByKeyword(keyword: String) {

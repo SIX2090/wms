@@ -21,57 +21,59 @@ screens_src = SCREENS.read_text(encoding="utf-8")
 vm_src = VIEWMODEL.read_text(encoding="utf-8")
 
 
-def _stock_query_block(src: str) -> str:
-    start = src.index("fun StockQueryScreen(")
-    return src[start:]
-
-
-def test_search_button_and_ime_use_keyword_query_with_fuzzy_fallback():
-    block = _stock_query_block(screens_src)
-    # 放大镜按钮走 queryMaterialByKeyword（精确→模糊回退），不再直接精确查询
-    assert "viewModel.queryMaterialByKeyword(manualCode.trim())" in block
-    # 键盘搜索键（IME Search）同口径
-    assert "KeyboardOptions(imeAction = ImeAction.Search)" in block
-    assert "KeyboardActions(onSearch = {" in block
-    # ViewModel 提供精确未命中回退模糊搜索的统一入口
-    assert "fun queryMaterialByKeyword(keyword: String)" in vm_src
-    fallback = vm_src.index("fun queryMaterialByKeyword(keyword: String)")
-    tail = vm_src[fallback:]
-    assert "runStockQuery(keyword, allowFuzzy = true)" in tail
-    assert "val exact = repository.getMaterialInfo(code, warehouse)" in tail
-    assert "if (exact.isFailure && allowFuzzy) repository.searchMaterialMatches(code, warehouse)" in tail
-    # 回退结果写入候选列表，同时保留服务器截断信息。
-    assert "materialSuggestions = matches?.items.orEmpty()" in tail
-    assert "truncatedMaterialTotal = matches?.takeIf { it.truncated }?.total" in tail
+def test_search_button_ime_and_typing_query_the_same_warehouse_list():
+    block = screens_src.split("fun StockQueryScreen(", 1)[1].split("private fun StockListSection(", 1)[0]
+    assert "KeyboardActions(onSearch = { submitListSearch() })" in block
+    assert 'StockQuerySearchAction(Icons.Outlined.Search, "查询") { submitListSearch() }' in block
+    assert "viewModel.onStockListKeywordChange(it)" in block
+    assert "LaunchedEffect(showingDetail, warehouseCode, pendingListKeyword)" in block
+    assert "delay(500)" in block
+    assert "viewModel.loadStockList()" in block
+    submit = block.split("fun submitListSearch()", 1)[1].split("fun openMaterial(", 1)[0]
+    assert "queryMaterialByKeyword" not in submit
+    assert "viewModel.searchStockArchive(detailCode)" in block
+    assert "viewModel.searchMaterialByCode(barcode)" in block
+    # 搜索结果点开详情时使用物料编码，而不把名称当唯一键。
+    assert "viewModel.searchMaterialByCode(code)" in block
 
 
 def test_suggestion_list_shows_all_matches_scrollable():
-    block = _stock_query_block(screens_src)
-    # 不再 take(N) 截断候选
-    assert not re.search(r"materialSuggestions\.take\(\d+\)", block), \
-        "候选列表仍存在 take(N) 截断"
-    # 候选来自完整 materialSuggestions 且高度受限可滚动
-    assert "val visibleSuggestions = uiState.materialSuggestions" in block
-    assert ".heightIn(max = " in block
-    assert ".verticalScroll(rememberScrollState())" in block
+    block = screens_src.split("private fun StockListSection(", 1)[1].split("private fun StockListSortFilterBar(", 1)[0]
+    assert "items(uiState.stockListItems" in block
+    assert not re.search(r"stockListItems\.take\(\d+\)", block)
+    assert "LazyColumn(" in block
+    assert "uiState.stockListPage < uiState.stockListTotalPages" in block
+    assert "LaunchedEffect(uiState.stockListPage) { onLoadMore() }" in block
 
 
 def test_suggestion_item_displays_name_spec_brand_fully():
-    block = _stock_query_block(screens_src)
-    # 候选项名称独立成行
-    assert "material.name.orEmpty()" in block
-    # 规格/品牌组合行保留（规格: x   品牌: y）
-    assert '"规格: $it"' in block
-    assert '"品牌: $it"' in block
-    # 候选卡片区域不再有单行省略号截断（修复点所在的 StockQueryScreen 内）
-    card_start = block.index("val visibleSuggestions = uiState.materialSuggestions")
-    card_end = block.index("if (index < visibleSuggestions.size - 1)")
-    card_block = block[card_start:card_end]
-    assert "TextOverflow.Ellipsis" not in card_block, "候选项仍使用省略号截断"
-    assert "maxLines = 1" not in card_block, "候选项仍限制单行显示"
+    row = screens_src.split("internal fun StockListRow(", 1)[1].split("fun StocktakeScreen(", 1)[0]
+    assert "material.name.orEmpty()" in row
+    assert '"规格: $it"' in row and '"品牌: $it"' in row
+    assert "TextOverflow.Ellipsis" not in row and "maxLines" not in row
 
 
 def test_empty_state_message_for_no_match():
-    block = _stock_query_block(screens_src)
-    # 模糊也无命中时页面空态提示（替代「物料不存在」toast）
-    assert "未找到包含「$manualCode」的物料" in block
+    block = screens_src.split("private fun StockListSection(", 1)[1].split("private fun StockListSortFilterBar(", 1)[0]
+    assert 'else -> "本仓没有匹配的库存记录"' in block
+    assert 'stockListFilter.isNotBlank() -> "本仓当前筛选无匹配"' in block
+    assert 'hitsInArchive == 0 -> "全公司档案按编码、名称、规格也未匹配"' in block
+    assert 'else -> "全公司档案匹配 $hitsInArchive 项"' in block
+
+
+def test_archive_search_handles_brand_and_spec_aliases_separately_from_stock():
+    archive = screens_src.split("private fun StockQueryArchiveMatches(", 1)[1].split("private fun StockListSection(", 1)[0]
+    assert "uiState.materialSuggestions" in archive and "items(matches" in archive
+    assert "MaterialSearchLimitHint(total, matches.size)" in archive
+    assert "onSelect(code)" in archive
+    assert "material.spec" in archive and "material.brand" in archive
+    assert "TextOverflow.Ellipsis" not in archive and "maxLines" not in archive
+    assert "material.stock" not in archive
+    assert "val matches = uiState.materialSuggestions" in archive
+    assert "uiState.scannedMaterial?.takeUnless { searchingArchive }" in screens_src
+    assert 'TextButton(onClick = onSearchArchive) { Text("查全公司物料档案") }' in screens_src
+    request = vm_src.split("fun searchStockArchive(", 1)[1].split("fun queryMaterialByKeyword(", 1)[0]
+    assert "repository.searchMaterialMatches(text)" in request
+    assert "getMaterialInfo" not in request and "it.copy(stock = null)" in request
+    assert "currentCoroutineContext().ensureActive()" in request
+    assert "owner.generation != RetrofitClient.sessionSnapshot().generation" in request

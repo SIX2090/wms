@@ -205,8 +205,8 @@ def test_t4_hit_count_is_warehouse_independent():
     a = _data(_query(client, h, "warehouse_code=SQA&keyword=M"))
     b = _data(_query(client, h, "warehouse_code=SQB&keyword=M"))
     assert a["keyword_material_total"] == b["keyword_material_total"] == 5
-    # 两边 total 也应一致（物料不按仓库分，都没被筛选）
-    assert a["total"] == b["total"] == 5
+    assert a["total"] == 5
+    assert b["total"] == 0 and b["items"] == []
 
 
 def test_t5_hit_count_is_stock_independent():
@@ -216,9 +216,7 @@ def test_t5_hit_count_is_stock_independent():
     h = _bearer(client)
 
     d = _data(_query(client, h, "warehouse_code=SQB&keyword=M1"))
-    items = d["items"]
-    assert items and all(it["stock"] == 0.0 for it in items), (
-        "B 仓应列出物料但库存为 0")
+    assert d["items"] == [] and d["total"] == 0, "仅在其他仓发生过的物料不进入本仓列表"
     assert d["keyword_material_total"] == 1, (
         f"命中数不应受库存影响，实际 {d['keyword_material_total']}")
 

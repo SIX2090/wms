@@ -119,6 +119,119 @@ class NativeMobileAuditRepairTest {
         assertNull(model.uiState.value.error)
     }
 
+    @Test fun switchingWarehouseWhileFirstStockPageLoadsDropsTheOldQuantity() {
+        checkWarehouseSwitchWithDelayedPage(1)
+    }
+
+    @Test fun switchingWarehouseDuringPaginationDropsOldRowsAndTimestamp() {
+        checkWarehouseSwitchWithDelayedPage(2)
+    }
+
+    private fun checkWarehouseSwitchWithDelayedPage(delayedPage: Int) {
+        val entered = CountDownLatch(1)
+        val old = release()
+        val new = release()
+        val completed = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = requireNotNull(request.requestUrl)
+                if (url.encodedPath != "/api/mobile/stock/query") return ok("""{"items":[]}""")
+                val wh = url.queryParameter("warehouse")
+                val page = requireNotNull(url.queryParameter("page")).toInt()
+                if (wh == "A" && page == delayedPage) {
+                    entered.countDown()
+                    check(old.await(8, TimeUnit.SECONDS))
+                    completed.countDown()
+                }
+                if (wh == "B") check(new.await(8, TimeUnit.SECONDS))
+                val qty = if (wh == "A") 2 else 13
+                val pages = if (wh == "A") 2 else 1
+                return ok("""{"items":[{"id":$page,"code":"0007","name":"合成物料","stock":$qty}],"page":$page,"total":$pages,"total_pages":$pages,"server_time":"$wh-time"}""")
+            }
+        }
+        val model = keep(ScanViewModel(application))
+        model.selectWarehouse(WarehouseDto(1, "A", "A仓"))
+        if (delayedPage == 2) {
+            model.loadStockList()
+            pumpUntil("A first page") { model.uiState.value.stockListLoaded }
+            assertEquals(2.0, model.uiState.value.stockListItems.single().stock)
+        }
+        val existing = model.viewModelScope.coroutineContext[Job]!!.children.toSet()
+        if (delayedPage == 1) model.loadStockList() else model.loadMoreStockList()
+        val oldQuery = (model.viewModelScope.coroutineContext[Job]!!.children.toSet() - existing).single()
+        pumpUntil("A request in flight") { entered.count == 0L }
+        model.selectWarehouse(WarehouseDto(2, "B", "B仓"))
+        val switching = model.uiState.value
+        assertEquals("B", switching.selectedWarehouse?.code)
+        assertTrue(switching.stockListItems.isEmpty())
+        assertEquals(0, switching.stockListTotal)
+        assertNull(switching.stockListServerTime)
+        assertFalse(switching.stockListLoadingMore)
+        new.countDown()
+        pumpUntil("B first page") { model.uiState.value.stockListLoaded }
+        old.countDown()
+        pumpUntil("old server response released") { completed.count == 0L }
+        pumpUntil("old query completed") { oldQuery.isCompleted }
+        val result = model.uiState.value
+        assertEquals("B", result.selectedWarehouse?.code)
+        assertEquals(13.0, result.stockListItems.single().stock)
+        assertEquals(1, result.stockListTotal)
+        assertEquals("B-time", result.stockListServerTime)
+        assertNull(result.stockListError)
+    }
+
+    @Test fun typingAnotherKeywordInvalidatesThePreviousResponseBeforeDebounce() {
+        val pending = release()
+        val started = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = requireNotNull(request.requestUrl)
+                if (url.encodedPath != "/api/mobile/stock/query") return ok("""{"items":[]}""")
+                val keyword = url.queryParameter("keyword")
+                if (keyword == "0007") {
+                    started.countDown()
+                    check(pending.await(8, TimeUnit.SECONDS))
+                    finished.countDown()
+                }
+                return ok("""{"items":[{"id":1,"code":"$keyword","stock":2}],"total":1,"page":1,"total_pages":1}""")
+            }
+        }
+        val model = keep(ScanViewModel(application))
+        model.selectWarehouse(WarehouseDto(1, "A", "A仓"))
+        val existing = model.viewModelScope.coroutineContext[Job]!!.children.toSet()
+        model.loadStockList("0007")
+        val oldQuery = (model.viewModelScope.coroutineContext[Job]!!.children.toSet() - existing).single()
+        pumpUntil("first keyword sent") { started.count == 0L }
+        model.onStockListKeywordChange("0008")
+        pending.countDown()
+        pumpUntil("previous response released") { finished.count == 0L }
+        pumpUntil("old keyword query completed") { oldQuery.isCompleted }
+        assertTrue(model.uiState.value.stockListItems.isEmpty())
+        assertFalse(model.uiState.value.stockListLoaded)
+        model.loadStockList()
+        pumpUntil("new keyword returned") { model.uiState.value.stockListLoaded }
+        assertEquals("0008", model.uiState.value.stockListItems.single().code)
+    }
+
+    @Test fun warehouseStockSearchKeepsAllLocalMaterialsOrTheChosenFilter() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                ok("""{"items":[],"page":1,"total":0,"total_pages":0}""")
+        }
+        val model = keep(ScanViewModel(application))
+        assertEquals("", model.uiState.value.stockListFilter)
+        model.onStockListKeywordChange("0007")
+        assertEquals("", model.uiState.value.stockListFilter)
+        model.onStockListKeywordChange("")
+        assertEquals("", model.uiState.value.stockListFilter)
+        model.setStockListFilter("zero")
+        model.onStockListKeywordChange("0007")
+        assertEquals("zero", model.uiState.value.stockListFilter)
+        model.onStockListKeywordChange("")
+        assertEquals("zero", model.uiState.value.stockListFilter)
+    }
+
     @Test fun warehouseErrorsAreVisibleAndRefreshLoadsWarehousesAgain() {
         repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
         val movement = keep(InOutDetailReportViewModel(application))

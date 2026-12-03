@@ -107,28 +107,29 @@ def test_t6_switch_warehouse_resets_list():
     assert "clearStockList" in body or "stockListItems = emptyList()" in body
 
 
-def test_t7_screen_has_mode_switch_and_list_section():
-    screen = SCREEN.read_text(encoding="utf-8")
-    assert "var listMode by remember" in screen, "缺少扫码/列表模式状态"
-    assert "扫码查物料" in screen and "库存列表" in screen, "缺少模式切换入口"
-    assert "private fun StockListSection(" in screen, "缺少列表区块"
-    assert "internal fun StockListRow(" in screen, "缺少列表行"
-    # 列表区块必须带关键字搜索与分页加载
-    idx = screen.index("private fun StockListSection(")
-    body = screen[idx:screen.index("internal fun StockListRow(")]
-    assert "onKeywordChange" in body and "onSubmit" in body
-    assert "onLoadMore" in body
-    assert "LazyColumn" in body, "列表必须用 LazyColumn 分页渲染"
-    assert "WmsEmptyState" in body, "空态必须有明确文案，避免空白误导"
+def test_t7_warehouse_list_is_the_landing_view_and_rows_open_detail():
+    screen = SCREEN.read_text(encoding="utf-8").split("fun StockQueryScreen(", 1)[1]
+    page, rest = screen.split("private fun StockListSection(", 1)
+    body = rest.split("private fun StockListSortFilterBar(", 1)[0]
+    assert "uiState.scannedMaterial != null || !prefillCode.isNullOrBlank()" in page
+    assert "if (!showingDetail && !warehouseCode.isNullOrBlank())" in page
+    assert page.count("OutlinedTextField(") == 1
+    assert "onStockListKeywordChange(it)" in page and "submitListSearch()" in page
+    assert "StockListRow(material)" in body and "onSelect(code)" in body
+    assert "返回库存列表" in page and "returnToList()" in page
+    assert 'TextButton(onClick = onSearchArchive) { Text("查全公司物料档案") }' in body
+    assert "viewModel.searchStockArchive(detailCode)" in page
+    assert "onLoadMore" in body and "LazyColumn" in body
+    assert "WmsEmptyState" in body and "重新查询" in body
 
 
 def test_t8_scan_mode_no_regression():
-    screen = SCREEN.read_text(encoding="utf-8")
-    # 原扫码模式核心逻辑保留（BUG-2026-09-10-002 精确编码未命中回退模糊）
-    assert "queryMaterialByKeyword" in screen
-    assert "showScannerDialog" in screen
-    assert "onClick = { showScannerDialog = true }" in screen
-    assert 'Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码"' in screen
+    page = SCREEN.read_text(encoding="utf-8").split("fun StockQueryScreen(", 1)[1].split("private fun StockListSection(", 1)[0]
+    assert 'Text("扫码查库存")' in page
+    assert 'else showScannerDialog = true' in page
+    assert 'Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码"' in page
+    assert "continuous = false" in page
+    assert "viewModel.searchMaterialByCode(barcode)" in page
 
 
 def test_t9_models_parse_pagination_envelope():

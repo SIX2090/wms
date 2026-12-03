@@ -5909,12 +5909,15 @@ def get_all_warehouses_stock_quantities():
     return result
 
 
-def _warehouse_ledger_quantities(warehouse, since_dt=None, *, names=None, include_empty=True, material_ids=None):
-    """按外键汇总已归仓行，对有来源的旧流水逐行交叉核对旧位置。"""
+def _warehouse_ledger_quantities(warehouse, since_dt=None, *, names=None, include_empty=True, material_ids=None,
+                                transaction_types=None, by_source=False):
+    """按物料汇总本仓流水；by_source 另按来源类型和单号分组，用于核对冲回。"""
     if names is None:
         names = _warehouse_location_filter_values(warehouse.id, warehouse.name, warehouse.code)
     txn = StockTransaction
     scoped = txn.query
+    if transaction_types is not None:
+        scoped = scoped.filter(txn.transaction_type.in_(transaction_types))
     if material_ids is not None:
         if not material_ids:
             return {}
@@ -5928,12 +5931,14 @@ def _warehouse_ledger_quantities(warehouse, since_dt=None, *, names=None, includ
     located = func.trim(txn.location).in_(names)
     direct = scoped.filter(db.or_(txn.warehouse_id == warehouse.id, db.and_(
         txn.warehouse_id.is_(None), located, ~has_source)))
-    rows = direct.with_entities(txn.material_id, func.sum(txn.quantity)).group_by(txn.material_id)
-    totals = {mid: float(quantity or 0) for mid, quantity in rows}
+    keys = (txn.material_id, txn.reference_type, txn.reference_id) if by_source else (txn.material_id,)
+    rows = direct.with_entities(*keys, func.sum(txn.quantity)).group_by(*keys)
+    totals = {(tuple(row[:-1]) if by_source else row[0]): float(row[-1] or 0) for row in rows}
     candidates = db.or_(located, func.trim(func.coalesce(txn.location, '')) == '') if include_empty else located
     legacy = scoped.filter(txn.warehouse_id.is_(None), has_source, candidates)
     for row in _filter_txn_list_by_warehouse_scope(legacy.all(), names, warehouse.id):
-        totals[row.material_id] = totals.get(row.material_id, 0.0) + float(row.quantity or 0)
+        key = (row.material_id, row.reference_type, row.reference_id) if by_source else row.material_id
+        totals[key] = totals.get(key, 0.0) + float(row.quantity or 0)
     return totals
 
 

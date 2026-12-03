@@ -44,20 +44,13 @@ from app import db  # noqa: E402
 app_module.app.config["TESTING"] = True
 app_module.app.config["WTF_CSRF_ENABLED"] = False
 
-_ctx = app_module.app.app_context()
-
-
 import pytest as _pytest  # noqa: E402
 
 
-@_pytest.fixture(autouse=True, scope="module")
-def _release_app_ctx_after_module():
-    _ctx.push()
-    yield
-    try:
-        _ctx.pop()
-    except Exception:
-        pass
+@_pytest.fixture(autouse=True)
+def _separate_test_app_context():
+    with app_module.app.app_context():
+        yield
 
 
 def _reset_db():
@@ -109,7 +102,7 @@ def _seed_stock(material, warehouse, qty):
     from app import StockTransaction
     db.session.add(StockTransaction(
         material_id=material.id,
-        transaction_type="in",
+        transaction_type="in" if qty >= 0 else "out",
         quantity=qty,
         location=warehouse.name,
         warehouse_id=warehouse.id,
@@ -139,6 +132,9 @@ def _seed_scene():
         m = _seed_material(code)
         if qty_a:
             _seed_stock(m, wh_a, qty_a)
+        else:
+            _seed_stock(m, wh_a, 2)
+            _seed_stock(m, wh_a, -2)  # 本仓曾经收货并已领完的物料
         materials[code] = m
     # M3 设最低库存，用于 low 筛选；其在 A 仓 30 > 20，不应入选
     materials["M3"].min_stock = 20.0
@@ -262,9 +258,8 @@ def test_t6_warehouse_isolation():
     r = _query(client, h, "warehouse_code=SQB&sort=stock_desc&page_size=50")
     assert r.status_code == 200, r.get_data(as_text=True)
     items = r.get_json()["data"]["items"]
-    assert items, "B 仓应仍能列出物料（只是库存为 0）"
-    assert all(it["stock"] == 0.0 for it in items), (
-        f"B 仓不应出现 A 仓的库存：{[it['stock'] for it in items]}")
+    assert items == []
+    assert r.get_json()["data"]["total"] == 0
 
     r2 = _query(client, h, "warehouse_code=SQB&stock_filter=nonzero&page_size=50")
     assert r2.get_json()["data"]["total"] == 0, "B 仓无库存，nonzero 应为 0 条"
@@ -281,3 +276,100 @@ def test_t7_stable_tie_break():
         items = _query(client, h, "sort=stock_asc&page_size=50").get_json()["data"]["items"]
         zero_codes = [it["code"] for it in items if it["stock"] == 0.0]
         assert zero_codes == ["M2", "M4"], f"同库存顺序不稳定：{zero_codes}"
+
+
+@_pytest.mark.parametrize("bins_enabled", [False, True])
+def test_copper_and_project_warehouse_own_distinct_stock_lists(bins_enabled):
+    from app import LocationInventory, OpeningStock, StockTransaction
+    _reset_db()
+    _seed_user()
+    copper = _seed_warehouse("CU", "铜排仓", is_default=True)
+    project = _seed_warehouse("PRJ", "项目仓")
+    app_module.set_system_setting("location_management_enabled", "1" if bins_enabled else "0")
+    materials = {code: _seed_material(code) for code in ("CU-ONLY", "PRJ-ONLY", "BOTH", "CU-USED", "UNUSED", "UNDONE", "CU-OPEN")}
+    for warehouse, code, qty in ((copper, "CU-ONLY", 9), (project, "PRJ-ONLY", 17),
+                                 (copper, "BOTH", 13), (project, "BOTH", 2),
+                                 (copper, "CU-USED", 3), (copper, "CU-USED", -3)):
+        material = materials[code]
+        _seed_stock(material, warehouse, qty)
+        if bins_enabled and code != "CU-USED":
+            db.session.add(LocationInventory(material_id=material.id, warehouse_id=warehouse.id,
+                                            location=f"{warehouse.code}-01", quantity=qty))
+    db.session.add(OpeningStock(material_id=materials["CU-OPEN"].id, warehouse_id=copper.id, quantity=0))
+    # 项目仓领料、委外发料出清后，仍属于项目仓可查的零库存物料。
+    for code, kind in (("PRJ-PROD", "requisition"), ("PRJ-SUB", "subcontract_issue")):
+        material = _seed_material(code)
+        _seed_stock(material, project, 4)
+        db.session.add(StockTransaction(material_id=material.id, warehouse_id=project.id,
+                                        location=project.name, transaction_type=kind, quantity=-4))
+    # 误收已整笔冲回时，库位行仍保留，不能混同独立登记的零库位。
+    if bins_enabled:
+        untouched_bin = _seed_material("CU-BIN")
+        for material in (materials["UNDONE"], untouched_bin):
+            db.session.add(LocationInventory(material_id=material.id, warehouse_id=copper.id,
+                                            location="CU-01", quantity=0))
+    for kind, qty in (("in", 3), ("revert_in", -3)):
+        db.session.add(StockTransaction(material_id=materials["UNDONE"].id, warehouse_id=copper.id,
+                                        location=copper.name, transaction_type=kind, quantity=qty))
+    def movement(material, wh, kind, qty, source, number):
+        db.session.add(StockTransaction(material_id=material.id, warehouse_id=wh.id, location=wh.name,
+                                        transaction_type=kind, quantity=qty, reference_type=source, reference_id=number))
+
+    reversed_issues = _seed_material("CANCELLED-WRITES")
+    for n, (source, kind) in enumerate((("out_order", "out"), ("requisition", "requisition"),
+                                        ("subcontract_issue", "subcontract_issue"),
+                                        ("after_sale_out_order", "after_sale_out"),
+                                        ("adjustment", "adjustment_out")), 10):
+        movement(reversed_issues, copper, "in", 3, "in_order", n)
+        movement(reversed_issues, copper, kind, -3, source, n)
+        movement(reversed_issues, copper, "revert_" + kind, 3, source, n)
+        movement(reversed_issues, copper, "revert_in", -3, "in_order", n)
+
+    mistaken_transfer = _seed_material("XFER-CANCEL")
+    # 同一张调拨单原收铜排仓，反提交交换方向；铜排仓没有有效出库。
+    for wh, kind, qty in ((project, "transfer_out", -3), (copper, "transfer_in", 3),
+                          (copper, "transfer_out", -3), (project, "transfer_in", 3)):
+        movement(mistaken_transfer, wh, kind, qty, "transfer", 31)
+    real_transfer = _seed_material("CU-TRANSFERRED")
+    # 独立两张调拨先调入、后调出，不应混作同一张单的反提交。
+    for wh, kind, qty, num in ((project, "transfer_out", -3, 51), (copper, "transfer_in", 3, 51),
+                               (copper, "transfer_out", -3, 52), (project, "transfer_in", 3, 52)):
+        movement(real_transfer, wh, kind, qty, "transfer", num)
+    fractional = _seed_material("FLOAT-CANCEL")
+    for kind, qty, num in (("in", .1, 61), ("in", .2, 62), ("revert_in", -.1, 61), ("revert_in", -.2, 62)):
+        movement(fractional, copper, kind, qty, "in_order", num)
+    if bins_enabled:
+        for material in (reversed_issues, mistaken_transfer, fractional):
+            db.session.add(LocationInventory(material_id=material.id, warehouse_id=copper.id, location="CU-01", quantity=0))
+    db.session.commit()
+    client = _make_client()
+    headers = _bearer(client)
+    def query(warehouse, **params):
+        resp = client.get("/api/mobile/stock/query", headers=headers,
+                          query_string={"warehouse": warehouse, **params})
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return resp.get_json()["data"]
+    def rows(data):
+        return {item["code"]: item["stock"] for item in data["items"]}
+    before = [(r.id, r.warehouse_id, r.quantity) for r in StockTransaction.query.order_by(StockTransaction.id)]
+    copper_rows = {"BOTH": 13, "CU-ONLY": 9, "CU-OPEN": 0, "CU-USED": 0, "CU-TRANSFERRED": 0}
+    if bins_enabled:
+        copper_rows["CU-BIN"] = 0
+    project_rows = {"BOTH": 2, "PRJ-ONLY": 17, "PRJ-PROD": 0, "PRJ-SUB": 0, "CU-TRANSFERRED": 0}
+    for warehouse, expected in (("CU", copper_rows), ("PRJ", project_rows), ("CU", copper_rows)):
+        first = query(warehouse)
+        shared = next(row for row in first["items"] if row["code"] == "BOTH")
+        assert [loc["location"] for loc in shared["locations"]] == ([f"{warehouse}-01"] if bins_enabled else [])
+        assert first["total"] == len(expected) and rows(first) == expected
+        pages = [query(warehouse, sort="stock_desc", stock_filter="all", page_size=1, page=n)
+                 for n in range(1, len(expected) + 1)]
+        assert all(page["total_pages"] == len(expected) and page["total"] == len(expected) for page in pages)
+        assert [next(iter(rows(page).items())) for page in pages] == sorted(expected.items(), key=lambda row: (-row[1], row[0]))
+    assert rows(query("CU", stock_filter="zero")) == {code: qty for code, qty in copper_rows.items() if qty == 0}
+    assert rows(query("PRJ", stock_filter="zero")) == {code: qty for code, qty in project_rows.items() if qty == 0}
+    for warehouse, foreign in (("CU", "PRJ-ONLY"), ("PRJ", "CU-ONLY"), ("CU", "UNUSED"), ("CU", "UNDONE"),
+                               ("CU", "CANCELLED-WRITES"), ("CU", "XFER-CANCEL"), ("CU", "FLOAT-CANCEL")):
+        for condition in ("all", "zero", "nonzero", "low"):
+            data = query(warehouse, keyword=foreign, stock_filter=condition)
+            assert data["items"] == [] and data["total"] == 0 and data["keyword_material_total"] == 1
+    assert [(r.id, r.warehouse_id, r.quantity) for r in StockTransaction.query.order_by(StockTransaction.id)] == before

@@ -2,10 +2,13 @@ package com.factory.wms.ui.screens
 
 import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +59,10 @@ import com.factory.wms.util.ScanFeedback
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.toPositiveQtyOrNull
 import com.factory.wms.ui.util.toQtyOrNull
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
@@ -785,45 +793,123 @@ fun StockQueryScreen(
     homeWarehouseId: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var manualCode by rememberSaveable { mutableStateOf("") }
+    val warehouseCode = uiState.selectedWarehouse?.code
+    var showingDetail by rememberSaveable { mutableStateOf(uiState.scannedMaterial != null || !prefillCode.isNullOrBlank()) }
+    var searchingArchive by rememberSaveable { mutableStateOf(false) }
+    var returnToResults by rememberSaveable { mutableStateOf(false) }
+    var detailCode by rememberSaveable { mutableStateOf(uiState.scannedMaterial?.code.orEmpty()) }
+    var pendingListKeyword by rememberSaveable { mutableStateOf<String?>(null) }
     var showScannerDialog by rememberSaveable { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
-    // AI-MOB-STOCK-F01：扫码（单个物料详情）/ 列表（按仓分页浏览）两种模式
-    var listMode by remember { mutableStateOf(false) }
+    var focusManualInput by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
-    // AI-MOB-SCAN-UX-01：扫码反馈（声音+震动）
     val queryContext = LocalContext.current
 
-    LaunchedEffect(uiState.error) {
-        uiState.error?.let {
-            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short)
-            viewModel.clearError()
-        }
+    fun returnToList() {
+        showingDetail = false
+        searchingArchive = false
+        viewModel.clearScannedMaterial()
+        viewModel.clearMaterialSuggestions()
     }
 
-    // AI-MOB-STOCK-F01：列表模式错误（如未选仓/加载失败）单独提示，不吞成静默空列表
-    LaunchedEffect(uiState.stockListError) {
-        uiState.stockListError?.let {
-            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short)
-            viewModel.clearStockListError()
-        }
+    BackHandler(enabled = showingDetail && returnToResults && !showWarehouseDialog && !showScannerDialog) {
+        returnToList()
     }
 
-    LaunchedEffect(prefillCode, uiState.selectedWarehouse?.code) {
-        if (!prefillCode.isNullOrBlank()) {
-            listMode = false
-            manualCode = prefillCode
-            if (!uiState.selectedWarehouse?.code.isNullOrBlank()) {
-                viewModel.searchMaterialByCode(prefillCode)
-                onPrefillConsumed()
-            }
+    fun submitListSearch() {
+        focusManager.clearFocus()
+        if (warehouseCode.isNullOrBlank()) {
+            showWarehouseDialog = true
+            return
         }
+        if (showingDetail) {
+            viewModel.onStockListKeywordChange(detailCode)
+            returnToList()
+        }
+        pendingListKeyword = null
+        viewModel.loadStockList()
+    }
+
+    fun openMaterial(code: String) {
+        focusManager.clearFocus()
+        detailCode = code
+        searchingArchive = false
+        returnToResults = true
+        showingDetail = true
+        viewModel.searchMaterialByCode(code)
+    }
+
+    fun queryArchive() {
+        focusManager.clearFocus()
+        detailCode = uiState.stockListKeyword
+        searchingArchive = true
+        returnToResults = true
+        showingDetail = true
+        viewModel.searchStockArchive(detailCode)
     }
 
     LaunchedEffect(homeWarehouseId) {
         viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
+        }
+    }
+
+    LaunchedEffect(showingDetail, warehouseCode, pendingListKeyword) {
+        if (showingDetail || warehouseCode.isNullOrBlank() ||
+            viewModel.uiState.value.selectedWarehouse?.code != warehouseCode) return@LaunchedEffect
+        if (pendingListKeyword != null) {
+            delay(500)
+            viewModel.loadStockList()
+            pendingListKeyword = null
+        } else {
+            val current = viewModel.uiState.value
+            if (!current.stockListLoaded && !current.stockListLoading) viewModel.loadStockList()
+        }
+    }
+    LaunchedEffect(warehouseCode, uiState.stockListKeyword, uiState.stockListSort, uiState.stockListFilter) {
+        listState.scrollToItem(0)
+    }
+    LaunchedEffect(focusManualInput, showScannerDialog) {
+        if (focusManualInput && !showScannerDialog) {
+            searchFocus.requestFocus()
+            keyboard?.show()
+            focusManualInput = false
+        }
+    }
+    LaunchedEffect(uiState.error, showingDetail) {
+        if (showingDetail && !warehouseCode.isNullOrBlank() && uiState.scannedMaterial == null) return@LaunchedEffect
+        uiState.error?.let {
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short)
+            if (viewModel.uiState.value.error == it) viewModel.clearError()
+        }
+    }
+    LaunchedEffect(prefillCode, warehouseCode) {
+        if (!prefillCode.isNullOrBlank()) {
+            showingDetail = true
+            searchingArchive = false
+            detailCode = prefillCode
+            if (!warehouseCode.isNullOrBlank() && viewModel.uiState.value.selectedWarehouse?.code == warehouseCode) {
+                viewModel.searchMaterialByCode(prefillCode)
+                onPrefillConsumed()
+            }
+        }
+    }
+
+    LaunchedEffect(showingDetail, warehouseCode) {
+        if (!showingDetail || warehouseCode.isNullOrBlank() || detailCode.isBlank() || !prefillCode.isNullOrBlank()) {
+            return@LaunchedEffect
+        }
+        val current = viewModel.uiState.value
+        if (current.selectedWarehouse?.code == warehouseCode &&
+            current.scannedMaterial == null && !current.isLoading && current.error == null &&
+            current.materialSuggestions.isEmpty()) {
+            if (searchingArchive) viewModel.searchStockArchive(detailCode)
+            else viewModel.searchMaterialByCode(detailCode)
         }
     }
 
@@ -834,7 +920,7 @@ fun StockQueryScreen(
             WmsGradientHeader(
                 title = "查库存",
                 accent = CardOrange,
-                onBack = onBack
+                onBack = { if (showingDetail && returnToResults) returnToList() else onBack() }
             )
         }
     ) { padding ->
@@ -844,492 +930,352 @@ fun StockQueryScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            // 仓库选择：查库存按所选仓库口径返回该仓账面库存
-            // AI-APP-FIX-406：WarehouseSelectorCard 并入 PartySelectorCard（同款视觉，消除重复实现）
-                PartySelectorCard(
-                    label = "查询仓库",
-                    placeholder = "请选择仓库",
-                    valueText = uiState.selectedWarehouse?.let { "${it.code} ${it.name.orEmpty()}" },
-                    icon = Icons.Outlined.Warehouse,
-                    accentColor = CardOrange,
-                    onClick = { showWarehouseDialog = true }
-                )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // ── AI-MOB-STOCK-F01：扫码（单个物料）/ 列表（按仓分页浏览）模式切换 ──
+            PartySelectorCard(
+                label = "查询仓库",
+                placeholder = if (uiState.warehousesLoading) "正在加载仓库" else "请选择仓库",
+                valueText = uiState.selectedWarehouse?.let {
+                    listOfNotNull(it.code, it.name).filter(String::isNotBlank).joinToString(" ")
+                },
+                icon = Icons.Outlined.Warehouse,
+                accentColor = CardOrange,
+                onClick = { showWarehouseDialog = true }
+            )
+            Spacer(Modifier.height(8.dp))
+            val input = if (showingDetail) detailCode else uiState.stockListKeyword
+            OutlinedTextField(
+                value = input,
+                onValueChange = {
+                    if (showingDetail) returnToList()
+                    viewModel.onStockListKeywordChange(it)
+                    pendingListKeyword = it
+                },
+                placeholder = { Text("名称 / 编码 / 规格", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submitListSearch() }),
+                trailingIcon = {
+                    Row {
+                        if (input.isNotEmpty()) {
+                            StockQuerySearchAction(Icons.Outlined.Close, "清空搜索") {
+                                if (showingDetail) returnToList()
+                                viewModel.onStockListKeywordChange("")
+                                pendingListKeyword = null
+                                if (!warehouseCode.isNullOrBlank()) viewModel.loadStockList()
+                            }
+                        }
+                        StockQuerySearchAction(Icons.Outlined.Search, "查询") { submitListSearch() }
+                    }
+                }
+            )
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = !listMode,
-                    onClick = { listMode = false },
-                    label = { Text("扫码查物料") },
-                    modifier = Modifier.weight(1f).height(WmsDimens.TouchTargetMin)
-                )
-                FilterChip(
-                    selected = listMode,
+                Button(
                     onClick = {
-                        listMode = true
-                        // 已有结果则不重复请求，保证切换回来时状态不丢
-                        if (!uiState.stockListLoaded && !uiState.stockListLoading) {
-                            viewModel.loadStockList()
-                        }
+                        focusManager.clearFocus()
+                        if (warehouseCode.isNullOrBlank()) showWarehouseDialog = true else showScannerDialog = true
                     },
-                    label = { Text("库存列表") },
-                    modifier = Modifier.weight(1f).height(WmsDimens.TouchTargetMin)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            if (listMode) {
-                // 外层 Column 已有仓库选择与模式切换，列表区占满剩余高度，内部分页滚动
-                StockListSection(
-                    uiState = uiState,
-                    onKeywordChange = { viewModel.onStockListKeywordChange(it) },
-                    onSubmit = { viewModel.loadStockList() },
-                    onLoadMore = { viewModel.loadMoreStockList() },
-                    onSortChange = { viewModel.setStockListSort(it) },
-                    onFilterChange = { viewModel.setStockListFilter(it) },
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-            // Search bar
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                colors = CardDefaults.cardColors(containerColor = CardBackground)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    OutlinedTextField(
-                        value = manualCode,
-                        onValueChange = {
-                            manualCode = it
-                            viewModel.onStockQueryKeywordChange(it)
-                        },
-                        placeholder = { Text("名称 / 编码 / 规格", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        // BUG-2026-09-10-002：键盘搜索键与放大镜按钮同口径——
-                        // 精确编码未命中时回退模糊列表，不再只弹「物料不存在」
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            if (manualCode.isNotBlank()) {
-                                viewModel.queryMaterialByKeyword(manualCode.trim())
-                            }
-                        }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent
-                        )
-                    )
-                    val actionShape = RoundedCornerShape(12.dp)
-                    val actionColors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary
-                    )
-                    FilledIconButton(
-                        onClick = { showScannerDialog = true },
-                        modifier = Modifier.size(WmsDimens.TouchTargetMin),
-                        shape = actionShape,
-                        colors = actionColors
-                    ) {
-                        Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码", modifier = Modifier.size(36.dp))
-                    }
+                    Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码", modifier = Modifier.size(36.dp))
                     Spacer(Modifier.width(6.dp))
-                    FilledIconButton(
-                        onClick = {
-                            if (manualCode.isNotBlank()) {
-                                // BUG-2026-09-10-002：精确编码未命中时回退模糊列表
-                                // （含名称/规格/品牌全部命中物料），不再只弹「物料不存在」
-                                viewModel.queryMaterialByKeyword(manualCode.trim())
-                            }
-                        },
-                        modifier = Modifier.size(WmsDimens.TouchTargetMin),
-                        shape = actionShape,
-                        colors = actionColors
-                    ) {
-                        Icon(Icons.Outlined.Search, "查询", modifier = Modifier.size(22.dp))
+                    Text("扫码查库存")
+                }
+                if (showingDetail) {
+                    TextButton(onClick = { returnToList() }, modifier = Modifier.weight(1f)) {
+                        Text("返回库存列表")
                     }
                 }
             }
-
-            // 关键词模糊联想加载指示
-            if (manualCode.isNotBlank() && uiState.materialSuggestionsLoading) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    color = CardOrange,
-                    trackColor = CardOrange.copy(alpha = 0.12f)
+            if (!showingDetail && !warehouseCode.isNullOrBlank()) {
+                StockListSection(
+                    uiState = uiState,
+                    listState = listState,
+                    pendingKeyword = pendingListKeyword != null,
+                    onSubmit = { submitListSearch() },
+                    onLoadMore = { viewModel.clearStockListError(); viewModel.loadMoreStockList() },
+                    onSortChange = {
+                        if (it != uiState.stockListSort) pendingListKeyword = null
+                        viewModel.setStockListSort(it)
+                    },
+                    onFilterChange = {
+                        if (it != uiState.stockListFilter) pendingListKeyword = null
+                        viewModel.setStockListFilter(it)
+                    },
+                    onSelect = ::openMaterial,
+                    onSearchArchive = ::queryArchive,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-
-            // 关键词模糊候选：物料名称/规格/品牌 命中即列出，点选某个规格后查该物料库存
-            if (manualCode.isNotBlank() && uiState.scannedMaterial == null && uiState.materialSuggestions.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardBackground)
-                ) {
-                    // BUG-2026-09-10-002：候选列出全部命中物料（不再 take(8) 截断），
-                    // 高度受限内部可滚动；名称/规格/品牌逐行完整显示，不做省略号截断。
-                    // AI-APP-FIX-502：Column+verticalScroll 改 LazyColumn——候选是
-                    // 不定长列表，LazyColumn 只组合可见项，几百条命中时不掉帧。
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
+            } else if (showingDetail && !warehouseCode.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                if (!uiState.isLoading && uiState.scannedMaterial == null && uiState.error != null) {
+                    Text(uiState.error.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = {
+                        if (searchingArchive) viewModel.searchStockArchive(detailCode)
+                        else viewModel.searchMaterialByCode(detailCode)
+                    }) { Text("重新查询") }
+                }
+                if (searchingArchive && !uiState.isLoading && uiState.error == null) {
+                    StockQueryArchiveMatches(uiState, ::openMaterial)
+                }
+                // Loading
+                if (uiState.isLoading) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(40.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        val visibleSuggestions = uiState.materialSuggestions
-                        uiState.truncatedMaterialTotal?.let { total ->
-                            item(key = "truncated") {
-                                MaterialSearchLimitHint(total, visibleSuggestions.size)
+                        CircularProgressIndicator(color = CardOrange)
+                    }
+                }
+
+                // Result
+                uiState.scannedMaterial?.takeUnless { searchingArchive }?.let { material ->
+                    // AI-APP-FIX-501：结果卡整体限高可滚动——开启库位管理后"库位分布"
+                    // 可能几十行，此前卡片无限撑高，库位列表被屏幕底裁掉且无处滚动。
+                    // weight(1f, fill=false)：内容短时不强制占满，长时占满剩余空间并
+                    // 内部滚动。嵌套安全：模糊候选列表与结果卡互斥（候选仅在
+                    // scannedMaterial == null 时展示），不存在同屏双滚动容器。
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardBackground)
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            // AI-MOB-OFFLINE-HINT-01：缓存回退时必须显著提示。
+                            // 不给提示的话，用户无法区分「实时库存 5」和「三天前的 5」，
+                            // 看到数字就出库 —— 这是业务风险，不是体验问题。
+                            if (material.fromCache) {
+                                OfflineDataBanner(cachedAtMillis = material.cachedAtMillis)
+                                Spacer(modifier = Modifier.height(12.dp))
                             }
-                        }
-                        itemsIndexed(
-                            visibleSuggestions,
-                            key = { _, material -> material.code ?: material.hashCode().toString() }
-                        ) { index, material ->
-                            val specBrand = listOfNotNull(
-                                material.spec?.takeIf { it.isNotBlank() }?.let { "规格: $it" },
-                                material.brand?.takeIf { it.isNotBlank() }?.let { "品牌: $it" }
-                            ).joinToString("   ")
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        manualCode = material.code.orEmpty()
-                                        viewModel.searchMaterialByCode(material.code.orEmpty())
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            // BUG-2026-09-18-003：徽标改两级判定（与服务端 _material_alert_status_values 同口径），
+                            // 不再只比 minStock —— 低于安全库存(danger)但高于最低库存的物料此前误显示「库存充足」。
+                            // 安全库存 = max(reorderPoint, minStock)；未设阈值的物料退回 充足/不足 二态（保持原行为）。
+                            val scanStock = material.stock
+                            val scanMinStock = material.minStock ?: 0.0
+                            val scanSafetyStock = maxOf(material.reorderPoint ?: 0.0, scanMinStock)
+                            val scanHasThreshold = scanMinStock > 0.0 || scanSafetyStock > 0.0
+                            val scanBadge = when {
+                                scanStock == null -> Triple("库存未获取", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
+                                !scanHasThreshold -> if (scanStock > 0.0)
+                                    Triple("库存充足", Success, SuccessContainer)
+                                else Triple("库存不足", Error, ErrorContainer)
+                                scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)
+                                scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)
+                                scanStock < scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)
+                                scanStock == scanSafetyStock -> Triple("等于安全库存", Warning, WarningContainer)
+                                else -> Triple("库存充足", Success, SuccessContainer)
+                            }
+                            // Header
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    material.code.orEmpty(),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    material.code ?: "",
+                                    style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Primary
+                                    color = Primary,
+                                    modifier = Modifier.weight(1f),
+                                    fontFamily = FontFamily.Monospace,
+                                    softWrap = true
                                 )
-                                if (!material.name.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        material.name.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = scanBadge.third
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when (scanBadge.first) {
+                                                "库存充足" -> Icons.Outlined.CheckCircle
+                                                "库存未获取" -> Icons.Outlined.Info
+                                                else -> Icons.Outlined.Warning
+                                            },
+                                            contentDescription = null,
+                                            tint = scanBadge.second,
+                                            modifier = Modifier.size(18.dp).testTag("stock-status-icon")
+                                        )
+                                        Text(scanBadge.first, color = scanBadge.second, fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
-                                if (specBrand.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                material.name ?: "",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            if (!material.spec.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "规格: ${material.spec}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!material.brand.isNullOrBlank()) {
+                                Text(
+                                    material.brand,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(20.dp))
+
+                            // Divider
+                            HorizontalDivider(
+                                color = SurfaceVariant,
+                                thickness = 1.dp
+                            )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Info grid
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${uiState.selectedWarehouse?.name?.takeIf(String::isNotBlank) ?: warehouseCode}库存", style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(material.stock?.let(::formatQuantity) ?: "未获取",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        softWrap = true)
+                                }
+                                WmsInfoCell("单位", material.unit ?: "-", modifier = Modifier.weight(1f))
+                                WmsInfoCell("最低库存", material.minStock?.let(::formatQuantity) ?: "未获取", modifier = Modifier.weight(1f))
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                WmsInfoCell("单价", material.price?.let { "¥${"%.2f".format(it)}" } ?: "未获取")
+                                // AI-CI-GREEN-005-F04：这里读的是 reorderPoint，对外叫「安全库存」，
+                                // 与 PC 物料档案表单、Excel 表头保持一致（命名表见服务端
+                                // models/master_data.py 的「库存阈值命名约定」）。
+                                WmsInfoCell("安全库存", material.reorderPoint?.let(::formatQuantity) ?: "未获取")
+                                WmsInfoCell("分类", material.category ?: "-")
+                            }
+
+                            // BUG-2026-09-10-003：库位分布——现场找货第二高频问题「货在哪个
+                            // 库位、各多少」。开启库位管理时后端下发各库位数量，逐行展示。
+                            if (!material.locations.isNullOrEmpty()) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                HorizontalDivider(
+                                    color = SurfaceVariant,
+                                    thickness = 1.dp
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    "库位分布",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                material.locations.orEmpty().forEach { loc ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            loc.location.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            loc.quantity?.let(::formatQuantity) ?: "未获取",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Primary
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!material.supplier.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                HorizontalDivider(
+                                    color = SurfaceVariant,
+                                    thickness = 1.dp
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Business,
+                                        null,
+                                        tint = OnSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        specBrand,
+                                        "供应商: ${material.supplier}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            if (index < visibleSuggestions.size - 1) {
-                                HorizontalDivider(color = SurfaceVariant, thickness = 0.5.dp)
-                            }
                         }
+                    }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Empty state guidance when no results
-            if (!uiState.isLoading && uiState.scannedMaterial == null &&
-                uiState.materialSuggestions.isEmpty() && !uiState.materialSuggestionsLoading
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (uiState.selectedWarehouse?.code.isNullOrBlank()) {
-                        WmsEmptyState(
-                            icon = Icons.Outlined.Warehouse,
-                            title = if (uiState.warehousesLoading) "正在加载查询仓库" else "请选择查询仓库",
-                            accentColor = CardOrange,
-                            compact = true
-                        )
-                    } else if (manualCode.isNotBlank()) {
-                        WmsEmptyState(
-                            icon = Icons.Outlined.Search,
-                            title = "未找到包含「$manualCode」的物料",
-                            subtitle = "换个名称或编码试试",
-                            accentColor = CardOrange,
-                            compact = true
-                        )
-                    } else {
-                        WmsEmptyState(
-                            icon = Icons.Outlined.Search,
-                            title = "待查询",
-                            accentColor = CardOrange,
-                            compact = true
-                        )
-                    }
-                }
-            } else if (!uiState.isLoading) {
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-
-            // Loading
-            if (uiState.isLoading) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = CardOrange)
-                }
-            }
-
-            // Result
-            uiState.scannedMaterial?.let { material ->
-                // AI-APP-FIX-501：结果卡整体限高可滚动——开启库位管理后"库位分布"
-                // 可能几十行，此前卡片无限撑高，库位列表被屏幕底裁掉且无处滚动。
-                // weight(1f, fill=false)：内容短时不强制占满，长时占满剩余空间并
-                // 内部滚动。嵌套安全：模糊候选列表与结果卡互斥（候选仅在
-                // scannedMaterial == null 时展示），不存在同屏双滚动容器。
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardBackground)
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        // AI-MOB-OFFLINE-HINT-01：缓存回退时必须显著提示。
-                        // 不给提示的话，用户无法区分「实时库存 5」和「三天前的 5」，
-                        // 看到数字就出库 —— 这是业务风险，不是体验问题。
-                        if (material.fromCache) {
-                            OfflineDataBanner(cachedAtMillis = material.cachedAtMillis)
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
-                        // BUG-2026-09-18-003：徽标改两级判定（与服务端 _material_alert_status_values 同口径），
-                        // 不再只比 minStock —— 低于安全库存(danger)但高于最低库存的物料此前误显示「库存充足」。
-                        // 安全库存 = max(reorderPoint, minStock)；未设阈值的物料退回 充足/不足 二态（保持原行为）。
-                        val scanStock = material.stock
-                        val scanMinStock = material.minStock ?: 0.0
-                        val scanSafetyStock = maxOf(material.reorderPoint ?: 0.0, scanMinStock)
-                        val scanHasThreshold = scanMinStock > 0.0 || scanSafetyStock > 0.0
-                        val scanBadge = when {
-                            scanStock == null -> Triple("库存未获取", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
-                            !scanHasThreshold -> if (scanStock > 0.0)
-                                Triple("库存充足", Success, SuccessContainer)
-                            else Triple("库存不足", Error, ErrorContainer)
-                            scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)
-                            scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)
-                            scanStock < scanSafetyStock -> Triple("低于安全库存", Warning, WarningContainer)
-                            scanStock == scanSafetyStock -> Triple("等于安全库存", Warning, WarningContainer)
-                            else -> Triple("库存充足", Success, SuccessContainer)
-                        }
-                        // Header
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                material.code ?: "",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Primary,
-                                modifier = Modifier.weight(1f),
-                                fontFamily = FontFamily.Monospace,
-                                softWrap = true
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = scanBadge.third
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = when (scanBadge.first) {
-                                            "库存充足" -> Icons.Outlined.CheckCircle
-                                            "库存未获取" -> Icons.Outlined.Info
-                                            else -> Icons.Outlined.Warning
-                                        },
-                                        contentDescription = null,
-                                        tint = scanBadge.second,
-                                        modifier = Modifier.size(18.dp).testTag("stock-status-icon")
-                                    )
-                                    Text(scanBadge.first, color = scanBadge.second, fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Text(
-                            material.name ?: "",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        if (!material.spec.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                "规格: ${material.spec}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (!material.brand.isNullOrBlank()) {
-                            Text(
-                                material.brand,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        // Divider
-                        HorizontalDivider(
-                            color = SurfaceVariant,
-                            thickness = 1.dp
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Info grid
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("库存数量", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(material.stock?.let(::formatQuantity) ?: "未获取",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    softWrap = true)
-                            }
-                            WmsInfoCell("单位", material.unit ?: "-", modifier = Modifier.weight(1f))
-                            WmsInfoCell("最低库存", material.minStock?.let(::formatQuantity) ?: "未获取", modifier = Modifier.weight(1f))
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            WmsInfoCell("单价", material.price?.let { "¥${"%.2f".format(it)}" } ?: "未获取")
-                            // AI-CI-GREEN-005-F04：这里读的是 reorderPoint，对外叫「安全库存」，
-                            // 与 PC 物料档案表单、Excel 表头保持一致（命名表见服务端
-                            // models/master_data.py 的「库存阈值命名约定」）。
-                            WmsInfoCell("安全库存", material.reorderPoint?.let(::formatQuantity) ?: "未获取")
-                            WmsInfoCell("分类", material.category ?: "-")
-                        }
-
-                        // BUG-2026-09-10-003：库位分布——现场找货第二高频问题「货在哪个
-                        // 库位、各多少」。开启库位管理时后端下发各库位数量，逐行展示。
-                        if (!material.locations.isNullOrEmpty()) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            HorizontalDivider(
-                                color = SurfaceVariant,
-                                thickness = 1.dp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                "库位分布",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            material.locations.orEmpty().forEach { loc ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        loc.location.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        loc.quantity?.let(::formatQuantity) ?: "未获取",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Primary
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!material.supplier.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            HorizontalDivider(
-                                color = SurfaceVariant,
-                                thickness = 1.dp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Business,
-                                    null,
-                                    tint = OnSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    "供应商: ${material.supplier}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-                }
-            }
-            }  // end else (扫码模式)
         }
     }
 
     if (showScannerDialog) {
         ScannerDialog(
             onDismiss = { showScannerDialog = false },
-            onManualInput = { showScannerDialog = false },
+            onManualInput = {
+                showScannerDialog = false
+                returnToList()
+                focusManualInput = true
+            },
             // 查库存是"扫一个看一个"的场景，扫中即退出，保持旧行为不启用连续扫描。
             continuous = false,
             onBarcodeScanned = { barcode ->
                 showScannerDialog = false
-                manualCode = barcode
+                returnToResults = true
+                showingDetail = true
+                searchingArchive = false
+                detailCode = barcode
                 viewModel.clearMaterialSuggestions()
                 // AI-MOB-SCAN-UX-01：查库存同样是"扫到就想知道结果"的场景，
                 // 声音+震动让工人不用盯着屏幕等查询返回。
@@ -1355,15 +1301,53 @@ fun StockQueryScreen(
             onSelect = { warehouse ->
                 viewModel.selectWarehouse(warehouse)
                 showWarehouseDialog = false
-                if (!listMode && uiState.selectedWarehouse?.code != warehouse.code) {
-                    val code = uiState.scannedMaterial?.code
-                    if (code != null) viewModel.searchMaterialByCode(code)
-                    else viewModel.onStockQueryKeywordChange(manualCode)
-                }
             },
             onRetry = { viewModel.loadWarehouses() },
             accentColor = CardOrange
         )
+    }
+}
+
+@Composable
+private fun StockQuerySearchAction(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(WmsDimens.TouchTargetMin)
+            .clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description)
+    }
+}
+
+@Composable
+private fun StockQueryArchiveMatches(
+    uiState: com.factory.wms.ui.viewmodel.scan.ScanUiState,
+    onSelect: (String) -> Unit
+) {
+    val matches = uiState.materialSuggestions
+    if (matches.isEmpty()) {
+        Text("全公司物料档案也没有匹配项", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    Text("全公司物料档案", style = MaterialTheme.typography.titleSmall)
+    LazyColumn {
+        uiState.truncatedMaterialTotal?.let { total ->
+            item(key = "truncated") { MaterialSearchLimitHint(total, matches.size) }
+        }
+        items(matches, key = { it.id ?: it.code ?: it.hashCode() }) { material ->
+            val code = material.code.orEmpty()
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable(enabled = code.isNotBlank()) { onSelect(code) }
+                    .padding(vertical = 8.dp)
+            ) {
+                Text(material.name.orEmpty().ifBlank { code }, style = MaterialTheme.typography.titleSmall)
+                if (code.isNotBlank() && !material.name.isNullOrBlank()) Text(code)
+                if (!material.spec.isNullOrBlank()) Text("规格: ${material.spec}")
+                if (!material.brand.isNullOrBlank()) Text("品牌: ${material.brand}")
+            }
+            HorizontalDivider()
+        }
     }
 }
 
@@ -1374,209 +1358,157 @@ fun StockQueryScreen(
  * `/api/mobile/stock/query`）。列表滚到底部自动加载下一页（R1：按 total_pages
  * 翻页取全，不把默认 page_size 当业务上限）。
  *
- * 三种空态明确区分，避免"没有数据"与"没查过/没选仓"混淆：
- * - 未查询过 → 提示输入关键字或直接查询该仓全部物料
- * - 已查询且结果为空 → 「未找到包含 X 的物料」
- * - 未选仓库 → 由 ViewModel 拦截并给出「请先选择仓库」，不拉全量
+ * 首次仅在已有选仓时查询，失败可重试。无匹配时按服务端档案命中数解释结果。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StockListSection(
     uiState: com.factory.wms.ui.viewmodel.scan.ScanUiState,
-    onKeywordChange: (String) -> Unit,
+    listState: LazyListState,
+    pendingKeyword: Boolean,
     onSubmit: () -> Unit,
     onLoadMore: () -> Unit,
     onSortChange: (String) -> Unit,
     onFilterChange: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onSearchArchive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 关键字输入防抖后自动查询，减少无谓请求（与页内其它搜索一致的手感）。
-    // P2-2：原 300ms 对中文输入法偏激进——输入法组合期逐字上屏，打"深沟球轴承"
-    // 会连发 4~5 个请求，仓库弱网下表现为列表反复闪烁。放宽到 500ms；
-    // 请求本身的取消与乱序丢弃由 ViewModel 的 stockListJob + 序号兜底。
-    LaunchedEffect(uiState.stockListKeyword) {
-        if (uiState.stockListKeyword.isBlank() && !uiState.stockListLoaded) return@LaunchedEffect
-        delay(500)
-        onSubmit()
-    }
-
     Column(modifier = modifier.fillMaxWidth()) {
+        StockListSortFilterBar(
+            sort = uiState.stockListSort,
+            filter = uiState.stockListFilter,
+            onSortChange = onSortChange,
+            onFilterChange = onFilterChange
+        )
+        if (pendingKeyword) return@Column
 
-    // 搜索栏
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBackground)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = uiState.stockListKeyword,
-                onValueChange = onKeywordChange,
-                placeholder = { Text("编码 / 名称 / 规格") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent
-                )
-            )
-            FilledIconButton(
-                onClick = onSubmit,
-                modifier = Modifier.size(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.tertiary,
-                    contentColor = MaterialTheme.colorScheme.onTertiary
-                )
+        // 结果总数提示（分页元数据来自服务端，R1）
+        if (uiState.stockListLoaded && uiState.stockListItems.isNotEmpty() && uiState.stockListTotal > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Search, "查询", modifier = Modifier.size(22.dp))
-            }
-        }
-    }
-
-    // ── AI-MOB-STOCK-F02：排序 + 库存筛选 ──
-    // 排序/筛选都在服务端对全集生效（不是只排当前页），故切换后由 ViewModel
-    // 回到第 1 页重新拉取，不能只重排本地已加载的 items。
-    Spacer(modifier = Modifier.height(8.dp))
-    StockListSortFilterBar(
-        sort = uiState.stockListSort,
-        filter = uiState.stockListFilter,
-        onSortChange = onSortChange,
-        onFilterChange = onFilterChange
-    )
-
-    // 结果总数提示（分页元数据来自服务端，R1）
-    if (uiState.stockListLoaded && uiState.stockListTotal > 0) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "共 ${uiState.stockListTotal} 条" +
-                    if (uiState.selectedWarehouse != null) "（${uiState.selectedWarehouse.name ?: ""}）" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            // P2-3：在线查询此前没有任何"数据截止时间"，而查库存是要拿来决策
-            // （要不要领、领多少）的，没有时点用户无法判断看到的是实时值还是
-            // 几分钟前的。由服务端下发 hh:mm，避免手机时区不准显示错时间。
-            val serverTime = uiState.stockListServerTime
-            if (!serverTime.isNullOrBlank()) {
                 Text(
-                    "数据截止 $serverTime",
+                    "${uiState.selectedWarehouse?.name?.takeIf(String::isNotBlank) ?: uiState.selectedWarehouse?.code.orEmpty()} · 共 ${uiState.stockListTotal} 条",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-        }
-    }
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    when {
-        uiState.stockListLoading -> {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = CardOrange)
-            }
-        }
-
-        uiState.stockListLoaded && uiState.stockListItems.isEmpty() -> {
-            // P1-3：空态必须分流。这个接口是仓库级语义，"搜不到"其实是两件事：
-            //   ① 物料档案里根本没这个编码 → 该去建档；
-            //   ② 档案里有，但这个仓没货 / 被"仅有货"等筛选排除 → 该换仓改筛选。
-            // 原来两句并一句，作业员看到"未找到"就跑去建档，白跑一趟。
-            // keywordMaterialTotal 为 null 表示服务端未下发该字段（老版本），
-            // 此时退回原文案，不猜——猜错比不改更糟。
-            val hitsInArchive = uiState.stockListKeywordMaterialTotal
-            val emptyTitle = when {
-                uiState.stockListKeyword.isBlank() -> "该仓库暂无物料库存记录"
-                hitsInArchive == null -> "未找到包含「${uiState.stockListKeyword}」的物料"
-                hitsInArchive == 0 -> "物料档案中没有「${uiState.stockListKeyword}」"
-                else -> "「${uiState.stockListKeyword}」在本仓没有符合条件的库存"
-            }
-            val emptySubtitle = when {
-                uiState.stockListKeyword.isBlank() -> "可切换仓库或换个关键词试试"
-                hitsInArchive == null -> "可切换仓库或换个关键词试试"
-                hitsInArchive == 0 -> "请先确认编码是否输错，或在电脑端建档"
-                else -> "档案里能查到 $hitsInArchive 条，可切换仓库或取消筛选再看"
-            }
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                WmsEmptyState(
-                    icon = Icons.Outlined.Search,
-                    title = emptyTitle,
-                    subtitle = emptySubtitle,
-                    accentColor = CardOrange
-                )
-            }
-        }
-
-        uiState.stockListItems.isNotEmpty() -> {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // BUG-2026-09-14-031：key 不得用 `id ?: 0`——id 为可空 Int?，多条为 null 时
-                // key 全等 0，Compose 抛 IllegalArgumentException 直接崩溃（LazyColumn 要求
-                // key 唯一）。三级兜底：id → 物料编码 → hashCode，hashCode 与对象内容绑定，
-                // 同页出现两条相同物料时概率可忽略，且远优于让崩溃发生。
-                items(uiState.stockListItems, key = { it.id ?: it.code ?: it.hashCode() }) { material ->
-                    StockListRow(material)
+                // P2-3：在线查询此前没有任何"数据截止时间"，而查库存是要拿来决策
+                // （要不要领、领多少）的，没有时点用户无法判断看到的是实时值还是
+                // 几分钟前的。由服务端下发 hh:mm，避免手机时区不准显示错时间。
+                val serverTime = uiState.stockListServerTime
+                if (!serverTime.isNullOrBlank()) {
+                    Text(
+                        "数据截止 $serverTime",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                if (uiState.stockListLoadingMore) {
-                    item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = CardOrange
-                            )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        when {
+            uiState.stockListLoading -> {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = CardOrange)
+                }
+            }
+
+            uiState.stockListError != null && uiState.stockListItems.isEmpty() -> {
+                Text(uiState.stockListError.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = onSubmit) { Text("重新查询") }
+            }
+            uiState.stockListLoaded && uiState.stockListItems.isEmpty() -> {
+                // total 统计本仓成员，keyword_material_total 统计全公司档案，不能混用。
+                val hitsInArchive = uiState.stockListKeywordMaterialTotal
+                val emptyTitle = when {
+                    uiState.stockListFilter.isNotBlank() -> "本仓当前筛选无匹配"
+                    uiState.stockListKeyword.isBlank() -> "本仓暂无库存记录"
+                    else -> "本仓没有匹配的库存记录"
+                }
+                val emptySubtitle = when {
+                    uiState.stockListKeyword.isBlank() && uiState.stockListFilter.isNotBlank() -> "可切换到本仓全部查看"
+                    uiState.stockListKeyword.isBlank() || hitsInArchive == null -> ""
+                    hitsInArchive == 0 -> "全公司档案按编码、名称、规格也未匹配"
+                    else -> "全公司档案匹配 $hitsInArchive 项"
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    WmsEmptyState(
+                        icon = Icons.Outlined.Search,
+                        title = emptyTitle,
+                        subtitle = emptySubtitle,
+                        accentColor = CardOrange,
+                        compact = true
+                    )
+                    if (uiState.stockListKeyword.isNotBlank()) {
+                        TextButton(onClick = onSearchArchive) { Text("查全公司物料档案") }
+                    }
+                }
+            }
+
+            uiState.stockListItems.isNotEmpty() -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // BUG-2026-09-14-031：key 不得用 `id ?: 0`——id 为可空 Int?，多条为 null 时
+                    // key 全等 0，Compose 抛 IllegalArgumentException 直接崩溃（LazyColumn 要求
+                    // key 唯一）。三级兜底：id → 物料编码 → hashCode，hashCode 与对象内容绑定，
+                    // 同页出现两条相同物料时概率可忽略，且远优于让崩溃发生。
+                    items(uiState.stockListItems, key = { it.id ?: it.code ?: it.hashCode() }) { material ->
+                        val code = material.code
+                        if (code.isNullOrBlank()) {
+                            StockListRow(material)
+                        } else {
+                            Box(Modifier.fillMaxWidth().clickable { onSelect(code) }) {
+                                StockListRow(material)
+                            }
                         }
                     }
-                } else if (uiState.stockListPage < uiState.stockListTotalPages) {
-                    // 滚到底部触发下一页（R1）
-                    item {
-                        LaunchedEffect(uiState.stockListPage) { onLoadMore() }
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (uiState.stockListLoadingMore) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = CardOrange
+                                )
+                            }
+                        }
+                    } else if (uiState.stockListError != null) {
+                        item {
+                            Column {
+                                Text(uiState.stockListError.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = onLoadMore) { Text("重试加载下一页") }
+                            }
+                        }
+                    } else if (uiState.stockListPage < uiState.stockListTotalPages) {
+                        // 滚到底部触发下一页（R1）
+                        item {
+                            LaunchedEffect(uiState.stockListPage) { onLoadMore() }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                     }
                 }
             }
-        }
 
-        else -> {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                WmsEmptyState(
-                    icon = Icons.Outlined.Search,
-                    title = "暂无查询结果",
-                    compact = true,
-                    accentColor = CardOrange
-                )
-            }
         }
-    }
     }  // end Column（列表区容器）
 }
 
@@ -1593,7 +1525,24 @@ private fun StockListSortFilterBar(
     onSortChange: (String) -> Unit,
     onFilterChange: (String) -> Unit
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val filterLabel = when (filter) {
+        "nonzero" -> "仅有货"
+        "zero" -> "零库存"
+        "low" -> "低于安全线"
+        else -> "本仓全部"
+    }
+    val sortLabel = when (sort) {
+        "stock_desc" -> " · 库存多→少"
+        "stock_asc" -> " · 库存少→多"
+        else -> ""
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "收起筛选排序" else "筛选排序 · $filterLabel$sortLabel")
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        }
+        if (!expanded) return@Column
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1626,7 +1575,7 @@ private fun StockListSortFilterBar(
                 selected = filter.isBlank(),
                 modifier = Modifier.height(WmsDimens.TouchTargetMin),
                 onClick = { onFilterChange("") },
-                label = { Text("全部") }
+                label = { Text("本仓全部") }
             )
             FilterChip(
                 selected = filter == "nonzero",
@@ -1691,9 +1640,7 @@ internal fun StockListRow(material: com.factory.wms.data.model.MaterialDto) {
                     Text(
                         material.name.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (noStock) mutedColor else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = if (noStock) mutedColor else MaterialTheme.colorScheme.onSurface
                     )
                 }
                 val specLine = listOfNotNull(
@@ -1705,9 +1652,7 @@ internal fun StockListRow(material: com.factory.wms.data.model.MaterialDto) {
                     Text(
                         specLine,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

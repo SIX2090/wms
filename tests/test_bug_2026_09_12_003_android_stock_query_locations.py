@@ -163,8 +163,15 @@ def test_locations_legacy_null_warehouse_compat(client):
 def test_locations_empty_when_management_disabled(client):
     """关闭库位管理时 locations 为空列表，不报错。"""
     with app_module.app.app_context():
+        from app import StockTransaction
         set_system_setting("location_management_enabled", "0")
-    assert _query(client)["items"][0]["locations"] == []
+        material = Material.query.filter_by(code="M001").one()
+        warehouse = Warehouse.query.filter_by(code="WHA").one()
+        db.session.add(StockTransaction(material_id=material.id, warehouse_id=warehouse.id,
+                                        transaction_type="in", quantity=4))
+        db.session.commit()
+    item = _query(client)["items"][0]
+    assert item["locations"] == [] and item["stock"] == 4
 
 
 def test_locations_batch_query_no_n_plus_1(client):
@@ -217,13 +224,13 @@ def test_locations_page2_also_correct(client):
                                     category_id=1, unit_id=1, stock=1))
         db.session.commit()
         wh_a = Warehouse.query.filter_by(code="WHA").first()
-        m = Material.query.filter_by(code="M001").first()
-        db.session.add(LocationInventory(material_id=m.id, warehouse_id=wh_a.id,
-                                         location="货架A-03", quantity=50))
+        for m in Material.query.all():
+            db.session.add(LocationInventory(material_id=m.id, warehouse_id=wh_a.id,
+                                             location="货架A-03", quantity=1))
         db.session.commit()
 
     data = _query(client, "WHA", page=2, page_size=20)
-    assert data["page"] == 2
+    assert data["page"] == 2 and data["total"] == 45 and len(data["items"]) == 20
     for item in data["items"]:
         assert "locations" in item
         assert "brand" in item

@@ -2130,7 +2130,8 @@ def register_native_api_routes(app):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         Material, _material_alert_status_values, _mobile_paginate,
+                         Material, OpeningStock, _material_alert_status_values, _mobile_paginate,
+                         _warehouse_ledger_quantities, _OUTBOUND_TXN_TYPES,
                          api_json_error, api_json_success, build_material_locations_map,
                          get_warehouse_stock_quantities, location_management_enabled,
                          normalize_stock_quantity, resolve_request_warehouse,
@@ -2187,6 +2188,29 @@ def register_native_api_routes(app):
 
         # 仓库级数量汇总；无记录的物料按 0 处理，绝不回退全局 Material.stock
         quantities = get_warehouse_stock_quantities(warehouse)
+        bins_enabled = location_management_enabled()
+        # 库位行（含零）或本仓真实余额能证明归属。已用完的料还可由本仓正常出库、
+        # 调出等流水证明；误收入仓后完全冲回不能把其他仓的料长期留在本仓列表。
+        member_ids = {mid for mid, qty in quantities.items() if normalize_stock_quantity(qty) != 0}
+        if bins_enabled:
+            # 入库反提交会保留 quantity=0 的库位行。独立登记的零库位仍可列入，
+            # 只有冲销流水的残留库位不能当作本仓物料。
+            zero_bins = quantities.keys() - member_ids
+            if zero_bins:
+                ledger = _warehouse_ledger_quantities(warehouse, material_ids=zero_bins)
+                member_ids.update(mid for mid in zero_bins if mid not in ledger or normalize_stock_quantity(ledger[mid]) != 0)
+        issue_types = tuple(kind for kind in _OUTBOUND_TXN_TYPES if kind != 'transfer_out') + (
+            'requisition', 'subcontract_issue')
+        issue_and_reversals = issue_types + tuple(f'revert_{kind}' for kind in issue_types)
+        # 调拨反提交会以同一来源单号交换调入、调出方向。两张独立调拨按各自净额判断。
+        # 调拨和普通出库分别归集，防止历史无来源号的调入抵消同仓实际领用。
+        for kinds in (issue_and_reversals, ('transfer_out', 'transfer_in')):
+            by_document = _warehouse_ledger_quantities(warehouse, transaction_types=kinds, by_source=True)
+            member_ids.update(mid for (mid, _, _), net in by_document.items() if normalize_stock_quantity(net) < 0)
+        # 已建账的零期初也有明确仓库，但可能没有任何库存变动流水。
+        member_ids.update(mid for mid, in db.session.query(OpeningStock.material_id).filter_by(
+            warehouse_id=warehouse.id).distinct())
+        query = query.filter(Material.id.in_(member_ids))
 
         if sort or stock_filter:
             all_materials = query.all()
@@ -2242,7 +2266,7 @@ def register_native_api_routes(app):
         #    location 写的是本仓库名/编码）——与上方 get_warehouse_stock_quantities
         #    同口径，否则会出现「汇总库存有值但库位明细少列」的不一致（R2 第 2、3 条）。
         locations_by_material = {}
-        if location_management_enabled() and materials:
+        if bins_enabled and materials:
             legacy_names = [warehouse.name] + (
                 [warehouse.code] if (warehouse.code or '').strip()
                 and warehouse.code != warehouse.name else []

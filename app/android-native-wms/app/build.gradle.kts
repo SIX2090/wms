@@ -65,8 +65,8 @@ android {
         // 3.9.57(81): 递增版本号以触发应用内稳定通道覆盖升级（含日报非空仓参收紧 AUD-001b 与台账入/出库更正标签 AUD-011b）。
         // 现场作业、账号隔离和补传回执；此版本仅验收构建。
         // 3.9.59(83)：识物权限刷新覆盖灰度撤回。3.9.60(84)：复核识物盘点的异步查档及返回导航。
-        versionCode = 85
-        versionName = "3.9.61"
+        versionCode = 86
+        versionName = "3.9.62"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

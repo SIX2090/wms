@@ -91,7 +91,6 @@ def test_all_four_callers_wire_keyword_search():
     opening = _read(SRC / "ui" / "screens" / "OpeningStockScreen.kt")
 
     # ScanScreens.kt：三处 ScanScreenBase 调用（入库/出库/盘点），每处都要有联想接线。
-    # 查库存使用独立入口废弃旧查询，再触发同一联想逻辑。
     base_calls = scan.count("ScanScreenBase(")
     assert base_calls == 3, f"ScanScreenBase 调用点应为 3 处，实测 {base_calls}"
     assert scan.count("materialSuggestions = uiState.materialSuggestions") == base_calls, (
@@ -105,12 +104,18 @@ def test_all_four_callers_wire_keyword_search():
     assert scan.count("viewModel.clearMaterialSuggestions()") >= base_calls, (
         "三处调用点都要在关闭弹窗时清空候选"
     )
-    # 查库存页 + 入库/出库/盘点共 4 处输入联想入口
+    # 入库、出库、盘点的录入弹窗仍在输入时触发物料联想。
     assert scan.count("viewModel.searchMaterialSuggestions(it)") == base_calls, (
         "入库、出库及盘点弹窗均须接入物料联想"
     )
 
-    assert "viewModel.onStockQueryKeywordChange(it)" in scan
+    # 查库存页以当前仓的分页结果检索，档案候选仍可按名称、规格和品牌选择。
+    query = scan.split("fun StockQueryScreen(", 1)[1]
+    assert "viewModel.onStockListKeywordChange(it)" in query
+    assert "onSearchArchive = ::queryArchive" in query
+    assert "viewModel.searchStockArchive(detailCode)" in query
+    assert "StockQueryArchiveMatches(uiState, ::openMaterial)" in query
+    assert "viewModel.searchMaterialByCode(code)" in query
 
     # 期初库存：输入变化触发联想 + 候选渲染 + 点选回填 + 关闭清空
     assert "viewModel.searchMaterialSuggestions(it)" in opening, "期初库存未接线联想"
