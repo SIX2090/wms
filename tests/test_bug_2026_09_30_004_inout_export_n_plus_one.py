@@ -118,6 +118,7 @@ class TestInOutExportNPlusOne:
                 db.session.flush()
                 db.session.add(OutOrderItem(out_order_id=o.id, material_id=m.id,
                                             quantity=2, price=5, amount=10))
+            app_module.set_system_setting("price_dimension_enabled", "1")
             db.session.commit()
             wh_id = wh.id
 

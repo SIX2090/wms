@@ -508,6 +508,7 @@ def register_report_routes(app):
         from sqlalchemy.orm import joinedload
         from utils import _sanitize_excel_cell
         from app import (InOrder, OutOrder, InOrderItem, OutOrderItem, api_error, db,
+                         price_dimension_enabled,
                          resolve_request_warehouse, parse_date_value,
                          _warehouse_document_match_clause, _apply_status_date_filters,
                          _apply_in_order_search, _apply_out_order_search,
@@ -536,6 +537,7 @@ def register_report_routes(app):
         search = (request.args.get('search') or '').strip()
         contract_no = (request.args.get('contract_no') or '').strip()
         project_name = (request.args.get('project_name') or '').strip()
+        include_prices = price_dimension_enabled()
         wb = Workbook()
         for kind, model, item_model, fk, title, partner_title in (
             ('in_order', InOrder, InOrderItem, 'in_order_id', '入库统计', '供应商'),
@@ -621,7 +623,7 @@ def register_report_routes(app):
                     item.material.code if item and item.material else '',
                     item.material.name if item and item.material else '',
                     (item.quantity or 0) if item else 0,
-                    (item.amount or 0) if item else 0,
+                    ((item.amount or 0) if item else 0) if include_prices else None,
                     {'pending': '待完成', 'completed': '已完成'}.get(order.status, order.status or ''),
                 ]])
         output = io.BytesIO()

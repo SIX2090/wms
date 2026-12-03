@@ -158,10 +158,18 @@ def test_outbound_business_type_matches_list_scope(exports, alias, expected):
 
 
 def test_list_print_includes_all_filtered_pages_in_requested_order(exports):
-    rows = _rows(_workbook(exports, document_type='in_order', status='completed',
-                          contract_no='C1', sort='total_amount', order='asc', page=99, per_page=1), 'IN')
-    assert [r[8] for r in rows] == [4, 6, 22]
-    assert len(rows) == 3 and sum(r[7] for r in rows) == 16
+    with m.app.app_context():
+        m.set_system_setting('price_dimension_enabled', '1')
+        m.db.session.commit()
+    try:
+        rows = _rows(_workbook(exports, document_type='in_order', status='completed',
+                              contract_no='C1', sort='total_amount', order='asc', page=99, per_page=1), 'IN')
+        assert [r[8] for r in rows] == [4, 6, 22]
+        assert len(rows) == 3 and sum(r[7] for r in rows) == 16
+    finally:
+        with m.app.app_context():
+            m.set_system_setting('price_dimension_enabled', '0')
+            m.db.session.commit()
 
 
 @pytest.mark.parametrize('filters', [dict(start_date='2026-99-88'), dict(end_date='bad'),
