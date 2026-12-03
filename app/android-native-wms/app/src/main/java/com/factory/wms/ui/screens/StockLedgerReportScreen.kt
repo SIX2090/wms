@@ -618,6 +618,24 @@ internal fun stockLedgerMovementDisplay(item: StockLedgerItem): StockLedgerMovem
     }
 }
 
+internal fun stockLedgerReferenceLabel(
+    item: StockLedgerItem,
+    movement: StockLedgerMovementDisplay = stockLedgerMovementDisplay(item)
+): String {
+    val rawType = item.referenceType?.takeIf { it.isNotBlank() }
+    val typeWithTag = when {
+        movement.isCorrection && rawType != null && !rawType.contains("更正") ->
+            "$rawType（${movement.directionDescription}）"
+        movement.isCorrection && rawType == null ->
+            movement.directionDescription
+        else -> rawType
+    }
+    return listOfNotNull(
+        typeWithTag,
+        item.referenceNo?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ").ifBlank { "库存流水" }
+}
+
 @Composable
 internal fun StockLedgerItemRow(item: StockLedgerItem) {
     val movement = stockLedgerMovementDisplay(item)
@@ -640,10 +658,7 @@ internal fun StockLedgerItemRow(item: StockLedgerItem) {
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        listOfNotNull(
-                            item.referenceType?.takeIf { it.isNotBlank() },
-                            item.referenceNo?.takeIf { it.isNotBlank() }
-                        ).joinToString(" · ").ifBlank { "库存流水" },
+                        stockLedgerReferenceLabel(item, movement),
                         modifier = Modifier.weight(1f),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp,

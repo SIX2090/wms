@@ -1303,13 +1303,17 @@ class WmsRepository(
 
     /**
      * 每日明细报表：type=purchase_in / requisition，date 为 yyyy-MM-dd，null 表示今天。
-     * warehouseId 为 null 时跟随系统默认仓；传 "all" 为全部仓库汇总（BUG-2026-09-10-009）。
+     * warehouseId 必传：仓库 id 字符串或 "all"（全部仓库汇总），禁止漏传（AUD-001b）。
      */
     suspend fun getDailyReport(
         type: String,
         date: String? = null,
-        warehouseId: String? = null
+        warehouseId: String
     ): Result<DailyReportData> {
+        val resolvedWarehouseId = warehouseId.trim()
+        if (resolvedWarehouseId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请选择仓库"))
+        }
         ensureSession()
         // BUG-2026-08-28-002：明细行按 page_size 条/页分页返回，仅取第 1 页时，
         // 当日明细超过一页则后续明细永远不可见（汇总统计基于全集，表现为
@@ -1317,7 +1321,7 @@ class WmsRepository(
         //
         // BUG-2026-09-10-011：改用 safeCall，服务端业务提示（如日期/仓库参数非法）
         // 原样透传给页面，不再被"网络错误"覆盖。
-        val first = safeCall { api.dailyReportDetail(type, date, warehouseId, page = 1, pageSize = 20) }
+        val first = safeCall { api.dailyReportDetail(type, date, resolvedWarehouseId, page = 1, pageSize = 20) }
             .getOrElse { return Result.failure(it) }
         if (first.totalPages <= 1) {
             return Result.success(first)
@@ -1325,7 +1329,7 @@ class WmsRepository(
         val allItems = first.items.toMutableList()
         for (page in 2..first.totalPages) {
             val data = safeCall {
-                api.dailyReportDetail(type, date, warehouseId, page = page, pageSize = 20)
+                api.dailyReportDetail(type, date, resolvedWarehouseId, page = page, pageSize = 20)
             }.getOrElse { return Result.failure(it) }
             allItems.addAll(data.items)
         }

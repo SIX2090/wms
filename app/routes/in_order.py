@@ -2346,10 +2346,11 @@ def register_in_order_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (_purchase_reservation_error, InOrder, InOrderItem, Material, PurchaseOrderItem, api_error,
-                         generate_order_no, log_operation, recalculate_order_total,
-                         round_to_2_decimals, update_purchase_order_status,
-                         validate_purchase_receive_quantity)
+        from app import (_locked_purchase_push_items, _purchase_reservation_error,
+                         InOrder, InOrderItem, Material, PurchaseOrderItem, api_error,
+                         assert_warehouse_active, generate_order_no, log_operation,
+                         recalculate_order_total, round_to_2_decimals,
+                         update_purchase_order_status, validate_purchase_receive_quantity)
         source = InOrder.query.options(
             joinedload(InOrder.items).joinedload(InOrderItem.material),
             joinedload(InOrder.items).joinedload(InOrderItem.source_purchase_order_item).joinedload(PurchaseOrderItem.purchase_order),
@@ -2363,20 +2364,34 @@ def register_in_order_routes(app):
                 or any(row.source_sales_order_item_id for row in source.items)
                 or (business_type == '销售退货入库' and '来源销售订单' in (source.purpose or ''))):
             return api_error('请从原销售订单发起销售退货，不能直接复制已关联的销售退货单', 409)
+        wh_ok, wh_msg = assert_warehouse_active(source.warehouse or '', allow_empty=False)
+        if not wh_ok:
+            return api_error(wh_msg or '原入库单仓库无效或已停用，不能复制')
         source_item_updates = []
         copied_quantity_by_source = {}
         affected_purchase_orders = set()
         try:
+            source_po_item_ids = sorted({
+                item.source_purchase_order_item_id
+                for item in source.items
+                if item.source_purchase_order_item_id and round_to_2_decimals(item.quantity or 0) > 0
+            })
+            locked_po_items_by_id = {}
+            if source_po_item_ids:
+                locked_rows = _locked_purchase_push_items(PurchaseOrderItem.id.in_(source_po_item_ids))
+                locked_po_items_by_id = {row.id: row for row in locked_rows}
             for item in source.items:
                 quantity = round_to_2_decimals(item.quantity or 0)
                 if quantity <= 0:
                     continue
                 if item.material and getattr(item.material, 'status', None) == 'inactive':
+                    db.session.rollback()
                     return api_error(f'物料 {item.material.code} 已停用，不能复制生成新入库单')
                 if item.source_purchase_order_item_id:
-                    source_item = item.source_purchase_order_item
+                    source_item = locked_po_items_by_id.get(item.source_purchase_order_item_id)
                     source_order = source_item.purchase_order if source_item else None
                     if not source_item or not source_order or source_order.status not in ('pending', 'partial'):
+                        db.session.rollback()
                         return api_error('原入库单的采购来源已完成或关闭，请从采购订单重新下推生成入库单')
                     reservation_error = _purchase_reservation_error(source_item)
                     if reservation_error:
@@ -2389,6 +2404,7 @@ def register_in_order_routes(app):
                         item.material.code if item.material else item.material_id,
                     )
                     if not valid_qty:
+                        db.session.rollback()
                         return api_error(f'{qty_msg}。请从采购订单按剩余未入库数量重新下推。')
                     copied_quantity_by_source[source_item.id] = cumulative_quantity
                     source_item_updates.append((source_item, quantity))

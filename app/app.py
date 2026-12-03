@@ -38550,6 +38550,23 @@ if __name__ == '__main__':
             replace_existing=True,
             max_instances=1,
         )
+        # AUD-010：备用直启入口与 run_server.py 同步注册打印链路健康巡检。
+        def _print_health_check():
+            with app.app_context():
+                try:
+                    from routes.print_alerts import check_print_health
+                    check_print_health()
+                except Exception:
+                    app.logger.exception("Print health check failed")
+
+        scheduler.add_job(
+            _print_health_check,
+            'interval',
+            minutes=1,
+            id='print_health_check',
+            replace_existing=True,
+            max_instances=1,
+        )
         print("[OK] scheduler started")
     except Exception:
         app.logger.exception("[WARN] scheduler failed")

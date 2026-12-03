@@ -732,6 +732,7 @@ def register_purchase_order_routes(app):
                         default=(material.price or 0),
                         field_label='单价',
                         item_label=f'物料 {material.code} 的',
+                        strict=False,
                     )
                     if price_err is not None:
                         db.session.rollback()
@@ -938,6 +939,7 @@ def register_purchase_order_routes(app):
         from app import _locked_purchase_push_items
         source_items = _locked_purchase_push_items(PurchaseOrderItem.id.in_(selected_qty_by_item_id.keys()))
         if len(source_items) != len(selected_qty_by_item_id):
+            db.session.rollback()
             return api_error('部分采购单明细不存在，请刷新后重试')
 
         supplier_ids = set()
@@ -946,6 +948,7 @@ def register_purchase_order_routes(app):
         for item in source_items:
             order = item.purchase_order
             if not order or order.status not in ('pending', 'partial'):
+                db.session.rollback()
                 return api_error('只能选择未入库或部分入库的采购单明细')
             receive_qty = selected_qty_by_item_id[item.id]
             material_code = item.material.code if item.material else item.material_id
@@ -955,11 +958,13 @@ def register_purchase_order_routes(app):
                 return api_error(reservation_error)
             valid_qty, qty_msg = validate_purchase_receive_quantity(item, receive_qty, material_code)
             if not valid_qty:
+                db.session.rollback()
                 return api_error(qty_msg)
             supplier_ids.add(order.supplier_id or 0)
             purchase_order_ids.add(order.id)
             conversion_items.append((item, order, receive_qty))
         if len(supplier_ids) > 1:
+            db.session.rollback()
             return api_error('采购入库单只能选择同一供应商的采购单明细')
 
         try:

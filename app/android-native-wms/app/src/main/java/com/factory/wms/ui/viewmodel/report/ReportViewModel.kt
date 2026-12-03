@@ -49,7 +49,7 @@ data class ReportUiState(
 class ReportViewModel internal constructor(
     application: Application,
     private val fetchWarehouses: suspend () -> Result<List<WarehouseDto>>,
-    private val fetchReport: suspend (String, String?, String?) -> Result<DailyReportData>
+    private val fetchReport: suspend (String, String?, String) -> Result<DailyReportData>
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, WmsRepository(application))
 
@@ -103,11 +103,12 @@ class ReportViewModel internal constructor(
                     )
                 }
                 val state = _uiState.value
-                check(!state.selectedWarehouseId.isNullOrBlank()) { "请先选择仓库；系统未配置有效默认仓库" }
-                val resolvedQuery = Triple(state.reportType, state.date, state.selectedWarehouseId)
+                val selectedWarehouseId = state.selectedWarehouseId?.trim()
+                check(!selectedWarehouseId.isNullOrEmpty()) { "请先选择仓库；系统未配置有效默认仓库" }
+                val resolvedQuery = Triple(state.reportType, state.date, selectedWarehouseId)
                 loadingQuery = resolvedQuery
                 val data = fetchReport(
-                    state.reportType.apiType, state.date, state.selectedWarehouseId
+                    state.reportType.apiType, state.date, selectedWarehouseId
                 ).getOrThrow()
                 currentCoroutineContext().ensureActive()
                 if (version != requestVersion) return@launch

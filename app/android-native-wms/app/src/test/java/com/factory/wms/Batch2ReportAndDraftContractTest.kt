@@ -17,8 +17,10 @@ import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.StockLedgerItem
 import com.factory.wms.data.model.SubmitResult
 import com.factory.wms.data.repository.OfflineQueueManager
+import com.factory.wms.data.repository.WmsRepository
 import com.factory.wms.ui.screens.inOutDetailMovementDisplay
 import com.factory.wms.ui.screens.stockLedgerMovementDisplay
+import com.factory.wms.ui.screens.stockLedgerReferenceLabel
 import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +91,9 @@ class Batch2ReportAndDraftContractTest {
         assertFalse(display.isActualOutbound)
         assertTrue(display.isCorrection)
         assertFalse(display.showArrow)
+        assertEquals("入库单（入库更正） · IN-NOV-CORR", stockLedgerReferenceLabel(corr, display))
+        val legacyCorr = corr.copy(referenceType = "入库单")
+        assertEquals("入库单（入库更正） · IN-NOV-CORR", stockLedgerReferenceLabel(legacyCorr, display))
 
         val actualOut = StockLedgerItem(
             date = "2025-12-02",
@@ -209,5 +214,13 @@ class Batch2ReportAndDraftContractTest {
         assertEquals("WHB", replayedRequest?.warehouseCode)
         assertEquals("WHB", replayedRequest?.warehouse)
         assertEquals(0, manager.pendingCount.value)
+    }
+
+    @Test
+    fun `daily report rejects blank warehouse id on client side`() = runBlocking {
+        val repo = WmsRepository(ApplicationProvider.getApplicationContext())
+        val result = repo.getDailyReport(type = "purchase_in", date = "2025-11-15", warehouseId = "   ")
+        assertTrue(result.isFailure)
+        assertEquals("请选择仓库", result.exceptionOrNull()?.message)
     }
 }
