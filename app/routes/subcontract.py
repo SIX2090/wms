@@ -835,6 +835,8 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error('该委外单已收货，不能反提交')
             order.status = 'pending'
+            stage_order_audit('revert_subcontract_to_pending', order, target_type='subcontract',
+                              reason='撤回委外提交')
             db.session.commit()
             log_operation('反提交委外单', f'委外单：{order.order_no}', 'subcontract', id)
             return jsonify({'status': 'success', 'msg': '反提交成功，单据已回到待处理'})
@@ -1241,6 +1243,8 @@ def register_subcontract_routes(app):
                 return api_error('该委外单状态已变更，请刷新后重试', 409)
             SubcontractProgress.query.filter_by(subcontract_order_id=id, process_type='auto_receipt_close').delete()
             order.status = 'processing' if any(issue.status == 'completed' for issue in order.issue_orders) or any(receive.status == 'completed' for receive in order.receive_orders) else 'pending'
+            stage_order_audit('revert_subcontract_order', order, target_type='subcontract',
+                              reason='反完结委外单')
             db.session.commit()
             log_operation('反完结委外单', f'委外单：{order.order_no}', 'subcontract', id)
             return jsonify({'status': 'success', 'msg': '反完结成功'})

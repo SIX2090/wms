@@ -33,6 +33,21 @@ DOCUMENTS = {
     'subcontract_receive': ('SubcontractReceive', 'items', None, None),
     'opening_stock': ('OpeningStockDoc', 'lines', 'OpeningStock', 'doc_id'),
 }
+# Audit target and number field used by the document's reversal/reopening.
+LIFECYCLE_AUDITS = {
+    'in_order': ('in_order', 'order_no'),
+    'out_order': ('out_order', 'order_no'),
+    'after_sale_out': ('after_sale_out_order', 'order_no'),
+    'adjustment': ('adjustment', 'adjustment_no'),
+    'check': ('check', 'check_no'),
+    'requisition': ('requisition', 'req_no'),
+    'transfer': ('transfer', 'transfer_no'),
+    'subcontract_issue': ('subcontract_issue', 'issue_no'),
+    'subcontract_receive': ('subcontract_receive', 'receive_no'),
+    'purchase_request': ('purchase_request', 'request_no'),
+    'purchase_order': ('purchase_order', 'order_no'),
+    'subcontract': ('subcontract', 'order_no'),
+}
 HEADER = 'X-WMS-Document-Revision'
 # These handlers replace page content, rather than apply an explicit command to
 # the current state (complete/revert/copy, etc.). An old client must reopen the
@@ -135,13 +150,39 @@ def _identity(family):
         return -3
 
 
-def _fingerprint(order, relationship):
+def _lifecycle_revision(family, order):
+    from models.core import OperationAudit
+
+    target_type, _ = LIFECYCLE_AUDITS[family]
+    query = db.session.query(db.func.max(OperationAudit.id)).filter_by(target_type=target_type, status='success')
+    if not has_request_context() or request.method != 'GET':
+        # A write compares under its lock; a previous read is never authoritative.
+        return query.filter_by(target_id=order.id).scalar() or 0
+
+    # Overview/list templates sign many loaded rows. Read this page's clocks
+    # together, including the zero for older documents without an audit trail.
+    if not hasattr(request, '_document_lifecycle_revisions'):
+        request._document_lifecycle_revisions = {}
+    clocks = request._document_lifecycle_revisions.setdefault(family, {})
+    if order.id not in clocks:
+        ids = {key[1][0] for key in db.session.identity_map.keys()
+               if key[0] is type(order) and key[1][0] not in clocks}
+        ids.add(order.id)
+        clocks.update(dict.fromkeys(ids, 0))
+        rows = query.add_columns(OperationAudit.target_id).filter(OperationAudit.target_id.in_(ids))
+        clocks.update({target_id: latest for latest, target_id in rows.group_by(OperationAudit.target_id)})
+    return clocks[order.id]
+
+
+def _fingerprint(order, relationship, family=None):
     def _columns(row):
         return {c.key: getattr(row, c.key) for c in inspect(type(row)).columns}
     value = _columns(order)
     if relationship:
         items = sorted(getattr(order, relationship), key=lambda row: row.id)
         value = {'header': value, 'items': [_columns(row) for row in items]}
+    if family in LIFECYCLE_AUDITS:
+        value['lifecycle_revision'] = _lifecycle_revision(family, order)
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str,
                                      ensure_ascii=False).encode('utf-8')).hexdigest()
 
@@ -150,7 +191,7 @@ def _sign(family, order, user_id=None):
     actor_id = current_user.id if user_id is None else int(user_id)
     return URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').dumps({
         'family': family, 'id': order.id, 'user': actor_id,
-        'fingerprint': _fingerprint(order, DOCUMENTS[family][1]),
+        'fingerprint': _fingerprint(order, DOCUMENTS[family][1], family),
     })
 
 
@@ -192,7 +233,7 @@ def verify_document_revision(family, order, token, user_id=None):
             or expected.get('id') != order.id
             or expected.get('user') != actor_id):
         return False, '单据页面已变化，请刷新核对后再提交'
-    if _fingerprint(order, DOCUMENTS[family][1]) != expected.get('fingerprint'):
+    if _fingerprint(order, DOCUMENTS[family][1], family) != expected.get('fingerprint'):
         return False, '单据已被他人更新，请刷新核对最新数量后再提交'
     return True, None
 
@@ -286,7 +327,7 @@ def guarded_document_write(view, *args, **kwargs):
             order = db.session.get(model, identity)
         else:
             order = model.query.filter_by(id=identity).with_for_update().first()
-        if order is None or _fingerprint(order, relationship) != expected.get('fingerprint'):
+        if order is None or _fingerprint(order, relationship, family) != expected.get('fingerprint'):
             db.session.rollback()
             conflict_msg = (
                 '单据已被其他操作更新，本次修改未保存，请保留输入并刷新核对后重试'
@@ -309,6 +350,12 @@ def guarded_document_write(view, *args, **kwargs):
         # Capture inside the committing transaction, never after another writer
         # could commit content the current page has not actually seen.
         if not saved and inspect(order).persistent and order not in active_session.deleted:
+            if (family in LIFECYCLE_AUDITS and request.endpoint in EDIT_ENDPOINTS
+                    and order.status == 'pending'):
+                from services.document_stock_audit import stage_order_audit
+                target_type, number_attr = LIFECYCLE_AUDITS[family]
+                stage_order_audit('save_draft', order, target_type=target_type,
+                                  target_name=getattr(order, number_attr), reason='保存草稿')
             active_session.flush()
             active_session.refresh(order)
             if relationship:

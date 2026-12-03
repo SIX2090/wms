@@ -872,6 +872,9 @@ def register_purchase_request_routes(app):
                 db.session.rollback()
                 return api_error('该采购申请已有下游采购单，不能反审；请先删除下游采购单')
             request_order.status = 'pending'
+            from services.document_stock_audit import stage_order_audit
+            stage_order_audit('revert_purchase_request', request_order, target_type='purchase_request',
+                              target_name=request_order.request_no, reason='采购申请反审')
             db.session.commit()
             log_operation('采购申请反审', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '反审成功，采购申请已退回待审批'})

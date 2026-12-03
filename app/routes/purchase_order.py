@@ -1221,6 +1221,8 @@ def register_purchase_order_routes(app):
             order = locked
             order.status = 'pending'
             update_purchase_order_status(order)
+            from services.document_stock_audit import stage_order_audit
+            stage_order_audit('reopen_purchase_order', order, reason='重开采购单')
             db.session.commit()
             log_operation('重新打开采购单', f'采购单：{order.order_no}', 'purchase_order', order.id)
             return jsonify({'status': 'success', 'msg': '采购单已重新打开', 'order_status': order.status})
