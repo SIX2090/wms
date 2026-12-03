@@ -66,13 +66,13 @@ val BorderSoft: Color
     @ReadOnlyComposable
     get() = MaterialTheme.wmsColors.border
 
-/** 品牌主色 → colorScheme.primary（亮 195173 深海蓝 / 暗 90CFE2）。 */
+/** 品牌主色 → colorScheme.primary（亮 1D5CE5 明亮云蓝 / 暗 8AB4FF）。 */
 val Primary: Color
     @Composable
     @ReadOnlyComposable
     get() = MaterialTheme.colorScheme.primary
 
-/** 主色浅底 → colorScheme.primaryContainer（亮 E6F1F3 / 暗 243C4A）。 */
+/** 主色浅底 → colorScheme.primaryContainer（亮 E8F0FF / 暗 1E3358）。 */
 val PrimaryContainer: Color
     @Composable
     @ReadOnlyComposable

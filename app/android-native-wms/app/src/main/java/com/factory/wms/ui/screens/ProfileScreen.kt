@@ -25,6 +25,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -85,20 +87,20 @@ fun ProfileScreen(
             // ── Header ──
             // Scaffold 已预留状态栏安全区，图标颜色跟随实际背景明暗。
             StatusBarIconEffect(darkIcons = !isSystemInDarkTheme())
-            WmsIdentityPanel(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+            WmsIdentityPanel(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), shape = RoundedCornerShape(24.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 头像（白色描边圆环 + 首字母）
+                    // 头像（通透双环微光 + 首字母）
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(54.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .padding(4.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f)),
+                            .background(GradientControlScrim),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -115,17 +117,17 @@ fun ProfileScreen(
                             uiState.username.ifBlank { "未登录" },
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
+                            fontSize = 21.sp,
                             softWrap = true
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(999.dp),
                             color = GradientControlScrim
                         ) {
                             Text(
                                 "角色 · $roleLabel",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
@@ -240,15 +242,18 @@ fun ProfileScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // ── 退出登录（白底红字卡片，比纯红按钮更克制精致） ──
+            // ── 退出登录（淡红柔框卡片，克制醒目） ──
+            val logoutBg = ErrorContainer.copy(alpha = 0.42f).compositeOver(CardBackground)
+            val logoutFg = Error.readableOn(logoutBg)
             Card(
                 onClick = { showLogoutDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CardBackground),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Error.copy(alpha = 0.26f)),
+                colors = CardDefaults.cardColors(containerColor = logoutBg),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -260,13 +265,13 @@ fun ProfileScreen(
                     Icon(
                         Icons.AutoMirrored.Outlined.Logout,
                         null,
-                        tint = Error,
+                        tint = logoutFg,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "退出登录",
-                        color = Error,
+                        color = logoutFg,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp
                     )
@@ -306,23 +311,36 @@ private fun ProfileSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val elevation = if (CardBackground.luminance() > 0.5f) 2.dp else 0.dp
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(18.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSoft),
         colors = CardDefaults.cardColors(containerColor = CardBackground),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = elevation)
     ) {
-        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-            Text(
-                title,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Primary)
+                )
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             content()
         }
     }

@@ -22,10 +22,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -256,77 +258,166 @@ internal fun HomeWorkbench(
     val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
     val caps = com.factory.wms.ui.navigation.MobileCapabilities.resolve(role, capabilities)
     val allowOutbound = allowDirectOutbound && caps.canDirectOutbound
+    val dividerColor = DividerSoft
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
-        WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
+        WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("仓库工作台", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold, color = OnPrimary)
-                Row(
-                    Modifier.clickable(onClickLabel = "退出登录") { onLogout() }
-                        .heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(GradientControlScrim),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("退出", style = MaterialTheme.typography.labelLarge, color = OnPrimary)
-                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = "退出登录", tint = OnPrimary,
-                        modifier = Modifier.size(20.dp))
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("当前仓库", style = MaterialTheme.typography.labelMedium, color = OnPrimary)
-                    WarehouseSelector(
-                        currentLabel = dashboard?.warehouse,
-                        warehouses = warehouses,
-                        selectedId = selectedWarehouseId,
-                        onSelect = onSelectWarehouse,
-                        showDefaultWarehouse = false,
-                        allowAll = false,
-                        contentColor = OnPrimary,
-                        labelStyle = MaterialTheme.typography.titleLarge
+                    Icon(
+                        Icons.Outlined.Inventory2,
+                        contentDescription = null,
+                        tint = OnPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+                Text("仓库工作台", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = OnPrimary)
+                Surface(
+                    onClick = onLogout,
+                    color = GradientControlScrim,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("退出", style = MaterialTheme.typography.labelLarge, color = OnPrimary)
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Logout,
+                            contentDescription = "退出登录",
+                            tint = OnPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
-            Surface(color = CardBackground, shape = MaterialTheme.shapes.medium) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(
+                color = GradientControlScrim,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GradientControlScrim),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Warehouse,
+                            contentDescription = null,
+                            tint = OnPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("当前仓库", style = MaterialTheme.typography.labelMedium, color = OnPrimary)
+                        WarehouseSelector(
+                            currentLabel = dashboard?.warehouse,
+                            warehouses = warehouses,
+                            selectedId = selectedWarehouseId,
+                            onSelect = onSelectWarehouse,
+                            showDefaultWarehouse = false,
+                            allowAll = false,
+                            contentColor = OnPrimary,
+                            labelStyle = MaterialTheme.typography.titleLarge
+                        )
+                    }
+                }
+            }
+            Surface(
+                color = CardBackground,
+                shape = RoundedCornerShape(18.dp),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     HomeMetricTile(
-                        "待处理单据", if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
-                        Primary.readableOn(CardBackground), { onNavigate(Screen.OverviewOrders) }, Modifier.weight(1f)
+                        label = "待处理单据",
+                        value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
+                        valueColor = Primary.readableOn(CardBackground),
+                        onClick = { onNavigate(Screen.OverviewOrders) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .drawBehind {
+                                val x = size.width + 4.dp.toPx()
+                                drawLine(
+                                    dividerColor,
+                                    Offset(x, 8.dp.toPx()),
+                                    Offset(x, size.height - 8.dp.toPx()),
+                                    1.dp.toPx()
+                                )
+                            },
+                        badgeIcon = Icons.Outlined.AssignmentTurnedIn,
+                        badgeTint = Primary
                     )
                     HomeMetricTile(
-                        "库存告警", dashboard?.alertCount?.toString() ?: "—",
-                        if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
-                        { onNavigate(Screen.OverviewAlerts) }, Modifier.weight(1f)
+                        label = "库存告警",
+                        value = dashboard?.alertCount?.toString() ?: "—",
+                        valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
+                        onClick = { onNavigate(Screen.OverviewAlerts) },
+                        modifier = Modifier.weight(1f),
+                        badgeIcon = Icons.Outlined.WarningAmber,
+                        badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
                     )
                 }
             }
-            HorizontalDivider(color = OnPrimary.copy(alpha = 0.22f))
             if (dashboard != null) {
                 val movements: @Composable (Modifier) -> Unit = { cell ->
-                    TodayMovementCell("今日入库", formatQty(dashboard.todayInQuantity),
-                        "${dashboard.todayInOrders} 单", cell) {
+                    TodayMovementCell(
+                        "今日入库",
+                        formatQty(dashboard.todayInQuantity),
+                        "${dashboard.todayInOrders} 单",
+                        cell.clip(RoundedCornerShape(16.dp)).background(GradientControlScrim),
+                        Icons.Outlined.ArrowDownward
+                    ) {
                         if (caps.canDirectInbound) onNavigate(Screen.Inbound)
                         else onNavigate(Screen.OverviewOrders)
                     }
-                    TodayMovementCell("今日出库", formatQty(dashboard.todayOutQuantity),
-                        "${dashboard.todayOutOrders} 单", cell) {
+                    TodayMovementCell(
+                        "今日出库",
+                        formatQty(dashboard.todayOutQuantity),
+                        "${dashboard.todayOutOrders} 单",
+                        cell.clip(RoundedCornerShape(16.dp)).background(GradientControlScrim),
+                        Icons.Outlined.ArrowUpward
+                    ) {
                         if (allowOutbound) onNavigate(Screen.Outbound)
                         else onNavigate(Screen.OverviewOrders)
                     }
                 }
                 if (LocalDensity.current.fontScale > 1.3f) {
-                    Column { movements(Modifier.fillMaxWidth()) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { movements(Modifier.fillMaxWidth()) }
                 } else {
-                    Row(Modifier.fillMaxWidth()) { movements(Modifier.weight(1f)) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        movements(Modifier.weight(1f))
+                    }
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (dashboard == null) {
                 if (isLoading) DashboardOverviewSkeleton() else DashboardOverviewError(onRetry = onRetry)
             }
@@ -339,7 +430,7 @@ internal fun HomeWorkbench(
             HomeCollapsibleSection("资料与工具", false) {
                 HomeTileGrid((cards.subList(4, 8) + cards.last()).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -351,14 +442,44 @@ private fun HomeMetricTile(
     value: String,
     valueColor: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeIcon: ImageVector? = null,
+    badgeTint: Color = Primary
 ) {
-    Surface(onClick = onClick, color = Color.Transparent, shape = MaterialTheme.shapes.medium,
-        modifier = modifier.heightIn(min = 48.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
-            WmsQuantityText(value, Modifier.fillMaxWidth(), color = valueColor, fontSize = 20.sp)
+    Surface(
+        onClick = onClick,
+        color = Color.Transparent,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
+                if (badgeIcon != null && LocalDensity.current.fontScale <= 1.3f) {
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(badgeTint.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            badgeIcon,
+                            contentDescription = null,
+                            tint = badgeTint.readableOn(CardBackground),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+            WmsQuantityText(value, Modifier.fillMaxWidth(), color = valueColor, fontSize = 22.sp)
         }
     }
 }
@@ -371,26 +492,69 @@ private fun HomeCollapsibleSection(
     content: @Composable () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
-    Surface(color = CardBackground, shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, BorderSoft)) {
+    val sectionIcon = when (title) {
+        "开始作业" -> Icons.Outlined.Inventory2
+        "查询与报表" -> Icons.Outlined.Description
+        else -> Icons.Outlined.AutoAwesome
+    }
+    val sectionTint = when (title) {
+        "开始作业" -> CardBlue
+        "查询与报表" -> CardTeal
+        else -> CardPurple
+    }
+    Surface(
+        color = CardBackground,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, BorderSoft),
+        shadowElevation = 2.dp
+    ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                Modifier.fillMaxWidth().heightIn(min = 52.dp)
                     .clickable(role = Role.Button, onClickLabel = if (expanded) "收起$title" else "展开$title") { expanded = !expanded }
                     .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(Modifier.width(3.dp).height(16.dp).background(Primary, RoundedCornerShape(2.dp)))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, color = OnSurface)
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = null, tint = OnSurfaceVariant,
-                    modifier = Modifier.size(20.dp))
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(sectionTint.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        sectionIcon,
+                        contentDescription = null,
+                        tint = sectionTint.readableOn(CardBackground),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = OnSurface
+                )
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(SurfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = OnSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             if (expanded) {
-                HorizontalDivider(color = DividerSoft)
+                HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(horizontal = 16.dp))
                 Column(Modifier.fillMaxWidth()) { content() }
             }
         }
@@ -399,25 +563,38 @@ private fun HomeCollapsibleSection(
 
 @Composable
 private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit, largeFont: Boolean) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
         val columns = when {
             largeFont -> 2
             cards.size > 4 && maxWidth >= 380.dp -> 5
             cards.size > 4 -> 3
             else -> 4
         }
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             cards.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     row.forEach { card ->
-                        Column(Modifier.weight(1f).fillMaxHeight()
-                            .clickable { onNavigate(card.screen) }.heightIn(min = 76.dp)
-                            .padding(horizontal = 2.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onNavigate(card.screen) }
+                                .heightIn(min = 76.dp)
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             HomeModuleIcon(card)
-                            Text(card.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, softWrap = true,
-                                style = MaterialTheme.typography.labelLarge, color = OnSurface)
+                            Text(
+                                card.title,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                softWrap = true,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = OnSurface
+                            )
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -500,11 +677,26 @@ fun FunctionCardItem(card: FunctionCard, modifier: Modifier = Modifier, index: I
 @Composable
 private fun HomeModuleIcon(card: FunctionCard) {
     val surface = CardBackground
-    val tileColors = card.gradient.map { it.copy(alpha = if (surface.luminance() < 0.5f) 0.45f else 1f).compositeOver(surface) }
-    Box(Modifier.background(Brush.linearGradient(tileColors), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center) {
-        Image(painterResource(card.icon), contentDescription = null,
-            modifier = Modifier.size(42.dp).padding(6.dp))
+    val dark = surface.luminance() < 0.5f
+    val tileColors = card.gradient.map { it.copy(alpha = if (dark) 0.52f else 1f).compositeOver(surface) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.30f)),
+        shadowElevation = if (dark) 0.dp else 2.dp
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .background(Brush.linearGradient(tileColors)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painterResource(card.icon),
+                contentDescription = null,
+                modifier = Modifier.size(30.dp)
+            )
+        }
     }
 }
 
@@ -566,10 +758,28 @@ fun TodayOverviewBar(dashboard: DashboardDto, onNavigate: (Screen) -> Unit) {
 }
 
 @Composable
-private fun TodayMovementCell(label: String, value: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick).heightIn(min = WmsDimens.TouchTargetMin)
-        .padding(horizontal = 4.dp, vertical = 6.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = OnPrimary)
+private fun TodayMovementCell(
+    label: String,
+    value: String,
+    sub: String,
+    modifier: Modifier,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Column(modifier.clickable(onClick = onClick)
+        .heightIn(min = WmsDimens.TouchTargetMin)
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = OnPrimary)
+            if (icon != null && LocalDensity.current.fontScale <= 1.3f) {
+                Icon(icon, contentDescription = null, tint = OnPrimary, modifier = Modifier.size(16.dp))
+            }
+        }
         WmsQuantityText(value, Modifier.fillMaxWidth(), color = OnPrimary, fontSize = 30.sp)
         Text(sub, style = MaterialTheme.typography.bodyMedium, color = OnPrimary)
     }
@@ -577,16 +787,28 @@ private fun TodayMovementCell(label: String, value: String, sub: String, modifie
 
 @Composable
 private fun DashboardOverviewError(onRetry: () -> Unit) {
-    OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        Icon(Icons.Outlined.Refresh, null)
-        Spacer(Modifier.width(8.dp))
-        Text("概览加载失败，点击重试")
+    Surface(
+        onClick = onRetry,
+        color = CardBackground,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, BorderSoft),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Refresh, null, tint = Primary)
+            Spacer(Modifier.width(8.dp))
+            Text("概览加载失败，点击重试", color = Primary, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
 private fun DashboardOverviewSkeleton() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        repeat(2) { WmsShimmerBox(Modifier.weight(1f).height(80.dp)) }
+        repeat(2) { WmsShimmerBox(Modifier.weight(1f).height(84.dp), corner = 16.dp) }
     }
 }

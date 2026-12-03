@@ -24,11 +24,13 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -65,6 +67,7 @@ import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.ui.components.GlobalQueueStatus
 import com.factory.wms.ui.components.VoiceAssistantOverlay
 import com.factory.wms.ui.screens.*
+import com.factory.wms.ui.theme.DividerSoft
 import com.factory.wms.ui.theme.Primary
 import com.factory.wms.ui.theme.readableOn
 import com.factory.wms.ui.theme.WmsDimens
@@ -765,40 +768,44 @@ internal fun WmsBottomBar(
         val navigationBackground = MaterialTheme.colorScheme.surface
         val selectedForeground = Primary.readableOn(navigationBackground)
         val unselectedForeground = MaterialTheme.colorScheme.onSurfaceVariant.readableOn(navigationBackground)
-        NavigationBar(
-            containerColor = navigationBackground,
-            tonalElevation = 0.dp
-        ) {
-            tabs.forEachIndexed { index, tab ->
-                val selected = currentRoute == tab.screen.route
-                Box(Modifier.weight(allocatedWeights[index])) {
-                this@NavigationBar.NavigationBarItem(
-                    modifier = Modifier.fillMaxWidth(),
-                    selected = selected,
-                    onClick = { onTabSelected(tab.screen) },
-                    icon = {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = null,
-                            modifier = Modifier.testTag("tab-icon-${tab.screen.route}")
+        Surface(color = navigationBackground, shadowElevation = 6.dp) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = DividerSoft, thickness = 1.dp)
+                NavigationBar(
+                    containerColor = navigationBackground,
+                    tonalElevation = 0.dp
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        val selected = currentRoute == tab.screen.route
+                        Box(Modifier.weight(allocatedWeights[index])) {
+                        this@NavigationBar.NavigationBarItem(
+                            modifier = Modifier.fillMaxWidth(),
+                            selected = selected,
+                            onClick = { onTabSelected(tab.screen) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.testTag("tab-icon-${tab.screen.route}")
+                                )
+                            },
+                            label = {
+                                Box(Modifier.requiredWidth(labelWidths[index]).height(labelHeight), contentAlignment = Alignment.TopCenter) {
+                                    Text(tab.label, modifier = Modifier.fillMaxWidth(), style = labelStyle,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                                }
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = selectedForeground,
+                                selectedTextColor = selectedForeground,
+                                unselectedIconColor = unselectedForeground,
+                                unselectedTextColor = unselectedForeground,
+                                indicatorColor = selectedForeground.copy(alpha = 0.13f)
+                            )
                         )
-                    },
-                    label = {
-                        Box(Modifier.requiredWidth(labelWidths[index]).height(labelHeight), contentAlignment = Alignment.TopCenter) {
-                            Text(tab.label, modifier = Modifier.fillMaxWidth(), style = labelStyle,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                         }
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = selectedForeground,
-                        selectedTextColor = selectedForeground,
-                        unselectedIconColor = unselectedForeground,
-                        unselectedTextColor = unselectedForeground,
-                        // 2026-11-17 视觉批次：选中态用主色淡底药丸，取代"仅靠图标填充+加粗"
-                        indicatorColor = selectedForeground.copy(alpha = 0.14f)
-                    )
-                )
+                    }
                 }
             }
         }

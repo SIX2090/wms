@@ -547,7 +547,8 @@ fun ScanScreenBase(
                     .fillMaxWidth(),
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSoft),
                 color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                shadowElevation = 4.dp
             ) {
                 Column(
                     modifier = Modifier
