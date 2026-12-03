@@ -27,7 +27,8 @@ def _header(filename, **context):
             end = '<div class="adjust-body">'
         fragment = fragment.split(end, 1)[0]
         permission_prefixes = (
-            '{% set can_manage_purchase_order ', '{% set can_create_in ', '{% set can_create_out ',
+            '{% set can_manage_purchase_order ', '{% set can_manage_purchase_request ',
+            '{% set can_create_in ', '{% set can_create_out ',
         )
         permissions = [line for line in declarations.splitlines() if line.startswith(permission_prefixes)]
         fragment = '\n'.join([*permissions, fragment])

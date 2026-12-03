@@ -1,6 +1,7 @@
 """Execute actual route AST on explicit fake ORM; never import app or open DB."""
 import ast
 import builtins
+from collections import Counter
 from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
@@ -31,14 +32,14 @@ def extract(rel,names):
 class PurchaseRequestHistoryContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.env=dict(date=date,datetime=datetime,Decimal=Decimal,InvalidOperation=InvalidOperation,
+        cls.env=dict(Counter=Counter,date=date,datetime=datetime,Decimal=Decimal,InvalidOperation=InvalidOperation,
             ROUND_HALF_UP=ROUND_HALF_UP,localcontext=localcontext,json=json,math=math,
             api_error=lambda msg,status=400:({'status':'error','msg':msg},status),jsonify=lambda x:x,
             ValidationError=type('ValidationError',(Exception,),{}),log_operation=lambda *args:None,
             generate_order_no=lambda *args:'PR-SYN-NEW',
             resolve_purchase_request_line_fields=lambda row:NS(contract_no=None,project_name=None,remark=row.get('remark','')),
             purchase_request_item_data_has_material=lambda row:isinstance(row,dict) and bool(row.get('material_id') or row.get('material_code') or row.get('material_name')))
-        nodes=extract('app/utils.py',('parse_float_value','parse_date_value','round_money_product'))
+        nodes=extract('app/utils.py',('parse_float_value','parse_non_negative_price','parse_date_value','round_money_product'))
         nodes+=extract('app/routes/purchase_request.py',('_request_edit_line_id','_request_edit_has_purchase','add_purchase_request'))
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),'<actual-PR-source-explicit-fake-ORM>','exec'),cls.env)
     def setUp(self):

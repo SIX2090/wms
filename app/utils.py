@@ -146,25 +146,35 @@ def parse_float_value(value, default=0):
         return float(default) if default is not None else None
 
 
-def parse_non_negative_price(value, default=0.0, field_label='单价', item_label=''):
-    """严格解析非负单价：空值走 default，0 合法，负数或非有限数返回错误文案。
+def parse_non_negative_price(value, default=0.0, field_label='单价', item_label='', strict=True):
+    """解析非负单价：空值走 default，0 合法，负数一律返回错误文案。
 
     返回 ``(parsed_float_or_default, error_message_or_None)``。
-    与 ``parse_float_value`` 不同，遇到负数或非数字时绝不静默回退默认值。
+    - 无论 ``strict`` 取何值，任何负数值均明确报错，绝不静默回退默认值；
+    - ``strict=True``（默认）时，非数字文本、bool 及 NaN/Infinity 均明确报错；
+    - ``strict=False`` 时，对非数字文本/非有限正数沿用既有 ``default`` 回退口径，
+      供常规已知单价编辑路径兼容既有历史契约。
     """
     prefix = item_label or ''
+    fallback = float(default) if default is not None else None
     if value is None or (isinstance(value, str) and not value.strip()):
-        return (float(default) if default is not None else None), None
+        return fallback, None
     if isinstance(value, bool):
-        return None, f'{prefix}{field_label}格式不正确'
+        if strict:
+            return None, f'{prefix}{field_label}格式不正确'
+        return fallback, None
     try:
         parsed = float(value)
     except (TypeError, ValueError):
-        return None, f'{prefix}{field_label}格式不正确'
-    if not math.isfinite(parsed):
-        return None, f'{prefix}{field_label}格式不正确'
+        if strict:
+            return None, f'{prefix}{field_label}格式不正确'
+        return fallback, None
     if parsed < 0:
         return None, f'{prefix}{field_label}不能小于0'
+    if not math.isfinite(parsed):
+        if strict:
+            return None, f'{prefix}{field_label}格式不正确'
+        return fallback, None
     return parsed, None
 
 

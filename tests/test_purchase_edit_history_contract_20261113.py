@@ -47,7 +47,7 @@ class PurchaseEditHistoryContract(unittest.TestCase):
                        jsonify=lambda data: data, api_error=lambda message, status=400: (
                            {'status': 'error', 'msg': message}, status),
                        log_operation=lambda *args: None, generate_order_no=lambda *args: 'PO-SYNTHETIC-NEW')
-        nodes = extract('app/utils.py', ('parse_float_value', 'round_to_2_decimals', 'round_money_product', 'parse_date_value'))
+        nodes = extract('app/utils.py', ('parse_float_value', 'parse_non_negative_price', 'round_to_2_decimals', 'round_money_product', 'parse_date_value'))
         nodes += extract('app/routes/purchase_order.py', ('_purchase_edit_line_id', 'save_purchase_order'))
         cls.env.update(date=date, datetime=datetime)
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),

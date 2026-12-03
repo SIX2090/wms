@@ -712,6 +712,7 @@ def register_purchase_request_routes(app):
                         default=0,
                         field_label='预估单价',
                         item_label=f'物料 {price_row_label} 的',
+                        strict=False,
                     )
                     if price_err is not None:
                         db.session.rollback()
