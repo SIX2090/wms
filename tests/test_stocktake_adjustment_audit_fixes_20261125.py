@@ -658,6 +658,28 @@ def test_p2_1_p2_2_p2_3_p2_4_p2_9_p2_15_labels_meta_audit_and_templates():
     assert len(items) == 1
     assert items[0]["adjustment_status"] == "pending"
 
+    # 历史扫码调整只属于原卡板；批次调整存在时，两个卡板都取批次状态。
+    sibling = app_module.InventoryCheckScan(check_no="CS-OTHER", date=date.today(), warehouse=wh.name,
+                                            status="completed", check_id=ck.id, operator_id=admin.id)
+    db.session.add(sibling)
+    db.session.commit()
+
+    def listed_adjustments():
+        response = client.get(f"/api/mobile/stocktake/list?warehouse_id={wh.id}", headers=h)
+        assert response.status_code == 200
+        return {row["check_no"]: row["adjustment_status"] for row in response.get_json()["data"]["items"]}
+
+    assert listed_adjustments() == {"CS-OK": "pending", "CS-OTHER": ""}
+    batch_order = app_module.AdjustmentOrder(adjustment_no="ADJ-BATCH", adjustment_type="surplus",
+                                             source_type="check", source_id=ck.id, warehouse=wh.name,
+                                             status="cancelled", operator_id=admin.id)
+    db.session.add(batch_order)
+    db.session.commit()
+    assert listed_adjustments() == {"CS-OK": "cancelled", "CS-OTHER": "cancelled"}
+    batch_order.status = "deleted"
+    db.session.commit()
+    assert listed_adjustments() == {"CS-OK": "pending", "CS-OTHER": ""}
+
     # Mobile in_out_detail returns Chinese transaction type label
     r_rpt = client.get(f"/api/mobile/report/in_out_detail?warehouse_id={wh.id}", headers=h)
     assert r_rpt.status_code == 200

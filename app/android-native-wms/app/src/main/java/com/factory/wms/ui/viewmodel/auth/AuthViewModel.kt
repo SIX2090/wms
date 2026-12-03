@@ -111,17 +111,32 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var refreshJob: kotlinx.coroutines.Job? = null
+    private var refreshGeneration: Long? = null
+    private var refreshAgain = false
 
     fun refreshCapabilities() {
-        if (!_uiState.value.isLoggedIn || refreshJob?.isActive == true) return
+        if (!_uiState.value.isLoggedIn) return
         val generation = RetrofitClient.sessionSnapshot().generation
+        if (generation == refreshGeneration && refreshJob?.isActive == true) {
+            refreshAgain = true
+            return
+        }
+        refreshJob?.cancel()
+        refreshGeneration = generation
         refreshJob = viewModelScope.launch {
-            val profile = repository.refreshProfileCapabilities().getOrNull() ?: return@launch
-            _uiState.update { current ->
-                if (current.isLoggedIn && RetrofitClient.sessionSnapshot().generation == generation)
-                    current.copy(role = profile.role ?: current.role, capabilities = profile.capabilities ?: current.capabilities)
-                else current
-            }
+            do {
+                refreshAgain = false
+                val profile = repository.refreshProfileCapabilities().getOrNull()
+                if (RetrofitClient.sessionSnapshot().generation != generation || !_uiState.value.isLoggedIn) return@launch
+                // A denial during the query may already have invalidated this response.
+                if (profile != null && !refreshAgain) {
+                    _uiState.update { current ->
+                        if (current.isLoggedIn && RetrofitClient.sessionSnapshot().generation == generation)
+                            current.copy(role = profile.role ?: current.role, capabilities = profile.capabilities ?: current.capabilities)
+                        else current
+                    }
+                }
+            } while (refreshAgain)
         }
     }
 

@@ -1835,7 +1835,8 @@ def register_native_api_routes(app):
             scan_adj = adj_by_scan.get(scan.id, [])
             batch = batches.get(scan.check_id) if scan.check_id else None
             batch_adj = adj_by_batch.get(scan.check_id, []) if scan.check_id else []
-            linked_adj = batch_adj if batch else scan_adj
+            # 批次调整优先，旧版按扫码生成的调整只归属于该次扫码。
+            linked_adj = batch_adj or scan_adj
             if any(o.status == 'pending' for o in linked_adj):
                 adjustment_status = 'pending'
             elif linked_adj and any(o.status == 'completed' for o in linked_adj):

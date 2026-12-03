@@ -24,7 +24,7 @@ _PREFIX = "android-mobile-stable-v"
 _CERTIFICATE = "2f50f0d7552be34d83316ee5d1e88b328a5914b1a08c552f5d0d0f2dd5619e4c"
 _WORKFLOWS = ("android-build.yml", "ci.yml", "verify.yml")
 # These versions may be built and tested; APK distribution requires separate approval.
-HELD_VERSION_CODES = frozenset({82})
+HELD_VERSION_CODES = frozenset({82, 83})
 
 
 class _NoRedirect(HTTPRedirectHandler):

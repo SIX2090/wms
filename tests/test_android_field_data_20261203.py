@@ -214,3 +214,44 @@ def test_inactive_material_is_only_historical_in_selected_batch_and_warehouse():
         for wh, expected in [('WHB', True), ('WHA', False)]:
             response = client.get('/api/material/info', query_string={'code': mat.code, 'warehouse': wh, 'check_id': batch.id}, headers=header)
             assert response.get_json()['data']['existing_check_line'] is expected
+
+
+def test_inactive_material_can_register_and_correct_actual_opening_balance(record_property):
+    import json
+    with _ctx() as (w, client, ids):
+        mat = material(w, ids, "inactive")
+        w.db.session.commit()
+        a = w.db.session.get(w.Warehouse, ids["wa_id"])
+        b = w.db.session.get(w.Warehouse, ids["wb_id"])
+        actor = ids["login_token"]("b2_wh")
+
+        def snapshot():
+            w.db.session.expire_all()
+            return {
+                "A": w.get_warehouse_stock_quantities(a).get(mat.id, 0),
+                "B": w.get_warehouse_stock_quantities(b).get(mat.id, 0),
+                "rows": [(line.id, line.warehouse_id, line.material_id, line.quantity) for line in w.OpeningStock.query.all()],
+                "movements": [(row.id, row.warehouse_id, row.quantity) for row in w.StockTransaction.query.order_by(w.StockTransaction.id)],
+            }
+
+        before = snapshot()
+        create = {"warehouse_code": "WHB", "date": date.today().isoformat(),
+                  "lines": [{"material_code": mat.code, "quantity": 4, "price": 0}]}
+        saved = client.post("/api/opening_stock", json=create, headers={**actor, "X-Idempotency-Key": "inactive-opening"})
+        assert saved.status_code == 200, saved.json
+        after = snapshot()
+        assert (before["A"], before["B"], before["rows"], before["movements"]) == (0, 0, [], [])
+        assert (after["A"], after["B"]) == (0, 4)
+        listed = client.get("/api/opening_stock?warehouse_code=WHB", headers=actor).json["data"]["items"]
+        line, = listed
+        assert line["material_code"] == mat.code and line["quantity"] == 4
+        edit = {"revision": line["revision"], "quantity": 3}
+        corrected = client.post(f"/api/opening_stock/{line['id']}", json=edit,
+                                headers={**actor, "X-Idempotency-Key": "inactive-opening-edit"})
+        assert corrected.status_code == 200, corrected.json
+        end = snapshot()
+        assert (end["A"], end["B"]) == (0, 3)
+        assert len(end["rows"]) == 1 and end["rows"][0][1:] == (b.id, mat.id, 3)
+        assert sum(qty for _, wh, qty in end["movements"] if wh == b.id) == 3
+        record_property("opening_evidence", json.dumps({"create": create, "edit": edit,
+            "create_status": saved.json, "edit_status": corrected.json, "states": [before, after, end]}, ensure_ascii=False))

@@ -105,9 +105,10 @@ class TestOutboundBusinessType:
     def test_t2_visible_in_daily_report_same_day(self, client):
         _post_outbound(client, _bearer(client))
         resp = client.get(
-            f"/api/mobile/report/daily_detail?type=requisition&date={TODAY.isoformat()}",
+            f"/api/mobile/report/daily_detail?warehouse_code=WH01&type=requisition&date={TODAY.isoformat()}",
             headers=_bearer(client),
         )
+        assert resp.status_code == 200, resp.get_json()
         data = resp.get_json()["data"]
         assert data["summary"]["order_count"] == 1, "手机出库必须当日出现在领料日报"
         assert data["items"][0]["material_code"] == "MAT001"

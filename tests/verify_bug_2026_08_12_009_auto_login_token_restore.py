@@ -61,8 +61,13 @@ def test_t1_init_restores_token_into_retrofit_client():
     """App 重启恢复会话时，必须把持久化 token 注入 RetrofitClient 内存态。"""
     src = _init_block(_read(AUTH_VM_FILE))
     repository = _read(REPO_FILE)
-    assert "authenticationMutex.withLock" in repository
-    assert "RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId())" in repository
+    assert re.search(
+        r"fun\s+restoreSavedSession\([^)]*\):\s*Boolean\s*=\s*authenticationMutex\.withLock\s*\{",
+        repository,
+    )
+    assert 'encryptedPrefs?.getString(KEY_ACCOUNT_SCOPE, null)' in repository
+    assert "val scope = storedScope ?: savedToken?.let(::tokenScope)" in repository
+    assert "RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId(), scope)" in repository
     assert "repository.restoreSavedSession(expected)" in src, (
         "AuthViewModel.init 未调用 repository.restoreSavedSession(expected)；"
         "BUG-2026-08-12-009：重启后内存 token 为空，首个请求 401 触发强制登出，"

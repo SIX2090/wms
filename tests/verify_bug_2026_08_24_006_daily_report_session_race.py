@@ -71,19 +71,24 @@ def test_t1_ensure_session_exists_and_token_before_baseurl():
     assert body, "WmsRepository.ensureSession 函数未找到"
     assert "restoreSavedSession(expected)" in body
     ensure = body
-    body = _extract_function_body(_src(REPO_FILE), r"fun\s+restoreSavedSession\s*\(")
-    assert "authenticationMutex.withLock" in _src(REPO_FILE)
+    body = _extract_function_body(
+        _src(REPO_FILE), r"fun\s+restoreSavedSession\([^)]*\):\s*Boolean\s*=\s*authenticationMutex\.withLock",
+    )
     assert "getSavedBaseUrl()" in body, "会话恢复必须读取持久化的 baseUrl"
     assert "getSavedToken()" in body, "ensureSession 必须读取持久化的 token"
     # 原先两个 setter 的先后约束已升级为同一临界区原子发布。
-    assert "RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId())" in body
+    assert "val scope = storedScope ?: savedToken?.let(::tokenScope)" in body
+    assert "RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId(), scope)" in body
     client = _src(REPO_FILE.parent.parent / 'api' / 'RetrofitClient.kt')
     restore = _extract_function_body(client, r"fun\s+restoreSession\s*\(")
-    publish = _extract_function_body(client, r"fun\s+setSession\s*\(")
+    publish = _extract_function_body(client, r"internal\s+fun\s+setSession\([^)]*\blocalScope:\s*String\?\s*\)")
     assert "generation != expected.generation" in restore
-    assert "setSession(url, token, accountId)" in restore
+    assert "!token.isNullOrBlank() && baseUrl == url && authToken == token &&" in restore
+    assert "userId == accountId && accountScope == localScope" in restore
+    assert "setSession(url, token, accountId, localScope)" in restore
     assert "synchronized(lock)" in publish
-    assert "baseUrl = url" in publish and "authToken = token" in publish
+    for field in ("baseUrl = url", "authToken = token", "userId = accountId", "accountScope = localScope"):
+        assert publish.index(field) < publish.index("generation++")
     # 已还原时必须是 no-op（guard 在最前面）
     assert "expected.server.isNotBlank()" in ensure, "ensureSession 缺少「已还原则跳过」守卫"
 

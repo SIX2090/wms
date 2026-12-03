@@ -41,9 +41,17 @@ def test_batch3_android_source_contracts():
     assert "canDirectInboundForRole(role)" in nav
     assert "MobileCapabilities.resolve(role, capabilities)" in home
 
-    # AND-DEF-12 稳定 userId 草稿键与旧草稿安全迁移
-    assert 'listOf(server, "uid:$stableUserId", operation)' in repo
-    assert "fun migrateLegacyEditDraftIfOwned(" in repo
+    # 当前草稿键包含服务器、账号实例、稳定用户 ID 和作业类型；旧草稿只有同实例持有凭据才迁移。
+    retrofit = (ROOT / "app/android-native-wms/app/src/main/java/com/factory/wms/data/api/RetrofitClient.kt").read_text(encoding="utf-8")
+    assert '"$origin#account=$accountScope"' in retrofit
+    key = repo.split("suspend fun editDraftKey(", 1)[1].split("\n    }", 1)[0]
+    assert "val ownerServer = session.ownerServer" in key
+    assert 'session.userId?.let { "uid:$it" }' in key
+    assert "digestEditDraftScope(listOf(ownerServer, owner, operation))" in key
+    migration = repo.split("fun migrateLegacyEditDraftIfOwned(", 1)[1].split("\n    }", 1)[0]
+    assert "val proof = draftOwnerProof(session) ?: return" in migration
+    assert "recordedOwner == proof" in migration
+    assert "session.generation == RetrofitClient.sessionSnapshot().generation" in migration
     assert "repository.migrateLegacyEditDraftIfOwned(key, operation)" in vm
 
 

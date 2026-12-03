@@ -26,21 +26,25 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertFalse(api.posts)
 
     def test_held_code_never_creates_stable_record(self):
-        api = _ReleaseApi()
-        api.meta['versionCode'] = 82
-        self.assertEqual('distribution_held', _MODULE._promote(api.sha, api))
-        self.assertFalse(api.posts)
+        for code in (82, 83):
+            with self.subTest(code=code):
+                api = _ReleaseApi()
+                api.meta['versionCode'] = code
+                self.assertEqual('distribution_held', _MODULE._promote(api.sha, api))
+                self.assertFalse(api.posts)
 
     def test_held_apk_is_not_reserved_uploaded_or_published(self):
-        meta = dict(_ReleaseApi().meta, versionCode=82)
-        api = Mock(side_effect=AssertionError('held version reached distribution API'))
-        self.assertFalse(_MODULE._candidate_distributable(meta, api))
-        api.assert_not_called()
-        channel_api = _ChannelApi()
-        channel_api.tag = 'android-mobile-stable-v82-' + channel_api.sha
-        self.assertEqual('no_stable_record', channel._publish_channel(channel_api, channel_api.upload))
-        self.assertFalse(channel_api.uploads)
-        self.assertEqual([('/git/matching-refs/tags/android-mobile-stable-v', 'GET')], channel_api.calls)
+        for code in (82, 83):
+            with self.subTest(code=code):
+                meta = dict(_ReleaseApi().meta, versionCode=code)
+                api = Mock(side_effect=AssertionError('held version reached distribution API'))
+                self.assertFalse(_MODULE._candidate_distributable(meta, api))
+                api.assert_not_called()
+                channel_api = _ChannelApi()
+                channel_api.tag = f'android-mobile-stable-v{code}-' + channel_api.sha
+                self.assertEqual('no_stable_record', channel._publish_channel(channel_api, channel_api.upload))
+                self.assertFalse(channel_api.uploads)
+                self.assertEqual([('/git/matching-refs/tags/android-mobile-stable-v', 'GET')], channel_api.calls)
 
     def test_unpromoted_apk_on_an_older_page_blocks_candidate_and_promotion(self):
         previous = _ReleaseApi()
@@ -69,8 +73,8 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
             _MODULE._candidate_distributable(current.meta, api)
 
     def test_concurrent_candidates_compete_for_one_version_without_overwriting_a_record(self):
-        first = dict(_ReleaseApi().meta, versionCode=83)
-        tag = 'android-apk-digest-v83'
+        first = dict(_ReleaseApi().meta, versionCode=84)
+        tag = 'android-apk-digest-v84'
         tag_sha = 'e' * 40
         ref = dict(object=dict(type='tag', sha=tag_sha))
         for winner, allowed in ((first['sha256'], True), ('c' * 64, False)):
@@ -98,7 +102,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
                 if allowed:
                     self.assertTrue(_MODULE._candidate_distributable(first, api))
                 else:
-                    with self.assertRaisesRegex(ValueError, r'versionCode 83.*SHA-256'):
+                    with self.assertRaisesRegex(ValueError, r'versionCode 84.*SHA-256'):
                         _MODULE._candidate_distributable(first, api)
                 self.assertNotIn('PATCH', [method for _, method in calls])
 

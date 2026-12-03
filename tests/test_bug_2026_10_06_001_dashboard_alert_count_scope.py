@@ -83,11 +83,10 @@ def _pj_wh():
     return Warehouse.query.filter_by(code="WHPJ").first()
 
 
-def _dashboard_alert_count(client, warehouse_id=None):
-    qs = f"?warehouse_id={warehouse_id}" if warehouse_id else ""
-    body = client.get(f"/api/mobile/dashboard{qs}").get_data(as_text=True)
-    import json
-    return json.loads(body)["data"]["alert_count"]
+def _dashboard_alert_count(client, warehouse_id):
+    result = client.get("/api/mobile/dashboard", query_string={"warehouse_id": warehouse_id})
+    assert result.status_code == 200, result.get_json()
+    return result.get_json()["data"]["alert_count"]
 
 
 def _alert_list_body(client, warehouse_id=None):
@@ -166,6 +165,7 @@ class TestDashboardAlertCountScope:
         client = app_module.app.test_client()
         _login(client)
         # 全部仓库：铜排是铜排仓业务物料且 3<5 → 计 1
-        assert _dashboard_alert_count(client) == 1
+        assert client.get("/api/mobile/dashboard").status_code == 400
+        assert _dashboard_alert_count(client, "all") == 1
         # 项目仓视角：非本仓业务 → 0
         assert _dashboard_alert_count(client, pj_id) == 0

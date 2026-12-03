@@ -1,5 +1,6 @@
 package com.factory.wms.data.api
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,11 +17,12 @@ object AuthEventBus {
 
     private val unauthorizedSignaled = AtomicBoolean(false)
 
-    private val _forbiddenEvents = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    private val _forbiddenEvents = MutableSharedFlow<Long>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val forbiddenEvents = _forbiddenEvents.asSharedFlow()
 
+    @Synchronized
     fun notifyForbidden(generation: Long) {
-        _forbiddenEvents.tryEmit(generation)
+        if (generation == RetrofitClient.sessionSnapshot().generation) _forbiddenEvents.tryEmit(generation)
     }
 
     val unauthorizedEvents = _unauthorizedEvents.asSharedFlow()

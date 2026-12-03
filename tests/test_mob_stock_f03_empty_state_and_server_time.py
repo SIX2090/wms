@@ -157,7 +157,7 @@ def test_t1_no_keyword_returns_null_hit_count():
     client = _make_client()
     h = _bearer(client)
 
-    d = _data(_query(client, h))
+    d = _data(_query(client, h, "warehouse_code=SQA"))
     assert "keyword_material_total" in d, "响应缺少 keyword_material_total"
     assert d["keyword_material_total"] is None, (
         f"无关键词时应为 null，实际 {d['keyword_material_total']}")
@@ -172,7 +172,7 @@ def test_t2_keyword_miss_means_no_such_material():
     client = _make_client()
     h = _bearer(client)
 
-    d = _data(_query(client, h, "keyword=ZZZ-NOPE"))
+    d = _data(_query(client, h, "warehouse_code=SQA&keyword=ZZZ-NOPE"))
     assert d["total"] == 0
     assert d["keyword_material_total"] == 0, (
         f"档案无此物料时命中数应为 0，实际 {d['keyword_material_total']}")
@@ -229,7 +229,7 @@ def test_t6_server_time_format():
     client = _make_client()
     h = _bearer(client)
 
-    for qs in ("", "keyword=M1", "warehouse_code=SQB&stock_filter=nonzero"):
+    for qs in ("warehouse_code=SQA", "warehouse_code=SQA&keyword=M1", "warehouse_code=SQB&stock_filter=nonzero"):
         d = _data(_query(client, h, qs))
         st = d["server_time"]
         assert isinstance(st, str) and re.match(r"^\d{2}:\d{2}$", st), (
@@ -248,7 +248,7 @@ def test_t7_read_only():
     before_m = Material.query.count()
     before_t = StockTransaction.query.count()
 
-    _data(_query(client, h, "keyword=M&stock_filter=nonzero"))
+    _data(_query(client, h, "warehouse_code=SQA&keyword=M&stock_filter=nonzero"))
     _data(_query(client, h, "warehouse_code=SQB&keyword=ZZZ"))
 
     assert Material.query.count() == before_m, "查询不应改动物料"
