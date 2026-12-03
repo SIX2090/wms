@@ -149,7 +149,9 @@ def _seed_scene():
 
 
 def _query(client, headers, qs=""):
-    url = "/api/mobile/stock/query" + (("?" + qs) if qs else "")
+    if not any(field.split("=", 1)[0] in {"warehouse", "warehouse_code", "warehouse_id"} for field in qs.split("&")):
+        qs = "&".join(filter(None, ("warehouse=SQA", qs)))
+    url = "/api/mobile/stock/query?" + qs
     return client.get(url, headers=headers)
 
 

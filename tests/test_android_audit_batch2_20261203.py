@@ -359,6 +359,8 @@ def test_and_def_04_three_reports_business_date_correction_and_warehouse_require
         assert (float(io_corr_nov["summary"]["total_in_quantity"]), float(io_corr_nov["summary"]["total_out_quantity"])) == (8.0, 0.0)
         corr_item = next(it for it in io_corr_nov["items"] if it["transaction_type"] == "adjust_in_item")
         assert corr_item["direction"] == "in"
+        assert corr_item["business_date"] == "2025-11-15"
+        assert corr_item["created_at"] == "2025-12-02 10:00:00"
         assert float(corr_item["quantity"]) == -2.0
         assert "入库更正" in corr_item["transaction_type_label"], corr_item
 
@@ -410,6 +412,8 @@ def test_and_def_04_three_reports_business_date_correction_and_warehouse_require
 def test_and_def_06_write_warehouse_default_and_replay_preserves_selected_warehouse():
     """AND-DEF-06：写接口选 B 仓不串默认 A 仓、离线重放保留 B 仓、旧客户端漏传有默认仓走默认仓/无默认仓返 400。"""
     with _ctx() as (w, client, ids):
+        w.set_system_setting("ai_feature_rollout_mode", "all")
+        w.db.session.commit()
         wa = w.db.session.get(w.Warehouse, ids["wa_id"])
         wb = w.db.session.get(w.Warehouse, ids["wb_id"])
         mat = w.Material(code="M-WH-01", name="分仓料", unit_id=ids["unit_id"], price=5.0, stock=0.0, status="active")
@@ -468,6 +472,8 @@ def test_and_def_06_write_warehouse_default_and_replay_preserves_selected_wareho
 def test_and_def_10_ai_inbound_draft_supplier_preservation_and_disambiguation():
     """AND-DEF-10：手机 AI 入库草稿保留唯一匹配供应商，同名或未匹配留待人工选择，与规格保留分开验收。"""
     with _ctx() as (w, client, ids):
+        w.set_system_setting("ai_feature_rollout_mode", "all")
+        w.db.session.commit()
         sup_xd = w.Supplier(code="SUP-XD", name="鑫达轴承厂")
         sup_dup1 = w.Supplier(code="SUP-DUP1", name="宏远五金（苏州）")
         sup_dup2 = w.Supplier(code="SUP-DUP2", name="宏远五金（无锡）")

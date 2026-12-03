@@ -10,6 +10,8 @@ from db import db
 from datetime import datetime
 from datetime import timedelta
 from flask_login import UserMixin
+from sqlalchemy import event, func, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 __all__ = [
     'ApiToken',
@@ -253,3 +255,42 @@ class SystemSetting(db.Model):
     remark = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+USER_ID_HIGH_WATER = 'identity:user_id_high_water'
+
+
+def _record_sqlite_user_id(connection, user, allocate):
+    """Keep retired user IDs out of circulation, including for older mobile clients."""
+    if connection.dialect.name != 'sqlite':
+        return
+    settings = SystemSetting.__table__
+    users = User.__table__
+    # A write lock also serializes the first retirement with concurrent registrations.
+    locked = connection.execute(settings.update().where(settings.c.key == USER_ID_HIGH_WATER)
+        .values(value=settings.c.value))
+    if not locked.rowcount:
+        if allocate:
+            return  # No ID has been retired since initialization; SQLite picks the next live rowid.
+        connection.execute(sqlite_insert(settings).values(key=USER_ID_HIGH_WATER, value='0',
+            remark='账号已用最大编号').on_conflict_do_nothing(index_elements=[settings.c.key]))
+    recorded = connection.execute(select(settings.c.value).where(settings.c.key == USER_ID_HIGH_WATER)).scalar_one()
+    if not recorded or not recorded.isascii() or not recorded.isdecimal():
+        raise ValueError('账号编号记录异常，请核对后重试')
+    maximum = max(int(recorded), connection.execute(select(func.max(users.c.id))).scalar() or 0)
+    if allocate and user.id is None:
+        user.id = maximum + 1
+        if user.id > 2_147_483_647:
+            raise ValueError('账号编号超出移动端支持范围')
+    connection.execute(settings.update().where(settings.c.key == USER_ID_HIGH_WATER)
+        .values(value=str(max(maximum, user.id))))
+
+
+@event.listens_for(User, 'before_insert')
+def _allocate_user_id(mapper, connection, user):
+    _record_sqlite_user_id(connection, user, allocate=True)
+
+
+@event.listens_for(User, 'before_delete')
+def _retire_user_id(mapper, connection, user):
+    _record_sqlite_user_id(connection, user, allocate=False)

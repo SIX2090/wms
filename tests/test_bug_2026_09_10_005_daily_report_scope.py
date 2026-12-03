@@ -137,6 +137,8 @@ def client():
 
 
 def _get(c, **params):
+    if not any(key in params for key in ("warehouse_id", "warehouse_code", "warehouse")):
+        params["warehouse_id"] = 1
     resp = c.get(f"/api/mobile/report/daily_detail?{urlencode(params)}")
     return resp, resp.get_json()
 

@@ -247,6 +247,12 @@ def test_t5_row_fields_and_adjustment_status():
     client = _make_client()
     h = _bearer(client, "mo_me", "me")
     batch = _seed_batch("MO-CK-1", "A仓", status="pending")
+    from app import InventoryCheckItem
+    for mat, book, actual in ((m1, 100., 98.), (m2, 50., 50.)):
+        db.session.add(InventoryCheckItem(inventory_check_id=batch.id, material_id=mat.id,
+                                         system_stock=book, actual_stock=actual, difference=actual-book,
+                                         counted_by=me.id))
+    db.session.commit()
     _seed_scan("MO-CS-RICH", "A仓", me, check_id=batch.id,
                lines=[(m1, 100.0, 98.0), (m2, 50.0, 50.0)])
 

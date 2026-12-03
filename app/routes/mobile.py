@@ -581,7 +581,7 @@ def register_mobile_routes(app):
                     purpose='手机扫码入库',
                     warehouse=warehouse.name,
                     location=location,
-                    remark=remark or '手机端扫码提交',
+                    remark=remark,
                     status='completed',
                     operator_id=actor.id,
                     total_amount=round_money_product(quantity, price),
@@ -678,7 +678,7 @@ def register_mobile_routes(app):
                     warehouse=warehouse.name,
                     location=location,
                     purpose='手机扫码出库',
-                    remark=remark or '手机端扫码提交',
+                    remark=remark,
                     status='completed',
                     operator_id=actor.id,
                     total_amount=round_money_product(quantity, price),
@@ -1050,7 +1050,7 @@ def register_mobile_routes(app):
                     purpose='手机扫码入库（待确认）',
                     warehouse=warehouse.name,
                     location=location,
-                    remark=(req.remark or '手机端扫码提交，待确认')[:200],
+                    remark=(req.remark or '').strip()[:200],
                     status='pending',  # 草稿：暂不动库存，人工确认后才 add_stock
                     operator_id=actor.id,
                 )
@@ -1073,7 +1073,7 @@ def register_mobile_routes(app):
                     warehouse=warehouse.name,
                     location=location,
                     purpose='手机扫码出库（待确认）',
-                    remark=((req.remark or '').strip()[:200] or '手机端扫码提交，待确认'),
+                    remark=(req.remark or '').strip()[:200],
                     status='pending',  # 草稿：人工确认后才 deduct_stock
                     operator_id=actor.id,
                 )

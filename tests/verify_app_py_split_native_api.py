@@ -128,7 +128,8 @@ class TestNativeApiRegister:
             data={"username": "admin", "password": "admin"},
             content_type="application/x-www-form-urlencoded",
         )
-        resp = client.get("/api/mobile/dashboard")
+        assert client.get("/api/mobile/dashboard").status_code == 400
+        resp = client.get("/api/mobile/dashboard?warehouse_code=WHD")
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["status"] == "success", data

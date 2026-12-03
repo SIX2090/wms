@@ -128,6 +128,22 @@ class TestScanBatchDraft:
                 assert not orders
             assert app_module.StockTransaction.query.count() == 0
 
+    @pytest.mark.parametrize("mode", ["in", "out"])
+    @pytest.mark.parametrize("note", ["", "夜班领用"])
+    def test_user_remark_is_independent_of_scan_source(self, client, mode, note):
+        with app_module.app.app_context():
+            _seed_material("REMARK", "合成物料")
+        response = client.post("/mobile/api/scan_batch_draft", json={
+            "mode": mode, "warehouse": "默认仓", "remark": note,
+            "lines": [{"material_code": "REMARK", "quantity": 1}],
+        })
+        assert response.status_code == 200
+        with app_module.app.app_context():
+            model = app_module.InOrder if mode == "in" else app_module.OutOrder
+            order = db.session.get(model, response.get_json()["data"]["order_id"])
+            assert order.remark == note and order.purpose == ("手机扫码入库（待确认）" if mode == "in" else "手机扫码出库（待确认）")
+            assert order.status == "pending" and app_module.StockTransaction.query.count() == 0
+
     def test_batch_draft_in_generates_single_pending_order(self, client):
         with app_module.app.app_context():
             m1 = _seed_material("M001", "物料A", stock=0)

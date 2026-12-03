@@ -150,7 +150,7 @@ def test_and_def_08_login_and_profile_capabilities_respect_role_and_rollout_with
         assert pur_caps["direct_inbound"] is False
         assert pur_caps["direct_outbound"] is False
         assert pur_caps["stocktake"] is False
-        assert pur_caps["inbound_draft"] is True
+        assert pur_caps["inbound_draft"] is False
         assert pur_caps["document_ocr"] is False  # admin_only 下仍关闭
 
         # 2. 切换 AI 灰度为 all：仓管与采购按各自真实业务角色动态开启对应 AI 能力，只读角色仍受限
@@ -164,6 +164,7 @@ def test_and_def_08_login_and_profile_capabilities_respect_role_and_rollout_with
         assert wh_caps_all["assistant_chat"] is True
 
         _, pur_caps_all = login_and_profile("purchase")
+        assert pur_caps_all["inbound_draft"] is True
         assert pur_caps_all["document_ocr"] is True
         assert pur_caps_all["direct_inbound"] is False
         assert pur_caps_all["assistant_chat"] is False

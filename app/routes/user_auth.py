@@ -823,7 +823,7 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def delete_user():
         from flask_login import current_user
-        from app import (User, OperationLog, DISABLED_USER_STATUSES,
+        from app import (User, ApiToken, MobileApiRequest, OperationLog, DISABLED_USER_STATUSES,
                          _normalize_user_status, log_operation, api_error)
         data = request.get_json(silent=True) or {}
         ids = data.get('ids', [])
@@ -867,6 +867,7 @@ def register_user_auth_routes(app):
                 ('售后出库单', AfterSaleOutOrder.query.filter(AfterSaleOutOrder.operator_id.in_(ids)).count()),
                 ('工单领料单', ProductionRequisition.query.filter(ProductionRequisition.operator_id.in_(ids)).count()),
                 ('库存流水', StockTransaction.query.filter(StockTransaction.operator_id.in_(ids)).count()),
+                ('移动提交记录', MobileApiRequest.query.filter(MobileApiRequest.user_id.in_(ids)).count()),
                 ('审计记录', OperationAudit.query.filter(OperationAudit.user_id.in_(ids)).count()),
             ]
             blocking_refs = [f'{label} {count} 条' for label, count in doc_refs if count > 0]
@@ -877,9 +878,10 @@ def register_user_auth_routes(app):
                 }), 400
 
             deleted_names = [user.username for user in users_to_delete]
-            for user in users_to_delete:
-                db.session.delete(user)
             try:
+                ApiToken.query.filter(ApiToken.user_id.in_(ids)).delete(synchronize_session=False)
+                for user in users_to_delete:
+                    db.session.delete(user)
                 db.session.commit()
                 log_operation('删除用户', f'删除用户：{"、".join(deleted_names[:10])}', 'user')
             except Exception as e:

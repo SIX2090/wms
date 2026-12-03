@@ -142,6 +142,57 @@ def _mobile_media_capability_allowed(user, capability):
     return bool(decision.allowed and is_ai_capability_allowed_for_role(capability, role))
 
 
+def _recognized_inbound_draft_allowed(user):
+    from app import _ai_feature_enabled
+    return (getattr(user, 'role', None) in ('admin', 'warehouse', 'purchase')
+            and _mobile_media_capability_allowed(user, 'document_recognition')
+            and _ai_feature_enabled('ai_feature_drafts_enabled', True))
+
+
+def _recognized_inbound_draft_required(view):
+    from functools import wraps
+
+    @wraps(view)
+    def recognized_draft_access(user, *args, **kwargs):
+        from app import api_json_error
+        if not _recognized_inbound_draft_allowed(user):
+            return api_json_error('当前账号未开放识别入库草稿功能', 403)
+        return view(user, *args, **kwargs)
+
+    return recognized_draft_access
+
+
+def _batch_stocktake_totals(batch):
+    """Use the same first frozen balance and counted rows as desktop stocktake."""
+    from services.stocktake import stocktake_display_values
+    values = stocktake_display_values(batch.items)
+    totals = {}
+    for row in batch.items:
+        value = values[row.id]
+        if value['system_stock'] is not None:
+            totals[row.material_id] = {
+                'system_stock': value['system_stock'],
+                'actual_stock': value['count_total'],
+                'difference': value['difference'],
+            }
+    return totals
+
+
+def _report_bin_location(value, warehouse, enabled):
+    # Historical movement rows may put the warehouse name or code in the location field.
+    location = (value or '').strip()
+    return location if enabled and location not in {warehouse.name, warehouse.code} else ''
+
+
+def _mobile_account_instance(user):
+    # Older imported accounts may not have a creation time. Leave their identity unproven.
+    if user.created_at is None:
+        return None
+    from hashlib import sha256
+    identity = f'{user.id}:{user.created_at.isoformat(timespec="microseconds")}'
+    return sha256(identity.encode('ascii')).hexdigest()
+
+
 def _mobile_user_capabilities(user):
     """AND-DEF-08：按当前账号角色与真实 AI 灰度/开关计算客户端可见能力（只读，绝不放宽后端门禁）。"""
     from app import _ai_global_enabled
@@ -155,7 +206,9 @@ def _mobile_user_capabilities(user):
         'direct_outbound': is_warehouse_writer,
         'stocktake': is_warehouse_writer,
         'opening_stock_edit': is_warehouse_writer,
-        'inbound_draft': is_inbound_draft_writer,
+        'material_image_write': is_warehouse_writer,
+        'material_label_print': is_warehouse_writer,
+        'inbound_draft': _recognized_inbound_draft_allowed(user),
         'document_ocr': bool(is_inbound_draft_writer and _mobile_media_capability_allowed(user, 'document_recognition')),
         'object_recognize': bool(_mobile_media_capability_allowed(user, 'material_recognition')),
         'voice_out_draft': bool(is_warehouse_writer and _mobile_capability_allowed(user, 'voice_out_draft', drafts=True)),
@@ -1035,6 +1088,7 @@ def register_native_api_routes(app):
                 'expires_in': 7 * 24 * 60 * 60,
                 'user': {
                     'id': user.id,
+                    'account_instance': _mobile_account_instance(user),
                     'username': user.username,
                     'name': user.username,
                     'role': user.role,
@@ -1339,7 +1393,7 @@ def register_native_api_routes(app):
             receiver_text = (payload.get('receiver') or '').strip() or None
             picker_text = (payload.get('picker') or '').strip() or None
 
-            remark_input = (payload.get('remark') or '').strip()[:200] or 'Android原生端提交'
+            remark_input = (payload.get('remark') or '').strip()[:200]
             order = OutOrder(
                 order_no=generate_order_no('OU'),
                 date=date.today(),
@@ -1691,10 +1745,10 @@ def register_native_api_routes(app):
 
         返回 items 每行：
         - check_no / date / warehouse / status / remark / created_at；
-        - item_count / diff_count：明细条数与有差异条数（供列表直接展示）；
+        - item_count 为本次扫码条数，diff_count 为批次盘齐后有净差的物料种数；
         - batch_no / batch_status：关联 PC 批次单号与状态（待盘点/已完成）；
         - adjustment_status：调整草稿审核状态——pending（待审核）/
-          completed（已审核，库存已真实调整）/ 空串（批次未完成或无差异，
+          completed（已审核，库存已真实调整）/ cancelled（已撤回）/ 空串（批次未完成或无差异，
           尚未生成调整草稿）。INV-BATCH-001-E 后手机盘点不再独立生成草稿，
           故状态取批次（InventoryCheck）维度，与 PC「完成盘点」的口径一致。
         """
@@ -1748,7 +1802,7 @@ def register_native_api_routes(app):
         batches = {}
         if batch_ids:
             batches = {
-                b.id: b for b in InventoryCheck.query.filter(
+                b.id: b for b in InventoryCheck.query.options(selectinload(InventoryCheck.items)).filter(
                     InventoryCheck.id.in_(batch_ids)).all()
             }
         # 调整草稿按批次维度（source_type='check'）聚合，另兼容 INV-BATCH-001-E
@@ -1771,31 +1825,28 @@ def register_native_api_routes(app):
                           else adj_by_scan)
                 bucket.setdefault(order.source_id, []).append(order)
 
+        batch_diffs = {}
+        for batch_id, batch in batches.items():
+            differences = [row['difference'] for row in _batch_stocktake_totals(batch).values()]
+            batch_diffs[batch_id] = (None if not differences or None in differences else
+                                     sum(abs(diff) > STOCK_COMPARE_EPSILON for diff in differences))
         items = []
         for scan in rows:
             scan_adj = adj_by_scan.get(scan.id, [])
             batch = batches.get(scan.check_id) if scan.check_id else None
             batch_adj = adj_by_batch.get(scan.check_id, []) if scan.check_id else []
-            linked_adj = scan_adj or batch_adj
+            linked_adj = batch_adj if batch else scan_adj
             if any(o.status == 'pending' for o in linked_adj):
                 adjustment_status = 'pending'
             elif linked_adj and any(o.status == 'completed' for o in linked_adj):
                 adjustment_status = 'completed'
+            elif any(o.status == 'cancelled' for o in linked_adj):
+                adjustment_status = 'cancelled'
             else:
                 adjustment_status = ''
 
-            item_count = 0
-            diff_count = 0
-            try:
-                # 差异判定阈值必须与 PC 端一致（STOCK_COMPARE_EPSILON），
-                # 否则同一批盘点数据在手机端与电脑端显示的差异条数会不同。
-                for it in (scan.items or []):
-                    item_count += 1
-                    if abs(it.difference or 0) > STOCK_COMPARE_EPSILON:
-                        diff_count += 1
-            except Exception:
-                app.logger.exception('Android stocktake list item count failed')
-
+            item_count = len(scan.items)
+            diff_count = batch_diffs.get(scan.check_id)
             items.append({
                 'id': scan.id,
                 'check_no': scan.check_no or '',
@@ -1838,10 +1889,9 @@ def register_native_api_routes(app):
         可见范围与列表同口径：仅本人（operator_id == 当前登录用户）记录；
         不存在与他人记录同样回 404，不暴露记录是否存在。
 
-        返回 items 每行：material_code / material_name / spec / brand / unit /
-        area / system_stock（账面）/ actual_stock（实盘）/ difference /
-        is_diff（|difference| > STOCK_COMPARE_EPSILON，与 PC 口径一致）。
-        差异行排在前面——下钻的第一诉求就是对差异。
+        items 列出该次扫码的物料、规格、区域、单位与实盘。挂批次的记录另用
+        batch_totals 展示同物料的冻结、实盘合计以及净差，未盘齐的量保留空值。
+        历史独立扫码记录可回看该记录当时保存的账面与差异。
         """
         from sqlalchemy.orm import joinedload, selectinload
         from app import (STOCK_COMPARE_EPSILON, InventoryCheckScan, InventoryCheckScanItem,
@@ -1858,9 +1908,16 @@ def register_native_api_routes(app):
             return api_json_error('盘点记录不存在', 404)
 
         items = []
+        batch_totals = _batch_stocktake_totals(scan.batch) if scan.batch else {}
+        material_totals = {}
         for it in (scan.items or []):
             material = it.material
-            diff = it.difference or 0
+            if it.material_id in batch_totals:
+                material_totals[it.material_id] = {
+                    'material_code': material.code if material else '',
+                    'material_name': material.name if material else '',
+                    **batch_totals[it.material_id],
+                }
             items.append({
                 'material_code': material.code if material else '',
                 'material_name': material.name if material else '',
@@ -1869,13 +1926,12 @@ def register_native_api_routes(app):
                 'unit': (material.unit.name
                          if material and material.unit else ''),
                 'area': it.area or '',
-                'system_stock': it.system_stock or 0,
+                'system_stock': None if scan.check_id else it.system_stock,
                 'actual_stock': it.actual_stock or 0,
-                'difference': diff,
-                'is_diff': abs(diff) > STOCK_COMPARE_EPSILON,
+                'difference': None if scan.check_id else it.difference,
+                'is_diff': not scan.check_id and abs(it.difference or 0) > STOCK_COMPARE_EPSILON,
             })
-        # 差异行优先（对账先看差异），其余按编码稳定排序
-        items.sort(key=lambda row: (not row['is_diff'], row['material_code']))
+        items.sort(key=lambda row: (not row['is_diff'], row['material_code'], row['area']))
 
         return api_json_success({
             'id': scan.id,
@@ -1885,6 +1941,7 @@ def register_native_api_routes(app):
             'status': scan.status or '',
             'remark': scan.remark or '',
             'items': items,
+            'batch_totals': list(material_totals.values()),
         })
 
     @app.route('/api/mobile/dashboard')
@@ -1896,7 +1953,7 @@ def register_native_api_routes(app):
         BUG-2026-09-10-010：多仓用户（4 个以上仓库）反馈首页"今日入库/出库"数字
         明显偏小甚至为 0——首页此前不带仓库参数、服务端一律回退默认仓库，录在其他
         仓的单据全部不计入。现与每日报表（BUG-2026-09-10-009）口径统一：
-        - warehouse_id / warehouse_code / warehouse → 指定仓库（缺省回退默认仓库，
+        - warehouse_id / warehouse_code / warehouse → 指定仓库（缺省提示选择仓库，
           AGENTS.md 仓库必填）
         - 显式传 `all` → 全部仓库汇总（用户主动跨仓，不是"未指定仓库"，不违反必填）
         """
@@ -1915,7 +1972,7 @@ def register_native_api_routes(app):
         if all_warehouses:
             warehouse, wh_err = None, None
         else:
-            warehouse, wh_err = resolve_request_warehouse(request.args)
+            warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
             if wh_err:
                 return api_json_error(wh_err, 400)
         warehouse_name = (warehouse.name or '') if warehouse else ''
@@ -2078,7 +2135,7 @@ def register_native_api_routes(app):
                          normalize_stock_quantity, resolve_request_warehouse,
                          round_to_2_decimals)
         # BUG-2026-08-12-004：仓库必填
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
             return api_json_error(wh_err, 400)
         keyword = (request.args.get('keyword') or request.args.get('kw') or '').strip()
@@ -2249,7 +2306,7 @@ def register_native_api_routes(app):
                          inventory_alert_enabled, normalize_stock_quantity,
                          resolve_request_warehouse)
         # BUG-2026-08-12-004：仓库必填
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
             return api_json_error(wh_err, 400)
         if not inventory_alert_enabled():
@@ -2543,7 +2600,7 @@ def register_native_api_routes(app):
         供手机端报表页使用：
         - type=purchase_in  → 当日采购入库单明细
         - type=requisition  → 当日领料单明细
-        - warehouse_id / warehouse_code / warehouse → 指定仓库（缺省回退默认仓库，
+        - warehouse_id / warehouse_code / warehouse → 指定仓库（缺省提示选择仓库，
           AGENTS.md 仓库必填）；显式传 `all` 表示**全部仓库汇总**（用户主动跨仓，
           不是"未指定仓库"，不违反仓库必填规则）
         仅统计已完成单据；汇总基于全集（不受分页影响）。
@@ -2566,7 +2623,7 @@ def register_native_api_routes(app):
         if all_warehouses:
             warehouse, wh_err = None, None
         else:
-            warehouse, wh_err = resolve_request_warehouse(request.args)
+            warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
             if wh_err:
                 return api_json_error(wh_err, 400)
 
@@ -3065,6 +3122,8 @@ def register_native_api_routes(app):
 
         from app import TRANSACTION_TYPE_LABELS
         out_order_labels = _ledger_out_order_labels(page_rows)
+        from app import location_management_enabled
+        locations_enabled = location_management_enabled()
         items = []
         for t, txn_date, incoming, outgoing in page_entries:
             m = t.material
@@ -3089,11 +3148,12 @@ def register_native_api_routes(app):
                 'quantity': round_to_2_decimals(q),
                 'direction': 'in' if incoming != 0 else ('out' if outgoing != 0 else 'zero'),
                 'operator': t.operator.username if t.operator else '',
-                'location': t.location or '',
+                'location': _report_bin_location(t.location, warehouse, locations_enabled),
                 'remark': t.remark or '',
             })
 
         return api_json_success({
+            'location_management_enabled': locations_enabled,
             'warehouse': {
                 'id': warehouse.id,
                 'name': warehouse.name or '',
@@ -3219,6 +3279,8 @@ def register_native_api_routes(app):
         page_rows = txn_rows[(page - 1) * page_size: page * page_size]
         total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
 
+        from app import location_management_enabled
+        locations_enabled = location_management_enabled()
         items = []
         for row in page_rows:
             # AND-DEF-04 / 2026-12-03 业务决定：保留原业务方向有符号流水（如入库更正 -2 归属 in_quantity=-2、out_quantity=0），
@@ -3236,7 +3298,7 @@ def register_native_api_routes(app):
                 'quantity': round(signed_qty, 4),
                 'balance_quantity': round(row.get('balance_quantity') or 0, 4),
                 'operator': row.get('operator') or '',
-                'location': row.get('location') or '',
+                'location': _report_bin_location(row.get('location'), warehouse, locations_enabled),
                 'remark': row.get('remark') or '',
             })
 
@@ -3244,6 +3306,7 @@ def register_native_api_routes(app):
         warehouse_stock = get_warehouse_stock_quantities(warehouse).get(material.id, 0.0)
 
         data = {
+            'location_management_enabled': locations_enabled,
             'warehouse': {'id': warehouse.id, 'name': warehouse.name or '',
                           'code': warehouse.code or ''},
             'material': {
@@ -3284,6 +3347,7 @@ def register_native_api_routes(app):
 
         return api_json_success({
             'id': user.id,
+            'account_instance': _mobile_account_instance(user),
             'username': user.username,
             'name': user.username,
             'role': user.role,
@@ -3445,8 +3509,8 @@ def register_native_api_routes(app):
                          get_bearer_user,
                          normalize_stock_quantity, resolve_request_warehouse,
                          round_to_2_decimals)
-        # BUG-2026-08-12-004：仓库必填——未传参时带入默认仓库，无默认仓库返回 400
-        warehouse, wh_err = resolve_request_warehouse(request.args)
+        # BUG-2026-08-12-004：仓库必填——查询缺少仓库参数时返回 400
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
             return api_json_error(wh_err, 400)
         keyword = (request.args.get('keyword') or '').strip()
@@ -3762,6 +3826,7 @@ def register_native_api_routes(app):
     @app.route('/api/mobile/inbound_draft', methods=['POST'])
     @csrf.exempt
     @api_role_required('warehouse', 'purchase')
+    @_recognized_inbound_draft_required
     @mobile_api_idempotent('inbound_draft')
     def native_api_inbound_draft(user):
         """移动端识别单据确认后生成入库草稿（status=pending）。
@@ -4211,7 +4276,7 @@ def register_native_api_routes(app):
                 warehouse=warehouse.name,
                 location=location,
                 purpose='语音建单（待确认）',
-                remark=((req.remark or '').strip()[:200] or (f'语音建单：{parsed["raw"]}'[:200])),
+                remark=(req.remark or '').strip()[:200],
                 picker=(req.picker or '').strip()[:50] or None,
                 status='pending',  # 草稿：人工确认后才 deduct_stock
                 operator_id=user.id,

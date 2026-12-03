@@ -758,7 +758,10 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
     if not material:
         return False, '物料不存在'
     delta = delta or 0
-    actor = {'operator_id': operator_id} if operator_id is not None else {}
+    movement_options = {'operator_id': operator_id} if operator_id is not None else {}
+    locations_enabled = location_management_enabled()
+    if locations_enabled and (location or '').strip():
+        movement_options['location'] = location.strip()
     if delta > 0:
         ok, err = add_stock(
             material, delta,
@@ -767,7 +770,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
             reference_id=reference_id,
             remark=remark,
             warehouse=warehouse,
-            **actor,
+            **movement_options,
         )
         if not ok:
             return False, err or '库存增加失败'
@@ -779,7 +782,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
             reference_id=reference_id,
             remark=remark,
             warehouse=warehouse,
-            **actor,
+            **movement_options,
         )
         if not ok:
             return False, err
@@ -788,7 +791,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
 
     # ②库位账同步：仅在开启库位管理时写；delta 同号（入正出负），
     # update_location_inventory 内部按正负自动分发 add/deduct 原语。
-    if location_management_enabled():
+    if locations_enabled:
         loc_key = (location or '').strip() or (_stock_location_from_warehouse(warehouse) or '')
         if loc_key:
             loc_ok, loc_err = update_location_inventory(

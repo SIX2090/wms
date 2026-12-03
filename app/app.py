@@ -5208,7 +5208,7 @@ def _stock_location_from_warehouse(warehouse):
     return txt or None
 
 
-def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None):
+def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None):
     """原子扣减库存：用条件 UPDATE 保证并发安全。
     返回 (是否成功, 错误信息, material 对象)。
     仅容忍 STOCK_COMPARE_EPSILON 内的浮点尾差；条件 UPDATE 仍原子校验，并发冲突下 rowcount==0，
@@ -5265,7 +5265,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             material_id=material_id,
             transaction_type=transaction_type,
             quantity=-qty,
-            location=_stock_location_from_warehouse(warehouse),
+            location=location or _stock_location_from_warehouse(warehouse),
             # B-2026-08-27：写入端统一落 warehouse_id（外键精确匹配），
             # 历史行由 backfill_stock_txn_warehouse_id() 幂等回填。
             warehouse_id=warehouse_id,
@@ -5276,7 +5276,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
         ))
     return True, '', mat
 
-def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None):
+def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None):
     """增加库存，返回(是否成功, 错误信息)。
 
     BUG-2026-08-16-006：新增 warehouse 参数，写流水时把仓库名写入
@@ -5305,7 +5305,7 @@ def add_stock(material, quantity, transaction_type=None, reference_type=None, re
             material_id=material.id,
             transaction_type=transaction_type,
             quantity=qty,
-            location=_stock_location_from_warehouse(warehouse),
+            location=location or _stock_location_from_warehouse(warehouse),
             # B-2026-08-27：写入端统一落 warehouse_id（外键精确匹配）。
             warehouse_id=warehouse_id,
             reference_type=reference_type or '',
@@ -7832,6 +7832,7 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
         'id': material.id,
         'code': material.code or '',
         'name': material.name or '',
+        'status': material.status or 'active',
         'brand': material.brand or '',
         'spec': material.spec or '',
         'storage_location': getattr(material, 'storage_location', None) or '',
@@ -7957,13 +7958,25 @@ def _in_order_detail_payload(order):
 
 def _out_order_payload(order):
     """Build mobile-friendly outbound order payload."""
+    from routes.out_order import _out_order_party_label
+    label = _out_order_party_label(order.business_type)
+    department = order.department.name if order.department else ''
+    if label == '领料部门':
+        party_type = '部门'
+        department = department or order.customer or ''
+        party = department
+    else:
+        party_type = label
+        party = (order.supplier.name if label == '供应商' and order.supplier else order.customer) or ''
     return {
         'id': order.id,
         'order_no': order.order_no,
         'date': order.date.isoformat() if order.date else '',
         'business_type': order.business_type or '',
         'warehouse': order.warehouse or '',
-        'department': order.department.name if order.department else (order.customer or ''),
+        'department': department if party_type == '部门' else '',
+        'party_type': party_type,
+        'party_name': party,
         'status': order.status or '',
         'total_amount': round_to_2_decimals(order.total_amount or 0),
         'operator': order.operator.username if order.operator else '',
@@ -8795,7 +8808,11 @@ def _bulk_delete_model(model_cls):
 def _bulk_delete_model_required(model_cls, label):
     """关键账务表删除：失败立即回滚并中止初始化，绝不允许"①已归零、③还在"。"""
     try:
-        return model_cls.query.delete(synchronize_session=False)
+        query = model_cls.query
+        if model_cls is SystemSetting:
+            from models.core import USER_ID_HIGH_WATER
+            query = query.filter(SystemSetting.key != USER_ID_HIGH_WATER)
+        return query.delete(synchronize_session=False)
     except Exception as exc:
         db.session.rollback()
         raise RuntimeError(f'清理 {label} 失败，已中止初始化: {exc}') from exc
@@ -28070,10 +28087,20 @@ def material_info_api():
     if _wh_raw:
         _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw)
         if _wh_err: return api_json_error(_wh_err, 400)
+    data = api_material_payload(material, warehouse=_wh_obj)
+    check_id = request.values.get('check_id', type=int)
+    if check_id and _wh_obj is not None:
+        actor = current_user if current_user.is_authenticated else get_bearer_user()
+        if actor and actor.role in ('warehouse', 'admin'):
+            data['existing_check_line'] = db.session.query(InventoryCheckItem.id).join(InventoryCheck).filter(
+                InventoryCheck.id == check_id, InventoryCheck.status == 'pending',
+                _warehouse_document_match_clause(InventoryCheck.warehouse, _wh_obj),
+                InventoryCheckItem.material_id == material.id,
+            ).first() is not None
     return jsonify({
         'status': 'success',
         'success': True,
-        'data': api_material_payload(material, warehouse=_wh_obj)
+        'data': data
     })
 
 @app.route('/debug/in_order/<order_no>')

@@ -123,6 +123,7 @@ def client():
 
 
 def _get(c, **params):
+    params.setdefault("warehouse_code", "WH01")
     from urllib.parse import urlencode
     resp = c.get(f"/api/mobile/report/daily_detail?{urlencode(params)}")
     return resp, resp.get_json()

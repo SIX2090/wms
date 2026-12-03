@@ -161,10 +161,11 @@ class _BaseScope:
 
 
 class TestMobileWarehouseScope(_BaseScope):
-    def test_dashboard_scoped_to_default_warehouse(self):
-        """无仓库参数且存在默认仓库 A 时，dashboard 只统计仓库 A。"""
+    def test_dashboard_scoped_to_selected_default_warehouse(self):
+        """显式选择默认仓库 A 时，dashboard 只统计仓库 A。"""
         client = self._setup()
-        resp = client.get("/api/mobile/dashboard")
+        assert client.get("/api/mobile/dashboard").status_code == 400
+        resp = client.get("/api/mobile/dashboard?warehouse_code=WHA")
         assert resp.status_code == 200, resp.get_data(as_text=True)
         data = resp.get_json()["data"]
         assert data["today_in_orders"] == 1  # IN-A1（B 仓的完成单不计）
@@ -279,10 +280,11 @@ class TestMobileWarehouseScope(_BaseScope):
         assert resp.status_code == 200
         assert resp.get_json()["data"]["items"] == []
 
-    def test_opening_stock_scoped_to_default_warehouse(self):
+    def test_opening_stock_scoped_to_selected_default_warehouse(self):
         """期初库存 GET 无参数时必须按默认仓库过滤。"""
         client = self._setup()
-        resp = client.get("/api/opening_stock")
+        assert client.get("/api/opening_stock").status_code == 400
+        resp = client.get("/api/opening_stock?warehouse_code=WHA")
         assert resp.status_code == 200
         items = resp.get_json()["data"]["items"]
         assert {item["material_code"] for item in items} == {"M001"}, items

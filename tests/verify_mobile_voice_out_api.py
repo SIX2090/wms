@@ -208,6 +208,7 @@ def test_t5_create_draft_does_not_touch_stock():
         order = OutOrder.query.filter_by(order_no=data["order_no"]).first()
         assert order is not None
         assert order.status == "pending", "必须是 pending 草稿"
+        assert order.remark == "" and order.purpose == "语音建单（待确认）"
         # 库存与流水都不得变化（草稿不扣库存）
         after = Material.query.filter_by(code="M001").first().stock
         assert after == before, "草稿不得改库存"

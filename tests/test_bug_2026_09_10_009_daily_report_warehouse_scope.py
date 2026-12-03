@@ -135,8 +135,10 @@ class TestDailyReportWarehouseScope:
         assert rows == {"IN-A-01": "材料仓", "IN-B-01": "成品仓",
                         "IN-B-02": "成品仓", "IN-C-01": "五金仓"}
 
-    def test_t4_default_warehouse_when_omitted(self, client):
-        _, body = _get(client, type="purchase_in", date=TODAY.isoformat())
+    def test_t4_default_warehouse_must_be_selected(self, client):
+        missing, _ = _get(client, type="purchase_in", date=TODAY.isoformat())
+        assert missing.status_code == 400
+        _, body = _get(client, type="purchase_in", date=TODAY.isoformat(), warehouse_id=1)
         data = body["data"]
         assert data["warehouse"] == "材料仓", "不传仓库仍回退默认仓（旧 App 行为不变）"
         assert {row["order_no"] for row in data["items"]} == {"IN-A-01"}
@@ -159,5 +161,5 @@ class TestDailyReportWarehouseScope:
         _, body = _get(client, type="purchase_in", date=TODAY.isoformat(),
                        warehouse_id="all")
         assert body["data"]["diagnostics"]["pending_orders"] == 1
-        _, body_default = _get(client, type="purchase_in", date=TODAY.isoformat())
+        _, body_default = _get(client, type="purchase_in", date=TODAY.isoformat(), warehouse_id=1)
         assert body_default["data"]["diagnostics"]["pending_orders"] == 0

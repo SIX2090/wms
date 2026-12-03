@@ -161,8 +161,10 @@ class TestDashboardWarehouseScope:
         assert data["pending_in_orders"] == 2
         assert data["pending_out_orders"] == 1
 
-    def test_t4_default_warehouse_when_omitted(self, client):
-        _, body = _get(client)
+    def test_t4_default_warehouse_must_be_selected(self, client):
+        missing, _ = _get(client)
+        assert missing.status_code == 400
+        _, body = _get(client, warehouse_id=1)
         data = body["data"]
         assert data["today_in_orders"] == 1, "缺省应回退默认仓（材料仓）"
         assert data["warehouse"] == "材料仓"
