@@ -11,6 +11,8 @@ import com.factory.wms.data.model.OpeningStockUpdateRequest
 import com.factory.wms.data.model.QuantityDraft
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.data.repository.WmsRepository
+import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+import com.factory.wms.ui.viewmodel.scan.scanMaterialWarning
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -36,6 +38,7 @@ data class OpeningStockUiState(
     val date: String = LocalDate.now().toString(),
     // 扫码/手动录入的行，按物料合并
     val lines: List<OpeningStockLine> = emptyList(),
+    val materialWarnings: Map<String, String> = emptyMap(),
     val quantityDrafts: Map<String, QuantityDraft> = emptyMap(),
     // AI-MOB-ADD-KEYWORD-01：「添加期初物料」弹窗的关键词模糊候选
     // （与查库存同口径：名称/规格/品牌都能搜）
@@ -147,24 +150,22 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
         )
     }
 
-    /**
-     * 校验扫码得到的编码是否命中建档物料（AI-MOB-SCAN-UX-01）。
-     *
-     * 用途：给期初建账扫码的声音/震动反馈判成功还是失败。
-     * 与 [ScanViewModel.materialExists] 同语义：网络异常时返回 true ——
-     * 断网时不该把「查不到」误报成「物料不存在」。
-     * 期初建账是全局口径，不带仓库（与 [searchMaterialSuggestions] 一致）。
-     */
-    suspend fun materialExists(code: String): Boolean {
-        return try {
-            val exact = repository.getMaterialInfo(code)
-            if (exact.isSuccess) return true
-            val fuzzy = repository.searchMaterial(code)
-            fuzzy.getOrNull()?.isNotEmpty() ?: true
-        } catch (e: Exception) {
-            // 网络/服务异常 → 不拦截，交由提交环节暴露问题
-            true
-        }
+    /** 期初按精确档案登记实际余额，包含已停用物料。 */
+    internal suspend fun checkScanInput(code: String): String? {
+        val warehouse = _uiState.value.selectedWarehouse?.code ?: return "请先选择仓库"
+        val owner = RetrofitClient.sessionSnapshot()
+        val result = repository.getMaterialInfo(code, warehouse)
+        currentCoroutineContext().ensureActive()
+        val current = _uiState.value
+        if (owner.generation != RetrofitClient.sessionSnapshot().generation ||
+            current.selectedWarehouse?.code != warehouse || current.isLoading) return "作业状态已变化，请重新录入"
+        val warning = scanMaterialWarning(code, result, openingBalance = true)
+        val previous = current.materialWarnings[code]
+        val chosen = if (warning == MATERIAL_PENDING && previous != null &&
+            current.lines.any { it.materialCode == code }) previous else warning
+        _uiState.value = current.copy(materialWarnings = if (chosen == null) current.materialWarnings - code
+            else current.materialWarnings + (code to chosen), error = chosen?.takeUnless { it == MATERIAL_PENDING })
+        return chosen
     }
 
     fun clearError() {
@@ -175,6 +176,22 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
         _uiState.value = _uiState.value.copy(success = null)
     }
 
+    private var homeWarehouseId: String? = null
+
+    fun useHomeWarehouse(id: String?) {
+        homeWarehouseId = id
+        val state = _uiState.value
+        if (id == null || state.lines.isNotEmpty()) return
+        val target = state.warehouses.firstOrNull { it.id?.toString() == id }
+        if (target != null && target.id != state.selectedWarehouse?.id) selectWarehouse(target)
+        if (target == null && state.selectedWarehouse != null) {
+            builtLoadJob?.cancel()
+            builtLoadVersion++
+            _uiState.value = state.copy(selectedWarehouse = null, builtItems = emptyList(), builtTotal = 0,
+                builtQuantity = 0.0, editingItem = null, builtFirstLoad = true)
+        }
+    }
+
     fun loadWarehouses() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(warehousesLoading = true, error = null)
@@ -183,6 +200,7 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
                 onSuccess = { warehouses ->
                     val selected = _uiState.value.selectedWarehouse
                     val first = if (selected != null) warehouses.singleOrNull { it.code == selected.code }
+                        else if (homeWarehouseId != null) warehouses.singleOrNull { it.id?.toString() == homeWarehouseId }
                         else warehouses.singleOrNull { it.isDefault }
                     _uiState.value = _uiState.value.copy(
                         warehousesLoading = false,
@@ -207,6 +225,10 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
 
     fun selectWarehouse(warehouse: WarehouseDto) {
         val changed = _uiState.value.selectedWarehouse?.id != warehouse.id
+        if (changed && _uiState.value.selectedWarehouse != null && _uiState.value.lines.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "期初清单已锁定原仓，请先提交或清空清单后换仓")
+            return
+        }
         _uiState.value = _uiState.value.copy(selectedWarehouse = warehouse)
         if (changed) {
             builtLoadJob?.cancel(); builtLoadVersion++
@@ -341,7 +363,8 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun clearLines() {
-        _uiState.value = _uiState.value.copy(lines = emptyList(), quantityDrafts = emptyMap())
+        _uiState.value = _uiState.value.copy(lines = emptyList(), quantityDrafts = emptyMap(), materialWarnings = emptyMap())
+        useHomeWarehouse(homeWarehouseId)
     }
 
     // ==================================================================
@@ -536,6 +559,11 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
 
     fun submit() {
         val state = _uiState.value
+        val bad = state.lines.firstOrNull { state.materialWarnings[it.materialCode]?.let { warning -> warning != MATERIAL_PENDING } == true }
+        if (bad != null) {
+            _uiState.value = state.copy(error = "${bad.materialCode} ${state.materialWarnings[bad.materialCode]}，请核对后提交")
+            return
+        }
         if (state.quantityDrafts.isNotEmpty()) {
             _uiState.value = state.copy(error = "请先确定或取消正在修改的数量")
             return

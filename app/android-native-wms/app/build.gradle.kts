@@ -63,8 +63,9 @@ android {
         // 3.9.50(74): retain native print request IDs across retries.
         // 3.9.56(80): Android 现场审计三批修复（生产角色直出拦截、三表入库更正与漏仓校验、AI草稿供应商与出库备注、三态清晰区分、按角色/AI灰度显隐、稳定userId草稿隔离与旧草稿迁移）。
         // 3.9.57(81): 递增版本号以触发应用内稳定通道覆盖升级（含日报非空仓参收紧 AUD-001b 与台账入/出库更正标签 AUD-011b）。
-        versionCode = 81
-        versionName = "3.9.57"
+        // 现场作业、账号隔离和补传回执；此版本仅验收构建。
+        versionCode = 82
+        versionName = "3.9.58"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

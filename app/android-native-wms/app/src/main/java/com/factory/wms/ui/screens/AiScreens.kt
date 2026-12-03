@@ -1,5 +1,7 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -1234,14 +1236,17 @@ fun StocktakeRecognizeScreen(
                                 location_code = scanViewModel.uiState.value.selectedLocation.ifBlank { null },
                                 material_name = selected?.name, material_spec = selected?.spec,
                                 material_brand = selected?.brand, material_unit = selected?.unit)
-                            val previous = scanViewModel.existingLineQuantity(code, line.location_code)
-                            if (previous != null) {
-                                duplicateError = null
-                                duplicateLine = line to previous
-                            } else {
-                                scanViewModel.addScanLine(line)
-                                if (scanViewModel.existingLineQuantity(code, line.location_code) == qty) onBack()
-                                else coroutineScope.launch {
+                            coroutineScope.launch {
+                                val warning = scanViewModel.checkScanInput(code, scanState.selectedCheckOrder?.id)
+                                val previous = scanViewModel.existingLineQuantity(code, line.location_code)
+                                if (warning != null && warning != MATERIAL_PENDING) {
+                                    snackbarHostState.showSnackbar(warning)
+                                } else if (previous != null) {
+                                    duplicateError = null
+                                    duplicateLine = line to previous
+                                } else if (scanViewModel.addScanLine(line)) {
+                                    onBack()
+                                } else {
                                     snackbarHostState.showSnackbar(scanViewModel.uiState.value.error ?: "未能加入清单，请核对后重试")
                                 }
                             }

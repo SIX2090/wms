@@ -81,7 +81,11 @@ def test_all_four_entry_points_share_add_scan_line():
     assert SCAN_SCREENS.count("viewModel.addCameraScanLine(barcode,") == 2
     camera = SCAN_VM.split("fun addCameraScanLine(", 1)[1].split("private fun quantityDraftKey", 1)[0]
     assert "return addScanLine(ScanLine(" in camera and "quantity = 1.0" in camera
-    assert SCAN_SCREENS.count("viewModel.addScanLine(") >= 3
+    for screen in ("InboundScreen", "OutboundScreen"):
+        manual = SCAN_SCREENS.split("fun " + screen + "(", 1)[1].split("onManualAdd = {", 1)[1].split("onScanBarcode", 1)[0]
+        assert "viewModel.checkAndAddScanLine(" in manual
+    checked = SCAN_VM.split("suspend fun checkAndAddScanLine(", 1)[1].split("\n    }", 1)[0]
+    assert checked.index("checkScanInput(") < checked.index("addScanLine(line)")
     stocktake = SCAN_SCREENS.split("fun StocktakeScreen(", 1)[1]
     assert "addOrConfirmStocktakeLine(" in stocktake and "viewModel.addScanLine(line)" in stocktake
 

@@ -21,7 +21,8 @@ data class InOutDetailReportData(
     @SerializedName("total") val total: Int,
     @SerializedName("page") val page: Int,
     @SerializedName("page_size") val pageSize: Int,
-    @SerializedName("total_pages") val totalPages: Int
+    @SerializedName("total_pages") val totalPages: Int,
+    @SerializedName("location_management_enabled") val locationManagementEnabled: Boolean? = null
 )
 
 data class InOutDetailWarehouse(
@@ -57,5 +58,6 @@ data class InOutDetailItem(
     @SerializedName("direction") val direction: String? = null,
     @SerializedName("operator") val operator: String? = null,
     @SerializedName("location") val location: String? = null,
-    @SerializedName("remark") val remark: String? = null
+    @SerializedName("remark") val remark: String? = null,
+    @SerializedName("business_date") val businessDate: String? = null
 )

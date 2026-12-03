@@ -164,6 +164,74 @@ class ScanQuantityEditTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `warehouse is locked by restored receipt and release requires clearing lines`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            vm.viewModelScope.cancel()
+            vm = ScanViewModel(ApplicationProvider.getApplicationContext<Application>())
+            restoreDraft("inbound", "http://127.0.0.1:9/")
+            val alternate = WarehouseDto(id = 2, code = "WH02", name = "二仓")
+            val original = vm.uiState.value
+            assertTrue(original.success.orEmpty().contains("主仓"))
+            vm.selectWarehouse(alternate)
+            assertEquals("WH01", vm.uiState.value.selectedWarehouse?.code)
+            assertEquals(original.scanLines, vm.uiState.value.scanLines)
+            vm.clearScanLines()
+            vm.selectWarehouse(alternate)
+            assertEquals("WH02", vm.uiState.value.selectedWarehouse?.code)
+        } finally {
+            closeWmsTestViewModels(listOf(vm))
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `empty sheet inherits home and archive rejection marks existing line and prevents submission`() = runBlocking {
+        val a = WarehouseDto(1, "WH01", "甲仓", isDefault = true)
+        val b = WarehouseDto(2, "WH02", "乙仓")
+        seedState(ScanUiState(warehouses = listOf(a, b), selectedWarehouse = a))
+        vm.useHomeWarehouse("2")
+        assertEquals(b, vm.uiState.value.selectedWarehouse)
+        val row = line(3.0)
+        assertTrue(vm.addScanLine(row))
+        var requestedWarehouse: String? = null
+        val warning = vm.checkScanInput(row.material_code) { code, warehouse, check ->
+            requestedWarehouse = warehouse
+            assertEquals("M001", code)
+            assertNull(check)
+            Result.failure(IllegalArgumentException("物料已停用"))
+        }
+        assertEquals("WH02", requestedWarehouse)
+        assertEquals("物料已停用", warning)
+        assertEquals(warning, vm.uiState.value.materialWarnings["M001"])
+        vm.submitInbound()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.uiState.value.error.orEmpty().contains("问题行"))
+        assertEquals(3.0, vm.uiState.value.totalQuantity, 0.0)
+        assertNull(vm.uiState.value.success)
+    }
+
+    @Test fun `archive review fills missing identity on restored stocktake line without altering quantity`() = runBlocking {
+        val oldLine = ScanLine("M001", 0.0)
+        seedState(ScanUiState(scanLines = listOf(oldLine),
+            selectedWarehouse = WarehouseDto(2, "B", "乙仓"), selectedCheckOrder = CheckOrderDto(4, "PD-4")))
+        val archived = com.google.gson.Gson().fromJson(
+            """{"code":"M001","name":"轴承","spec":"6205","unit":"套","status":"inactive","existing_check_line":true}""",
+            MaterialDto::class.java)
+        assertNull(vm.checkScanInput("M001", 4) { _, wh, id ->
+            assertEquals("B", wh)
+            assertEquals(4L, id)
+            Result.success(archived)
+        })
+        val reviewed = vm.uiState.value.scanLines.single()
+        assertEquals("6205", reviewed.material_spec)
+        assertEquals("套", reviewed.material_unit)
+        assertEquals("轴承", reviewed.material_name)
+        assertEquals(0.0, reviewed.quantity, 0.0)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun assertEditDraftRoundTrip(operation: String) = runBlocking {
         // DataStore 的 edit transform 使用调用方上下文。测试主线程不能被
         // runBlocking 阻住：Main 使用可立即恢复的替身，逐项隔离作业。
@@ -330,9 +398,12 @@ class ScanQuantityEditTest {
     @Test fun `stocktake draft keeps display units without adding fields to request lines`() = runBlocking {
         val withUnit = line().copy(material_unit = "包")
         val key = repository.stocktakeDraftKey()
-        repository.saveStocktakeDraft(StocktakeDraft(lines = listOf(withUnit), materialUnits = mapOf("4:M0011:A" to "包")), key)
+        repository.saveStocktakeDraft(StocktakeDraft(lines = listOf(withUnit), materialUnits = mapOf("4:M0011:A" to "包"),
+            materialSpecs = mapOf("M001" to "608"), materialNames = mapOf("M001" to "轴承")), key)
         val draft = repository.loadStocktakeDraft(key)!!
         assertEquals("包", draft.materialUnits?.get("4:M0011:A"))
+        assertEquals("608", draft.materialSpecs?.get("M001"))
+        assertEquals("轴承", draft.materialNames?.get("M001"))
         assertNull(draft.lines.single().material_unit)
         assertFalse(JsonParser.parseString(com.google.gson.Gson().toJson(draft.lines.single())).asJsonObject.has("material_unit"))
     }
@@ -374,6 +445,7 @@ class ScanQuantityEditTest {
         server.start()
         try {
             restoreDraft(operation, server.url("/").toString())
+            if (operation == "outbound") vm.onOutboundRemarkChange("夜班领用")
             assertTrue(vm.updateScanLineQuantity(vm.uiState.value.scanLines.single(), 12.5))
             if (operation == "outbound") server.enqueue(response()) // 预检
             server.enqueue(response())
@@ -390,6 +462,7 @@ class ScanQuantityEditTest {
                 val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject
                 assertEquals(12.5, body["lines"].asJsonArray[0].asJsonObject["quantity"].asDouble, 0.0)
                 assertEquals("WH01", body["warehouse_code"].asString)
+                if (operation == "outbound") assertEquals("夜班领用", body["remark"].asString)
             }
         } finally {
             server.shutdown()
@@ -401,6 +474,32 @@ class ScanQuantityEditTest {
 
     @Test
     fun `outbound preflight and submit both use edited quantity`() = assertOutboundOrInboundPayload("outbound")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `outbound note survives draft restoration and blank is cleared independently`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        vm.viewModelScope.cancel()
+        vm = ScanViewModel(ApplicationProvider.getApplicationContext<Application>())
+        val models = mutableListOf(vm)
+        try {
+            restoreDraft("outbound", "http://127.0.0.1:9/")
+            vm.onOutboundRemarkChange("夜班领用")
+            assertTrue(vm.persistEditDraft())
+            val key = repository.editDraftKey("outbound")
+            assertEquals("夜班领用", repository.loadEditDraft(key)?.outboundRemark)
+            closeWmsTestViewModels(listOf(vm))
+            val restored = ScanViewModel(ApplicationProvider.getApplicationContext<Application>()).also { models.add(it) }
+            restored.restoreEditDraft("outbound")
+            assertEquals("夜班领用", restored.uiState.value.outboundRemark)
+            restored.onOutboundRemarkChange("")
+            assertTrue(restored.persistEditDraft())
+            assertEquals("", repository.loadEditDraft(key)?.outboundRemark)
+        } finally {
+            closeWmsTestViewModels(models)
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun `stocktake submits explicit zero actual stock and retains check selection`() {

@@ -26,20 +26,24 @@ object RetrofitClient {
 
     private var generation: Long = 0
     private var userId: Int? = null
+    private var accountScope: String? = null
 
     // Never expose token values through a data class's generated toString().
     internal class SessionSnapshot(
         val server: String, internal val token: String?, internal val generation: Long,
-        internal val userId: Int? = null
+        internal val userId: Int? = null, internal val accountScope: String? = null
     ) {
+        /** Local storage namespace. HTTP requests always use server without the account suffix. */
         internal val ownerServer: String?
             get() = server.toHttpUrlOrNull()?.takeIf {
                 it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
-            }?.toString()?.trimEnd('/')
+            }?.toString()?.trimEnd('/')?.let { origin ->
+                if (accountScope == null) origin else "$origin#account=$accountScope"
+            }
     }
 
     internal fun sessionSnapshot(): SessionSnapshot = synchronized(lock) {
-        SessionSnapshot(baseUrl, authToken, generation, userId)
+        SessionSnapshot(baseUrl, authToken, generation, userId, accountScope)
     }
 
     private fun sameOrigin(url: HttpUrl, server: String): Boolean {
@@ -69,6 +73,10 @@ object RetrofitClient {
         val newRequest = guardRequest(request, session, bound != null).newBuilder()
             .tag(SessionSnapshot::class.java, session).build()
         val response = chain.proceed(newRequest)
+        if (response.code == 403 && session.token != null && sameOrigin(response.request.url, session.server) &&
+            !newRequest.url.encodedPath.endsWith("/api/mobile/profile") && sessionSnapshot().generation == session.generation) {
+            AuthEventBus.notifyForbidden(session.generation)
+        }
         if (response.code == 401) {
             // 登录接口本身返回 401（如密码错误）不应触发"令牌失效"事件：
             // 否则会误清空已保存的 baseUrl/token 并重复跳转登录页，干扰登录流程。
@@ -137,6 +145,11 @@ object RetrofitClient {
             val apiRequest = request.tag(retrofit2.Invocation::class.java) != null
             chain.proceed(guardRequest(request, session, apiRequest))
         }
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            request.tag(SubmissionDelivery::class.java)?.beforeNetworkWrite()
+            chain.proceed(request)
+        }
         .addInterceptor(llmTimeoutInterceptor)
         .addInterceptor(loggingInterceptor)
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -183,6 +196,7 @@ object RetrofitClient {
             retrofit = buildRetrofit(url)
             if (baseUrl != url) authToken = null
             if (baseUrl != url) userId = null
+            if (baseUrl != url) accountScope = null
             baseUrl = url
             generation++
         }
@@ -191,27 +205,33 @@ object RetrofitClient {
     fun setToken(token: String?) {
         synchronized(lock) {
             if (authToken != token || token == null) userId = null
+            if (authToken != token || token == null) accountScope = null
             authToken = token
             generation++
         }
     }
 
-    fun setSession(url: String, token: String?, accountId: Int? = null) {
+    fun setSession(url: String, token: String?, accountId: Int? = null) = setSession(url, token, accountId, null)
+
+    internal fun setSession(url: String, token: String?, accountId: Int?, localScope: String?) {
         synchronized(lock) {
             val next = buildRetrofit(url)
             retrofit = next
             baseUrl = url
             authToken = token
             userId = accountId?.takeIf { it > 0 && !token.isNullOrBlank() }
+            accountScope = localScope?.takeIf { !token.isNullOrBlank() }
             generation++
         }
     }
 
-    internal fun restoreSession(url: String, token: String?, expected: SessionSnapshot, accountId: Int? = null): Boolean = synchronized(lock) {
+    internal fun restoreSession(url: String, token: String?, expected: SessionSnapshot, accountId: Int? = null,
+        localScope: String? = null): Boolean = synchronized(lock) {
         if (generation != expected.generation) {
-            return@synchronized !token.isNullOrBlank() && baseUrl == url && authToken == token && userId == accountId
+            return@synchronized !token.isNullOrBlank() && baseUrl == url && authToken == token &&
+                userId == accountId && accountScope == localScope
         }
-        setSession(url, token, accountId)
+        setSession(url, token, accountId, localScope)
         true
     }
 

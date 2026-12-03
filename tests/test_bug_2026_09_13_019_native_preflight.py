@@ -84,4 +84,4 @@ def test_android_preflight_before_submit_inside_offline_boundary():
     source = (root / 'app/android-native-wms/app/src/main/java/com/factory/wms/data/repository/WmsRepository.kt').read_text(encoding='utf-8')
     method = source.split('suspend fun submitOutbound(', 1)[1].split('suspend fun submitStocktake(', 1)[0]
     assert method.index('submitWithOfflineFallback(') < method.index('api.preflightOutbound(request)')
-    assert method.index('getOrThrow()') < method.index('api.submitOutbound(requestId, request)')
+    assert method.index('getOrThrow()') < method.index('api.submitOutbound(requestId, request, delivery)')

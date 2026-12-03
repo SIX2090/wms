@@ -11,6 +11,7 @@ import androidx.security.crypto.MasterKey
 import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
 import com.factory.wms.data.api.RetrofitClient
+import com.factory.wms.data.api.SubmissionDelivery
 import com.factory.wms.data.api.WmsApiService
 import com.factory.wms.data.local.AppDatabase
 import com.factory.wms.data.local.MaterialEntity
@@ -75,6 +76,7 @@ class WmsRepository(
     private val materialDao get() = database()?.materialDao()
     private val operationLogDao get() = database()?.operationLogDao()
     private val pendingOperationDao get() = database()?.pendingOperationDao()
+    private val syncReceipts by lazy { SyncReceiptStore(context.applicationContext) }
 
     /**
      * AI-MOB-OFFLINE-01：离线待提交作业队列。
@@ -95,7 +97,7 @@ class WmsRepository(
         OfflineQueueManager.getInstance(
             dao,
             { session -> RetrofitClient.apiServiceFor(session) },
-            NetworkMonitor.getInstance(context)
+            NetworkMonitor.getInstance(context), syncReceipts
         )
     }
 
@@ -178,8 +180,12 @@ class WmsRepository(
          * 若混用同一类型，UI 会把"已安全暂存"显示成"失败"，用户重复操作反而制造重复数据。
          */
         class OfflineQueuedException(
-            val operationLabel: String
-        ) : Exception("已暂存手机，尚待同步（尚未过账）：$operationLabel，联网后自动补传")
+            val operationLabel: String,
+            awaitingReceipt: Boolean = false
+        ) : Exception(if (awaitingReceipt) "$AWAITING_RECEIPT（$operationLabel）"
+            else "已暂存手机，尚待同步（尚未过账）：$operationLabel，联网后自动补传")
+
+        internal const val AWAITING_RECEIPT = "已提交，服务器结果待核对，请勿重新开单"
 
         const val DATASTORE_TIMEOUT_MS = 5_000L
 
@@ -196,6 +202,7 @@ class WmsRepository(
         private val KEY_BASE_URL = stringPreferencesKey("base_url")
         private val KEY_USERNAME = stringPreferencesKey("username")
         private const val KEY_USER_ID = "owner_user_id"
+        private const val KEY_ACCOUNT_SCOPE = "owner_account_scope"
         private const val KEY_TOKEN_SERVER = "token_server"
         private val KEY_ROLE = stringPreferencesKey("role")
         private val KEY_CAPABILITIES = stringPreferencesKey("mobile_capabilities_json")
@@ -327,10 +334,7 @@ class WmsRepository(
         return digestEditDraftScope(listOf(server, username, operation))
     }
 
-    /**
-     * AND-DEF-12：编辑草稿键优先使用稳定 userId（与 stocktakeDraftKey 对齐），
-     * 防止同服务器删除后重建同名账号串读前任草稿；无 userId 的旧登录缓存回退 username。
-     */
+    /** The account incarnation separates earlier accounts even when SQLite had recycled their ID. */
     suspend fun editDraftKey(operation: String): String {
         require(operation == "inbound" || operation == "outbound")
         val preferences = withDataStoreFallback(null) {
@@ -339,22 +343,19 @@ class WmsRepository(
         val server = preferences[KEY_BASE_URL].orEmpty().trimEnd('/')
         val username = preferences[KEY_USERNAME].orEmpty()
         check(server.isNotBlank() && username.isNotBlank()) { "请先登录再恢复清单" }
-        val stableUserId = RetrofitClient.sessionSnapshot().userId ?: getSavedUserId()
-        return if (stableUserId != null && stableUserId > 0) {
-            digestEditDraftScope(listOf(server, "uid:$stableUserId", operation))
-        } else {
-            digestEditDraftScope(listOf(server, username, operation))
-        }
+        val session = RetrofitClient.sessionSnapshot()
+        val ownerServer = session.ownerServer
+        check(!session.token.isNullOrBlank() && ownerServer != null &&
+            session.server.trimEnd('/') == server) { "请先使用原账号登录再恢复清单" }
+        val owner = session.userId?.let { "uid:$it" } ?: username
+        return digestEditDraftScope(listOf(ownerServer, owner, operation))
     }
 
-    /**
-     * AND-DEF-12：老版本升级一次性旧草稿恢复。
-     * 仅当目标稳定 userId 键无草稿、旧 username 键有草稿，且旧键归属锁尚未被其他 userId 占用时，
-     * 安全迁移至新键并锁定归属，防止后续重建同名新账号串读。
-     */
+    /** 仅迁移写入时已绑定当前账户实例的旧格式草稿。用户名和历史数字 ID 无法证明归属。 */
     internal suspend fun migrateLegacyEditDraftIfOwned(targetKey: String, operation: String) {
-        val stableUserId = RetrofitClient.sessionSnapshot().userId ?: getSavedUserId() ?: return
-        if (stableUserId <= 0) return
+        val session = RetrofitClient.sessionSnapshot()
+        val proof = draftOwnerProof(session) ?: return
+        if (editDraftKey(operation) != targetKey) return
         val legacyKey = runCatching { legacyUsernameEditDraftKey(operation) }.getOrNull() ?: return
         if (legacyKey == targetKey) return
         val ownerPrefKey = stringPreferencesKey("${legacyKey}_owner")
@@ -364,14 +365,11 @@ class WmsRepository(
                 val legacyPref = stringPreferencesKey(legacyKey)
                 val legacyJson = prefs[legacyPref]
                 val recordedOwner = prefs[ownerPrefKey]
-                if (prefs[targetPref] == null && legacyJson != null) {
-                    if (recordedOwner == null || recordedOwner == stableUserId.toString()) {
-                        prefs[targetPref] = legacyJson
-                        prefs.remove(legacyPref)
-                        prefs[ownerPrefKey] = stableUserId.toString()
-                    }
-                } else if (legacyJson == null && recordedOwner == null && prefs[targetPref] != null) {
-                    prefs[ownerPrefKey] = stableUserId.toString()
+                if (session.generation == RetrofitClient.sessionSnapshot().generation &&
+                    prefs[targetPref] == null && legacyJson != null && recordedOwner == proof) {
+                    prefs[targetPref] = legacyJson
+                    prefs.remove(legacyPref)
+                    prefs.remove(ownerPrefKey)
                 }
             }
         }
@@ -395,11 +393,26 @@ class WmsRepository(
         }
     }
 
+    private fun draftOwnerProof(session: RetrofitClient.SessionSnapshot): String? {
+        if (session.userId == null || session.accountScope == null || session.token.isNullOrBlank()) return null
+        return "instance:${session.userId}:${session.accountScope}"
+    }
+
     suspend fun saveEditDraft(key: String, draft: ScanEditDraft?) {
+        val session = RetrofitClient.sessionSnapshot()
         requireDataStore {
             context.dataStore.edit {
-                if (draft == null || draft.lines.isEmpty()) it.remove(stringPreferencesKey(key))
-                else it[stringPreferencesKey(key)] = Gson().toJson(draft)
+                val draftKey = stringPreferencesKey(key)
+                val ownerKey = stringPreferencesKey("${key}_owner")
+                if (draft == null || draft.lines.isEmpty()) {
+                    it.remove(draftKey)
+                    it.remove(ownerKey)
+                } else {
+                    if (it[draftKey] == null && session.generation == RetrofitClient.sessionSnapshot().generation) {
+                        draftOwnerProof(session)?.let { owner -> it[ownerKey] = owner }
+                    }
+                    it[draftKey] = Gson().toJson(draft)
+                }
             }
         }
     }
@@ -475,7 +488,9 @@ class WmsRepository(
             val savedBaseUrl = getSavedBaseUrl()
             if (savedBaseUrl.isNullOrBlank()) return@withLock false
             val savedToken = getSavedToken()
-            val restored = RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId())
+            val storedScope = runCatching { encryptedPrefs?.getString(KEY_ACCOUNT_SCOPE, null) }.getOrNull()
+            val scope = storedScope ?: savedToken?.let(::tokenScope)
+            val restored = RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId(), scope)
             if (restored) offlineQueue?.syncPending()
             restored
         }
@@ -484,20 +499,41 @@ class WmsRepository(
         encryptedPrefs?.getInt(KEY_USER_ID, 0)?.takeIf { it > 0 }
     }.getOrNull()
 
+    private fun tokenScope(token: String): String = "session-" +
+        java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /** A profile authenticated with the saved token can bind that token's own partition across renewals. */
+    private suspend fun accountPartition(server: String, userId: Int?, token: String,
+        instance: String?, currentScope: String? = null): String {
+        val fallback = tokenScope(token)
+        if (userId == null || instance == null || !Regex("[a-f0-9]{64}").matches(instance)) return fallback
+        val key = stringPreferencesKey("account_partition_" + digestEditDraftScope(
+            listOf(server.trimEnd('/'), userId.toString(), instance)))
+        return withDataStoreFallback("account-$instance") {
+            context.dataStore.edit { prefs ->
+                if (prefs[key] == null) prefs[key] = currentScope?.takeIf { it == fallback } ?: "account-$instance"
+            }[key]!!
+        }
+    }
+
     suspend fun saveLoginInfo(
         token: String,
         baseUrl: String,
         username: String,
         role: String,
         userId: Int? = null,
-        capabilities: Map<String, Boolean>? = null
+        capabilities: Map<String, Boolean>? = null,
+        accountInstance: String? = null
     ) {
         authenticationMutex.withLock {
+            val scope = accountPartition(baseUrl, userId, token, accountInstance)
             // Token stored in EncryptedSharedPreferences
             // 写失败不阻断登录：内存态 token 已足够本次会话使用，仅"下次冷启动需重新登录"。
             try {
                 encryptedPrefs?.edit()?.putString(KEY_TOKEN, token)
-                    ?.putString(KEY_TOKEN_SERVER, baseUrl)?.putInt(KEY_USER_ID, userId ?: 0)?.apply()
+                    ?.putString(KEY_TOKEN_SERVER, baseUrl)?.putInt(KEY_USER_ID, userId ?: 0)
+                    ?.putString(KEY_ACCOUNT_SCOPE, scope)?.apply()
             } catch (e: Exception) {
                 android.util.Log.w("WmsRepo", "保存 token 失败（本次会话仍可用）: ${e.message}")
             }
@@ -514,7 +550,7 @@ class WmsRepository(
                     }
                 }
             }
-            RetrofitClient.setSession(baseUrl, token, userId)
+            RetrofitClient.setSession(baseUrl, token, userId, scope)
         }
         offlineQueue?.syncPending()
     }
@@ -574,14 +610,25 @@ class WmsRepository(
 
     suspend fun refreshProfileCapabilities(): Result<UserProfileData> {
         ensureSession()
+        val generation = RetrofitClient.sessionSnapshot().generation
         val result = safeCall { api.getProfile() }
         result.getOrNull()?.let { profile ->
             withDataStoreFallback(Unit) {
                 context.dataStore.edit {
+                    if (generation != RetrofitClient.sessionSnapshot().generation) return@edit
                     if (!profile.role.isNullOrBlank()) it[KEY_ROLE] = profile.role
                     if (profile.capabilities != null) {
                         it[KEY_CAPABILITIES] = Gson().toJson(profile.capabilities)
                     }
+                }
+            }
+            authenticationMutex.withLock {
+                val current = RetrofitClient.sessionSnapshot()
+                val token = current.token
+                if (current.generation == generation && token != null && current.userId == profile.id &&
+                    profile.accountInstance != null) {
+                    // Record continuity for the next sign-in without invalidating this profile's generation.
+                    accountPartition(current.server, profile.id, token, profile.accountInstance, current.accountScope)
                 }
             }
         }
@@ -601,7 +648,8 @@ class WmsRepository(
                         envelope.data.user.username,
                         envelope.data.user.role ?: "",
                         envelope.data.user.id,
-                        envelope.data.capabilities
+                        envelope.data.capabilities,
+                        envelope.data.user.accountInstance
                     )
                     Result.success(envelope.data)
                 } else {
@@ -720,7 +768,7 @@ class WmsRepository(
         }
     }
 
-    suspend fun getMaterialInfo(code: String, warehouseCode: String? = null): Result<MaterialDto> {
+    suspend fun getMaterialInfo(code: String, warehouseCode: String? = null, checkId: Long? = null): Result<MaterialDto> {
         val session = RetrofitClient.sessionSnapshot()
         // Legacy cache rows have no ownership. Leave them untouched and never reuse them.
         val cacheKey = if (session.ownerServer != null && session.userId != null && !session.token.isNullOrBlank()) {
@@ -730,7 +778,7 @@ class WmsRepository(
         } else null
         return try {
             // 网络优先：查库存要求实时准确，先请求后端（已选仓库时按仓库级口径），成功后再回写本地缓存
-            val response = RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode)
+            val response = RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)
             val result = handleResponse<MaterialDto>(response)
             result.fold(
                 onSuccess = { dto ->
@@ -944,36 +992,43 @@ class WmsRepository(
     }
 
     suspend fun submitInbound(request: InboundRequest, requestId: String = newRequestId()): Result<SubmitResult> {
+        val delivery = SubmissionDelivery()
         return submitWithOfflineFallback(
             operationType = PendingOperationEntity.TYPE_INBOUND,
             payload = request,
             warehouseCode = request.warehouseCode ?: request.warehouse,
             lineCount = request.lines.size,
             label = "入库",
-            requestId = requestId
-        ) { api, requestId -> api.submitInbound(requestId, request) }
+            requestId = requestId, delivery = delivery
+        ) { api, requestId -> api.submitInbound(requestId, request, delivery) }
     }
 
     suspend fun submitOutbound(request: OutboundRequest, requestId: String = newRequestId(), replay: Boolean = false): Result<SubmitResult> {
+        val delivery = SubmissionDelivery()
         return submitWithOfflineFallback(
             operationType = PendingOperationEntity.TYPE_OUTBOUND,
             payload = request,
             warehouseCode = request.warehouseCode ?: request.warehouse,
             lineCount = request.lines.size,
             label = "出库",
-            requestId = requestId
+            requestId = requestId, delivery = delivery
         ) { api, requestId ->
-            if (!replay) handleResponse<OutboundPreflightResult>(api.preflightOutbound(request)).getOrThrow()
-            api.submitOutbound(requestId, request)
+            // A previously dispatched key may already have deducted this stock. Its replay
+            // must reach the server's idempotency receipt even if today's balance is lower.
+            if (!replay && !delivery.mayHaveReachedServer) {
+                handleResponse<OutboundPreflightResult>(api.preflightOutbound(request)).getOrThrow()
+            }
+            api.submitOutbound(requestId, request, delivery)
         }
     }
 
     suspend fun submitStocktake(request: StocktakeRequest, requestId: String? = null): Result<SubmitResult> =
         nativeWrite("stocktake", request, requestId) { session, id, json ->
             val frozen = Gson().fromJson(json, StocktakeRequest::class.java)
+            val delivery = SubmissionDelivery()
             submitWithOfflineFallback(PendingOperationEntity.TYPE_STOCKTAKE, frozen,
-                frozen.warehouseCode ?: frozen.warehouse, frozen.lines.size, "盘点", id, session) { api, key ->
-                api.submitStocktake(key, frozen)
+                frozen.warehouseCode ?: frozen.warehouse, frozen.lines.size, "盘点", id, session, delivery) { api, key ->
+                api.submitStocktake(key, frozen, delivery)
             }
         }
 
@@ -1008,6 +1063,7 @@ class WmsRepository(
         label: String,
         requestId: String = newRequestId(),
         boundSession: RetrofitClient.SessionSnapshot? = null,
+        delivery: SubmissionDelivery,
         call: suspend (WmsApiService, String) -> Response<ApiEnvelope<SubmitResult>>
     ): Result<SubmitResult> {
         // 原始请求、出库预检及失败暂存共用同一身份快照，不能在挂起后借用新账号。
@@ -1016,14 +1072,29 @@ class WmsRepository(
         try {
         val session = boundSession ?: RetrofitClient.sessionSnapshot()
         return try {
+            syncReceipts.track(session, requestId, delivery)
             val submitApi = RetrofitClient.apiServiceFor(session)
-            val response = call(submitApi, requestId)
+            val response = try {
+                call(submitApi, requestId)
+            } catch (invalid: com.google.gson.JsonParseException) {
+                if (!delivery.mayHaveReachedServer) throw invalid
+                throw IOException("服务器回执不完整，请用原请求核对", invalid)
+            }
+            val envelope = response.body()
+            if (response.isSuccessful && envelope?.isOk() == true) {
+                val number = if (operationType == PendingOperationEntity.TYPE_STOCKTAKE)
+                    envelope.data?.check_no else envelope.data?.order_no
+                if (number.isNullOrBlank()) throw IOException("服务器回执缺少单号，请用原请求核对")
+            }
             val result = handleResponse<SubmitResult>(response)
             result.fold(
                 onSuccess = { submitResult ->
+                    syncReceipts.clearDispatch(session, requestId)
                     recordOperationLog(operationType, submitResult, payload)
                 },
-                onFailure = { }
+                onFailure = { error ->
+                    if (error is BusinessException && error.safeToEdit) syncReceipts.clearDispatch(session, requestId)
+                }
             )
             result
         } catch (e: CancellationException) {
@@ -1041,18 +1112,21 @@ class WmsRepository(
                 operationType = operationType,
                 payload = payload,
                 warehouseCode = warehouseCode,
-                summary = "$label $lineCount 项",
+                summary = if (delivery.mayHaveReachedServer) AWAITING_RECEIPT else "$label $lineCount 项",
                 session = session
             )
             if (queued) {
-                Result.failure(OfflineQueuedException(label))
+                Result.failure(if (delivery.mayHaveReachedServer) OfflineQueuedException(label, true)
+                    else OfflineQueuedException(label))
             } else {
                 // BUG-2026-09-12-009：暂存**确实失败**（写库异常或参数不合法）。
                 // 此时必须说清"数据没保住"，让用户决定重扫或换网络重试；
                 // 绝不能沿用 OfflineQueuedException 的"已暂存"措辞，那是谎报。
                 // 也不再统一叫"网络错误"——原因可能是本地存储异常，写网络会误导排查方向。
                 Result.failure(
-                    Exception("提交失败且本地暂存未成功，请保持本页重试（原因：${e.message}）")
+                    Exception(if (delivery.mayHaveReachedServer)
+                        "本地暂存未成功，服务器结果待核对，请勿重新开单；保留本页用原请求重试"
+                    else "本次未过账且未保存（本地暂存未成功），请保留本页重试")
                 )
             }
         } catch (e: Exception) {
@@ -1289,6 +1363,46 @@ class WmsRepository(
                 onSuccess = { data -> Result.success(data) },
                 onFailure = { Result.failure(it) }
             )
+    }
+
+    internal suspend fun loadSyncReceiptDetail(
+        session: RetrofitClient.SessionSnapshot, receipt: SyncReceipt
+    ): Result<ReceiptOrderDetail> = try {
+        val client = RetrofitClient.apiServiceFor(session)
+        val number = receipt.number
+        val detail = if (receipt.type == PendingOperationEntity.TYPE_STOCKTAKE) {
+            // Older stocktake responses contain a scan number and a batch ID, not a scan row ID.
+            var page = 1
+            var id: Long?
+            do {
+                val rows = handleResponse(client.findReceiptScans(receipt.warehouse, number, page)).getOrThrow()
+                id = rows.items.firstOrNull { it.checkNo == number }?.id
+                page++
+            } while (id == null && page <= rows.totalPages)
+            val scan = handleResponse(client.getStocktakeRecordDetail(id ?: throw BusinessException("未找到这张扫码记录"))).getOrThrow()
+            ReceiptOrderDetail(scan.checkNo, scan.warehouse, scan.date, null, scan.status,
+                scan.items.map { ReceiptOrderLine(it.materialCode, it.materialName, it.spec, it.actualStock, it.unit) })
+        } else {
+            val kind = when (receipt.type) {
+                PendingOperationEntity.TYPE_INBOUND -> "in_order"
+                PendingOperationEntity.TYPE_OUTBOUND -> "out_order"
+                else -> throw BusinessException("不支持此作业类型")
+            }
+            var id = receipt.documentId
+            var page = 1
+            while (id == null) {
+                val rows = handleResponse(client.findReceiptOrders(kind, receipt.warehouse, number, page)).getOrThrow()
+                id = rows.items.firstOrNull { it.orderNo == number }?.id
+                if (++page > rows.totalPages) break
+            }
+            handleResponse(client.getReceiptOrder(kind, id ?: throw BusinessException("未找到这张单据"), receipt.warehouse)).getOrThrow()
+        }
+        if (detail.number != number) throw BusinessException("单号与回执不一致，请重新核对")
+        Result.success(detail)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     /** 合同编号模糊搜索（出库选填合同字段快速匹配）。 */

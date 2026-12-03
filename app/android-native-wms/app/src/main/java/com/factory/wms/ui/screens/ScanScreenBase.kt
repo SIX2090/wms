@@ -1,5 +1,7 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -69,7 +71,7 @@ import android.net.Uri
 import java.io.ByteArrayOutputStream
 import android.util.Base64
 
-enum class ScanBarcodeResult { Added, NeedsConfirmation, Rejected }
+enum class ScanBarcodeResult { Added, Pending, NeedsConfirmation, Rejected }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +92,7 @@ fun ScanScreenBase(
     manualQty: String,
     onManualCodeChange: (String) -> Unit,
     onManualQtyChange: (String) -> Unit,
-    onManualAdd: () -> Unit,
+    onManualAdd: suspend () -> Unit,
     onScanBarcode: (String) -> ScanBarcodeResult,
     onSubmitClick: () -> Unit,
     submitLabel: String,
@@ -213,6 +215,14 @@ fun ScanScreenBase(
     // AI-MOB-SCAN-UX-01：扫码后的物料校验是挂起调用（要判成功/失败给不同反馈），
     // 用一个与组合生命周期绑定的 scope，弹窗关闭后自动取消，不会泄漏。
     val scope = rememberCoroutineScope()
+    var manualAddRunning by remember { mutableStateOf(false) }
+    fun recordManualLine() {
+        if (manualAddRunning) return
+        manualAddRunning = true
+        scope.launch {
+            try { onManualAdd() } finally { manualAddRunning = false }
+        }
+    }
     val context = LocalContext.current
     // 拍照取证（BUG-2026-09-18-009）：AI-APP-FIX-101 后相机 helper 回传的是全尺寸
     // 照片 Uri（TakePicture + FileProvider），不再是 TakePicturePreview 的低清缩略图。
@@ -479,6 +489,10 @@ fun ScanScreenBase(
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     WmsMaterialIdentity(line.material_code, line.material_name, line.material_brand, line.material_spec)
+                                    scanState.materialWarnings[line.material_code]?.let { warning ->
+                                        Text(warning, color = if (warning == MATERIAL_PENDING)
+                                            OnSurfaceVariant else MaterialTheme.colorScheme.error)
+                                    }
                                     line.location_code?.takeIf { it.isNotBlank() }?.let {
                                         Text("库位/区域：$it", style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
                                     }
@@ -833,7 +847,7 @@ fun ScanScreenBase(
                                 keyboardType = KeyboardType.Decimal,
                                 imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(onDone = { onManualAdd() }),
+                            keyboardActions = KeyboardActions(onDone = { recordManualLine() }),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = submitColor,
                                 focusedLabelColor = submitColor
@@ -865,7 +879,7 @@ fun ScanScreenBase(
             },
             confirmButton = {
                 Button(
-                    onClick = onManualAdd,
+                    onClick = { recordManualLine() },
                     enabled = manualCode.isNotBlank() && quantityInputError(manualQty, allowZeroQuantity) == null,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = submitColor)
@@ -891,23 +905,28 @@ fun ScanScreenBase(
             lastScannedCode = lastScannedCode,
             feedbackMessage = scanFeedback,
             onBarcodeScanned = { barcode ->
-                // AI-MOB-CONTINUOUS-SCAN-01：不再关弹窗，扫中即累计，
-                // 用户点"完成"才退出（onDismiss 由弹窗内部按钮触发）。
-                when (onScanBarcode(barcode)) {
-                    ScanBarcodeResult.Added -> {
-                        continuousScanCount += 1
-                        lastScannedCode = barcode
-                        // 仅在明细已接收后播报；档案不存在仍使用原有失败反馈。
-                        scope.launch {
-                            if (viewModel.materialExists(barcode)) ScanFeedback.success(context)
-                            else ScanFeedback.failure(context)
-                        }
+                scope.launch {
+                    val warning = viewModel.checkScanInput(barcode.trim(), if (allowZeroQuantity) scanState.selectedCheckOrder?.id else null)
+                    val result = if (warning != null && warning != MATERIAL_PENDING) {
+                        ScanBarcodeResult.Rejected
+                    } else {
+                        val outcome = onScanBarcode(barcode)
+                        if (warning != null && outcome == ScanBarcodeResult.Added) ScanBarcodeResult.Pending else outcome
                     }
-                    // 先关闭相机，避免重复盘点确认或错误提示被取景画面遮挡。
-                    ScanBarcodeResult.NeedsConfirmation -> showCameraScanner = false
-                    ScanBarcodeResult.Rejected -> {
-                        showCameraScanner = false
-                        scope.launch { snackbarHostState.showSnackbar("本次扫码未加入清单，请检查当前作业状态") }
+                    when (result) {
+                        ScanBarcodeResult.Added -> {
+                            continuousScanCount += 1
+                            lastScannedCode = barcode
+                            ScanFeedback.success(context)
+                        }
+                        ScanBarcodeResult.Pending -> lastScannedCode = barcode
+                        // 先关闭相机，避免重复盘点确认或错误提示被取景画面遮挡。
+                        ScanBarcodeResult.NeedsConfirmation -> showCameraScanner = false
+                        ScanBarcodeResult.Rejected -> {
+                            showCameraScanner = false
+                            ScanFeedback.failure(context)
+                            snackbarHostState.showSnackbar(warning ?: "本次扫码未加入清单，请检查当前作业状态")
+                        }
                     }
                 }
             }

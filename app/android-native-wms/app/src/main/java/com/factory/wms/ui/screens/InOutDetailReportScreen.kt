@@ -285,7 +285,7 @@ fun InOutDetailReportScreen(
                     uiState.queried -> {
                         items(uiState.items, key = { it.id }) { item ->
                             Box(Modifier.padding(horizontal = 16.dp)) {
-                                InOutDetailItemRow(item)
+                                InOutDetailItemRow(item, uiState.locationManagementEnabled)
                             }
                         }
                         if (uiState.isLoadingMore) {
@@ -377,7 +377,7 @@ internal fun inOutDetailMovementDisplay(item: InOutDetailItem): InOutDetailMovem
 }
 
 @Composable
-internal fun InOutDetailItemRow(item: InOutDetailItem) {
+internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean = false) {
     WmsCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Column(
             modifier = Modifier
@@ -414,9 +414,10 @@ internal fun InOutDetailItemRow(item: InOutDetailItem) {
                         // 类型标签 + 时间 + 操作人 + 库位（可空字段逐项判空拼接）
                         val meta = listOfNotNull(
                             item.transactionTypeLabel?.takeIf { it.isNotBlank() },
-                            item.createdAt?.takeIf { it.isNotBlank() },
+                            item.businessDate?.takeIf { it.isNotBlank() }?.let { "业务日期 $it" },
+                            item.createdAt?.takeIf { it.isNotBlank() }?.let { "操作时间 $it" },
                             item.operator?.takeIf { it.isNotBlank() },
-                            item.location?.takeIf { it.isNotBlank() }?.let { "库位 $it" }
+                            item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let { "库位 $it" }
                         ).joinToString(" · ")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(

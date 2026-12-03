@@ -20,8 +20,7 @@ T2. `ScanFeedback` 对象存在，提供 success / failure 两个入口，
 T3. `ToneGenerator` 必须 release（系统音频资源，泄漏会导致后续拿不到实例）。
 T4. 反馈**不得抛出异常**：无马达/静音/音频占用都不应让扫码崩掉。
 T5. 三个扫码场景都接线：ScanScreenBase（入库/出库/盘点）、OpeningStockScreen、StockQueryScreen。
-T6. 成功/失败判定走 `materialExists`，且该方法**在网络异常时返回 true**
-    （断网不该把"查不到"误报成"物料不存在"，否则会给工人错误的失败反馈）。
+T6. 离线和缓存数据统一标记待校验；只有精确在线核对通过才播报成功。
 T7. 开关可关闭，且**默认开启**；开关状态走内存缓存，
     不在扫码回调（相机分析线程）里做磁盘 IO。
 """
@@ -135,26 +134,14 @@ def test_t5_all_scan_paths_wired():
         assert "import com.factory.wms.util.ScanFeedback" in src, f"{label} 缺少 ScanFeedback import"
 
 
-def test_t6_material_exists_is_safe_on_network_failure():
+def test_t6_offline_is_pending_and_does_not_emit_success_feedback():
     src = _read(VIEWMODEL)
-    assert re.search(r"suspend\s+fun\s+materialExists\s*\(", src), (
-        "ScanViewModel 缺少 materialExists（扫码反馈的成功/失败判定依据）"
-    )
-    body = re.search(r"suspend\s+fun\s+materialExists\s*\([^)]*\)\s*:\s*Boolean\s*\{(?P<b>.*?)\n    \}", src, re.DOTALL)
-    assert body, "无法定位 materialExists 函数体"
-    b = body.group("b")
-    assert "catch" in b, "materialExists 必须兜住异常"
-    # 关键：catch 分支必须返回 true。
-    # 兼容两种 Kotlin 写法（本仓库既有约定，见 verify_bug_2026_08_09_003）：
-    #   a) `} catch (...) { ... return true }`
-    #   b) `return try { ... } catch (...) { true }`（catch 块最后表达式为 true）
-    assert re.search(r"catch\s*\([^)]*\)\s*\{[^}]*return\s+true", b, re.DOTALL) or re.search(
-        r"catch\s*\([^)]*\)\s*\{[^}]*\btrue\b\s*\}?\s*$", b.strip(), re.DOTALL
-    ), (
-        "materialExists 在网络异常时必须返回 true —— "
-        "断网时把「查不到」误报成「物料不存在」，会给工人错误的失败反馈，"
-        "反而让人以为扫错了码而重复扫"
-    )
+    assert "is java.io.IOException -> MATERIAL_PENDING" in src
+    assert "if (material.fromCache) return MATERIAL_PENDING" in src
+    base = _read(SCAN_BASE)
+    pending = base.split("ScanBarcodeResult.Pending ->", 1)[1].split("ScanBarcodeResult.NeedsConfirmation ->", 1)[0]
+    assert "ScanFeedback.success" not in pending and "ScanFeedback.failure" not in pending
+    assert "ScanFeedback.failure" in base.split("ScanBarcodeResult.Rejected ->", 1)[1]
 
 
 def test_t7_switch_exists_and_defaults_on():

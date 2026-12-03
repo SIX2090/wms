@@ -129,7 +129,7 @@ def test_t3_cache_fallback_sets_marker_and_timestamp():
 def test_t4_network_success_path_does_not_set_cache_marker():
     body = _kotlin_function_body(_read(REPO), "getMaterialInfo")
     network = body[:body.index("} catch")]
-    assert "RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode)" in network
+    assert "RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)" in network
     assert "handleResponse<MaterialDto>(response)" in network
     assert "materialDao?.insert(dto.toEntity().copy(code = cacheKey))" in network
     assert "fromCache" not in network, (

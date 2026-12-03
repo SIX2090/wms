@@ -48,10 +48,21 @@ class NativeRecordReadableTest(private val scale: Float, private val dark: Boole
         val item = StockLedgerItem("2026-11-12 09:20", "采购入库", "RK-20261112-004", 24.0, 0.0, 124.0,
             "王仓管", "A-01-03", "采购到货")
         activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
-            WmsTheme(darkTheme = dark) { StockLedgerItemRow(item) }
+            WmsTheme(darkTheme = dark) { StockLedgerItemRow(item, locationEnabled = true) }
         } }
         fullText("采购入库 · RK-20261112-004")
         fullText("2026-11-12 09:20 · 王仓管 · 库位 A-01-03 · 采购到货")
+    }
+    @Test fun novemberCorrectionShowsBusinessDateAndDecemberOperationSeparately() {
+        val row = com.google.gson.Gson().fromJson(
+            """{"id":1,"business_date":"2026-11-15","created_at":"2026-12-02 09:20","material_code":"M01","quantity":-2,"direction":"in","location":"旧仓名"}""",
+            com.factory.wms.data.model.InOutDetailItem::class.java)
+        activity.get().setContent { WmsTheme(darkTheme = dark) {
+            com.factory.wms.ui.screens.InOutDetailItemRow(row, locationEnabled = false)
+        } }
+        compose.onNodeWithText("业务日期 2026-11-15", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("操作时间 2026-12-02 09:20", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("库位 旧仓名", substring = true).assertDoesNotExist()
     }
     @Test fun zeroDifferenceAndFullRecordIdentifiersRemainVisible() {
         val record = StocktakeRecordDto(id = 1, checkNo = "PD-20261114-002", date = "2026-11-14", warehouse = "一号仓",
@@ -59,14 +70,14 @@ class NativeRecordReadableTest(private val scale: Float, private val dark: Boole
         activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
             WmsTheme(darkTheme = dark) { StocktakeRecordCard(record) {} }
         } }
-        for (text in listOf("PD-20261114-002", "盘点 8 项 · 差异 0 项", "批次 PC-20261114-A", "无差异，无需调整", "提交时间 2026-11-14 17:05")) fullText(text)
+        for (text in listOf("PD-20261114-002", "本次扫码 8 项 · 批次差异 0 项", "批次 PC-20261114-A", "无差异，无需调整", "提交时间 2026-11-14 17:05")) fullText(text)
     }
     @Test fun missingAmountsAndStatusAreNotShownAsZeroOrCompleted() {
         activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
             WmsTheme(darkTheme = dark) { StocktakeRecordDetailRow(StocktakeRecordDetailItemDto(materialCode = "WL-MISSING", unit = "件")) }
         } }
-        compose.onNodeWithText("账面 — → 实盘 —").assertExists()
-        compose.onNodeWithText("差异 —").assertExists()
+        compose.onNodeWithText("本卡板实盘 —").assertExists()
+        compose.onNodeWithText("差异 —").assertDoesNotExist()
         compose.onAllNodesWithText("差异 0件").assertCountEquals(0)
         activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
             WmsTheme(darkTheme = dark) { StocktakeRecordCard(StocktakeRecordDto(checkNo = "PD-MISSING")) }

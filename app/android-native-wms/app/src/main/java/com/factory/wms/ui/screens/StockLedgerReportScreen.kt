@@ -350,7 +350,7 @@ fun StockLedgerReportScreen(
                             key = { index, item -> "${item.date}_${item.referenceNo}_$index" }
                         ) { _, item ->
                             Box(Modifier.padding(horizontal = 16.dp)) {
-                                StockLedgerItemRow(item)
+                                StockLedgerItemRow(item, uiState.locationManagementEnabled)
                             }
                         }
                         if (uiState.isLoadingMore) {
@@ -637,7 +637,7 @@ internal fun stockLedgerReferenceLabel(
 }
 
 @Composable
-internal fun StockLedgerItemRow(item: StockLedgerItem) {
+internal fun StockLedgerItemRow(item: StockLedgerItem, locationEnabled: Boolean = false) {
     val movement = stockLedgerMovementDisplay(item)
     WmsCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Column(
@@ -669,7 +669,7 @@ internal fun StockLedgerItemRow(item: StockLedgerItem) {
                 val meta = listOfNotNull(
                     item.date?.takeIf { it.isNotBlank() },
                     item.operator?.takeIf { it.isNotBlank() },
-                    item.location?.takeIf { it.isNotBlank() }?.let { "库位 $it" },
+                    item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let { "库位 $it" },
                     item.remark?.takeIf { it.isNotBlank() }
                 ).joinToString(" · ")
                 if (meta.isNotBlank()) {

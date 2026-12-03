@@ -65,7 +65,9 @@ def test_t3_view_model_holds_warehouse_state():
 def test_t4_screen_uses_warehouse_selector():
     src = SCREEN.read_text(encoding="utf-8")
     assert "WarehouseSelector(" in src, "首页必须提供仓库切换"
-    assert "homeViewModel::selectWarehouse" in src
+    handler = src.split("onSelectWarehouse = { id ->", 1)[1].split("}", 1)[0]
+    assert "homeViewModel.selectWarehouse(id)" in handler
+    assert "onWarehouseChanged(id)" in handler
     assert "onSelect = onSelectWarehouse" in src
     # 当前口径标签应取服务端回传的 warehouse
     # （AI-APP-FIX 批次后状态变量名为 dashboardData，原名为 dashboard，两者同语义；

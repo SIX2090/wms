@@ -297,7 +297,7 @@ internal fun StocktakeRecordCard(record: StocktakeRecordDto, onClick: (() -> Uni
                 record.warehouse?.takeIf { it.isNotBlank() }).joinToString(" · ")
             if (context.isNotBlank()) Text(context, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
-            Text("盘点 ${record.itemCount?.toString() ?: "—"} 项 · 差异 ${diff?.toString() ?: "—"} 项",
+            Text("本次扫码 ${record.itemCount?.toString() ?: "—"} 项 · 批次差异 ${diff?.toString() ?: "—"} 项",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (diff != null && diff > 0) FontWeight.SemiBold else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface, softWrap = true)
@@ -323,6 +323,7 @@ internal fun StocktakeRecordCard(record: StocktakeRecordDto, onClick: (() -> Uni
 /** 采纳状态文案：把后端三个状态位翻译成作业员能看懂的一句话。 */
 private fun adoptionText(record: StocktakeRecordDto): String = when {
     record.adjustmentStatus == "completed" -> "差异已审核，库存已调整"
+    record.adjustmentStatus == "cancelled" -> "批次调整已撤回"
     record.adjustmentStatus == "pending" -> "差异已生成调整草稿，等待审核"
     record.batchStatus == "pending" -> "已并入盘点批次，等待电脑端完成盘点"
     record.diffCount == 0 -> "无差异，无需调整"
@@ -333,7 +334,7 @@ private fun adoptionText(record: StocktakeRecordDto): String = when {
 /**
  * AI-APP-FIX-505：盘点记录差异明细下钻对话框。
  *
- * 明细行由服务端按「差异行优先」排序；账面/实盘/差异三列右对齐等宽数字。
+ * 卡板逐行展示本次实盘；同一物料的冻结、实盘合计与净差列在批次汇总。
  * 加载中/加载失败都留在对话框内闭环（失败给重试），不吞成"点了没反应"。
  */
 @Composable
@@ -423,6 +424,15 @@ private fun StocktakeRecordDetailDialog(
                             ) { _, item ->
                                 StocktakeRecordDetailRow(item)
                             }
+                            detail.batchTotals.orEmpty().forEach { total ->
+                                item {
+                                    val book = total.systemStock?.let { formatQty(it) } ?: "—"
+                                    val counted = total.actualStock?.let { formatQty(it) } ?: "待盘齐"
+                                    val diff = total.difference?.let { formatQty(it) } ?: "待盘齐"
+                                    Text("批次合计 ${total.materialCode.orEmpty()} · 冻结 $book · 实盘 $counted · 差异 $diff",
+                                        style = MaterialTheme.typography.bodyMedium, softWrap = true)
+                                }
+                            }
                         }
                     }
                 }
@@ -434,13 +444,11 @@ private fun StocktakeRecordDetailDialog(
     )
 }
 
-/** 明细行：编码+名称（+规格/区域）｜账面 → 实盘 → 差异（差异行琥珀色高亮）。 */
+/** 卡板明细只列本次实盘；冻结数、合计和差异显示在批次汇总。 */
 @Composable
 internal fun StocktakeRecordDetailRow(item: StocktakeRecordDetailItemDto) {
-    val isDiff = item.isDiff == true
-    val background = if (isDiff) CardAmber.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
-        else MaterialTheme.colorScheme.surface
-    val differenceColor = CardAmber.readableOn(background)
+    val background = MaterialTheme.colorScheme.surface
+
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = background
@@ -456,7 +464,7 @@ internal fun StocktakeRecordDetailRow(item: StocktakeRecordDetailItemDto) {
                     item.materialCode.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isDiff) differenceColor else Primary,
+                    color = Primary,
                     softWrap = true
                 )
                 val subLine = listOfNotNull(
@@ -475,23 +483,11 @@ internal fun StocktakeRecordDetailRow(item: StocktakeRecordDetailItemDto) {
             }
             val unit = item.unit.orEmpty()
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                val systemText = item.systemStock?.let { formatQty(it) + unit } ?: "—"
                 val actualText = item.actualStock?.let { formatQty(it) + unit } ?: "—"
                 Text(
-                    quantityDisplayText("账面 $systemText → 实盘 $actualText"),
+                    quantityDisplayText("本卡板实盘 $actualText"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    softWrap = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.End
-                )
-                val diff = item.difference
-                val differenceText = diff?.let { (if (it > 0) "+" else "") + formatQty(it) + unit } ?: "—"
-                Text(
-                    quantityDisplayText("差异 $differenceText"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDiff) differenceColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     softWrap = true,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End

@@ -51,8 +51,10 @@ class AndroidOfflineIdentityModel(unittest.TestCase):
         self.assertIn('!request.url.encodedPath.endsWith("/api/login")', self.client)
         self.assertIn('if (baseUrl != url) authToken = null', self.client)
         repository = (BASE / 'repository/WmsRepository.kt').read_text(encoding='utf-8')
-        self.assertIn('RetrofitClient.setSession(baseUrl, token, userId)', repository)
-        self.assertIn('RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId())', repository)
+        self.assertIn('val scope = accountPartition(baseUrl, userId, token, accountInstance)', repository)
+        self.assertIn('RetrofitClient.setSession(baseUrl, token, userId, scope)', repository)
+        self.assertIn('val scope = storedScope ?: savedToken?.let(::tokenScope)', repository)
+        self.assertIn('RetrofitClient.restoreSession(savedBaseUrl, savedToken, expected, getSavedUserId(), scope)', repository)
 
     def test_late_401_is_bound_to_origin_and_generation(self):
         self.assertIn('sameOrigin(response.request.url, session.server)', self.client)

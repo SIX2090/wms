@@ -26,4 +26,6 @@ data class ScanEditDraft(
     ,val supplier: SupplierDto? = null
     ,val inboundRemark: String = ""
     ,val quantityDrafts: Map<String, QuantityDraft>? = null
+    ,val materialWarnings: Map<String, String>? = null
+    ,val outboundRemark: String? = null
 )

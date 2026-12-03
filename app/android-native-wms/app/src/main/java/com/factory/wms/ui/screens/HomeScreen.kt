@@ -170,7 +170,8 @@ fun HomeScreen(
     authViewModel: AuthViewModel,
     homeViewModel: HomeViewModel,
     onNavigate: (Screen) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onWarehouseChanged: (String?) -> Unit = {}
 ) {
     val uiState by authViewModel.uiState.collectAsState()
     val homeUiState by homeViewModel.uiState.collectAsState()
@@ -190,7 +191,10 @@ fun HomeScreen(
             isLoading = homeUiState.isLoading,
             warehouses = homeUiState.warehouses,
             selectedWarehouseId = homeUiState.selectedWarehouseId,
-            onSelectWarehouse = homeViewModel::selectWarehouse,
+            onSelectWarehouse = { id ->
+                homeViewModel.selectWarehouse(id)
+                onWarehouseChanged(id)
+            },
             onRetry = { homeViewModel.loadDashboard() },
             onNavigate = onNavigate,
             onLogout = { showLogoutDialog = true },

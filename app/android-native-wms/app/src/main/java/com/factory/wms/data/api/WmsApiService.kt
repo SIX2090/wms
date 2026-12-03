@@ -27,7 +27,8 @@ interface WmsApiService {
     @GET("api/material/info")
     suspend fun materialInfo(
         @Query("code") code: String,
-        @Query("warehouse") warehouse: String? = null
+        @Query("warehouse") warehouse: String? = null,
+        @Query("check_id") checkId: Long? = null
     ): Response<ApiEnvelope<MaterialDto>>
 
     @GET("api/material/all")
@@ -65,7 +66,8 @@ interface WmsApiService {
     @POST("api/inbound")
     suspend fun submitInbound(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: InboundRequest
+        @Body request: InboundRequest,
+        @Tag delivery: SubmissionDelivery? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     @POST("api/outbound/preflight")
@@ -76,13 +78,15 @@ interface WmsApiService {
     @POST("api/outbound")
     suspend fun submitOutbound(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: OutboundRequest
+        @Body request: OutboundRequest,
+        @Tag delivery: SubmissionDelivery? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     @POST("api/stocktake")
     suspend fun submitStocktake(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: StocktakeRequest
+        @Body request: StocktakeRequest,
+        @Tag delivery: SubmissionDelivery? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     /** INV-BATCH-001-E：某仓库进行中盘点单列表（盘点提交前必须先选单） */
@@ -110,6 +114,18 @@ interface WmsApiService {
     suspend fun getStocktakeRecordDetail(
         @Query("id") id: Long
     ): Response<ApiEnvelope<StocktakeRecordDetailData>>
+
+    @GET("api/mobile/stocktake/list")
+    suspend fun findReceiptScans(@Query("warehouse") warehouse: String, @Query("check_no") number: String,
+        @Query("page") page: Int, @Query("status") status: String = "all"): Response<ApiEnvelope<StocktakeRecordListData>>
+
+    @GET("api/mobile/{kind}/list")
+    suspend fun findReceiptOrders(@Path("kind") kind: String, @Query("warehouse_code") warehouse: String,
+        @Query("keyword") number: String, @Query("page") page: Int): Response<ApiEnvelope<MobileOrderListData>>
+
+    @GET("api/mobile/{kind}/{id}")
+    suspend fun getReceiptOrder(@Path("kind") kind: String, @Path("id") id: Int,
+        @Query("warehouse_code") warehouse: String): Response<ApiEnvelope<ReceiptOrderDetail>>
 
     @Multipart
     @POST("api/ai/document_ocr")

@@ -39,7 +39,8 @@ def test_t1_api_contract_matches_backend():
     # 后端确实存在该端点且仓库必填，避免前后端契约漂移
     routes = ROUTES.read_text(encoding="utf-8")
     assert "'/api/mobile/stock/query'" in routes
-    assert "resolve_request_warehouse(request.args)" in routes
+    stock_query = routes.split("def mobile_api_stock_query(", 1)[1].split("@app.route", 1)[0]
+    assert "resolve_request_warehouse(request.args, allow_default=False)" in stock_query
 
 
 def test_t2_repository_uses_safe_call():

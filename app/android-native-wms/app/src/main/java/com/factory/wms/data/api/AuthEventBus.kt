@@ -16,6 +16,13 @@ object AuthEventBus {
 
     private val unauthorizedSignaled = AtomicBoolean(false)
 
+    private val _forbiddenEvents = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    val forbiddenEvents = _forbiddenEvents.asSharedFlow()
+
+    fun notifyForbidden(generation: Long) {
+        _forbiddenEvents.tryEmit(generation)
+    }
+
     val unauthorizedEvents = _unauthorizedEvents.asSharedFlow()
 
     fun notifyUnauthorized() {

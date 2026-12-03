@@ -250,7 +250,7 @@ class EditDraftPersistenceTest {
         assertEquals("HD2609001", state.contractNo)
         assertEquals("A-01", state.selectedLocation)
         assertEquals("华东钢材", state.selectedSupplier?.name)
-        assertEquals("已恢复上次未提交清单，请核对仓库和数量", state.success)
+        assertEquals("已恢复 主仓 未提交清单，请核对数量", state.success)
         assertNull(state.pendingSubmissionId)
 
         // 未提交过的普通草稿：恢复后仍可继续编辑（可追加行）

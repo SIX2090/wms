@@ -46,7 +46,8 @@ def test_manual_entry_has_persistent_error_and_respects_stocktake_zero_policy():
     base = read("ui/screens/ScanScreenBase.kt").split("// Manual add dialog", 1)[1]
     assert "isError = quantityInputError(manualQty, allowZeroQuantity) != null" in base
     assert "supportingText =" in base
-    assert "KeyboardActions(onDone = { onManualAdd() })" in base
+    assert "KeyboardActions(onDone = { recordManualLine() })" in base
+    assert "onClick = { recordManualLine() }" in base
     assert "manualCode.isNotBlank() && quantityInputError(manualQty, allowZeroQuantity) == null" in base
     stocktake = function(read("ui/screens/ScanScreens.kt"), "StocktakeScreen")
     assert stocktake.count("manualQty.toQtyOrNull(allowZero = true)") == 1
@@ -59,8 +60,11 @@ def test_stocktake_and_confirmation_keep_numeric_details_complete():
     row = function(read("ui/screens/StocktakeRecordScreens.kt"), "StocktakeRecordDetailRow")
     quantities = row.split("val unit =", 1)[1]
     assert "maxLines" not in quantities
-    assert quantities.count("softWrap = true") == 2
-    assert "账面" in quantities and "实盘" in quantities and "item.difference" in quantities
+    assert "softWrap = true" in quantities and "本卡板实盘" in quantities
+    assert "item.difference" not in quantities
+    totals = read("ui/screens/StocktakeRecordScreens.kt").split("detail.batchTotals.orEmpty().forEach", 1)[1].split("confirmButton =", 1)[0]
+    assert all(field in totals for field in ("total.systemStock", "total.actualStock", "total.difference", "softWrap = true"))
+    assert "maxLines" not in totals and "TextOverflow.Ellipsis" not in totals
     ledger = read("ui/screens/StockLedgerReportScreen.kt")
     selected_material = ledger.split("val sub = listOfNotNull(", 1)[1].split("Spacer", 1)[0]
     assert "本仓结存" in selected_material

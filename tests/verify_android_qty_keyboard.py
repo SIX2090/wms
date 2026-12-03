@@ -100,11 +100,12 @@ def test_t1_scan_screen_qty_uses_decimal_keyboard():
 
 def test_t2_scan_screen_qty_done_adds_line():
     body = _field_block(_no_comments(_read(SCAN_BASE)), "manualQty")
-    assert re.search(r"onDone\s*=\s*\{\s*onManualAdd\s*\(\s*\)\s*\}", body), (
+    assert re.search(r"onDone\s*=\s*\{\s*recordManualLine\s*\(\s*\)\s*\}", body), (
         "扫码页数量框的 onDone 必须触发 onManualAdd —— "
         "扫完码输完数量敲回车即完成，避免挪手去点「添加」按钮"
     )
     assert "KeyboardActions" in body, "声明了 onDone 但缺少 KeyboardActions 包装"
+    assert "try { onManualAdd() } finally { manualAddRunning = false }" in _read(SCAN_BASE)
 
 
 # ---------------------------------------------------------------------------

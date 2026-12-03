@@ -26,7 +26,8 @@ data class StockLedgerReportData(
     @SerializedName("total_pages") val totalPages: Int,
     /** 服务端 5 万行截断告警（BUG-2026-09-07-003 通道），未超限缺省/null */
     @SerializedName("truncated") val truncated: Boolean? = null,
-    @SerializedName("truncated_total") val truncatedTotal: Int? = null
+    @SerializedName("truncated_total") val truncatedTotal: Int? = null,
+    @SerializedName("location_management_enabled") val locationManagementEnabled: Boolean? = null
 )
 
 data class StockLedgerWarehouse(

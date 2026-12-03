@@ -15,12 +15,14 @@ data class UserProfileData(
     val username: String,
     val name: String? = null,
     val role: String? = null,
-    val capabilities: Map<String, Boolean>? = null
+    val capabilities: Map<String, Boolean>? = null,
+    @SerializedName("account_instance") val accountInstance: String? = null
 )
 
 data class UserInfo(
     val id: Int,
     val username: String,
     val name: String?,
-    val role: String?
+    val role: String?,
+    @SerializedName("account_instance") val accountInstance: String? = null
 )

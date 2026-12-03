@@ -3,6 +3,8 @@ package com.factory.wms
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -38,6 +40,7 @@ class NativeArchiveImagesTest(private val scale: Float, private val dark: Boolea
     @get:org.junit.Rule(order = Int.MIN_VALUE) val settings = WmsSettingsDataStoreRule()
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var activity: ActivityController<ComponentActivity>
+    private var mayWrite by androidx.compose.runtime.mutableStateOf(true)
     private lateinit var vm: MaterialArchiveViewModel
     @Suppress("UNCHECKED_CAST")
     @Before fun before() {
@@ -49,10 +52,18 @@ class NativeArchiveImagesTest(private val scale: Float, private val dark: Boolea
         val material = MaterialArchiveDto(null, "WL-000238-LONG-CODE-2026-EXTRA", "不锈钢内六角螺栓", "M8×30", "件", "紧固件", 4)
         activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
-            WmsTheme(darkTheme = dark) { MaterialArchiveDetailScreen(material, vm) {} }
+            WmsTheme(darkTheme = dark) { MaterialArchiveDetailScreen(material, vm, canWriteImages = mayWrite, canPrintLabels = mayWrite) {} }
         } }
     }
     @After fun after() { closeWmsTestViewModels(listOf(vm)); RetrofitClient.setToken(null); RetrofitClient.setBaseUrl(""); disposeComposeActivity(activity) }
+    @Test fun readOnlyAccountKeepsPhotosAndLosesAllWriteActions() {
+        compose.runOnIdle { mayWrite = false }
+        compose.onNodeWithText("物料图片 4/5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("上传档案图片").assertDoesNotExist()
+        compose.onNodeWithText("添加图片").assertDoesNotExist()
+        compose.onNodeWithText("打印标签").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("删除", useUnmergedTree = true).assertCountEquals(0)
+    }
     @Test fun fourImagesAndAddEntryRemainReachable() {
         compose.onNodeWithText("物料图片 4/5").performScrollTo().assertIsDisplayed()
         for (number in 1..4) compose.onNodeWithText(number.toString(), useUnmergedTree = true).assertExists()

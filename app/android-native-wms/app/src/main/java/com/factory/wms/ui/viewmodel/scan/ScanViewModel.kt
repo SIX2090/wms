@@ -72,6 +72,22 @@ private object QuantityDraftWriteFence {
 /** Test fixture must finish app-scoped writes before closing its isolated DataStore. */
 internal fun hasPendingQuantityDraftWrites(): Boolean = QuantityDraftWriteFence.hasPendingWrites()
 
+internal const val MATERIAL_PENDING = "待校验"
+
+internal fun scanMaterialWarning(code: String, response: Result<MaterialDto>, checkId: Long? = null, openingBalance: Boolean = false): String? {
+    val material = response.getOrNull() ?: return when (val cause = response.exceptionOrNull()) {
+        is java.io.IOException -> MATERIAL_PENDING
+        else -> cause?.message ?: "物料档案查询失败"
+    }
+    if (material.fromCache) return MATERIAL_PENDING
+    if (material.code != code) return "物料编码不匹配"
+    return when (material.status) {
+        "active", "启用" -> null
+        "inactive", "disabled", "停用" -> if (openingBalance || checkId != null && material.existingCheckLine) null else "物料已停用"
+        else -> MATERIAL_PENDING
+    }
+}
+
 data class ScanUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
@@ -88,6 +104,7 @@ data class ScanUiState(
     val quantityDrafts: Map<String, QuantityDraft> = emptyMap(),
     val totalQuantity: Double = 0.0,
     val scanFeedback: String? = null,
+    val materialWarnings: Map<String, String> = emptyMap(),
     val pendingSubmissionId: String? = null,
     val inboundBusinessType: String = "采购入库",
     val draftSaveError: String? = null,
@@ -129,6 +146,7 @@ data class ScanUiState(
     val selectedSupplier: SupplierDto? = null,
     /** 入库备注（选填，现场常用来记送货单号/采购单号） */
     val inboundRemark: String = "",
+    val outboundRemark: String = "",
     // 提交成功后待打印的单据信息（"打印单据"按钮）
     val submittedPrint: SubmittedPrintInfo? = null,
     val printLoading: Boolean = false,
@@ -253,6 +271,8 @@ class ScanViewModel(
             ,state.selectedSupplier
             ,state.inboundRemark
             ,state.quantityDrafts
+            ,outboundRemark = state.outboundRemark
+            ,materialWarnings = state.materialWarnings.filterKeys { code -> state.scanLines.any { it.material_code == code } }
         )
     }
 
@@ -286,9 +306,11 @@ class ScanViewModel(
                     // BUG-2026-09-18-008：恢复供应商/备注（旧草稿无此字段时 Gson 给 null/空串，等价于未选）
                     selectedSupplier = draft.supplier,
                     inboundRemark = draft.inboundRemark,
+                    outboundRemark = draft.outboundRemark.orEmpty(),
                     quantityDrafts = draft.quantityDrafts.orEmpty(),
+                    materialWarnings = draft.materialWarnings.orEmpty(),
                     draftSaveError = if (recovery != null) "数量输入尚未保存到本机，请勿退出" else null,
-                    success = if (draft.requestId == null) "已恢复上次未提交清单，请核对仓库和数量"
+                    success = if (draft.requestId == null) "已恢复 ${draft.warehouse?.name ?: draft.warehouse?.code ?: "未选仓库"} 未提交清单，请核对数量"
                     else "已恢复待核实提交，请点提交核实原请求；核实前不可修改清单"
                 )
             }
@@ -471,7 +493,7 @@ class ScanViewModel(
                         offlineFailedCount = display.failedCount,
                         offlineNeedsReview = display.needsReview,
                         offlineReadError = display.readError,
-                        offlineSyncMessage = display.message,
+                        offlineSyncMessage = display.bannerMessage,
                         offlineRetryAvailable = display.canRetry
                     )
                 }
@@ -588,8 +610,15 @@ class ScanViewModel(
     fun addScanLine(incoming: ScanLine): Boolean {
         if (_uiState.value.isLoading) return false
         if (draftEditingBlocked()) return false
-        val line = if (editDraftOperation != null) incoming.copy(location_code =
-            if (_uiState.value.locationEnabled == false) null else _uiState.value.selectedLocation.ifBlank { null }) else incoming
+        val archived = checkedMaterial?.takeIf {
+            it.code == incoming.material_code && checkedWarehouse == _uiState.value.selectedWarehouse?.code &&
+                checkedOwnerGeneration == RetrofitClient.sessionSnapshot().generation
+        }
+        checkedMaterial = null
+        val detail = archived?.let { incoming.copy(material_name = it.name, material_spec = it.spec,
+            material_brand = it.brand, material_unit = it.unit) } ?: incoming
+        val line = if (editDraftOperation != null) detail.copy(location_code =
+            if (_uiState.value.locationEnabled == false) null else _uiState.value.selectedLocation.ifBlank { null }) else detail
         val current = _uiState.value.scanLines.toMutableList()
         val existingIndex = current.indexOfFirst { it.material_code == line.material_code && it.location_code.orEmpty() == line.location_code.orEmpty() }
         if (existingIndex >= 0) {
@@ -600,7 +629,9 @@ class ScanViewModel(
         }
         _uiState.value = _uiState.value.copy(
             scanLines = current,
-            scanFeedback = if (existingIndex >= 0) {
+            scanFeedback = if (_uiState.value.materialWarnings[line.material_code] == MATERIAL_PENDING) {
+                "${line.material_code} 待校验，联网后核对"
+            } else if (existingIndex >= 0) {
                 "${line.material_code} 已累计 ${formatQuantity(current[existingIndex].quantity)}（本次 +${formatQuantity(line.quantity)}）"
             } else {
                 "${line.material_code} 已加入 ${formatQuantity(line.quantity)}"
@@ -608,10 +639,100 @@ class ScanViewModel(
             totalQuantity = current.sumOf { it.quantity }
         )
 
-        if (line.material_name.isNullOrBlank() || line.material_spec.isNullOrBlank()) {
+        if (archived == null && _uiState.value.materialWarnings[line.material_code] != MATERIAL_PENDING &&
+            (line.material_name.isNullOrBlank() || line.material_spec.isNullOrBlank())) {
             enrichScanLineMaterial(line.material_code)
         }
         return true
+    }
+
+    private var scanEntryGeneration = 0L
+    private var activeMaterialChecks = 0
+    private var checkedMaterial: MaterialDto? = null
+    private var checkedWarehouse: String? = null
+    private var checkedOwnerGeneration = -1L
+
+    /** 返回 null 表示在线可办，待校验可离线登记，其他信息由操作人核对。 */
+    internal suspend fun checkScanInput(code: String, checkId: Long? = null,
+        lookup: suspend (String, String?, Long?) -> Result<MaterialDto> = repository::getMaterialInfo
+    ): String? {
+        val state = _uiState.value
+        val wh = state.selectedWarehouse?.code ?: return "请先选择仓库".also { _uiState.value = state.copy(error = it) }
+        val generation = scanEntryGeneration
+        val owner = RetrofitClient.sessionSnapshot()
+        activeMaterialChecks++
+        val response = try {
+            lookup(code, wh, checkId)
+        } finally {
+            activeMaterialChecks--
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val current = _uiState.value
+        if (generation != scanEntryGeneration || owner.generation != RetrofitClient.sessionSnapshot().generation ||
+            current.selectedWarehouse?.code != wh || current.selectedLocation != state.selectedLocation ||
+            checkId != null && current.selectedCheckOrder?.id != checkId || current.pendingSubmissionId != null ||
+            current.isLoading) return "作业状态已变化，请重新录入"
+        val warning = scanMaterialWarning(code, response, checkId)
+        checkedMaterial = response.getOrNull()?.takeIf { it.code == code }
+        checkedWarehouse = wh
+        checkedOwnerGeneration = owner.generation
+        val previous = current.materialWarnings[code]
+        val chosen = if (warning == MATERIAL_PENDING && previous != null &&
+            current.scanLines.any { it.material_code == code }) previous else warning
+        val warnings = if (chosen == null) current.materialWarnings - code else current.materialWarnings + (code to chosen)
+        val details = response.getOrNull()?.takeIf { it.code == code && !it.fromCache }
+        val reviewedLines = if (details == null) current.scanLines else current.scanLines.map { line ->
+            if (line.material_code != code) line else line.copy(material_name = details.name,
+                material_spec = details.spec, material_brand = details.brand, material_unit = details.unit)
+        }
+        _uiState.value = current.copy(materialWarnings = warnings,
+            scanLines = reviewedLines,
+            scanFeedback = chosen?.let { "$code $it" },
+            error = chosen?.takeUnless { it == MATERIAL_PENDING }?.let { "$code $it" })
+        return chosen
+    }
+
+    internal suspend fun checkAndAddScanLine(line: ScanLine, checkId: Long? = null): Boolean {
+        val warning = checkScanInput(line.material_code, checkId)
+        return (warning == null || warning == MATERIAL_PENDING) && addScanLine(line)
+    }
+
+    private var reviewingMaterials = false
+
+    internal suspend fun reviewScanMaterials(checkId: Long? = null): Boolean {
+        val state = _uiState.value
+        if (state.pendingSubmissionId != null) return true
+        if (reviewingMaterials || activeMaterialChecks > 0) return false
+        reviewingMaterials = true
+        try {
+            val owner = RetrofitClient.sessionSnapshot()
+            val codes = state.scanLines.map { it.material_code }.distinct()
+            for (code in codes) {
+                val warning = checkScanInput(code, checkId)
+                if (warning != null && warning != MATERIAL_PENDING) return false
+            }
+            val current = _uiState.value
+            return owner.generation == RetrofitClient.sessionSnapshot().generation &&
+                state.selectedWarehouse?.code == current.selectedWarehouse?.code &&
+                state.scanLines.map { it.material_code to it.quantity } == current.scanLines.map { it.material_code to it.quantity } &&
+                scanMaterialsReady()
+        } finally {
+            reviewingMaterials = false
+        }
+    }
+
+    private fun scanMaterialsReady(): Boolean {
+        val state = _uiState.value
+        if (state.pendingSubmissionId != null) return true
+        if (activeMaterialChecks > 0) {
+            _uiState.value = state.copy(error = "正在校验物料，请稍后再提交")
+            return false
+        }
+        val bad = state.scanLines.firstOrNull { line ->
+            state.materialWarnings[line.material_code]?.let { it != MATERIAL_PENDING } == true
+        } ?: return true
+        _uiState.value = state.copy(error = "${bad.material_code} ${state.materialWarnings[bad.material_code]}，请移除问题行或重新校验")
+        return false
     }
 
     /** 连续扫码每次只计一件，与手动输入中的数量互不影响。 */
@@ -695,31 +816,6 @@ class ScanViewModel(
         }
     }
 
-    /**
-     * 校验扫码得到的编码是否命中建档物料（AI-MOB-SCAN-UX-01）。
-     *
-     * 用途：给扫码的**声音/震动反馈**判成功还是失败。
-     * 仓库现场工人不看屏幕，扫到未建档的码必须能靠体感立刻分辨出来，
-     * 否则会一路扫下去、到提交时才发现有行是"查无此物"。
-     *
-     * 与 [enrichScanLineMaterial] 的区别：那个是补全清单行的名称/规格（有副作用、异步），
-     * 这个只回答"这个码认不认识"，不写任何状态，可安全地在扫码回调里 await。
-     * 网络异常时返回 true —— 断网时不该把"查不到"误报成"物料不存在"。
-     */
-    suspend fun materialExists(code: String): Boolean {
-        val whCode = _uiState.value.selectedWarehouse?.code
-        return try {
-            val exact = repository.getMaterialInfo(code, whCode)
-            if (exact.isSuccess) return exact.getOrThrow().code == code
-            (exact.exceptionOrNull() as? WmsRepository.Companion.BusinessException)?.safeToEdit != true
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            // 网络/服务异常 → 不拦截，交由提交环节暴露问题
-            true
-        }
-    }
-
     /** 异步拉取物料信息补全清单行的名称/规格/品牌（扫码进入时通常只有编码）。 */
     private fun enrichScanLineMaterial(code: String) {
         val whCode = _uiState.value.selectedWarehouse?.code
@@ -780,13 +876,15 @@ class ScanViewModel(
             return
         }
         if (draftEditingBlocked(allowUnreadableClear = true)) return
+        scanEntryGeneration++
         val needsQuantityPersistence = hasPendingQuantityRecovery()
         stocktakeDraftReadComplete = true
-        _uiState.value = _uiState.value.copy(scanLines = emptyList(), quantityDrafts = emptyMap(), totalQuantity = 0.0,
+        _uiState.value = _uiState.value.copy(scanLines = emptyList(), quantityDrafts = emptyMap(), materialWarnings = emptyMap(), totalQuantity = 0.0,
             error = if (_uiState.value.stocktakeDraftUnreadable) null else _uiState.value.error,
-            stocktakeIdentityError = null, stocktakeDraftUnreadable = false)
+            outboundRemark = "", stocktakeIdentityError = null, stocktakeDraftUnreadable = false)
         stocktakeSourceWarehouse = null
         stocktakeSourceCheckId = null
+        useHomeWarehouse(homeWarehouseId)
         if (needsQuantityPersistence) scheduleQuantityDraftPersistence()
         if (stocktakeKey != null || stocktakeRestoreStarted) persistStocktakeDraft()
     }
@@ -812,6 +910,25 @@ class ScanViewModel(
         }
     }
 
+    private var homeWarehouseId: String? = null
+
+    fun useHomeWarehouse(id: String?) {
+        homeWarehouseId = id
+        val state = _uiState.value
+        if (id == null || state.scanLines.isNotEmpty() || state.pendingSubmissionId != null ||
+            state.editDraftUnreadable || state.stocktakeDraftUnreadable ||
+            stocktakeRestoreStarted && !stocktakeRestoreComplete) return
+        val target = state.warehouses.firstOrNull { it.id?.toString() == id }
+        if (target != null && target.code != state.selectedWarehouse?.code) {
+            selectWarehouse(target)
+        } else if (target == null && state.selectedWarehouse != null) {
+            clearScannedMaterial()
+            clearStockList()
+            _uiState.value = _uiState.value.copy(selectedWarehouse = null, selectedLocation = "",
+                locationEnabled = null, locationOptions = emptyList())
+        }
+    }
+
     fun loadWarehouses() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(warehousesLoading = true, error = null)
@@ -820,7 +937,9 @@ class ScanViewModel(
                 onSuccess = { warehouses ->
                     val selected = _uiState.value.selectedWarehouse
                     val first = if (selected != null) warehouses.firstOrNull { it.code == selected.code }
-                        ?: selected else if ((stocktakeRestoreStarted && !stocktakeRestoreComplete) || stocktakeSourceWarehouse != null) null else warehouses.singleOrNull { it.isDefault }
+                        ?: selected else if ((stocktakeRestoreStarted && !stocktakeRestoreComplete) || stocktakeSourceWarehouse != null) null
+                        else if (homeWarehouseId != null) warehouses.firstOrNull { it.id?.toString() == homeWarehouseId }
+                        else warehouses.singleOrNull { it.isDefault }
                     _uiState.value = _uiState.value.copy(
                         warehousesLoading = false,
                         warehouses = warehouses,
@@ -956,6 +1075,11 @@ class ScanViewModel(
     }
 
     /** 入库备注（送货单号等），与草稿同步落盘。 */
+    fun onOutboundRemarkChange(value: String) {
+        if (draftEditingBlocked()) return
+        _uiState.value = _uiState.value.copy(outboundRemark = value)
+    }
+
     fun onInboundRemarkChange(value: String) {
         if (draftEditingBlocked()) return
         _uiState.value = _uiState.value.copy(inboundRemark = value)
@@ -1008,10 +1132,17 @@ class ScanViewModel(
             _uiState.value = _uiState.value.copy(error = "恢复的清单属于原盘点单，请先核对或清空后重新盘点")
             return
         }
+        if (_uiState.value.selectedCheckOrder?.id != order.id) scanEntryGeneration++
         _uiState.value = _uiState.value.copy(selectedCheckOrder = order, stocktakeIdentityError = null)
     }
 
     fun selectWarehouse(warehouse: WarehouseDto) {
+        val current = _uiState.value
+        if (current.scanLines.isNotEmpty() &&
+            current.selectedWarehouse?.code != null && current.selectedWarehouse.code != warehouse.code) {
+            _uiState.value = current.copy(error = "清单已锁定${current.selectedWarehouse.name.orEmpty()}，请先提交或放弃并清空清单后换仓")
+            return
+        }
         if (_uiState.value.selectedWarehouse?.code != warehouse.code && stockQueryJob?.isActive == true) {
             clearScannedMaterial()
         }
@@ -1021,6 +1152,7 @@ class ScanViewModel(
             return
         }
         val changed = _uiState.value.selectedWarehouse?.code != warehouse.code
+        if (changed) scanEntryGeneration++
         _uiState.value = _uiState.value.copy(
             selectedWarehouse = warehouse,
             selectedLocation = if (changed) "" else _uiState.value.selectedLocation,
@@ -1326,6 +1458,7 @@ class ScanViewModel(
 
     fun submitInbound(businessType: String = "采购入库") {
         viewModelScope.launch {
+            if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
             // BUG-2026-09-12-010：防重复提交守卫。
             // 每次提交都会 newRequestId() 生成**新**幂等键，后端只能靠幂等键去重，
@@ -1399,11 +1532,13 @@ class ScanViewModel(
                 }
             )
             finishDraftSubmission(result)
+            if (_uiState.value.scanLines.isEmpty()) useHomeWarehouse(homeWarehouseId)
         }
     }
 
     fun submitOutbound() {
         viewModelScope.launch {
+            if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
             // BUG-2026-09-12-010：防重复提交守卫（同 submitInbound，重复点按＝新幂等键＝重复单据）
             if (_uiState.value.isLoading) return@launch
@@ -1428,8 +1563,9 @@ class ScanViewModel(
                 picker = state.selectedEmployee?.name,
                 warehouse = warehouse.code,
                 warehouseCode = warehouse.code,
-                contractNo = state.contractNo.trim().ifBlank { null }
-                ,evidence = _uiState.value.evidence
+                contractNo = state.contractNo.trim().ifBlank { null },
+                remark = state.outboundRemark.trim().ifBlank { null },
+                evidence = state.evidence
             )
             val result = repository.submitOutbound(request, requestId, replay = state.pendingSubmissionId != null)
             result.fold(
@@ -1439,6 +1575,7 @@ class ScanViewModel(
                         success = "已过账（出库单号: ${submitResult.order_no}）",
                         offlineQueuedNotice = null,
                         scanLines = emptyList(),
+                        outboundRemark = "",
                         evidence = emptyList(),
                         totalQuantity = 0.0,
                         contractNo = "",
@@ -1463,6 +1600,7 @@ class ScanViewModel(
                             submittedPrint = null,
                             error = null,
                             scanLines = emptyList(),
+                            outboundRemark = "",
                             evidence = emptyList(),
                             totalQuantity = 0.0
                         )
@@ -1472,6 +1610,7 @@ class ScanViewModel(
                 }
             )
             finishDraftSubmission(result)
+            if (_uiState.value.scanLines.isEmpty()) useHomeWarehouse(homeWarehouseId)
         }
     }
 
@@ -1505,6 +1644,7 @@ class ScanViewModel(
 
     fun submitStocktake() {
         viewModelScope.launch {
+            if (!scanMaterialsReady()) return@launch
             // BUG-2026-09-12-010：防重复提交守卫（同 submitInbound）
             if (_uiState.value.isLoading) return@launch
             if (stocktakeKey != null && runCatching { repository.stocktakeDraftKey() }.getOrNull() != stocktakeKey) {
@@ -1631,6 +1771,9 @@ class ScanViewModel(
             checkId = state.selectedCheckOrder?.id ?: stocktakeSourceCheckId,
             lines = state.scanLines, requestId = state.pendingSubmissionId,
             selectedArea = state.selectedLocation, quantityDrafts = state.quantityDrafts,
+            materialWarnings = state.materialWarnings.filterKeys { code -> state.scanLines.any { it.material_code == code } },
+            materialSpecs = state.scanLines.mapNotNull { line -> line.material_spec?.let { line.material_code to it } }.toMap(),
+            materialNames = state.scanLines.mapNotNull { line -> line.material_name?.let { line.material_code to it } }.toMap(),
             materialUnits = state.scanLines.mapNotNull { line ->
                 line.material_unit?.takeIf { it.isNotBlank() }?.let { quantityDraftKey(line) to it }
             }.toMap()
@@ -1693,7 +1836,9 @@ class ScanViewModel(
                     _uiState.value = _uiState.value.copy(isLoading = false,
                         success = if (legacy) "本机保留历史盘点草稿，缺少账号来源，未自动恢复；请联系维护人员核对归属，勿重复录入" else null)
                     if (_uiState.value.warehouses.isNotEmpty() && _uiState.value.selectedWarehouse == null) {
-                        val defaultWarehouse = _uiState.value.warehouses.singleOrNull { it.isDefault }
+                        val options = _uiState.value.warehouses
+                        val defaultWarehouse = if (homeWarehouseId != null) options.singleOrNull { it.id?.toString() == homeWarehouseId }
+                            else options.singleOrNull { it.isDefault }
                         _uiState.value = _uiState.value.copy(selectedWarehouse = defaultWarehouse)
                         if (defaultWarehouse?.code != null) {
                             loadPendingCheckOrders()
@@ -1704,9 +1849,12 @@ class ScanViewModel(
                 stocktakeSourceWarehouse = draft.warehouseCode
                 stocktakeSourceCheckId = draft.checkId
                 val restoredLines = draft.lines.map { line ->
-                    line.copy(material_unit = draft.materialUnits?.get(quantityDraftKey(line)))
+                    line.copy(material_unit = draft.materialUnits?.get(quantityDraftKey(line)),
+                        material_spec = draft.materialSpecs?.get(line.material_code),
+                        material_name = draft.materialNames?.get(line.material_code))
                 }
                 _uiState.value = _uiState.value.copy(scanLines = restoredLines, quantityDrafts = draft.quantityDrafts.orEmpty(),
+                    materialWarnings = draft.materialWarnings.orEmpty(),
                     totalQuantity = draft.lines.sumOf { it.quantity }, selectedWarehouse = null,
                     selectedCheckOrder = null, selectedLocation = draft.selectedArea.orEmpty(),
                     pendingSubmissionId = draft.requestId, stocktakeDraftUnreadable = false,
@@ -1733,7 +1881,8 @@ class ScanViewModel(
                     loadPendingCheckOrders()
                 }
                 _uiState.value = _uiState.value.copy(success = if (draft.requestId == null)
-                    "已恢复原仓库盘点清单，请核对后继续" else "已恢复待核实提交，请使用原请求核实结果")
+                    "已恢复 ${warehouse?.name ?: draft.warehouseName ?: draft.warehouseCode.orEmpty()} 未提交盘点清单，请核对后继续"
+                    else "已恢复待核实提交，请使用原请求核实结果")
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(stocktakeIdentityError = error.message,

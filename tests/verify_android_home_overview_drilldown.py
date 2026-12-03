@@ -85,7 +85,9 @@ def test_backend_endpoints_exist_and_require_warehouse():
         m = re.search(rf"def {func}\(\):([\s\S]{{0,2500}})", src)
         assert m, f"未找到 {func}"
         body = m.group(1)
-        assert "resolve_request_warehouse(request.args)" in body, f"{func} 未解析仓库"
+        warehouse_call = ("resolve_request_warehouse(request.args, allow_default=False)"
+                          if func == "mobile_api_alert_list" else "resolve_request_warehouse(request.args)")
+        assert warehouse_call in body, f"{func} 未按该查询的选仓规则解析仓库"
         assert "if wh_err:" in body and "api_json_error(wh_err, 400)" in body, (
             f"{func} 仓库缺失时未返回 400"
         )

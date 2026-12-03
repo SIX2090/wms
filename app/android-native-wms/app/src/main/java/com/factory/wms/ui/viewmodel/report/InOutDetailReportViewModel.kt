@@ -92,6 +92,7 @@ data class InOutDetailReportUiState(
     val keyword: String = "",
     val direction: InOutDirection = InOutDirection.ALL,
     val summary: InOutDetailSummary? = null,
+    val locationManagementEnabled: Boolean = false,
     val items: List<InOutDetailItem> = emptyList(),
     val hasMore: Boolean = true,
     /** 是否已完成过一次查询（区分"还没查"与"查了确实为空"两种空态） */
@@ -290,6 +291,7 @@ class InOutDetailReportViewModel(application: Application) : AndroidViewModel(ap
                         isLoading = false,
                         isLoadingMore = false,
                         summary = data.summary,
+                        locationManagementEnabled = data.locationManagementEnabled == true,
                         items = merged,
                         hasMore = pager.hasMore,
                         queried = true

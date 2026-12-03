@@ -151,7 +151,7 @@ check('T7c OutboundScreen 消费预填',
 check('T7d 消费后立即清空（防重复累加）',
       'onVoicePrefillConsumed = { voicePrefillLines = emptyList() }' in nav)
 check('T7e 预填按行写入扫码清单',
-      'viewModel.addScanLine(ScanLine(material_code = code, quantity = qty))' in read(SCREENS))
+      'viewModel.checkAndAddScanLine(ScanLine(material_code = code, quantity = qty))' in read(SCREENS))
 check('T7f 草稿单号提示条接进 banner 槽',
       'banner = {' in read(SCREENS) and
       'banner: (@Composable () -> Unit)? = null' in read(BASE_SCREEN))

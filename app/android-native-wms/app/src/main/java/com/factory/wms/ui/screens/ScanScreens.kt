@@ -1,5 +1,7 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -62,7 +64,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun InboundScreen(
     viewModel: ScanViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    homeWarehouseId: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showSubmitDialog by remember { mutableStateOf(false) }
@@ -76,8 +79,9 @@ fun InboundScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(homeWarehouseId) {
         viewModel.restoreEditDraft("inbound")
+        viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
         }
@@ -154,7 +158,7 @@ fun InboundScreen(
             // 禁止 `?: 1.0` 静默兜底（输入 "abc" 按 1 入库、"0"/负数直接放行，现场无感知即错账）。
             val qty = manualQty.toPositiveQtyOrNull()
             if (manualCode.isNotBlank() && qty != null) {
-                val accepted = viewModel.addScanLine(
+                val accepted = viewModel.checkAndAddScanLine(
                     ScanLine(
                         material_code = manualCode.trim(),
                         quantity = qty,
@@ -179,7 +183,7 @@ fun InboundScreen(
             if (viewModel.addCameraScanLine(barcode, uiState.selectedLocation.ifBlank { null }))
                 ScanBarcodeResult.Added else ScanBarcodeResult.Rejected
         },
-        onSubmitClick = { showSubmitDialog = true },
+        onSubmitClick = { scope.launch { if (viewModel.reviewScanMaterials()) showSubmitDialog = true } },
         submitLabel = "提交入库",
         submitColor = CardBlue,
         // BUG-2026-09-18-009：入库产生单据，需要库位选择 + 拍照取证（原先靠文案隐式开启）
@@ -331,6 +335,7 @@ fun InboundScreen(
                     lines.forEach { (line, maxLines) ->
                         Text(line, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
                     }
+                    ScanConfirmationLines(uiState.scanLines)
                 }
             }
         )
@@ -355,7 +360,8 @@ fun OutboundScreen(
     voiceDraftOrderNo: String? = null,
     onDismissVoiceDraft: () -> Unit = {},
     /** 出库页换仓时回写语音建单流程的仓库（单向同步，见 ScanViewModel.setOnWarehouseChanged） */
-    onVoiceWarehouseChanged: ((WarehouseDto) -> Unit)? = null
+    onVoiceWarehouseChanged: ((WarehouseDto) -> Unit)? = null,
+    homeWarehouseId: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showSubmitDialog by remember { mutableStateOf(false) }
@@ -374,6 +380,7 @@ fun OutboundScreen(
     LaunchedEffect(voicePrefillLines) {
         if (voicePrefillLines.isNotEmpty()) {
             viewModel.restoreEditDraft("outbound")
+            viewModel.useHomeWarehouse(homeWarehouseId)
             // AI-APP-FIX-504：预填被丢弃（有待提交单据/加载中）时必须告知用户——
             // 此前静默 return，语音建的物料行"无声消失"，用户以为已加入清单。
             // 同时消费掉预填，避免残留在导航状态里、下次进页又意外生效。
@@ -386,7 +393,7 @@ fun OutboundScreen(
                 return@LaunchedEffect
             }
             voicePrefillLines.forEach { (code, qty) ->
-                viewModel.addScanLine(ScanLine(material_code = code, quantity = qty))
+                viewModel.checkAndAddScanLine(ScanLine(material_code = code, quantity = qty))
             }
             onVoicePrefillConsumed()
         }
@@ -400,8 +407,9 @@ fun OutboundScreen(
         onDispose { viewModel.setOnWarehouseChanged(null) }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(homeWarehouseId) {
         viewModel.restoreEditDraft("outbound")
+        viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
         }
@@ -478,7 +486,7 @@ fun OutboundScreen(
             // AI-APP-FIX-105 / BUG-2026-09-26-001：同入库页，非法数量拦截提示，禁止静默兜底。
             val qty = manualQty.toPositiveQtyOrNull()
             if (manualCode.isNotBlank() && qty != null) {
-                val accepted = viewModel.addScanLine(
+                val accepted = viewModel.checkAndAddScanLine(
                     ScanLine(
                         material_code = manualCode.trim(),
                         quantity = qty,
@@ -502,7 +510,7 @@ fun OutboundScreen(
             if (viewModel.addCameraScanLine(barcode, uiState.selectedLocation.ifBlank { null }))
                 ScanBarcodeResult.Added else ScanBarcodeResult.Rejected
         },
-        onSubmitClick = { showSubmitDialog = true },
+        onSubmitClick = { scope.launch { if (viewModel.reviewScanMaterials()) showSubmitDialog = true } },
         // BUG-2026-09-18-011：按钮文案由「提交出库」改为「确认出库」。
         // 全流程文案统一到「确认」口径：底部按钮「确认出库」→ 确认弹窗标题
         // 「确认出库」→ 弹窗主按钮「确认出库」，三处一致。
@@ -535,7 +543,7 @@ fun OutboundScreen(
                 )
             }
         },
-        detailsCount = listOf(uiState.selectedDepartment != null, uiState.selectedEmployee != null, uiState.contractNo.isNotBlank()).count { it },
+        detailsCount = listOf(uiState.selectedDepartment != null, uiState.selectedEmployee != null, uiState.contractNo.isNotBlank(), uiState.outboundRemark.isNotBlank()).count { it },
         details = {
             Column {
                 // 2026-09-12：领料部门/领料人下拉（选填，部门→员工联动过滤）
@@ -556,6 +564,12 @@ fun OutboundScreen(
                     icon = Icons.Outlined.Person,
                     accentColor = CardGreen,
                     onClick = { showEmployeeDialog = true }
+                )
+                InboundRemarkCard(
+                    remark = uiState.outboundRemark,
+                    onRemarkChange = viewModel::onOutboundRemarkChange,
+                    accentColor = CardGreen,
+                    hint = "如领用用途或交接说明"
                 )
                 ContractInputCard(
                     contractNo = uiState.contractNo,
@@ -669,7 +683,7 @@ fun OutboundScreen(
             // AI-APP-FIX-106：追加"已选仓库"前置校验（对齐入库弹窗同一写法）。
             confirmEnabled = uiState.selectedWarehouse != null && !uiState.isLoading,
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     // AI-APP-FIX-106 / BUG-2026-09-26-005：出库仓库是库存扣减的唯一来源，
                     // 选错仓同样是真实账目错误。原弹窗只显示部门/领料人、不显示仓库，
                     // 且确认按钮未做仓库前置校验（入库弹窗 BUG-2026-09-18-010 均已覆盖），
@@ -693,6 +707,8 @@ fun OutboundScreen(
                     // 原句「…确认提交出库？」与弹窗标题/主按钮的「确认出库」不同词，
                     // 同一屏出现"提交出库/确认出库"两套说法。
                     Text("共 ${uiState.scanLines.size} 种物料，数量 ${formatQuantity(uiState.totalQuantity)}，确认出库？")
+                    if (uiState.outboundRemark.isNotBlank()) Text("备注：${uiState.outboundRemark}")
+                    ScanConfirmationLines(uiState.scanLines)
                     // 2026-09-12：展示所选领料部门/领料人，提交前最后确认
                     uiState.selectedDepartment?.let {
                         Text("领料部门：${it.name.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
@@ -768,7 +784,8 @@ fun StockQueryScreen(
      * 消费一次即回调 [onPrefillConsumed] 清空（与出库页 voicePrefillLines 同口径）。
      */
     prefillCode: String? = null,
-    onPrefillConsumed: () -> Unit = {}
+    onPrefillConsumed: () -> Unit = {},
+    homeWarehouseId: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var manualCode by rememberSaveable { mutableStateOf("") }
@@ -806,8 +823,8 @@ fun StockQueryScreen(
         }
     }
 
-    // 进入页面即加载仓库（默认选中首仓），查库存按所选仓库口径返回仓库级账面库存
-    LaunchedEffect(Unit) {
+    LaunchedEffect(homeWarehouseId) {
+        viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
         }
@@ -1737,7 +1754,8 @@ internal fun StockListRow(material: com.factory.wms.data.model.MaterialDto) {
 fun StocktakeScreen(
     viewModel: ScanViewModel,
     onBack: () -> Unit,
-    onRecognize: () -> Unit = {}
+    homeWarehouseId: String? = null,
+    onRecognize: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showSubmitDialog by remember { mutableStateOf(false) }
@@ -1766,7 +1784,9 @@ fun StocktakeScreen(
 
     // AI-APP-FIX-403：局部 formatStockQty 已合并为 ui/util/Format.kt 的 formatQty
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(homeWarehouseId) {
+        viewModel.maybeRestoreStocktakeDraft()
+        viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
         }
@@ -1779,11 +1799,6 @@ fun StocktakeScreen(
         if (uiState.selectedWarehouse != null) {
             viewModel.loadLocationOptions(force = true)
         }
-    }
-
-    // BUG-2026-09-03-003 断点续盘：进入盘点页先尝试恢复上次未提交清单
-    LaunchedEffect(Unit) {
-        viewModel.maybeRestoreStocktakeDraft()
     }
 
     // BUG-2026-09-03-003 断点续盘：清单变化防抖写入本地草稿（进程被杀/误关可恢复）
@@ -1856,7 +1871,8 @@ fun StocktakeScreen(
             // AI-APP-FIX-105 / BUG-2026-09-26-001：同入库/出库页，非法数量拦截提示。
             val qty = manualQty.toQtyOrNull(allowZero = true)
             if (manualCode.isNotBlank() && qty != null) {
-                val outcome = addOrConfirmStocktakeLine(
+                val warning = viewModel.checkScanInput(manualCode.trim(), uiState.selectedCheckOrder?.id)
+                val outcome = if (warning != null && warning != MATERIAL_PENDING) ScanBarcodeResult.Rejected else addOrConfirmStocktakeLine(
                     ScanLine(
                         material_code = manualCode.trim(),
                         quantity = qty,
@@ -1883,7 +1899,7 @@ fun StocktakeScreen(
                     location_code = stocktakeArea.trim().ifBlank { null })
             )
         },
-        onSubmitClick = { showSubmitDialog = true },
+        onSubmitClick = { scope.launch { if (viewModel.reviewScanMaterials(uiState.selectedCheckOrder?.id)) showSubmitDialog = true } },
         submitLabel = "提交盘点",
         submitColor = CardPurple,
         allowZeroQuantity = true,
@@ -1892,7 +1908,7 @@ fun StocktakeScreen(
         // 等于把盘点页的行为挂在别人的按钮文案上。
         showLocationSelector = false,
         showEvidenceCapture = false,
-        extraActionLabel = "识物盘点",
+        extraActionLabel = onRecognize?.let { "识物盘点" },
         onExtraAction = onRecognize,
         header = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -2012,8 +2028,9 @@ fun StocktakeScreen(
                         "盘点单：${co.checkNo}\n" +
                         "共 ${uiState.scanLines.size} 种物料，确认提交盘点？"
                 }
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(base)
+                    ScanConfirmationLines(uiState.scanLines, stocktake = true)
                     // AI-APP-FIX-207：启用库位管理但未填库位时提交前最后警示。
                     // 注意不硬禁提交：是否有差异由服务端对比账面数后才知道，客户端
                     // 无法预知——硬禁会误伤"无差异"的合法盘点。
@@ -2308,7 +2325,8 @@ private fun ContractInputCard(
 private fun InboundRemarkCard(
     remark: String,
     onRemarkChange: (String) -> Unit,
-    accentColor: Color
+    accentColor: Color,
+    hint: String = "如送货单号、采购单号"
 ) {
     Card(
         modifier = Modifier
@@ -2323,7 +2341,7 @@ private fun InboundRemarkCard(
                 value = remark,
                 onValueChange = onRemarkChange,
                 label = { Text("备注（选填）") },
-                placeholder = { Text("如送货单号、采购单号") },
+                placeholder = { Text(hint) },
                 singleLine = true,
                 // AI-APP-FIX-406：补 ImeAction
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

@@ -78,18 +78,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             capabilities = cachedCaps
                         )
                     }
-                    // 后台静默刷新角色与最新 AI 灰度能力（失败不影响已恢复会话）
-                    viewModelScope.launch {
-                        repository.refreshProfileCapabilities().getOrNull()?.let { profile ->
-                            _uiState.update { cur ->
-                                if (!cur.isLoggedIn) cur
-                                else cur.copy(
-                                    role = profile.role?.takeIf { it.isNotBlank() } ?: cur.role,
-                                    capabilities = profile.capabilities ?: cur.capabilities
-                                )
-                            }
-                        }
-                    }
+                    refreshCapabilities()
                 }
             } catch (e: Exception) {
                 android.util.Log.w(
@@ -103,6 +92,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isRestoringSession = false) }
             }
         }
+        viewModelScope.launch {
+            AuthEventBus.forbiddenEvents.collect { generation ->
+                if (RetrofitClient.sessionSnapshot().generation == generation) refreshCapabilities()
+            }
+        }
         // Observe 401 unauthorized events from the token interceptor
         viewModelScope.launch {
             // 登出清理同样兜底：清理失败不能杀进程（用户已处于下台状态）。
@@ -112,6 +106,21 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AuthVM", "401 登出处理异常（已忽略）: ${e.message}")
+            }
+        }
+    }
+
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    fun refreshCapabilities() {
+        if (!_uiState.value.isLoggedIn || refreshJob?.isActive == true) return
+        val generation = RetrofitClient.sessionSnapshot().generation
+        refreshJob = viewModelScope.launch {
+            val profile = repository.refreshProfileCapabilities().getOrNull() ?: return@launch
+            _uiState.update { current ->
+                if (current.isLoggedIn && RetrofitClient.sessionSnapshot().generation == generation)
+                    current.copy(role = profile.role ?: current.role, capabilities = profile.capabilities ?: current.capabilities)
+                else current
             }
         }
     }

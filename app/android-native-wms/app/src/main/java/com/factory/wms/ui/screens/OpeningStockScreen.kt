@@ -1,5 +1,7 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+
 import androidx.activity.compose.BackHandler
 import com.factory.wms.R
 import com.factory.wms.ui.components.WmsMaterialIdentity
@@ -65,6 +67,7 @@ import kotlinx.coroutines.launch
 fun OpeningStockScreen(
     viewModel: OpeningStockViewModel,
     canEdit: Boolean,
+    homeWarehouseId: String? = null,
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -80,6 +83,7 @@ fun OpeningStockScreen(
     var showWarehouseDialog by remember { mutableStateOf(false) }
     var manualCode by rememberSaveable { mutableStateOf("") }
     var manualQty by rememberSaveable { mutableStateOf("1") }
+    var checkingManual by remember { mutableStateOf(false) }
     // BUG-2026-09-16-010：点行改数量——已录入行不再只能删了重扫
     var editLineTarget by remember { mutableStateOf<OpeningStockLine?>(null) }
     var editLineConflict by remember { mutableStateOf(false) }
@@ -106,7 +110,8 @@ fun OpeningStockScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(homeWarehouseId) {
+        viewModel.useHomeWarehouse(homeWarehouseId)
         if (uiState.warehouses.isEmpty() && !uiState.warehousesLoading) {
             viewModel.loadWarehouses()
         }
@@ -577,10 +582,21 @@ fun OpeningStockScreen(
                         // AI-APP-FIX-105 / BUG-2026-09-26-001：手动添加同样禁止 `?: 1.0`
                         // 静默兜底（enabled 已对称禁用，走到这里数量必然合法）。
                         val qty = manualQty.toPositiveQtyOrNull() ?: return@Button
-                        viewModel.addLine(manualCode, qty)
-                        manualCode = ""
-                        manualQty = "1"
-                        showManualDialog = false
+                        val code = manualCode.trim()
+                        if (checkingManual) return@Button
+                        checkingManual = true
+                        scope.launch {
+                            try {
+                                val warning = viewModel.checkScanInput(code)
+                                if (warning != null && warning != MATERIAL_PENDING) {
+                                    snackbarHostState.showSnackbar(warning)
+                                } else if (viewModel.addLine(code, qty)) {
+                                    manualCode = ""
+                                    manualQty = "1"
+                                    showManualDialog = false
+                                }
+                            } finally { checkingManual = false }
+                        }
                     },
                     // 数量非法即禁用（数量框同步 isError 标红，无需再弹提示）。
                     enabled = manualCode.isNotBlank() && manualQty.toPositiveQtyOrNull() != null,
@@ -730,12 +746,18 @@ fun OpeningStockScreen(
             onBarcodeScanned = { barcode ->
                 // AI-MOB-CONTINUOUS-SCAN-01：扫中不关弹窗，连续累计，点"完成"退出。
                 // 期初扫码始终每次加 1；只有明细接受后才计数和反馈。
-                if (viewModel.addLine(barcode, 1.0)) {
-                    continuousScanCount += 1
-                    lastScannedCode = barcode
-                    scope.launch {
-                        if (viewModel.materialExists(barcode)) ScanFeedback.success(context)
-                        else ScanFeedback.failure(context)
+                scope.launch {
+                    val warning = viewModel.checkScanInput(barcode.trim())
+                    if (warning != null && warning != MATERIAL_PENDING) {
+                        ScanFeedback.failure(context)
+                        showCameraScanner = false
+                        snackbarHostState.showSnackbar(warning)
+                    } else if (viewModel.addLine(barcode, 1.0)) {
+                        lastScannedCode = barcode
+                        if (warning == null) {
+                            continuousScanCount += 1
+                            ScanFeedback.success(context)
+                        }
                     }
                 }
             }
@@ -814,7 +836,8 @@ internal fun OpeningStockLineCard(
     draft: QuantityDraft?,
     onDraft: (QuantityDraft?) -> Unit,
     onUpdate: (Double, Double) -> Boolean,
-    enabled: Boolean
+    enabled: Boolean,
+    materialWarning: String? = null
 ) {
     Card(
         modifier = Modifier
@@ -827,6 +850,9 @@ internal fun OpeningStockLineCard(
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("物料 ${index + 1}", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
             WmsMaterialIdentity(line.materialCode, line.materialName, line.materialBrand, line.materialSpec)
+            materialWarning?.let {
+                Text(it, color = if (it == MATERIAL_PENDING) OnSurfaceVariant else MaterialTheme.colorScheme.error)
+            }
             line.price?.let {
                 Text("单价: ¥${"%.2f".format(it)}", style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
             }
@@ -1229,6 +1255,7 @@ private fun EntrySection(
                             onClick = { onLineClick(index, line) },
                             onRemove = { onRemoveLine(index) },
                             draft = uiState.quantityDrafts[line.uiId],
+                            materialWarning = uiState.materialWarnings[line.materialCode],
                             onDraft = { onQuantityDraft(line.uiId, it) },
                             onUpdate = { expected, value -> onQuantityUpdate(line.uiId, expected, value) },
                             enabled = !uiState.isLoading

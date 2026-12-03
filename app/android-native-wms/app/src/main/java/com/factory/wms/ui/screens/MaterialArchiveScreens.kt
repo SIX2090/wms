@@ -331,6 +331,8 @@ internal fun MaterialArchiveDetailRoute(
     materialId: Int,
     isLoggedIn: Boolean,
     viewModel: MaterialArchiveViewModel,
+    canWriteImages: Boolean = false,
+    canPrintLabels: Boolean = false,
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -340,7 +342,7 @@ internal fun MaterialArchiveDetailRoute(
 
     val material = uiState.imagesData?.material?.takeIf { isLoggedIn && it.id == materialId }
     if (material != null) {
-        MaterialArchiveDetailScreen(material, viewModel, onBack)
+        MaterialArchiveDetailScreen(material, viewModel, canWriteImages, canPrintLabels, onBack)
         return
     }
 
@@ -374,6 +376,8 @@ internal fun MaterialArchiveDetailRoute(
 fun MaterialArchiveDetailScreen(
     material: MaterialArchiveDto,
     viewModel: MaterialArchiveViewModel,
+    canWriteImages: Boolean = false,
+    canPrintLabels: Boolean = false,
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -407,7 +411,7 @@ fun MaterialArchiveDetailScreen(
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        uri?.let {
+        uri?.takeIf { canWriteImages }?.let {
             val id = material.id ?: return@let
             coroutineScope.launch {
                 viewModel.uploadImage(id, uriToMultipart(it, context, "image"))
@@ -420,6 +424,7 @@ fun MaterialArchiveDetailScreen(
     val launchCamera = rememberCameraLauncherWithPermission(
         snackbarHostState = snackbarHostState,
         onImageCaptured = { uri ->
+            if (!canWriteImages) return@rememberCameraLauncherWithPermission
             val id = material.id ?: return@rememberCameraLauncherWithPermission
             coroutineScope.launch {
                 viewModel.uploadImage(id, uriToMultipart(uri, context, "image"))
@@ -428,7 +433,7 @@ fun MaterialArchiveDetailScreen(
     )
 
     val images = uiState.images
-    val canUpload = images.size < MAX_IMAGES
+    val canUpload = canWriteImages && images.size < MAX_IMAGES
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -496,70 +501,74 @@ fun MaterialArchiveDetailScreen(
                         color = OnSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    WmsOutlinedActionButton(
-                        text = if (uiState.printing) "打印中…" else "打印标签",
-                        icon = Icons.Outlined.Print,
-                        onClick = { material.id?.let { viewModel.printMaterial(it) } },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = material.id != null && !uiState.printing
-                    )
+                    if (canPrintLabels) {
+                        WmsOutlinedActionButton(
+                            text = if (uiState.printing) "打印中…" else "打印标签",
+                            icon = Icons.Outlined.Print,
+                            onClick = { material.id?.let { viewModel.printMaterial(it) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = material.id != null && !uiState.printing
+                        )
+                    }
                 }
             }
 
             // ── 上传操作区 ──
-            WmsCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                WmsSectionHeader(
-                    title = "上传档案图片",
-                    icon = Icons.Outlined.CameraAlt,
-                    iconTint = Primary
-                )
-                if (!canUpload) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "每个物料最多上传 $MAX_IMAGES 张图片，已达上限，请先删除后再上传。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Error
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            if (canWriteImages) {
+                WmsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                 ) {
-                    WmsPrimaryButton(
-                        text = "拍照上传",
+                    WmsSectionHeader(
+                        title = "上传档案图片",
                         icon = Icons.Outlined.CameraAlt,
-                        onClick = { launchCamera() },
-                        modifier = Modifier.weight(1f),
-                        enabled = canUpload && !uiState.uploading
+                        iconTint = Primary
                     )
-                    WmsOutlinedActionButton(
-                        text = "相册上传",
-                        icon = Icons.Outlined.PhotoLibrary,
-                        onClick = { imagePicker.launch("image/*") },
-                        modifier = Modifier.weight(1f),
-                        enabled = canUpload && !uiState.uploading
-                    )
-                }
-                if (uiState.uploading) {
+                    if (!canUpload) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "每个物料最多上传 $MAX_IMAGES 张图片，已达上限，请先删除后再上传。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Error
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = Primary,
-                        trackColor = PrimaryContainer
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "图片上传中...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        WmsPrimaryButton(
+                            text = "拍照上传",
+                            icon = Icons.Outlined.CameraAlt,
+                            onClick = { launchCamera() },
+                            modifier = Modifier.weight(1f),
+                            enabled = canUpload && !uiState.uploading
+                        )
+                        WmsOutlinedActionButton(
+                            text = "相册上传",
+                            icon = Icons.Outlined.PhotoLibrary,
+                            onClick = { imagePicker.launch("image/*") },
+                            modifier = Modifier.weight(1f),
+                            enabled = canUpload && !uiState.uploading
+                        )
+                    }
+                    if (uiState.uploading) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = Primary,
+                            trackColor = PrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "图片上传中...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OnSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -610,7 +619,7 @@ fun MaterialArchiveDetailScreen(
                     WmsEmptyState(
                         icon = Icons.Outlined.Photo,
                         title = "暂无档案图片",
-                        subtitle = "点击上方拍照 / 选择图片上传",
+                        subtitle = if (canWriteImages) "点击上方拍照 / 选择图片上传" else "尚未登记图片",
                         accentColor = Primary
                     )
                 }
@@ -630,7 +639,7 @@ fun MaterialArchiveDetailScreen(
                                             image = image,
                                             displayIndex = index + 1,
                                             deleting = uiState.deletingId == image.id,
-                                            canDelete = uiState.deletingId == null,
+                                            canDelete = canWriteImages && uiState.deletingId == null,
                                             onPreview = {
                                                 previewImageIndex = index + 1
                                                 previewImageTotal = images.size
@@ -664,7 +673,7 @@ fun MaterialArchiveDetailScreen(
         }
     }
 
-    pendingImageDeletion?.let { (_, number) ->
+    pendingImageDeletion?.takeIf { canWriteImages }?.let { (_, number) ->
         AlertDialog(
             onDismissRequest = { pendingImageDeletion = null },
             title = { Text("删除档案图片") },
@@ -810,7 +819,7 @@ private fun ArchiveImageCell(
                     strokeWidth = 2.dp
                 )
             }
-        } else {
+        } else if (canDelete) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

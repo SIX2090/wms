@@ -3,6 +3,7 @@ package com.factory.wms.data.repository
 import android.util.Log
 import com.factory.wms.data.api.WmsApiService
 import com.factory.wms.data.api.RetrofitClient
+import com.factory.wms.data.api.SubmissionDelivery
 import com.factory.wms.data.local.PendingOperationDao
 import com.factory.wms.data.local.PendingOperationEntity
 import com.factory.wms.data.model.ApiEnvelope
@@ -11,6 +12,7 @@ import com.factory.wms.data.model.OutboundRequest
 import com.factory.wms.data.model.StocktakeRequest
 import com.factory.wms.data.model.SubmitResult
 import com.factory.wms.data.model.QueueDisplayState
+import com.factory.wms.data.model.SyncReceipt
 import com.factory.wms.data.model.queueDisplayState
 import com.factory.wms.data.repository.WmsRepository.Companion.BusinessException
 import com.factory.wms.util.NetworkMonitor
@@ -69,7 +71,8 @@ class OfflineQueueManager internal constructor(
     private val apiProvider: (RetrofitClient.SessionSnapshot) -> WmsApiService,
     private val currentlyOnline: () -> Boolean,
     onlineChanges: Flow<Boolean>,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val receiptStore: SyncReceiptStore? = null
 ) {
 
     private val gson = Gson()
@@ -206,6 +209,7 @@ class OfflineQueueManager internal constructor(
     internal suspend fun doSync() {
         // 先确认确实在线：网络回调有系统延迟，避免空发
         if (!currentlyOnline()) {
+            syncMutex.withLock { refreshCounts() }
             _lastSyncMessage.value = "当前离线，${_pendingCount.value} 条已暂存待同步"
             return
         }
@@ -230,6 +234,7 @@ class OfflineQueueManager internal constructor(
             }
 
             var okCount = 0
+            var stocktakeCount = 0
             var failCount = 0
             var blockedCount = 0
             var lastFailure: String? = null
@@ -284,6 +289,7 @@ class OfflineQueueManager internal constructor(
                         throw IOException("已收到成功响应但本地记录未清除，请核对后重试；原幂等键已保留")
                     }
                     okCount++
+                    if (op.operationType == PendingOperationEntity.TYPE_STOCKTAKE) stocktakeCount++
                 } else {
                     // BUG-2026-09-12-008：replay 返回 false 表示"重放无意义"的确定性失败
                     // （当前唯一来源：operation_type 不在已知三类之内）。
@@ -301,7 +307,7 @@ class OfflineQueueManager internal constructor(
 
             val reviewCount = refreshCounts()
             val current = RetrofitClient.sessionSnapshot()
-            _lastSyncMessage.value = buildSummary(okCount, failCount, pending.size - blockedCount) +
+            _lastSyncMessage.value = buildSummary(okCount, stocktakeCount, failCount, pending.size - blockedCount) +
                 (if (blockedCount > 0) "；$blockedCount 条归属与当前登录不符，已保留待原账号处理" else "") +
                 (if (reviewCount > 0) "；$reviewCount 条历史记录待人工核对归属，禁止自动补传" else "") +
                 (lastFailure?.takeIf { lastFailureOwner?.let { belongsTo(it, current) } == true }
@@ -321,20 +327,22 @@ class OfflineQueueManager internal constructor(
     private suspend fun replay(op: PendingOperationEntity, session: RetrofitClient.SessionSnapshot): Boolean {
         check(belongsTo(op, session)) { "账号或服务器与原提交不符，已保留记录" }
         val api = apiProvider(session)
+        val delivery = SubmissionDelivery()
+        receiptStore?.track(session, op.requestId, delivery)
         val response: Response<ApiEnvelope<SubmitResult>> = when (op.operationType) {
             PendingOperationEntity.TYPE_INBOUND -> {
                 val body = gson.fromJson(op.payloadJson, InboundRequest::class.java)
-                api.submitInbound(op.requestId, body)
+                api.submitInbound(op.requestId, body, delivery)
             }
 
             PendingOperationEntity.TYPE_OUTBOUND -> {
                 val body = gson.fromJson(op.payloadJson, OutboundRequest::class.java)
-                api.submitOutbound(op.requestId, body)
+                api.submitOutbound(op.requestId, body, delivery)
             }
 
             PendingOperationEntity.TYPE_STOCKTAKE -> {
                 val body = gson.fromJson(op.payloadJson, StocktakeRequest::class.java)
-                api.submitStocktake(op.requestId, body)
+                api.submitStocktake(op.requestId, body, delivery)
             }
 
             else -> {
@@ -343,7 +351,17 @@ class OfflineQueueManager internal constructor(
             }
         }
 
-        if (response.isSuccessful && response.body()?.isOk() == true) return true
+        if (response.isSuccessful && response.body()?.isOk() == true) {
+            val result = response.body()?.data
+            if (receiptStore != null) {
+                val number = if (op.operationType == PendingOperationEntity.TYPE_STOCKTAKE) result?.check_no else result?.order_no
+                if (number.isNullOrBlank()) throw IOException("收到成功响应但缺少单号，原请求已保留待核对")
+                receiptStore.record(checkNotNull(op.ownerServer), checkNotNull(op.ownerUserId),
+                    SyncReceipt(op.requestId, op.operationType, checkNotNull(op.warehouseCode), number,
+                        result?.id, System.currentTimeMillis()))
+            }
+            return true
+        }
 
         // 区分业务拒绝与临时故障：
         // 4xx 视为业务拒绝（重试无意义），5xx / 网络异常视为临时故障（可重试）
@@ -412,11 +430,13 @@ class OfflineQueueManager internal constructor(
      * （BUG-2026-09-10-011 同类：把非网络原因说成网络原因）。
      * 具体原因由每条记录的 lastError 承载，UI 侧失败列表可见。
      */
-    private fun buildSummary(ok: Int, fail: Int, total: Int): String = when {
-        total == 0 -> "本次没有可补传记录"
-        ok == total -> "已同步过账 $ok 条离线记录"
-        ok > 0 -> "已同步过账 $ok 条，$fail 条待处理"
-        else -> "$fail 条同步失败，仍暂存本机（未过账）待处理"
+    private fun buildSummary(ok: Int, stocktakes: Int, fail: Int, total: Int): String {
+        if (total == 0) return "本次没有可补传记录"
+        return listOfNotNull(
+            (ok - stocktakes).takeIf { it > 0 }?.let { "已同步过账 $it 条离线记录" },
+            stocktakes.takeIf { it > 0 }?.let { "$it 条已挂盘点批次" },
+            fail.takeIf { it > 0 }?.let { "$it 条同步失败，原记录已保留待核对" }
+        ).joinToString("，")
     }
 
     /** 人工重试失败记录（UI"重试"按钮）。 */
@@ -442,13 +462,18 @@ class OfflineQueueManager internal constructor(
         _lastSyncMessage.value = null
     }
 
+    internal fun refreshDisplayedReceipts() {
+        scope.launch { syncMutex.withLock { refreshCounts() } }
+    }
+
     private suspend fun refreshCounts(): Int {
         return try {
             _pendingCount.value = dao.countPending()
             _failedCount.value = dao.countFailed()
             val rows = dao.listAll()
             val session = RetrofitClient.sessionSnapshot()
-            _displayState.value = queueDisplayState(rows, session)
+            _displayState.value = queueDisplayState(rows, session).copy(
+                receipts = receiptStore?.list(session.ownerServer, session.userId).orEmpty())
             _canRetry.value = rows.any { belongsTo(it, session) && (it.isFailed || it.status == PendingOperationEntity.STATUS_PENDING) }
             val now = System.currentTimeMillis()
             val next = rows.filter { belongsTo(it, session) && it.status == PendingOperationEntity.STATUS_PENDING && it.nextRetryAt > now }
@@ -482,11 +507,12 @@ class OfflineQueueManager internal constructor(
         internal fun getInstance(
             dao: PendingOperationDao,
             apiProvider: (RetrofitClient.SessionSnapshot) -> WmsApiService,
-            networkMonitor: NetworkMonitor
+            networkMonitor: NetworkMonitor,
+            receiptStore: SyncReceiptStore
         ): OfflineQueueManager {
             return instance ?: synchronized(this) {
                 instance ?: OfflineQueueManager(dao, apiProvider, networkMonitor::currentlyOnline,
-                    networkMonitor.onlineChanges)
+                    networkMonitor.onlineChanges, receiptStore = receiptStore)
                     .also { instance = it }
             }
         }

@@ -12,19 +12,27 @@ import com.factory.wms.ui.viewmodel.sync.SyncStatusViewModel
 @Composable
 internal fun GlobalQueueStatus(
     session: RetrofitClient.SessionSnapshot,
-    syncViewModel: SyncStatusViewModel = viewModel()
+    syncViewModel: SyncStatusViewModel = viewModel(),
+    receiptsOnly: Boolean = false
 ) {
-    PendingNativeWriteStatus(session, syncViewModel)
+    if (receiptsOnly) {
+        LaunchedEffect(session.generation) { syncViewModel.bindSession(session) }
+    } else {
+        PendingNativeWriteStatus(session, syncViewModel)
+    }
     val queueState by syncViewModel.queueUiState.collectAsState()
     if (queueState.readError) {
-        PendingSyncBanner(0, 0, {}, readError = true, canRetry = false,
+        if (!receiptsOnly) PendingSyncBanner(0, 0, {}, readError = true, canRetry = false,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         return
     }
     val snapshot = queueState.snapshot ?: return
     val display = snapshot.forSession(session)
-    PendingSyncBanner(display.pendingCount, display.failedCount, { syncViewModel.retryFailed() },
-        message = display.message, canRetry = display.canRetry,
+    if (!receiptsOnly) PendingSyncBanner(display.pendingCount, display.failedCount, { syncViewModel.retryFailed() },
+        message = display.bannerMessage, canRetry = display.canRetry,
         needsReview = display.needsReview, readError = display.readError,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    key(session.generation) {
+        SyncReceiptHistory(display.receipts) { receipt -> syncViewModel.loadReceiptDetail(session, receipt) }
+    }
 }

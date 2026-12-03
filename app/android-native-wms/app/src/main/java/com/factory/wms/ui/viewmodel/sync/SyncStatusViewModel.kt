@@ -101,9 +101,15 @@ class SyncStatusViewModel internal constructor(
         queueManager?.retryFailed()
     }
 
+    internal suspend fun loadReceiptDetail(session: RetrofitClient.SessionSnapshot,
+        receipt: com.factory.wms.data.model.SyncReceipt) = withContext(ioDispatcher) {
+        defaultRepository.loadSyncReceiptDetail(session, receipt)
+    }
+
     internal fun bindSession(session: RetrofitClient.SessionSnapshot) {
         if (activeSessionGeneration != session.generation) {
             activeSessionGeneration = session.generation
+            queueManager?.refreshDisplayedReceipts()
             _pendingWriteUiState.value = PendingNativeWriteUiState(sessionGeneration = session.generation)
         }
         refreshPendingWrites(session.generation)

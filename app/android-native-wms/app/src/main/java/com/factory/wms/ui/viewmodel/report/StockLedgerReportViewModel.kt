@@ -98,6 +98,7 @@ data class StockLedgerReportUiState(
     val endDate: String = "",
     val summary: StockLedgerSummary? = null,
     val material: StockLedgerMaterial? = null,
+    val locationManagementEnabled: Boolean = false,
     val items: List<StockLedgerItem> = emptyList(),
     val hasMore: Boolean = true,
     /** 结果是否被服务端 5 万行上限截断（BUG-2026-09-07-003 透传通道） */
@@ -374,6 +375,7 @@ class StockLedgerReportViewModel(application: Application) : AndroidViewModel(ap
                         isLoading = false,
                         isLoadingMore = false,
                         summary = data.summary,
+                        locationManagementEnabled = data.locationManagementEnabled == true,
                         material = data.material,
                         items = merged,
                         hasMore = pager.hasMore,

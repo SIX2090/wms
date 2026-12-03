@@ -61,7 +61,9 @@ data class MobileOrderDto(
     val operator: String?,
     val remark: String?,
     @SerializedName("created_at") val createdAt: String?,
-    @SerializedName("item_count") val itemCount: Int?
+    @SerializedName("item_count") val itemCount: Int?,
+    @SerializedName("party_type") val partyType: String? = null,
+    @SerializedName("party_name") val partyName: String? = null
 )
 
 data class MobileOrderListData(

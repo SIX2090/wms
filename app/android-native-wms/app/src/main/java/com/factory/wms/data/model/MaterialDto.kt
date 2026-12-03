@@ -28,7 +28,9 @@ data class MaterialDto(
     // 与"三天前的库存 5"。用户看到数字就出库 5 —— 这是**业务风险**，不是体验问题。
     @Transient val fromCache: Boolean = false,
     /** 缓存写入时间（epoch millis），仅 [fromCache] 为 true 时有意义。 */
-    @Transient val cachedAtMillis: Long? = null
+    @Transient val cachedAtMillis: Long? = null,
+    val status: String? = null,
+    @SerializedName("existing_check_line") val existingCheckLine: Boolean = false
 )
 
 /** 单个库位的库存量（查库存结果卡「库位分布」展示）。 */

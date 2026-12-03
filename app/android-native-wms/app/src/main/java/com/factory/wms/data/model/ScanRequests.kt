@@ -158,7 +158,8 @@ data class StocktakeRecordDetailData(
     val warehouse: String? = null,
     val status: String? = null,
     val remark: String? = null,
-    val items: List<StocktakeRecordDetailItemDto> = emptyList()
+    val items: List<StocktakeRecordDetailItemDto> = emptyList(),
+    @SerializedName("batch_totals") val batchTotals: List<StocktakeRecordDetailItemDto>? = null
 )
 
 /**
@@ -174,5 +175,8 @@ data class StocktakeDraft(
     val requestId: String? = null,
     val selectedArea: String? = null,
     val quantityDrafts: Map<String, QuantityDraft>? = null,
-    val materialUnits: Map<String, String>? = null
+    val materialUnits: Map<String, String>? = null,
+    val materialWarnings: Map<String, String>? = null,
+    val materialSpecs: Map<String, String>? = null,
+    val materialNames: Map<String, String>? = null
 )

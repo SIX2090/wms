@@ -32,6 +32,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -132,7 +136,9 @@ internal data class MobileCapabilities(
     val canDocumentOcr: Boolean,
     val canObjectRecognize: Boolean,
     val canVoiceOutDraft: Boolean,
-    val canAssistantChat: Boolean
+    val canAssistantChat: Boolean,
+    val canWriteMaterialImages: Boolean = false,
+    val canPrintMaterialLabels: Boolean = false
 ) {
     fun isCardVisible(screen: Screen): Boolean = when (screen) {
         Screen.Inbound -> canDirectInbound
@@ -182,8 +188,25 @@ internal data class MobileCapabilities(
                 canDocumentOcr = docOcr,
                 canObjectRecognize = objRec,
                 canVoiceOutDraft = voiceOut,
-                canAssistantChat = assistant
+                canAssistantChat = assistant,
+                canWriteMaterialImages = serverCapabilities?.get("material_image_write") == true,
+                canPrintMaterialLabels = serverCapabilities?.get("material_label_print") == true
             )
+        }
+    }
+}
+
+@Composable
+private fun UnavailableMobileRoute(message: String, navController: NavHostController, fallback: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(message, fallback) {
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        if (!navController.popBackStack(fallback, inclusive = false)) {
+            val unavailable = navController.currentDestination?.id
+            navController.navigate(fallback) {
+                unavailable?.let { popUpTo(it) { inclusive = true } }
+                launchSingleTop = true
+            }
         }
     }
 }
@@ -250,6 +273,18 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
     var stockQueryPrefillCode by remember { mutableStateOf<String?>(null) }
 
     val authState by authViewModel.uiState.collectAsState()
+    var homeWarehouseId by androidx.compose.runtime.saveable.rememberSaveable(
+        authState.isLoggedIn, authState.baseUrl, authState.username
+    ) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, authState.isLoggedIn) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) authViewModel.refreshCapabilities()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val caps = MobileCapabilities.resolve(authState.role, authState.capabilities)
 
     // 会话异步恢复期间先渲染纯背景占位，避免已登录用户冷启动闪现一下登录页。
     if (authState.isRestoringSession) {
@@ -283,9 +318,12 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
             containerColor = com.factory.wms.ui.theme.Background,
             bottomBar = {
                 Column {
-                    if (authState.isLoggedIn && currentRoute != Screen.Login.route &&
-                        currentRoute !in setOf(Screen.Inbound.route, Screen.Outbound.route, Screen.Stocktake.route)) {
-                        GlobalQueueStatus(RetrofitClient.sessionSnapshot())
+                    if (authState.isLoggedIn && currentRoute != Screen.Login.route) {
+                        if (currentRoute !in setOf(Screen.Inbound.route, Screen.Outbound.route, Screen.Stocktake.route)) {
+                            GlobalQueueStatus(RetrofitClient.sessionSnapshot())
+                        } else {
+                            GlobalQueueStatus(RetrofitClient.sessionSnapshot(), receiptsOnly = true)
+                        }
                     }
                     if (showBottomBar) {
                         WmsBottomBar(
@@ -321,10 +359,20 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     // 首页 Overview 需读 VM 的 selectedWarehouseId/warehouse 拼下钻参数，
                     // 故在路由内先取实例再传给 Screen（同一 key，跨重组复用）。
                     val homeViewModel: HomeViewModel = viewModel()
+                    val homeState by homeViewModel.uiState.collectAsState()
+                    LaunchedEffect(homeState.selectedWarehouseId) {
+                        if (homeState.selectedWarehouseId == null && homeWarehouseId != null) {
+                            homeViewModel.selectWarehouse(homeWarehouseId)
+                        } else {
+                            homeWarehouseId = homeState.selectedWarehouseId
+                        }
+                    }
                     HomeScreen(
                         authViewModel = authViewModel,
                         homeViewModel = homeViewModel,
+                        onWarehouseChanged = { homeWarehouseId = it },
                         onNavigate = { screen ->
+                            homeWarehouseId = homeViewModel.uiState.value.selectedWarehouseId
                             if (screen.route in bottomTabRoutes) {
                                 navController.navigatePrimary(screen.route)
                             } else {
@@ -380,6 +428,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                         val inboundScanViewModel: ScanViewModel = viewModel(key = "inbound_scan", factory = ScanViewModel.Factory)
                         InboundScreen(
                             viewModel = inboundScanViewModel,
+                            homeWarehouseId = homeWarehouseId,
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -412,6 +461,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                         val voiceDraftViewModel: VoiceOutDraftViewModel = viewModel()
                         OutboundScreen(
                             viewModel = outboundScanViewModel,
+                            homeWarehouseId = homeWarehouseId,
                             onBack = { navController.popBackStack() },
                             voicePrefillLines = voicePrefillLines,
                             onVoicePrefillConsumed = { voicePrefillLines = emptyList() },
@@ -427,6 +477,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     val stockQueryViewModel: ScanViewModel = viewModel(key = "stock_query", factory = ScanViewModel.Factory)
                     StockQueryScreen(
                         viewModel = stockQueryViewModel,
+                        homeWarehouseId = homeWarehouseId,
                         onBack = { navController.popBackStack() },
                         prefillCode = stockQueryPrefillCode,
                         onPrefillConsumed = { stockQueryPrefillCode = null }
@@ -434,7 +485,6 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Stocktake.route) {
-                    val caps = MobileCapabilities.resolve(authState.role, authState.capabilities)
                     if (!caps.canStocktake) {
                         Box(
                             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -460,8 +510,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                         val stocktakeViewModel: ScanViewModel = viewModel(key = "stocktake", factory = ScanViewModel.Factory)
                         StocktakeScreen(
                             viewModel = stocktakeViewModel,
+                            homeWarehouseId = homeWarehouseId,
                             onBack = { navController.popBackStack() },
-                            onRecognize = { navController.navigate(Screen.StocktakeRecognize.route) }
+                            onRecognize = if (caps.canObjectRecognize) ({ navController.navigate(Screen.StocktakeRecognize.route) }) else null
                         )
                     }
                 }
@@ -470,12 +521,17 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     val openingStockViewModel: OpeningStockViewModel = viewModel()
                     OpeningStockScreen(
                         viewModel = openingStockViewModel,
+                        homeWarehouseId = homeWarehouseId,
                         canEdit = authState.role in setOf("admin", "warehouse"),
                         onBack = { navController.popBackStack() }
                     )
                 }
 
                 composable(Screen.DocumentOcr.route) {
+                    if (!caps.canDocumentOcr) {
+                        UnavailableMobileRoute("当前账号未开放此功能", navController, Screen.Home.route)
+                        return@composable
+                    }
                     val aiViewModel: AiViewModel = viewModel()
                     DocumentOcrScreen(
                         viewModel = aiViewModel,
@@ -485,6 +541,10 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 // AI-ASSISTANT-MOBILE-001：AI 助手聊天页（VM 惰性创建，同 OCR 路由惯例）
                 composable(Screen.AssistantChat.route) {
+                    if (!caps.canAssistantChat) {
+                        UnavailableMobileRoute("当前账号未开放此功能", navController, Screen.Home.route)
+                        return@composable
+                    }
                     val assistantChatViewModel: AssistantChatViewModel = viewModel()
                     val assistantVoiceViewModel: AssistantVoiceInputViewModel = viewModel()
                     AssistantChatScreen(
@@ -495,6 +555,10 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.ObjectRecognize.route) {
+                    if (!caps.canObjectRecognize) {
+                        UnavailableMobileRoute("当前账号未开放此功能", navController, Screen.Home.route)
+                        return@composable
+                    }
                     val aiViewModel: AiViewModel = viewModel()
                     ObjectRecognizeScreen(
                         viewModel = aiViewModel,
@@ -508,9 +572,14 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.StocktakeRecognize.route) { entry ->
+                    val parent = remember(entry) { runCatching { navController.getBackStackEntry(Screen.Stocktake.route) }.getOrNull() }
+                    if (!caps.canObjectRecognize || !caps.canStocktake || parent == null) {
+                        UnavailableMobileRoute("请使用普通扫码盘点，重新核对仓库与批次", navController,
+                            if (caps.canStocktake) Screen.Stocktake.route else Screen.Home.route)
+                        return@composable
+                    }
                     val aiViewModel: AiViewModel = viewModel()
-                    val stocktakeOwner = remember(entry) { navController.getBackStackEntry(Screen.Stocktake.route) }
-                    val stocktakeViewModel: ScanViewModel = viewModel(viewModelStoreOwner = stocktakeOwner,
+                    val stocktakeViewModel: ScanViewModel = viewModel(viewModelStoreOwner = parent,
                         key = "stocktake", factory = ScanViewModel.Factory)
                     StocktakeRecognizeScreen(
                         aiViewModel = aiViewModel,
@@ -540,6 +609,8 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     MaterialArchiveDetailRoute(
                         materialId = entry.arguments?.getInt("materialId") ?: 0,
                         isLoggedIn = authState.isLoggedIn,
+                        canWriteImages = caps.canWriteMaterialImages,
+                        canPrintLabels = caps.canPrintMaterialLabels,
                         viewModel = materialArchiveViewModel,
                         onBack = { navController.popBackStack() }
                     )

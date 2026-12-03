@@ -394,8 +394,15 @@ internal fun OrderRow(order: MobileOrderDto, accent: Color, inbound: Boolean) {
             val count = order.itemCount?.toString() ?: "—"
             Text("$date · 明细 $count 项", fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
-            if (!inbound && !order.department.isNullOrBlank()) {
-                Text("领料部门：${order.department}", fontSize = 14.sp,
+            val partyType = order.partyType ?: when (order.businessType) {
+                "采购退货出库" -> "供应商"
+                "销售出库" -> "客户"
+                "其他出库" -> "客户/领用单位"
+                else -> "部门"
+            }
+            val partyName = order.partyName ?: order.department
+            if (!inbound && !partyName.isNullOrBlank()) {
+                Text("$partyType：$partyName", fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
             }
         }

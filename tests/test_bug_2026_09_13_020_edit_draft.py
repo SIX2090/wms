@@ -22,7 +22,8 @@ def test_edit_draft_restore_before_loading_warehouses():
 def test_edit_draft_persist_before_submit_and_reuse_key():
     source = (ROOT / 'ui/viewmodel/scan/ScanViewModel.kt').read_text(encoding='utf-8')
     assert 'draftMutex.withLock' in source
-    assert '已恢复上次未提交清单' in source
+    notice = next(line for line in source.splitlines() if '未提交清单，请核对数量' in line)
+    assert 'draft.warehouse?.name' in notice and 'draft.warehouse?.code' in notice
     assert 'pendingSubmissionId = draft.requestId' in source
     for method in ['submitInbound', 'submitOutbound']:
         body = source.split(f'fun {method}(', 1)[1].split('\n    fun ', 1)[0]
