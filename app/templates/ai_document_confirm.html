@@ -196,9 +196,32 @@
     <div class="ai-source-text">{{ payload.source_text }}</div>
     {% endif %}
 
+    {% if same_content_draft %}
+    <div class="alert alert-warning d-flex flex-column gap-2 my-3" role="alert" id="sameContentDraftAlert">
+        <div>
+            <strong>检测到已有相同内容草稿 {{ same_content_draft.order_no }}</strong>
+            {% if same_content_draft.created_at %}（建于 {{ same_content_draft.created_at }}）{% endif %}。
+            如属于同一条通知的补传或重试，请直接查看原草稿；如确为新的独立到货，请勾选下方确认后再生成新草稿。
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <a href="{{ same_content_draft.url }}" class="btn btn-sm btn-outline-dark">
+                <i class="bi bi-box-arrow-up-right"></i> 查看原草稿（{{ same_content_draft.order_no }}）
+            </a>
+        </div>
+    </div>
+    {% endif %}
+
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="row_count" value="{{ payload.rows|length }}">
+        {% if same_content_draft %}
+        <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" id="confirmNewArrival" name="confirm_new_arrival" value="1">
+            <label class="form-check-label fw-semibold" for="confirmNewArrival">
+                确认本次为新的独立到货（作为新到货建稿，不复用原草稿 {{ same_content_draft.order_no }}）
+            </label>
+        </div>
+        {% endif %}
         
         {# AI-R08-F01: 表头字段编辑区域（supplier/order_no/date） #}
         <div class="ai-header-fields">

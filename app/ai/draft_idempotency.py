@@ -18,7 +18,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Mapping
 
 from flask import g, has_request_context
@@ -86,6 +86,7 @@ class DraftIdempotencySlot:
     replay: Any | None = None
     conflict_reason: str = ''
     is_replay: bool = False
+    claim_stamp: datetime | None = None
 
 
 class AIDraftIdempotencyService:
@@ -158,24 +159,92 @@ class AIDraftIdempotencyService:
                         record=existing,
                         conflict_reason='该草稿请求正在处理中，请勿重复提交',
                     )
-                logger.warning('草稿幂等槽位 processing 已超时 %ss（租约 %ss），自动接管重试: key=%s',
+                logger.warning('草稿幂等槽位 processing 已超时 %ss（租约 %ss），尝试 CAS 接管重试: key=%s',
                                int(age), lease, key)
-                existing.status = DRAFT_STATUS_PROCESSING
-                existing.error_message = '上次处理超时，自动接管重试'
-                existing.ai_tool_call_id = ai_tool_call_id or existing.ai_tool_call_id
-                existing.updated_at = datetime.now()
+                now_ts = datetime.now()
+                if existing.updated_at and now_ts <= existing.updated_at:
+                    now_ts = existing.updated_at + timedelta(microseconds=1)
+                filters = [
+                    self.draft_model.id == existing.id,
+                    self.draft_model.status == DRAFT_STATUS_PROCESSING,
+                ]
+                if existing.updated_at is None:
+                    filters.append(self.draft_model.updated_at.is_(None))
+                else:
+                    filters.append(self.draft_model.updated_at == existing.updated_at)
+                claimed = (
+                    self.db.session.query(self.draft_model)
+                    .filter(*filters)
+                    .update(
+                        {
+                            'status': DRAFT_STATUS_PROCESSING,
+                            'error_message': '上次处理超时，自动接管重试',
+                            'ai_tool_call_id': ai_tool_call_id or existing.ai_tool_call_id,
+                            'updated_at': now_ts,
+                        },
+                        synchronize_session=False,
+                    )
+                )
                 self.db.session.commit()
-                return DraftIdempotencySlot(acquired=True, record=existing)
-            # failed -> 允许重试，复用原记录；清除上次错误以进入新一轮处理
-            existing.status = DRAFT_STATUS_PROCESSING
-            existing.error_message = None
-            existing.ai_tool_call_id = ai_tool_call_id or existing.ai_tool_call_id
-            existing.updated_at = datetime.now()
+                self.db.session.expire_all()
+                fresh = self.db.session.get(self.draft_model, existing.id)
+                if claimed != 1:
+                    if fresh and fresh.status == DRAFT_STATUS_COMPLETED:
+                        return DraftIdempotencySlot(
+                            acquired=False,
+                            record=fresh,
+                            replay=self._decode(fresh.response_snapshot),
+                            is_replay=True,
+                            conflict_reason='completed draft replayed (lease race)',
+                        )
+                    return DraftIdempotencySlot(
+                        acquired=False,
+                        record=fresh or existing,
+                        conflict_reason='该草稿请求已被并发接管处理，请勿重复提交',
+                    )
+                return DraftIdempotencySlot(acquired=True, record=fresh or existing, claim_stamp=now_ts)
+            # failed -> CAS 原子抢占重试，杜绝两会话同时读到 failed 并发建出两张草稿
+            now_ts = datetime.now()
+            if existing.updated_at and now_ts <= existing.updated_at:
+                now_ts = existing.updated_at + timedelta(microseconds=1)
+            claimed = (
+                self.db.session.query(self.draft_model)
+                .filter(
+                    self.draft_model.id == existing.id,
+                    self.draft_model.status == DRAFT_STATUS_FAILED,
+                )
+                .update(
+                    {
+                        'status': DRAFT_STATUS_PROCESSING,
+                        'error_message': None,
+                        'ai_tool_call_id': ai_tool_call_id or existing.ai_tool_call_id,
+                        'updated_at': now_ts,
+                    },
+                    synchronize_session=False,
+                )
+            )
             self.db.session.commit()
-            return DraftIdempotencySlot(acquired=True, record=existing)
+            self.db.session.expire_all()
+            fresh = self.db.session.get(self.draft_model, existing.id)
+            if claimed != 1:
+                if fresh and fresh.status == DRAFT_STATUS_COMPLETED:
+                    return DraftIdempotencySlot(
+                        acquired=False,
+                        record=fresh,
+                        replay=self._decode(fresh.response_snapshot),
+                        is_replay=True,
+                        conflict_reason='completed draft replayed (retry race)',
+                    )
+                return DraftIdempotencySlot(
+                    acquired=False,
+                    record=fresh or existing,
+                    conflict_reason='该草稿请求正在重试处理中，请勿重复提交',
+                )
+            return DraftIdempotencySlot(acquired=True, record=fresh or existing, claim_stamp=now_ts)
 
         run_id = ai_run_id if ai_run_id is not None else self._current_run_id()
         source_hash = self._source_hash(source, business_fields)
+        now_ts = datetime.now()
         record = self.draft_model(
             user_id=uid,
             ai_run_id=run_id,
@@ -190,6 +259,8 @@ class AIDraftIdempotencyService:
             draft_type=(draft_type or '')[:40],
             status=DRAFT_STATUS_PROCESSING,
             request_snapshot=self._encode(request_snapshot),
+            created_at=now_ts,
+            updated_at=now_ts,
         )
         self.db.session.add(record)
         try:
@@ -215,7 +286,7 @@ class AIDraftIdempotencyService:
                 record=existing,
                 conflict_reason='该草稿请求已被并发接收，请勿重复提交',
             )
-        return DraftIdempotencySlot(acquired=True, record=record)
+        return DraftIdempotencySlot(acquired=True, record=record, claim_stamp=now_ts)
 
     # ---- 结果记录 ----
 
@@ -227,19 +298,57 @@ class AIDraftIdempotencyService:
         draft_id: int | None,
         draft_no: str | None,
         response: Mapping[str, Any] | None,
-    ) -> None:
-        """标记槽位为已完成，记录业务草稿引用。"""
+        commit: bool = True,
+        expected_updated_at: datetime | None = None,
+    ) -> bool:
+        """标记槽位为已完成，记录业务草稿引用。
+
+        支持 commit=False 与业务建单同事务原子提交；传入 expected_updated_at 时
+        以 CAS 校验租约归属，避免超时旧请求覆盖新请求回执或落入重复草稿。
+        """
         if not record:
-            return
-        record.status = DRAFT_STATUS_COMPLETED
-        record.draft_type = (draft_type or record.draft_type or '')[:40]
-        record.draft_id = draft_id
-        record.draft_no = (draft_no or '')[:60]
-        record.response_snapshot = self._encode(response)
-        record.error_message = None
-        record.completed_at = datetime.now()
-        record.updated_at = datetime.now()
-        self.db.session.commit()
+            return True
+        now_ts = datetime.now()
+        values = {
+            'status': DRAFT_STATUS_COMPLETED,
+            'draft_type': (draft_type or record.draft_type or '')[:40],
+            'draft_id': draft_id,
+            'draft_no': (draft_no or '')[:60],
+            'response_snapshot': self._encode(response),
+            'error_message': None,
+            'completed_at': now_ts,
+            'updated_at': now_ts,
+        }
+        if expected_updated_at is not None:
+            updated = (
+                self.db.session.query(self.draft_model)
+                .filter(
+                    self.draft_model.id == record.id,
+                    self.draft_model.status == DRAFT_STATUS_PROCESSING,
+                    self.draft_model.updated_at == expected_updated_at,
+                )
+                .update(values, synchronize_session=False)
+            )
+            if updated != 1:
+                return False
+            if commit:
+                self.db.session.commit()
+            return True
+        for k, v in values.items():
+            setattr(record, k, v)
+        if commit:
+            self.db.session.commit()
+        return True
+
+    def load_completed_replay(self, record_id: int | None):
+        """在租约被接管回滚后，读取同槽位已完成的 replay 快照。"""
+        if not record_id:
+            return None
+        self.db.session.expire_all()
+        fresh = self.db.session.get(self.draft_model, record_id)
+        if fresh and fresh.status == DRAFT_STATUS_COMPLETED:
+            return self._decode(fresh.response_snapshot)
+        return None
 
     def fail(self, record, error_message: str) -> None:
         """标记槽位为失败，保留原错误和运行证据，不覆盖历史记录。"""

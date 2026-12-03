@@ -12375,7 +12375,167 @@ def _ai_warehouse_error():
     return '无法确定仓库：请在系统设置里配置默认仓库，或在指令中写明仓库（如：项目仓）。'
 
 
-def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None):
+def _ai_normalize_source_text(text):
+    return re.sub(r'\s+', ' ', str(text or '').strip())
+
+
+def _ai_extract_external_message_id(context=None):
+    """提取跨重试保持稳定的原消息 ID（如微信消息 ID / 外部请求标识）。"""
+    ctx = context if isinstance(context, dict) else {}
+    for key in ('external_message_id', 'source_message_id', 'wechat_msg_id', 'msg_id', 'message_id'):
+        val = ctx.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()[:120]
+    if has_request_context():
+        for header in ('X-WMS-Message-Id', 'X-Wechat-Message-Id', 'X-Arrival-Message-Id'):
+            val = request.headers.get(header)
+            if val and val.strip():
+                return val.strip()[:120]
+    return None
+
+
+def _ai_draft_identity_extra(*, extra=None, external_message_id=None, document_job_id=None,
+                             confirmation_token=None, request_id=None):
+    """按“同一次到货业务”构造幂等身份键（AUD-006）。
+
+    优先级：原消息 ID > document_job_id > confirmation_token > 显式 request_id。
+    有可靠身份标识时，同一通知双击/断网重试/隔天补传恒复用同一槽位，而两次独立到货各占独立槽位。
+    """
+    merged = dict(extra or {})
+    ext_id = str(external_message_id or '').strip()
+    if ext_id:
+        merged['external_message_id'] = ext_id[:120]
+        return merged
+    if document_job_id not in (None, ''):
+        try:
+            merged['document_job_id'] = int(document_job_id)
+            return merged
+        except (TypeError, ValueError):
+            pass
+    tok = str(confirmation_token or '').strip()
+    if tok:
+        merged['confirmation_token'] = tok[:64]
+        return merged
+    req_id = str(request_id or '').strip()
+    if req_id:
+        merged['request_id'] = req_id[:120]
+    return merged
+
+
+def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, response):
+    """将业务草稿与幂等完成回执在同一次数据库事务中原子提交（AUD-006）。
+
+    若租约在建单期间被新请求接管，立即回滚本请求草稿并返回新请求的 replay（若已完成）。
+    """
+    completed_ok = _ai_draft_idempotency().complete(
+        slot.record,
+        draft_type=draft_type,
+        draft_id=draft_id,
+        draft_no=draft_no,
+        response=response,
+        commit=False,
+        expected_updated_at=slot.claim_stamp,
+    )
+    if not completed_ok:
+        db.session.rollback()
+        replay = _ai_draft_idempotency().load_completed_replay(slot.record.id if slot.record else None)
+        if replay:
+            return replay, None
+        return None, '该草稿请求已被新请求接管，请勿重复提交'
+    db.session.commit()
+    return response, None
+
+
+def _ai_draft_url_if_exists(draft_type, draft_id):
+    """校验业务草稿在库中仍存在，并返回其详情 URL。"""
+    if not draft_id:
+        return None, None
+    mapping = {
+        'in_order': (InOrder, 'order_no', 'in_order_detail'),
+        'out_order': (OutOrder, 'order_no', 'out_order_detail'),
+        'sales_out_order': (OutOrder, 'order_no', 'out_order_detail'),
+        'transfer': (TransferOrder, 'transfer_no', 'transfer_detail'),
+        'check': (InventoryCheck, 'check_no', 'check_detail'),
+        'adjustment': (AdjustmentOrder, 'adjustment_no', 'adjustment_detail'),
+        'purchase_request': (PurchaseRequest, 'request_no', 'purchase_request_detail'),
+    }
+    entry = mapping.get(draft_type)
+    if not entry:
+        return None, None
+    model, no_attr, endpoint = entry
+    obj = db.session.get(model, int(draft_id))
+    if not obj:
+        return None, None
+    return getattr(obj, no_attr, None) or '', url_for(endpoint, id=obj.id)
+
+
+def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id):
+    """按原消息 ID 查找跨天稳定复用的已完成草稿（AUD-006）。"""
+    ext_id = str(external_message_id or '').strip()
+    if not ext_id:
+        return None
+    records = (
+        AIDraftIdempotency.query
+        .filter_by(user_id=int(user_id or 0), status='completed')
+        .order_by(AIDraftIdempotency.id.desc())
+        .limit(100)
+        .all()
+    )
+    for rec in records:
+        try:
+            bk = json.loads(rec.business_key or '{}')
+        except (TypeError, ValueError):
+            bk = {}
+        if str(bk.get('external_message_id') or '').strip() != ext_id:
+            continue
+        order_no, url = _ai_draft_url_if_exists(rec.draft_type, rec.draft_id)
+        if not url:
+            continue
+        replay = None
+        try:
+            replay = json.loads(rec.response_snapshot or 'null')
+        except (TypeError, ValueError):
+            replay = None
+        if isinstance(replay, dict) and replay.get('order_no'):
+            return replay
+        return {'order_no': order_no or rec.draft_no or '', 'url': url, 'items': []}
+    return None
+
+
+def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document_job_id=None):
+    """纯粘贴文字（无可靠消息 ID）场景下，查找最近已有相同内容的有效草稿（AUD-006）。"""
+    norm_text = _ai_normalize_source_text(source_text)
+    if not norm_text:
+        return None
+    target_doc_type = 'sales_out_order' if doc_type == 'sales_out' else (doc_type or '')
+    jobs = (
+        AIDocumentJob.query
+        .filter_by(user_id=int(user_id or 0), status='draft_created')
+        .order_by(AIDocumentJob.id.desc())
+        .limit(50)
+        .all()
+    )
+    for job in jobs:
+        if exclude_document_job_id and job.id == int(exclude_document_job_id):
+            continue
+        jtype = 'sales_out_order' if job.document_type == 'sales_out' else (job.document_type or '')
+        if target_doc_type and jtype and jtype != target_doc_type:
+            continue
+        if _ai_normalize_source_text(job.source_text_summary) != norm_text:
+            continue
+        order_no, url = _ai_draft_url_if_exists(job.draft_type or jtype, job.draft_id)
+        if url:
+            return {
+                'order_no': order_no or job.draft_order_no or '',
+                'draft_id': job.draft_id,
+                'url': url,
+                'created_at': job.created_at.strftime('%Y-%m-%d %H:%M') if job.created_at else '',
+                'document_job_id': job.id,
+            }
+    return None
+
+
+def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, business_type='领料单', customer=None, remark=None, external_message_id=None):
     allowed, error = _ai_draft_execution_allowed('out_order_draft', manual_confirmation)
     if not allowed:
         return None, error
@@ -12391,7 +12551,15 @@ def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_
     items = list(resolved_items) if resolved_items is not None else _ai_parse_material_lines(message)
     if not items:
         return None, '没有识别到物料和数量。可以这样说：生成领料单 A001 20 B002 5'
-    business_key = _ai_draft_business_key_from_items(items, extra={'message': (message or '')[:200]})
+    business_key = _ai_draft_business_key_from_items(
+        items,
+        extra=_ai_draft_identity_extra(
+            extra={'message': (message or '')[:200]},
+            external_message_id=external_message_id,
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        ),
+    )
     slot = _ai_draft_idempotency().acquire(
         capability='out_order_draft',
         source=source,
@@ -12409,10 +12577,11 @@ def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_
         order = OutOrder(
             order_no=generate_order_no('OU'),
             date=date.today(),
-            business_type='领料单',
+            business_type=business_type or '领料单',
             purpose='AI助手生成草稿',
             warehouse=warehouse.name,
-            remark=(message or '')[:200],
+            customer=(customer or '')[:100] or None,
+            remark=(remark if remark is not None else (message or ''))[:200],
             status='pending',
             operator_id=current_user.id,
         )
@@ -12428,27 +12597,29 @@ def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_
                 amount=round_money_product(quantity, price),
             ))
         recalculate_order_total(order)
-        db.session.commit()
-        log_operation('AI生成领料单草稿', f'领料单：{order.order_no}', 'out_order', order.id)
         response = {
             'order_no': order.order_no,
             'url': url_for('out_order_detail', id=order.id),
             'items': [{'code': material.code, 'name': material.name, 'quantity': quantity} for material, quantity in items],
         }
-        _ai_draft_idempotency().complete(
-            slot.record,
+        committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+            slot,
             draft_type='out_order',
             draft_id=order.id,
             draft_no=order.order_no,
             response=response,
         )
-        return response, None
+        if commit_err:
+            return None, commit_err
+        if committed_resp is response:
+            log_operation('AI生成领料单草稿', f'领料单：{order.order_no}', 'out_order', order.id)
+        return committed_resp, None
     except Exception as exc:
         db.session.rollback()
         _ai_draft_idempotency().fail(slot.record, str(exc))
         raise
 
-def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None):
+def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, business_type='产品入库', remark=None, external_message_id=None):
     allowed, error = _ai_draft_execution_allowed('in_order_draft', manual_confirmation)
     if not allowed:
         return None, error
@@ -12466,7 +12637,15 @@ def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_t
     items = list(resolved_items) if resolved_items is not None else _ai_parse_material_lines(message)
     if not items:
         return None, '没有识别到物料和数量。可以这样说：生成产品入库单 A001 20 B002 5'
-    business_key = _ai_draft_business_key_from_items(items, extra={'message': (message or '')[:200]})
+    business_key = _ai_draft_business_key_from_items(
+        items,
+        extra=_ai_draft_identity_extra(
+            extra={'message': (message or '')[:200]},
+            external_message_id=external_message_id,
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        ),
+    )
     slot = _ai_draft_idempotency().acquire(
         capability='in_order_draft',
         source=source,
@@ -12484,10 +12663,10 @@ def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_t
         order = InOrder(
             order_no=generate_order_no('PI'),
             date=date.today(),
-            business_type='产品入库',
+            business_type=business_type or '产品入库',
             purpose='AI助手生成草稿',
             warehouse=warehouse.name,
-            remark=(message or '')[:200],
+            remark=(remark if remark is not None else (message or ''))[:200],
             status='pending',
             operator_id=current_user.id,
         )
@@ -12503,21 +12682,23 @@ def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_t
                 amount=round_money_product(quantity, price),
             ))
         recalculate_order_total(order)
-        db.session.commit()
-        log_operation('AI生成入库单草稿', f'入库单：{order.order_no}', 'in_order', order.id)
         response = {
             'order_no': order.order_no,
             'url': url_for('in_order_detail', id=order.id),
             'items': [{'code': material.code, 'name': material.name, 'quantity': quantity} for material, quantity in items],
         }
-        _ai_draft_idempotency().complete(
-            slot.record,
+        committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+            slot,
             draft_type='in_order',
             draft_id=order.id,
             draft_no=order.order_no,
             response=response,
         )
-        return response, None
+        if commit_err:
+            return None, commit_err
+        if committed_resp is response:
+            log_operation('AI生成入库单草稿', f'入库单：{order.order_no}', 'in_order', order.id)
+        return committed_resp, None
     except Exception as exc:
         db.session.rollback()
         _ai_draft_idempotency().fail(slot.record, str(exc))
@@ -12580,7 +12761,11 @@ def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_t
 
     business_key = _ai_draft_business_key_from_items(
         items,
-        extra={'from': from_loc, 'to': to_loc, 'message': (message or '')[:200]},
+        extra=_ai_draft_identity_extra(
+            extra={'from': from_loc, 'to': to_loc, 'message': (message or '')[:200]},
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        ),
     )
     slot = _ai_draft_idempotency().acquire(
         capability='transfer_draft',
@@ -12621,14 +12806,6 @@ def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_t
             price=price,
             amount=round_money_product(quantity, price),
         ))
-    try:
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f'AI生成调拨单草稿失败: {e}')
-        _ai_draft_idempotency().fail(slot.record, f'创建调拨单草稿失败: {e}')
-        return None, '创建调拨单草稿失败，请稍后重试'
-    log_operation('AI生成调拨单草稿', f'调拨单：{order.transfer_no}', 'transfer', order.id)
     response = {
         'order_no': order.transfer_no,
         'url': url_for('transfer_detail', id=order.id),
@@ -12636,14 +12813,24 @@ def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_t
         'from_location': from_warehouse.name,
         'to_location': to_warehouse.name,
     }
-    _ai_draft_idempotency().complete(
-        slot.record,
-        draft_type='transfer',
-        draft_id=order.id,
-        draft_no=order.transfer_no,
-        response=response,
-    )
-    return response, None
+    try:
+        committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+            slot,
+            draft_type='transfer',
+            draft_id=order.id,
+            draft_no=order.transfer_no,
+            response=response,
+        )
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f'AI生成调拨单草稿失败: {e}')
+        _ai_draft_idempotency().fail(slot.record, f'创建调拨单草稿失败: {e}')
+        return None, '创建调拨单草稿失败，请稍后重试'
+    if commit_err:
+        return None, commit_err
+    if committed_resp is response:
+        log_operation('AI生成调拨单草稿', f'调拨单：{order.transfer_no}', 'transfer', order.id)
+    return committed_resp, None
 
 def _ai_create_check_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None):
     """AI 助手生成盘点单草稿。
@@ -12679,7 +12866,14 @@ def _ai_create_check_draft(message, manual_confirmation=False, confirmation_toke
         if getattr(material, 'status', None) == 'inactive':
             return None, f'物料 {material.code} 已停用，不能加入盘点单草稿'
 
-    business_key = _ai_draft_business_key_from_items(items, extra={'message': (message or '')[:200]})
+    business_key = _ai_draft_business_key_from_items(
+        items,
+        extra=_ai_draft_identity_extra(
+            extra={'message': (message or '')[:200]},
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        ),
+    )
     slot = _ai_draft_idempotency().acquire(
         capability='check_draft',
         source=source,
@@ -12714,27 +12908,29 @@ def _ai_create_check_draft(message, manual_confirmation=False, confirmation_toke
             actual_stock=sys_stock,  # 默认等于系统库存，用户盘点时修改
             difference=0,
         ))
-    try:
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f'AI生成盘点单草稿失败: {e}')
-        _ai_draft_idempotency().fail(slot.record, f'创建盘点单草稿失败: {e}')
-        return None, '创建盘点单草稿失败，请稍后重试'
-    log_operation('AI生成盘点单草稿', f'盘点单：{order.check_no}', 'check', order.id)
     response = {
         'order_no': order.check_no,
         'url': url_for('check_detail', id=order.id),
         'items': [{'code': m.code, 'name': m.name, 'system_stock': normalize_stock_quantity(warehouse_stock.get(m.id, 0))} for m, _ in items],
     }
-    _ai_draft_idempotency().complete(
-        slot.record,
-        draft_type='check',
-        draft_id=order.id,
-        draft_no=order.check_no,
-        response=response,
-    )
-    return response, None
+    try:
+        committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+            slot,
+            draft_type='check',
+            draft_id=order.id,
+            draft_no=order.check_no,
+            response=response,
+        )
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f'AI生成盘点单草稿失败: {e}')
+        _ai_draft_idempotency().fail(slot.record, f'创建盘点单草稿失败: {e}')
+        return None, '创建盘点单草稿失败，请稍后重试'
+    if commit_err:
+        return None, commit_err
+    if committed_resp is response:
+        log_operation('AI生成盘点单草稿', f'盘点单：{order.check_no}', 'check', order.id)
+    return committed_resp, None
 
 def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, adjustment_type_override=None):
     """AI 助手生成库存调整单草稿。
@@ -12806,7 +13002,11 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
 
     business_key = _ai_draft_business_key_from_items(
         items,
-        extra={'adjustment_type': adjustment_type, 'message': (message or '')[:200]},
+        extra=_ai_draft_identity_extra(
+            extra={'adjustment_type': adjustment_type, 'message': (message or '')[:200]},
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        ),
     )
     slot = _ai_draft_idempotency().acquire(
         capability='adjustment_draft',
@@ -12845,28 +13045,30 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
             unit_id=material.unit_id,
             reason=(message or '')[:200],
         ))
-    try:
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f'AI生成调整单草稿失败: {e}')
-        _ai_draft_idempotency().fail(slot.record, f'创建调整单草稿失败: {e}')
-        return None, '创建调整单草稿失败，请稍后重试'
-    log_operation('AI生成调整单草稿', f'调整单：{order.adjustment_no}（{type_label}）', 'adjustment', order.id)
     response = {
         'order_no': order.adjustment_no,
         'url': url_for('adjustment_detail', id=order.id),
         'items': [{'code': m.code, 'name': m.name, 'quantity': q} for m, q in items],
         'adjustment_type': type_label,
     }
-    _ai_draft_idempotency().complete(
-        slot.record,
-        draft_type='adjustment',
-        draft_id=order.id,
-        draft_no=order.adjustment_no,
-        response=response,
-    )
-    return response, None
+    try:
+        committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+            slot,
+            draft_type='adjustment',
+            draft_id=order.id,
+            draft_no=order.adjustment_no,
+            response=response,
+        )
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f'AI生成调整单草稿失败: {e}')
+        _ai_draft_idempotency().fail(slot.record, f'创建调整单草稿失败: {e}')
+        return None, '创建调整单草稿失败，请稍后重试'
+    if commit_err:
+        return None, commit_err
+    if committed_resp is response:
+        log_operation('AI生成调整单草稿', f'调整单：{order.adjustment_no}（{type_label}）', 'adjustment', order.id)
+    return committed_resp, None
 
 AI_ASSISTANT_INTENTS = {
     'greeting',
@@ -15789,6 +15991,7 @@ def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
         'source_purchase_order_id': source_purchase_order_id,
         'source_purchase_order_no': source_purchase_order_no,
         'document_job_id': document_job_id,
+        'external_message_id': _ai_extract_external_message_id(context) or (extracted or {}).get('external_message_id') or '',
         'rows': rows,
     }
 
@@ -16183,7 +16386,7 @@ def _ai_check_draft_creation_gate(document_job_id):
 
 # AI_TASK: AI-R08-F02 确认台人工确认后生成入库/出库等单据草稿；
 # inbound_business_type 承载确认台入库类型选择（其他入库/采购入库等）
-def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustment_type='', customer='', source_purchase_order_id=None, confirmation_token=None, document_job_id=None, inbound_business_type='other_in'):
+def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustment_type='', customer='', source_purchase_order_id=None, confirmation_token=None, document_job_id=None, inbound_business_type='other_in', external_message_id=None):
     doc_type = (doc_type or '').strip()
     if doc_type == 'sales_out':
         doc_type = 'sales_out_order'
@@ -16217,10 +16420,12 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
             key=lambda entry: (entry[0], entry[1]),
         )
-        business_key = {
-            'items': business_items,
-            'confirmation_token': confirmation_token or '',
-        }
+        business_key = _ai_draft_identity_extra(
+            extra={'items': business_items},
+            external_message_id=external_message_id,
+            document_job_id=document_job_id,
+            confirmation_token=confirmation_token,
+        )
         slot = _ai_draft_idempotency().acquire(
             capability='purchase_request_draft',
             source='confirmation',
@@ -16272,13 +16477,6 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                     remark='AI 补货建议，已由当前登录人员在确认页确认。',
                 ))
             request_order.total_amount = round_to_2_decimals(total_amount)
-            db.session.commit()
-            log_operation(
-                'AI人工确认生成采购申请草稿',
-                f'采购申请单：{request_order.request_no}',
-                'purchase_request',
-                request_order.id,
-            )
             response = {
                 'order_no': request_order.request_no,
                 'url': url_for('purchase_request_detail', id=request_order.id),
@@ -16287,14 +16485,23 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                     for row in matched
                 ],
             }
-            _ai_draft_idempotency().complete(
-                slot.record,
+            committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+                slot,
                 draft_type='purchase_request',
                 draft_id=request_order.id,
                 draft_no=request_order.request_no,
                 response=response,
             )
-            return response, None
+            if commit_err:
+                return None, commit_err
+            if committed_resp is response:
+                log_operation(
+                    'AI人工确认生成采购申请草稿',
+                    f'采购申请单：{request_order.request_no}',
+                    'purchase_request',
+                    request_order.id,
+                )
+            return committed_resp, None
         except Exception as exc:
             db.session.rollback()
             _ai_draft_idempotency().fail(slot.record, str(exc))
@@ -16310,12 +16517,16 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                 ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
                 key=lambda entry: (entry[0], entry[1]),
             )
-            business_key = {
-                'inbound_business_type': inbound_business_type or 'other_in',
-                'warehouse': warehouse.name,
-                'items': business_items,
-                'confirmation_token': confirmation_token or '',
-            }
+            business_key = _ai_draft_identity_extra(
+                extra={
+                    'inbound_business_type': inbound_business_type or 'other_in',
+                    'warehouse': warehouse.name,
+                    'items': business_items,
+                },
+                external_message_id=external_message_id,
+                document_job_id=document_job_id,
+                confirmation_token=confirmation_token,
+            )
             slot = _ai_draft_idempotency().acquire(
                 capability='in_order_draft',
                 source='confirmation',
@@ -16351,8 +16562,6 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                         remark='AI拍照识别，经人工确认',
                     ))
                 order.total_amount = round_to_2_decimals(total_amount)
-                db.session.commit()
-                log_operation('AI人工确认生成其他入库草稿', f'入库单：{order.order_no}', 'in_order', order.id)
                 response = {
                     'order_no': order.order_no,
                     'url': url_for('in_order_detail', id=order.id),
@@ -16361,14 +16570,18 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                         for row in matched
                     ],
                 }
-                _ai_draft_idempotency().complete(
-                    slot.record,
+                committed_resp, commit_err = _ai_commit_draft_with_idempotency(
+                    slot,
                     draft_type='in_order',
                     draft_id=order.id,
                     draft_no=order.order_no,
                     response=response,
                 )
-                return response, None
+                if commit_err:
+                    return None, commit_err
+                if committed_resp is response:
+                    log_operation('AI人工确认生成其他入库草稿', f'入库单：{order.order_no}', 'in_order', order.id)
+                return committed_resp, None
             except Exception as exc:
                 db.session.rollback()
                 _ai_draft_idempotency().fail(slot.record, str(exc))
@@ -16381,6 +16594,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                 source_text or 'AI识别结果确认',
                 confirmation_token=confirmation_token,
                 document_job_id=document_job_id,
+                external_message_id=external_message_id,
             )
             if context_po_result:
                 return context_po_result
@@ -16389,6 +16603,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             source_text or 'AI识别结果确认',
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
+            external_message_id=external_message_id,
         )
         if po_result:
             return po_result
@@ -16401,13 +16616,10 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             document_job_id=document_job_id,
             source='confirmation',
             resolved_items=[(row['material'], row['quantity']) for row in matched],
+            business_type='采购入库',
+            remark=(source_text or '')[:200],
+            external_message_id=external_message_id,
         )
-        if draft:
-            order = InOrder.query.filter_by(order_no=draft.get('order_no')).first()
-            if order:
-                order.business_type = '采购入库'
-                order.remark = (source_text or order.remark or '')[:200]
-                db.session.commit()
     elif doc_type in ('out_order', 'sales_out_order'):
         draft, error = _ai_create_out_order_draft(
             ((source_text or '') + ' ' + draft_message).strip(),
@@ -16416,16 +16628,11 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             document_job_id=document_job_id,
             source='confirmation',
             resolved_items=[(row['material'], row['quantity']) for row in matched],
+            business_type='销售出库' if doc_type == 'sales_out_order' else '领料单',
+            customer=customer,
+            remark=(source_text or '')[:200],
+            external_message_id=external_message_id,
         )
-        if draft:
-            order = OutOrder.query.filter_by(order_no=draft.get('order_no')).first()
-            if order:
-                if doc_type == 'sales_out_order':
-                    order.business_type = '销售出库'
-                if customer:
-                    order.customer = customer[:100]
-                order.remark = (source_text or order.remark or '')[:200]
-                db.session.commit()
     elif doc_type == 'transfer':
         draft, error = _ai_create_transfer_draft(
             (source_text or '') + ' ' + draft_message,
@@ -18673,7 +18880,7 @@ def _ai_f02_query_rollback_events(start_date, end_date):
         app.logger.warning(f'AI-R17-F02 回滚记录查询异常: {exc}')
     return events
 
-def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='', confirmation_token=None, document_job_id=None):
+def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None):
     if current_user.role not in ('admin', 'warehouse', 'purchase'):
         return None
     candidates = _ai_find_purchase_order_candidates_for_matches(matched, limit=2)
@@ -18685,11 +18892,12 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
         ((int(k), round(float(v or 0), 6)) for k, v in candidate['submitted_qty_by_id'].items()),
         key=lambda row: (row[0], row[1]),
     )
-    business_key = {
-        'po_id': int(order.id),
-        'po_items': business_items,
-        'confirmation_token': confirmation_token or '',
-    }
+    business_key = _ai_draft_identity_extra(
+        extra={'po_id': int(order.id), 'po_items': business_items},
+        external_message_id=external_message_id,
+        document_job_id=document_job_id,
+        confirmation_token=confirmation_token,
+    )
     slot = _ai_draft_idempotency().acquire(
         capability='purchase_receive_draft',
         source='purchase_order_match',
@@ -18730,10 +18938,11 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
         draft_id=in_order.id,
         draft_no=in_order.order_no,
         response=response,
+        expected_updated_at=slot.claim_stamp,
     )
     return response, None
 
-def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, source_text='', confirmation_token=None, document_job_id=None):
+def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None):
     page_url = (context or {}).get('page_url') or ''
     po_match = re.search(r'/purchase_order/(\d+)(?:\D|$)', page_url)
     if not po_match or current_user.role not in ('admin', 'warehouse', 'purchase'):
@@ -18777,11 +18986,12 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
         ((int(k), round(float(v or 0), 6)) for k, v in submitted.items()),
         key=lambda row: (row[0], row[1]),
     )
-    business_key = {
-        'po_id': int(order.id),
-        'po_items': business_items,
-        'confirmation_token': confirmation_token or '',
-    }
+    business_key = _ai_draft_identity_extra(
+        extra={'po_id': int(order.id), 'po_items': business_items},
+        external_message_id=external_message_id,
+        document_job_id=document_job_id,
+        confirmation_token=confirmation_token,
+    )
     slot = _ai_draft_idempotency().acquire(
         capability='purchase_receive_draft',
         source='context_purchase_order',
@@ -18822,6 +19032,7 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
         draft_id=in_order.id,
         draft_no=in_order.order_no,
         response=response,
+        expected_updated_at=slot.claim_stamp,
     )
     return response, None
 
@@ -18843,6 +19054,19 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
     }.get(doc_type)
     if not capability or not _ai_capability_allowed(capability):
         return _ai_permission_denied_response(capability or 'document_draft')
+    external_message_id = _ai_extract_external_message_id(context) or (extracted.get('external_message_id') or '').strip() or None
+    if external_message_id:
+        replayed = _ai_find_completed_draft_by_external_message_id(current_user.id, external_message_id)
+        if replayed:
+            return _ai_json_response(
+                f'该通知（消息标识 {external_message_id}）此前已生成草稿 {replayed["order_no"]}，已为您返回原草稿，未重复建单。',
+                [{
+                    'title': f'原草稿 {replayed["order_no"]}',
+                    'meta': '同一条到货通知重复/补传，自动复用原草稿',
+                    'url': replayed['url'],
+                }],
+                [{'label': f'查看原草稿（{replayed["order_no"]}）', 'url': replayed['url']}],
+            )
     po_id = _ai_context_purchase_order_id(context)
     matched, unmatched = _ai_match_extracted_items(extracted.get('items') or [], purchase_order_id=po_id)
     document_status = 'pending_confirmation' if unmatched or not matched else 'recognized'
@@ -18855,17 +19079,37 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
         unmatched=unmatched,
     )
     document_job_id = document_job.id if document_job else None
+    same_content_draft = None
+    if not external_message_id:
+        same_content_draft = _ai_find_same_content_draft(
+            current_user.id, doc_type, extracted.get('source_text') or '',
+            exclude_document_job_id=document_job_id,
+        )
+    confirm_action = _ai_confirmation_action(extracted, context, document_job_id)
+    extra_actions = []
+    same_hint = ''
+    if same_content_draft:
+        extra_actions.append({
+            'label': f'查看原草稿（{same_content_draft["order_no"]}）',
+            'url': same_content_draft['url'],
+        })
+        confirm_action['label'] = '确认并作为新到货建稿'
+        same_hint = (
+            f'\n注意：此前已有相同内容草稿 {same_content_draft["order_no"]}。'
+            '如属同一条通知补传，请点击“查看原草稿”；如确为新的独立到货，请打开确认页勾选确认后建新稿。'
+        )
+    actions = extra_actions + [confirm_action]
     if not matched:
         return _ai_json_response(
-            '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。',
+            '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。' + same_hint,
             _ai_match_cards(matched, unmatched),
-            [_ai_confirmation_action(extracted, context, document_job_id)],
+            actions,
         )
     if unmatched:
         return _ai_json_response(
-            f'已识别 {len(matched)} 条匹配物料、{len(unmatched)} 条未匹配物料。为避免生成缺行草稿，请先打开确认页处理未匹配项。',
+            f'已识别 {len(matched)} 条匹配物料、{len(unmatched)} 条未匹配物料。为避免生成缺行草稿，请先打开确认页处理未匹配项。' + same_hint,
             _ai_match_cards(matched, unmatched),
-            [_ai_confirmation_action(extracted, context, document_job_id)],
+            actions,
         )
     low_confidence_items = _ai_vision_low_confidence_items(extracted.get('items') or []) if source == 'vision' else []
     if low_confidence_items:
@@ -18876,14 +19120,14 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
                 'meta': f'模型置信度 {item["confidence"]}，建议人工核对原始图片和数量。',
             })
         return _ai_json_response(
-            f'已识别 {len(matched)} 条物料，但有 {len(low_confidence_items)} 条 OCR 置信度偏低。为避免错收，请先打开确认页核对后再生成草稿。',
+            f'已识别 {len(matched)} 条物料，但有 {len(low_confidence_items)} 条 OCR 置信度偏低。为避免错收，请先打开确认页核对后再生成草稿。' + same_hint,
             cards,
-            [_ai_confirmation_action(extracted, context, document_job_id)],
+            actions,
         )
     return _ai_json_response(
-        f'已识别 {len(matched)} 条物料。AI 不会直接创建业务草稿，请先打开确认页核对单据类型、物料和数量，再由当前登录人员明确点击“生成草稿”。',
+        f'已识别 {len(matched)} 条物料。AI 不会直接创建业务草稿，请先打开确认页核对单据类型、物料和数量，再由当前登录人员明确点击“生成草稿”。' + same_hint,
         _ai_match_cards(matched, unmatched),
-        [_ai_confirmation_action(extracted, context, document_job_id)],
+        actions,
     )
     draft_message = _ai_draft_message_from_matches(matched)
     if doc_type == 'in_order':
@@ -24160,6 +24404,12 @@ def ai_document_confirm(token):
     pending = session.get('_ai_document_confirmations') or {}
     payload = pending.get(token)
     if not payload:
+        existing_rec = _ai_draft_idempotency().find_by_confirmation(token)
+        if existing_rec and existing_rec.status == 'completed':
+            order_no, url = _ai_draft_url_if_exists(existing_rec.draft_type, existing_rec.draft_id)
+            if url:
+                flash(f'该确认已生成草稿 {order_no or existing_rec.draft_no}，已为您打开原草稿。', 'info')
+                return redirect(url)
         flash('AI识别结果已过期，请重新识别。', 'warning')
         return redirect(url_for('index'))
 
@@ -24167,13 +24417,61 @@ def ai_document_confirm(token):
     materials = _ai_confirmation_material_candidates(payload)
     material_count = Material.query.count()
     categories = MaterialCategory.query.order_by(MaterialCategory.code.asc(), MaterialCategory.id.asc()).all()
+    document_job_id = payload.get('document_job_id')
+    external_message_id = (payload.get('external_message_id') or '').strip() or None
+    same_content_draft = None
+    if not external_message_id:
+        same_content_draft = _ai_find_same_content_draft(
+            current_user.id,
+            payload.get('document_type'),
+            payload.get('source_text') or '',
+            exclude_document_job_id=document_job_id,
+        )
+
+    def _render_confirm():
+        return render_template(
+            'ai_document_confirm.html',
+            token=token,
+            payload=payload,
+            materials=materials,
+            material_count=material_count,
+            units=units,
+            categories=categories,
+            same_content_draft=same_content_draft,
+        )
+
     if request.method == 'POST':
         if not _ai_document_confirm_allowed(payload.get('document_type')):
             flash('当前账号没有权限生成该类型单据草稿。', 'danger')
             return redirect(url_for('index'))
-        
+
+        # 同一个 document_job_id 重试或隔天重开提交：若已生成草稿直接复用原草稿，绝不新建第二张
+        if document_job_id:
+            existing_job_rec = (
+                AIDraftIdempotency.query
+                .filter_by(document_job_id=int(document_job_id), status='completed')
+                .order_by(AIDraftIdempotency.id.desc())
+                .first()
+            )
+            if existing_job_rec:
+                order_no, url = _ai_draft_url_if_exists(existing_job_rec.draft_type, existing_job_rec.draft_id)
+                if url:
+                    pending.pop(token, None)
+                    session['_ai_document_confirmations'] = pending
+                    session.modified = True
+                    flash(f'该任务此前已生成草稿 {order_no or existing_job_rec.draft_no}，已为您打开原草稿。', 'info')
+                    return redirect(url)
+
+        # 纯粘贴文字（无可靠来源消息 ID）命中历史相同内容草稿时，要求经办人明确选择查看原草稿或作为新到货建稿
+        if same_content_draft and request.form.get('confirm_new_arrival') != '1':
+            flash(
+                f'检测到已有相同内容草稿 {same_content_draft["order_no"]}。'
+                '如属同一条通知补传请点击“查看原草稿”；如确为新的独立到货请勾选“确认本次为新的独立到货”后再提交。',
+                'warning',
+            )
+            return _render_confirm()
+
         # AI_TASK: AI-R08-F01 保存字段确认状态并执行门禁校验
-        document_job_id = payload.get('document_job_id')
         if document_job_id:
             field_confirmation_saved = _ai_save_field_confirmations_from_form(
                 document_job_id=document_job_id,
@@ -24182,7 +24480,7 @@ def ai_document_confirm(token):
             )
             if not field_confirmation_saved:
                 app.logger.warning(f'文档任务 {document_job_id} 字段确认状态保存失败')
-        
+
         row_count = _clean_int(request.form.get('row_count')) or 0
         rows = []
         for idx in range(row_count):
@@ -24198,30 +24496,26 @@ def ai_document_confirm(token):
                 unit_id = _clean_int(request.form.get(f'new_material_unit_id_{idx}'))
                 if not code or not re.fullmatch(r'[A-Z0-9._-]{2,50}', code):
                     flash(f'第 {idx + 1} 行新物料编号只能使用字母、数字、点、横线或下划线。', 'danger')
-                    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+                    return _render_confirm()
                 if not name:
                     flash(f'第 {idx + 1} 行新物料名称不能为空。', 'danger')
-                    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+                    return _render_confirm()
                 if not unit_id or not db.session.get(Unit, unit_id):
                     flash(f'第 {idx + 1} 行请选择新物料单位。', 'danger')
-                    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+                    return _render_confirm()
                 if Material.query.filter_by(code=code).first():
                     flash(f'第 {idx + 1} 行物料编号 {code} 已存在，请直接选择已有物料。', 'danger')
-                    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+                    return _render_confirm()
                 # 2026-09-25：改用唯一判重实现（去空格 + 不分大小写 + 带品牌）。
                 # 原判据区分大小写且不带品牌，'25KA' / '25kA' 这类变体挡不住。
                 same_material = find_material_by_name_spec_brand(name, spec)
                 if same_material:
                     flash(f'第 {idx + 1} 行已有同名同规格物料 {same_material.code}，请直接选择，避免重复建档。', 'danger')
-                    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+                    return _render_confirm()
                 category_id = _clean_int(request.form.get(f'new_material_category_id_{idx}'))
                 if category_id and not db.session.get(MaterialCategory, category_id):
                     flash(f'第 {idx + 1} 行所选物料分类不存在。', 'danger')
-                    return render_template(
-                        'ai_document_confirm.html', token=token, payload=payload,
-                        materials=materials, material_count=material_count, units=units,
-                        categories=categories,
-                    )
+                    return _render_confirm()
                 material = Material(
                     code=code, name=name[:100], spec=spec[:100] or None,
                     category_id=category_id or None,
@@ -24244,26 +24538,27 @@ def ai_document_confirm(token):
             customer=(request.form.get('customer') or payload.get('customer') or '').strip(),
             source_purchase_order_id=payload.get('source_purchase_order_id'),
             confirmation_token=token,
-            document_job_id=payload.get('document_job_id'),
+            document_job_id=document_job_id,
             inbound_business_type=(request.form.get('inbound_business_type') or 'other_in').strip(),
+            external_message_id=external_message_id,
         )
         if error:
             db.session.rollback()
-            _ai_update_document_job(payload.get('document_job_id'), 'failed', error_message=error)
+            _ai_update_document_job(document_job_id, 'failed', error_message=error)
             flash(error, 'danger')
-            return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+            return _render_confirm()
         pending.pop(token, None)
         session['_ai_document_confirmations'] = pending
         session.modified = True
         _ai_mark_document_job_draft_created(
-            payload.get('document_job_id'),
+            document_job_id,
             payload.get('document_type'),
             draft,
         )
         flash(f'已生成草稿 {draft["order_no"]}，请核对后再提交。', 'success')
         return redirect(draft['url'])
 
-    return render_template('ai_document_confirm.html', token=token, payload=payload, materials=materials, material_count=material_count, units=units, categories=categories)
+    return _render_confirm()
 
 def _ai_test_llm_vision(overrides=None):
     if not _ai_llm_configured(overrides):
