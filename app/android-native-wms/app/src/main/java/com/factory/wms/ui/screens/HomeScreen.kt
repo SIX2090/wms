@@ -12,7 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.*
@@ -273,7 +274,7 @@ internal fun HomeWorkbench(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Outlined.Inventory2,
+                        Icons.Rounded.Inventory2,
                         contentDescription = null,
                         tint = OnPrimary,
                         modifier = Modifier.size(20.dp)
@@ -294,7 +295,7 @@ internal fun HomeWorkbench(
                     ) {
                         Text("退出", style = MaterialTheme.typography.labelLarge, color = OnPrimary)
                         Icon(
-                            Icons.AutoMirrored.Outlined.Logout,
+                            Icons.AutoMirrored.Rounded.Logout,
                             contentDescription = "退出登录",
                             tint = OnPrimary,
                             modifier = Modifier.size(18.dp)
@@ -320,7 +321,7 @@ internal fun HomeWorkbench(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Outlined.Warehouse,
+                            Icons.Rounded.Warehouse,
                             contentDescription = null,
                             tint = OnPrimary,
                             modifier = Modifier.size(18.dp)
@@ -360,7 +361,7 @@ internal fun HomeWorkbench(
                             valueColor = Primary.readableOn(CardBackground),
                             onClick = { onNavigate(Screen.OverviewOrders) },
                             modifier = Modifier.fillMaxWidth(),
-                            badgeIcon = Icons.Outlined.AssignmentTurnedIn,
+                            badgeIcon = Icons.Rounded.AssignmentTurnedIn,
                             badgeTint = Primary
                         )
                     }
@@ -378,7 +379,7 @@ internal fun HomeWorkbench(
                             valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
                             onClick = { onNavigate(Screen.OverviewAlerts) },
                             modifier = Modifier.fillMaxWidth(),
-                            badgeIcon = Icons.Outlined.WarningAmber,
+                            badgeIcon = Icons.Rounded.WarningAmber,
                             badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
                         )
                     }
@@ -702,7 +703,7 @@ private fun moduleVectorFor(screen: Screen): ImageVector = when (screen) {
     Screen.DailyReport -> Icons.Rounded.BarChart
     Screen.StockDailyReport -> Icons.Rounded.CalendarMonth
     Screen.InOutDetailReport -> Icons.Rounded.SwapHoriz
-    Screen.StockLedgerReport -> Icons.Rounded.MenuBook
+    Screen.StockLedgerReport -> Icons.AutoMirrored.Rounded.MenuBook
     Screen.StocktakeRecord -> Icons.Rounded.History
     Screen.AssistantChat -> Icons.Rounded.AutoAwesome
     else -> Icons.Rounded.Inventory2

@@ -10,8 +10,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +35,8 @@ import com.factory.wms.data.model.QuantityDraft
 import com.factory.wms.ui.util.toQtyOrNull
 import com.factory.wms.ui.theme.CardBackground
 import com.factory.wms.ui.theme.BorderSoft
+import com.factory.wms.ui.theme.SurfaceVariant
+import com.factory.wms.ui.theme.readableOn
 import com.factory.wms.util.formatQuantity
 import java.math.BigDecimal
 
@@ -98,14 +101,30 @@ internal fun ScanQuantityStepper(
 
     Column(modifier = modifier) {
         Text(line.material_unit?.takeIf { it.isNotBlank() }?.let { "数量（$it）" } ?: "数量（单位未获取）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedIconButton(onClick = { target(-1)?.let { commit(it, formatQuantity(it)) } }, enabled = enabled && target(-1) != null,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(48.dp).semantics { contentDescription = "减少数量：$displayId" }) {
-                Icon(Icons.Outlined.Remove, null, tint = if (enabled && target(-1) != null) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f))
+        val minusEnabled = enabled && target(-1) != null
+        val plusEnabled = enabled && target(1) != null
+        val activeBtnBg = accent.copy(alpha = 0.09f).compositeOver(CardBackground)
+        val activeIconTint = accent.readableOn(activeBtnBg)
+        val disabledBtnBg = SurfaceVariant.copy(alpha = 0.55f)
+        val disabledIconTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedIconButton(
+                onClick = { target(-1)?.let { commit(it, formatQuantity(it)) } },
+                enabled = minusEnabled,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, if (minusEnabled) accent.copy(alpha = 0.24f) else BorderSoft),
+                colors = IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = activeBtnBg,
+                    contentColor = activeIconTint,
+                    disabledContainerColor = disabledBtnBg,
+                    disabledContentColor = disabledIconTint
+                ),
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "减少数量：$displayId" }
+            ) {
+                Icon(Icons.Rounded.Remove, null, modifier = Modifier.size(20.dp))
             }
             Surface(modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.small, color = CardBackground,
+                shape = RoundedCornerShape(12.dp), color = CardBackground,
                 border = BorderStroke(1.dp, if (draft?.error?.isNotEmpty() == true) MaterialTheme.colorScheme.error else BorderSoft)) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = 48.dp)) {
                     BasicTextField(value = value, onValueChange = ::apply, enabled = enabled,
@@ -125,10 +144,20 @@ internal fun ScanQuantityStepper(
                         }))
                 }
             }
-            OutlinedIconButton(onClick = { target(1)?.let { commit(it, formatQuantity(it)) } }, enabled = enabled && target(1) != null,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(48.dp).semantics { contentDescription = "增加数量：$displayId" }) {
-                Icon(Icons.Outlined.Add, null, tint = if (enabled && target(1) != null) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f))
+            OutlinedIconButton(
+                onClick = { target(1)?.let { commit(it, formatQuantity(it)) } },
+                enabled = plusEnabled,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, if (plusEnabled) accent.copy(alpha = 0.24f) else BorderSoft),
+                colors = IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = activeBtnBg,
+                    contentColor = activeIconTint,
+                    disabledContainerColor = disabledBtnBg,
+                    disabledContentColor = disabledIconTint
+                ),
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "增加数量：$displayId" }
+            ) {
+                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(20.dp))
             }
         }
         if (value.text.length > 8) {

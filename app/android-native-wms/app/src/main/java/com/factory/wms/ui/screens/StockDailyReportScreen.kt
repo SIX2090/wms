@@ -22,13 +22,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,10 +61,12 @@ import com.factory.wms.ui.components.WmsErrorState
 import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
+import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.Background
 import com.factory.wms.ui.theme.Primary
+import com.factory.wms.ui.theme.PrimaryContainer
 import com.factory.wms.ui.theme.Success
 import com.factory.wms.ui.viewmodel.report.StockDailyReportViewModel
 import java.util.Locale
@@ -178,10 +181,19 @@ fun StockDailyReportScreen(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("搜索编码 / 名称 / 规格") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = wmsOutlinedTextFieldColors(Primary)
                 )
-                IconButton(onClick = { viewModel.refresh() }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                    Icon(Icons.Outlined.Search, "搜索", tint = Primary)
+                FilledTonalIconButton(
+                    onClick = { viewModel.refresh() },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = PrimaryContainer,
+                        contentColor = Primary.readableOn(PrimaryContainer)
+                    )
+                ) {
+                    Icon(Icons.Rounded.Search, "搜索")
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

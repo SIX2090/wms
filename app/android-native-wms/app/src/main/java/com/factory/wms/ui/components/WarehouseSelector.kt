@@ -1,14 +1,22 @@
 package com.factory.wms.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Warehouse
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,8 +27,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.factory.wms.data.model.WarehouseDto
+import com.factory.wms.ui.theme.BorderSoft
+import com.factory.wms.ui.theme.CardBackground
+import com.factory.wms.ui.theme.OnSurface
+import com.factory.wms.ui.theme.OnSurfaceVariant
+import com.factory.wms.ui.theme.Primary
+import com.factory.wms.ui.theme.readableOn
 
 /**
  * 仓库切换下拉（默认仓库 / 各仓 / 全部仓库汇总）。
@@ -64,21 +79,52 @@ fun WarehouseSelector(
             ?: "选择仓库"
     }
     Box(modifier = modifier) {
-        TextButton(
-            onClick = { expanded = true },
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            colors = if (contentColor != null) {
-                ButtonDefaults.textButtonColors(contentColor = contentColor)
-            } else {
-                ButtonDefaults.textButtonColors()
+        if (contentColor != null) {
+            // Hero 深色顶区：去左内边距，使仓库名与上方「当前仓库」严格左对齐
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                contentPadding = PaddingValues(start = 0.dp, top = 4.dp, end = 6.dp, bottom = 4.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = contentColor)
+            ) {
+                Text(label, style = labelStyle)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    "切换仓库",
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp)
+                )
             }
-        ) {
-            Text(label, style = labelStyle)
-            Icon(
-                Icons.Filled.ArrowDropDown,
-                "切换仓库",
-                tint = contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        } else {
+            // 浅底报表页：精致纯白胶囊按钮 + 柔和描边 + 仓库圆润图标，与 16dp 边距齐平
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, BorderSoft),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = CardBackground,
+                    contentColor = OnSurface
+                )
+            ) {
+                Icon(
+                    Icons.Rounded.Warehouse,
+                    contentDescription = null,
+                    tint = Primary.readableOn(CardBackground),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(label, style = labelStyle, fontWeight = FontWeight.SemiBold, color = OnSurface)
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    "切换仓库",
+                    tint = OnSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             if (showDefaultWarehouse) {

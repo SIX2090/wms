@@ -68,8 +68,9 @@ android {
         // 3.9.64(88)：全应用明亮现代云蓝配色焕新、首页工作台重做及公共组件质感升级。
         // 3.9.65(89)→3.9.68(92)：统一全部扫码按钮图标尺寸为 22dp（同步查库存布局单测），升级首页独立浮卡与彩色圆角功能卡。
         // 3.9.69(93)→3.9.70(94)：首页全部 14 个功能图标切换为 Google 官方 Material Rounded 专业矢量图标，扫码图标升级为标准 Material qr_code_scanner（重跑避开 Maven 429）。
-        versionCode = 94
-        versionName = "3.9.70"
+        // 3.9.71(95)：全应用 22 页本机实图核查精修（去硬黑边框与暖米黄割裂芯片、修 320dp 每日报表日期折行、修盘点/查库存/仓库选择器对齐、修日期栏对称圆底与留白、统一 Material Rounded 图标并补齐 AI 采集与助手空态引导）。
+        versionCode = 95
+        versionName = "3.9.71"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

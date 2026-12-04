@@ -9,9 +9,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,12 +42,31 @@ fun PartySelectorCard(
     accentColor: Color,
     onClick: () -> Unit
 ) {
+    PartySelectorCard(
+        label = label,
+        placeholder = placeholder,
+        valueText = valueText,
+        icon = icon,
+        accentColor = accentColor,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        onClick = onClick
+    )
+}
+
+@Composable
+fun PartySelectorCard(
+    label: String,
+    placeholder: String,
+    valueText: String?,
+    icon: ImageVector,
+    accentColor: Color,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     val elevation = if (CardBackground.luminance() > 0.5f) 1.dp else 0.dp
     Card(
         onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, BorderSoft),
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
@@ -87,7 +106,7 @@ fun PartySelectorCard(
                     .background(SurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.KeyboardArrowDown, null, tint = OnSurfaceVariant, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = OnSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -152,7 +171,7 @@ fun PartyPickerDialog(
                                         .background(SurfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Outlined.Clear, null, tint = OnSurfaceVariant, modifier = Modifier.size(19.dp))
+                                    Icon(Icons.Rounded.Clear, null, tint = OnSurfaceVariant, modifier = Modifier.size(19.dp))
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
@@ -221,7 +240,7 @@ fun PartyPickerDialog(
                                     }
                                 }
                                 if (isSelected) {
-                                    Icon(Icons.Filled.CheckCircle, null, tint = accentColor, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.CheckCircle, null, tint = accentColor, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
