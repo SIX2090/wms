@@ -2,7 +2,8 @@
 (function () {
     'use strict';
     var state = {source: null, target: null, preview: null, page: 1, pages: 0,
-        busy: false, searchSeq: 0, previewSeq: 0, initialized: false};
+        busy: false, pickerOpen: false, searchSeq: 0, previewSeq: 0, initialized: false};
+    var EMPTY_KEYWORD_HINT = '请输入编码、名称、规格或品牌关键词后点击搜索';
     function node(id) { return document.getElementById(id); }
     function error(message) {
         node('mergeError').textContent = message || '';
@@ -11,6 +12,14 @@
     function sync() {
         node('mergeDirection').textContent = '被合并：' + (state.source ? state.source.code : '')
             + ' → 保留：' + (state.target ? state.target.code : '请从下方选择');
+        var picker = node('mergePickerSection'), toggle = node('mergeTogglePickerBtn');
+        var showPicker = !state.target || state.pickerOpen;
+        if (picker) picker.hidden = !showPicker;
+        if (toggle) {
+            toggle.hidden = !state.target;
+            toggle.disabled = state.busy;
+            toggle.textContent = showPicker ? '收起选择' : '更换保留物料';
+        }
         node('mergeExecuteBtn').disabled = state.busy || !state.preview || !state.preview.preview_token || !node('mergeHumanConfirmed').checked;
         node('mergeExecuteBtn').textContent = state.busy ? '正在合并…' : '确认合并';
         node('mergeSwapBtn').disabled = state.busy || !state.target;
@@ -22,6 +31,13 @@
         node('materialMergeModal').querySelectorAll('[data-bs-dismiss], [data-merge-select]').forEach(function (button) {
             button.disabled = state.busy;
         });
+    }
+    function resetCandidates(hint) {
+        state.page = 1;
+        state.pages = 0;
+        state.searchSeq += 1;
+        node('mergeCandidates').replaceChildren();
+        node('mergePageInfo').textContent = hint || EMPTY_KEYWORD_HINT;
     }
     function invalidate() {
         state.preview = null;
@@ -90,22 +106,31 @@
     function choose(material) {
         if (state.busy || Number(material.id) === Number(state.source.id)) return;
         state.target = material;
+        state.pickerOpen = false;
         preview();
     }
     function search(page) {
         if (state.busy) return;
+        var keyword = node('mergeSearch').value.trim();
+        if (!keyword) {
+            resetCandidates(EMPTY_KEYWORD_HINT);
+            sync();
+            return;
+        }
         var seq = ++state.searchSeq;
         node('mergePrevBtn').disabled = true;
         node('mergeNextBtn').disabled = true;
         node('mergePageInfo').textContent = '正在查询…';
         node('mergeCandidates').replaceChildren();
-        var query = new URLSearchParams({kw: node('mergeSearch').value.trim(), page: String(page), source_id: String(state.source.id)});
+        var query = new URLSearchParams({kw: keyword, page: String(page), source_id: String(state.source.id)});
         WMS.api.getRaw('/material/merge_candidates?' + query.toString()).then(function (response) {
             if (seq !== state.searchSeq) return;
             if (!response || response.status !== 'success') throw new Error(response && response.msg || '查询失败');
             state.page = response.page;
             state.pages = response.total_pages;
-            node('mergePageInfo').textContent = '共 ' + response.total + ' 条，第 ' + (response.total_pages ? response.page : 0) + '/' + response.total_pages + ' 页';
+            node('mergePageInfo').textContent = response.total
+                ? ('共 ' + response.total + ' 条，第 ' + (response.total_pages ? response.page : 0) + '/' + response.total_pages + ' 页')
+                : '未找到匹配的物料';
             response.data.forEach(function (material) {
                 var row = document.createElement('tr');
                 ['code', 'name', 'spec', 'brand', 'unit'].forEach(function (key) { cell(row, material[key]); });
@@ -153,11 +178,22 @@
         node('mergeNextBtn').addEventListener('click', function () { search(state.page + 1); });
         node('mergeHumanConfirmed').addEventListener('change', sync);
         node('mergeExecuteBtn').addEventListener('click', execute);
+        var toggle = node('mergeTogglePickerBtn');
+        if (toggle) {
+            toggle.addEventListener('click', function () {
+                if (state.busy || !state.target) return;
+                state.pickerOpen = !state.pickerOpen;
+                sync();
+                if (state.pickerOpen) node('mergeSearch').focus();
+            });
+        }
         node('mergeSwapBtn').addEventListener('click', function () {
             if (state.busy || !state.target) return;
             var previous = state.source; state.source = state.target; state.target = previous;
             node('mergeSearch').value = '';
-            state.searchSeq += 1; search(1); preview();
+            state.pickerOpen = false;
+            resetCandidates(EMPTY_KEYWORD_HINT);
+            preview();
         });
         node('materialMergeModal').addEventListener('hide.bs.modal', function (event) {
             if (state.busy) { event.preventDefault(); return; }
@@ -169,13 +205,16 @@
         initialize();
         if (state.busy) return;
         state.source = source; state.target = target || null;
+        state.pickerOpen = !state.target;
         node('materialMergePassword').value = '';
-        state.page = 1; state.pages = 0; state.searchSeq += 1;
         node('mergeSearch').value = '';
+        resetCandidates(EMPTY_KEYWORD_HINT);
         invalidate();
         bootstrap.Modal.getOrCreateInstance(node('materialMergeModal')).show();
-        search(1);
-        if (state.target) preview();
-        node('mergeSearch').focus();
+        if (state.target) {
+            preview();
+        } else {
+            node('mergeSearch').focus();
+        }
     }};
 }());

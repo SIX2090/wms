@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import pytest
 
-@pytest.mark.parametrize('mode', ['valid','no-receipt','late-preview'])
+@pytest.mark.parametrize('mode', ['valid','no-receipt','late-preview','picker-filter'])
 def test_material_merge_receipt_handoff(mode):
     root=Path(__file__).resolve().parents[1]
     node=shutil.which('node')

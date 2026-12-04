@@ -536,11 +536,13 @@
             <p class="alert alert-warning">合并会改写历史单据的物料指向、累加库存，并删除被合并档案。旧编码保留为别名。仅 admin 账号可执行，须验证 admin 密码。请先做好备份，由人工确认是否同一种物料。</p>
             <label for="materialMergePassword" class="form-label">admin 账号密码（每次合并重新输入）</label>
             <input type="password" id="materialMergePassword" class="form-control mb-3" autocomplete="off" maxlength="1024">
-            <div class="d-flex justify-content-between align-items-center gap-2 mb-3"><strong id="mergeDirection"></strong><button type="button" class="btn btn-outline-secondary btn-sm" id="mergeSwapBtn" disabled>交换保留方向</button></div>
-            <label class="form-label" for="mergeSearch">选择保留物料：按编码、名称、规格或品牌搜索（包含停用档案）</label>
-            <div class="input-group mb-2"><input id="mergeSearch" class="form-control" placeholder="输入关键词后回车或点击搜索" autocomplete="off"><button id="mergeSearchBtn" type="button" class="btn btn-outline-primary">搜索</button></div>
-            <div class="table-responsive" style="max-height:240px;overflow:auto"><table class="table table-sm table-hover"><thead class="sticky-top bg-body"><tr><th>编码</th><th>名称</th><th>规格</th><th>品牌</th><th>单位</th><th>状态</th><th>选择</th></tr></thead><tbody id="mergeCandidates"></tbody></table></div>
-            <div class="d-flex align-items-center gap-2 mb-3"><button type="button" id="mergePrevBtn" class="btn btn-sm btn-outline-secondary" disabled>上一页</button><span id="mergePageInfo" class="small text-muted"></span><button type="button" id="mergeNextBtn" class="btn btn-sm btn-outline-secondary" disabled>下一页</button></div>
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-3"><strong id="mergeDirection"></strong><div class="d-flex align-items-center gap-2"><button type="button" class="btn btn-outline-primary btn-sm" id="mergeTogglePickerBtn" hidden>更换保留物料</button><button type="button" class="btn btn-outline-secondary btn-sm" id="mergeSwapBtn" disabled>交换保留方向</button></div></div>
+            <div id="mergePickerSection">
+                <label class="form-label" for="mergeSearch">选择保留物料：按编码、名称、规格或品牌搜索（包含停用档案）</label>
+                <div class="input-group mb-2"><input id="mergeSearch" class="form-control" placeholder="输入关键词后回车或点击搜索" autocomplete="off"><button id="mergeSearchBtn" type="button" class="btn btn-outline-primary">搜索</button></div>
+                <div class="table-responsive" style="max-height:240px;overflow:auto"><table class="table table-sm table-hover"><thead class="sticky-top bg-body"><tr><th>编码</th><th>名称</th><th>规格</th><th>品牌</th><th>单位</th><th>状态</th><th>选择</th></tr></thead><tbody id="mergeCandidates"></tbody></table></div>
+                <div class="d-flex align-items-center gap-2 mb-3"><button type="button" id="mergePrevBtn" class="btn btn-sm btn-outline-secondary" disabled>上一页</button><span id="mergePageInfo" class="small text-muted"></span><button type="button" id="mergeNextBtn" class="btn btn-sm btn-outline-secondary" disabled>下一页</button></div>
+            </div>
             <div id="mergeError" class="alert alert-danger" role="alert" hidden></div>
             <div id="mergePreview" hidden>
                 <h6>核对档案与影响</h6><div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr><th>字段</th><th>被合并（档案删除）</th><th>保留（库存及引用转入）</th></tr></thead><tbody id="mergeComparison"></tbody></table></div>
