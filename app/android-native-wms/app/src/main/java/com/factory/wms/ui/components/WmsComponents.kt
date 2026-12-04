@@ -402,8 +402,8 @@ fun WmsOutlinedActionButton(
         )
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = textColor)
-            Spacer(modifier = Modifier.width(6.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = textColor)
+            Spacer(modifier = Modifier.width(7.dp))
         }
         Text(text, color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, textAlign = TextAlign.Center)
     }

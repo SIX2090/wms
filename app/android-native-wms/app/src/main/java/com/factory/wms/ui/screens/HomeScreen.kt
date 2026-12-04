@@ -258,7 +258,6 @@ internal fun HomeWorkbench(
     val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
     val caps = com.factory.wms.ui.navigation.MobileCapabilities.resolve(role, capabilities)
     val allowOutbound = allowDirectOutbound && caps.canDirectOutbound
-    val dividerColor = DividerSoft
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
         WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
             Row(
@@ -342,69 +341,81 @@ internal fun HomeWorkbench(
                     }
                 }
             }
-            Surface(
-                color = CardBackground,
-                shape = RoundedCornerShape(18.dp),
-                shadowElevation = 2.dp
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    color = CardBackground,
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
                     HomeMetricTile(
                         label = "待处理单据",
                         value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
                         valueColor = Primary.readableOn(CardBackground),
                         onClick = { onNavigate(Screen.OverviewOrders) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .drawBehind {
-                                val x = size.width + 4.dp.toPx()
-                                drawLine(
-                                    dividerColor,
-                                    Offset(x, 8.dp.toPx()),
-                                    Offset(x, size.height - 8.dp.toPx()),
-                                    1.dp.toPx()
-                                )
-                            },
+                        modifier = Modifier.fillMaxSize(),
                         badgeIcon = Icons.Outlined.AssignmentTurnedIn,
                         badgeTint = Primary
                     )
+                }
+                Surface(
+                    color = CardBackground,
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) {
                     HomeMetricTile(
                         label = "库存告警",
                         value = dashboard?.alertCount?.toString() ?: "—",
                         valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
                         onClick = { onNavigate(Screen.OverviewAlerts) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxSize(),
                         badgeIcon = Icons.Outlined.WarningAmber,
                         badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
                     )
                 }
             }
             if (dashboard != null) {
+                val glassBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                 val movements: @Composable (Modifier) -> Unit = { cell ->
-                    TodayMovementCell(
-                        "今日入库",
-                        formatQty(dashboard.todayInQuantity),
-                        "${dashboard.todayInOrders} 单",
-                        cell.clip(RoundedCornerShape(16.dp)).background(GradientControlScrim),
-                        Icons.Outlined.ArrowDownward
+                    Surface(
+                        color = GradientControlScrim,
+                        shape = RoundedCornerShape(16.dp),
+                        border = glassBorder,
+                        modifier = cell
                     ) {
-                        if (caps.canDirectInbound) onNavigate(Screen.Inbound)
-                        else onNavigate(Screen.OverviewOrders)
+                        TodayMovementCell(
+                            "今日入库",
+                            formatQty(dashboard.todayInQuantity),
+                            "${dashboard.todayInOrders} 单",
+                            Modifier.fillMaxWidth(),
+                            Icons.Outlined.ArrowDownward
+                        ) {
+                            if (caps.canDirectInbound) onNavigate(Screen.Inbound)
+                            else onNavigate(Screen.OverviewOrders)
+                        }
                     }
-                    TodayMovementCell(
-                        "今日出库",
-                        formatQty(dashboard.todayOutQuantity),
-                        "${dashboard.todayOutOrders} 单",
-                        cell.clip(RoundedCornerShape(16.dp)).background(GradientControlScrim),
-                        Icons.Outlined.ArrowUpward
+                    Surface(
+                        color = GradientControlScrim,
+                        shape = RoundedCornerShape(16.dp),
+                        border = glassBorder,
+                        modifier = cell
                     ) {
-                        if (allowOutbound) onNavigate(Screen.Outbound)
-                        else onNavigate(Screen.OverviewOrders)
+                        TodayMovementCell(
+                            "今日出库",
+                            formatQty(dashboard.todayOutQuantity),
+                            "${dashboard.todayOutOrders} 单",
+                            Modifier.fillMaxWidth(),
+                            Icons.Outlined.ArrowUpward
+                        ) {
+                            if (allowOutbound) onNavigate(Screen.Outbound)
+                            else onNavigate(Screen.OverviewOrders)
+                        }
                     }
                 }
                 if (LocalDensity.current.fontScale > 1.3f) {
@@ -453,7 +464,7 @@ private fun HomeMetricTile(
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
@@ -465,8 +476,8 @@ private fun HomeMetricTile(
                 if (badgeIcon != null && LocalDensity.current.fontScale <= 1.3f) {
                     Box(
                         Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(badgeTint.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -474,12 +485,12 @@ private fun HomeMetricTile(
                             badgeIcon,
                             contentDescription = null,
                             tint = badgeTint.readableOn(CardBackground),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
             }
-            WmsQuantityText(value, Modifier.fillMaxWidth(), color = valueColor, fontSize = 22.sp)
+            WmsQuantityText(value, Modifier.fillMaxWidth(), color = valueColor, fontSize = 24.sp)
         }
     }
 }
@@ -563,38 +574,52 @@ private fun HomeCollapsibleSection(
 
 @Composable
 private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit, largeFont: Boolean) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
         val columns = when {
             largeFont -> 2
             cards.size > 4 && maxWidth >= 380.dp -> 5
             cards.size > 4 -> 3
             else -> 4
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val dark = CardBackground.luminance() < 0.5f
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             cards.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     row.forEach { card ->
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onNavigate(card.screen) }
-                                .heightIn(min = 76.dp)
-                                .padding(horizontal = 4.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        val tintBg = card.gradient.first()
+                            .copy(alpha = if (dark) 0.14f else 0.07f)
+                            .compositeOver(CardBackground)
+                        val tintBorder = card.gradient.first()
+                            .copy(alpha = if (dark) 0.24f else 0.15f)
+                        Surface(
+                            color = tintBg,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, tintBorder),
+                            modifier = Modifier.weight(1f).fillMaxHeight()
                         ) {
-                            HomeModuleIcon(card)
-                            Text(
-                                card.title,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                                softWrap = true,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = OnSurface
-                            )
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clickable { onNavigate(card.screen) }
+                                    .heightIn(min = 76.dp)
+                                    .padding(horizontal = 3.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                HomeModuleIcon(card)
+                                Text(
+                                    card.title,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    softWrap = true,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OnSurface
+                                )
+                            }
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -694,7 +719,7 @@ private fun HomeModuleIcon(card: FunctionCard) {
             Image(
                 painterResource(card.icon),
                 contentDescription = null,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
     }

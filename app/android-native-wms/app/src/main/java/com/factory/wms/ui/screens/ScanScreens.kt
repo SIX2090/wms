@@ -980,12 +980,13 @@ fun StockQueryScreen(
                         focusManager.clearFocus()
                         if (warehouseCode.isNullOrBlank()) showWarehouseDialog = true else showScannerDialog = true
                     },
-                    modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = WmsDimens.ButtonHeightPrimary),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp)
                 ) {
-                    Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码", modifier = Modifier.size(36.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码", modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text("扫码查库存")
                 }
                 if (showingDetail) {
