@@ -1,6 +1,7 @@
 package com.factory.wms.ui.screens
 
 import com.factory.wms.ui.components.WmsCard
+import com.factory.wms.ui.components.stableOccurrenceKey
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
 import com.factory.wms.data.model.StockLedgerSummary
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -151,7 +153,7 @@ fun StockLedgerReportScreen(
         WmsPullToRefreshBox(
             isRefreshing = uiState.isLoading && uiState.items.isNotEmpty(),
             onRefresh = { viewModel.refreshWithWarehouses() },
-            modifier = Modifier.padding(padding).fillMaxSize()
+            modifier = Modifier.padding(padding).imePadding().fillMaxSize()
         ) {
             LazyColumn(
                 state = listState,
@@ -352,7 +354,11 @@ fun StockLedgerReportScreen(
                     uiState.queried -> {
                         itemsIndexed(
                             uiState.items,
-                            key = { index, item -> "${item.date}_${item.referenceNo}_$index" }
+                            key = { index, _ ->
+                                uiState.items.stableOccurrenceKey(index) {
+                                    "${it.date}|${it.referenceNo.orEmpty()}|${it.referenceType.orEmpty()}|${it.inQuantity}|${it.outQuantity}"
+                                }
+                            }
                         ) { _, item ->
                             Box(Modifier.padding(horizontal = 16.dp)) {
                                 StockLedgerItemRow(item, uiState.locationManagementEnabled)

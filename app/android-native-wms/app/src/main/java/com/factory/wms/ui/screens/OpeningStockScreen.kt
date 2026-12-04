@@ -158,6 +158,7 @@ fun OpeningStockScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
             // P1-C：建账 / 已建账 两个视角。此前手机端只有"建账"，
             // 建完看不到自己建了什么、建错了改不了，只能回 PC 端翻单据。

@@ -3,6 +3,7 @@ package com.factory.wms.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import com.factory.wms.ui.components.stableOccurrenceKey
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
@@ -426,7 +427,9 @@ private fun StocktakeRecordDetailDialog(
                         ) {
                             itemsIndexed(
                                 detail.items,
-                                key = { index, it -> "$index|${it.materialCode}|${it.area}" }
+                                key = { index, _ ->
+                                    detail.items.stableOccurrenceKey(index) { "${it.materialCode}|${it.area.orEmpty()}" }
+                                }
                             ) { _, item ->
                                 StocktakeRecordDetailRow(item)
                             }

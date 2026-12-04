@@ -1047,3 +1047,20 @@ fun wmsOutlinedTextFieldColors(accent: Color = Primary): TextFieldColors =
         focusedLabelColor = accent
     )
 
+/**
+ * 为可能含重复业务键的列表项生成稳定唯一 key：业务键在前 + 同键第 N 次出现序号。
+ * 避免直接拼接列表 index 导致增删行时状态/动画错位，也避免重复业务键触发 LazyColumn 崩溃。
+ */
+internal fun <T> List<T>.stableOccurrenceKey(
+    index: Int,
+    baseKey: (T) -> String
+): String {
+    val currentBase = baseKey(this[index])
+    var occurrence = 0
+    for (i in 0 until index) {
+        if (baseKey(this[i]) == currentBase) occurrence++
+    }
+    return "$currentBase#$occurrence"
+}
+
+

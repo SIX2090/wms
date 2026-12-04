@@ -1,6 +1,7 @@
 package com.factory.wms.ui.screens
 
 import com.factory.wms.ui.components.WmsCard
+import com.factory.wms.ui.components.stableOccurrenceKey
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
 import com.factory.wms.data.model.DailyReportSummary
@@ -178,10 +179,17 @@ fun DailyReportScreen(
                         title = "当日暂无${uiState.reportType.label}明细",
                         subtitle = emptyStateHint(uiState.report).orEmpty(), compact = true)
                 }
-                else -> itemsIndexed(uiState.report?.items.orEmpty(),
-                    key = { index, item -> "${item.materialCode}|${item.contractNo ?: ""}|$index" }) { _, item ->
-                    Box(Modifier.padding(horizontal = 16.dp)) {
-                        DailyReportItemRow(item, uiState.reportType == ReportType.PURCHASE_IN)
+                else -> {
+                    val reportItems = uiState.report?.items.orEmpty()
+                    itemsIndexed(
+                        reportItems,
+                        key = { index, _ ->
+                            reportItems.stableOccurrenceKey(index) { "${it.materialCode}|${it.contractNo ?: ""}" }
+                        }
+                    ) { _, item ->
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            DailyReportItemRow(item, uiState.reportType == ReportType.PURCHASE_IN)
+                        }
                     }
                 }
             }

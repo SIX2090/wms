@@ -272,6 +272,7 @@ fun ScanScreenBase(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
             // BUG-2026-09-18-006：顶部固定区改为**可滚动**（原为裸 Column 不可滚）。
             //
@@ -392,12 +393,15 @@ fun ScanScreenBase(
                                     )
                                 }
                                 if (onDismissPrint != null) {
-                                    IconButton(onClick = onDismissPrint, modifier = Modifier.size(32.dp)) {
+                                    IconButton(
+                                        onClick = onDismissPrint,
+                                        modifier = Modifier.size(WmsDimens.TouchTargetMin)
+                                    ) {
                                         Icon(
                                             Icons.Outlined.Close,
                                             "关闭",
                                             tint = OnSurfaceSecondary,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -541,7 +545,7 @@ fun ScanScreenBase(
             // BUG-2026-09-18-006：留在可滚区**之外**。Column 非权重子项按测量高度
             // 先分配空间，再去分 weight 给上面的可滚区，因此本区高度（提交按钮 +
             // 手工联想候选 + 扫码/手动按钮）始终被满足，不会被顶部内容挤走，
-            // 也不会被软键盘顶掉（Manifest 已是 adjustResize，本区随之上移）。
+            // 也不会被软键盘遮挡（enableEdgeToEdge + targetSdk 35 下由根容器 imePadding 上移）。
             Surface(
                 modifier = Modifier
                     .fillMaxWidth(),

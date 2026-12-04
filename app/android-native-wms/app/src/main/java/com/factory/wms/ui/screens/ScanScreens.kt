@@ -931,6 +931,7 @@ fun StockQueryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .padding(16.dp)
         ) {
             PartySelectorCard(

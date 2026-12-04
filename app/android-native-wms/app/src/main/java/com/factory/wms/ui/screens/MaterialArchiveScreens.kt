@@ -123,6 +123,7 @@ fun MaterialArchiveSearchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
             // ── 搜索卡：一体化搜索框 + 主色搜索按钮 ──
             Card(
