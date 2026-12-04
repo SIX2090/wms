@@ -67,9 +67,9 @@ android {
         // 3.9.59(83)：识物权限刷新覆盖灰度撤回。3.9.60(84)：复核识物盘点的异步查档及返回导航。
         // 3.9.64(88)：全应用明亮现代云蓝配色焕新、首页工作台重做及公共组件质感升级。
         // 3.9.65(89)→3.9.68(92)：统一全部扫码按钮图标尺寸为 22dp（同步查库存布局单测），升级首页独立浮卡与彩色圆角功能卡。
-        // 3.9.69(93)：首页全部 14 个功能图标切换为 Google 官方 Material Rounded 专业矢量图标，扫码图标升级为标准 Material qr_code_scanner。
-        versionCode = 93
-        versionName = "3.9.69"
+        // 3.9.69(93)→3.9.70(94)：首页全部 14 个功能图标切换为 Google 官方 Material Rounded 专业矢量图标，扫码图标升级为标准 Material qr_code_scanner（重跑避开 Maven 429）。
+        versionCode = 94
+        versionName = "3.9.70"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

@@ -95,8 +95,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
+            ~/.m2/repository
+          key: gradle-ut-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
+            gradle-ut-${{ runner.os }}-
             gradle-${{ runner.os }}-
 
       - name: Grant execute permission for gradlew
@@ -214,8 +216,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
+            ~/.m2/repository
+          key: gradle-ut-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
+            gradle-ut-${{ runner.os }}-
             gradle-${{ runner.os }}-
 
       - name: Grant execute permission for gradlew
@@ -270,8 +274,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
+            ~/.m2/repository
+          key: gradle-ut-${{ runner.os }}-${{ hashFiles('app/android-native-wms/**/*.gradle*', 'app/android-native-wms/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
+            gradle-ut-${{ runner.os }}-
             gradle-${{ runner.os }}-
 
       - name: Grant execute permission for gradlew
