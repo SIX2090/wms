@@ -923,7 +923,8 @@ fun StockQueryScreen(
             WmsGradientHeader(
                 title = "查库存",
                 accent = CardOrange,
-                onBack = { if (showingDetail && returnToResults) returnToList() else onBack() }
+                onBack = { if (showingDetail && returnToResults) returnToList() else onBack() },
+                blueBackground = true
             )
         }
     ) { padding ->
