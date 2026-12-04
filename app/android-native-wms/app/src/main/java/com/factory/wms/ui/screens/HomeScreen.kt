@@ -1,6 +1,7 @@
 package com.factory.wms.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
@@ -347,75 +348,51 @@ internal fun HomeWorkbench(
                     .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    color = CardBackground,
-                    shape = RoundedCornerShape(18.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                ) {
-                    HomeMetricTile(
-                        label = "待处理单据",
-                        value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
-                        valueColor = Primary.readableOn(CardBackground),
-                        onClick = { onNavigate(Screen.OverviewOrders) },
-                        modifier = Modifier.fillMaxSize(),
-                        badgeIcon = Icons.Outlined.AssignmentTurnedIn,
-                        badgeTint = Primary
-                    )
-                }
-                Surface(
-                    color = CardBackground,
-                    shape = RoundedCornerShape(18.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                ) {
-                    HomeMetricTile(
-                        label = "库存告警",
-                        value = dashboard?.alertCount?.toString() ?: "—",
-                        valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
-                        onClick = { onNavigate(Screen.OverviewAlerts) },
-                        modifier = Modifier.fillMaxSize(),
-                        badgeIcon = Icons.Outlined.WarningAmber,
-                        badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
-                    )
-                }
+                HomeMetricTile(
+                    label = "待处理单据",
+                    value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
+                    valueColor = Primary.readableOn(CardBackground),
+                    onClick = { onNavigate(Screen.OverviewOrders) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    badgeIcon = Icons.Outlined.AssignmentTurnedIn,
+                    badgeTint = Primary
+                )
+                HomeMetricTile(
+                    label = "库存告警",
+                    value = dashboard?.alertCount?.toString() ?: "—",
+                    valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
+                    onClick = { onNavigate(Screen.OverviewAlerts) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    badgeIcon = Icons.Outlined.WarningAmber,
+                    badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
+                )
             }
             if (dashboard != null) {
-                val glassBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                val glassBorderColor = Color.White.copy(alpha = 0.14f)
                 val movements: @Composable (Modifier) -> Unit = { cell ->
-                    Surface(
-                        color = GradientControlScrim,
-                        shape = RoundedCornerShape(16.dp),
-                        border = glassBorder,
-                        modifier = cell
+                    TodayMovementCell(
+                        "今日入库",
+                        formatQty(dashboard.todayInQuantity),
+                        "${dashboard.todayInOrders} 单",
+                        cell.clip(RoundedCornerShape(16.dp))
+                            .background(GradientControlScrim)
+                            .border(1.dp, glassBorderColor, RoundedCornerShape(16.dp)),
+                        Icons.Outlined.ArrowDownward
                     ) {
-                        TodayMovementCell(
-                            "今日入库",
-                            formatQty(dashboard.todayInQuantity),
-                            "${dashboard.todayInOrders} 单",
-                            Modifier.fillMaxWidth(),
-                            Icons.Outlined.ArrowDownward
-                        ) {
-                            if (caps.canDirectInbound) onNavigate(Screen.Inbound)
-                            else onNavigate(Screen.OverviewOrders)
-                        }
+                        if (caps.canDirectInbound) onNavigate(Screen.Inbound)
+                        else onNavigate(Screen.OverviewOrders)
                     }
-                    Surface(
-                        color = GradientControlScrim,
-                        shape = RoundedCornerShape(16.dp),
-                        border = glassBorder,
-                        modifier = cell
+                    TodayMovementCell(
+                        "今日出库",
+                        formatQty(dashboard.todayOutQuantity),
+                        "${dashboard.todayOutOrders} 单",
+                        cell.clip(RoundedCornerShape(16.dp))
+                            .background(GradientControlScrim)
+                            .border(1.dp, glassBorderColor, RoundedCornerShape(16.dp)),
+                        Icons.Outlined.ArrowUpward
                     ) {
-                        TodayMovementCell(
-                            "今日出库",
-                            formatQty(dashboard.todayOutQuantity),
-                            "${dashboard.todayOutOrders} 单",
-                            Modifier.fillMaxWidth(),
-                            Icons.Outlined.ArrowUpward
-                        ) {
-                            if (allowOutbound) onNavigate(Screen.Outbound)
-                            else onNavigate(Screen.OverviewOrders)
-                        }
+                        if (allowOutbound) onNavigate(Screen.Outbound)
+                        else onNavigate(Screen.OverviewOrders)
                     }
                 }
                 if (LocalDensity.current.fontScale > 1.3f) {
@@ -459,8 +436,9 @@ private fun HomeMetricTile(
 ) {
     Surface(
         onClick = onClick,
-        color = Color.Transparent,
-        shape = RoundedCornerShape(14.dp),
+        color = CardBackground,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 2.dp,
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
@@ -594,32 +572,29 @@ private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit
                             .compositeOver(CardBackground)
                         val tintBorder = card.gradient.first()
                             .copy(alpha = if (dark) 0.24f else 0.15f)
-                        Surface(
-                            color = tintBg,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, tintBorder),
-                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(tintBg)
+                                .border(1.dp, tintBorder, RoundedCornerShape(16.dp))
+                                .clickable { onNavigate(card.screen) }
+                                .heightIn(min = 76.dp)
+                                .padding(horizontal = 3.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clickable { onNavigate(card.screen) }
-                                    .heightIn(min = 76.dp)
-                                    .padding(horizontal = 3.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                HomeModuleIcon(card)
-                                Text(
-                                    card.title,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                    softWrap = true,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = OnSurface
-                                )
-                            }
+                            HomeModuleIcon(card)
+                            Text(
+                                card.title,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                softWrap = true,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OnSurface
+                            )
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
