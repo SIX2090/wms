@@ -355,7 +355,7 @@ internal fun HomeWorkbench(
                 if (isLoading) DashboardOverviewSkeleton() else DashboardOverviewError(onRetry = onRetry)
             }
             HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(cards.filter { it.group == HomeCardGroup.WORK && caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.take(4).filter { it.group == HomeCardGroup.WORK && caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("查询与报表", false) {
                 HomeTileGrid(cards.filter { it.group == HomeCardGroup.REPORT && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)

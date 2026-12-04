@@ -785,19 +785,38 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
                 }
             }
         }
-        // 建议动作（仅展示只读提示文案，不做成伪装按钮的胶囊，避免误导点击）
+        // 建议动作（只读提示列表，不做成伪装按钮的彩色胶囊，避免误导点击；
+        // 每个 action.label 独立 Text 渲染，便于小屏大字号完整换行）
         val actionLabels = if (!message.isUser) {
             message.actions.mapNotNull { it.label?.trim()?.takeIf(String::isNotEmpty) }
         } else {
             emptyList()
         }
         if (actionLabels.isNotEmpty()) {
-            Text(
-                text = "后续建议：${actionLabels.joinToString(" · ")}",
+            Column(
                 modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = OnSurfaceSecondary
-            )
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "后续建议",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnSurfaceSecondary
+                )
+                actionLabels.forEach { label ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("•", style = MaterialTheme.typography.bodySmall, color = OnSurfaceSecondary)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurfaceSecondary,
+                            softWrap = true
+                        )
+                    }
+                }
+            }
         }
     }
 }
