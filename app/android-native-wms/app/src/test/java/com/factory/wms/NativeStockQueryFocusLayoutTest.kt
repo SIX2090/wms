@@ -61,8 +61,9 @@ class NativeStockQueryFocusLayoutTest(private val scale: Float, private val dark
         val icon = compose.onNodeWithContentDescription("扫码", useUnmergedTree = true)
         icon.assertIsDisplayed()
         val bounds = icon.getUnclippedBoundsInRoot()
-        Assert.assertEquals(36.dp, bounds.right - bounds.left)
-        Assert.assertEquals(36.dp, bounds.bottom - bounds.top)
+        // 与入库/出库/盘点/期初页扫码按钮统一为 22.dp（2026-12-04 视觉一致性修正）
+        Assert.assertEquals(22.dp, bounds.right - bounds.left)
+        Assert.assertEquals(22.dp, bounds.bottom - bounds.top)
     }
 
     @Test fun scanIsTheLabeledPrimaryActionAndSearchKeepsRoomToType() {

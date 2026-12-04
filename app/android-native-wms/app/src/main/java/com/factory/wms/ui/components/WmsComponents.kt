@@ -392,7 +392,7 @@ fun WmsOutlinedActionButton(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = containerBg,
             contentColor = textColor
