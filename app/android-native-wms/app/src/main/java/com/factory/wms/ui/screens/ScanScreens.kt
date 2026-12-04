@@ -51,6 +51,9 @@ import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsInfoCell
 import com.factory.wms.ui.components.WmsSubmitConfirmDialog
+import com.factory.wms.ui.components.wmsFilterChipBorder
+import com.factory.wms.ui.components.wmsFilterChipColors
+import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
@@ -954,6 +957,7 @@ fun StockQueryScreen(
                 modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
+                colors = wmsOutlinedTextFieldColors(CardOrange),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submitListSearch() }),
                 trailingIcon = {
@@ -1548,54 +1552,36 @@ private fun StockListSortFilterBar(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
-                selected = sort.isBlank(),
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onSortChange("") },
-                label = { Text("默认排序") }
-            )
-            FilterChip(
-                selected = sort == "stock_desc",
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onSortChange("stock_desc") },
-                label = { Text("库存多→少") }
-            )
-            FilterChip(
-                selected = sort == "stock_asc",
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onSortChange("stock_asc") },
-                label = { Text("库存少→多") }
-            )
+            listOf("" to "默认排序", "stock_desc" to "库存多→少", "stock_asc" to "库存少→多").forEach { (value, label) ->
+                val selected = sort == value
+                FilterChip(
+                    selected = selected,
+                    modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                    onClick = { onSortChange(value) },
+                    label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = wmsFilterChipColors(CardOrange),
+                    border = wmsFilterChipBorder(selected, CardOrange)
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
-                selected = filter.isBlank(),
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onFilterChange("") },
-                label = { Text("本仓全部") }
-            )
-            FilterChip(
-                selected = filter == "nonzero",
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onFilterChange("nonzero") },
-                label = { Text("仅有货") }
-            )
-            FilterChip(
-                selected = filter == "zero",
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onFilterChange("zero") },
-                label = { Text("零库存") }
-            )
-            FilterChip(
-                selected = filter == "low",
-                modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                onClick = { onFilterChange("low") },
-                label = { Text("低于安全线") }
-            )
+            listOf("" to "本仓全部", "nonzero" to "仅有货", "zero" to "零库存", "low" to "低于安全线").forEach { (value, label) ->
+                val selected = filter == value
+                FilterChip(
+                    selected = selected,
+                    modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                    onClick = { onFilterChange(value) },
+                    label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = wmsFilterChipColors(CardOrange),
+                    border = wmsFilterChipBorder(selected, CardOrange)
+                )
+            }
         }
     }
 }
@@ -1871,6 +1857,7 @@ fun StocktakeScreen(
                     // AI-APP-FIX-406：补 ImeAction（现场戴手套，回车即收键盘）
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     shape = RoundedCornerShape(12.dp),
+                    colors = wmsOutlinedTextFieldColors(CardPurple),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),

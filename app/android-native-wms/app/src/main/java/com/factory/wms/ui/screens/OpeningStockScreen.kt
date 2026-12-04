@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import com.factory.wms.R
 import com.factory.wms.ui.components.WmsMaterialIdentity
 import com.factory.wms.ui.components.WmsQuantityText
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -51,6 +52,8 @@ import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsOutlinedActionButton
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.components.WmsListSkeleton
+import com.factory.wms.ui.components.wmsFilterChipBorder
+import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.util.toPositiveQtyOrNull
 import com.factory.wms.ui.viewmodel.opening.OpeningStockViewModel
@@ -1067,19 +1070,20 @@ private fun OpeningStockTabs(
                 OpeningStockTab.ENTRY -> entryCount
                 OpeningStockTab.BUILT -> builtCount
             }
+            val selected = current == item
             FilterChip(
-                selected = current == item,
+                selected = selected,
                 modifier = Modifier.height(WmsDimens.TouchTargetMin),
                 onClick = { if (current != item) onSelect(item) },
                 label = {
-                    Text(if (count > 0) "${item.label} ($count)" else item.label)
+                    Text(
+                        if (count > 0) "${item.label} ($count)" else item.label,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
                 },
                 shape = RoundedCornerShape(10.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    // AI-APP-FIX-301：Chip 选中底 alpha 亮 0.14 / 暗 0.24
-                    selectedContainerColor = CardCyan.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha),
-                    selectedLabelColor = CardCyan
-                )
+                colors = wmsFilterChipColors(CardCyan),
+                border = wmsFilterChipBorder(selected, CardCyan)
             )
         }
     }
@@ -1118,6 +1122,7 @@ private fun EntrySection(
                         onClick = showDateDialog,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSoft),
                         colors = CardDefaults.outlinedCardColors(containerColor = CardBackground)
                     ) {
                         Row(
@@ -1156,6 +1161,7 @@ private fun EntrySection(
                         onClick = showWarehouseDialog,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BorderSoft),
                         colors = CardDefaults.outlinedCardColors(containerColor = CardBackground)
                     ) {
                         Row(

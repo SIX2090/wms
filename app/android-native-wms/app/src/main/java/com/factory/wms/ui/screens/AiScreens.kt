@@ -52,6 +52,8 @@ import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.ui.components.AiCaptureScaffold
+import com.factory.wms.ui.components.WmsCard
+import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsOutlinedActionButton
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.theme.*
@@ -101,6 +103,19 @@ fun DocumentOcrScreen(
         imageContentDescription = "单据图片",
         onImageChanged = { viewModel.clearOcrResult() }
     ) { imageUri, _ ->
+        if (imageUri == null && uiState.ocrResult == null && uiState.ocrReply.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            WmsCard(modifier = Modifier.fillMaxWidth()) {
+                WmsEmptyState(
+                    icon = Icons.Outlined.DocumentScanner,
+                    title = "拍送货单或入库单，一键识别",
+                    subtitle = "支持拍照或从相册选图，识别后可核对明细、导出 Excel 或生成入库草稿",
+                    accentColor = CardTeal,
+                    dashedBorder = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         if (imageUri != null) {
             // AI-APP-FIX-404：自绘主按钮 → WmsPrimaryButton
             WmsPrimaryButton(
@@ -606,6 +621,19 @@ fun ObjectRecognizeScreen(
         imageContentDescription = "物料图片",
         onImageChanged = { viewModel.clearRecognizedMaterial() }
     ) { imageUri, _ ->
+        if (imageUri == null && uiState.recognizedMaterial == null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            WmsCard(modifier = Modifier.fillMaxWidth()) {
+                WmsEmptyState(
+                    icon = Icons.Outlined.CenterFocusWeak,
+                    title = "拍物料实物或铭牌，智能识物",
+                    subtitle = "自动提取型号、规格与特征，匹配仓库物料档案并直达实时库存",
+                    accentColor = CardPink,
+                    dashedBorder = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         if (imageUri != null) {
             // AI-APP-FIX-404：自绘主按钮 → WmsPrimaryButton
             WmsPrimaryButton(
@@ -923,6 +951,19 @@ fun StocktakeRecognizeScreen(
             }
         }
     ) { imageUri, snackbarHostState ->
+        if (imageUri == null && uiState.recognizedMaterial == null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            WmsCard(modifier = Modifier.fillMaxWidth()) {
+                WmsEmptyState(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "拍实物识别物料，快速加入盘点",
+                    subtitle = "拍照或选图识别匹配物料后，可直接确认数量加入当前盘点清单",
+                    accentColor = CardPurple,
+                    dashedBorder = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         if (imageUri != null) {
             // AI-APP-FIX-404：自绘主按钮 → WmsPrimaryButton
             WmsPrimaryButton(

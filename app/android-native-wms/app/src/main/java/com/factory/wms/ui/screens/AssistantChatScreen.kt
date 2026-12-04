@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
@@ -39,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.factory.wms.ui.components.StatusBarIconEffect
+import com.factory.wms.ui.components.WmsCard
+import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.ai.AssistantChatMessage
@@ -362,6 +366,62 @@ fun AssistantChatScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)
             ) {
+                if (uiState.messages.isEmpty() && !uiState.isLoading) {
+                    item(key = "welcome") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            WmsCard(modifier = Modifier.fillMaxWidth()) {
+                                WmsEmptyState(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = "仓库 AI 助手",
+                                    subtitle = "支持查库存、查单号、看今日出入库概况，或拍照发单据生成入库草稿",
+                                    accentColor = Primary,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Text(
+                                "试试这样问",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OnSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            listOf(
+                                "今天出入库概况怎么样？",
+                                "哪些物料当前库存告警？",
+                                "帮我查一下最近待处理的单据"
+                            ).forEach { sample ->
+                                Surface(
+                                    onClick = { input = sample },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CardBackground,
+                                    border = BorderStroke(1.dp, BorderSoft),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Primary.readableOn(CardBackground),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            sample,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = OnSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 items(uiState.messages, key = { it.id }) { message ->
                     AssistantMessageBubble(message) { img -> viewerImage.value = img }
                 }
@@ -413,9 +473,10 @@ fun AssistantChatScreen(
             // 输入区
             Surface(
                 color = CardBackground,
-                tonalElevation = 2.dp
+                shadowElevation = 4.dp
             ) {
                 Column {
+                    HorizontalDivider(color = DividerSoft, thickness = 1.dp)
                     if (uiState.failedDraft != null && input.isNotBlank()) {
                         Text("上一条待恢复的输入已保留；请先复制当前输入并清空，以恢复上一条。",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -437,8 +498,8 @@ fun AssistantChatScreen(
                                 onClick = { showAttachMenu = true },
                                 shape = RoundedCornerShape(50),
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = CardBackground,
-                                    contentColor = Primary
+                                    containerColor = PrimaryContainer.copy(alpha = 0.75f),
+                                    contentColor = Primary.readableOn(PrimaryContainer)
                                 )
                             ) {
                                 Icon(
@@ -528,8 +589,10 @@ fun AssistantChatScreen(
                                 onSend = { sendInput() }
                             ),
                             colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = CardBackground,
+                                unfocusedContainerColor = Background,
                                 focusedBorderColor = Primary,
-                                unfocusedBorderColor = SurfaceVariant
+                                unfocusedBorderColor = BorderSoft
                             )
                         )
                         Spacer(Modifier.width(8.dp))

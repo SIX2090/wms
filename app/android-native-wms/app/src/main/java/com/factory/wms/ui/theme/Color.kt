@@ -45,6 +45,7 @@ internal val PaletteTextSecondary = Color(0xFF536470)
 // ── Divider / Border ── 柔和分隔线与描边（AI-APP-UI-001）
 internal val PaletteDividerSoft = Color(0xFFE4ECEE)
 internal val PaletteBorderSoft = Color(0xFFDAE5E8)
+internal val PaletteOutlineSoft = Color(0xFFC2D1D8)
 
 // ── Status ──（亮色版；暗色版见 SemanticColors.kt DarkSemanticColors）
 internal val PaletteSuccess = Color(0xFF047857)
@@ -110,3 +111,4 @@ internal val DarkOnSurfaceVariant = Color(0xFFAFC2CB)
 internal val DarkOnSurfaceSecondary = Color(0xFFAFC2CB)
 internal val DarkDividerSoft = Color(0xFF2A3C47)
 internal val DarkBorderSoft = Color(0xFF354954)
+internal val DarkOutlineSoft = Color(0xFF475B66)

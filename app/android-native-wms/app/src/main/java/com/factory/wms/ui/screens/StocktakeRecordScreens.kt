@@ -68,6 +68,8 @@ import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPillBadge
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
+import com.factory.wms.ui.components.wmsFilterChipBorder
+import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.readableOn
@@ -145,20 +147,28 @@ fun StocktakeRecordScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val normalSelected = !uiState.showVoided
                 FilterChip(
-                    selected = !uiState.showVoided,
+                    selected = normalSelected,
                     modifier = Modifier.height(WmsDimens.TouchTargetMin),
                     onClick = { if (uiState.showVoided) viewModel.toggleVoided() },
-                    label = { Text("正常记录") }
+                    label = { Text("正常记录", fontWeight = if (normalSelected) FontWeight.SemiBold else FontWeight.Medium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = wmsFilterChipColors(Primary),
+                    border = wmsFilterChipBorder(normalSelected, Primary)
                 )
+                val voidSelected = uiState.showVoided
                 FilterChip(
-                    selected = uiState.showVoided,
+                    selected = voidSelected,
                     modifier = Modifier.height(WmsDimens.TouchTargetMin),
                     onClick = { if (!uiState.showVoided) viewModel.toggleVoided() },
-                    label = { Text("已作废") }
+                    label = { Text("已作废", fontWeight = if (voidSelected) FontWeight.SemiBold else FontWeight.Medium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = wmsFilterChipColors(Primary),
+                    border = wmsFilterChipBorder(voidSelected, Primary)
                 )
             }
 

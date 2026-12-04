@@ -289,6 +289,13 @@ internal fun HomeWorkbench(
                         labelStyle = MaterialTheme.typography.titleLarge
                     )
                 }
+                if (LocalDensity.current.fontScale < 1.6f) {
+                    Image(
+                        painterResource(R.drawable.warehouse_model),
+                        contentDescription = null,
+                        modifier = Modifier.width(108.dp).height(66.dp)
+                    )
+                }
             }
             Surface(color = CardBackground, shape = MaterialTheme.shapes.medium) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

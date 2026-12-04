@@ -740,31 +740,52 @@ fun WmsDateNavRow(
     var showPicker by remember { mutableStateOf(false) }
 
     val fontScale = LocalDensity.current.fontScale
+    val navArrowColors = IconButtonDefaults.iconButtonColors(
+        containerColor = SurfaceVariant.copy(alpha = 0.72f),
+        contentColor = OnSurface,
+        disabledContainerColor = SurfaceVariant.copy(alpha = 0.42f),
+        disabledContentColor = OnSurfaceVariant.copy(alpha = 0.35f)
+    )
+    val dateChipBg = PrimaryContainer.copy(alpha = 0.55f).compositeOver(CardBackground)
     val rowContent: @Composable () -> Unit = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val inlineReset = fontScale <= 1f && maxWidth >= 340.dp && label == null && subtitle == null
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrev, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                IconButton(
+                    onClick = onPrev,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    colors = navArrowColors
+                ) {
                     Icon(Icons.Filled.ChevronLeft, if (label != null) "${label}前一天" else "前一天")
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         date,
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
+                        color = if (onDateSelected != null) Primary.readableOn(dateChipBg) else OnSurface,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Visible,
-                        modifier = if (onDateSelected != null) Modifier.heightIn(min = 48.dp)
-                            .clickable { showPicker = true }.wrapContentHeight() else Modifier
+                        modifier = if (onDateSelected != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(dateChipBg)
+                                .clickable { showPicker = true }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 14.dp)
+                                .wrapContentHeight()
+                        } else {
+                            Modifier
+                        }
                     )
                     val sub = subtitle ?: label?.let { "${it}日期" }
                     if (sub != null) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             sub,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
@@ -773,7 +794,12 @@ fun WmsDateNavRow(
                         TextButton(onClick = onResetToday, modifier = Modifier.heightIn(min = 48.dp)) { Text("回到今天") }
                     }
                 }
-                IconButton(onClick = onNext, enabled = nextEnabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                IconButton(
+                    onClick = onNext,
+                    enabled = nextEnabled,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    colors = navArrowColors
+                ) {
                     Icon(Icons.Filled.ChevronRight, if (label != null) "${label}后一天" else "后一天")
                 }
                 if (inlineReset && onResetToday != null) {
@@ -978,4 +1004,46 @@ fun WmsPullToRefreshBox(
         content = content
     )
 }
+
+/** 统一柔和筛选标签配色：未选中纯白轻卡，选中柔和主题浅底 + 高对比深色文字。 */
+@Composable
+fun wmsFilterChipColors(accent: Color = Primary): SelectableChipColors {
+    val selectedBg = accent.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha).compositeOver(CardBackground)
+    val selectedFg = accent.readableOn(selectedBg)
+    return FilterChipDefaults.filterChipColors(
+        containerColor = CardBackground,
+        labelColor = OnSurfaceVariant,
+        iconColor = OnSurfaceVariant,
+        selectedContainerColor = selectedBg,
+        selectedLabelColor = selectedFg,
+        selectedLeadingIconColor = selectedFg
+    )
+}
+
+/** 统一柔和筛选标签描边：消除偏黑细线，改为柔和蓝灰 / 主题浅边。 */
+@Composable
+fun wmsFilterChipBorder(
+    selected: Boolean,
+    accent: Color = Primary,
+    enabled: Boolean = true
+): BorderStroke = FilterChipDefaults.filterChipBorder(
+    enabled = enabled,
+    selected = selected,
+    borderColor = BorderSoft,
+    selectedBorderColor = accent.copy(alpha = 0.30f),
+    borderWidth = 1.dp,
+    selectedBorderWidth = 1.dp
+)
+
+/** 统一纯白柔边输入框配色：纯白底 + 柔和蓝灰描边 + 主题焦点高亮。 */
+@Composable
+fun wmsOutlinedTextFieldColors(accent: Color = Primary): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = CardBackground,
+        unfocusedContainerColor = CardBackground,
+        disabledContainerColor = SurfaceVariant.copy(alpha = 0.5f),
+        focusedBorderColor = accent,
+        unfocusedBorderColor = BorderSoft,
+        focusedLabelColor = accent
+    )
 
