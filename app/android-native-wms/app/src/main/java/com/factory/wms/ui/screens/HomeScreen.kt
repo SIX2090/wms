@@ -348,24 +348,42 @@ internal fun HomeWorkbench(
                     .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                HomeMetricTile(
-                    label = "待处理单据",
-                    value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
-                    valueColor = Primary.readableOn(CardBackground),
-                    onClick = { onNavigate(Screen.OverviewOrders) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    badgeIcon = Icons.Outlined.AssignmentTurnedIn,
-                    badgeTint = Primary
-                )
-                HomeMetricTile(
-                    label = "库存告警",
-                    value = dashboard?.alertCount?.toString() ?: "—",
-                    valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
-                    onClick = { onNavigate(Screen.OverviewAlerts) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    badgeIcon = Icons.Outlined.WarningAmber,
-                    badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
-                )
+                Surface(
+                    color = CardBackground,
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(4.dp)) {
+                        HomeMetricTile(
+                            label = "待处理单据",
+                            value = if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
+                            valueColor = Primary.readableOn(CardBackground),
+                            onClick = { onNavigate(Screen.OverviewOrders) },
+                            modifier = Modifier.fillMaxWidth(),
+                            badgeIcon = Icons.Outlined.AssignmentTurnedIn,
+                            badgeTint = Primary
+                        )
+                    }
+                }
+                Surface(
+                    color = CardBackground,
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(4.dp)) {
+                        HomeMetricTile(
+                            label = "库存告警",
+                            value = dashboard?.alertCount?.toString() ?: "—",
+                            valueColor = if ((dashboard?.alertCount ?: 0) > 0) Warning.readableOn(CardBackground) else OnSurface,
+                            onClick = { onNavigate(Screen.OverviewAlerts) },
+                            modifier = Modifier.fillMaxWidth(),
+                            badgeIcon = Icons.Outlined.WarningAmber,
+                            badgeTint = if ((dashboard?.alertCount ?: 0) > 0) Warning else OnSurfaceVariant
+                        )
+                    }
+                }
             }
             if (dashboard != null) {
                 val glassBorderColor = Color.White.copy(alpha = 0.14f)
@@ -436,13 +454,12 @@ private fun HomeMetricTile(
 ) {
     Surface(
         onClick = onClick,
-        color = CardBackground,
-        shape = RoundedCornerShape(18.dp),
-        shadowElevation = 2.dp,
+        color = Color.Transparent,
+        shape = RoundedCornerShape(14.dp),
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
