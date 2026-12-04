@@ -3,8 +3,6 @@ package com.factory.wms.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
 import com.factory.wms.R
 import com.factory.wms.ui.components.WmsIdentityPanel
 import androidx.compose.foundation.clickable
@@ -18,6 +16,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -691,11 +690,29 @@ fun FunctionCardItem(card: FunctionCard, modifier: Modifier = Modifier, index: I
     }
 }
 
+private fun moduleVectorFor(screen: Screen): ImageVector = when (screen) {
+    Screen.Inbound -> Icons.Rounded.MoveToInbox
+    Screen.Outbound -> Icons.Rounded.Outbox
+    Screen.StockQuery -> Icons.Rounded.Inventory2
+    Screen.Stocktake -> Icons.Rounded.TaskAlt
+    Screen.OpeningStock -> Icons.Rounded.AddBox
+    Screen.DocumentOcr -> Icons.Rounded.DocumentScanner
+    Screen.ObjectRecognize -> Icons.Rounded.PhotoCamera
+    Screen.MaterialArchive -> Icons.Rounded.Folder
+    Screen.DailyReport -> Icons.Rounded.BarChart
+    Screen.StockDailyReport -> Icons.Rounded.CalendarMonth
+    Screen.InOutDetailReport -> Icons.Rounded.SwapHoriz
+    Screen.StockLedgerReport -> Icons.Rounded.MenuBook
+    Screen.StocktakeRecord -> Icons.Rounded.History
+    Screen.AssistantChat -> Icons.Rounded.AutoAwesome
+    else -> Icons.Rounded.Inventory2
+}
+
 @Composable
 private fun HomeModuleIcon(card: FunctionCard) {
     val surface = CardBackground
     val dark = surface.luminance() < 0.5f
-    val tileColors = card.gradient.map { it.copy(alpha = if (dark) 0.52f else 1f).compositeOver(surface) }
+    val tileColors = card.gradient.map { it.copy(alpha = if (dark) 0.56f else 1f).compositeOver(surface) }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
@@ -708,10 +725,11 @@ private fun HomeModuleIcon(card: FunctionCard) {
                 .background(Brush.linearGradient(tileColors)),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painterResource(card.icon),
+            Icon(
+                imageVector = moduleVectorFor(card.screen),
                 contentDescription = null,
-                modifier = Modifier.size(28.dp)
+                tint = Color.White,
+                modifier = Modifier.size(26.dp)
             )
         }
     }
