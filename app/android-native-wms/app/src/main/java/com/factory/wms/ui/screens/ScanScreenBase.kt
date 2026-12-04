@@ -811,7 +811,7 @@ fun ScanScreenBase(
                                 val newVal = (current - 1).coerceAtLeast(0.0)
                                 onManualQtyChange(formatQuantity(newVal))
                             },
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = submitColor.copy(alpha = 0.1f)
@@ -860,7 +860,7 @@ fun ScanScreenBase(
                                 val newVal = current + 1
                                 onManualQtyChange(formatQuantity(newVal))
                             },
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = submitColor

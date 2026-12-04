@@ -785,29 +785,19 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
                 }
             }
         }
-        // 建议动作（仅展示文本标签）
-        if (!message.isUser && message.actions.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                message.actions.forEach { action ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = PrimaryContainer
-                    ) {
-                        Text(
-                            action.label ?: "",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            fontSize = 14.sp,
-                            color = Primary.readableOn(PrimaryContainer),
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
+        // 建议动作（仅展示只读提示文案，不做成伪装按钮的胶囊，避免误导点击）
+        val actionLabels = if (!message.isUser) {
+            message.actions.mapNotNull { it.label?.trim()?.takeIf(String::isNotEmpty) }
+        } else {
+            emptyList()
+        }
+        if (actionLabels.isNotEmpty()) {
+            Text(
+                text = "后续建议：${actionLabels.joinToString(" · ")}",
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = OnSurfaceSecondary
+            )
         }
     }
 }

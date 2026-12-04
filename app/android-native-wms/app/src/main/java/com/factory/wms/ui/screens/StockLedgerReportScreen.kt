@@ -550,7 +550,7 @@ private fun LedgerDateNavRow(
                     .clip(RoundedCornerShape(10.dp))
                     .background(dateChipBg)
                     .clickable(onClick = onDateClick)
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center
             ) {

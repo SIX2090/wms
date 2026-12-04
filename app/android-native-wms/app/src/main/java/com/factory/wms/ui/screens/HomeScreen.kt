@@ -54,12 +54,15 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+enum class HomeCardGroup { WORK, REPORT, TOOLS }
+
 data class FunctionCard(
     val title: String,
     val subtitle: String,
     @DrawableRes val icon: Int,
     val gradient: List<Color>,
-    val screen: Screen
+    val screen: Screen,
+    val group: HomeCardGroup = HomeCardGroup.TOOLS
 )
 
 internal fun homeFunctionCards(): List<FunctionCard> =
@@ -69,21 +72,24 @@ listOf(
                 subtitle = "手工/扫码 · 多物料入库",
                 icon = R.drawable.wms_inbound,
                 gradient = listOf(CardBlue, CardBlueDark),
-                screen = Screen.Inbound
+                screen = Screen.Inbound,
+                group = HomeCardGroup.WORK
             ),
             FunctionCard(
                 title = "出库",
                 subtitle = "手工/扫码 · 多物料出库",
                 icon = R.drawable.wms_outbound,
                 gradient = listOf(CardGreen, CardGreenDark),
-                screen = Screen.Outbound
+                screen = Screen.Outbound,
+                group = HomeCardGroup.WORK
             ),
             FunctionCard(
                 title = "查库存",
                 subtitle = "扫码查询 · 实时库存",
                 icon = R.drawable.wms_stock_query,
                 gradient = listOf(CardOrange, CardOrangeDark),
-                screen = Screen.StockQuery
+                screen = Screen.StockQuery,
+                group = HomeCardGroup.WORK
             ),
             FunctionCard(
                 // BUG-2026-09-18-007：与 Screen.Stocktake 标题、底部 Tab 统一为「盘点」。
@@ -93,70 +99,80 @@ listOf(
                 subtitle = "扫码/识物 · 快速盘点",
                 icon = R.drawable.wms_stocktake,
                 gradient = listOf(CardPurple, CardPurpleDark),
-                screen = Screen.Stocktake
+                screen = Screen.Stocktake,
+                group = HomeCardGroup.WORK
             ),
             FunctionCard(
                 title = "期初库存",
                 subtitle = "按仓库查看期初库存",
                 icon = R.drawable.wms_opening_stock,
                 gradient = listOf(CardCyan, CardCyanDark),
-                screen = Screen.OpeningStock
+                screen = Screen.OpeningStock,
+                group = HomeCardGroup.TOOLS
             ),
             FunctionCard(
                 title = "识别单据",
                 subtitle = "拍照识别 · 自动录入",
                 icon = R.drawable.wms_document_ocr,
                 gradient = listOf(CardTeal, CardTealDark),
-                screen = Screen.DocumentOcr
+                screen = Screen.DocumentOcr,
+                group = HomeCardGroup.TOOLS
             ),
             FunctionCard(
                 title = "识物",
                 subtitle = "拍照识别 · 智能匹配",
                 icon = R.drawable.wms_object_recognize,
                 gradient = listOf(CardPink, CardPinkDark),
-                screen = Screen.ObjectRecognize
+                screen = Screen.ObjectRecognize,
+                group = HomeCardGroup.TOOLS
             ),
             FunctionCard(
                 title = "物料档案",
                 subtitle = "搜索 · 拍照建档",
                 icon = R.drawable.wms_material_archive,
                 gradient = listOf(CardAmber, CardAmberDark),
-                screen = Screen.MaterialArchive
+                screen = Screen.MaterialArchive,
+                group = HomeCardGroup.TOOLS
             ),
             FunctionCard(
                 title = "每日报表",
                 subtitle = "采购入库 · 领料单明细",
                 icon = R.drawable.wms_daily_report,
                 gradient = listOf(CardPinkLight, CardPinkDark),
-                screen = Screen.DailyReport
+                screen = Screen.DailyReport,
+                group = HomeCardGroup.REPORT
             ),
             FunctionCard(
                 title = "库存日报",
                 subtitle = "按仓每日结存",
                 icon = R.drawable.wms_stock_daily_report,
                 gradient = listOf(CardCyanLight, CardCyanDark),
-                screen = Screen.StockDailyReport
+                screen = Screen.StockDailyReport,
+                group = HomeCardGroup.REPORT
             ),
             FunctionCard(
                 title = "出入库明细",
                 subtitle = "按仓查流水",
                 icon = R.drawable.wms_in_out_detail_report,
                 gradient = listOf(CardGreen, CardGreenDark),
-                screen = Screen.InOutDetailReport
+                screen = Screen.InOutDetailReport,
+                group = HomeCardGroup.REPORT
             ),
             FunctionCard(
                 title = "库存台账",
                 subtitle = "期初出入结存",
                 icon = R.drawable.wms_stock_ledger_report,
                 gradient = listOf(CardTealLight, CardTealDark),
-                screen = Screen.StockLedgerReport
+                screen = Screen.StockLedgerReport,
+                group = HomeCardGroup.REPORT
             ),
             FunctionCard(
                 title = "盘点记录",
                 subtitle = "回查差异采纳",
                 icon = R.drawable.wms_stocktake_record,
                 gradient = listOf(CardPurple, CardPurpleDark),
-                screen = Screen.StocktakeRecord
+                screen = Screen.StocktakeRecord,
+                group = HomeCardGroup.REPORT
             ),
             // AI-ASSISTANT-MOBILE-001：AI 助手入口（与 PC 同链路 28 意图）
             FunctionCard(
@@ -164,7 +180,8 @@ listOf(
                 subtitle = "查库存 · 查单号 · 分析问答",
                 icon = R.drawable.wms_assistant_chat,
                 gradient = listOf(CardBlueLight, CardBlueDark),
-                screen = Screen.AssistantChat
+                screen = Screen.AssistantChat,
+                group = HomeCardGroup.TOOLS
             )
         )
 
@@ -338,13 +355,13 @@ internal fun HomeWorkbench(
                 if (isLoading) DashboardOverviewSkeleton() else DashboardOverviewError(onRetry = onRetry)
             }
             HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(cards.take(4).filter { caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.filter { it.group == HomeCardGroup.WORK && caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("查询与报表", false) {
-                HomeTileGrid(cards.subList(8, 13).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.filter { it.group == HomeCardGroup.REPORT && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             HomeCollapsibleSection("资料与工具", false) {
-                HomeTileGrid((cards.subList(4, 8) + cards.last()).filter { caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+                HomeTileGrid(cards.filter { it.group == HomeCardGroup.TOOLS && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }
             Spacer(Modifier.height(8.dp))
         }

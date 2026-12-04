@@ -876,11 +876,15 @@ fun WmsSubmitConfirmDialog(
         title = { Text(title, fontWeight = FontWeight.SemiBold) },
         text = text,
         confirmButton = {
+            val confirmBg = accent.readableOn(Color.White)
             Button(
                 onClick = onConfirm,
                 enabled = confirmEnabled,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = confirmBg,
+                    contentColor = Color.White
+                )
             ) {
                 Text(confirmLabel)
             }

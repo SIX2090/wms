@@ -82,6 +82,8 @@ class OfflineQueueManager internal constructor(
 
     /** 补传互斥：网络抖动会频繁触发 onlineChanges，不加锁会并发重放同一批记录。 */
     private val syncMutex = Mutex()
+    /** 队列计数与展示态刷新互斥：独立于网络补传锁，避免弱网补传期间阻塞 enqueue() 的即时反馈。 */
+    private val countMutex = Mutex()
     private var retryWakeup: Job? = null
     private var updateWakeup: Job? = null
 
@@ -184,7 +186,7 @@ class OfflineQueueManager internal constructor(
                     return@runCatching false
                 }
             }
-            syncMutex.withLock { refreshCounts() }
+            refreshCounts()
             true.also { if (currentlyOnline()) syncPending() }
         }.getOrElse { e ->
             if (e is CancellationException) throw e
@@ -209,7 +211,7 @@ class OfflineQueueManager internal constructor(
     internal suspend fun doSync() {
         // 先确认确实在线：网络回调有系统延迟，避免空发
         if (!currentlyOnline()) {
-            syncMutex.withLock { refreshCounts() }
+            refreshCounts()
             _lastSyncMessage.value = "当前离线，${_pendingCount.value} 条已暂存待同步"
             return
         }
@@ -463,11 +465,11 @@ class OfflineQueueManager internal constructor(
     }
 
     internal fun refreshDisplayedReceipts() {
-        scope.launch { syncMutex.withLock { refreshCounts() } }
+        scope.launch { refreshCounts() }
     }
 
-    private suspend fun refreshCounts(): Int {
-        return try {
+    private suspend fun refreshCounts(): Int = countMutex.withLock {
+        return@withLock try {
             _pendingCount.value = dao.countPending()
             _failedCount.value = dao.countFailed()
             val rows = dao.listAll()

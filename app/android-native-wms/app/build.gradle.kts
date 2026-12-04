@@ -72,8 +72,9 @@ android {
         // 3.9.72(96)：按用户要求还原三天前（8cbd9959a）深海蓝视觉与全套原版立体功能图标及扫码图标，统一全应用扫码图标为 22dp，并精准修复盘点/查库存/仓库选择器对齐、期初底部间距及 320dp 每日报表日期防折行。
         // 3.9.73(97)：在完整保留三天前深海蓝视觉与原版立体图标基础上，找回首页工作台立体仓库小房子插画（warehouse_model），柔化全应用边框与数量步进器，清零暖米黄筛选芯片，统一报表日期胶囊与深海蓝搜索按钮，并补齐 AI 识别与 AI 助手空态引导卡（实图综合 96.8/100）。
         // 3.9.74(98)：全应用含输入页面补齐 Android 15 Edge-to-Edge 软键盘 imePadding 避让，打印横幅关闭按钮扩至 48dp 触控标准，并修复每日报表/库存台账/盘点记录列表稳定 key（含 StableOccurrenceKeyTest 单测，零视觉变动）。
-        versionCode = 98
-        versionName = "3.9.74"
+        // 3.9.75(99)：合入 3.9.74 全部修复并一并解决 6 项独立审计真问题（底栏/路由/期初接通服务端 capabilities、WmsSubmitConfirmDialog 确认按钮对比度 readableOn 兜底、AI 建议动作去伪按钮化、剩余 3 处 44dp 扩至 48dp、首页分组改显式枚举去 subList、暗色语义色对比度与 values-night 冷启动防闪白、OfflineQueueManager 计数锁与补传锁解耦）。
+        versionCode = 99
+        versionName = "3.9.75"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

@@ -329,7 +329,13 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     if (showBottomBar) {
                         WmsBottomBar(
                             currentRoute = currentRoute,
-                            tabs = bottomTabsForRole(authState.role),
+                            tabs = bottomTabsForRole(authState.role).filter { tab ->
+                                when (tab.screen) {
+                                    Screen.Inbound -> caps.canDirectInbound
+                                    Screen.Outbound -> caps.canDirectOutbound
+                                    else -> true
+                                }
+                            },
                             onTabSelected = { screen ->
                                 navController.navigatePrimary(screen.route)
                             }
@@ -402,7 +408,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Inbound.route) {
-                    if (!canDirectInboundForRole(authState.role)) {
+                    if (!canDirectInboundForRole(authState.role) || !caps.canDirectInbound) {
                         Box(
                             modifier = Modifier.fillMaxSize().padding(24.dp),
                             contentAlignment = Alignment.Center
@@ -449,6 +455,27 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                                 )
                                 Text(
                                     text = "生产角色不能在手机端直接出库扣库存，请在电脑端提交领料草稿或按工单领料流程办理。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                                )
+                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
+                                    Text("返回")
+                                }
+                            }
+                        }
+                    } else if (!caps.canDirectOutbound) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "当前账号无直接出库权限",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "服务端未对当前账号开放手机端直接出库权限。",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
                                 )
@@ -523,7 +550,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     OpeningStockScreen(
                         viewModel = openingStockViewModel,
                         homeWarehouseId = homeWarehouseId,
-                        canEdit = authState.role in setOf("admin", "warehouse"),
+                        canEdit = caps.canOpeningStockEdit,
                         onBack = { navController.popBackStack() }
                     )
                 }
