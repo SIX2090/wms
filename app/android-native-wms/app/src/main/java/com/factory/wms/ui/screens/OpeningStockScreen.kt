@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import com.factory.wms.R
 import com.factory.wms.ui.components.WmsMaterialIdentity
 import com.factory.wms.ui.components.WmsQuantityText
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,9 +51,6 @@ import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsOutlinedActionButton
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.components.WmsListSkeleton
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
-import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.util.toPositiveQtyOrNull
 import com.factory.wms.ui.viewmodel.opening.OpeningStockViewModel
@@ -1072,20 +1067,19 @@ private fun OpeningStockTabs(
                 OpeningStockTab.ENTRY -> entryCount
                 OpeningStockTab.BUILT -> builtCount
             }
-            val selected = current == item
             FilterChip(
-                selected = selected,
+                selected = current == item,
                 modifier = Modifier.height(WmsDimens.TouchTargetMin),
                 onClick = { if (current != item) onSelect(item) },
                 label = {
-                    Text(
-                        if (count > 0) "${item.label} ($count)" else item.label,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    )
+                    Text(if (count > 0) "${item.label} ($count)" else item.label)
                 },
-                shape = RoundedCornerShape(12.dp),
-                colors = wmsFilterChipColors(CardCyan),
-                border = wmsFilterChipBorder(selected, CardCyan)
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    // AI-APP-FIX-301：Chip 选中底 alpha 亮 0.14 / 暗 0.24
+                    selectedContainerColor = CardCyan.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha),
+                    selectedLabelColor = CardCyan
+                )
             )
         }
     }
@@ -1123,31 +1117,30 @@ private fun EntrySection(
                     OutlinedCard(
                         onClick = showDateDialog,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, BorderSoft),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.outlinedCardColors(containerColor = CardBackground)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(CardCyan.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Rounded.CalendarMonth,
+                                    Icons.Outlined.CalendarMonth,
                                     null,
-                                    tint = CardCyan.readableOn(CardBackground),
-                                    modifier = Modifier.size(20.dp)
+                                    tint = CardCyan,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text("建账日期", style = MaterialTheme.typography.labelSmall, color = OnSurfaceVariant)
                                 Text(
@@ -1162,31 +1155,30 @@ private fun EntrySection(
                     OutlinedCard(
                         onClick = showWarehouseDialog,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, BorderSoft),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.outlinedCardColors(containerColor = CardBackground)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(CardCyan.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Rounded.Warehouse,
+                                    Icons.Outlined.Warehouse,
                                     null,
-                                    tint = CardCyan.readableOn(CardBackground),
-                                    modifier = Modifier.size(20.dp)
+                                    tint = CardCyan,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text("仓库", style = MaterialTheme.typography.labelSmall, color = OnSurfaceVariant)
                                 Text(
@@ -1294,7 +1286,7 @@ private fun EntrySection(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("${uiState.lines.size} 种物料 · 数量数值合计 ${formatQuantity(uiState.lines.sumOf { it.quantity })}",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 if (uiState.quantityDrafts.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("请先确定或取消正在修改的数量", color = MaterialTheme.colorScheme.error,
@@ -1306,7 +1298,7 @@ private fun EntrySection(
                     text = "提交建账",
                     onClick = onSubmit,
                     modifier = Modifier.fillMaxWidth(),
-                    icon = Icons.Rounded.CheckCircle,
+                    icon = Icons.Outlined.CheckCircle,
                     color = CardCyan,
                     loading = uiState.isLoading,
                     enabled = uiState.lines.isNotEmpty() && uiState.selectedWarehouse != null && uiState.quantityDrafts.isEmpty()
@@ -1409,8 +1401,11 @@ internal fun BuiltItemsSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = wmsOutlinedTextFieldColors(CardCyan)
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CardCyan,
+                focusedLabelColor = CardCyan
+            )
         )
 
         when {

@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -69,8 +69,6 @@ import com.factory.wms.ui.theme.SurfaceVariant
 import com.factory.wms.ui.theme.Warning
 import com.factory.wms.ui.theme.WarningContainer
 import com.factory.wms.ui.theme.wmsColors
-import com.factory.wms.ui.theme.IdentityGradientEnd
-import com.factory.wms.ui.theme.PalettePrimary
 import com.factory.wms.ui.theme.PrimaryDark
 import com.factory.wms.ui.theme.readableOn
 import com.factory.wms.ui.theme.GradientControlScrim
@@ -114,56 +112,49 @@ fun WmsTopBar(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 0.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .heightIn(min = 64.dp)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onBack != null) {
-                    val backBg = PrimaryContainer
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                        colors = IconButtonDefaults.iconButtonColors(containerColor = backBg)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = Primary.readableOn(backBg)
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(10.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        title,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = SurfaceVariant)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-                actions()
+            } else {
+                Spacer(modifier = Modifier.width(12.dp))
             }
-            HorizontalDivider(color = DividerSoft, thickness = 1.dp)
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            actions()
         }
     }
 }
 
 /**
- * 作业头部：明亮现代云蓝渐变 / 轻柔主题表面。保留历史函数名及调用接口，
+ * 作业头部：中性表面与模块色细标识。保留历史函数名及调用接口，
  * 返回、标题和尾部操作跟随实际表面前景，内容决定高度。
  */
 @Composable
@@ -179,41 +170,31 @@ fun WmsGradientHeader(
         else accent.copy(alpha = 0.05f).compositeOver(MaterialTheme.colorScheme.surface)
     StatusBarIconEffect(darkIcons = headerColor.luminance() > 0.5f)
     Surface(color = headerColor) {
-        val bgModifier = if (blueBackground) {
-            Modifier.background(Brush.horizontalGradient(listOf(PrimaryDark, PalettePrimary, IdentityGradientEnd)))
-        } else {
-            Modifier
-        }
-        Column(Modifier.fillMaxWidth().then(bgModifier)) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = if (subtitle.isNullOrBlank()) 58.dp else 66.dp)
-                .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (blueBackground) GradientControlScrim else CardBackground)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = if (blueBackground) Color.White else MaterialTheme.colorScheme.onSurface)
-                    }
-                } else Spacer(Modifier.width(8.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold, color = if (blueBackground) Color.White else accent.readableOn(headerColor))
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodyMedium,
-                            color = if (blueBackground) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = if (subtitle.isNullOrBlank()) 56.dp else 64.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (blueBackground) GradientControlScrim else CardBackground)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = if (blueBackground) Color.White else MaterialTheme.colorScheme.onSurface)
                 }
-                trailing?.invoke()
-                Spacer(Modifier.width(6.dp))
+            } else Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = if (blueBackground) Color.White else accent.readableOn(headerColor))
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium,
+                        color = if (blueBackground) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            if (!blueBackground) {
-                HorizontalDivider(color = DividerSoft, thickness = 1.dp)
-            }
+            trailing?.invoke()
+            Spacer(Modifier.width(8.dp))
         }
     }
 }
 
-/** 统一主题表面卡片：清透现代圆角、细腻柔和描边与轻浮层投影。 */
+/** 统一主题表面卡片：使用公共形状令牌，层级由布局与间距表达。 */
 @Composable
 fun WmsCard(
     modifier: Modifier = Modifier,
@@ -230,12 +211,12 @@ fun WmsCard(
     } else {
         Modifier
     }
-    val elevation = if (containerColor.luminance() > 0.5f) 2.dp else 0.dp
     Card(
         modifier = modifier.then(clickModifier),
         shape = shape,
         border = BorderStroke(1.dp, BorderSoft),
-        elevation = CardDefaults.cardElevation(defaultElevation = elevation),
+        // 2026-11-17 视觉批次：由 0dp 改为 1dp 极浅投影，让卡片从页面底色上"浮"起来。
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Column(modifier = Modifier.padding(contentPadding)) {
@@ -346,7 +327,7 @@ fun WmsPrimaryButton(
         },
         modifier = modifier.heightIn(min = WmsDimens.ButtonHeightPrimary),
         enabled = enabled && !loading,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = buttonColor,
@@ -356,7 +337,8 @@ fun WmsPrimaryButton(
             disabledContentColor = if (loading) foreground else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         ),
         elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 2.dp,
+            // 2026-11-17 视觉批次：主操作按钮加 1dp 极浅投影，按压时回到 0dp 形成"按下"手感。
+            defaultElevation = 1.dp,
             pressedElevation = 0.dp
         )
     ) {
@@ -385,27 +367,23 @@ fun WmsOutlinedActionButton(
     color: Color = Primary,
     enabled: Boolean = true
 ) {
-    val containerBg = color.copy(alpha = 0.06f).compositeOver(CardBackground)
-    val textColor = color.readableOn(containerBg)
+    val textColor = color.readableOn(CardBackground)
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = containerBg,
-            contentColor = textColor
-        ),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor),
         border = ButtonDefaults.outlinedButtonBorder(enabled).copy(
-            brush = androidx.compose.ui.graphics.SolidColor(color.copy(alpha = 0.28f))
+            brush = androidx.compose.ui.graphics.SolidColor(color.copy(alpha = 0.35f))
         )
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = textColor)
-            Spacer(modifier = Modifier.width(7.dp))
+            Spacer(modifier = Modifier.width(6.dp))
         }
-        Text(text, color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, textAlign = TextAlign.Center)
+        Text(text, color = textColor, fontWeight = FontWeight.Medium, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -420,9 +398,8 @@ fun WmsPillBadge(
     val background = if (active) activeColor.copy(alpha = 0.12f).compositeOver(CardBackground) else SurfaceVariant
     val foreground = if (active) activeColor.readableOn(background) else OnSurfaceVariant
     Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = background,
-        border = if (active) BorderStroke(0.5.dp, activeColor.copy(alpha = 0.22f)) else null
+        shape = RoundedCornerShape(20.dp),
+        color = background
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -447,7 +424,7 @@ fun WmsPillBadge(
     }
 }
 
-/** 统一分组标题：圆角色块图标 + 粗体标题 + 可选尾部操作。 */
+/** 统一分组标题：小色块图标 + 粗体标题 + 可选尾部操作。 */
 @Composable
 fun WmsSectionHeader(
     title: String,
@@ -462,24 +439,24 @@ fun WmsSectionHeader(
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(iconTint.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = iconTint.readableOn(CardBackground),
-                    modifier = Modifier.size(17.dp)
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
             title,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             color = OnSurface,
             modifier = Modifier.weight(1f)
         )
@@ -703,10 +680,10 @@ fun WmsErrorState(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Rounded.ErrorOutline,
+                    Icons.Outlined.ErrorOutline,
                     contentDescription = null,
                     modifier = Modifier.size(34.dp),
-                    tint = Error.copy(alpha = 0.72f)
+                    tint = Error.copy(alpha = 0.65f)
                 )
             }
         }
@@ -728,7 +705,7 @@ fun WmsErrorState(
             WmsOutlinedActionButton(
                 text = retryLabel,
                 onClick = onRetry,
-                icon = Icons.Rounded.Refresh,
+                icon = Icons.Outlined.Refresh,
                 color = Primary
             )
         }
@@ -763,59 +740,31 @@ fun WmsDateNavRow(
     var showPicker by remember { mutableStateOf(false) }
 
     val fontScale = LocalDensity.current.fontScale
-    val navArrowColors = IconButtonDefaults.iconButtonColors(
-        containerColor = SurfaceVariant.copy(alpha = 0.75f),
-        contentColor = OnSurface,
-        disabledContainerColor = SurfaceVariant.copy(alpha = 0.45f),
-        disabledContentColor = OnSurfaceVariant.copy(alpha = 0.35f)
-    )
     val rowContent: @Composable () -> Unit = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // 320dp~360dp 手机屏宽内卡宽约 288~328dp，同行塞入「回到今天」会把 yyyy-MM-dd 挤折成两行；
-            // 仅在更宽屏（>=340dp）同行排布，常规手机屏优雅居中落在日期下方。
             val inlineReset = fontScale <= 1f && maxWidth >= 340.dp && label == null && subtitle == null
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onPrev,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                    colors = navArrowColors
-                ) {
-                    Icon(Icons.Rounded.ChevronLeft, if (label != null) "${label}前一天" else "前一天")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPrev, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                    Icon(Icons.Filled.ChevronLeft, if (label != null) "${label}前一天" else "前一天")
                 }
-                Column(
-                    Modifier.weight(1f).padding(horizontal = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    val dateChipBg = PrimaryContainer.copy(alpha = 0.55f).compositeOver(CardBackground)
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         date,
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Visible,
-                        color = if (onDateSelected != null) Primary.readableOn(dateChipBg) else OnSurface,
-                        modifier = if (onDateSelected != null) {
-                            Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(dateChipBg)
-                                .clickable { showPicker = true }
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 14.dp)
-                                .wrapContentHeight()
-                        } else {
-                            Modifier
-                        }
+                        modifier = if (onDateSelected != null) Modifier.heightIn(min = 48.dp)
+                            .clickable { showPicker = true }.wrapContentHeight() else Modifier
                     )
                     val sub = subtitle ?: label?.let { "${it}日期" }
                     if (sub != null) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             sub,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
@@ -824,13 +773,8 @@ fun WmsDateNavRow(
                         TextButton(onClick = onResetToday, modifier = Modifier.heightIn(min = 48.dp)) { Text("回到今天") }
                     }
                 }
-                IconButton(
-                    onClick = onNext,
-                    enabled = nextEnabled,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                    colors = navArrowColors
-                ) {
-                    Icon(Icons.Rounded.ChevronRight, if (label != null) "${label}后一天" else "后一天")
+                IconButton(onClick = onNext, enabled = nextEnabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                    Icon(Icons.Filled.ChevronRight, if (label != null) "${label}后一天" else "后一天")
                 }
                 if (inlineReset && onResetToday != null) {
                     TextButton(onClick = onResetToday, modifier = Modifier.heightIn(min = 48.dp)) { Text("回到今天") }
@@ -840,17 +784,16 @@ fun WmsDateNavRow(
     }
 
     if (wrapInCard) {
-        val cardElevation = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) 2.dp else 0.dp
         Card(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             border = BorderStroke(1.dp, BorderSoft),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) { rowContent() }
     } else {
         rowContent()
@@ -968,7 +911,7 @@ fun PendingSyncBanner(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            if (isFailed) Icons.Rounded.ErrorOutline else Icons.Outlined.CloudSync,
+            if (isFailed) Icons.Outlined.ErrorOutline else Icons.Outlined.CloudSync,
             null,
             tint = accent,
             modifier = Modifier.size(16.dp)
@@ -1035,46 +978,4 @@ fun WmsPullToRefreshBox(
         content = content
     )
 }
-
-/** 统一精致筛选标签配色：未选中纯白轻卡，选中柔和主题浅底 + 高对比深色文字。 */
-@Composable
-fun wmsFilterChipColors(accent: Color = Primary): SelectableChipColors {
-    val selectedBg = accent.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha).compositeOver(CardBackground)
-    val selectedFg = accent.readableOn(selectedBg)
-    return FilterChipDefaults.filterChipColors(
-        containerColor = CardBackground,
-        labelColor = OnSurfaceVariant,
-        iconColor = OnSurfaceVariant,
-        selectedContainerColor = selectedBg,
-        selectedLabelColor = selectedFg,
-        selectedLeadingIconColor = selectedFg
-    )
-}
-
-/** 统一精致筛选标签描边：消除默认生硬黑线，改为柔和蓝灰 / 主题浅边。 */
-@Composable
-fun wmsFilterChipBorder(
-    selected: Boolean,
-    accent: Color = Primary,
-    enabled: Boolean = true
-): BorderStroke = FilterChipDefaults.filterChipBorder(
-    enabled = enabled,
-    selected = selected,
-    borderColor = BorderSoft,
-    selectedBorderColor = accent.copy(alpha = 0.32f),
-    borderWidth = 1.dp,
-    selectedBorderWidth = 1.dp
-)
-
-/** 统一精致纯白输入框配色：柔和蓝灰未聚焦边框 + 主题色聚焦高亮。 */
-@Composable
-fun wmsOutlinedTextFieldColors(accent: Color = Primary): TextFieldColors =
-    OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = CardBackground,
-        unfocusedContainerColor = CardBackground,
-        disabledContainerColor = SurfaceVariant.copy(alpha = 0.5f),
-        focusedBorderColor = accent,
-        unfocusedBorderColor = BorderSoft,
-        focusedLabelColor = accent
-    )
 

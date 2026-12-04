@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,8 +68,6 @@ import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPillBadge
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.readableOn
@@ -128,7 +126,7 @@ fun StocktakeRecordScreen(
                     // 加载中禁用，防连点触发并发请求
                     IconButton(onClick = { viewModel.load() }, enabled = !uiState.isLoading, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                         Icon(
-                            Icons.Rounded.Refresh,
+                            Icons.Filled.Refresh,
                             "刷新",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -146,29 +144,21 @@ fun StocktakeRecordScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val normalSelected = !uiState.showVoided
                 FilterChip(
-                    selected = normalSelected,
+                    selected = !uiState.showVoided,
                     modifier = Modifier.height(WmsDimens.TouchTargetMin),
                     onClick = { if (uiState.showVoided) viewModel.toggleVoided() },
-                    label = { Text("正常记录", fontWeight = if (normalSelected) FontWeight.SemiBold else FontWeight.Medium) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = wmsFilterChipColors(Primary),
-                    border = wmsFilterChipBorder(normalSelected, Primary)
+                    label = { Text("正常记录") }
                 )
-                val voidSelected = uiState.showVoided
                 FilterChip(
-                    selected = voidSelected,
+                    selected = uiState.showVoided,
                     modifier = Modifier.height(WmsDimens.TouchTargetMin),
                     onClick = { if (!uiState.showVoided) viewModel.toggleVoided() },
-                    label = { Text("已作废", fontWeight = if (voidSelected) FontWeight.SemiBold else FontWeight.Medium) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = wmsFilterChipColors(Primary),
-                    border = wmsFilterChipBorder(voidSelected, Primary)
+                    label = { Text("已作废") }
                 )
             }
 

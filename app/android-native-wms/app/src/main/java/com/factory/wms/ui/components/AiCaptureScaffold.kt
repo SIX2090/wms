@@ -20,9 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -148,7 +148,7 @@ fun AiCaptureScaffold(
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
                             Icon(
-                                Icons.Rounded.Close,
+                                Icons.Filled.Close,
                                 "清除",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
@@ -190,16 +190,16 @@ fun ImageSourcePicker(
     ) {
         if (hasImage) {
             WmsOutlinedActionButton(text = cameraLabel, onClick = onCamera, modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.PhotoCamera, color = accent)
+                icon = Icons.Outlined.CameraAlt, color = accent)
         } else {
             WmsPrimaryButton(text = cameraLabel, onClick = onCamera, modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.PhotoCamera, color = MaterialTheme.colorScheme.tertiary)
+                icon = Icons.Outlined.CameraAlt, color = MaterialTheme.colorScheme.tertiary)
         }
         WmsOutlinedActionButton(
             text = albumLabel,
             onClick = onPick,
             modifier = Modifier.weight(1f),
-            icon = Icons.Rounded.PhotoLibrary,
+            icon = Icons.Outlined.PhotoLibrary,
             color = accent
         )
     }

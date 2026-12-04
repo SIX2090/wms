@@ -28,8 +28,6 @@ import com.factory.wms.ui.components.WmsErrorState
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPullToRefreshBox
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.list.ListKind
 import com.factory.wms.ui.viewmodel.list.ListUiState
@@ -166,19 +164,21 @@ private fun OrderKindTabs(current: ListKind, accent: Color, onSelect: (ListKind)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         listOf(ListKind.IN_ORDER to "入库单", ListKind.OUT_ORDER to "出库单").forEach { (kind, label) ->
-            val selected = current == kind
             FilterChip(
-                selected = selected,
+                selected = current == kind,
                 modifier = Modifier.height(WmsDimens.TouchTargetMin),
                 onClick = { if (current != kind) onSelect(kind) },
-                label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
-                shape = RoundedCornerShape(12.dp),
-                colors = wmsFilterChipColors(accent),
-                border = wmsFilterChipBorder(selected, accent)
+                label = { Text(label) },
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    // AI-APP-FIX-301：Chip 选中底 alpha 亮 0.14 / 暗 0.24
+                    selectedContainerColor = accent.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha),
+                    selectedLabelColor = accent
+                )
             )
         }
     }
@@ -193,15 +193,17 @@ private fun StatusFilterRow(current: String?, accent: Color, onSelect: (String?)
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         listOf(null to "全部", "pending" to "待处理", "completed" to "已完成").forEach { (value, label) ->
-            val selected = current == value
             FilterChip(
-                selected = selected,
+                selected = current == value,
                 modifier = Modifier.height(WmsDimens.TouchTargetMin),
                 onClick = { onSelect(value) },
-                label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
-                shape = RoundedCornerShape(12.dp),
-                colors = wmsFilterChipColors(accent),
-                border = wmsFilterChipBorder(selected, accent)
+                label = { Text(label) },
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    // AI-APP-FIX-301：Chip 选中底 alpha 亮 0.14 / 暗 0.24
+                    selectedContainerColor = accent.copy(alpha = MaterialTheme.wmsColors.accentWashAlpha),
+                    selectedLabelColor = accent
+                )
             )
         }
     }

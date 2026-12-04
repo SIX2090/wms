@@ -39,7 +39,7 @@ private val LightColorScheme = lightColorScheme(
     onError = OnPrimary,
     errorContainer = PaletteErrorContainer,
     onErrorContainer = LightSemanticColors.onErrorContainer,
-    outline = PaletteOutlineSoft,
+    outline = PaletteOnSurfaceVariant,
     outlineVariant = PaletteSurfaceVariant
 )
 
@@ -62,8 +62,8 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLowest = DarkBackground,
     surfaceContainerLow = DarkSurface,
     surfaceContainer = DarkSurfaceVariant,
-    surfaceContainerHigh = Color(0xFF283650),
-    surfaceContainerHighest = Color(0xFF314160),
+    surfaceContainerHigh = Color(0xFF303A48),
+    surfaceContainerHighest = Color(0xFF394453),
     surfaceTint = PrimaryLight,
     onSurface = DarkOnSurface,
     surfaceVariant = DarkSurfaceVariant,
@@ -73,7 +73,7 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF450A0A),
     errorContainer = DarkSemanticColors.errorContainer,
     onErrorContainer = DarkSemanticColors.onErrorContainer,
-    outline = DarkOutlineSoft,
+    outline = DarkOnSurfaceVariant,
     outlineVariant = DarkSurfaceVariant
 )
 

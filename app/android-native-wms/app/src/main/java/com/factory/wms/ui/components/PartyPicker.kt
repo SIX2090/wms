@@ -6,19 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,7 +25,6 @@ import com.factory.wms.ui.theme.CardBackground
 import com.factory.wms.ui.theme.OnSurface
 import com.factory.wms.ui.theme.OnSurfaceVariant
 import com.factory.wms.ui.theme.SurfaceVariant
-import com.factory.wms.ui.theme.readableOn
 
 /**
  * 通用下拉选择卡片（2026-09-12 出库「领料部门/领料人」）。
@@ -48,7 +45,7 @@ fun PartySelectorCard(
         valueText = valueText,
         icon = icon,
         accentColor = accentColor,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         onClick = onClick
     )
 }
@@ -63,51 +60,40 @@ fun PartySelectorCard(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    val elevation = if (CardBackground.luminance() > 0.5f) 1.dp else 0.dp
-    Card(
+    OutlinedCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, BorderSoft),
-        elevation = CardDefaults.cardElevation(defaultElevation = elevation),
-        colors = CardDefaults.cardColors(containerColor = CardBackground)
+        colors = CardDefaults.outlinedCardColors(containerColor = CardBackground)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(accentColor.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = accentColor.readableOn(CardBackground), modifier = Modifier.size(20.dp))
+                Icon(icon, null, tint = accentColor, modifier = Modifier.size(19.dp))
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(label, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
                 Text(
                     valueText ?: placeholder,
                     modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (valueText != null) OnSurface else OnSurfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(SurfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = OnSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
+            Icon(Icons.Filled.KeyboardArrowDown, null, tint = OnSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -171,7 +157,7 @@ fun PartyPickerDialog(
                                         .background(SurfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.Clear, null, tint = OnSurfaceVariant, modifier = Modifier.size(19.dp))
+                                    Icon(Icons.Outlined.Clear, null, tint = OnSurfaceVariant, modifier = Modifier.size(19.dp))
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
@@ -240,7 +226,7 @@ fun PartyPickerDialog(
                                     }
                                 }
                                 if (isSelected) {
-                                    Icon(Icons.Rounded.CheckCircle, null, tint = accentColor, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Filled.CheckCircle, null, tint = accentColor, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }

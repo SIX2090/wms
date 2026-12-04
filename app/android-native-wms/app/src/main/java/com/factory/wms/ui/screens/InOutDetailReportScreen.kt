@@ -4,7 +4,6 @@ import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
 import com.factory.wms.data.model.InOutDetailSummary
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,15 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -64,17 +62,12 @@ import com.factory.wms.ui.components.WmsErrorState
 import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.WmsTopBar
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
-import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.WmsDimens
 import com.factory.wms.ui.theme.Background
-import com.factory.wms.ui.theme.BorderSoft
 import com.factory.wms.ui.theme.Error
 import com.factory.wms.ui.theme.Primary
-import com.factory.wms.ui.theme.PrimaryContainer
 import com.factory.wms.ui.theme.Success
 import com.factory.wms.ui.viewmodel.report.InOutDetailDateLogic
 import com.factory.wms.ui.viewmodel.report.InOutDetailReportViewModel
@@ -156,18 +149,17 @@ fun InOutDetailReportScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, BorderSoft),
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface
                             ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
+                                    .padding(vertical = 2.dp)
                             ) {
                                 // AI-APP-FIX-402：开始/结束两行共用 WmsDateNavRow（wrapInCard=false），
                                 // 日期可点弹 DatePicker 直接跳日；钳制逻辑在 ViewModel
@@ -213,19 +205,10 @@ fun InOutDetailReportScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             InOutDirection.values().forEach { dir ->
-                                val selected = uiState.direction == dir
                                 FilterChip(
-                                    selected = selected,
+                                    selected = uiState.direction == dir,
                                     onClick = { viewModel.selectDirection(dir) },
-                                    label = {
-                                        Text(
-                                            dir.label,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = wmsFilterChipColors(Primary),
-                                    border = wmsFilterChipBorder(selected, Primary),
+                                    label = { Text(dir.label) },
                                     modifier = Modifier.weight(1f).height(WmsDimens.TouchTargetMin)
                                 )
                             }
@@ -245,19 +228,10 @@ fun InOutDetailReportScreen(
                                 modifier = Modifier.weight(1f),
                                 placeholder = { Text("搜索编码 / 名称 / 规格") },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = wmsOutlinedTextFieldColors(Primary)
+                                shape = RoundedCornerShape(12.dp)
                             )
-                            FilledTonalIconButton(
-                                onClick = { viewModel.refresh() },
-                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = PrimaryContainer,
-                                    contentColor = Primary.readableOn(PrimaryContainer)
-                                )
-                            ) {
-                                Icon(Icons.Rounded.Search, "搜索")
+                            IconButton(onClick = { viewModel.refresh() }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                                Icon(Icons.Outlined.Search, "搜索", tint = Primary)
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))

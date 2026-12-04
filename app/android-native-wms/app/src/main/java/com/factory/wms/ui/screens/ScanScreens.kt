@@ -3,7 +3,6 @@ package com.factory.wms.ui.screens
 import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,9 +51,6 @@ import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.components.WmsInfoCell
 import com.factory.wms.ui.components.WmsSubmitConfirmDialog
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
-import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
@@ -941,10 +936,10 @@ fun StockQueryScreen(
                 valueText = uiState.selectedWarehouse?.let {
                     listOfNotNull(it.code, it.name).filter(String::isNotBlank).joinToString(" ")
                 },
-                icon = Icons.Rounded.Warehouse,
+                icon = Icons.Outlined.Warehouse,
                 accentColor = CardOrange,
-                onClick = { showWarehouseDialog = true },
-                modifier = Modifier.padding(vertical = 4.dp)
+                modifier = Modifier.padding(vertical = 4.dp),
+                onClick = { showWarehouseDialog = true }
             )
             Spacer(Modifier.height(8.dp))
             val input = if (showingDetail) detailCode else uiState.stockListKeyword
@@ -958,21 +953,20 @@ fun StockQueryScreen(
                 placeholder = { Text("名称 / 编码 / 规格", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = wmsOutlinedTextFieldColors(CardOrange),
+                shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submitListSearch() }),
                 trailingIcon = {
                     Row {
                         if (input.isNotEmpty()) {
-                            StockQuerySearchAction(Icons.Rounded.Close, "清空搜索") {
+                            StockQuerySearchAction(Icons.Outlined.Close, "清空搜索") {
                                 if (showingDetail) returnToList()
                                 viewModel.onStockListKeywordChange("")
                                 pendingListKeyword = null
                                 if (!warehouseCode.isNullOrBlank()) viewModel.loadStockList()
                             }
                         }
-                        StockQuerySearchAction(Icons.Rounded.Search, "查询") { submitListSearch() }
+                        StockQuerySearchAction(Icons.Outlined.Search, "查询") { submitListSearch() }
                     }
                 }
             )
@@ -987,13 +981,12 @@ fun StockQueryScreen(
                         focusManager.clearFocus()
                         if (warehouseCode.isNullOrBlank()) showWarehouseDialog = true else showScannerDialog = true
                     },
-                    modifier = Modifier.weight(1f).heightIn(min = WmsDimens.ButtonHeightPrimary),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Icon(ImageVector.vectorResource(R.drawable.wms_scan), "扫码", modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(7.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("扫码查库存")
                 }
                 if (showingDetail) {
@@ -1555,36 +1548,54 @@ private fun StockListSortFilterBar(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("" to "默认排序", "stock_desc" to "库存多→少", "stock_asc" to "库存少→多").forEach { (value, label) ->
-                val selected = sort == value
-                FilterChip(
-                    selected = selected,
-                    modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                    onClick = { onSortChange(value) },
-                    label = { Text(label) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = wmsFilterChipColors(CardOrange),
-                    border = wmsFilterChipBorder(selected, CardOrange)
-                )
-            }
+            FilterChip(
+                selected = sort.isBlank(),
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onSortChange("") },
+                label = { Text("默认排序") }
+            )
+            FilterChip(
+                selected = sort == "stock_desc",
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onSortChange("stock_desc") },
+                label = { Text("库存多→少") }
+            )
+            FilterChip(
+                selected = sort == "stock_asc",
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onSortChange("stock_asc") },
+                label = { Text("库存少→多") }
+            )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("" to "本仓全部", "nonzero" to "仅有货", "zero" to "零库存", "low" to "低于安全线").forEach { (value, label) ->
-                val selected = filter == value
-                FilterChip(
-                    selected = selected,
-                    modifier = Modifier.height(WmsDimens.TouchTargetMin),
-                    onClick = { onFilterChange(value) },
-                    label = { Text(label) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = wmsFilterChipColors(CardOrange),
-                    border = wmsFilterChipBorder(selected, CardOrange)
-                )
-            }
+            FilterChip(
+                selected = filter.isBlank(),
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onFilterChange("") },
+                label = { Text("本仓全部") }
+            )
+            FilterChip(
+                selected = filter == "nonzero",
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onFilterChange("nonzero") },
+                label = { Text("仅有货") }
+            )
+            FilterChip(
+                selected = filter == "zero",
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onFilterChange("zero") },
+                label = { Text("零库存") }
+            )
+            FilterChip(
+                selected = filter == "low",
+                modifier = Modifier.height(WmsDimens.TouchTargetMin),
+                onClick = { onFilterChange("low") },
+                label = { Text("低于安全线") }
+            )
         }
     }
 }
@@ -1848,7 +1859,7 @@ fun StocktakeScreen(
                     label = "盘点仓库",
                     placeholder = "请选择仓库",
                     valueText = uiState.selectedWarehouse?.let { "${it.code} ${it.name.orEmpty()}" },
-                    icon = Icons.Rounded.Warehouse,
+                    icon = Icons.Outlined.Warehouse,
                     accentColor = CardPurple,
                     onClick = { showWarehouseDialog = true }
                 )
@@ -1859,16 +1870,7 @@ fun StocktakeScreen(
                     singleLine = true,
                     // AI-APP-FIX-406：补 ImeAction（现场戴手套，回车即收键盘）
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = wmsOutlinedTextFieldColors(CardPurple),
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.Place,
-                            contentDescription = null,
-                            tint = CardPurple.readableOn(CardBackground),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -2016,30 +2018,20 @@ private fun CheckOrderSelectorCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f)),
         colors = CardDefaults.cardColors(
-            containerColor = accentColor.copy(alpha = 0.07f)
+            containerColor = accentColor.copy(alpha = 0.08f)
         )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.Description,
-                    contentDescription = null,
-                    tint = accentColor.readableOn(CardBackground),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
+            Icon(
+                Icons.Filled.Description,
+                contentDescription = null,
+                tint = accentColor
+            )
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     if (order != null) "盘点单：${order.checkNo}" else "盘点单（必选）",
@@ -2061,7 +2053,7 @@ private fun CheckOrderSelectorCard(
                 )
             } else {
                 Icon(
-                    Icons.Rounded.ChevronRight,
+                    Icons.Filled.ChevronRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )

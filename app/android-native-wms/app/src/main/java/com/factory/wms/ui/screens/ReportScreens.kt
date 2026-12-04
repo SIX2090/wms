@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,8 +65,6 @@ import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsErrorState
 import com.factory.wms.ui.components.WmsListSkeleton
 import com.factory.wms.ui.components.WmsTopBar
-import com.factory.wms.ui.components.wmsFilterChipBorder
-import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.WmsDimens
@@ -112,7 +110,7 @@ fun DailyReportScreen(
                 actions = {
                     IconButton(onClick = { viewModel.load() }, enabled = !uiState.isLoading, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                         Icon(
-                            Icons.Rounded.Refresh,
+                            Icons.Outlined.Refresh,
                             "刷新",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -137,24 +135,15 @@ fun DailyReportScreen(
                     )
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ReportType.values().forEach { type ->
-                            val selected = uiState.reportType == type
-                            FilterChip(
-                                selected = selected,
-                                onClick = { viewModel.selectType(type) },
-                                label = {
-                                    Text(
-                                        type.label,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = wmsFilterChipColors(Primary),
-                                border = wmsFilterChipBorder(selected, Primary),
-                                modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin)
-                            )
+                            FilterChip(selected = uiState.reportType == type,
+                                onClick = { viewModel.selectType(type) }, label = { Text(type.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                ),
+                                modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin))
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
                     WarehouseSelector(
                         currentLabel = uiState.report?.warehouse, warehouses = uiState.warehouses,
                         selectedId = uiState.selectedWarehouseId, onSelect = { viewModel.selectWarehouse(it) },

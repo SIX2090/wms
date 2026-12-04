@@ -4,8 +4,6 @@ import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
 import com.factory.wms.data.model.StockLedgerSummary
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,10 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,7 +38,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,7 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,15 +73,9 @@ import com.factory.wms.ui.components.WmsTopBar
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.quantityDisplayText
 import com.factory.wms.ui.theme.Background
-import com.factory.wms.ui.theme.BorderSoft
-import com.factory.wms.ui.theme.CardBackground
 import com.factory.wms.ui.theme.Error
-import com.factory.wms.ui.theme.OnSurface
-import com.factory.wms.ui.theme.OnSurfaceVariant
 import com.factory.wms.ui.theme.Primary
-import com.factory.wms.ui.theme.PrimaryContainer
 import com.factory.wms.ui.theme.Success
-import com.factory.wms.ui.theme.SurfaceVariant
 import com.factory.wms.ui.theme.Warning
 import com.factory.wms.ui.viewmodel.report.InOutDetailDateLogic
 import com.factory.wms.ui.viewmodel.report.StockLedgerRangeLogic
@@ -177,12 +167,11 @@ fun StockLedgerReportScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                                 .clickable { showMaterialPicker = true },
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, BorderSoft),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface
                             ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -198,7 +187,7 @@ fun StockLedgerReportScreen(
                                             "请先选择物料",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
-                                            color = Primary.readableOn(CardBackground)
+                                            color = Primary
                                         )
                                     } else {
                                         Text(
@@ -228,20 +217,7 @@ fun StockLedgerReportScreen(
                                         Text("换物料", fontSize = 14.sp)
                                     }
                                 } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(PrimaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Search,
-                                            "选择物料",
-                                            tint = Primary.readableOn(PrimaryContainer),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    Icon(Icons.Outlined.Search, "选择物料", tint = Primary)
                                 }
                             }
                         }
@@ -271,14 +247,13 @@ fun StockLedgerReportScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, BorderSoft),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface
                             ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                                 LedgerDateNavRow(
                                     label = "开始",
                                     date = StockLedgerRangeLogic.displayStart(uiState.startDate),
@@ -416,7 +391,7 @@ fun StockLedgerReportScreen(
                             shape = RoundedCornerShape(12.dp)
                         )
                         IconButton(onClick = { viewModel.searchMaterials() }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                            Icon(Icons.Rounded.Search, "搜索", tint = Primary)
+                            Icon(Icons.Outlined.Search, "搜索", tint = Primary)
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -516,53 +491,29 @@ private fun LedgerDateNavRow(
     onDateClick: () -> Unit,
     trailing: (@Composable () -> Unit)? = null
 ) {
-    val navArrowColors = IconButtonDefaults.iconButtonColors(
-        containerColor = SurfaceVariant.copy(alpha = 0.75f),
-        contentColor = OnSurface,
-        disabledContainerColor = SurfaceVariant.copy(alpha = 0.45f),
-        disabledContentColor = OnSurfaceVariant.copy(alpha = 0.35f)
-    )
-    val dateChipBg = PrimaryContainer.copy(alpha = 0.55f).compositeOver(CardBackground)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        IconButton(
-            onClick = onPrev,
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            colors = navArrowColors
-        ) {
+        IconButton(onClick = onPrev, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
             // 注意：必须用 ${label}——"$label前一天" 会被 Kotlin 解析成
             // 标识符 `label前一天`（中文是合法标识符字符）→ 编译期 Unresolved reference。
-            Icon(Icons.Rounded.ChevronLeft, "${label}前一天")
+            Icon(Icons.Filled.ChevronLeft, "${label}前一天")
         }
-        // 日期文本可点（onDateClick 弹日期选择器）；柔和胶囊底与上下留白避免顶边挤压。
+        // 日期文本可点（onDateClick 弹日期选择器）；点击涟漪提示可选。
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+            modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onDateClick)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(dateChipBg)
-                    .clickable(onClick = onDateClick)
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    date,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    color = Primary.readableOn(dateChipBg)
-                )
-            }
-            Spacer(Modifier.height(4.dp))
+            Text(
+                date,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                color = Primary
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${label}日期",
@@ -572,13 +523,8 @@ private fun LedgerDateNavRow(
                 trailing?.invoke()
             }
         }
-        IconButton(
-            onClick = onNext,
-            enabled = nextEnabled,
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            colors = navArrowColors
-        ) {
-            Icon(Icons.Rounded.ChevronRight, "${label}后一天")
+        IconButton(onClick = onNext, enabled = nextEnabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+            Icon(Icons.Filled.ChevronRight, "${label}后一天")
         }
     }
 }
