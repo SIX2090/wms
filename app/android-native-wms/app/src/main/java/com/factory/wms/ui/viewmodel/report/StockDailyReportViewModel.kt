@@ -19,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.compose.runtime.Immutable
 
 /**
  * 库存日报分页状态机（AI-MOB-RPT-F02）：纯 Kotlin 逻辑，不依赖 Android 运行时，
@@ -52,6 +53,7 @@ class StockDailyPager {
     }
 }
 
+@Immutable
 data class StockDailyReportUiState(
     /** 首次加载 / 下拉刷新中（整页 loading） */
     val isLoading: Boolean = false,

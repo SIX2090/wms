@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.compose.runtime.Immutable
 
 /** 每日报表类型：采购入库 / 领料单 */
 enum class ReportType(val apiType: String, val label: String) {
@@ -25,6 +26,7 @@ enum class ReportType(val apiType: String, val label: String) {
     REQUISITION("requisition", "领料单")
 }
 
+@Immutable
 data class ReportUiState(
     val isLoading: Boolean = false,
     val error: String? = null,

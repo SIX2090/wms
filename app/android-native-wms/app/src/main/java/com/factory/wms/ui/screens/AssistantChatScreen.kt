@@ -71,7 +71,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.factory.wms.ui.components.rememberCameraLauncherWithPermission
+import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -92,8 +94,8 @@ fun AssistantChatScreen(
     voiceViewModel: AssistantVoiceInputViewModel,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val voiceState by voiceViewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val voiceState by voiceViewModel.uiState.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
     var showClearConfirm by rememberSaveable { mutableStateOf(false) }
     var showMicPermissionNotice by rememberSaveable { mutableStateOf(false) }
@@ -730,7 +732,7 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                             .widthIn(max = 300.dp)
                             .heightIn(max = 320.dp)
-                            .clickable { onImageClick(message.image) }
+                            .clickable(role = Role.Button, onClickLabel = "查看图片") { onImageClick(message.image) }
                     )
                 } else {
                     Text(

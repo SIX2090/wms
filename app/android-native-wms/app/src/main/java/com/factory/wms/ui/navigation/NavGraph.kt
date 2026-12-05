@@ -2,6 +2,12 @@ package com.factory.wms.ui.navigation
 
 import com.factory.wms.BuildConfig
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -37,7 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -62,6 +69,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.factory.wms.data.api.AuthEventBus
 import com.factory.wms.data.api.RetrofitClient
+import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.ui.components.GlobalQueueStatus
 import com.factory.wms.ui.components.VoiceAssistantOverlay
 import com.factory.wms.ui.screens.*
@@ -117,6 +125,23 @@ private fun overviewDrilldownArgs() = listOf(
     navArgument("wid") { type = NavType.StringType; defaultValue = "" },
     navArgument("wname") { type = NavType.StringType; defaultValue = "" }
 )
+
+/**
+ * 导航转场时长（2026-12-05）。220ms：比 navigation-compose 默认的 700ms 淡入快三倍，
+ * 现场连续翻页不拖节奏；同时足够长，仍能看出"往里走/往回退"的方向。
+ */
+private const val NAV_TRANSITION_MS = 220
+
+/**
+ * 本次跳转是否发生在两个底部 Tab 之间。
+ *
+ * Tab 是并列关系（首页/入库/出库/查库存/我的），滑动会暗示层级，所以只淡入；
+ * 其余（下钻到二级页、返回）加一个 1/12 屏宽的微滑动保留方向感。
+ * 仅影响转场期间的位移与透明度，不改变任何布局尺寸。
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.isBottomTabSwitch(): Boolean =
+    initialState.destination.route in bottomTabRoutes &&
+        targetState.destination.route in bottomTabRoutes
 
 /**
  * 把仓库名等明文拼进路由前做转义。
@@ -273,7 +298,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
     // （与 voicePrefillLines 同一套跨屏传值惯例，查库存页消费后即清空）
     var stockQueryPrefillCode by remember { mutableStateOf<String?>(null) }
 
-    val authState by authViewModel.uiState.collectAsState()
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     var homeWarehouseId by androidx.compose.runtime.saveable.rememberSaveable(
         authState.isLoggedIn, authState.baseUrl, authState.username
     ) { mutableStateOf<String?>(null) }
@@ -321,7 +346,11 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 Column {
                     if (authState.isLoggedIn && currentRoute != Screen.Login.route) {
                         if (currentRoute !in setOf(Screen.Inbound.route, Screen.Outbound.route, Screen.Stocktake.route)) {
-                            GlobalQueueStatus(RetrofitClient.sessionSnapshot())
+                            // 2026-12-05：「我的」页无作业上下文，仅有待同步/失败记录时才占位。
+                            GlobalQueueStatus(
+                                RetrofitClient.sessionSnapshot(),
+                                onlyWhenPending = currentRoute == Screen.Profile.route
+                            )
                         } else {
                             GlobalQueueStatus(RetrofitClient.sessionSnapshot(), receiptsOnly = true)
                         }
@@ -349,7 +378,29 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 startDestination = startDestination,
                 modifier = Modifier
                     .padding(bottom = innerPadding.calculateBottomPadding())
-                    .consumeWindowInsets(PaddingValues(bottom = innerPadding.calculateBottomPadding()))
+                    .consumeWindowInsets(PaddingValues(bottom = innerPadding.calculateBottomPadding())),
+                // 2026-12-05：轻量转场（220ms）。底栏 Tab 互切只淡入，其余加 1/12 屏宽微滑动。
+                // 只改转场期间的位移/透明度，不参与测量，不影响任何布局或截图断言。
+                enterTransition = {
+                    if (isBottomTabSwitch()) fadeIn(tween(NAV_TRANSITION_MS))
+                    else fadeIn(tween(NAV_TRANSITION_MS)) +
+                        slideInHorizontally(tween(NAV_TRANSITION_MS)) { it / 12 }
+                },
+                exitTransition = {
+                    if (isBottomTabSwitch()) fadeOut(tween(NAV_TRANSITION_MS))
+                    else fadeOut(tween(NAV_TRANSITION_MS)) +
+                        slideOutHorizontally(tween(NAV_TRANSITION_MS)) { -it / 12 }
+                },
+                popEnterTransition = {
+                    if (isBottomTabSwitch()) fadeIn(tween(NAV_TRANSITION_MS))
+                    else fadeIn(tween(NAV_TRANSITION_MS)) +
+                        slideInHorizontally(tween(NAV_TRANSITION_MS)) { -it / 12 }
+                },
+                popExitTransition = {
+                    if (isBottomTabSwitch()) fadeOut(tween(NAV_TRANSITION_MS))
+                    else fadeOut(tween(NAV_TRANSITION_MS)) +
+                        slideOutHorizontally(tween(NAV_TRANSITION_MS)) { it / 12 }
+                }
             ) {
                 composable(Screen.Login.route) {
                     LoginScreen(
@@ -366,7 +417,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     // 首页 Overview 需读 VM 的 selectedWarehouseId/warehouse 拼下钻参数，
                     // 故在路由内先取实例再传给 Screen（同一 key，跨重组复用）。
                     val homeViewModel: HomeViewModel = viewModel()
-                    val homeState by homeViewModel.uiState.collectAsState()
+                    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
                     LaunchedEffect(homeState.selectedWarehouseId) {
                         if (homeState.selectedWarehouseId == null && homeWarehouseId != null) {
                             homeViewModel.selectWarehouse(homeWarehouseId)
@@ -486,7 +537,11 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                         }
                     } else {
                         val outboundScanViewModel: ScanViewModel = viewModel(key = "outbound_scan", factory = ScanViewModel.Factory)
-                        val voiceDraftViewModel: VoiceOutDraftViewModel = viewModel()
+                        // 2026-12-05：语音 UI 关闭（VOICE_UI_ENABLED=false，当前默认）时不再实例化
+                        // 语音建单草稿 VM——原先无条件 viewModel()，语音关闭也白付一次构造与常驻。
+                        // 回写回调同步门禁为 null，出库页换仓不会写到一个不存在的语音流程。
+                        val voiceDraftViewModel: VoiceOutDraftViewModel? =
+                            if (BuildConfig.VOICE_UI_ENABLED) viewModel() else null
                         OutboundScreen(
                             viewModel = outboundScanViewModel,
                             homeWarehouseId = homeWarehouseId,
@@ -496,7 +551,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                             voiceDraftOrderNo = voiceDraftOrderNo,
                             onDismissVoiceDraft = { voiceDraftOrderNo = null },
                             // 出库页换仓 → 单向回写语音建单流程，保证草稿仓库与界面一致
-                            onVoiceWarehouseChanged = { voiceDraftViewModel.selectWarehouse(it) }
+                            onVoiceWarehouseChanged = voiceDraftViewModel?.let { vm ->
+                                { warehouse: WarehouseDto -> vm.selectWarehouse(warehouse) }
+                            }
                         )
                     }
                 }

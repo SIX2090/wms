@@ -120,7 +120,9 @@ def test_chat_screen_wires_voice_view_model() -> None:
     """AssistantChatScreen 签名带 voiceViewModel 并收集其状态。"""
     src = _read(CHAT_SCREEN)
     assert "voiceViewModel: AssistantVoiceInputViewModel," in src
-    assert "voiceViewModel.uiState.collectAsState()" in src
+    # 2026-12-05：状态收集升级为绑定生命周期（退后台不再收集，省电、避免无效重组），
+    # 断言仍锁定「聊天页收集 voiceViewModel.uiState」这一接线。
+    assert "voiceViewModel.uiState.collectAsStateWithLifecycle()" in src
 
 
 def test_nav_graph_provides_voice_view_model() -> None:

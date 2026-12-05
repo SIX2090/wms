@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class AuthUiState(
     val isLoggedIn: Boolean = false,
     val isLoading: Boolean = false,

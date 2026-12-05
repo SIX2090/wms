@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import android.util.Base64
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 enum class ScanBarcodeResult { Added, Pending, NeedsConfirmation, Rejected }
 
@@ -141,7 +143,7 @@ fun ScanScreenBase(
     var showCameraScanner by remember { mutableStateOf(false) }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<ScanLine?>(null) }
-    val scanState by viewModel.uiState.collectAsState()
+    val scanState by viewModel.uiState.collectAsStateWithLifecycle()
     val quantityDrafts = scanState.quantityDrafts
     fun quantityKey(line: ScanLine): String {
         val location = line.location_code.orEmpty()
@@ -411,10 +413,17 @@ fun ScanScreenBase(
                                 onClick = { onPrintOrder?.invoke() },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp),
+                                    // 2026-12-05：44dp → 48dp 触控标准（现场戴手套误触）。
+                                    // 用 heightIn(min) 而非固定 height，文案/字体放大时仍可长高不裁切。
+                                    .heightIn(min = WmsDimens.TouchTargetMin),
                                 enabled = !printLoading && onPrintOrder != null,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = gradient)
+                                // 2026-12-05：容器色按「白字可读」兜底——readableOn(Color.White)
+                                // 保留 gradient 原有色相，只在对比度不足 4.5:1 时沿色相压暗，
+                                // 保证按钮白字始终达标（与 WmsSubmitConfirmDialog 同一口径）。
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = gradient.readableOn(Color.White)
+                                )
                             ) {
                                 if (printLoading) {
                                     CircularProgressIndicator(
@@ -749,7 +758,7 @@ fun ScanScreenBase(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable {
+                                                .clickable(role = Role.Button, onClickLabel = "选择物料 ${material.code.orEmpty()}") {
                                                     onMaterialSuggestionSelected(material)
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 10.dp)

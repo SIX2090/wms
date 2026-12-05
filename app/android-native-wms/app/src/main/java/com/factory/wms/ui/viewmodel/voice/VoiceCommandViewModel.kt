@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.Immutable
 
 /**
  * BUG-2026-09-07-002：仓库领域词强制纠正表（同音/近音误识别 → 领域词）。
@@ -191,6 +192,7 @@ sealed class VoiceCommand(val label: String) {
     ) : VoiceCommand("生成领料单草稿")
 }
 
+@Immutable
 data class VoiceUiState(
     val isListening: Boolean = false,
     val partialText: String = "",

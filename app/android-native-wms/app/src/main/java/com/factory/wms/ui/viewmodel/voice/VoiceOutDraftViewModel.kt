@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.Immutable
 
 /**
  * 语音建单流程阶段。
@@ -28,6 +29,7 @@ enum class VoiceDraftStage {
     IDLE, PARSING, NEED_CHOICE, CONFIRMING, CREATING, CREATED, NOT_FOUND
 }
 
+@Immutable
 data class VoiceOutDraftUiState(
     val stage: VoiceDraftStage = VoiceDraftStage.IDLE,
     val loading: Boolean = false,

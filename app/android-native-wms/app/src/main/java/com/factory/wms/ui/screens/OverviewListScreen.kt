@@ -35,6 +35,7 @@ import com.factory.wms.ui.viewmodel.list.ListKind
 import com.factory.wms.ui.viewmodel.list.ListUiState
 import com.factory.wms.ui.viewmodel.list.OrderListViewModel
 import com.factory.wms.util.formatQuantity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * 首页概览下钻列表（AI-MOB-DRILLDOWN-01）。
@@ -59,7 +60,7 @@ fun OverviewListScreen(
     warehouseName: String,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 进入页面按目标初始化（含默认筛选：告警无筛选；单据默认看待处理）

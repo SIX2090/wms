@@ -97,7 +97,13 @@ def test_t3_screen_line_click_opens_edit_dialog():
         "OpeningStockLineCard 缺少 onClick 参数"
     )
     card = re.search(r"fun\s+OpeningStockLineCard\s*\(.*?(?=\n@Composable|\nprivate fun|\Z)", src, flags=re.DOTALL)
-    assert card and ".clickable(onClick = onClick)" in card.group(0), (
+    # 2026-12-05：补齐无障碍语义角色后签名变为
+    # clickable(role = Role.Button, onClickLabel = ...) { onClick() }；
+    # 仍锁定「行卡片可点」这一行为。
+    assert card and re.search(
+        r"\.clickable\(role = Role\.Button, onClickLabel = [^\n]*\)\s*\{\s*onClick\(\)\s*\}",
+        card.group(0)
+    ), (
         "行卡片未接 clickable——点击无响应"
     )
     # 弹窗确认接线 ViewModel

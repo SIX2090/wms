@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.factory.wms.data.api.RetrofitClient
+import androidx.compose.runtime.Immutable
 
 /**
  * 盘点记录回查（AI-MOB-CHECK-F01）。
@@ -21,6 +22,7 @@ import com.factory.wms.data.api.RetrofitClient
  * 手机盘点提交后记录只挂在 PC 批次详情，作业员本人无从回看自己盘过哪些单、
  * 差异多少、批次是否已被 PC 采纳，出错时无处对账。本页按「本人经手」回查。
  */
+@Immutable
 data class StocktakeRecordUiState(
     val isLoading: Boolean = false,
     val error: String? = null,

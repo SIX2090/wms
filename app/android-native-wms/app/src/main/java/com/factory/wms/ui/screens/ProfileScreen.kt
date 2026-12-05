@@ -40,6 +40,7 @@ import com.factory.wms.util.ScanFeedback
 import com.factory.wms.WmsApplication
 import com.factory.wms.update.AppUpdatePanel
 import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** "我的"页：账号信息、服务器信息、语音指令说明、退出登录。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,7 +49,7 @@ fun ProfileScreen(
     authViewModel: AuthViewModel,
     onLogout: () -> Unit
 ) {
-    val uiState by authViewModel.uiState.collectAsState()
+    val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val roleLabel = when (uiState.role) {
         "admin" -> "管理员"
         "warehouse" -> "仓管"

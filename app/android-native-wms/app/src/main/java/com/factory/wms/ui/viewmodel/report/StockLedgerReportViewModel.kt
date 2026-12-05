@@ -18,6 +18,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.factory.wms.data.api.RetrofitClient
 import java.util.Locale
+import androidx.compose.runtime.Immutable
 
 /**
  * 库存台账日期范围与勾稽纯逻辑（AI-MOB-LDG-F01）：不依赖 Android 运行时，
@@ -74,6 +75,7 @@ object StockLedgerRangeLogic {
     // AI-APP-FIX-403：formatQty 已迁出为 ui/util/Format.kt 的顶层共享实现（千分位）
 }
 
+@Immutable
 data class StockLedgerReportUiState(
     /** 首次加载 / 刷新中（整页 loading） */
     val isLoading: Boolean = false,

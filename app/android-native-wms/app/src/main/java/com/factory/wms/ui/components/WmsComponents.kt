@@ -27,8 +27,10 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -603,6 +605,16 @@ fun WmsShimmerBox(
     modifier: Modifier = Modifier,
     corner: Dp = 12.dp
 ) {
+    val shape = RoundedCornerShape(corner)
+    // AI-APP-FIX-301：微光基础 alpha 亮 0.14 / 暗 0.30（暗底上 0.14 太淡）
+    val baseAlpha = MaterialTheme.wmsColors.shimmerAlpha
+    if (rememberReducedMotion()) {
+        // 2026-12-05：系统开启「减少动态效果」（MotionDurationScale == 0f）时
+        // 不启动无限动画，改为静态柔和底色——前庭敏感用户长时间盯着闪烁骨架会不适。
+        // 取动画区间（0.45~1.0）的中值，保证静态下仍有"占位块"的可辨识度。
+        Box(modifier = modifier.clip(shape).background(OnSurfaceVariant.copy(alpha = baseAlpha * 0.7f)))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "wms_shimmer")
     val alpha by transition.animateFloat(
         initialValue = 0.45f,
@@ -615,10 +627,22 @@ fun WmsShimmerBox(
     )
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
-            // AI-APP-FIX-301：微光基础 alpha 亮 0.14 / 暗 0.30（暗底上 0.14 太淡）
-            .background(OnSurfaceVariant.copy(alpha = MaterialTheme.wmsColors.shimmerAlpha * alpha))
+            .clip(shape)
+            .background(OnSurfaceVariant.copy(alpha = baseAlpha * alpha))
     )
+}
+
+/**
+ * 系统是否开启了「减少动态效果」。
+ *
+ * Compose 把 MotionDurationScale 放在组合的 apply 协程上下文里（由 WindowRecomposer
+ * 从系统 ANIMATOR_DURATION_SCALE 注入），rememberCoroutineScope() 继承该上下文，
+ * 因此这里能直接读到；取不到时按"未开启"处理，不改变既有动效。
+ */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val scope = rememberCoroutineScope()
+    return scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
 }
 
 /**

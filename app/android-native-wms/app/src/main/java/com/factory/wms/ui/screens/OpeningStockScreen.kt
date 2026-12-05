@@ -64,6 +64,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,7 +75,7 @@ fun OpeningStockScreen(
     homeWarehouseId: String? = null,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showManualDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     // AI-MOB-CONTINUOUS-SCAN-01：期初建账同样是"连续扫一批"的场景，启用连续扫描。
@@ -471,7 +473,7 @@ fun OpeningStockScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable {
+                                                .clickable(role = Role.Button, onClickLabel = "选择物料 ${material.code.orEmpty()}") {
                                                     manualCode = material.code.orEmpty()
                                                     viewModel.clearMaterialSuggestions()
                                                 }
@@ -841,7 +843,7 @@ internal fun OpeningStockLineCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = "编辑物料 ${line.materialCode}") { onClick() },
         shape = MaterialTheme.shapes.medium,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = CardBackground)
@@ -1497,7 +1499,7 @@ internal fun BuiltItemsSection(
 @Composable
 internal fun BuiltItemCard(item: OpeningStockDto, onClick: (() -> Unit)?) {
     Card(
-        modifier = Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+        modifier = Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "编辑期初明细") { onClick() }),
         shape = RoundedCornerShape(14.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         colors = CardDefaults.cardColors(containerColor = CardBackground)

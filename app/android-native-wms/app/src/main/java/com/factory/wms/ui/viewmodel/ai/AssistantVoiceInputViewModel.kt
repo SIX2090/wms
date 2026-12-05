@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.Immutable
 
 /**
  * AI-ASSISTANT-VOICE-001：App AI 助手聊天页语音输入状态。
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
  * [partialText] 为识别过程中的实时文本（云端引擎无 partial 时为空，
  * 仅靠 [message] 的倒计时提示反馈录音窗口）。
  */
+@Immutable
 data class AssistantVoiceUiState(
     val isListening: Boolean = false,
     val partialText: String = "",

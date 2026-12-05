@@ -18,12 +18,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.Immutable
 
+@Immutable
 internal data class GlobalQueueUiState(
     val snapshot: QueueDisplayState? = null,
     val readError: Boolean = false
 )
 
+@Immutable
 internal data class PendingNativeWriteUiState(
     val sessionGeneration: Long = -1L,
     val rows: List<PendingNativeWrite> = emptyList(),

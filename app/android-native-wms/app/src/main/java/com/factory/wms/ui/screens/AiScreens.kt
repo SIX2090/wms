@@ -68,6 +68,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,7 +76,7 @@ fun DocumentOcrScreen(
     viewModel: AiViewModel,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var warehouseMenuExpanded by remember { mutableStateOf(false) }
@@ -607,7 +608,7 @@ fun ObjectRecognizeScreen(
      */
     onQueryStock: (String) -> Unit = {}
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -870,8 +871,8 @@ fun StocktakeRecognizeScreen(
     scanViewModel: ScanViewModel,
     onBack: () -> Unit
 ) {
-    val uiState by aiViewModel.uiState.collectAsState()
-    val scanState by scanViewModel.uiState.collectAsState()
+    val uiState by aiViewModel.uiState.collectAsStateWithLifecycle()
+    val scanState by scanViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     // 盘点实际数量（默认取识别数量，可编辑）

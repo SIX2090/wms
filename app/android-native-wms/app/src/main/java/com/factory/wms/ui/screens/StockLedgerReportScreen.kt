@@ -54,7 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +92,7 @@ import com.factory.wms.ui.theme.Warning
 import com.factory.wms.ui.viewmodel.report.InOutDetailDateLogic
 import com.factory.wms.ui.viewmodel.report.StockLedgerRangeLogic
 import com.factory.wms.ui.viewmodel.report.StockLedgerReportViewModel
+import androidx.compose.ui.semantics.Role
 import java.util.Calendar
 /**
  * 库存台账页（AI-MOB-LDG-F01）。
@@ -108,7 +109,7 @@ fun StockLedgerReportScreen(
     viewModel: StockLedgerReportViewModel,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     var showMaterialPicker by remember { mutableStateOf(false) }
@@ -178,7 +179,7 @@ fun StockLedgerReportScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .clickable { showMaterialPicker = true },
+                                .clickable(role = Role.Button, onClickLabel = "选择物料") { showMaterialPicker = true },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, BorderSoft),
                             colors = CardDefaults.cardColors(
@@ -480,7 +481,7 @@ private fun MaterialCandidateRow(material: MaterialDto, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "选择物料 ${material.code.orEmpty()}") { onClick() }
             .padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -549,7 +550,7 @@ private fun LedgerDateNavRow(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(dateChipBg)
-                    .clickable(onClick = onDateClick)
+                    .clickable(role = Role.Button, onClickLabel = "选择日期") { onDateClick() }
                     .heightIn(min = 48.dp)
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center

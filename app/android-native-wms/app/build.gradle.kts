@@ -74,8 +74,15 @@ android {
         // 3.9.74(98)：全应用含输入页面补齐 Android 15 Edge-to-Edge 软键盘 imePadding 避让，打印横幅关闭按钮扩至 48dp 触控标准，并修复每日报表/库存台账/盘点记录列表稳定 key（含 StableOccurrenceKeyTest 单测，零视觉变动）。
         // 3.9.75(99)→3.9.76(100)：合入 3.9.74 全部修复并一并解决 6 项独立审计真问题（底栏/路由/期初接通服务端 capabilities、WmsSubmitConfirmDialog 确认按钮对比度 readableOn 兜底、AI 建议动作去伪按钮化并保持单条完整换行、剩余 3 处 44dp 扩至 48dp、首页分组改显式枚举去 subList、暗色语义色对比度与 values-night 冷启动防闪白、OfflineQueueManager 计数锁与补传锁解耦）。
         // 3.9.77(101)：查库存页顶栏统一为深海蓝底白字（blueBackground = true），与入库/出库等主作业页保持一致，去除橙色标题。
-        versionCode = 101
-        versionName = "3.9.77"
+        // 3.9.78(102)：零视觉破坏的工程与交互精修——打印横幅按钮 44dp→48dp 触控标准并加白字对比度
+        //           readableOn 兜底；ui/ 全部 collectAsState() 升级为 collectAsStateWithLifecycle()（退后台不再收集）；
+        //           20 个纯不可变 UiState/只读模型补 @Immutable 收窄重组；首页功能卡及主屏幕裸 clickable 补
+        //           Role.Button/onClickLabel 无障碍语义；删除 HomeScreen 4 个 0 引用死函数（保留 TodayOverviewBar/
+        //           FunctionCardItem）；语音关闭时不再实例化 VoiceOutDraftViewModel；NavHost 加 220ms 轻量转场
+        //           （底栏 Tab 仅淡入、其余微滑动）；「我的」页队列状态仅待同步/失败时占位；骨架屏微光尊重
+        //           系统「减少动态效果」。
+        versionCode = 102
+        versionName = "3.9.78"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

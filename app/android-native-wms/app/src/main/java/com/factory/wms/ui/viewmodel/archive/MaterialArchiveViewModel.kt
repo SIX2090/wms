@@ -17,7 +17,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.factory.wms.data.api.RetrofitClient
 import okhttp3.MultipartBody
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class MaterialArchiveUiState(
     val isLoading: Boolean = false,
     val error: String? = null,

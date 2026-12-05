@@ -23,10 +23,11 @@ import com.factory.wms.ui.components.WmsIdentityPanel
 import com.factory.wms.ui.components.WmsPrimaryButton
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.auth.AuthViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun LoginScreen(viewModel: AuthViewModel, onLoginSuccess: () -> Unit) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBarIconEffect(darkIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f)
     LaunchedEffect(uiState.isLoggedIn) {

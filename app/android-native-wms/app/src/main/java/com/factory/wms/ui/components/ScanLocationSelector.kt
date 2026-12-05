@@ -8,10 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun ScanLocationSelector(viewModel: ScanViewModel) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     var camera by remember { mutableStateOf(false) }
     var choose by remember { mutableStateOf(false) }
     val editable = !state.isLoading && state.pendingSubmissionId == null

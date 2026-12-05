@@ -54,6 +54,8 @@ import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.archive.MaterialArchiveViewModel
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** 每个物料最多支持的档案图片数（与后端一致）。 */
 private const val MAX_IMAGES = 5
@@ -92,7 +94,7 @@ fun MaterialArchiveSearchScreen(
     onBack: () -> Unit,
     onOpenDetail: (MaterialArchiveDto) -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // BUG-2026-09-14-035：进入物料档案即加载全部物料（空关键字后端返回全量，不再截断前 50）。
@@ -320,7 +322,7 @@ internal fun MaterialArchiveDetailRoute(
     canPrintLabels: Boolean = false,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(materialId, isLoggedIn) {
         if (isLoggedIn && materialId > 0) viewModel.loadImages(materialId)
     }
@@ -365,7 +367,7 @@ fun MaterialArchiveDetailScreen(
     canPrintLabels: Boolean = false,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -625,7 +627,7 @@ fun MaterialArchiveDetailScreen(
                                         modifier = Modifier.weight(1f).aspectRatio(1f)
                                             .clip(RoundedCornerShape(14.dp))
                                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                                            .clickable(enabled = !uiState.uploading) { imagePicker.launch("image/*") },
+                                            .clickable(role = Role.Button, onClickLabel = "添加图片", enabled = !uiState.uploading) { imagePicker.launch("image/*") },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text("添加图片", style = MaterialTheme.typography.bodyMedium,
@@ -751,7 +753,7 @@ private fun ArchiveImageCell(
                 contentDescription = "档案图片",
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onPreview() },
+                    .clickable(role = Role.Button, onClickLabel = "预览图片") { onPreview() },
                 contentScale = ContentScale.Crop
             )
         }
@@ -792,7 +794,7 @@ private fun ArchiveImageCell(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(48.dp)
-                    .clickable(enabled = canDelete && image.id != null) { onDelete() },
+                    .clickable(role = Role.Button, onClickLabel = "删除图片", enabled = canDelete && image.id != null) { onDelete() },
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.9f)),

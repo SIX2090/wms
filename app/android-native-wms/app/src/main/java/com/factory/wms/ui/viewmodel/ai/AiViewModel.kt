@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.MultipartBody
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class AiUiState(
     val isLoading: Boolean = false,
     val error: String? = null,

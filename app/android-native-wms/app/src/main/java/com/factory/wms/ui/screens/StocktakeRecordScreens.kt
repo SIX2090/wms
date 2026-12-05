@@ -46,7 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -82,6 +82,7 @@ import com.factory.wms.ui.theme.CardPurple
 import com.factory.wms.ui.theme.CardTeal
 import com.factory.wms.ui.theme.OnSurface
 import com.factory.wms.ui.theme.Primary
+import androidx.compose.ui.semantics.Role
 import com.factory.wms.ui.viewmodel.stocktake.StocktakeRecordViewModel
 
 /**
@@ -97,7 +98,7 @@ fun StocktakeRecordScreen(
     viewModel: StocktakeRecordViewModel,
     onBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // BUG-2026-08-24-006：进入页面时才加载（ViewModel 在 App 启动导航图组合阶段
@@ -281,7 +282,7 @@ internal fun StocktakeRecordCard(record: StocktakeRecordDto, onClick: (() -> Uni
     }
     val diff = record.diffCount
     Card(
-        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "查看记录明细") { onClick() } else Modifier),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)

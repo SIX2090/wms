@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,7 +79,7 @@ fun InboundScreen(
     onBack: () -> Unit,
     homeWarehouseId: String? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSubmitDialog by remember { mutableStateOf(false) }
     var showScannerDialog by rememberSaveable { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
@@ -372,7 +373,7 @@ fun OutboundScreen(
     onVoiceWarehouseChanged: ((WarehouseDto) -> Unit)? = null,
     homeWarehouseId: String? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSubmitDialog by remember { mutableStateOf(false) }
     var showScannerDialog by rememberSaveable { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
@@ -795,7 +796,7 @@ fun StockQueryScreen(
     onPrefillConsumed: () -> Unit = {},
     homeWarehouseId: String? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val warehouseCode = uiState.selectedWarehouse?.code
     var showingDetail by rememberSaveable { mutableStateOf(uiState.scannedMaterial != null || !prefillCode.isNullOrBlank()) }
     var searchingArchive by rememberSaveable { mutableStateOf(false) }
@@ -1345,7 +1346,7 @@ private fun StockQueryArchiveMatches(
             val code = material.code.orEmpty()
             Column(
                 modifier = Modifier.fillMaxWidth()
-                    .clickable(enabled = code.isNotBlank()) { onSelect(code) }
+                    .clickable(role = Role.Button, onClickLabel = "选择物料 ${material.name.orEmpty().ifBlank { code }}", enabled = code.isNotBlank()) { onSelect(code) }
                     .padding(vertical = 8.dp)
             ) {
                 Text(material.name.orEmpty().ifBlank { code }, style = MaterialTheme.typography.titleSmall)
@@ -1481,7 +1482,7 @@ private fun StockListSection(
                         if (code.isNullOrBlank()) {
                             StockListRow(material)
                         } else {
-                            Box(Modifier.fillMaxWidth().clickable { onSelect(code) }) {
+                            Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "选择物料 ${material.name.orEmpty().ifBlank { code }}") { onSelect(code) }) {
                                 StockListRow(material)
                             }
                         }
@@ -1685,7 +1686,7 @@ fun StocktakeScreen(
     homeWarehouseId: String? = null,
     onRecognize: (() -> Unit)? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSubmitDialog by remember { mutableStateOf(false) }
     var showScannerDialog by rememberSaveable { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }

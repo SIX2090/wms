@@ -109,7 +109,10 @@ def test_card_title_wraps_without_redundant_subtitle():
 def test_overview_values_adapt_without_truncation():
     src = _read()
     body = _extract_function(src, "private fun TodayMovementCell(")
-    assert "Column(modifier.clickable(onClick = onClick)" in body
+    # 2026-12-05：补齐无障碍语义角色后，签名由 clickable(onClick = onClick)
+    # 变为 clickable(role = Role.Button, onClickLabel = label) { onClick() }；
+    # 断言仍锁定「整卡可点」这一行为，并额外锁定语义角色不被回退。
+    assert "Column(modifier.clickable(role = Role.Button, onClickLabel = label) { onClick() }" in body
     assert "WmsQuantityText(value, Modifier.fillMaxWidth(), color = OnPrimary, fontSize = 30.sp)" in body
     assert "maxLines" not in body and "TextOverflow.Ellipsis" not in body
     assert 'Text(label' in body and 'Text(sub' in body

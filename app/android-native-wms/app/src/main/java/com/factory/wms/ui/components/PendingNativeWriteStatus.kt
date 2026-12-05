@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.data.model.PendingNativeWrite
 import com.factory.wms.ui.viewmodel.sync.SyncStatusViewModel
@@ -19,7 +20,7 @@ internal fun PendingNativeWriteStatus(
     session: RetrofitClient.SessionSnapshot,
     syncViewModel: SyncStatusViewModel = viewModel()
 ) {
-    val state by syncViewModel.pendingWriteUiState.collectAsState()
+    val state by syncViewModel.pendingWriteUiState.collectAsStateWithLifecycle()
     var showing by remember(session.generation) { mutableStateOf(false) }
     LaunchedEffect(session.generation) {
         syncViewModel.bindSession(session)

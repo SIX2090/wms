@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancelAndJoin
 import java.util.UUID
+import androidx.compose.runtime.Immutable
 
 /** Keep a small owner-scoped write alive across navigation destroying a screen ViewModel. */
 private object QuantityDraftWriteFence {
@@ -88,6 +89,7 @@ internal fun scanMaterialWarning(code: String, response: Result<MaterialDto>, ch
     }
 }
 
+@Immutable
 data class ScanUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
@@ -194,6 +196,7 @@ data class ScanUiState(
 )
 
 /** 提交成功后可再次触发打印的单据信息。 */
+@Immutable
 data class SubmittedPrintInfo(
     /** out_order / in_order */
     val jobType: String,

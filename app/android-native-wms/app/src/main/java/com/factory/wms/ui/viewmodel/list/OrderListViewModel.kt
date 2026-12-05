@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.factory.wms.data.api.RetrofitClient
+import androidx.compose.runtime.Immutable
 
 /**
  * 首页概览下钻列表（AI-MOB-DRILLDOWN-01）。
@@ -33,6 +34,7 @@ enum class ListKind {
     OUT_ORDER
 }
 
+@Immutable
 data class ListUiState(
     val kind: ListKind = ListKind.ALERT,
     val isLoading: Boolean = false,

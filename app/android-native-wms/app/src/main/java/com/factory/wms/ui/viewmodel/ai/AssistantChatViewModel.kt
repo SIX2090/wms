@@ -12,12 +12,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.Immutable
 
 /**
  * AI-ASSISTANT-MOBILE-001：聊天消息（UI 展示模型）。
  *
  * [isUser] 区分气泡方向；[cards]/[actions] 为后端透传的结构化卡片与建议动作。
  */
+@Immutable
 data class AssistantChatMessage(
     val id: Long = System.currentTimeMillis(),
     val text: String,
@@ -28,6 +30,7 @@ data class AssistantChatMessage(
     val image: String? = null
 )
 
+@Immutable
 data class AssistantChatUiState(
     val isLoading: Boolean = false,
     val messages: List<AssistantChatMessage> = emptyList(),

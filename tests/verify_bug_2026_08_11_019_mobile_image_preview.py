@@ -22,7 +22,8 @@ def test_t1_card_has_preview_callback_and_clickable_image():
     """T1: 图片卡片必须接收 onPreview 回调，图片区域点击触发预览。"""
     source = _source()
     assert "onPreview: () -> Unit" in source
-    assert ".clickable { onPreview() }" in source
+    # 2026-12-05：补齐无障碍语义角色后签名带 role/onClickLabel，仍锁定「点图触发预览」。
+    assert '.clickable(role = Role.Button, onClickLabel = "预览图片") { onPreview() }' in source
     assert "onPreview = {" in source
 
 

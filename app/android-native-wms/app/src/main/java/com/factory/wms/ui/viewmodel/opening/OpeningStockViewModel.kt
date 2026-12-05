@@ -24,7 +24,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class OpeningStockUiState(
     val isLoading: Boolean = false,
     val error: String? = null,

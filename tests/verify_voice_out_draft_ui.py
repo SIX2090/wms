@@ -97,8 +97,10 @@ VOICE_VM_ARG_RE = re.compile(
 check('T1c NavGraph 调用点传入 voiceDraftViewModel（接受 var/viewModel() 两种形态）',
       VOICE_VM_ARG_RE.search(nav) is not None,
       '既无 voiceDraftViewModel = voiceDraftViewModel, 也无 voiceDraftViewModel = viewModel(),')
-check('T1d NavGraph 构造 VoiceOutDraftViewModel',
-      'val voiceDraftViewModel: VoiceOutDraftViewModel = viewModel()' in nav)
+check('T1d NavGraph 构造 VoiceOutDraftViewModel（随语音 UI 门禁，关闭时不实例化）',
+      re.search(r'val voiceDraftViewModel: VoiceOutDraftViewModel\?\s*=\s*'
+                r'if \(BuildConfig\.VOICE_UI_ENABLED\) viewModel\(\) else null', nav) is not None,
+      '语音草稿 VM 未按 BuildConfig.VOICE_UI_ENABLED 门禁，语音关闭时仍无条件构造')
 
 print('\n=== T2 建单指令直通解析流程（不弹"即将执行"）===')
 check('T2a pending 里识别 CreateOutboundDraft 分支',
@@ -231,8 +233,10 @@ check('T8b selectWarehouse 广播变更',
 check('T8c OutboundScreen 注册并转发',
       'viewModel.setOnWarehouseChanged { warehouse ->' in read(SCREENS) and
       'onVoiceWarehouseChanged?.invoke(warehouse)' in read(SCREENS))
-check('T8d NavGraph 回写语音建单仓库',
-      'onVoiceWarehouseChanged = { voiceDraftViewModel.selectWarehouse(it) }' in nav)
+check('T8d NavGraph 回写语音建单仓库（随语音门禁，关闭时不回写）',
+      re.search(r'onVoiceWarehouseChanged = voiceDraftViewModel\?\.let \{ vm ->\s*'
+                r'\{ warehouse: WarehouseDto -> vm\.selectWarehouse\(warehouse\) \}\s*\}', nav) is not None,
+      '出库页换仓未按语音门禁回写草稿仓库')
 check('T8e 离开页面注销监听（防泄漏）',
       'onDispose { viewModel.setOnWarehouseChanged(null) }' in read(SCREENS))
 

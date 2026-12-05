@@ -53,6 +53,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 enum class HomeCardGroup { WORK, REPORT, TOOLS }
 
@@ -193,8 +194,8 @@ fun HomeScreen(
     onLogout: () -> Unit,
     onWarehouseChanged: (String?) -> Unit = {}
 ) {
-    val uiState by authViewModel.uiState.collectAsState()
-    val homeUiState by homeViewModel.uiState.collectAsState()
+    val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     var showLogoutDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBarIconEffect(darkIcons = PrimaryDark.luminance() > 0.5f)
@@ -282,7 +283,7 @@ internal fun HomeWorkbench(
                 Text("仓库工作台", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold, color = OnPrimary)
                 Row(
-                    Modifier.clickable(onClickLabel = "退出登录") { onLogout() }
+                    Modifier.clickable(role = Role.Button, onClickLabel = "退出登录") { onLogout() }
                         .heightIn(min = 48.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -435,7 +436,10 @@ private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     row.forEach { card ->
                         Column(Modifier.weight(1f).fillMaxHeight()
-                            .clickable { onNavigate(card.screen) }.heightIn(min = 76.dp)
+                            // 2026-12-05：首页功能卡补齐无障碍语义——TalkBack 朗读
+                            // 「<卡片名>，按钮」而非只读图标下的文字，角色明确可点。
+                            .clickable(role = Role.Button, onClickLabel = card.title) { onNavigate(card.screen) }
+                            .heightIn(min = 76.dp)
                             .padding(horizontal = 2.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -447,64 +451,6 @@ private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun HomeSectionTitle(title: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(3.dp).height(14.dp).background(Primary, RoundedCornerShape(2.dp)))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun HomePrimaryTask(card: FunctionCard, modifier: Modifier, onClick: () -> Unit) {
-    val outbound = card.screen == Screen.Outbound
-    val fill = if (outbound) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    val foreground = if (outbound) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary
-    Card(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = fill)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeModuleIcon(card)
-                Text(card.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold, color = foreground)
-            }
-            // Keep the two-character method together when the system enlarges text.
-            Text(if (card.screen == Screen.Inbound) "扫码 / 手\u2060工" else "核对数量",
-                modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = foreground)
-        }
-    }
-}
-
-@Composable
-private fun HomeEntryGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit) {
-    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
-    Surface(color = CardBackground, shape = MaterialTheme.shapes.large) {
-      Column {
-        cards.chunked(columns).forEach { row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                row.forEach { card -> FunctionCardItem(card, Modifier.weight(1f).fillMaxHeight()) { onNavigate(card.screen) } }
-            }
-        }
-      }
-    }
-}
-
-@Composable
-private fun HomeEntryRow(card: FunctionCard, showSubtitle: Boolean = true, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = CardBackground, shape = MaterialTheme.shapes.large) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeModuleIcon(card)
-            Column(Modifier.weight(1f)) {
-                Text(card.title, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
-                if (showSubtitle) Text(card.subtitle, style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
-            }
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = OnSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -569,7 +515,7 @@ fun TodayOverviewBar(dashboard: DashboardDto, onNavigate: (Screen) -> Unit) {
                                         Offset(x, size.height - 12.dp.toPx()), 1.dp.toPx())
                                 }
                             }
-                            .clickable { onNavigate(screen) }
+                            .clickable(role = Role.Button, onClickLabel = data.first) { onNavigate(screen) }
                             .heightIn(min = 48.dp).padding(horizontal = 1.dp, vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -591,7 +537,8 @@ fun TodayOverviewBar(dashboard: DashboardDto, onNavigate: (Screen) -> Unit) {
 
 @Composable
 private fun TodayMovementCell(label: String, value: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick).heightIn(min = WmsDimens.TouchTargetMin)
+    Column(modifier.clickable(role = Role.Button, onClickLabel = label) { onClick() }
+        .heightIn(min = WmsDimens.TouchTargetMin)
         .padding(horizontal = 4.dp, vertical = 6.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = OnPrimary)
         WmsQuantityText(value, Modifier.fillMaxWidth(), color = OnPrimary, fontSize = 30.sp)

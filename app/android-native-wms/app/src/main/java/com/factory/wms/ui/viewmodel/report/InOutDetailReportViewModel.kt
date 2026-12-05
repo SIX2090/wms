@@ -19,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.compose.runtime.Immutable
 
 /**
  * 出入库明细日期范围纯逻辑（AI-MOB-RPT-F01 收尾）：不依赖 Android 运行时，
@@ -71,6 +72,7 @@ enum class InOutDirection(val apiValue: String, val label: String) {
     OUT("out", "出库")
 }
 
+@Immutable
 data class InOutDetailReportUiState(
     /** 首次加载 / 刷新中（整页 loading） */
     val isLoading: Boolean = false,

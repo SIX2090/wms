@@ -1,4 +1,5 @@
 """Consumer wiring contracts; real measurement and interaction run in Android unit tests."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +90,10 @@ def test_global_and_scan_status_share_account_scoped_projection():
     assert "snapshot.forSession(RetrofitClient.sessionSnapshot())" in scan
     assert "queue.pendingCount.collect" not in scan
     nav = read("ui/navigation/NavGraph.kt")
-    assert "GlobalQueueStatus(RetrofitClient.sessionSnapshot())" in nav
+    # 2026-12-05：「我的」页加了 onlyWhenPending 形参，调用点跨行；
+    # 断言仍锁定「用当前会话快照渲染 GlobalQueueStatus」这一接线。
+    assert re.search(r"GlobalQueueStatus\(\s*RetrofitClient\.sessionSnapshot\(\)", nav) is not None
+    assert "onlyWhenPending = currentRoute == Screen.Profile.route" in nav
     assert "authState.isLoggedIn" in nav
     assert "currentRoute !in setOf(Screen.Inbound.route, Screen.Outbound.route, Screen.Stocktake.route))" in nav
 

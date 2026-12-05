@@ -28,7 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,8 +70,8 @@ fun VoiceAssistantOverlay(
     navController: NavHostController,
     onDraftCreated: (orderNo: String, lines: List<Pair<String, Double>>) -> Unit = { _, _ -> }
 ) {
-    val voiceState by voiceViewModel.uiState.collectAsState()
-    val draftState by voiceDraftViewModel.uiState.collectAsState()
+    val voiceState by voiceViewModel.uiState.collectAsStateWithLifecycle()
+    val draftState by voiceDraftViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCommand by remember { mutableStateOf<VoiceCommand?>(null) }
