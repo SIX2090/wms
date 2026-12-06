@@ -635,6 +635,7 @@ textarea.form-control {
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script>
 (function() {
     var materials = {{ material_list|tojson }};
@@ -937,6 +938,7 @@ textarea.form-control {
             var result = await WMS.api.postRaw(editUrl, data);
             if (result && result.status === 'success') {
                 succeeded = true;
+                if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 if (result.warnings && result.warnings.length) {
                     // STOCK-TRUTH-P16：库存缺口软警告（不阻断）——展示后延迟跳转
                     showToast(result.warnings[0], 'warning', 5000);
@@ -1361,6 +1363,25 @@ textarea.form-control {
                     renumber();
                     recalc();
                 }
+            }
+        });
+    }
+    if (window.WMS && window.WMS.DocumentDraft) {
+        window.salesOrderEditDraftGuard = window.WMS.DocumentDraft.attach({
+            scope: 'sales_order:edit:{{ order.id }}',
+            form: 'editForm',
+            bodyId: 'materialTableBody',
+            createRow: function() { return addRow(); },
+            renumberRows: renumber,
+            recalcRow: recalcRow,
+            recalcTotal: recalc,
+            restoreMaterialCode: function(row, code) {
+                row.querySelector('.material-code').value = code || '';
+                var mat = code ? findMaterial(code) : null;
+                if (!mat && row._salesSnapshot && code && code.trim() === String(row._salesSnapshot.code)) {
+                    mat = row._salesSnapshot.material;
+                }
+                fillRow(row, mat);
             }
         });
     }

@@ -509,6 +509,7 @@ textarea.form-control {
 {% block extra_js %}
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
@@ -1162,6 +1163,7 @@ function submitForm() {
                 if (!/^[1-9]\d*$/.test(String(data.id)) || !Number.isSafeInteger(Number(data.id))) {
                     throw new Error('服务器未返回有效采购申请编号，请先核对单据再决定是否重试');
                 }
+                if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast('采购申请保存成功', 'success');
                 setTimeout(function() { window.location.href = `/purchase_request/${data.id}`; }, 600);
                 navigating = true;
@@ -1343,6 +1345,25 @@ document.addEventListener('DOMContentLoaded', function() {
                 insert: function(row) { insertRowBefore(row); },
                 copy: function(row) { copyRowAfter(row); },
                 remove: function(row) { deleteRow(row); }
+            }
+        });
+    }
+    if (window.WMS && window.WMS.DocumentDraft) {
+        const canEditRequestDraft = !document.getElementById('purchaseRequestFields')?.disabled;
+        const reqId = (document.querySelector('[name="request_id"]')?.value || 'new');
+        window.purchaseRequestDraftGuard = window.WMS.DocumentDraft.attach({
+            scope: 'purchase_request:' + reqId,
+            form: 'addForm',
+            bodyId: 'materialTableBody',
+            readonly: !canEditRequestDraft,
+            createRow: function() { return addNewRow(); },
+            renumberRows: renumberRows,
+            recalcRow: updateRowAmount,
+            recalcTotal: updateTotals,
+            restoreMaterialCode: function(row, code) {
+                const hit = materials.find(m => String(m.code || '').toLowerCase() === String(code || '').trim().toLowerCase());
+                if (hit) selectMaterial(row, hit);
+                else row.querySelector('.material-code').value = code || '';
             }
         });
     }

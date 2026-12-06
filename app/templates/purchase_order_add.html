@@ -540,6 +540,7 @@ textarea.form-control {
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 const materials = {{ materials|tojson }};
 const suppliers = {{ suppliers|tojson }};
@@ -1185,6 +1186,7 @@ function submitForm(saveAndNew) {
             if (!data || !/^[1-9]\d*$/.test(String(data.id)) || !Number.isSafeInteger(Number(data.id))) {
                 throw new Error('服务器未返回有效采购单编号，请先核对单据再决定是否重试');
             }
+            if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
             showToast('采购单保存成功', 'success');
             // BUG-2026-07-28-014 修复：保存并新建 - 保留表头回到新增页
             if (saveAndNewRequested) {
@@ -1322,6 +1324,25 @@ document.addEventListener('DOMContentLoaded', function() {
                 insert: function(row) { insertRowBefore(row); },
                 copy: function(row) { copyRowAfter(row); },
                 remove: function(row) { deleteRow(row); }
+            }
+        });
+    }
+    if (window.WMS && window.WMS.DocumentDraft) {
+        const poId = (document.querySelector('#purchaseOrderForm [name="order_id"]')?.value || 'new');
+        window.purchaseOrderDraftGuard = window.WMS.DocumentDraft.attach({
+            scope: 'purchase_order:' + poId,
+            form: 'purchaseOrderForm',
+            bodyId: 'materialTableBody',
+            readonly: !canEdit,
+            createRow: function() { return addNewRow(); },
+            renumberRows: renumberRows,
+            recalcRow: calcAmount,
+            recalcTotal: calcTotal,
+            restoreMaterialCode: function(row, code) {
+                row.querySelector('.material-code').value = code || '';
+                const hit = code ? findMaterial(code) : null;
+                if (hit) fillMaterial(row, hit);
+                else clearMaterial(row);
             }
         });
     }

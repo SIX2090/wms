@@ -271,6 +271,7 @@
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js', v=STATIC_VERSION) }}"></script>
 <script>
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07）
 
@@ -474,6 +475,24 @@ if (window.WMS && window.WMS.DocumentGrid) {
         }
     });
 }
+if (window.WMS && window.WMS.DocumentDraft) {
+    window.subcontractIssueDraftGuard = window.WMS.DocumentDraft.attach({
+        scope: 'subcontract_issue:new',
+        form: 'addForm',
+        bodyId: 'itemTableBody',
+        readonly: {{ (not can_manage_subcontract)|tojson }},
+        createRow: addItemRow,
+        recalcTotal: function() {
+            if (window.WMS && window.WMS.refreshQuantityTotals) window.WMS.refreshQuantityTotals('itemTable');
+        },
+        restoreMaterialCode: function(row, code) {
+            var codeEl = row.querySelector('[name="material_code"]');
+            if (codeEl) codeEl.value = code || '';
+            var hit = materialsCache.find(function(m) { return String(m.code || '').toLowerCase() === String(code || '').trim().toLowerCase(); });
+            if (hit && typeof fillSubcontractIssueMaterial === 'function') fillSubcontractIssueMaterial(row, hit);
+        }
+    });
+}
 
 // 选择委外加工单时联动其仓库（父单无仓库时保持当前选择，通常为默认仓）
 // P1-6（2026-09-25）：下拉 value 改为仓库 ID，故回填用 data-warehouse-id
@@ -499,6 +518,7 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
     url: '/subcontract/issue/add',
     onResult: function(data) {
         if (data && data.status === 'success') {
+            if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
             alert('新增成功'); // allow-alert: 刷新前保留人工关闭，避免结果一闪而过
             location.reload();
         } else {
