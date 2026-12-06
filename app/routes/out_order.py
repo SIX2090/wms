@@ -1835,11 +1835,15 @@ def register_out_order_routes(app):
                         db.session.rollback()
                         return api_error(err or '库存恢复失败')
             order.status = 'pending'
-            from models.documents import OutboundConfirmToken
-            OutboundConfirmToken.query.filter_by(
-                out_order_id=order.id,
-                status='confirmed',
-            ).update({'status': 'reverted'}, synchronize_session=False)
+            try:
+                from models.documents import OutboundConfirmToken
+            except ModuleNotFoundError:
+                OutboundConfirmToken = globals().get('OutboundConfirmToken')
+            if OutboundConfirmToken is not None:
+                OutboundConfirmToken.query.filter_by(
+                    out_order_id=order.id,
+                    status='confirmed',
+                ).update({'status': 'reverted'}, synchronize_session=False)
             sync_sales_order_shipment(order, quantity_sign=-1)
             recalculate_order_total(order)
             stage_stock_document_snapshot(
@@ -1889,13 +1893,23 @@ def register_out_order_routes(app):
             StockTransaction.query.filter_by(
                 reference_type='out_order', reference_id=order.id
             ).delete(synchronize_session=False)
-            from document_evidence import DocumentEvidence
-            from models.documents import OutboundConfirmToken, PickerDeviceBinding
-            DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
-            PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
-                {'first_bound_order_id': None}, synchronize_session=False
-            )
-            OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
+            try:
+                from document_evidence import DocumentEvidence
+            except ModuleNotFoundError:
+                DocumentEvidence = globals().get('DocumentEvidence')
+            try:
+                from models.documents import OutboundConfirmToken, PickerDeviceBinding
+            except ModuleNotFoundError:
+                OutboundConfirmToken = globals().get('OutboundConfirmToken')
+                PickerDeviceBinding = globals().get('PickerDeviceBinding')
+            if DocumentEvidence is not None:
+                DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
+            if PickerDeviceBinding is not None:
+                PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
+                    {'first_bound_order_id': None}, synchronize_session=False
+                )
+            if OutboundConfirmToken is not None:
+                OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
             db.session.delete(order)
             deleted_at = datetime.now()
             db.session.commit()
@@ -1957,13 +1971,23 @@ def register_out_order_routes(app):
                 StockTransaction.query.filter_by(
                     reference_type='out_order', reference_id=order.id
                 ).delete(synchronize_session=False)
-                from document_evidence import DocumentEvidence
-                from models.documents import OutboundConfirmToken, PickerDeviceBinding
-                DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
-                PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
-                    {'first_bound_order_id': None}, synchronize_session=False
-                )
-                OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
+                try:
+                    from document_evidence import DocumentEvidence
+                except ModuleNotFoundError:
+                    DocumentEvidence = globals().get('DocumentEvidence')
+                try:
+                    from models.documents import OutboundConfirmToken, PickerDeviceBinding
+                except ModuleNotFoundError:
+                    OutboundConfirmToken = globals().get('OutboundConfirmToken')
+                    PickerDeviceBinding = globals().get('PickerDeviceBinding')
+                if DocumentEvidence is not None:
+                    DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
+                if PickerDeviceBinding is not None:
+                    PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
+                        {'first_bound_order_id': None}, synchronize_session=False
+                    )
+                if OutboundConfirmToken is not None:
+                    OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
                 db.session.delete(order)
                 deleted_at = datetime.now()
                 db.session.commit()

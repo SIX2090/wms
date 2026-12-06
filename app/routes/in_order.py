@@ -3200,10 +3200,14 @@ def register_in_order_routes(app):
             StockTransaction.query.filter_by(
                 reference_type='in_order', reference_id=order.id
             ).delete(synchronize_session=False)
-            from document_evidence import DocumentEvidence
-            DocumentEvidence.query.filter_by(
-                in_order_id=order.id
-            ).delete(synchronize_session=False)
+            try:
+                from document_evidence import DocumentEvidence
+            except ModuleNotFoundError:
+                DocumentEvidence = globals().get('DocumentEvidence')
+            if DocumentEvidence is not None:
+                DocumentEvidence.query.filter_by(
+                    in_order_id=order.id
+                ).delete(synchronize_session=False)
             db.session.delete(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
                 update_purchase_order_status(purchase_order)
@@ -3575,10 +3579,14 @@ def register_in_order_routes(app):
                 StockTransaction.query.filter_by(
                     reference_type='in_order', reference_id=order.id
                 ).delete(synchronize_session=False)
-                from document_evidence import DocumentEvidence
-                DocumentEvidence.query.filter_by(
-                    in_order_id=order.id
-                ).delete(synchronize_session=False)
+                try:
+                    from document_evidence import DocumentEvidence
+                except ModuleNotFoundError:
+                    DocumentEvidence = globals().get('DocumentEvidence')
+                if DocumentEvidence is not None:
+                    DocumentEvidence.query.filter_by(
+                        in_order_id=order.id
+                    ).delete(synchronize_session=False)
                 db.session.delete(order)
                 # 每张单据独立提交，保证单点失败仅回滚自身
                 deleted_at = datetime.now()

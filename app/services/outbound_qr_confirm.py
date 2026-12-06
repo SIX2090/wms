@@ -161,10 +161,15 @@ MOBILE_OUTBOUND_FORBIDDEN_TYPES = {
     '销售出库',
     'sale',
     'sales',
+    'sale_out',
     'sales_out',
+    'sales_outbound',
+    'sales_order',
     '采购退货出库',
     '采购退货',
     'purchase_return',
+    'purchase_return_out',
+    'purchase_return_outbound',
     'return_out',
 }
 
@@ -174,7 +179,11 @@ def normalize_mobile_outbound_type(
     *,
     allow_legacy_fallback: bool = False,
 ) -> tuple[str | None, str | None]:
-    """严格白名单归一化手机端出库业务类型：仅允许 领料单 / 其他出库（含历史合法别名）。"""
+    """严格白名单归一化手机端出库业务类型：仅允许 领料单 / 其他出库（含历史合法别名）。
+
+    任何销售出库/采购退货出库（含英文变体）无论是否开启历史兼容一律拦截；
+    allow_legacy_fallback=True 仅用于兼容存量 /api/outbound 历史直传非禁止标签。
+    """
     cleaned = (raw_type or '').strip()
     lowered = cleaned.lower()
     if cleaned in MOBILE_OUTBOUND_FORBIDDEN_TYPES or lowered in MOBILE_OUTBOUND_FORBIDDEN_TYPES:
@@ -182,6 +191,8 @@ def normalize_mobile_outbound_type(
     normalized = MOBILE_OUTBOUND_TYPE_ALIASES.get(lowered) or MOBILE_OUTBOUND_TYPE_ALIASES.get(cleaned)
     if normalized in MOBILE_OUTBOUND_ALLOWED_TYPES:
         return normalized, None
+    if allow_legacy_fallback:
+        return '领料单', None
     return None, f'手机端仅支持「领料单」和「其他出库」，不支持「{cleaned}」'
 
 

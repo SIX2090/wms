@@ -452,11 +452,6 @@ def register_outbound_qr_confirm_routes(app):
         from models.documents import OutboundConfirmToken
         from services.web_document_idempotency import begin_native_document_write
 
-        try:
-            base_url = resolve_public_confirm_base_url(request.url_root)
-        except ValueError as host_err:
-            return api_json_error(str(host_err), 400)
-
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
         try:
@@ -696,11 +691,6 @@ def register_outbound_qr_confirm_routes(app):
                 form_error=identity['message'],
             ), 400)
             return _build_confirm_page_headers(resp)
-
-        try:
-            base_url = resolve_public_confirm_base_url(request.url_root)
-        except ValueError as host_err:
-            return api_json_error(str(host_err), 400)
 
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
