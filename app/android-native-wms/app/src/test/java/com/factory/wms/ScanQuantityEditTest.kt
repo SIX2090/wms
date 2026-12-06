@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 
 /** BUG-2026-10-30-009：真实 ViewModel / DataStore 行为；不连接生产服务。 */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31])
+@Config(sdk = [31], application = Application::class)
 class ScanQuantityEditTest {
     @get:org.junit.Rule(order = Int.MIN_VALUE) val wmsSettings = WmsSettingsDataStoreRule()
 
