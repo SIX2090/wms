@@ -1712,8 +1712,9 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     if (window.WMS && window.WMS.DocumentDraft) {
+        const draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '').trim() || 'default';
         window.outOrderDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'out_order:' + (businessType || 'default') + ':' + (currentOrderId || 'new'),
+            scope: 'out_order:' + draftBusinessType + ':' + (currentOrderId || 'new'),
             form: 'addForm',
             bodyId: 'materialTableBody',
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),

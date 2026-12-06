@@ -788,7 +788,7 @@ def register_sales_routes(app):
         related_sales_return_orders = InOrder.query.options(
             joinedload(InOrder.items),
         ).outerjoin(InOrderItem, InOrderItem.in_order_id == InOrder.id).filter(
-            InOrder.business_type == '销售退货',
+            InOrder.business_type.in_(('销售退货入库', '销售退货')),
             db.or_(*ret_conds),
         ).distinct().order_by(InOrder.date.desc(), InOrder.id.desc()).all()
         returned_qty_by_item = {item.id: 0.0 for item in order.items}

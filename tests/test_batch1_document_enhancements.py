@@ -43,8 +43,10 @@ def test_document_draft_autosave_node_runtime():
 def test_all_remaining_edit_pages_attach_unified_draft_autosave(template):
     src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
     assert 'document-draft-autosave.js' in src, f'{template} 未引入草稿防丢脚本'
-    assert 'WMS.DocumentDraft.attach(' in src, f'{template} 未挂载草稿防丢实例'
+    assert 'DocumentDraft.attach(' in src, f'{template} 未挂载草稿防丢实例'
     assert 'activeDocumentDraft.clear()' in src, f'{template} 保存成功未清理草稿'
+    if template == 'out_order_add.html':
+        assert 'draftBusinessType' in src and '(businessType ||' not in src, 'out_order_add.html 禁止引用未定义的 businessType'
 
 
 def test_sales_order_close_and_reopen_lifecycle(bom_case):
@@ -75,7 +77,7 @@ def test_sales_order_close_and_reopen_lifecycle(bom_case):
     # 先挂一张未完成出库草稿，应阻断结案
     draft_out = OutOrder(
         order_no='OUT-DRAFT-001', date=date.today(), business_type='销售出库',
-        warehouse=wh.name, warehouse_id=wh.id, status='pending',
+        warehouse=wh.name, status='pending',
         source_sales_order_id=order.id,
     )
     db.session.add(draft_out)
@@ -95,7 +97,7 @@ def test_sales_order_close_and_reopen_lifecycle(bom_case):
     OutOrderItem.query.filter_by(out_order_id=draft_out.id).delete()
     db.session.delete(draft_out)
     db.session.commit()
-    assert get_committed_quantities(wh).get(mat.id) == 6.0
+    assert get_committed_quantities(wh.id).get(mat.id) == 6.0
 
     # 2) 正常尾差结案成功：状态变 closed，释放占用，禁止再生成出库草稿，写审计
     resp_close = client.post(f'/sales/{order.id}/close', json={'reason': '客户取消尾数'})
@@ -107,7 +109,7 @@ def test_sales_order_close_and_reopen_lifecycle(bom_case):
     assert refreshed.shipment_status == 'closed'
     assert '结案原因：客户取消尾数' in (refreshed.remark or '')
     assert sales_shipment_status_label('closed') == '已结案'
-    assert get_committed_quantities(wh).get(mat.id, 0.0) == 0.0
+    assert get_committed_quantities(wh.id).get(mat.id, 0.0) == 0.0
 
     # 结案后禁止下推出库，也不再出现在 selectable 列表
     resp_push = client.post(f'/sales/{order.id}/create_outbound', json={})
@@ -126,7 +128,7 @@ def test_sales_order_close_and_reopen_lifecycle(bom_case):
     body_reopen = resp_reopen.get_json()
     assert body_reopen['order_status'] == 'confirmed'
     assert body_reopen['shipment_status'] == 'partial'
-    assert get_committed_quantities(wh).get(mat.id) == 6.0
+    assert get_committed_quantities(wh.id).get(mat.id) == 6.0
     reopen_audit = OperationAudit.query.filter_by(operation='reopen_sales_order', target_id=order.id).first()
     assert reopen_audit is not None
 
@@ -153,15 +155,15 @@ def test_purchase_and_sales_detail_return_summaries(bom_case):
     db.session.add(po_item)
     db.session.flush()
     in_ord = InOrder(order_no='IN-PO-RET-1', date=date.today(), business_type='采购入库', supplier_id=sup.id,
-                     warehouse=wh.name, warehouse_id=wh.id, status='completed', source_purchase_order_id=po.id, total_amount=50.0)
+                     warehouse=wh.name, status='completed', source_purchase_order_id=po.id, total_amount=50.0)
     db.session.add(in_ord)
     db.session.flush()
     in_item = InOrderItem(in_order_id=in_ord.id, material_id=mat.id, quantity=10.0, price=5.0, amount=50.0,
                           source_purchase_order_item_id=po_item.id)
     db.session.add(in_item)
     db.session.flush()
-    po_ret = OutOrder(order_no='OUT-PRET-001', date=date.today(), business_type='采购退货', supplier_id=sup.id,
-                      warehouse=wh.name, warehouse_id=wh.id, status='completed', source_in_order_id=in_ord.id, total_amount=15.0)
+    po_ret = OutOrder(order_no='OUT-PRET-001', date=date.today(), business_type='采购退货出库', supplier_id=sup.id,
+                      warehouse=wh.name, status='completed', source_in_order_id=in_ord.id, total_amount=15.0)
     db.session.add(po_ret)
     db.session.flush()
     db.session.add(OutOrderItem(out_order_id=po_ret.id, material_id=mat.id, quantity=3.0, price=5.0, amount=15.0,
@@ -176,8 +178,8 @@ def test_purchase_and_sales_detail_return_summaries(bom_case):
                              price=5.0, tax_rate=0.0, amount=50.0, tax_included_amount=50.0, untaxed_amount=50.0, tax_amount=0.0)
     db.session.add(so_item)
     db.session.flush()
-    so_ret = InOrder(order_no='IN-SRET-001', date=date.today(), business_type='销售退货', customer_id=cust.id,
-                     warehouse=wh.name, warehouse_id=wh.id, status='completed', source_sales_order_id=so.id, total_amount=10.0)
+    so_ret = InOrder(order_no='IN-SRET-001', date=date.today(), business_type='销售退货入库', customer_id=cust.id,
+                     warehouse=wh.name, status='completed', source_sales_order_id=so.id, total_amount=10.0)
     db.session.add(so_ret)
     db.session.flush()
     db.session.add(InOrderItem(in_order_id=so_ret.id, material_id=mat.id, quantity=2.0, price=5.0, amount=10.0,
@@ -233,7 +235,7 @@ def test_duplicate_warning_force_submit_writes_audit_reason(bom_case):
 
     def make_in(order_no):
         o = InOrder(order_no=order_no, date=date.today(), business_type='采购入库',
-                    supplier_id=sup.id, warehouse=wh.name, warehouse_id=wh.id,
+                    supplier_id=sup.id, warehouse=wh.name,
                     status='pending', total_amount=25.0)
         db.session.add(o)
         db.session.flush()

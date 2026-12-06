@@ -838,7 +838,7 @@ def register_purchase_order_routes(app):
             related_return_orders = OutOrder.query.options(
                 joinedload(OutOrder.items),
             ).outerjoin(OutOrderItem, OutOrderItem.out_order_id == OutOrder.id).filter(
-                OutOrder.business_type == '采购退货',
+                OutOrder.business_type.in_(('采购退货出库', '采购退货')),
                 db.or_(*ret_conds),
             ).distinct().order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
         returned_qty_by_item = {po_item.id: 0.0 for po_item in order.items}
