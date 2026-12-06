@@ -82,6 +82,30 @@ interface WmsApiService {
         @Tag delivery: SubmissionDelivery? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
+    @GET("api/mobile/outbound_qr_config")
+    suspend fun getOutboundQrConfig(): Response<ApiEnvelope<OutboundQrConfigDto>>
+
+    @POST("api/outbound/qr_draft")
+    suspend fun createOutboundQrDraft(
+        @Header("X-Idempotency-Key") requestId: String,
+        @Body request: OutboundRequest
+    ): Response<ApiEnvelope<OutboundQrDraftResult>>
+
+    @GET("api/outbound/qr_status/{orderId}")
+    suspend fun getOutboundQrStatus(
+        @Path("orderId") orderId: Long
+    ): Response<ApiEnvelope<OutboundQrStatusResult>>
+
+    @POST("api/outbound/qr_refresh/{orderId}")
+    suspend fun refreshOutboundQr(
+        @Path("orderId") orderId: Long
+    ): Response<ApiEnvelope<OutboundQrDraftResult>>
+
+    @POST("api/outbound/qr_cancel/{orderId}")
+    suspend fun cancelOutboundQr(
+        @Path("orderId") orderId: Long
+    ): Response<ApiEnvelope<OutboundQrCancelResult>>
+
     @POST("api/stocktake")
     suspend fun submitStocktake(
         @Header("X-Idempotency-Key") requestId: String,

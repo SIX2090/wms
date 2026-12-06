@@ -41,7 +41,7 @@ data class OutboundPreflightResult(
 
 data class OutboundRequest(
     val lines: List<ScanLine>,
-    // BUG-2026-09-10-002：手机端出库即仓库领料，业务类型与 PC 领料单统一为「领料单」；
+    // BUG-2026-09-10-002：手机端出库支持「领料单」(OU) 与「其他出库」(OO)；
     // 旧的 "Android扫码出库" 会让手机出的库进不了每日报表、PC 领料列表也看不到。
     @SerializedName("business_type") val businessType: String = "领料单",
     val warehouse: String? = null,
@@ -52,11 +52,80 @@ data class OutboundRequest(
     @SerializedName("department_id") val departmentId: Long? = null,
     /** 2026-09-12 领料人（选填）：员工姓名，后端写入 OutOrder.picker */
     val picker: String? = null,
+    /** 2026-12-06 领用人员工主键（选填）：用于首次微信扫码当面绑定与校验 */
+    @SerializedName("employee_id") val employeeId: Long? = null,
+    /** 2026-12-06 出库用途（其他出库快捷用途，如破损报损/遗失/样品/外借等） */
+    val purpose: String? = null,
+    /** 2026-12-06 未扫码直接/应急出库原因（选填/按开关要求） */
+    @SerializedName("fallback_reason") val fallbackReason: String? = null,
+    /** 2026-12-06 未扫码直接/应急出库补充说明（选“其他原因”时必填） */
+    @SerializedName("fallback_detail") val fallbackDetail: String? = null,
     /** 合同编号（选填）：命中合同档案由后端回填 contract_id/工程名称 */
     @SerializedName("contract_no") val contractNo: String? = null,
     /** 出库备注（选填）：后端独立保存，不再被来源标记覆盖 */
     val remark: String? = null,
     val evidence: List<String> = emptyList()
+)
+
+val DEFAULT_OTHER_OUT_PURPOSES = listOf("破损报损", "遗失", "样品/外借", "辅助耗材", "其他出库")
+val DEFAULT_REQUISITION_DIRECT_REASONS = listOf("未带手机", "手脏不便操作", "拒绝扫码", "网络异常", "其他原因")
+val DEFAULT_OTHER_OUT_DIRECT_REASONS = listOf("破损报损", "遗失核销", "无外部领用人", "未带手机", "拒绝扫码", "其他原因")
+
+/** 手机端出库微信扫码确认开关配置（GET /api/mobile/outbound_qr_config）。 */
+data class OutboundQrConfigDto(
+    @SerializedName("outbound_qr_confirm_enabled") val outboundQrConfirmEnabled: Boolean? = true,
+    @SerializedName("outbound_allow_direct_fallback") val outboundAllowDirectFallback: Boolean? = true,
+    @SerializedName("other_out_allow_direct") val otherOutAllowDirect: Boolean? = true,
+    @SerializedName("outbound_qr_ttl_seconds") val outboundQrTtlSeconds: Int? = 300,
+    @SerializedName("other_out_purposes") val otherOutPurposes: List<String>? = null,
+    @SerializedName("requisition_direct_reasons") val requisitionDirectReasons: List<String>? = null,
+    @SerializedName("other_out_direct_reasons") val otherOutDirectReasons: List<String>? = null
+) {
+    fun qrConfirmEnabled(): Boolean = outboundQrConfirmEnabled != false
+    fun allowDirectFor(businessType: String): Boolean =
+        if (businessType == "其他出库") otherOutAllowDirect != false else outboundAllowDirectFallback != false
+    fun purposesForOtherOut(): List<String> =
+        otherOutPurposes?.takeIf { it.isNotEmpty() } ?: DEFAULT_OTHER_OUT_PURPOSES
+    fun directReasonsFor(businessType: String): List<String> =
+        if (businessType == "其他出库") {
+            otherOutDirectReasons?.takeIf { it.isNotEmpty() } ?: DEFAULT_OTHER_OUT_DIRECT_REASONS
+        } else {
+            requisitionDirectReasons?.takeIf { it.isNotEmpty() } ?: DEFAULT_REQUISITION_DIRECT_REASONS
+        }
+}
+
+/** POST /api/outbound/qr_draft & POST /api/outbound/qr_refresh/<id> 响应数据。 */
+data class OutboundQrDraftResult(
+    @SerializedName("order_id") val orderId: Long? = null,
+    @SerializedName("order_no") val orderNo: String? = null,
+    @SerializedName("business_type") val businessType: String? = null,
+    val purpose: String? = null,
+    @SerializedName("confirm_url") val confirmUrl: String? = null,
+    @SerializedName("qr_png_base64") val qrPngBase64: String? = null,
+    @SerializedName("expires_at") val expiresAt: String? = null,
+    @SerializedName("ttl_seconds") val ttlSeconds: Int? = 300,
+    @SerializedName("preset_picker_name") val presetPickerName: String? = null,
+    @SerializedName("preset_employee_id") val presetEmployeeId: Long? = null
+)
+
+/** GET /api/outbound/qr_status/<id> 轮询响应数据。 */
+data class OutboundQrStatusResult(
+    @SerializedName("order_id") val orderId: Long? = null,
+    @SerializedName("order_no") val orderNo: String? = null,
+    @SerializedName("business_type") val businessType: String? = null,
+    @SerializedName("order_status") val orderStatus: String? = null,
+    val status: String? = null,
+    @SerializedName("confirmed_by") val confirmedBy: String? = null,
+    @SerializedName("confirmed_at") val confirmedAt: String? = null,
+    @SerializedName("expires_at") val expiresAt: String? = null,
+    @SerializedName("remaining_seconds") val remainingSeconds: Int? = 0
+)
+
+/** POST /api/outbound/qr_cancel/<id> 响应数据。 */
+data class OutboundQrCancelResult(
+    @SerializedName("order_id") val orderId: Long? = null,
+    @SerializedName("order_no") val orderNo: String? = null,
+    val status: String? = null
 )
 
 data class StocktakeLine(

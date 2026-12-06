@@ -1022,6 +1022,29 @@ class WmsRepository(
         }
     }
 
+    suspend fun getOutboundQrConfig(): Result<OutboundQrConfigDto> = safeCall {
+        api.getOutboundQrConfig()
+    }
+
+    suspend fun createOutboundQrDraft(
+        request: OutboundRequest,
+        requestId: String = newRequestId()
+    ): Result<OutboundQrDraftResult> = safeCall {
+        api.createOutboundQrDraft(requestId, request)
+    }
+
+    suspend fun getOutboundQrStatus(orderId: Long): Result<OutboundQrStatusResult> = safeCall {
+        api.getOutboundQrStatus(orderId)
+    }
+
+    suspend fun refreshOutboundQr(orderId: Long): Result<OutboundQrDraftResult> = safeCall {
+        api.refreshOutboundQr(orderId)
+    }
+
+    suspend fun cancelOutboundQr(orderId: Long): Result<OutboundQrCancelResult> = safeCall {
+        api.cancelOutboundQr(orderId)
+    }
+
     suspend fun submitStocktake(request: StocktakeRequest, requestId: String? = null): Result<SubmitResult> =
         nativeWrite("stocktake", request, requestId) { session, id, json ->
             val frozen = Gson().fromJson(json, StocktakeRequest::class.java)

@@ -3,10 +3,16 @@ package com.factory.wms.ui.screens
 import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
 
 import androidx.activity.compose.BackHandler
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +61,7 @@ import com.factory.wms.ui.components.wmsFilterChipBorder
 import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
+import com.factory.wms.ui.viewmodel.scan.OutboundQrSessionState
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
 import com.factory.wms.util.formatQuantity
@@ -380,6 +387,7 @@ fun OutboundScreen(
     // 2026-09-12 领料部门/领料人下拉对话框
     var showDepartmentDialog by remember { mutableStateOf(false) }
     var showEmployeeDialog by remember { mutableStateOf(false) }
+    var showDirectFallbackDialog by remember { mutableStateOf(false) }
     var manualCode by rememberSaveable { mutableStateOf("") }
     var manualQty by rememberSaveable { mutableStateOf("1") }
     var acknowledgedPrintTargetId by remember { mutableStateOf<Int?>(null) }
@@ -430,6 +438,7 @@ fun OutboundScreen(
         if (uiState.employees.isEmpty() && !uiState.employeesLoading) {
             viewModel.loadEmployees()
         }
+        viewModel.loadOutboundQrConfig()
     }
 
     LaunchedEffect(uiState.error) {
@@ -520,14 +529,7 @@ fun OutboundScreen(
                 ScanBarcodeResult.Added else ScanBarcodeResult.Rejected
         },
         onSubmitClick = { scope.launch { if (viewModel.reviewScanMaterials()) showSubmitDialog = true } },
-        // BUG-2026-09-18-011：按钮文案由「提交出库」改为「确认出库」。
-        // 全流程文案统一到「确认」口径：底部按钮「确认出库」→ 确认弹窗标题
-        // 「确认出库」→ 弹窗主按钮「确认出库」，三处一致。
-        //
-        // 注意本改动**只动文案**：自 BUG-2026-09-18-009 起 submitLabel 已是
-        // 纯显示值（库位选择器/拍照取证改由 showLocationSelector /
-        // showEvidenceCapture 显式控制），故改文案不会影响任何功能开关。
-        submitLabel = "确认出库",
+        submitLabel = if (uiState.outboundQrConfig.qrConfirmEnabled()) "生成扫码确认" else "确认出库",
         submitColor = CardGreen,
         // BUG-2026-09-18-009：出库产生单据，需要库位选择 + 拍照取证（原先靠文案隐式开启）
         showLocationSelector = true,
@@ -550,23 +552,88 @@ fun OutboundScreen(
                     accentColor = CardGreen,
                     onClick = { showWarehouseDialog = true }
                 )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("领料单" to "生产领料", "其他出库" to "其他出库").forEach { (typeKey, typeLabel) ->
+                        val selected = uiState.outboundBusinessType == typeKey
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.selectOutboundBusinessType(typeKey) },
+                            label = { Text(typeLabel, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
+                            colors = wmsFilterChipColors(CardGreen),
+                            border = wmsFilterChipBorder(selected, CardGreen),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         },
-        detailsCount = listOf(uiState.selectedDepartment != null, uiState.selectedEmployee != null, uiState.contractNo.isNotBlank(), uiState.outboundRemark.isNotBlank()).count { it },
+        detailsCount = listOf(
+            uiState.selectedDepartment != null,
+            uiState.selectedEmployee != null,
+            uiState.contractNo.isNotBlank(),
+            uiState.outboundRemark.isNotBlank(),
+            uiState.outboundBusinessType == "其他出库" && uiState.outboundPurpose.isNotBlank(),
+            uiState.outboundBusinessType == "其他出库" && uiState.outboundReceiver.isNotBlank()
+        ).count { it },
         details = {
             Column {
+                val isOtherOut = uiState.outboundBusinessType == "其他出库"
+                if (isOtherOut) {
+                    val purposes = uiState.outboundQrConfig.purposesForOtherOut()
+                    Text(
+                        "出库用途",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OnSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        purposes.forEach { tag ->
+                            val picked = uiState.outboundPurpose == tag
+                            FilterChip(
+                                selected = picked,
+                                onClick = { viewModel.onOutboundPurposeChange(tag) },
+                                label = { Text(tag, fontSize = 12.sp) },
+                                colors = wmsFilterChipColors(CardGreen),
+                                border = wmsFilterChipBorder(picked, CardGreen)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = uiState.outboundPurpose,
+                        onValueChange = viewModel::onOutboundPurposeChange,
+                        label = { Text("自定义出库用途") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = wmsOutlinedTextFieldColors(CardGreen)
+                    )
+                    OutlinedTextField(
+                        value = uiState.outboundReceiver,
+                        onValueChange = viewModel::onOutboundReceiverChange,
+                        label = { Text("领用单位/客户（选填）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = wmsOutlinedTextFieldColors(CardGreen)
+                    )
+                }
                 // 2026-09-12：领料部门/领料人下拉（选填，部门→员工联动过滤）
                 PartySelectorCard(
-                    label = "领料部门（选填）",
-                    placeholder = "请选择领料部门",
+                    label = if (isOtherOut) "领用部门（选填）" else "领料部门（选填）",
+                    placeholder = if (isOtherOut) "请选择领用部门" else "请选择领料部门",
                     valueText = uiState.selectedDepartment?.let { "${it.code.orEmpty()} ${it.name.orEmpty()}".trim() },
                     icon = Icons.Outlined.AccountBox,
                     accentColor = CardGreen,
                     onClick = { showDepartmentDialog = true }
                 )
                 PartySelectorCard(
-                    label = "领料人（选填）",
-                    placeholder = "请选择领料人",
+                    label = if (isOtherOut) "领用人（选填）" else "领料人（选填）",
+                    placeholder = if (isOtherOut) "请选择领用人" else "请选择领料人",
                     valueText = uiState.selectedEmployee?.let {
                         "${it.code.orEmpty()} ${it.name.orEmpty()}".trim()
                     },
@@ -678,25 +745,40 @@ fun OutboundScreen(
     }
 
     if (showSubmitDialog) {
+        val qrEnabled = uiState.outboundQrConfig.qrConfirmEnabled()
+        val allowDirect = uiState.outboundQrConfig.allowDirectFor(uiState.outboundBusinessType)
+        val isOtherOut = uiState.outboundBusinessType == "其他出库"
+        val docTypeLabel = if (isOtherOut) "其他出库" else "生产领料"
         // AI-APP-FIX-406：自绘弹窗骨架 → WmsSubmitConfirmDialog
         WmsSubmitConfirmDialog(
-            title = "确认出库",
-            confirmLabel = "确认出库",
+            title = if (qrEnabled) "确认生成扫码确认（$docTypeLabel）" else "确认出库（$docTypeLabel）",
+            confirmLabel = if (qrEnabled) "生成确认码" else "确认出库",
             onConfirm = {
                 showSubmitDialog = false
-                viewModel.submitOutbound()
+                if (qrEnabled) {
+                    viewModel.createOutboundQrDraft()
+                } else {
+                    viewModel.submitOutbound()
+                }
             },
             onDismiss = { showSubmitDialog = false },
             accent = CardGreen,
-            // BUG-2026-09-12-010：提交中禁用，配合 ViewModel 层守卫双保险
-            // AI-APP-FIX-106：追加"已选仓库"前置校验（对齐入库弹窗同一写法）。
             confirmEnabled = uiState.selectedWarehouse != null && !uiState.isLoading,
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    // AI-APP-FIX-106 / BUG-2026-09-26-005：出库仓库是库存扣减的唯一来源，
-                    // 选错仓同样是真实账目错误。原弹窗只显示部门/领料人、不显示仓库，
-                    // 且确认按钮未做仓库前置校验（入库弹窗 BUG-2026-09-18-010 均已覆盖），
-                    // 此处补齐信息展示与校验，四个写路径防线对齐。
+                    Text(
+                        "单据类型：$docTypeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CardGreen
+                    )
+                    if (isOtherOut && uiState.outboundPurpose.isNotBlank()) {
+                        Text(
+                            "出库用途：${uiState.outboundPurpose}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurfaceVariant
+                        )
+                    }
                     val wh = uiState.selectedWarehouse
                     if (wh == null) {
                         Text(
@@ -712,23 +794,264 @@ fun OutboundScreen(
                             color = OnSurfaceVariant
                         )
                     }
-                    // BUG-2026-09-18-011：随按钮文案一并统一为「确认出库」。
-                    // 原句「…确认提交出库？」与弹窗标题/主按钮的「确认出库」不同词，
-                    // 同一屏出现"提交出库/确认出库"两套说法。
                     Text("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}")
                     if (uiState.outboundRemark.isNotBlank()) Text("备注：${uiState.outboundRemark}")
                     ScanConfirmationLines(uiState.scanLines)
-                    // 2026-09-12：展示所选领料部门/领料人，提交前最后确认
+                    if (isOtherOut && uiState.outboundReceiver.isNotBlank()) {
+                        Text("领用单位：${uiState.outboundReceiver}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                    }
                     uiState.selectedDepartment?.let {
-                        Text("领料部门：${it.name.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                        Text(
+                            "${if (isOtherOut) "领用部门" else "领料部门"}：${it.name.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurfaceVariant
+                        )
                     }
                     uiState.selectedEmployee?.let {
-                        Text("领料人：${it.name.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                        Text(
+                            "${if (isOtherOut) "领用人" else "领料人"}：${it.name.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurfaceVariant
+                        )
+                    }
+                    if (qrEnabled && allowDirect) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = {
+                                showSubmitDialog = false
+                                showDirectFallbackDialog = true
+                            },
+                            enabled = uiState.selectedWarehouse != null && !uiState.isLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Warning)
+                        ) {
+                            Text("无法扫码？直接出库（需选原因）", color = Warning, fontSize = 13.sp)
+                        }
                     }
                 }
             }
         )
     }
+
+    if (showDirectFallbackDialog) {
+        OutboundDirectFallbackDialog(
+            businessType = uiState.outboundBusinessType,
+            reasons = uiState.outboundQrConfig.directReasonsFor(uiState.outboundBusinessType),
+            onDismiss = { showDirectFallbackDialog = false },
+            onConfirm = { reason, detail ->
+                showDirectFallbackDialog = false
+                viewModel.submitOutbound(fallbackReason = reason, fallbackDetail = detail)
+            }
+        )
+    }
+
+    uiState.outboundQrSession?.let { session ->
+        OutboundQrConfirmDialog(
+            session = session,
+            onRefresh = { viewModel.refreshOutboundQr() },
+            onCancel = { viewModel.cancelOutboundQr() },
+            onDismissExpired = { viewModel.cancelOutboundQr() }
+        )
+    }
+}
+
+@Composable
+private fun OutboundDirectFallbackDialog(
+    businessType: String,
+    reasons: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (reason: String, detail: String?) -> Unit
+) {
+    var selectedReason by remember(businessType) { mutableStateOf(reasons.firstOrNull().orEmpty()) }
+    var detailText by remember(businessType) { mutableStateOf("") }
+    val needsDetail = selectedReason == "其他原因"
+    val canSubmit = selectedReason.isNotBlank() && (!needsDetail || detailText.trim().isNotEmpty())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                if (businessType == "其他出库") "其他出库直接出库" else "应急直接出库（未扫码）",
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "请选择直接出库原因（系统将记录审计留痕，建议配合拍照取证）：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                reasons.forEach { reason ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedReason = reason }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedReason == reason,
+                            onClick = { selectedReason = reason }
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                OutlinedTextField(
+                    value = detailText,
+                    onValueChange = { detailText = it },
+                    label = { Text(if (needsDetail) "补充说明（必填）" else "补充说明（选填）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    colors = wmsOutlinedTextFieldColors(CardGreen)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedReason, detailText.trim().ifBlank { null }) },
+                enabled = canSubmit,
+                colors = ButtonDefaults.buttonColors(containerColor = CardGreen),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("确认直接出库")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("返回") }
+        }
+    )
+}
+
+@Composable
+private fun OutboundQrConfirmDialog(
+    session: OutboundQrSessionState,
+    onRefresh: () -> Unit,
+    onCancel: () -> Unit,
+    onDismissExpired: () -> Unit
+) {
+    val qrBitmap = remember(session.qrPngBase64) {
+        runCatching {
+            val bytes = Base64.decode(session.qrPngBase64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    val mins = session.remainingSeconds / 60
+    val secs = session.remainingSeconds % 60
+    val clockText = String.format("%02d:%02d", mins, secs)
+    val isExpired = session.status == "expired" || session.remainingSeconds <= 0
+
+    AlertDialog(
+        onDismissRequest = {},
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                if (session.businessType == "其他出库") "请领用人微信扫码确认" else "请领料人微信扫码确认",
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "${session.businessType} · ${session.orderNo}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CardGreen
+                )
+                if (session.warehouseLabel.isNotBlank()) {
+                    Text(
+                        "仓库：${session.warehouseLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnSurfaceVariant
+                    )
+                }
+                if (session.purpose.isNotBlank() && session.businessType == "其他出库") {
+                    Text(
+                        "用途：${session.purpose}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnSurfaceVariant
+                    )
+                }
+                if (session.presetPickerName.isNotBlank()) {
+                    Text(
+                        "预设领用人：${session.presetPickerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        "未选领用人：仅已绑定手机可扫码确认",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Warning
+                    )
+                }
+                Text(
+                    "${session.lineCount} 行物料 · 合计 ${formatQuantity(session.totalQuantity)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB))
+                ) {
+                    Box(
+                        modifier = Modifier.size(224.dp).padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (qrBitmap != null) {
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "微信确认二维码",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            Text("二维码渲染失败，请点击刷新", color = Error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (isExpired) "二维码已过期，请点击下方「刷新二维码」"
+                    else "等待微信扫码确认中... 剩余 $clockText",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isExpired) Error else Primary
+                )
+                session.error?.takeIf { it.isNotBlank() }?.let { errMsg ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(errMsg, style = MaterialTheme.typography.bodySmall, color = Error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onRefresh,
+                enabled = !session.isRefreshing && !session.isCancelling,
+                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(if (session.isRefreshing) "刷新中..." else "刷新二维码")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = if (isExpired) onDismissExpired else onCancel,
+                enabled = !session.isCancelling
+            ) {
+                Text(if (session.isCancelling) "取消中..." else "取消并修改", color = Error)
+            }
+        }
+    )
 }
 
 @Composable
