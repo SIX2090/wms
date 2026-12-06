@@ -627,6 +627,7 @@ def test_other_out_qr_and_direct_and_whitelist_guards(qr_scene):
 
     # 4. 开关独立控制：关停生产领料直出 -> 领料直出 403，其他出库直出仍允许
     wms.set_system_setting('mobile_outbound_allow_direct_fallback', '0')
+    wms.db.session.commit()
     r_req_blocked = api.post(
         '/api/outbound',
         headers={**headers, 'X-Idempotency-Key': 'req-dir-blocked'},
@@ -652,6 +653,7 @@ def test_other_out_qr_and_direct_and_whitelist_guards(qr_scene):
 
     # 关停其他出库直出 -> 其他出库直出 403
     wms.set_system_setting('mobile_other_out_allow_direct', '0')
+    wms.db.session.commit()
     r_oo_blocked = api.post(
         '/api/outbound',
         headers={**headers, 'X-Idempotency-Key': 'oo-dir-blocked'},

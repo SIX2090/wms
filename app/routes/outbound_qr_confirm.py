@@ -467,7 +467,7 @@ def register_outbound_qr_confirm_routes(app):
             order_no = order.order_no
             OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
             DocumentEvidence.query.filter_by(
-                document_type='out_order', document_id=order.id
+                out_order_id=order.id
             ).delete(synchronize_session=False)
             OutOrderItem.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
             db.session.delete(order)
