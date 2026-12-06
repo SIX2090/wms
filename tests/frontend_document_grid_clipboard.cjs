@@ -286,6 +286,7 @@ function matchesAny(node, parts) {
             if (node.tagName === 'INPUT' && node.type !== 'hidden') return true;
             continue;
         }
+        if (p.startsWith('#') && node.id === p.slice(1)) return true;
         if (p.startsWith('.') && node.classList.contains(p.slice(1))) return true;
         if (p.toUpperCase() === node.tagName) return true;
     }
@@ -633,19 +634,96 @@ async function runDomRuntimeTests() {
     // 3) 右下角状态栏精确汇总数值（10+20+2.5+1.25 = 33.75）
     const statusBar = doc.body.querySelector('.doc-grid-status-bar');
     assert.ok(statusBar && statusBar.innerHTML.includes('33.75'));
-    // 4) 点击「数量」表头选整列（仅覆盖 2 条数据行，不含 colSpan 行）
+    // 4) 拖表头换列（dragstart）绝不触发整列选中；原地 click 表头稳定选整列（仅覆盖 2 条数据行，不含 colSpan 行）
     dHeadRow.cells[4].dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    detailTable.dispatchEvent(makeEvent('dragstart'));
+    assert.equal(detailInst.getSelectionRect(), null);
+    detailTable.dispatchEvent(makeEvent('dragend'));
+    await new Promise(r => setTimeout(r, 10));
+    dHeadRow.cells[4].dispatchEvent(makeEvent('click'));
     assert.equal(detailInst.getSelectedTsv(), '10\r\n20');
-    // 5) 只读详情页禁止清空与弹出编辑右键菜单
+    // 5) 只读详情页模拟 ExcelTable 方向键移动焦点至可编辑单元格（focusin 同步选区，不留残影双框）
+    dBody.rows[0].cells[4].classList.add('editable-cell');
+    dBody.rows[1].cells[4].classList.add('editable-cell');
+    dBody.rows[0].cells[4].dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    assert.deepEqual(detailInst.getSelectionRect(), { r1: 0, r2: 0, c1: 2, c2: 2, rows: 1, cols: 1 });
+    dBody.rows[1].cells[4].dispatchEvent(makeEvent('focusin'));
+    assert.deepEqual(detailInst.getSelectionRect(), { r1: 1, r2: 1, c1: 2, c2: 2, rows: 1, cols: 1 });
+    assert.equal(dBody.rows[0].cells[4].classList.contains('doc-grid-cell-selected'), false);
+    assert.equal(dBody.rows[1].cells[4].classList.contains('doc-grid-cell-selected'), true);
+    // 6) 只读详情页禁止清空与弹出编辑右键菜单
     assert.equal(detailInst.clearSelectedCells(), false);
     const roCtx = makeEvent('contextmenu', { clientX: 10, clientY: 10 });
     dBody.rows[0].cells[2].dispatchEvent(roCtx);
     assert.equal(doc.body.querySelector('.doc-grid-context-menu'), null);
-    // 6) 按 Esc 清除选区并隐藏状态栏
+    // 7) 按 Esc 清除选区并隐藏状态栏
     doc.dispatchEvent(makeEvent('keydown', { key: 'Escape' }));
     assert.equal(detailInst.getSelectionRect(), null);
     assert.equal(doc.body.querySelector('.doc-grid-status-bar'), null);
     detailInst.destroy();
+
+    // J. 冲突回归专项：原单据功能永远优先（Ctrl+D 防双触发、已 preventDefault 按键让权、.wms-contract-dropdown 让权）
+    const conflictInst = grid.attach({
+        document: doc,
+        table,
+        bodyId: 'testBody',
+        columns: [
+            { key: 'material_code', selector: '.material-code', label: '物料编码' },
+            { key: 'material_name', selector: '.material-name', label: '物料名称', readonly: true },
+            { key: 'quantity', selector: '.material-qty', label: '数量', type: 'number', numberRule: 'positive' },
+            { key: 'remark', selector: '.material-remark', label: '备注' }
+        ],
+        createRow
+    });
+    // 准备 3 行测试数据
+    tbody.rows[0].querySelector('.material-qty').value = '5';
+    tbody.rows[1].querySelector('.material-qty').value = '1';
+    tbody.rows[2].querySelector('.material-qty').value = '99';
+
+    // J1. 单格按 Ctrl+D：新引擎不拦截，完整放行给原 WmsFillDown
+    let legacyFillDownHits = 0;
+    const legacyFillDownListener = e => {
+        if (e.defaultPrevented) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') legacyFillDownHits++;
+    };
+    doc.addEventListener('keydown', legacyFillDownListener);
+    const qtyInput0 = tbody.rows[0].querySelector('.material-qty');
+    tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    const singleCtrlD = makeEvent('keydown', { key: 'd', ctrlKey: true });
+    qtyInput0.dispatchEvent(singleCtrlD);
+    assert.equal(singleCtrlD.defaultPrevented, false);
+    assert.equal(legacyFillDownHits, 1);
+
+    // J2. 框选前 2 行按 Ctrl+D：仅填前 2 行且 stopPropagation，绝不冒泡触发原 WmsFillDown 覆盖第 3 行
+    tbody.rows[1].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+    const multiCtrlD = makeEvent('keydown', { key: 'd', ctrlKey: true });
+    qtyInput0.dispatchEvent(multiCtrlD);
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(multiCtrlD.defaultPrevented, true);
+    assert.equal(multiCtrlD._stopped, true);
+    assert.equal(legacyFillDownHits, 1); // 原 WmsFillDown 未被二次触发
+    assert.equal(tbody.rows[1].querySelector('.material-qty').value, '5');
+    assert.equal(tbody.rows[2].querySelector('.material-qty').value, '99'); // 选区外第 3 行完好无损
+
+    // J3. 子输入框先 preventDefault() 消费 ArrowDown（模拟采购申请异步拉取下拉）：新引擎必须让权绝不跳行
+    const codeInp0 = tbody.rows[0].querySelector('.material-code');
+    const preConsumedDown = makeEvent('keydown', { key: 'ArrowDown', defaultPrevented: true });
+    doc.activeElement = codeInp0;
+    codeInp0.dispatchEvent(preConsumedDown);
+    assert.equal(doc.activeElement, codeInp0); // 焦点未跳去下一行
+
+    // J4. .wms-contract-dropdown 合同联想打开时方向键与回车 100% 让权
+    const contractDd = makeElement('div', doc);
+    contractDd.classList.add('wms-contract-dropdown');
+    contractDd.style.display = 'block';
+    doc.body.appendChild(contractDd);
+    const downWhileContractOpen = makeEvent('keydown', { key: 'ArrowDown' });
+    codeInp0.dispatchEvent(downWhileContractOpen);
+    assert.equal(downWhileContractOpen.defaultPrevented, false);
+    contractDd.style.display = 'none';
+
+    doc.removeEventListener('keydown', legacyFillDownListener);
+    conflictInst.destroy();
 }
 
 (async () => {

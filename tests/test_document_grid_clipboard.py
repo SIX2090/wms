@@ -95,3 +95,15 @@ def test_excel_table_yields_multi_cell_copy_to_unified_grid():
     src = (ROOT / 'app/static/js/excel-table.js').read_text(encoding='utf-8')
     assert '_wmsDocumentGridInstance' in src
     assert 'getSelectionRect' in src
+
+
+def test_unified_grid_yields_to_legacy_keydown_and_filldown():
+    grid_src = (ROOT / 'app/static/js/document-grid-clipboard.js').read_text(encoding='utf-8')
+    app_src = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    assert 'if (event.defaultPrevented) return;' in grid_src
+    assert '.wms-contract-dropdown' in grid_src
+    assert '.material-quick-dropdown' in grid_src
+    assert '.sc-material-dropdown' in grid_src
+    # WmsFillDown 尊重 defaultPrevented，避免与选区 Ctrl+D 双触发越界覆盖
+    fill_idx = app_src.index('Ctrl+D / Cmd+D')
+    assert 'if (e.defaultPrevented) return;' in app_src[fill_idx:fill_idx + 400]

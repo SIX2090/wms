@@ -18,6 +18,13 @@
     outline-offset: -2px;
 }
 
+/* 与详情页草稿态 ExcelTable 和平共存：单格选中 .editable-cell 时统一选框视觉，避免双层蓝框叠影 */
+.editable-cell.cell-selected.doc-grid-cell-selected.doc-grid-cell-anchor {
+    outline: 2px solid #1d4ed8 !important;
+    outline-offset: -2px;
+    box-shadow: none !important;
+}
+
 .doc-grid-cell-fill-preview {
     background-color: rgba(16, 185, 129, 0.14) !important;
     outline: 1px dashed #059669 !important;

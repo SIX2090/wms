@@ -497,9 +497,14 @@
     function hasVisibleDropdown(doc) {
         const selectors = [
             '.material-dropdown',
+            '.material-quick-dropdown',
+            '.sc-material-dropdown',
             '.supplier-dropdown',
             '.material-menu',
+            '.wms-contract-dropdown',
             '.contract-dropdown',
+            '.picker-dropdown',
+            '#customerDropdown',
             '.quick-select-dropdown',
             '.quick-select-panel',
             '.autocomplete-dropdown',
@@ -565,6 +570,7 @@
         let selectionRect = null; // { r1, r2, c1, c2, rows, cols }
         let draggingSelect = false;
         let draggingFill = false;
+        let draggingColumn = false;
         let fillPreviewCells = [];
         let fillTargetRect = null;
         let busyLookup = false;
@@ -1601,22 +1607,8 @@
                 const key = resolved.key;
                 const cols = getVisibleColumns(rows[0]);
 
-                // 1) 点击表头选整列（仅有效数据行，支持 Shift 扩选多列）
-                if (cell.tagName === 'TH' && resolved.role === 'data') {
-                    const colIdx = cols.findIndex(c => c.key === key);
-                    if (colIdx < 0) return;
-                    const lastUsed = rows.reduce((acc, r, idx) => isRowUsed(r) ? idx : acc, 0);
-                    if (event.shiftKey && anchor) {
-                        event.preventDefault();
-                        const anchorC = cols.findIndex(c => c.key === anchor.colKey);
-                        if (anchorC >= 0) {
-                            applyRectSelection(0, anchorC, lastUsed, colIdx);
-                            return;
-                        }
-                    }
-                    anchor = { rowIdx: 0, colKey: key };
-                    focusEnd = { rowIdx: lastUsed, colKey: key };
-                    applyRectSelection(0, colIdx, lastUsed, colIdx);
+                // 1) 表头拖拽换列（draggable=true）优先：不在 pointerdown 抢选整列，改由原地 click 触发
+                if (cell.tagName === 'TH') {
                     return;
                 }
 
@@ -1761,18 +1753,64 @@
             showContextMenu(event.clientX, event.clientY, td);
         });
 
+        on(table, 'dragstart', () => {
+            draggingColumn = true;
+            draggingSelect = false;
+            table.classList.remove('doc-grid-selecting');
+            clearSelection();
+        });
+
+        on(table, 'dragend', () => {
+            setTimeout(() => { draggingColumn = false; }, 0);
+        });
+
+        // 表头原地单击选整列（与 setupDynamicDetailColumnControls 拖拽换列 / setupDetailRowSorting 排序和平共存）
+        on(table, 'click', event => {
+            try {
+                if (draggingColumn || event.defaultPrevented) return;
+                const th = event.target.closest ? event.target.closest('th') : null;
+                if (!th || !table.contains(th)) return;
+                if (event.target.closest('button, a, input, select, textarea, .col-resize, .resize-handle, .cb-col-resizer, .cb-sort-indicator, .wms-fill-down-btn')) return;
+                const rows = getRows();
+                if (!rows.length) return;
+                const resolved = resolveCellKeyAndRole(th);
+                if (resolved.role !== 'data') return;
+                const cols = getVisibleColumns(rows[0]);
+                const colIdx = cols.findIndex(c => c.key === resolved.key);
+                if (colIdx < 0) return;
+                const lastUsed = rows.reduce((acc, r, idx) => isRowUsed(r) ? idx : acc, 0);
+                if (event.shiftKey && anchor) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                    if (anchorC >= 0) {
+                        applyRectSelection(0, anchorC, lastUsed, colIdx);
+                        return;
+                    }
+                }
+                anchor = { rowIdx: 0, colKey: resolved.key };
+                focusEnd = { rowIdx: lastUsed, colKey: resolved.key };
+                applyRectSelection(0, colIdx, lastUsed, colIdx);
+            } catch (_e) { /* 异常隔离，绝不阻断原表头交互 */ }
+        });
+
         on(table, 'focusin', event => {
             const ctrl = event.target;
-            const td = ctrl.closest ? ctrl.closest('td') : null;
+            if (!ctrl || (ctrl.closest && ctrl.closest('.excel-edit-input, .cell-editing'))) return;
+            const td = ctrl.tagName === 'TD' ? ctrl : (ctrl.closest ? ctrl.closest('td') : null);
             if (!td || !body.contains(td)) return;
             if (ctrl.tagName === 'INPUT' || ctrl.tagName === 'TEXTAREA' || ctrl.tagName === 'SELECT') {
                 cellBeforeEditValue.set(ctrl, ctrl.type === 'checkbox' ? ctrl.checked : ctrl.value);
             }
-            if (!selectedCells.includes(td)) {
+            const resolved = resolveCellKeyAndRole(td);
+            if (resolved.role !== 'data') return;
+            const isSingleOrOutside = selectedCells.length <= 1 || !selectedCells.includes(td);
+            if (isSingleOrOutside && !(selectedCells.length === 1 && selectedCells[0] === td)) {
                 const row = td.closest('tr');
-                const rowIdx = getRows().indexOf(row);
+                const rows = getRows();
+                const rowIdx = rows.indexOf(row);
                 const cols = getVisibleColumns(row);
-                const colIdx = cols.findIndex(c => c.key === td.dataset.columnKey);
+                const colIdx = cols.findIndex(c => c.key === resolved.key);
                 if (rowIdx >= 0 && colIdx >= 0) {
                     anchor = { rowIdx, colKey: cols[colIdx].key };
                     focusEnd = { rowIdx, colKey: cols[colIdx].key };
@@ -1809,9 +1847,12 @@
         on(doc, 'copy', event => {
             if (!selectionRect || !selectedCells.length || !event.clipboardData) return;
             const active = event.target || doc.activeElement;
-            if (active && active !== doc.body && active !== doc.documentElement &&
-                !table.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
-                return;
+            // 弹窗或表外输入控件聚焦时，100% 放行原生复制
+            if (active && active !== doc.body && active !== doc.documentElement && !table.contains(active)) {
+                if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable ||
+                    (active.closest && active.closest('.modal, #pasteModal, #batchUpdateModal'))) {
+                    return;
+                }
             }
             // ExcelTable 双击编辑态或表单输入框内有局部选中文字时放行浏览器原生复制
             if (active && active.closest && active.closest('.excel-edit-input, .cell-editing')) {
@@ -1821,9 +1862,12 @@
                 typeof active.selectionStart === 'number' && active.selectionEnd > active.selectionStart) {
                 return;
             }
-            if (selectedCells.length === 1 && typeof root.getSelection === 'function') {
+            if (typeof root.getSelection === 'function') {
                 const winSel = root.getSelection();
-                if (winSel && winSel.toString().trim()) return;
+                if (winSel && winSel.toString().trim()) {
+                    const outsideTable = winSel.anchorNode && !table.contains(winSel.anchorNode);
+                    if (outsideTable || selectedCells.length === 1) return;
+                }
             }
             const tsv = getSelectedTsv();
             if (!tsv) return;
@@ -1885,9 +1929,10 @@
             executePaste(text, startCell);
         }, true);
 
-        // 键盘导航与快捷键（下拉联想打开或输入法组字态下 100% 让权）
+        // 键盘导航与快捷键（原组件已消费、下拉联想打开或输入法组字态下 100% 让权）
         on(table, 'keydown', event => {
             if (readonlyMode) return;
+            if (event.defaultPrevented) return;
             if (event.isComposing || event.keyCode === 229) return;
             if (hasVisibleDropdown(doc)) return;
 
@@ -1923,13 +1968,16 @@
             }
 
             // Ctrl+D 向下填充 / Ctrl+R 向右填充
+            // 单格按 Ctrl+D 放行给原 WmsFillDown 向下填整列；框选多行按 Ctrl+D 仅填选区并阻止冒泡防双触发
             if (ctrlKey && !event.altKey && !event.shiftKey && lower === 'd' && selectionRect && selectionRect.rows > 1) {
                 event.preventDefault();
+                event.stopPropagation();
                 fillSelection('down', false);
                 return;
             }
             if (ctrlKey && !event.altKey && !event.shiftKey && lower === 'r' && selectionRect && selectionRect.cols > 1) {
                 event.preventDefault();
+                event.stopPropagation();
                 fillSelection('right', false);
                 return;
             }

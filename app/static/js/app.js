@@ -4690,6 +4690,7 @@ function getRecentVisits() {
     // 与表头向下箭头按钮走同一个函数，保证两个入口行为永远一致
     // （跳过 material_code 空行、派发 input/change 联动金额、提示文案相同）。
     document.addEventListener('keydown', function(e) {
+        if (e.defaultPrevented) return;
         if (!(e.ctrlKey || e.metaKey) || (e.key !== 'd' && e.key !== 'D')) return;
         var control = e.target;
         if (!control || !control.closest) return;
