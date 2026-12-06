@@ -147,12 +147,33 @@ def get_outbound_qr_config() -> dict:
     }
 
 
-def normalize_mobile_outbound_type(raw_type: str | None) -> tuple[str | None, str | None]:
+MOBILE_OUTBOUND_FORBIDDEN_TYPES = {
+    '销售出库',
+    'sale',
+    'sales',
+    'sales_out',
+    '采购退货出库',
+    '采购退货',
+    'purchase_return',
+    'return_out',
+}
+
+
+def normalize_mobile_outbound_type(
+    raw_type: str | None,
+    *,
+    allow_legacy_fallback: bool = False,
+) -> tuple[str | None, str | None]:
     """严格白名单归一化手机端出库业务类型：仅允许 领料单 / 其他出库。"""
     cleaned = (raw_type or '').strip()
-    normalized = MOBILE_OUTBOUND_TYPE_ALIASES.get(cleaned.lower()) or MOBILE_OUTBOUND_TYPE_ALIASES.get(cleaned)
+    lowered = cleaned.lower()
+    if cleaned in MOBILE_OUTBOUND_FORBIDDEN_TYPES or lowered in MOBILE_OUTBOUND_FORBIDDEN_TYPES:
+        return None, f'手机端仅支持「领料单」和「其他出库」，不支持「{cleaned}」'
+    normalized = MOBILE_OUTBOUND_TYPE_ALIASES.get(lowered) or MOBILE_OUTBOUND_TYPE_ALIASES.get(cleaned)
     if normalized in MOBILE_OUTBOUND_ALLOWED_TYPES:
         return normalized, None
+    if allow_legacy_fallback:
+        return '领料单', None
     return None, f'手机端仅支持「领料单」和「其他出库」，不支持「{cleaned}」'
 
 

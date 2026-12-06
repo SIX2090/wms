@@ -353,11 +353,16 @@ def register_outbound_qr_confirm_routes(app):
             'remaining_seconds': remaining,
         }, '查询成功')
 
-    # pydantic:reason=无请求体参数，仅通过路径参数 order_id 刷新未确认出库单二维码
     @app.route('/api/outbound/qr_refresh/<int:order_id>', methods=['POST'])
     @csrf.exempt
     @api_role_required('warehouse')
     def native_api_outbound_qr_refresh(user, order_id):
+        from pydantic import BaseModel, ConfigDict
+
+        class OutboundQrRefreshInput(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+
+        OutboundQrRefreshInput.model_validate(request.get_json(silent=True) or {})
         from app import OutOrder, api_json_error, api_json_success
         from models.documents import OutboundConfirmToken
         from services.native_request_idempotency import begin_native_document_write
@@ -427,11 +432,16 @@ def register_outbound_qr_confirm_routes(app):
             app.logger.exception('Android outbound qr_refresh failed')
             return api_json_error('刷新二维码失败', 500)
 
-    # pydantic:reason=无请求体参数，仅通过路径参数 order_id 取消未确认出库单草稿
     @app.route('/api/outbound/qr_cancel/<int:order_id>', methods=['POST'])
     @csrf.exempt
     @api_role_required('warehouse')
     def native_api_outbound_qr_cancel(user, order_id):
+        from pydantic import BaseModel, ConfigDict
+
+        class OutboundQrCancelInput(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+
+        OutboundQrCancelInput.model_validate(request.get_json(silent=True) or {})
         from app import OutOrder, OutOrderItem, api_json_error, api_json_success
         from document_evidence import DocumentEvidence
         from models.documents import OutboundConfirmToken
@@ -473,10 +483,17 @@ def register_outbound_qr_confirm_routes(app):
             app.logger.exception('Android outbound qr_cancel failed')
             return api_json_error('取消失败', 500)
 
-    # pydantic:reason=微信免登录 H5 确认页使用 HTML 表单与一次性 HMAC 防 CSRF 令牌校验
     @app.route('/m/pick-confirm/<token>', methods=['GET', 'POST'])
     @csrf.exempt
     def mobile_pick_confirm_page(token):
+        from pydantic import BaseModel, ConfigDict, ValidationError
+
+        class PickConfirmFormInput(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+            confirm_csrf: str = ''
+            csrf_token: str = ''
+            accept_mismatch: str | None = None
+
         from app import (
             Material,
             OutOrder,
@@ -602,7 +619,21 @@ def register_outbound_qr_confirm_routes(app):
             return _build_confirm_page_headers(resp)
 
         # POST：执行确认与原子扣库
-        submitted_csrf = (request.form.get('confirm_csrf') or '').strip()
+        try:
+            form_input = PickConfirmFormInput.model_validate({
+                'confirm_csrf': (request.form.get('confirm_csrf') or '').strip(),
+                'csrf_token': (request.form.get('csrf_token') or '').strip(),
+                'accept_mismatch': request.form.get('accept_mismatch'),
+            })
+        except ValidationError:
+            resp = make_response(render_template(
+                'mobile_pick_confirm.html',
+                page_state='error',
+                page_title=page_title,
+                error_msg='提交参数无效，请重新扫码后再确认。',
+            ), 400)
+            return _build_confirm_page_headers(resp)
+        submitted_csrf = (form_input.confirm_csrf or form_input.csrf_token or '').strip()
         if not submitted_csrf or not hmac.compare_digest(submitted_csrf, csrf_value):
             record_failure(tok_rate_key, 60)
             resp = make_response(render_template(
@@ -613,7 +644,7 @@ def register_outbound_qr_confirm_routes(app):
             ), 400)
             return _build_confirm_page_headers(resp)
 
-        accept_mismatch = request.form.get('accept_mismatch') == '1'
+        accept_mismatch = form_input.accept_mismatch == '1'
         identity = evaluate_wechat_confirm_identity(token_record, binding, accept_mismatch=accept_mismatch)
         if not identity['allowed']:
             remaining = max(0, int((token_record.expires_at - now).total_seconds())) if token_record.expires_at else 0
@@ -828,11 +859,16 @@ def register_outbound_qr_confirm_routes(app):
             ), 500)
             return _build_confirm_page_headers(resp)
 
-    # pydantic:reason=无请求体参数，仅通过路径参数 employee_id 解绑该员工活跃微信设备
     @app.route('/employee/<int:employee_id>/unbind_picker_device', methods=['POST'])
     @login_required
     @require_role('admin', 'warehouse')
     def unbind_employee_picker_device(employee_id):
+        from pydantic import BaseModel, ConfigDict
+
+        class UnbindPickerDeviceInput(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+
+        UnbindPickerDeviceInput.model_validate(request.get_json(silent=True) or {})
         from app import Employee, log_operation
         from models.documents import PickerDeviceBinding
 

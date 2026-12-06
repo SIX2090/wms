@@ -2390,6 +2390,34 @@ def register_out_order_routes(app):
             query = query.filter(OutOrder.business_type == export_bt)
         else:
             query = query.filter(OutOrder.requisition_filter())
+        export_confirm_status = (request.args.get('confirm_status') or '').strip()
+        if export_confirm_status in ('wechat_confirmed', 'direct_fallback', 'qr_pending', 'pc_direct'):
+            from models.documents import OutboundConfirmToken
+            if export_confirm_status == 'wechat_confirmed':
+                query = query.filter(db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                    OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                    OutboundConfirmToken.status == 'confirmed',
+                ))
+            elif export_confirm_status == 'direct_fallback':
+                query = query.filter(db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                    OutboundConfirmToken.confirm_mode == 'direct_fallback',
+                    OutboundConfirmToken.status == 'confirmed',
+                ))
+            elif export_confirm_status == 'qr_pending':
+                query = query.filter(
+                    OutOrder.status == 'pending',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                        OutboundConfirmToken.status.in_(('pending', 'expired')),
+                    ),
+                )
+            elif export_confirm_status == 'pc_direct':
+                query = query.filter(~db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                ))
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
             from app import api_error

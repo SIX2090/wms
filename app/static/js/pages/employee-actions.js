@@ -1,6 +1,7 @@
 // Capture the employee handler before the later shared batchDelete definition.
 window.deleteSelectedEmployees = window.batchDelete;
 
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
 document.addEventListener('click', function (event) {
     var btn = event.target.closest('.js-unbind-picker-device');
     if (!btn) {
@@ -47,3 +48,4 @@ document.addEventListener('click', function (event) {
             notifyError((err && err.message) || '网络异常，解绑失败');
         });
 });
+}

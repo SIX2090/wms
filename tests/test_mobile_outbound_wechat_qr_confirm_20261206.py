@@ -49,12 +49,31 @@ def _login_web(client, username: str, password: str = 'TestPass123!'):
 
 
 @pytest.fixture
-def qr_scene(app_env):
+def qr_scene(monkeypatch):
     import app as wms
+    from flask import g
     from werkzeug.security import generate_password_hash
     from services.warehouse_stock_service import apply_opening_balance
 
+    monkeypatch.setitem(wms.app.config, 'TESTING', True)
+    monkeypatch.setitem(wms.app.config, 'WTF_CSRF_ENABLED', False)
+
+    def _refresh_fixture_user():
+        g.pop('_login_user', None)
+
+    hooks = dict(wms.app.before_request_funcs)
+    hooks[None] = [_refresh_fixture_user, *hooks.get(None, [])]
+    monkeypatch.setattr(wms.app, 'before_request_funcs', hooks)
+
     with wms.app.app_context():
+        wms.db.session.remove()
+        wms.db.drop_all()
+        wms.db.create_all()
+        wms.set_system_setting('location_management_enabled', '0')
+        wms.set_system_setting('mobile_outbound_qr_confirm_enabled', '1')
+        wms.set_system_setting('mobile_outbound_allow_direct_fallback', '1')
+        wms.set_system_setting('mobile_other_out_allow_direct', '1')
+        wms.set_system_setting('mobile_outbound_qr_ttl_seconds', '300')
         wh_a = wms.Warehouse.query.filter_by(code='WH-A').first()
         if not wh_a:
             wh_a = wms.Warehouse(code='WH-A', name='A仓库', status='active', is_default=True)
@@ -182,8 +201,8 @@ def test_apply_outbound_qr_migration(tmp_path):
 
 # ==================== 核心服务纯函数 / 域逻辑单元测试（A9 精确同名） ====================
 
-def test_register_outbound_qr_system_settings(app_env):
-    import app as wms
+def test_register_outbound_qr_system_settings(qr_scene):
+    wms = qr_scene['wms']
     from services.outbound_qr_confirm import register_outbound_qr_system_settings
 
     keys = register_outbound_qr_system_settings()
@@ -196,21 +215,20 @@ def test_register_outbound_qr_system_settings(app_env):
     assert len(groups) == 1
 
 
-def test_get_outbound_qr_config(app_env):
-    import app as wms
+def test_get_outbound_qr_config(qr_scene):
+    wms = qr_scene['wms']
     from services.outbound_qr_confirm import get_outbound_qr_config
 
-    with wms.app.app_context():
-        cfg = get_outbound_qr_config()
-        assert cfg['outbound_qr_confirm_enabled'] is True
-        assert cfg['outbound_allow_direct_fallback'] is True
-        assert cfg['other_out_allow_direct'] is True
-        assert cfg['outbound_qr_ttl_seconds'] == 300
+    cfg = get_outbound_qr_config()
+    assert cfg['outbound_qr_confirm_enabled'] is True
+    assert cfg['outbound_allow_direct_fallback'] is True
+    assert cfg['other_out_allow_direct'] is True
+    assert cfg['outbound_qr_ttl_seconds'] == 300
 
-        wms.set_system_setting('mobile_outbound_qr_ttl_seconds', '99999')
-        assert get_outbound_qr_config()['outbound_qr_ttl_seconds'] == 1800
-        wms.set_system_setting('mobile_outbound_qr_ttl_seconds', '10')
-        assert get_outbound_qr_config()['outbound_qr_ttl_seconds'] == 60
+    wms.set_system_setting('mobile_outbound_qr_ttl_seconds', '99999')
+    assert get_outbound_qr_config()['outbound_qr_ttl_seconds'] == 1800
+    wms.set_system_setting('mobile_outbound_qr_ttl_seconds', '10')
+    assert get_outbound_qr_config()['outbound_qr_ttl_seconds'] == 60
 
 
 def test_normalize_mobile_outbound_type():
@@ -246,15 +264,13 @@ def test_render_qr_png_base64():
     assert raw[:8] == b'\x89PNG\r\n\x1a\n'
 
 
-def test_resolve_public_confirm_base_url(app_env, monkeypatch):
-    import app as wms
+def test_resolve_public_confirm_base_url(qr_scene, monkeypatch):
     from services.outbound_qr_confirm import resolve_public_confirm_base_url
 
-    with wms.app.app_context():
-        monkeypatch.delenv('WMS_PUBLIC_URL', raising=False)
-        assert resolve_public_confirm_base_url('http://192.168.1.50:8080/') == 'http://192.168.1.50:8080'
-        monkeypatch.setenv('WMS_PUBLIC_URL', 'https://wms.example.com/')
-        assert resolve_public_confirm_base_url('http://192.168.1.50:8080/') == 'https://wms.example.com'
+    monkeypatch.delenv('WMS_PUBLIC_URL', raising=False)
+    assert resolve_public_confirm_base_url('http://192.168.1.50:8080/') == 'http://192.168.1.50:8080'
+    monkeypatch.setenv('WMS_PUBLIC_URL', 'https://wms.example.com/')
+    assert resolve_public_confirm_base_url('http://192.168.1.50:8080/') == 'https://wms.example.com'
 
 
 def test_create_qr_token_for_order(qr_scene):

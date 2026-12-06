@@ -1118,36 +1118,8 @@ def register_native_api_routes(app):
                          resolve_request_warehouse,
                          round_to_2_decimals)
         from services.warehouse_stock_service import apply_stock_delta
-        from services.outbound_qr_confirm import (
-            MOBILE_OUTBOUND_PREFIX_MAP,
-            create_direct_fallback_record,
-            get_outbound_qr_config,
-            normalize_mobile_outbound_type,
-            validate_direct_fallback_reason,
-        )
         from routes.print_queue import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
-        business_type, bt_error = normalize_mobile_outbound_type(
-            payload.get('business_type') or payload.get('type')
-        )
-        if bt_error:
-            return api_json_error(bt_error, 400)
-        qr_cfg = get_outbound_qr_config()
-        if business_type == '其他出库' and not qr_cfg['other_out_allow_direct']:
-            return api_json_error('系统已关闭手机端其他出库直接出库，请使用微信扫码确认出库', 403)
-        if business_type == '领料单' and not qr_cfg['outbound_allow_direct_fallback']:
-            return api_json_error('系统已关闭手机端生产领料直接出库，请使用微信扫码确认出库', 403)
-        raw_fallback_reason = payload.get('fallback_reason')
-        raw_fallback_detail = payload.get('fallback_detail')
-        normalized_fallback_reason = None
-        if raw_fallback_reason is not None or payload.get('require_fallback_reason'):
-            normalized_fallback_reason, fb_err = validate_direct_fallback_reason(
-                business_type,
-                raw_fallback_reason,
-                raw_fallback_detail,
-            )
-            if fb_err:
-                return api_json_error(fb_err, 400)
         parsed, error = parse_api_lines(payload)
         if error:
             return api_json_error(error)
@@ -1365,7 +1337,8 @@ def register_native_api_routes(app):
         from routes.print_queue import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
         business_type, bt_error = normalize_mobile_outbound_type(
-            payload.get('business_type') or payload.get('type')
+            payload.get('business_type') or payload.get('type'),
+            allow_legacy_fallback=True,
         )
         if bt_error:
             return api_json_error(bt_error, 400)
