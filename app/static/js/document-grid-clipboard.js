@@ -1284,9 +1284,14 @@
         function showContextMenu(x, y, targetCell) {
             hideContextMenu();
             if (!isEnabled()) return;
+            if (root.WmsDetailRowActions && typeof root.WmsDetailRowActions.hide === 'function') {
+                root.WmsDetailRowActions.hide();
+            }
             const menu = doc.createElement('div');
             menu.className = 'doc-grid-context-menu';
             const row = targetCell.closest('tr');
+            const rowActions = config.rowActions || {};
+            const selectedRowCount = selectionRect ? (selectionRect.r2 - selectionRect.r1 + 1) : 1;
             const items = [
                 { label: '复制选区', shortcut: 'Ctrl+C', action: () => copySelectionToClipboard() },
                 {
@@ -1310,10 +1315,39 @@
                 { label: '向右填充', shortcut: 'Ctrl+R', disabled: !selectionRect || selectionRect.cols < 2, action: () => fillSelection('right', false) },
                 { label: '清空选中单元格', shortcut: 'Delete', action: () => clearSelectedCells() },
                 { sep: true },
-                { label: '在上方插入空行', action: () => insertRowRelative(row, 0) },
-                { label: '在下方插入空行', action: () => insertRowRelative(row, 1) },
-                { label: '复制当前行', action: () => duplicateRow(row) },
-                { label: '删除选中行', danger: true, action: () => deleteSelectedRows() },
+                {
+                    label: '新增行', shortcut: 'Alt+1',
+                    action: () => {
+                        if (typeof rowActions.add === 'function') rowActions.add(row);
+                        else insertRowRelative(row, 1);
+                    }
+                },
+                {
+                    label: '插入行', shortcut: 'Alt+2',
+                    action: () => {
+                        if (typeof rowActions.insert === 'function') rowActions.insert(row);
+                        else insertRowRelative(row, 0);
+                    }
+                },
+                {
+                    label: '复制行', shortcut: 'Alt+3',
+                    action: () => {
+                        if (typeof rowActions.copy === 'function') rowActions.copy(row);
+                        else duplicateRow(row);
+                    }
+                },
+                {
+                    label: selectedRowCount > 1 ? ('删除选中 ' + selectedRowCount + ' 行') : '删除行',
+                    shortcut: selectedRowCount > 1 ? '' : 'Alt+4',
+                    danger: true,
+                    action: () => {
+                        if (selectedRowCount <= 1 && typeof rowActions.remove === 'function') {
+                            rowActions.remove(row);
+                        } else {
+                            deleteSelectedRows();
+                        }
+                    }
+                },
                 { sep: true },
                 { label: '撤销', shortcut: 'Ctrl+Z', disabled: !undoStack.length, action: () => performUndo() },
                 { label: '重做', shortcut: 'Ctrl+Y', disabled: !redoStack.length, action: () => performRedo() }
@@ -1503,6 +1537,8 @@
             const key = td.dataset.columnKey;
             if (!key || key === 'actions') return;
             event.preventDefault();
+            // 阻止冒泡到 document 上的 WmsDetailRowActions，避免叠弹两个右键菜单
+            event.stopPropagation();
             if (!selectedCells.includes(td)) {
                 const row = td.closest('tr');
                 const rowIdx = getRows().indexOf(row);

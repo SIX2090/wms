@@ -1416,6 +1416,12 @@ document.addEventListener('DOMContentLoaded', function() {
             lookupMaterials: lookup.lookupMaterials,
             createRow: () => createRow(null),
             renumberRows,
+            rowActions: {
+                add: function() { addNewRow(); },
+                insert: function(row) { insertRowBefore(row); },
+                copy: function(row) { copyRowAfter(row); },
+                remove: function(row) { deleteRow(row); }
+            },
             fillMaterial: (row, material) => { fillMaterialFields(row, material); calcRow(row); },
             clearMaterial: (row) => {
                 const input = row.querySelector('.material-code');

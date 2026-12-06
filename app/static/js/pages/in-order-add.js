@@ -1067,6 +1067,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 : null,
             createRow: addNewRow,
             renumberRows,
+            rowActions: {
+                add: function() { addRowAfterCurrent(); },
+                insert: function(row) { insertRowBefore(row); },
+                copy: function(row) { copyRowAfter(row); },
+                remove: function(row) { deleteRow(row); }
+            },
             fillMaterial: (row, material) => { fillMaterialFields(row, material); calcAmount(row); },
             setRawMaterialCode: (row, code) => {
                 const input = row.querySelector('.material-code');

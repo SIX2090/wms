@@ -228,6 +228,10 @@ function makeElement(tag, ownerDoc) {
         getClientRects() { return [{}]; },
         _listeners: listeners
     };
+    Object.defineProperty(el, 'className', {
+        get: () => Array.from(classes).join(' '),
+        set: val => { classes.clear(); String(val || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); }
+    });
     Object.defineProperty(el, 'rows', { get: () => el.children.filter(c => c.tagName === 'TR') });
     Object.defineProperty(el, 'cells', { get: () => el.children.filter(c => c.tagName === 'TD' || c.tagName === 'TH') });
     Object.defineProperty(el, 'tBodies', { get: () => el.children.filter(c => c.tagName === 'TBODY') });
@@ -414,8 +418,47 @@ async function runDomRuntimeTests() {
     assert.equal(instance.undo(), true);
     assert.equal(tbody.rows[0].querySelector('.material-qty').value, '12');
 
-    // G. 只读模式（详情查看页）：允许复制 TSV，严禁粘贴/清空
-    instance.destroy();
+    // G. 右键菜单防双弹冒泡 + 委托调用原单据新增行/插入行/复制行/删除行回调
+    const rowActionCalls = [];
+    const ctxInstance = grid.attach({
+        document: doc,
+        table,
+        bodyId: 'testBody',
+        columns: [
+            { key: 'material_code', selector: '.material-code', label: '物料编码' },
+            { key: 'quantity', selector: '.material-qty', label: '数量' }
+        ],
+        rowActions: {
+            add: () => rowActionCalls.push('add'),
+            insert: () => rowActionCalls.push('insert'),
+            copy: () => rowActionCalls.push('copy'),
+            remove: () => rowActionCalls.push('remove')
+        }
+    });
+    let docContextReceived = false;
+    doc.addEventListener('contextmenu', () => { docContextReceived = true; });
+    const ctxEv = makeEvent('contextmenu', { clientX: 20, clientY: 20 });
+    tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(ctxEv);
+    assert.equal(ctxEv.defaultPrevented, true);
+    assert.equal(ctxEv._stopped, true);
+    assert.equal(docContextReceived, false);
+    const menuBtns = doc.body.querySelectorAll('.doc-grid-context-item');
+    const clickLabel = label => {
+        const btn = menuBtns.find(b => b.innerHTML.includes(label));
+        assert.ok(btn, '右键菜单应保留：' + label);
+        btn.dispatchEvent(makeEvent('click'));
+    };
+    clickLabel('新增行');
+    tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('插入行')).dispatchEvent(makeEvent('click'));
+    tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('复制行')).dispatchEvent(makeEvent('click'));
+    tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('删除行')).dispatchEvent(makeEvent('click'));
+    assert.deepEqual(rowActionCalls, ['add', 'insert', 'copy', 'remove']);
+    ctxInstance.destroy();
+
+    // H. 只读模式（详情查看页）：允许复制 TSV，严禁粘贴/清空
     const roInstance = grid.attach({
         document: doc,
         table,
