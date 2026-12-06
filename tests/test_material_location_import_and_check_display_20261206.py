@@ -42,8 +42,17 @@ def _make_xlsx(rows):
 
 @pytest.fixture()
 def scene(monkeypatch):
+    from flask import g
+
     monkeypatch.setitem(wms.app.config, 'TESTING', True)
     monkeypatch.setitem(wms.app.config, 'WTF_CSRF_ENABLED', False)
+
+    def _refresh_fixture_user():
+        g.pop('_login_user', None)
+
+    hooks = dict(wms.app.before_request_funcs)
+    hooks[None] = [_refresh_fixture_user, *hooks.get(None, [])]
+    monkeypatch.setattr(wms.app, 'before_request_funcs', hooks)
     with wms.app.app_context():
         wms.db.session.remove()
         wms.db.drop_all()
@@ -182,15 +191,17 @@ def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     assert r_clear.get_json()['clear_count'] == 1
     assert wms.db.session.get(wms.Material, ids['m2']).storage_location is None
 
-    # 4) 权限拦截：采购角色无权导入物料库位
+    # 4) 权限拦截：采购角色无权导入物料库位（AJAX 返回 403 且数据不被改动）
     buyer_client = wms.app.test_client()
     assert buyer_client.post('/login', data={'username': 'loc_buyer', 'password': 'pw123'}).status_code in (302, 303)
     r_forbidden = buyer_client.post(
         '/material/location_import',
         data={'file': (io.BytesIO(clear_bytes), 'clear.xlsx')},
         content_type='multipart/form-data',
+        headers={'X-Requested-With': 'XMLHttpRequest'},
     )
     assert r_forbidden.status_code == 403
+    assert wms.db.session.get(wms.Material, ids['m1']).storage_location == 'A2'
 
 
 def test_material_list_and_export_location_filter_parity(scene):
