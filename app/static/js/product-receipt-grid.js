@@ -126,6 +126,7 @@
             }
         }
         table.addEventListener('pointerdown', event => {
+            if (table.dataset.documentGridActive === '1') return;
             const cell = event.target.closest('td, th');
             if (!cell || event.target.closest('button, .col-resize, .resize-handle')) return;
             const row = cell.closest('tr'), key = cell.dataset.columnKey;
@@ -151,6 +152,7 @@
             }
         });
         table.addEventListener('copy', event => {
+            if (table.dataset.documentGridActive === '1') return;
             if (!selection.length || !event.clipboardData) return;
             if (selection.length === 1 && event.target.selectionEnd > event.target.selectionStart) return;
             const selectedRows = [];
@@ -164,6 +166,7 @@
             event.preventDefault();
         });
         table.addEventListener('focusin', event => {
+            if (table.dataset.documentGridActive === '1') return;
             const cell = event.target.closest('td');
             if (cell && fields.some(field => field[0] === cell.dataset.columnKey) && !selection.includes(cell)) {
                 anchor = cell;
@@ -171,6 +174,7 @@
             }
         });
         table.addEventListener('paste', event => {
+            if (event.defaultPrevented || table.dataset.documentGridActive === '1') return;
             const input = event.target.closest('input');
             const cell = input?.closest('td');
             if (!cell || !fields.some(field => field[0] === cell.dataset.columnKey) || !event.clipboardData) return;

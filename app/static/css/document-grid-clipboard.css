@@ -1,0 +1,124 @@
+/* WMS 统一 Excel 级单据表格选区、填充柄、状态汇总栏与右键菜单样式 */
+.doc-grid-cell-selected {
+    background-color: rgba(37, 99, 235, 0.12) !important;
+    outline: 1px solid #2563eb;
+    outline-offset: -1px;
+    position: relative;
+}
+
+.doc-grid-cell-selected > input,
+.doc-grid-cell-selected > select,
+.doc-grid-cell-selected > textarea,
+.doc-grid-cell-selected .material-input > input {
+    background-color: transparent !important;
+}
+
+.doc-grid-cell-anchor {
+    outline: 2px solid #1d4ed8 !important;
+    outline-offset: -2px;
+}
+
+.doc-grid-cell-fill-preview {
+    background-color: rgba(16, 185, 129, 0.14) !important;
+    outline: 1px dashed #059669 !important;
+    outline-offset: -1px;
+}
+
+.doc-grid-cell-error {
+    background-color: rgba(220, 38, 38, 0.14) !important;
+    outline: 2px solid #dc2626 !important;
+    outline-offset: -2px;
+}
+
+.doc-grid-fill-handle {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    width: 8px;
+    height: 8px;
+    background: #1d4ed8;
+    border: 1px solid #ffffff;
+    cursor: crosshair;
+    z-index: 15;
+    box-shadow: 0 0 0 1px rgba(29, 78, 216, 0.35);
+}
+
+.doc-grid-selecting {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
+.doc-grid-status-bar {
+    position: fixed;
+    right: 20px;
+    bottom: 18px;
+    z-index: 1080;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.92);
+    color: #f8fafc;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+    pointer-events: none;
+}
+
+.doc-grid-status-bar strong {
+    color: #93c5fd;
+    font-weight: 600;
+}
+
+.doc-grid-context-menu {
+    position: fixed;
+    z-index: 1090;
+    min-width: 176px;
+    padding: 4px 0;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+    font-size: 13px;
+}
+
+.doc-grid-context-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 6px 14px;
+    border: 0;
+    background: transparent;
+    color: #1e293b;
+    text-align: left;
+    cursor: pointer;
+}
+
+.doc-grid-context-item:hover:not(:disabled) {
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+
+.doc-grid-context-item:disabled {
+    color: #94a3b8;
+    cursor: not-allowed;
+}
+
+.doc-grid-context-item .shortcut {
+    color: #94a3b8;
+    font-size: 11px;
+    margin-left: 16px;
+}
+
+.doc-grid-context-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: #e2e8f0;
+}
+
+.doc-grid-context-danger:hover:not(:disabled) {
+    background: #fef2f2 !important;
+    color: #dc2626 !important;
+}

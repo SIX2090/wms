@@ -1,0 +1,1901 @@
+/* WMS 统一 Excel 级单据表格编辑与双向复制粘贴引擎（无侵入外挂式）
+ *
+ * 设计原则：
+ * 1. 纯外挂叠加：不改既有表单 DOM 结构与提交逻辑，100% 复用页面原有增删行、主档回填与重算回调；
+ * 2. 零干扰原有录单：下拉联想打开或输入法组字时绝不抢按键；单格纯文本复制/粘贴直接放行原生行为；
+ * 3. 全块原子校验：粘贴与批量填充先校验全块，任一格不合法则整块不写入并高亮定位首个出错单元格；
+ * 4. 严禁 eval/Function：单格四则算式（如 =24*15）由纯递归下降解析器安全求值。
+ */
+(function (root) {
+    'use strict';
+
+    const MAX_PASTE_ROWS = 1000;
+    const MAX_UNDO_STEPS = 25;
+    const MATERIAL_LOOKUP_BATCH = 200;
+
+    // -------------------- 1. 纯函数工具（供 Node/CJS 直接单测） --------------------
+
+    function parseTsv(text) {
+        const rows = [];
+        let row = [];
+        let cell = '';
+        let quoted = false;
+        const input = String(text == null ? '' : text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+        for (let i = 0; i < input.length; i++) {
+            const ch = input[i];
+            if (ch === '"' && (quoted || cell === '')) {
+                if (quoted && input[i + 1] === '"') {
+                    cell += '"';
+                    i++;
+                } else {
+                    quoted = !quoted;
+                }
+            } else if (!quoted && (ch === '\t' || ch === '\n')) {
+                row.push(cell);
+                cell = '';
+                if (ch === '\n') {
+                    rows.push(row);
+                    row = [];
+                }
+            } else {
+                cell += ch;
+            }
+        }
+        if (quoted) {
+            throw new Error('单元格引号未闭合，请重新从 Excel 复制');
+        }
+        row.push(cell);
+        rows.push(row);
+        while (rows.length && rows[rows.length - 1].every(v => v === '')) {
+            rows.pop();
+        }
+        if (!rows.length || rows.every(r => r.every(v => !v.trim()))) {
+            throw new Error('剪贴板为空，请先复制需要粘贴的单元格');
+        }
+        if (rows.length > MAX_PASTE_ROWS) {
+            throw new Error('一次最多粘贴 ' + MAX_PASTE_ROWS + ' 行，请分批粘贴');
+        }
+        return rows;
+    }
+
+    function toTsv(rows) {
+        return rows.map(row => row.map(raw => {
+            const value = String(raw == null ? '' : raw);
+            return /[\t\n\r"]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+        }).join('\t')).join('\r\n');
+    }
+
+    function toHalfWidth(text) {
+        return String(text == null ? '' : text).replace(/[\uFF01-\uFF5E]/g, ch =>
+            String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)
+        ).replace(/\u3000/g, ' ');
+    }
+
+    function cleanNumericText(raw) {
+        const half = toHalfWidth(raw).trim();
+        if (!half) return '';
+        // 清洗货币符号、千分位逗号、普通/不间断空格
+        let cleaned = half.replace(/[\s\u00A0]+/g, '')
+            .replace(/^[¥￥$€£]+/, '')
+            .replace(/,/g, '');
+        if (/^\.\d+$/.test(cleaned)) cleaned = '0' + cleaned;
+        if (/^-\.\d+$/.test(cleaned)) cleaned = '-0' + cleaned.slice(1);
+        if (/^\+/.test(cleaned)) cleaned = cleaned.slice(1);
+        return cleaned;
+    }
+
+    function validateNumber(raw, rule) {
+        const cleaned = cleanNumericText(raw);
+        if (cleaned === '') {
+            if (rule === 'stocktake_nullable' || rule === 'optional_nonnegative' || rule === 'optional_positive') {
+                return { ok: true, value: '' };
+            }
+            return { ok: false, error: '不能为空' };
+        }
+        const pattern = rule === 'nonzero_signed'
+            ? /^-?(?:\d+(?:\.\d{1,2})?)$/
+            : /^(?:\d+(?:\.\d{1,2})?)$/;
+        if (!pattern.test(cleaned)) {
+            return { ok: false, error: '须为有效数字，最多两位小数' };
+        }
+        const num = Number(cleaned);
+        if (!Number.isFinite(num)) {
+            return { ok: false, error: '数值超出范围' };
+        }
+        if ((rule === 'positive' || rule === 'optional_positive') && num <= 0) {
+            return { ok: false, error: '须大于 0' };
+        }
+        if ((rule === 'nonnegative' || rule === 'optional_nonnegative' || rule === 'stocktake_nullable') && num < 0) {
+            return { ok: false, error: '不能小于 0' };
+        }
+        if (rule === 'nonzero_signed' && num === 0) {
+            return { ok: false, error: '不能为 0' };
+        }
+        return { ok: true, value: cleaned };
+    }
+
+    function cleanDateText(raw) {
+        const text = toHalfWidth(raw).trim();
+        if (!text) return { ok: true, value: '' };
+        const m = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+        if (!m) {
+            return { ok: false, error: '日期请使用 YYYY-MM-DD 格式' };
+        }
+        const year = Number(m[1]);
+        const month = Number(m[2]);
+        const day = Number(m[3]);
+        const iso = String(year).padStart(4, '0') + '-' +
+            String(month).padStart(2, '0') + '-' +
+            String(day).padStart(2, '0');
+        const date = new Date(iso + 'T00:00:00Z');
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
+            return { ok: false, error: '日期无效：' + text };
+        }
+        return { ok: true, value: iso };
+    }
+
+    function cleanBooleanText(raw) {
+        const text = toHalfWidth(raw).trim().toLowerCase();
+        if (['', '0', 'false', 'no', 'n', '否', '自有', '自有料'].includes(text)) {
+            return { ok: true, value: false };
+        }
+        if (['1', 'true', 'yes', 'y', '是', '客供', '客供料', '√', '✓'].includes(text)) {
+            return { ok: true, value: true };
+        }
+        return { ok: false, error: '布尔列请填 是/否' };
+    }
+
+    /**
+     * 纯递归下降安全四则算式解析器（零 eval / 零 new Function）。
+     * 仅接受以 '=' 开头的纯数字四则算式（如 '=24*15'、'=(10+2.5)*4'）。
+     */
+    function evaluateSimpleFormula(raw) {
+        const half = toHalfWidth(raw).trim();
+        if (!half.startsWith('=')) return null;
+        const expr = half.slice(1)
+            .replace(/[×✕]/g, '*')
+            .replace(/[÷]/g, '/')
+            .replace(/\s+/g, '');
+        if (!expr || expr.length > 120 || !/^[0-9.+\-*/()]+$/.test(expr)) {
+            return null;
+        }
+        let pos = 0;
+
+        function peek() { return expr[pos]; }
+        function parseExpr() {
+            let left = parseTerm();
+            if (left === null) return null;
+            while (peek() === '+' || peek() === '-') {
+                const op = expr[pos++];
+                const right = parseTerm();
+                if (right === null) return null;
+                left = op === '+' ? left + right : left - right;
+            }
+            return left;
+        }
+        function parseTerm() {
+            let left = parseFactor();
+            if (left === null) return null;
+            while (peek() === '*' || peek() === '/') {
+                const op = expr[pos++];
+                const right = parseFactor();
+                if (right === null) return null;
+                if (op === '/' && right === 0) return null;
+                left = op === '*' ? left * right : left / right;
+            }
+            return left;
+        }
+        function parseFactor() {
+            if (peek() === '+') { pos++; return parseFactor(); }
+            if (peek() === '-') {
+                pos++;
+                const val = parseFactor();
+                return val === null ? null : -val;
+            }
+            if (peek() === '(') {
+                pos++;
+                const val = parseExpr();
+                if (val === null || peek() !== ')') return null;
+                pos++;
+                return val;
+            }
+            const start = pos;
+            let dotCount = 0;
+            while (pos < expr.length && ((expr[pos] >= '0' && expr[pos] <= '9') || expr[pos] === '.')) {
+                if (expr[pos] === '.') dotCount++;
+                pos++;
+            }
+            if (pos === start || dotCount > 1) return null;
+            const num = Number(expr.slice(start, pos));
+            return Number.isFinite(num) ? num : null;
+        }
+
+        const result = parseExpr();
+        if (result === null || pos !== expr.length || !Number.isFinite(result)) return null;
+        // 统一保留最多两位小数并去尾零
+        const rounded = Math.round((result + Number.EPSILON) * 100) / 100;
+        if (!Number.isFinite(rounded)) return null;
+        return String(rounded).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    }
+
+    /** 智能递增填充（支持末尾数字段如 PA03-01 -> PA03-02，保持前导零） */
+    function incrementSeriesValue(base, step) {
+        const text = String(base == null ? '' : base);
+        if (!step) return text;
+        const m = text.match(/^(.*?)(\d+)([^\d]*)$/);
+        if (!m) return text;
+        const prefix = m[1];
+        const digits = m[2];
+        const suffix = m[3];
+        const nextNum = Number(digits) + step;
+        if (!Number.isFinite(nextNum) || nextNum < 0) return text;
+        const nextStr = String(nextNum).padStart(digits.length, '0');
+        return prefix + nextStr + suffix;
+    }
+
+    /** 十进制缩放精确汇总（避免 0.1+0.2 浮点尾差） */
+    function summarizeNumericValues(values) {
+        const SCALE = 10000;
+        let count = 0;
+        let sumScaled = 0;
+        for (const raw of values) {
+            const cleaned = cleanNumericText(raw);
+            if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) continue;
+            const num = Number(cleaned);
+            if (!Number.isFinite(num)) continue;
+            count++;
+            sumScaled += Math.round(num * SCALE);
+        }
+        const sum = sumScaled / SCALE;
+        const avg = count ? Math.round((sum / count) * 100) / 100 : 0;
+        const fmt = n => String(Math.round((n + Number.EPSILON) * 10000) / 10000)
+            .replace(/(\.\d*?[1-9])0+$/, '$1')
+            .replace(/\.0+$/, '');
+        return { count, sum: fmt(sum), avg: fmt(avg), sumNumber: sum };
+    }
+
+    function normalizeHeaderLabel(text) {
+        return toHalfWidth(text).replace(/[\s*：:()（）/\\]+/g, '').toLowerCase();
+    }
+
+    function isHeaderRow(firstRow, columnDefs) {
+        if (!Array.isArray(firstRow) || !firstRow.length || !Array.isArray(columnDefs) || !columnDefs.length) {
+            return false;
+        }
+        let hits = 0;
+        let nonEmpty = 0;
+        const len = Math.min(firstRow.length, columnDefs.length);
+        for (let i = 0; i < len; i++) {
+            const raw = normalizeHeaderLabel(firstRow[i]);
+            if (!raw) continue;
+            nonEmpty++;
+            const col = columnDefs[i];
+            const aliases = [col.label || '', ...(col.headerAliases || [])].map(normalizeHeaderLabel).filter(Boolean);
+            if (aliases.some(alias => raw === alias || (raw.length >= 2 && alias.includes(raw)))) {
+                hits++;
+            }
+        }
+        if (nonEmpty === 0) return false;
+        if (nonEmpty === 1) return hits === 1;
+        return hits >= 2 && hits >= Math.ceil(nonEmpty / 2);
+    }
+
+    /**
+     * 核心粘贴规划（纯函数，不修改 DOM）：
+     * - 支持单值平铺选区、矩阵按选区整倍平铺或从左上角展开；
+     * - 跨单整行粘贴自动跳过只读/计算列；
+     * - 全块原子预校验，任一格失败返回 { ok: false, errors }。
+     */
+    function planMatrixPaste(params) {
+        const {
+            text,
+            visibleColumns,
+            startColIndex,
+            startRowIndex,
+            selectionRect,
+            isCellLocked,
+            maxTotalRows = MAX_PASTE_ROWS,
+        } = params;
+
+        let matrix = parseTsv(text);
+        if (startColIndex < 0 || startColIndex >= visibleColumns.length) {
+            return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: '请选择有效的表格单元格' }] };
+        }
+
+        const sliceCols = visibleColumns.slice(startColIndex);
+        if (matrix.length > 1 && isHeaderRow(matrix[0], sliceCols)) {
+            matrix = matrix.slice(1);
+        } else if (matrix.length === 1 && isHeaderRow(matrix[0], sliceCols)) {
+            return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: '仅复制了表头行，请包含明细数据后再粘贴' }] };
+        }
+
+        const srcRows = matrix.length;
+        const srcCols = Math.max(...matrix.map(r => r.length));
+
+        let targetRows = srcRows;
+        let targetCols = srcCols;
+        if (selectionRect && selectionRect.rows >= 1 && selectionRect.cols >= 1) {
+            const multiSelection = selectionRect.rows > 1 || selectionRect.cols > 1;
+            if (multiSelection) {
+                if (srcRows === 1 && srcCols === 1) {
+                    // 单值粘贴进框选区域 → 平铺填满整个选区
+                    targetRows = selectionRect.rows;
+                    targetCols = selectionRect.cols;
+                } else if (selectionRect.rows % srcRows === 0 && selectionRect.cols % srcCols === 0) {
+                    // 选区为剪贴板尺寸整倍数 → 平铺填满选区（同 Excel）
+                    targetRows = selectionRect.rows;
+                    targetCols = selectionRect.cols;
+                }
+            }
+        }
+
+        if (startRowIndex + targetRows > maxTotalRows) {
+            return {
+                ok: false,
+                errors: [{ row: startRowIndex + 1, col: '', message: '单据最多粘贴到 ' + maxTotalRows + ' 行，请分单录入' }]
+            };
+        }
+        if (startColIndex + targetCols > visibleColumns.length) {
+            return {
+                ok: false,
+                errors: [{
+                    row: startRowIndex + 1,
+                    col: '',
+                    message: '粘贴列数（' + targetCols + '列）超出当前位置右侧可映射列数（' + (visibleColumns.length - startColIndex) + '列），请确认起始列'
+                }]
+            };
+        }
+
+        const patches = [];
+        const errors = [];
+        let editableWrittenCount = 0;
+
+        for (let r = 0; r < targetRows; r++) {
+            const absRow = startRowIndex + r;
+            const rowPatch = { rowIndex: absRow, cells: [] };
+            const srcRow = matrix[r % srcRows];
+            for (let c = 0; c < targetCols; c++) {
+                const absCol = startColIndex + c;
+                const colDef = visibleColumns[absCol];
+                const rawCell = c < srcRow.length ? srcRow[c % srcRow.length] : '';
+                // 只读列 / 计算列自动跳过（支持跨单整行复制无缝贴入）
+                if (!colDef || colDef.readonly) continue;
+                if (typeof isCellLocked === 'function' && isCellLocked(absRow, colDef)) {
+                    // 若只粘了这一锁定列则提示拒绝；多列整行复制时跳过锁定列防止篡改来源行
+                    if (targetCols === 1) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」受来源单据锁定，不允许修改'
+                        });
+                    }
+                    continue;
+                }
+
+                let processed = String(rawCell == null ? '' : rawCell).trim();
+                if (processed.startsWith('=') && (colDef.type === 'number' || colDef.allowFormula)) {
+                    const evalResult = evaluateSimpleFormula(processed);
+                    if (evalResult === null) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」算式格式无效：' + processed
+                        });
+                        continue;
+                    }
+                    processed = evalResult;
+                }
+
+                if (colDef.type === 'number') {
+                    const check = validateNumber(processed, colDef.numberRule || 'positive');
+                    if (!check.ok) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + check.error
+                        });
+                        continue;
+                    }
+                    processed = check.value;
+                } else if (colDef.type === 'date') {
+                    const check = cleanDateText(processed);
+                    if (!check.ok) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + check.error
+                        });
+                        continue;
+                    }
+                    processed = check.value;
+                } else if (colDef.type === 'boolean') {
+                    const check = cleanBooleanText(processed);
+                    if (!check.ok) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + check.error
+                        });
+                        continue;
+                    }
+                    processed = check.value;
+                } else {
+                    if (colDef.maxLength && processed.length > colDef.maxLength) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」超过 ' + colDef.maxLength + ' 字符'
+                        });
+                        continue;
+                    }
+                }
+
+                rowPatch.cells.push({ colIndex: absCol, colDef, value: processed });
+                editableWrittenCount++;
+            }
+            if (rowPatch.cells.length) patches.push(rowPatch);
+        }
+
+        if (errors.length) {
+            return { ok: false, errors };
+        }
+        if (editableWrittenCount === 0) {
+            return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: '目标区域均为只读或锁定列，未写入内容' }] };
+        }
+        return { ok: true, patches, targetRows, targetCols };
+    }
+
+    // -------------------- 2. DOM 外挂引擎（浏览器运行期） --------------------
+
+    function notify(msg, type) {
+        if (typeof root.showToast === 'function') {
+            root.showToast(msg, type || 'info');
+        }
+    }
+
+    function hasVisibleDropdown(doc) {
+        const selectors = [
+            '.material-dropdown',
+            '.contract-dropdown',
+            '.quick-select-dropdown',
+            '.quick-select-panel',
+            '.autocomplete-dropdown',
+            '[role="listbox"]'
+        ];
+        const nodes = doc.querySelectorAll(selectors.join(','));
+        for (const el of nodes) {
+            if (!el || !el.isConnected) continue;
+            if (el.hidden) continue;
+            const style = el.style ? el.style.display : '';
+            if (style === 'none') continue;
+            if (style === 'block' || style === 'flex' || el.classList.contains('show') || el.classList.contains('open')) {
+                return true;
+            }
+            if (typeof el.getClientRects === 'function' && el.getClientRects().length > 0 && el.offsetHeight > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function isElementVisible(el) {
+        if (!el || el.hidden || el.classList.contains('d-none')) return false;
+        if (el.style && el.style.display === 'none') return false;
+        if (typeof root.getComputedStyle === 'function') {
+            try {
+                if (root.getComputedStyle(el).display === 'none') return false;
+            } catch (_e) { /* 忽略离屏节点异常 */ }
+        }
+        return true;
+    }
+
+    function attach(config) {
+        const doc = config.document || root.document;
+        const table = typeof config.table === 'string' ? doc.getElementById(config.table) : config.table;
+        if (!table) return null;
+        if (table._wmsDocumentGridInstance) {
+            table._wmsDocumentGridInstance.destroy();
+        }
+        const body = config.bodyId ? doc.getElementById(config.bodyId) : table.tBodies[0];
+        if (!body) return null;
+
+        const readonlyMode = !!config.readonly;
+        const colMap = new Map();
+        (config.columns || []).forEach(c => colMap.set(c.key, c));
+
+        // 标记已由统一引擎接管，供旧监听器安全让权防双触发
+        table.dataset.documentGridActive = '1';
+        body.dataset.documentGridActive = '1';
+
+        const listeners = [];
+        function on(target, type, fn, opts) {
+            target.addEventListener(type, fn, opts);
+            listeners.push({ target, type, fn, opts });
+        }
+
+        let anchor = null;      // { rowIdx, colKey }
+        let focusEnd = null;    // { rowIdx, colKey }
+        let selectedCells = []; // TD 数组
+        let selectionRect = null; // { r1, r2, c1, c2, rows, cols }
+        let draggingSelect = false;
+        let draggingFill = false;
+        let fillPreviewCells = [];
+        let fillTargetRect = null;
+        let busyLookup = false;
+        let revision = 0;
+        let cellBeforeEditValue = new WeakMap();
+
+        const undoStack = [];
+        const redoStack = [];
+        let statusBarEl = null;
+        let contextMenuEl = null;
+        let fillHandleEl = null;
+
+        const bumpRevision = () => { revision++; };
+
+        function isEnabled() {
+            if (readonlyMode) return false;
+            return typeof config.enabled === 'function' ? !!config.enabled() : true;
+        }
+
+        function getRows() {
+            return Array.from(body.rows);
+        }
+
+        function getVisibleColumns(row) {
+            const refRow = row || body.rows[0] || (table.tHead && table.tHead.rows[0]);
+            if (!refRow) return [];
+            const cols = [];
+            Array.from(refRow.cells).forEach(cell => {
+                const key = cell.dataset ? cell.dataset.columnKey : '';
+                if (!key || key === 'row_no' || key === 'actions') return;
+                if (!isElementVisible(cell)) return;
+                const def = colMap.get(key);
+                if (def) {
+                    cols.push(def);
+                } else {
+                    // 未显式声明的可见列按只读列处理（保证跨单复制不丢列、跨单粘贴自动跳过）
+                    const th = table.tHead ? table.tHead.querySelector('th[data-column-key="' + key + '"]') : null;
+                    cols.push({
+                        key,
+                        label: th ? th.textContent.trim() : key,
+                        readonly: true,
+                    });
+                }
+            });
+            return cols;
+        }
+
+        function getCell(row, colKey) {
+            if (!row) return null;
+            return row.querySelector('td[data-column-key="' + colKey + '"]');
+        }
+
+        function getControl(cell, colDef) {
+            if (!cell) return null;
+            if (colDef && colDef.selector) {
+                const found = cell.querySelector(colDef.selector);
+                if (found) return found;
+            }
+            return cell.querySelector('input, select, textarea');
+        }
+
+        function readCellValue(row, colDef) {
+            const cell = getCell(row, colDef.key);
+            if (!cell) return '';
+            if (typeof colDef.getValue === 'function') return String(colDef.getValue(row, cell) ?? '');
+            const ctrl = getControl(cell, colDef);
+            if (!ctrl) {
+                return cell.textContent.replace(/[¥￥]/g, '').trim();
+            }
+            if (ctrl.type === 'checkbox') return ctrl.checked ? '是' : '否';
+            return String(ctrl.value ?? '');
+        }
+
+        function isRowUsed(row) {
+            const cols = getVisibleColumns(row);
+            return cols.some(c => {
+                if (c.readonly) return false;
+                const val = readCellValue(row, c).trim();
+                return val !== '' && val !== '0' && val !== '0.00' && val !== '否';
+            });
+        }
+
+        function isCellLocked(rowIdx, colDef) {
+            if (readonlyMode || !colDef || colDef.readonly) return true;
+            const row = body.rows[rowIdx];
+            if (!row) return false;
+            if (typeof config.isCellLocked === 'function' && config.isCellLocked(row, colDef)) {
+                return true;
+            }
+            const cell = getCell(row, colDef.key);
+            const ctrl = getControl(cell, colDef);
+            if (!ctrl) return true;
+            if (ctrl.readOnly || ctrl.disabled) return true;
+            return false;
+        }
+
+        function hideContextMenu() {
+            if (contextMenuEl) {
+                contextMenuEl.remove();
+                contextMenuEl = null;
+            }
+        }
+
+        function clearFillPreview() {
+            fillPreviewCells.forEach(td => td.classList.remove('doc-grid-cell-fill-preview'));
+            fillPreviewCells = [];
+            fillTargetRect = null;
+        }
+
+        function removeFillHandle() {
+            if (fillHandleEl && fillHandleEl.parentNode) {
+                fillHandleEl.remove();
+            }
+            fillHandleEl = null;
+        }
+
+        function updateStatusBar() {
+            if (selectedCells.length < 2) {
+                if (statusBarEl) {
+                    statusBarEl.remove();
+                    statusBarEl = null;
+                }
+                return;
+            }
+            const values = [];
+            selectedCells.forEach(td => {
+                const row = td.closest('tr');
+                const key = td.dataset.columnKey;
+                const def = colMap.get(key) || { key, readonly: true };
+                values.push(readCellValue(row, def));
+            });
+            const summary = summarizeNumericValues(values);
+            if (!statusBarEl) {
+                statusBarEl = doc.createElement('div');
+                statusBarEl.className = 'doc-grid-status-bar';
+                doc.body.appendChild(statusBarEl);
+            }
+            let html = '<span>已选 <strong>' + selectedCells.length + '</strong> 格</span>';
+            if (summary.count > 0) {
+                html += '<span>数值 <strong>' + summary.count + '</strong></span>' +
+                    '<span>求和 <strong>' + summary.sum + '</strong></span>' +
+                    '<span>平均 <strong>' + summary.avg + '</strong></span>';
+            }
+            statusBarEl.innerHTML = html;
+        }
+
+        function renderFillHandle() {
+            removeFillHandle();
+            if (!isEnabled() || !selectionRect || !selectedCells.length) return;
+            const rows = getRows();
+            const lastRow = rows[selectionRect.r2];
+            if (!lastRow) return;
+            const cols = getVisibleColumns(lastRow);
+            const lastCol = cols[selectionRect.c2];
+            if (!lastCol) return;
+            const cornerCell = getCell(lastRow, lastCol.key);
+            if (!cornerCell) return;
+            fillHandleEl = doc.createElement('div');
+            fillHandleEl.className = 'doc-grid-fill-handle';
+            fillHandleEl.title = '拖动填充（向下/向右复制或序号递增）';
+            cornerCell.appendChild(fillHandleEl);
+        }
+
+        function clearSelection() {
+            selectedCells.forEach(td => {
+                td.classList.remove('doc-grid-cell-selected', 'doc-grid-cell-anchor');
+            });
+            selectedCells = [];
+            selectionRect = null;
+            anchor = null;
+            focusEnd = null;
+            removeFillHandle();
+            updateStatusBar();
+        }
+
+        function applyRectSelection(r1, c1, r2, c2) {
+            const rows = getRows();
+            if (!rows.length) { clearSelection(); return; }
+            const cols = getVisibleColumns(rows[0]);
+            if (!cols.length) { clearSelection(); return; }
+            const minR = Math.max(0, Math.min(r1, r2));
+            const maxR = Math.min(rows.length - 1, Math.max(r1, r2));
+            const minC = Math.max(0, Math.min(c1, c2));
+            const maxC = Math.min(cols.length - 1, Math.max(c1, c2));
+
+            selectedCells.forEach(td => td.classList.remove('doc-grid-cell-selected', 'doc-grid-cell-anchor'));
+            selectedCells = [];
+            for (let r = minR; r <= maxR; r++) {
+                for (let c = minC; c <= maxC; c++) {
+                    const td = getCell(rows[r], cols[c].key);
+                    if (td) {
+                        td.classList.add('doc-grid-cell-selected');
+                        selectedCells.push(td);
+                    }
+                }
+            }
+            if (anchor && rows[anchor.rowIdx]) {
+                const anchorTd = getCell(rows[anchor.rowIdx], anchor.colKey);
+                if (anchorTd) anchorTd.classList.add('doc-grid-cell-anchor');
+            }
+            selectionRect = {
+                r1: minR, r2: maxR, c1: minC, c2: maxC,
+                rows: maxR - minR + 1, cols: maxC - minC + 1
+            };
+            renderFillHandle();
+            updateStatusBar();
+        }
+
+        function highlightErrorCell(rowIdx, colIdx) {
+            const rows = getRows();
+            const row = rows[rowIdx];
+            if (!row) return;
+            const cols = getVisibleColumns(row);
+            const col = cols[colIdx];
+            if (!col) return;
+            const td = getCell(row, col.key);
+            if (!td) return;
+            td.classList.add('doc-grid-cell-error');
+            if (typeof td.scrollIntoView === 'function') {
+                td.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            setTimeout(() => td.classList.remove('doc-grid-cell-error'), 3000);
+        }
+
+        // -------------------- 3. 撤销 / 重做快照栈 --------------------
+
+        function captureSnapshot() {
+            const rows = getRows();
+            return rows.map(row => {
+                const cols = getVisibleColumns(row);
+                const values = {};
+                cols.forEach(col => {
+                    if (col.readonly) return;
+                    const cell = getCell(row, col.key);
+                    const ctrl = getControl(cell, col);
+                    if (!ctrl) return;
+                    values[col.key] = ctrl.type === 'checkbox' ? !!ctrl.checked : ctrl.value;
+                });
+                const extra = typeof config.captureRowMeta === 'function' ? config.captureRowMeta(row) : null;
+                return {
+                    materialId: row.dataset ? (row.dataset.materialId || '') : '',
+                    counted: row.dataset ? row.dataset.counted : undefined,
+                    values,
+                    extra
+                };
+            });
+        }
+
+        function pushUndo(snapshot) {
+            undoStack.push(snapshot);
+            if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+            redoStack.length = 0;
+        }
+
+        function restoreSnapshot(snapshot) {
+            if (!Array.isArray(snapshot) || !snapshot.length) return;
+            // 调整行数至快照行数
+            while (body.rows.length < snapshot.length) {
+                if (typeof config.createRow === 'function') config.createRow();
+                else break;
+            }
+            while (body.rows.length > snapshot.length && body.rows.length > 1) {
+                body.rows[body.rows.length - 1].remove();
+            }
+            snapshot.forEach((snapRow, idx) => {
+                const row = body.rows[idx];
+                if (!row) return;
+                const cols = getVisibleColumns(row);
+                if (row.dataset) {
+                    row.dataset.materialId = snapRow.materialId || '';
+                    if (snapRow.counted !== undefined) row.dataset.counted = snapRow.counted;
+                }
+                const codeCol = cols.find(c => c.key === 'material_code');
+                const codeVal = codeCol ? (snapRow.values.material_code || '') : '';
+                if (codeCol && typeof config.restoreMaterialCode === 'function') {
+                    config.restoreMaterialCode(row, codeVal, snapRow);
+                }
+                cols.forEach(col => {
+                    if (col.readonly) return;
+                    if (!(col.key in snapRow.values)) return;
+                    if (col.key === 'material_code' && typeof config.restoreMaterialCode === 'function') return;
+                    const cell = getCell(row, col.key);
+                    const ctrl = getControl(cell, col);
+                    if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                    if (ctrl.type === 'checkbox') ctrl.checked = !!snapRow.values[col.key];
+                    else ctrl.value = snapRow.values[col.key];
+                });
+                if (typeof config.restoreRowMeta === 'function' && snapRow.extra) {
+                    config.restoreRowMeta(row, snapRow.extra);
+                }
+                if (typeof config.recalcRow === 'function') config.recalcRow(row);
+            });
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            markFormDirty();
+            bumpRevision();
+        }
+
+        function markFormDirty() {
+            const form = table.closest('form');
+            if (form) form.dataset.modified = 'true';
+        }
+
+        function performUndo() {
+            if (!isEnabled() || !undoStack.length) return false;
+            const current = captureSnapshot();
+            const prev = undoStack.pop();
+            redoStack.push(current);
+            restoreSnapshot(prev);
+            notify('已撤销上一步表格操作', 'info');
+            return true;
+        }
+
+        function performRedo() {
+            if (!isEnabled() || !redoStack.length) return false;
+            const current = captureSnapshot();
+            const next = redoStack.pop();
+            undoStack.push(current);
+            restoreSnapshot(next);
+            notify('已重做表格操作', 'info');
+            return true;
+        }
+
+        // -------------------- 4. 写入与应用补丁（复用页面原有回调） --------------------
+
+        async function lookupMaterialsIfNeeded(patches) {
+            if (typeof config.lookupMaterials !== 'function') {
+                return { ok: true, map: new Map() };
+            }
+            const codes = [];
+            const codeLocations = [];
+            patches.forEach(rp => {
+                rp.cells.forEach(c => {
+                    if (c.colDef.key === 'material_code' && c.value) {
+                        codes.push(c.value);
+                        codeLocations.push({ code: c.value, row: rp.rowIndex + 1, colIndex: c.colIndex });
+                    }
+                });
+            });
+            if (!codes.length) return { ok: true, map: new Map() };
+            if (typeof config.beforeMaterialLookup === 'function') {
+                const preErr = config.beforeMaterialLookup();
+                if (preErr) return { ok: false, error: preErr };
+            }
+            const uniqueCodes = [...new Set(codes)];
+            const found = await config.lookupMaterials(uniqueCodes, MATERIAL_LOOKUP_BATCH);
+            if (!(found instanceof Map)) {
+                return { ok: false, error: '物料查询结果无效，请重试' };
+            }
+            if (!config.allowUnknownMaterialCode) {
+                const missing = codeLocations.filter(item => !found.has(item.code));
+                if (missing.length) {
+                    const summary = missing.slice(0, 5)
+                        .map(item => '第 ' + item.row + ' 行 ' + item.code)
+                        .join('、') + (missing.length > 5 ? ' 等共 ' + missing.length + ' 项' : '');
+                    return {
+                        ok: false,
+                        error: '物料不存在或已停用：' + summary,
+                        firstError: { rowIdx: missing[0].row - 1, colIdx: missing[0].colIndex }
+                    };
+                }
+            }
+            return { ok: true, map: found };
+        }
+
+        function applyPatchesToDom(patches, materialMap) {
+            const snapshot = captureSnapshot();
+            let maxRowIndex = 0;
+            patches.forEach(rp => { if (rp.rowIndex > maxRowIndex) maxRowIndex = rp.rowIndex; });
+            while (body.rows.length <= maxRowIndex) {
+                if (typeof config.createRow === 'function') config.createRow();
+                else break;
+            }
+            patches.forEach(rp => {
+                const row = body.rows[rp.rowIndex];
+                if (!row) return;
+                // 先处理物料编码列（确保后续覆盖数量/单价不被主档默认值冲掉！）
+                const codeCell = rp.cells.find(c => c.colDef.key === 'material_code');
+                if (codeCell) {
+                    const codeVal = codeCell.value;
+                    if (!codeVal) {
+                        if (typeof config.clearMaterial === 'function') config.clearMaterial(row);
+                        else {
+                            const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
+                            if (ctrl) ctrl.value = '';
+                        }
+                    } else {
+                        const mat = materialMap.get(codeVal);
+                        if (mat && typeof config.fillMaterial === 'function') {
+                            config.fillMaterial(row, mat);
+                        } else if (typeof config.setRawMaterialCode === 'function') {
+                            config.setRawMaterialCode(row, codeVal);
+                        } else {
+                            const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
+                            if (ctrl) ctrl.value = codeVal;
+                        }
+                    }
+                }
+                rp.cells.forEach(c => {
+                    if (c.colDef.key === 'material_code') return;
+                    const cell = getCell(row, c.colDef.key);
+                    const ctrl = getControl(cell, c.colDef);
+                    if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                    if (typeof c.colDef.setValue === 'function') {
+                        c.colDef.setValue(row, cell, ctrl, c.value);
+                    } else if (ctrl.type === 'checkbox') {
+                        ctrl.checked = !!c.value;
+                    } else {
+                        ctrl.value = c.value;
+                    }
+                    if (c.colDef.key === 'actual_stock' && row.dataset) {
+                        row.dataset.counted = String(c.value !== '');
+                    }
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+                if (typeof config.afterRowPatch === 'function') {
+                    config.afterRowPatch(row, rp.cells);
+                }
+                if (typeof config.recalcRow === 'function') config.recalcRow(row);
+            });
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            markFormDirty();
+            pushUndo(snapshot);
+            bumpRevision();
+        }
+
+        async function executePaste(text, startCell) {
+            if (!isEnabled()) return false;
+            if (busyLookup) {
+                notify('正在查询物料档案，请稍候再粘贴', 'info');
+                return false;
+            }
+            const row = startCell.closest('tr');
+            const rows = getRows();
+            const startRowIdx = rows.indexOf(row);
+            const cols = getVisibleColumns(row);
+            const startColIdx = cols.findIndex(c => c.key === startCell.dataset.columnKey);
+            if (startRowIdx < 0 || startColIdx < 0) return false;
+
+            // 产品入库五列特例兼容：从 box_no 粘贴 5 列时映射到 [box_no, material_name, spec, unit, quantity]
+            let effectiveCols = cols;
+            let effectiveStartCol = startColIdx;
+            if (typeof config.resolvePasteColumns === 'function') {
+                const custom = config.resolvePasteColumns(text, cols, startColIdx);
+                if (custom && Array.isArray(custom.columns)) {
+                    effectiveCols = custom.columns;
+                    effectiveStartCol = custom.startColIndex;
+                }
+            }
+
+            const rectForPlan = selectionRect &&
+                startRowIdx === selectionRect.r1 &&
+                startColIdx === selectionRect.c1
+                ? { rows: selectionRect.rows, cols: selectionRect.cols }
+                : null;
+
+            const plan = planMatrixPaste({
+                text,
+                visibleColumns: effectiveCols,
+                startColIndex: effectiveStartCol,
+                startRowIndex: startRowIdx,
+                selectionRect: rectForPlan,
+                isCellLocked: (rIdx, colDef) => isCellLocked(rIdx, colDef),
+                maxTotalRows: MAX_PASTE_ROWS
+            });
+
+            if (!plan.ok) {
+                const top = plan.errors.slice(0, 5).map(e => e.message).join('；') +
+                    (plan.errors.length > 5 ? ' 等共 ' + plan.errors.length + ' 处错误' : '');
+                notify('粘贴未执行：' + top, 'warning');
+                if (plan.errors[0] && typeof plan.errors[0].colIndex === 'number') {
+                    highlightErrorCell(plan.errors[0].row - 1, plan.errors[0].colIndex);
+                }
+                return false;
+            }
+
+            const ticket = revision;
+            const contextSnapshot = typeof config.captureContext === 'function' ? config.captureContext() : null;
+            busyLookup = true;
+            try {
+                const lookup = await lookupMaterialsIfNeeded(plan.patches);
+                if (!body.isConnected || revision !== ticket || !isEnabled() ||
+                    (typeof config.contextUnchanged === 'function' && !config.contextUnchanged(contextSnapshot))) {
+                    notify('页面状态或仓库已变化，请核对后重新粘贴', 'warning');
+                    return false;
+                }
+                if (!lookup.ok) {
+                    notify(lookup.error, 'danger');
+                    if (lookup.firstError) {
+                        highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colIdx);
+                    }
+                    return false;
+                }
+                applyPatchesToDom(plan.patches, lookup.map);
+                // 选中刚粘贴的区域便于核对或立即 Ctrl+Z
+                const endR = Math.min(body.rows.length - 1, startRowIdx + plan.targetRows - 1);
+                const endC = Math.min(cols.length - 1, startColIdx + plan.targetCols - 1);
+                anchor = { rowIdx: startRowIdx, colKey: cols[startColIdx].key };
+                focusEnd = { rowIdx: endR, colKey: cols[endC].key };
+                applyRectSelection(startRowIdx, startColIdx, endR, endC);
+                notify('已粘贴 ' + plan.patches.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
+                return true;
+            } catch (err) {
+                notify('粘贴失败：' + (err && err.message ? err.message : '网络异常'), 'danger');
+                return false;
+            } finally {
+                busyLookup = false;
+            }
+        }
+
+        function clearSelectedCells() {
+            if (!isEnabled() || !selectedCells.length) return false;
+            const snapshot = captureSnapshot();
+            let changed = 0;
+            const touchedRows = new Set();
+            selectedCells.forEach(td => {
+                const row = td.closest('tr');
+                const rowIdx = getRows().indexOf(row);
+                const colDef = colMap.get(td.dataset.columnKey);
+                if (!colDef || isCellLocked(rowIdx, colDef)) return;
+                const ctrl = getControl(td, colDef);
+                if (!ctrl) return;
+                if (colDef.key === 'material_code' && typeof config.clearMaterial === 'function') {
+                    if (ctrl.value) {
+                        config.clearMaterial(row);
+                        changed++;
+                        touchedRows.add(row);
+                    }
+                    return;
+                }
+                if (ctrl.type === 'checkbox') {
+                    if (ctrl.checked) { ctrl.checked = false; changed++; touchedRows.add(row); }
+                } else if (ctrl.value !== '') {
+                    ctrl.value = '';
+                    if (colDef.key === 'actual_stock' && row.dataset) row.dataset.counted = 'false';
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    changed++;
+                    touchedRows.add(row);
+                }
+            });
+            if (!changed) return false;
+            touchedRows.forEach(row => {
+                if (typeof config.recalcRow === 'function') config.recalcRow(row);
+            });
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            markFormDirty();
+            pushUndo(snapshot);
+            bumpRevision();
+            notify('已清空 ' + changed + ' 个单元格（可按 Ctrl+Z 撤销）', 'info');
+            return true;
+        }
+
+        async function fillSelection(direction, seriesIncrement) {
+            if (!isEnabled() || !selectionRect) return false;
+            const { r1, r2, c1, c2 } = selectionRect;
+            if (direction === 'down' && r2 <= r1) return false;
+            if (direction === 'right' && c2 <= c1) return false;
+            const rows = getRows();
+            const cols = getVisibleColumns(rows[r1]);
+            const patches = [];
+            if (direction === 'down') {
+                for (let r = r1 + 1; r <= r2; r++) {
+                    const rowPatch = { rowIndex: r, cells: [] };
+                    for (let c = c1; c <= c2; c++) {
+                        const colDef = cols[c];
+                        if (!colDef || isCellLocked(r, colDef)) continue;
+                        const baseVal = readCellValue(rows[r1], colDef);
+                        const nextVal = seriesIncrement && colDef.type !== 'number' && colDef.type !== 'date' && colDef.type !== 'boolean'
+                            ? incrementSeriesValue(baseVal, r - r1)
+                            : (colDef.type === 'boolean' ? cleanBooleanText(baseVal).value : baseVal);
+                        rowPatch.cells.push({ colIndex: c, colDef, value: nextVal });
+                    }
+                    if (rowPatch.cells.length) patches.push(rowPatch);
+                }
+            } else {
+                for (let r = r1; r <= r2; r++) {
+                    const rowPatch = { rowIndex: r, cells: [] };
+                    const baseCol = cols[c1];
+                    const baseVal = readCellValue(rows[r], baseCol);
+                    for (let c = c1 + 1; c <= c2; c++) {
+                        const colDef = cols[c];
+                        if (!colDef || isCellLocked(r, colDef)) continue;
+                        if (colDef.type === 'number') {
+                            const check = validateNumber(baseVal, colDef.numberRule || 'positive');
+                            if (!check.ok) continue;
+                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
+                        } else if (colDef.type === 'date') {
+                            const check = cleanDateText(baseVal);
+                            if (!check.ok) continue;
+                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
+                        } else if (colDef.type === 'boolean') {
+                            const check = cleanBooleanText(baseVal);
+                            if (!check.ok) continue;
+                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
+                        } else {
+                            rowPatch.cells.push({ colIndex: c, colDef, value: baseVal });
+                        }
+                    }
+                    if (rowPatch.cells.length) patches.push(rowPatch);
+                }
+            }
+            if (!patches.length) return false;
+            const lookup = await lookupMaterialsIfNeeded(patches);
+            if (!lookup.ok) {
+                notify(lookup.error, 'danger');
+                return false;
+            }
+            applyPatchesToDom(patches, lookup.map);
+            notify('已填充完成（可按 Ctrl+Z 撤销）', 'success');
+            return true;
+        }
+
+        function getSelectedTsv() {
+            if (!selectionRect) return '';
+            const rows = getRows();
+            const out = [];
+            for (let r = selectionRect.r1; r <= selectionRect.r2; r++) {
+                const row = rows[r];
+                if (!row) continue;
+                const cols = getVisibleColumns(row);
+                const line = [];
+                for (let c = selectionRect.c1; c <= selectionRect.c2; c++) {
+                    const colDef = cols[c];
+                    if (!colDef) continue;
+                    line.push(readCellValue(row, colDef));
+                }
+                out.push(line);
+            }
+            return toTsv(out);
+        }
+
+        function writeClipboardFallback(text) {
+            const ta = doc.createElement('textarea');
+            const prev = doc.activeElement;
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+            doc.body.appendChild(ta);
+            let ok = false;
+            try {
+                ta.select();
+                ok = doc.execCommand('copy') === true;
+            } catch (_e) { ok = false; }
+            ta.remove();
+            if (prev && typeof prev.focus === 'function') prev.focus();
+            return ok;
+        }
+
+        async function copySelectionToClipboard() {
+            const tsv = getSelectedTsv();
+            if (!tsv) return false;
+            let ok = false;
+            try {
+                if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+                    await root.navigator.clipboard.writeText(tsv);
+                    ok = true;
+                }
+            } catch (_e) { ok = false; }
+            if (!ok) ok = writeClipboardFallback(tsv);
+            if (ok) notify('已复制选中区域（可直接粘贴到 Excel 或其他单据）', 'success');
+            else notify('复制失败，请按 Ctrl+C 重试', 'warning');
+            return ok;
+        }
+
+        function focusCell(rowIdx, colIdx, selectAll) {
+            const rows = getRows();
+            if (rowIdx < 0 || rowIdx >= rows.length) return;
+            const cols = getVisibleColumns(rows[rowIdx]);
+            if (colIdx < 0 || colIdx >= cols.length) return;
+            const td = getCell(rows[rowIdx], cols[colIdx].key);
+            if (!td) return;
+            anchor = { rowIdx, colKey: cols[colIdx].key };
+            focusEnd = { rowIdx, colKey: cols[colIdx].key };
+            applyRectSelection(rowIdx, colIdx, rowIdx, colIdx);
+            const ctrl = getControl(td, cols[colIdx]);
+            if (ctrl && typeof ctrl.focus === 'function') {
+                ctrl.focus();
+                if (selectAll && typeof ctrl.select === 'function' && ctrl.type !== 'checkbox') {
+                    ctrl.select();
+                }
+            }
+        }
+
+        function findNextEditableCol(row, startColIdx, delta) {
+            const cols = getVisibleColumns(row);
+            const rowIdx = getRows().indexOf(row);
+            for (let c = startColIdx + delta; c >= 0 && c < cols.length; c += delta) {
+                if (!isCellLocked(rowIdx, cols[c])) return c;
+            }
+            return -1;
+        }
+
+        // -------------------- 5. 行级操作（右键菜单） --------------------
+
+        function insertRowRelative(refRow, offset) {
+            if (!isEnabled() || typeof config.createRow !== 'function') return;
+            const snapshot = captureSnapshot();
+            const newRow = config.createRow();
+            if (newRow && refRow) {
+                const target = offset === 0 ? refRow : refRow.nextElementSibling;
+                if (target && body.contains(target)) body.insertBefore(newRow, target);
+            }
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            markFormDirty();
+            pushUndo(snapshot);
+            bumpRevision();
+        }
+
+        function duplicateRow(refRow) {
+            if (!isEnabled() || !refRow || typeof config.createRow !== 'function') return;
+            const snapshot = captureSnapshot();
+            const newRow = config.createRow();
+            if (!newRow) return;
+            if (refRow.nextElementSibling) body.insertBefore(newRow, refRow.nextElementSibling);
+            const cols = getVisibleColumns(refRow);
+            const codeVal = readCellValue(refRow, { key: 'material_code' });
+            if (codeVal && typeof config.restoreMaterialCode === 'function') {
+                config.restoreMaterialCode(newRow, codeVal, { materialId: refRow.dataset ? refRow.dataset.materialId : '' });
+            }
+            cols.forEach(col => {
+                if (col.readonly || col.key === 'material_code') return;
+                const val = readCellValue(refRow, col);
+                const cell = getCell(newRow, col.key);
+                const ctrl = getControl(cell, col);
+                if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                if (ctrl.type === 'checkbox') ctrl.checked = (val === '是');
+                else ctrl.value = val;
+            });
+            if (typeof config.recalcRow === 'function') config.recalcRow(newRow);
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            markFormDirty();
+            pushUndo(snapshot);
+            bumpRevision();
+        }
+
+        function deleteSelectedRows() {
+            if (!isEnabled() || !selectionRect) return;
+            const rows = getRows();
+            const toDelete = rows.slice(selectionRect.r1, selectionRect.r2 + 1);
+            if (!toDelete.length) return;
+            const snapshot = captureSnapshot();
+            toDelete.forEach(r => r.remove());
+            const minRows = Math.max(1, config.minRows || 1);
+            while (body.rows.length < minRows && typeof config.createRow === 'function') {
+                config.createRow();
+            }
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            markFormDirty();
+            pushUndo(snapshot);
+            bumpRevision();
+            clearSelection();
+            notify('已删除 ' + toDelete.length + ' 行（可按 Ctrl+Z 撤销）', 'info');
+        }
+
+        function showContextMenu(x, y, targetCell) {
+            hideContextMenu();
+            if (!isEnabled()) return;
+            const menu = doc.createElement('div');
+            menu.className = 'doc-grid-context-menu';
+            const row = targetCell.closest('tr');
+            const items = [
+                { label: '复制选区', shortcut: 'Ctrl+C', action: () => copySelectionToClipboard() },
+                {
+                    label: '剪切选区', shortcut: 'Ctrl+X',
+                    action: async () => { if (await copySelectionToClipboard()) clearSelectedCells(); }
+                },
+                {
+                    label: '粘贴', shortcut: 'Ctrl+V',
+                    action: async () => {
+                        try {
+                            if (!root.navigator?.clipboard?.readText) throw new Error('no-api');
+                            const text = await root.navigator.clipboard.readText();
+                            await executePaste(text, targetCell);
+                        } catch (_e) {
+                            notify('请直接按 Ctrl+V 粘贴（浏览器限制右键读取剪贴板）', 'info');
+                        }
+                    }
+                },
+                { sep: true },
+                { label: '向下填充', shortcut: 'Ctrl+D', disabled: !selectionRect || selectionRect.rows < 2, action: () => fillSelection('down', false) },
+                { label: '向右填充', shortcut: 'Ctrl+R', disabled: !selectionRect || selectionRect.cols < 2, action: () => fillSelection('right', false) },
+                { label: '清空选中单元格', shortcut: 'Delete', action: () => clearSelectedCells() },
+                { sep: true },
+                { label: '在上方插入空行', action: () => insertRowRelative(row, 0) },
+                { label: '在下方插入空行', action: () => insertRowRelative(row, 1) },
+                { label: '复制当前行', action: () => duplicateRow(row) },
+                { label: '删除选中行', danger: true, action: () => deleteSelectedRows() },
+                { sep: true },
+                { label: '撤销', shortcut: 'Ctrl+Z', disabled: !undoStack.length, action: () => performUndo() },
+                { label: '重做', shortcut: 'Ctrl+Y', disabled: !redoStack.length, action: () => performRedo() }
+            ];
+            items.forEach(item => {
+                if (item.sep) {
+                    const sep = doc.createElement('div');
+                    sep.className = 'doc-grid-context-sep';
+                    menu.appendChild(sep);
+                    return;
+                }
+                const btn = doc.createElement('button');
+                btn.type = 'button';
+                btn.className = 'doc-grid-context-item' + (item.danger ? ' doc-grid-context-danger' : '');
+                btn.disabled = !!item.disabled;
+                btn.innerHTML = '<span>' + item.label + '</span>' +
+                    (item.shortcut ? '<span class="shortcut">' + item.shortcut + '</span>' : '');
+                btn.addEventListener('click', () => {
+                    hideContextMenu();
+                    item.action();
+                });
+                menu.appendChild(btn);
+            });
+            doc.body.appendChild(menu);
+            const rect = menu.getBoundingClientRect();
+            const left = Math.min(x, root.innerWidth - rect.width - 8);
+            const top = Math.min(y, root.innerHeight - rect.height - 8);
+            menu.style.left = Math.max(8, left) + 'px';
+            menu.style.top = Math.max(8, top) + 'px';
+            contextMenuEl = menu;
+        }
+
+        // -------------------- 6. 绑定全部 DOM 事件 --------------------
+
+        on(table, 'pointerdown', event => {
+            try {
+                if (event.button === 2) return; // 右键交由 contextmenu
+                hideContextMenu();
+                if (fillHandleEl && event.target === fillHandleEl) {
+                    event.preventDefault();
+                    draggingFill = true;
+                    table.classList.add('doc-grid-selecting');
+                    return;
+                }
+                const cell = event.target.closest('td, th');
+                if (!cell || event.target.closest('button, a, .col-resize, .resize-handle, .material-dropdown')) return;
+                const rows = getRows();
+                if (!rows.length) return;
+                const key = cell.dataset.columnKey;
+                const cols = getVisibleColumns(rows[0]);
+
+                // 1) 点击表头选整列（仅有效数据行，支持 Shift 扩选多列）
+                if (cell.tagName === 'TH' && key && key !== 'row_no' && key !== 'actions') {
+                    const colIdx = cols.findIndex(c => c.key === key);
+                    if (colIdx < 0) return;
+                    const lastUsed = rows.reduce((acc, r, idx) => isRowUsed(r) ? idx : acc, 0);
+                    if (event.shiftKey && anchor) {
+                        const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                        if (anchorC >= 0) {
+                            applyRectSelection(0, anchorC, lastUsed, colIdx);
+                            return;
+                        }
+                    }
+                    anchor = { rowIdx: 0, colKey: key };
+                    focusEnd = { rowIdx: lastUsed, colKey: key };
+                    applyRectSelection(0, colIdx, lastUsed, colIdx);
+                    return;
+                }
+
+                const row = cell.closest('tr');
+                if (!body.contains(row)) return;
+                const rowIdx = rows.indexOf(row);
+
+                // 2) 点击序号选整行（支持 Shift 扩选多行）
+                if (key === 'row_no') {
+                    if (!cols.length) return;
+                    event.preventDefault();
+                    if (event.shiftKey && anchor) {
+                        applyRectSelection(anchor.rowIdx, 0, rowIdx, cols.length - 1);
+                    } else {
+                        anchor = { rowIdx, colKey: cols[0].key };
+                        focusEnd = { rowIdx, colKey: cols[cols.length - 1].key };
+                        applyRectSelection(rowIdx, 0, rowIdx, cols.length - 1);
+                    }
+                    draggingSelect = true;
+                    table.classList.add('doc-grid-selecting');
+                    return;
+                }
+
+                // 3) 点击数据单元格（单选 / Shift 扩选 / 开始拖拽框选）
+                const colIdx = cols.findIndex(c => c.key === key);
+                if (colIdx < 0) return;
+                if (event.shiftKey && anchor) {
+                    event.preventDefault();
+                    const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                    if (anchorC >= 0) {
+                        focusEnd = { rowIdx, colKey: key };
+                        applyRectSelection(anchor.rowIdx, anchorC, rowIdx, colIdx);
+                        return;
+                    }
+                }
+                anchor = { rowIdx, colKey: key };
+                focusEnd = { rowIdx, colKey: key };
+                applyRectSelection(rowIdx, colIdx, rowIdx, colIdx);
+                draggingSelect = true;
+            } catch (_e) { /* 异常隔离，绝不阻断原单据点击 */ }
+        });
+
+        on(table, 'pointermove', event => {
+            if (!draggingSelect && !draggingFill) return;
+            const td = event.target.closest('td');
+            if (!td || !body.contains(td)) return;
+            const row = td.closest('tr');
+            const rows = getRows();
+            const rowIdx = rows.indexOf(row);
+            const cols = getVisibleColumns(row);
+            const key = td.dataset.columnKey;
+
+            if (draggingSelect && anchor) {
+                if (key === 'row_no') {
+                    table.classList.add('doc-grid-selecting');
+                    applyRectSelection(anchor.rowIdx, 0, rowIdx, cols.length - 1);
+                    return;
+                }
+                const colIdx = cols.findIndex(c => c.key === key);
+                const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                if (colIdx < 0 || anchorC < 0) return;
+                if (rowIdx !== anchor.rowIdx || colIdx !== anchorC) {
+                    table.classList.add('doc-grid-selecting');
+                }
+                focusEnd = { rowIdx, colKey: key };
+                applyRectSelection(anchor.rowIdx, anchorC, rowIdx, colIdx);
+            } else if (draggingFill && selectionRect) {
+                const colIdx = cols.findIndex(c => c.key === key);
+                if (colIdx < 0) return;
+                clearFillPreview();
+                const dRow = rowIdx - selectionRect.r2;
+                const dCol = colIdx - selectionRect.c2;
+                if (dRow > 0 && dRow >= dCol) {
+                    fillTargetRect = { direction: 'down', r1: selectionRect.r1, r2: rowIdx, c1: selectionRect.c1, c2: selectionRect.c2 };
+                    for (let r = selectionRect.r2 + 1; r <= rowIdx; r++) {
+                        for (let c = selectionRect.c1; c <= selectionRect.c2; c++) {
+                            const cell = getCell(rows[r], cols[c].key);
+                            if (cell) { cell.classList.add('doc-grid-cell-fill-preview'); fillPreviewCells.push(cell); }
+                        }
+                    }
+                } else if (dCol > 0) {
+                    fillTargetRect = { direction: 'right', r1: selectionRect.r1, r2: selectionRect.r2, c1: selectionRect.c1, c2: colIdx };
+                    for (let r = selectionRect.r1; r <= selectionRect.r2; r++) {
+                        for (let c = selectionRect.c2 + 1; c <= colIdx; c++) {
+                            const cell = getCell(rows[r], cols[c].key);
+                            if (cell) { cell.classList.add('doc-grid-cell-fill-preview'); fillPreviewCells.push(cell); }
+                        }
+                    }
+                }
+            }
+        });
+
+        on(doc, 'pointerup', () => {
+            if (draggingSelect) {
+                draggingSelect = false;
+                table.classList.remove('doc-grid-selecting');
+            }
+            if (draggingFill) {
+                draggingFill = false;
+                table.classList.remove('doc-grid-selecting');
+                const target = fillTargetRect;
+                clearFillPreview();
+                if (target) {
+                    applyRectSelection(target.r1, target.c1, target.r2, target.c2);
+                    fillSelection(target.direction, true);
+                }
+            }
+        });
+
+        on(doc, 'pointerdown', event => {
+            if (contextMenuEl && !contextMenuEl.contains(event.target)) hideContextMenu();
+            if (!table.contains(event.target) && (!contextMenuEl || !contextMenuEl.contains(event.target))) {
+                clearSelection();
+            }
+        });
+
+        on(table, 'contextmenu', event => {
+            if (!isEnabled()) return;
+            const td = event.target.closest('td');
+            if (!td || !body.contains(td)) return;
+            const key = td.dataset.columnKey;
+            if (!key || key === 'actions') return;
+            event.preventDefault();
+            if (!selectedCells.includes(td)) {
+                const row = td.closest('tr');
+                const rowIdx = getRows().indexOf(row);
+                const cols = getVisibleColumns(row);
+                const colIdx = key === 'row_no' ? 0 : cols.findIndex(c => c.key === key);
+                if (colIdx >= 0) {
+                    anchor = { rowIdx, colKey: cols[colIdx].key };
+                    applyRectSelection(rowIdx, colIdx, rowIdx, key === 'row_no' ? cols.length - 1 : colIdx);
+                }
+            }
+            showContextMenu(event.clientX, event.clientY, td);
+        });
+
+        on(table, 'focusin', event => {
+            const ctrl = event.target;
+            const td = ctrl.closest ? ctrl.closest('td') : null;
+            if (!td || !body.contains(td)) return;
+            if (ctrl.tagName === 'INPUT' || ctrl.tagName === 'TEXTAREA' || ctrl.tagName === 'SELECT') {
+                cellBeforeEditValue.set(ctrl, ctrl.type === 'checkbox' ? ctrl.checked : ctrl.value);
+            }
+            if (!selectedCells.includes(td)) {
+                const row = td.closest('tr');
+                const rowIdx = getRows().indexOf(row);
+                const cols = getVisibleColumns(row);
+                const colIdx = cols.findIndex(c => c.key === td.dataset.columnKey);
+                if (rowIdx >= 0 && colIdx >= 0) {
+                    anchor = { rowIdx, colKey: cols[colIdx].key };
+                    focusEnd = { rowIdx, colKey: cols[colIdx].key };
+                    applyRectSelection(rowIdx, colIdx, rowIdx, colIdx);
+                }
+            }
+        });
+
+        // 失焦时自动计算单格四则算式（如 =24*15）
+        on(table, 'focusout', event => {
+            if (!isEnabled()) return;
+            const ctrl = event.target;
+            if (!ctrl || ctrl.tagName !== 'INPUT' || ctrl.readOnly || ctrl.disabled) return;
+            const td = ctrl.closest('td');
+            if (!td || !body.contains(td)) return;
+            const colDef = colMap.get(td.dataset.columnKey);
+            if (!colDef || (colDef.type !== 'number' && !colDef.allowFormula)) return;
+            if (String(ctrl.value || '').trim().startsWith('=')) {
+                const res = evaluateSimpleFormula(ctrl.value);
+                if (res !== null) {
+                    ctrl.value = res;
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    const row = td.closest('tr');
+                    if (typeof config.recalcRow === 'function') config.recalcRow(row);
+                    if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                }
+            }
+        });
+
+        on(table, 'input', bumpRevision);
+        on(table, 'change', bumpRevision);
+
+        // 复制（编辑页 & 只读详情页均支持）
+        on(table, 'copy', event => {
+            if (!selectionRect || !selectedCells.length || !event.clipboardData) return;
+            const active = event.target;
+            // 单格内有局部选中文字时放行浏览器原生复制
+            if (selectedCells.length === 1 && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+                typeof active.selectionStart === 'number' && active.selectionEnd > active.selectionStart) {
+                return;
+            }
+            const tsv = getSelectedTsv();
+            if (!tsv) return;
+            event.clipboardData.setData('text/plain', tsv);
+            event.preventDefault();
+            notify('已复制 ' + selectionRect.rows + ' 行 × ' + selectionRect.cols + ' 列', 'success');
+        });
+
+        // 剪切（仅编辑页）
+        on(table, 'cut', event => {
+            if (!isEnabled() || !selectionRect || !selectedCells.length || !event.clipboardData) return;
+            const active = event.target;
+            if (selectedCells.length === 1 && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+                typeof active.selectionStart === 'number' && active.selectionEnd > active.selectionStart) {
+                return;
+            }
+            const tsv = getSelectedTsv();
+            if (!tsv) return;
+            event.clipboardData.setData('text/plain', tsv);
+            event.preventDefault();
+            clearSelectedCells();
+        });
+
+        // 粘贴（使用捕获阶段确保先于旧脚本拦截并设置 defaultPrevented，彻底防双触发）
+        on(table, 'paste', event => {
+            if (readonlyMode || !isEnabled()) return;
+            const td = event.target.closest ? event.target.closest('td') : null;
+            if (!td || !body.contains(td) || !event.clipboardData) return;
+            const text = event.clipboardData.getData('text/plain');
+            if (!text) return;
+            const hasMatrixSep = /[\t\r\n]/.test(text);
+            const isMultiSelection = !!(selectionRect && (selectionRect.rows > 1 || selectionRect.cols > 1));
+            const isFormula = text.trim().startsWith('=');
+            const colDef = colMap.get(td.dataset.columnKey);
+            const hasDirtyFormat = colDef && (
+                (colDef.type === 'number' && /[¥￥$,，\uFF10-\uFF19]/.test(text)) ||
+                (colDef.type === 'date' && /[/.]/.test(text))
+            );
+            // 零干扰原则：单格聚焦且粘贴普通单值时放行浏览器原生粘贴
+            if (!hasMatrixSep && !isMultiSelection && !isFormula && !hasDirtyFormat) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            const startCell = (isMultiSelection && selectionRect)
+                ? (getCell(body.rows[selectionRect.r1], getVisibleColumns(body.rows[selectionRect.r1])[selectionRect.c1]?.key) || td)
+                : td;
+            executePaste(text, startCell);
+        }, true);
+
+        // 键盘导航与快捷键（下拉联想打开或输入法组字态下 100% 让权）
+        on(table, 'keydown', event => {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (hasVisibleDropdown(doc)) return;
+
+            const ctrlKey = event.ctrlKey || event.metaKey;
+            const key = event.key;
+            const lower = key.toLowerCase();
+            const active = event.target;
+            const td = active && active.closest ? active.closest('td') : null;
+            if (!td || !body.contains(td)) return;
+
+            const row = td.closest('tr');
+            const rows = getRows();
+            const rowIdx = rows.indexOf(row);
+            const cols = getVisibleColumns(row);
+            const colIdx = cols.findIndex(c => c.key === td.dataset.columnKey);
+
+            // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 整块撤销重做
+            if (ctrlKey && !event.altKey && lower === 'z') {
+                if (event.shiftKey) {
+                    if (redoStack.length && performRedo()) { event.preventDefault(); return; }
+                } else if (undoStack.length) {
+                    // 仅当多格选区或输入值未发生变化时触发整块撤销，不抢单格刚打字的原生撤销
+                    const unchanged = !cellBeforeEditValue.has(active) ||
+                        (active.type === 'checkbox' ? active.checked : active.value) === cellBeforeEditValue.get(active);
+                    if ((selectionRect && (selectionRect.rows > 1 || selectionRect.cols > 1)) || unchanged) {
+                        if (performUndo()) { event.preventDefault(); return; }
+                    }
+                }
+                return;
+            }
+            if (ctrlKey && !event.altKey && lower === 'y' && redoStack.length) {
+                if (performRedo()) { event.preventDefault(); return; }
+            }
+
+            // Ctrl+D 向下填充 / Ctrl+R 向右填充
+            if (ctrlKey && !event.altKey && !event.shiftKey && lower === 'd' && selectionRect && selectionRect.rows > 1) {
+                event.preventDefault();
+                fillSelection('down', false);
+                return;
+            }
+            if (ctrlKey && !event.altKey && !event.shiftKey && lower === 'r' && selectionRect && selectionRect.cols > 1) {
+                event.preventDefault();
+                fillSelection('right', false);
+                return;
+            }
+
+            // Esc：恢复当前格编辑前原值或清选区
+            if (key === 'Escape') {
+                hideContextMenu();
+                if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && cellBeforeEditValue.has(active)) {
+                    const prev = cellBeforeEditValue.get(active);
+                    if (active.type !== 'checkbox' && active.value !== prev) {
+                        active.value = prev;
+                        active.dispatchEvent(new Event('input', { bubbles: true }));
+                        event.preventDefault();
+                        return;
+                    }
+                }
+                clearSelection();
+                return;
+            }
+
+            // F2：进入编辑并将光标放到末尾
+            if (key === 'F2' && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && !active.readOnly) {
+                event.preventDefault();
+                if (typeof active.setSelectionRange === 'function' && active.type !== 'number') {
+                    const len = active.value.length;
+                    active.setSelectionRange(len, len);
+                }
+                return;
+            }
+
+            // Delete / Backspace：多格选区时整块清空
+            if ((key === 'Delete' || key === 'Backspace') && isEnabled() &&
+                selectionRect && (selectionRect.rows > 1 || selectionRect.cols > 1)) {
+                event.preventDefault();
+                clearSelectedCells();
+                return;
+            }
+
+            if (rowIdx < 0 || colIdx < 0) return;
+
+            // ArrowUp / ArrowDown：格间上下移动（禁止 number 输入框误改数值）
+            if (!ctrlKey && !event.altKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
+                const delta = key === 'ArrowDown' ? 1 : -1;
+                const nextR = rowIdx + delta;
+                if (active && active.tagName === 'SELECT') return; // 保留原生下拉选择
+                if (nextR >= 0 && nextR < rows.length) {
+                    event.preventDefault();
+                    if (event.shiftKey && anchor) {
+                        const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                        applyRectSelection(anchor.rowIdx, anchorC >= 0 ? anchorC : colIdx, nextR, colIdx);
+                    } else {
+                        focusCell(nextR, colIdx, true);
+                    }
+                } else if (active && active.type === 'number') {
+                    event.preventDefault();
+                }
+                return;
+            }
+
+            // ArrowLeft / ArrowRight：多格选区或光标在首尾时跨格移动，不干扰格内编辑
+            if (!ctrlKey && !event.altKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+                if (active && active.tagName === 'SELECT') return;
+                const delta = key === 'ArrowRight' ? 1 : -1;
+                const isTextInput = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+                    active.type !== 'checkbox' && active.type !== 'date' && active.type !== 'number';
+                if (isTextInput && typeof active.selectionStart === 'number') {
+                    if (active.selectionStart !== active.selectionEnd) return;
+                    if (delta < 0 && active.selectionStart > 0) return;
+                    if (delta > 0 && active.selectionEnd < active.value.length) return;
+                }
+                const nextC = colIdx + delta;
+                if (nextC >= 0 && nextC < cols.length) {
+                    event.preventDefault();
+                    if (event.shiftKey && anchor) {
+                        const anchorC = cols.findIndex(c => c.key === anchor.colKey);
+                        applyRectSelection(anchor.rowIdx, anchorC >= 0 ? anchorC : colIdx, rowIdx, nextC);
+                    } else {
+                        focusCell(rowIdx, nextC, true);
+                    }
+                }
+                return;
+            }
+
+            // Tab / Shift+Tab：跳过只读与锁定列
+            if (!ctrlKey && !event.altKey && key === 'Tab' && !readonlyMode) {
+                const delta = event.shiftKey ? -1 : 1;
+                const nextC = findNextEditableCol(row, colIdx, delta);
+                if (nextC >= 0) {
+                    event.preventDefault();
+                    focusCell(rowIdx, nextC, true);
+                } else if (delta > 0 && rowIdx + 1 < rows.length) {
+                    const firstC = findNextEditableCol(rows[rowIdx + 1], -1, 1);
+                    if (firstC >= 0) {
+                        event.preventDefault();
+                        focusCell(rowIdx + 1, firstC, true);
+                    }
+                } else if (delta < 0 && rowIdx - 1 >= 0) {
+                    const prevCols = getVisibleColumns(rows[rowIdx - 1]);
+                    const lastC = findNextEditableCol(rows[rowIdx - 1], prevCols.length, -1);
+                    if (lastC >= 0) {
+                        event.preventDefault();
+                        focusCell(rowIdx - 1, lastC, true);
+                    }
+                }
+                return;
+            }
+
+            // Enter：先支持单格算式求值；再尊重已有 MaterialPicker.bindEntryRow
+            if (!ctrlKey && !event.altKey && key === 'Enter') {
+                const colDef = cols[colIdx];
+                if (active && active.tagName === 'INPUT' && (colDef.type === 'number' || colDef.allowFormula) &&
+                    String(active.value || '').trim().startsWith('=')) {
+                    const res = evaluateSimpleFormula(active.value);
+                    if (res !== null) {
+                        active.value = res;
+                        active.dispatchEvent(new Event('input', { bubbles: true }));
+                        if (typeof config.recalcRow === 'function') config.recalcRow(row);
+                        if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                    }
+                }
+                if (event.defaultPrevented) return; // 尊重既有 Enter 跳格
+                if (event.shiftKey && rowIdx > 0) {
+                    event.preventDefault();
+                    focusCell(rowIdx - 1, colIdx, true);
+                } else if (!event.shiftKey && rowIdx + 1 < rows.length && colDef.key !== 'material_code') {
+                    event.preventDefault();
+                    focusCell(rowIdx + 1, colIdx, true);
+                }
+            }
+        });
+
+        const instance = {
+            destroy() {
+                listeners.forEach(({ target, type, fn, opts }) => target.removeEventListener(type, fn, opts));
+                listeners.length = 0;
+                clearSelection();
+                hideContextMenu();
+                clearFillPreview();
+                delete table.dataset.documentGridActive;
+                delete body.dataset.documentGridActive;
+                delete table._wmsDocumentGridInstance;
+            },
+            getSelectionRect: () => selectionRect,
+            getSelectedTsv,
+            executePaste,
+            clearSelectedCells,
+            fillSelection,
+            undo: performUndo,
+            redo: performRedo
+        };
+        table._wmsDocumentGridInstance = instance;
+        return instance;
+    }
+
+    /**
+     * 公共物料编码批量查询工厂（复用 /material/api/by_codes 并同步共享缓存，零重复逻辑）。
+     */
+    function createMaterialLookup(options) {
+        const materials = options && Array.isArray(options.materials) ? options.materials : [];
+        const requireWarehouse = !options || options.requireWarehouse !== false;
+        const getWarehouse = () => {
+            if (options && typeof options.getWarehouse === 'function') return options.getWarehouse();
+            return root.WMS && root.WMS.materialCache && typeof root.WMS.materialCache.warehouseFromForm === 'function'
+                ? root.WMS.materialCache.warehouseFromForm()
+                : '';
+        };
+        const isRefreshing = () => !!(root.WMS && root.WMS.materialCache &&
+            typeof root.WMS.materialCache.isRefreshing === 'function' &&
+            root.WMS.materialCache.isRefreshing(materials));
+
+        return {
+            beforeMaterialLookup() {
+                if (requireWarehouse && !getWarehouse()) {
+                    return '请先选择仓库，再粘贴物料编码';
+                }
+                if (isRefreshing()) {
+                    return '正在刷新仓库物料库存，请稍候再粘贴';
+                }
+                return null;
+            },
+            captureContext() {
+                return { warehouse: getWarehouse() };
+            },
+            contextUnchanged(snap) {
+                if (!snap) return true;
+                return snap.warehouse === getWarehouse() && !isRefreshing();
+            },
+            async lookupMaterials(codes, batchSize) {
+                const found = new Map();
+                const warehouse = getWarehouse();
+                const step = batchSize || MATERIAL_LOOKUP_BATCH;
+                for (let offset = 0; offset < codes.length; offset += step) {
+                    const params = new URLSearchParams();
+                    codes.slice(offset, offset + step).forEach(code => params.append('code', code));
+                    if (warehouse) params.set('warehouse', warehouse);
+                    const list = await root.WMS.api.get('/material/api/by_codes?' + params.toString());
+                    if (!Array.isArray(list)) {
+                        throw new Error('物料查询结果无效，请重试');
+                    }
+                    list.forEach(m => {
+                        if (m && typeof m.code === 'string') {
+                            found.set(m.code, m);
+                            const idx = materials.findIndex(item => item && item.code === m.code);
+                            if (idx < 0) materials.push(m);
+                            else materials[idx] = m;
+                        }
+                    });
+                }
+                return found;
+            }
+        };
+    }
+
+    const api = {
+        parseTsv,
+        toTsv,
+        toHalfWidth,
+        cleanNumericText,
+        validateNumber,
+        cleanDateText,
+        cleanBooleanText,
+        evaluateSimpleFormula,
+        incrementSeriesValue,
+        summarizeNumericValues,
+        isHeaderRow,
+        planMatrixPaste,
+        createMaterialLookup,
+        attach,
+        MAX_PASTE_ROWS
+    };
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = api;
+    }
+    root.WMS = root.WMS || {};
+    root.WMS.DocumentGrid = api;
+})(typeof window !== 'undefined' ? window : globalThis);

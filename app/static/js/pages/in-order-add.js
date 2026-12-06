@@ -1011,6 +1011,93 @@ document.addEventListener('DOMContentLoaded', function() {
         remove: function(row) { deleteRow(row); }
     });
 
+    if (window.WMS && window.WMS.DocumentGrid) {
+        const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: true });
+        const inCols = [
+            { key: 'material_code', selector: '.material-code', label: '物料编码', headerAliases: ['编码', '物料代码'], maxLength: 50 },
+            { key: 'box_no', selector: '.material-box-no', label: '箱体编号', headerAliases: ['箱号'], maxLength: 100 },
+            { key: 'brand', selector: '.material-brand', label: '品牌', readonly: true },
+            { key: 'material_name', selector: '.material-name', label: '物料名称', headerAliases: ['设备名称', '品名', '名称'], maxLength: 100, readonly: !receiptPage.isProductIn },
+            { key: 'spec', selector: '.material-spec', label: '规格', headerAliases: ['规格型号'], maxLength: 100, readonly: !receiptPage.isProductIn },
+            { key: 'unit', selector: '.material-unit', label: '单位', maxLength: 20, readonly: !receiptPage.isProductIn },
+            { key: 'quantity', selector: '.material-qty', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+            { key: 'price', selector: '.material-price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
+            { key: 'amount', label: '金额', readonly: true },
+            { key: 'stock', label: '当前库存', readonly: true },
+            { key: 'batch_no', selector: '.material-batch-no', label: '批次号', maxLength: 50 },
+            { key: 'expiry_date', selector: '.material-expiry', label: '有效期', type: 'date' },
+            { key: 'is_customer_supplied', selector: '.line-customer-supplied', label: '客供', type: 'boolean' },
+            { key: 'contract_no', selector: '.line-contract-no', label: '合同编号', headerAliases: ['合同号'], maxLength: 50 },
+            { key: 'project_name', selector: '.line-project-name', label: '工程名称', headerAliases: ['项目名称'], maxLength: 200 },
+            { key: 'remark', selector: '.material-remark', label: '备注', maxLength: 500 }
+        ];
+        window.inOrderGridClipboard = WMS.DocumentGrid.attach({
+            table: 'materialTable',
+            bodyId: 'materialTableBody',
+            readonly: !!document.querySelector('#addForm fieldset[disabled]'),
+            enabled: () => !inOrderSubmitting,
+            columns: inCols,
+            allowUnknownMaterialCode: !!receiptPage.isProductIn,
+            beforeMaterialLookup: receiptPage.isProductIn ? null : lookup.beforeMaterialLookup,
+            captureContext: receiptPage.isProductIn ? null : lookup.captureContext,
+            contextUnchanged: receiptPage.isProductIn ? null : lookup.contextUnchanged,
+            lookupMaterials: receiptPage.isProductIn
+                ? async (codes) => {
+                    const map = new Map();
+                    codes.forEach(code => {
+                        const m = findMaterialByCode(code);
+                        if (m) map.set(code, m);
+                    });
+                    return map;
+                }
+                : lookup.lookupMaterials,
+            resolvePasteColumns: receiptPage.isProductIn
+                ? (text, visibleCols, startIdx) => {
+                    if (visibleCols[startIdx]?.key !== 'box_no') return null;
+                    try {
+                        const rows = WMS.DocumentGrid.parseTsv(text);
+                        if (rows.every(r => r.length === 5)) {
+                            const five = ['box_no', 'material_name', 'spec', 'unit', 'quantity']
+                                .map(k => inCols.find(c => c.key === k)).filter(Boolean);
+                            if (five.length === 5) return { columns: five, startColIndex: 0 };
+                        }
+                    } catch (_e) { /* 留给 planMatrixPaste 报精确错 */ }
+                    return null;
+                }
+                : null,
+            createRow: addNewRow,
+            renumberRows,
+            fillMaterial: (row, material) => { fillMaterialFields(row, material); calcAmount(row); },
+            setRawMaterialCode: (row, code) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = code;
+                handleMaterialCodeInput(row);
+            },
+            clearMaterial: (row) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = '';
+                handleMaterialCodeInput(row);
+            },
+            restoreMaterialCode: (row, code) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = code || '';
+                handleMaterialCodeInput(row);
+            },
+            afterRowPatch: (row, cells) => {
+                if (cells.some(c => ['material_code', 'material_name', 'spec', 'unit'].includes(c.colDef.key))) {
+                    row.dataset.sourcePurchaseOrderItemId = '';
+                    row.dataset.sourcePurchaseOrderNo = '';
+                }
+                if (receiptPage.isProductIn) {
+                    const priceEl = row.querySelector('.material-price');
+                    if (priceEl && !priceEl.value) priceEl.value = '0';
+                }
+            },
+            recalcRow: (row) => calcAmount(row),
+            recalcTotal: () => { if (typeof calcTotal === 'function') calcTotal(); }
+        });
+    }
+
     // ==================== 供应商搜索 ====================
     const searchInput = document.getElementById('supplierSearch');
     const dropdown = document.getElementById('supplierDropdown');

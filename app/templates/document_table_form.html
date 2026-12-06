@@ -11,6 +11,7 @@
 {% block body_class %}{% if not document_role_allowed or (doc_type == 'bom' and readonly) %}wms-no-global-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !important; }
 .doc-page { background:#fff; min-height:calc(100vh - 80px); }
@@ -411,6 +412,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 <script src="{{ url_for('static', filename='js/material-code-paste.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 const docType = {{ doc_type|tojson }};
 const saveUrl = {{ save_url|tojson }};
@@ -1376,6 +1378,59 @@ document.addEventListener('DOMContentLoaded', function() {
                 line_usage: 120,
                 remark: 140
             }
+        });
+    }
+    if (window.WMS && window.WMS.DocumentGrid) {
+        const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: docType !== 'bom' });
+        window.docTableGridClipboard = WMS.DocumentGrid.attach({
+            table: 'docTable',
+            bodyId: 'docTableBody',
+            readonly: !!(readonly || !documentRoleAllowed),
+            enabled: () => !readonly && documentRoleAllowed && !submitForm.pending && !submitForm.completed,
+            minRows: Math.max(1, minRowCount),
+            columns: [
+                { key: 'material_code', selector: '.material-code', label: '物料编码', headerAliases: ['编码', '物料代码'], maxLength: 100 },
+                { key: 'brand', label: '品牌', readonly: true },
+                { key: 'material_name', label: '物料名称', headerAliases: ['名称', '品名'], readonly: true },
+                { key: 'spec', label: '规格', readonly: true },
+                { key: 'storage_location', label: '存放库位', readonly: true },
+                { key: 'unit', label: '单位', readonly: true },
+                { key: 'stock', label: '当前库存', readonly: true },
+                { key: 'system_stock', label: '冻结账面', readonly: true },
+                { key: 'actual_stock', selector: '.actual-stock', label: '本行实盘', headerAliases: ['实盘数量', '实盘'], type: 'number', numberRule: 'stocktake_nullable', allowFormula: true },
+                { key: 'count_total', label: '物料实盘合计', readonly: true },
+                { key: 'diff', label: '物料净差异', readonly: true },
+                { key: 'area', selector: '.line-area', label: '库位 / 区域', headerAliases: ['库位', '区域'], maxLength: 100 },
+                { key: 'reason', selector: '.line-reason', label: '差异原因', headerAliases: ['原因'], maxLength: 200 },
+                { key: 'counted_by', label: '盘点人 / 时间', readonly: true },
+                { key: 'usage', selector: '.line-qty', label: '用量', headerAliases: ['数量'], type: 'number', numberRule: 'positive', allowFormula: true },
+                { key: 'quantity', selector: '.line-qty', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+                { key: 'price', selector: '.line-price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
+                { key: 'amount', label: '金额', headerAliases: ['成本'], readonly: true },
+                { key: 'line_usage', selector: '.line-usage', label: '用途', maxLength: 200 },
+                { key: 'remark', selector: '.line-remark', label: '备注', maxLength: 500 }
+            ],
+            beforeMaterialLookup: lookup.beforeMaterialLookup,
+            captureContext: lookup.captureContext,
+            contextUnchanged: lookup.contextUnchanged,
+            lookupMaterials: lookup.lookupMaterials,
+            createRow: () => createRow(null),
+            renumberRows,
+            fillMaterial: (row, material) => { fillMaterialFields(row, material); calcRow(row); },
+            clearMaterial: (row) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = '';
+                clearMaterialFields(row);
+                calcRow(row);
+            },
+            restoreMaterialCode: (row, code) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = code || '';
+                const mat = findMaterialByCode(code);
+                if (mat) fillMaterialFields(row, mat); else clearMaterialFields(row);
+            },
+            recalcRow: (row) => calcRow(row),
+            recalcTotal: () => calcTotal()
         });
     }
     try {

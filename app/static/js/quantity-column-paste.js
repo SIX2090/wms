@@ -5,6 +5,7 @@
     WMS.bindQuantityColumnPaste = function (bodyId, selector, enabled, stocktake = false) {
         const body = document.getElementById(bodyId);
         body.addEventListener('paste', function (event) {
+            if (event.defaultPrevented || (body.dataset && body.dataset.documentGridActive === '1')) return;
             const input = event.target;
             if (!input.matches(selector) || input.readOnly || input.disabled) return;
             const text = event.clipboardData?.getData('text/plain');

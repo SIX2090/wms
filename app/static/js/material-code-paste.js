@@ -12,6 +12,7 @@
             field => field.readOnly || field.disabled || !String(field.value || '').trim());
 
         body.addEventListener('paste', async function(event) {
+            if (event.defaultPrevented || (body.dataset && body.dataset.documentGridActive === '1')) return;
             const input = event.target;
             if (!input.classList.contains('material-code') || input.readOnly || input.disabled) return;
             const text = event.clipboardData && event.clipboardData.getData('text/plain');

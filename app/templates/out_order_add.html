@@ -9,6 +9,7 @@
 {% block title %}{{ page_title or '新增领料单' }}{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 /* ==================== Changjet T+ 风格 - 领料单 ==================== */
 .page-header {
@@ -770,6 +771,7 @@ textarea.form-control {
 <script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/material-code-paste.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
@@ -1636,6 +1638,56 @@ document.addEventListener('DOMContentLoaded', function() {
                 amount: 90,
                 stock: 90
             }
+        });
+    }
+
+    if (window.WMS && window.WMS.DocumentGrid) {
+        const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: true });
+        window.outOrderGridClipboard = WMS.DocumentGrid.attach({
+            table: 'materialTable',
+            bodyId: 'materialTableBody',
+            readonly: !!document.querySelector('#addForm fieldset[disabled]'),
+            enabled: () => !outOrderSubmitting,
+            columns: [
+                { key: 'material_code', selector: '.material-code', label: '物料编码', headerAliases: ['编码', '物料代码'], maxLength: 100 },
+                { key: 'brand', label: '品牌', readonly: true },
+                { key: 'material_name', label: '物料名称', headerAliases: ['名称', '品名'], readonly: true },
+                { key: 'spec', label: '规格', readonly: true },
+                { key: 'unit', label: '单位', readonly: true },
+                { key: 'quantity', selector: '.material-qty', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+                { key: 'price', selector: '.material-price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
+                { key: 'amount', label: '金额', readonly: true },
+                { key: 'stock', label: '当前库存', readonly: true },
+                { key: 'contract_no', selector: '.line-contract-no', label: '合同编号', headerAliases: ['合同号'], maxLength: 50 },
+                { key: 'project_name', selector: '.line-project-name', label: '工程名称', headerAliases: ['项目名称'], maxLength: 200 },
+                { key: 'remark', selector: '.material-remark', label: '备注', maxLength: 500 }
+            ],
+            isCellLocked: (row, colDef) => {
+                if (colDef.key === 'material_code') {
+                    if (isSaleOrder && row.dataset && row.dataset.salesSourceId) return true;
+                    if (isPurchaseReturn && (row.querySelector('.line-source-in-item-id')?.value || '').trim()) return true;
+                }
+                return false;
+            },
+            beforeMaterialLookup: lookup.beforeMaterialLookup,
+            captureContext: lookup.captureContext,
+            contextUnchanged: lookup.contextUnchanged,
+            lookupMaterials: lookup.lookupMaterials,
+            createRow: addNewRow,
+            renumberRows,
+            fillMaterial: (row, material) => { fillMaterialFields(row, material, { forcePrice: true }); calcAmount(row); },
+            clearMaterial: (row) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = '';
+                handleMaterialCodeInput(row);
+            },
+            restoreMaterialCode: (row, code) => {
+                const input = row.querySelector('.material-code');
+                if (input) input.value = code || '';
+                handleMaterialCodeInput(row);
+            },
+            recalcRow: (row) => calcAmount(row),
+            recalcTotal: () => { if (typeof calcTotal === 'function') calcTotal(); }
         });
     }
 
