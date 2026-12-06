@@ -529,7 +529,7 @@ fun OutboundScreen(
                 ScanBarcodeResult.Added else ScanBarcodeResult.Rejected
         },
         onSubmitClick = { scope.launch { if (viewModel.reviewScanMaterials()) showSubmitDialog = true } },
-        submitLabel = if (uiState.outboundQrConfig.qrConfirmEnabled()) "生成扫码确认" else "确认出库",
+        submitLabel = "确认出库",
         submitColor = CardGreen,
         // BUG-2026-09-18-009：出库产生单据，需要库位选择 + 拍照取证（原先靠文案隐式开启）
         showLocationSelector = true,
@@ -751,8 +751,8 @@ fun OutboundScreen(
         val docTypeLabel = if (isOtherOut) "其他出库" else "生产领料"
         // AI-APP-FIX-406：自绘弹窗骨架 → WmsSubmitConfirmDialog
         WmsSubmitConfirmDialog(
-            title = if (qrEnabled) "确认生成扫码确认（$docTypeLabel）" else "确认出库（$docTypeLabel）",
-            confirmLabel = if (qrEnabled) "生成确认码" else "确认出库",
+            title = "确认出库",
+            confirmLabel = "确认出库",
             onConfirm = {
                 showSubmitDialog = false
                 if (qrEnabled) {
@@ -767,7 +767,7 @@ fun OutboundScreen(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "单据类型：$docTypeLabel",
+                        if (qrEnabled) "单据类型：$docTypeLabel（将生成微信扫码确认码）" else "单据类型：$docTypeLabel",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = CardGreen
@@ -801,18 +801,12 @@ fun OutboundScreen(
                         Text("领用单位：${uiState.outboundReceiver}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                     }
                     uiState.selectedDepartment?.let {
-                        Text(
-                            "${if (isOtherOut) "领用部门" else "领料部门"}：${it.name.orEmpty()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OnSurfaceVariant
-                        )
+                        val deptPrefix = if (isOtherOut) "领用部门：" else "领料部门："
+                        Text("$deptPrefix${it.name.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                     }
                     uiState.selectedEmployee?.let {
-                        Text(
-                            "${if (isOtherOut) "领用人" else "领料人"}：${it.name.orEmpty()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OnSurfaceVariant
-                        )
+                        val empPrefix = if (isOtherOut) "领用人：" else "领料人："
+                        Text("$empPrefix${it.name.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                     }
                     if (qrEnabled && allowDirect) {
                         Spacer(Modifier.height(10.dp))
@@ -841,7 +835,7 @@ fun OutboundScreen(
             onDismiss = { showDirectFallbackDialog = false },
             onConfirm = { reason, detail ->
                 showDirectFallbackDialog = false
-                viewModel.submitOutbound(fallbackReason = reason, fallbackDetail = detail)
+                viewModel.submitOutboundDirect(fallbackReason = reason, fallbackDetail = detail)
             }
         )
     }

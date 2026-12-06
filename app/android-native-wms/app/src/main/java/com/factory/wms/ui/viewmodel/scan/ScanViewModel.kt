@@ -1932,7 +1932,11 @@ class ScanViewModel(
         }
     }
 
-    fun submitOutbound(
+    fun submitOutbound() {
+        submitOutboundDirect(null, null)
+    }
+
+    fun submitOutboundDirect(
         fallbackReason: String? = null,
         fallbackDetail: String? = null
     ) {
