@@ -543,6 +543,9 @@
         if (!body) return null;
 
         const readonlyMode = !!config.readonly;
+        const autoColumns = config.autoColumns !== undefined
+            ? !!config.autoColumns
+            : (readonlyMode && (!Array.isArray(config.columns) || !config.columns.length));
         const colMap = new Map();
         (config.columns || []).forEach(c => colMap.set(c.key, c));
 
@@ -581,12 +584,66 @@
             return typeof config.enabled === 'function' ? !!config.enabled() : true;
         }
 
+        function getHeaderRow() {
+            if (!table.tHead || !table.tHead.rows || !table.tHead.rows.length) return null;
+            return table.tHead.rows[table.tHead.rows.length - 1];
+        }
+
+        function getHeaderLabel(th) {
+            if (!th) return '';
+            if (th.dataset && th.dataset.defaultLabel) return String(th.dataset.defaultLabel).trim();
+            return String(th.textContent || '').replace(/[↕↑↓]/g, '').trim();
+        }
+
+        function inferHeaderKind(th) {
+            if (!th) return 'skip';
+            const key = (th.dataset && (th.dataset.columnKey || th.dataset.col)) || '';
+            const label = getHeaderLabel(th);
+            if (key === 'row_no' || key === 'seq' || label === '序' || label === '序号') return 'row_no';
+            if (key === 'actions' || key === 'action' || key === 'select' || key === 'chk' || key === 'selection' || key === 'label') return 'skip';
+            if (label === '操作' || label === '选择' || label === '标签') return 'skip';
+            if (typeof th.querySelector === 'function' && th.querySelector('input[type="checkbox"]')) return 'skip';
+            return 'data';
+        }
+
+        function isDataRow(row) {
+            if (!row || !row.cells || !row.cells.length) return false;
+            if (row.classList && row.classList.contains('total-row')) return false;
+            if (row.dataset && row.dataset.totalRow === 'true') return false;
+            if (autoColumns) {
+                const cells = Array.from(row.cells);
+                if (cells.some(c => (c.colSpan || 1) > 1)) return false;
+            }
+            return true;
+        }
+
         function getRows() {
-            return Array.from(body.rows);
+            return Array.from(body.rows).filter(isDataRow);
         }
 
         function getVisibleColumns(row) {
-            const refRow = row || body.rows[0] || (table.tHead && table.tHead.rows[0]);
+            if (autoColumns) {
+                const headerRow = getHeaderRow();
+                const refCells = headerRow ? Array.from(headerRow.cells) : (row ? Array.from(row.cells) : []);
+                const cols = [];
+                refCells.forEach((th, idx) => {
+                    if (!isElementVisible(th)) return;
+                    const kind = inferHeaderKind(th);
+                    if (kind !== 'data') return;
+                    const dataKey = (th.dataset && (th.dataset.columnKey || th.dataset.col)) || '';
+                    const key = dataKey || ('__col_' + idx);
+                    const def = colMap.get(key);
+                    cols.push(def ? Object.assign({ cellIndex: idx, hasDataKey: !!dataKey }, def) : {
+                        key,
+                        label: getHeaderLabel(th) || key,
+                        readonly: true,
+                        cellIndex: idx,
+                        hasDataKey: !!dataKey
+                    });
+                });
+                return cols;
+            }
+            const refRow = row || body.rows[0] || getHeaderRow();
             if (!refRow) return [];
             const cols = [];
             Array.from(refRow.cells).forEach(cell => {
@@ -601,7 +658,7 @@
                     const th = table.tHead ? table.tHead.querySelector('th[data-column-key="' + key + '"]') : null;
                     cols.push({
                         key,
-                        label: th ? th.textContent.trim() : key,
+                        label: th ? getHeaderLabel(th) : key,
                         readonly: true,
                     });
                 }
@@ -609,9 +666,42 @@
             return cols;
         }
 
-        function getCell(row, colKey) {
-            if (!row) return null;
-            return row.querySelector('td[data-column-key="' + colKey + '"]');
+        function getCell(row, colOrKey) {
+            if (!row || !colOrKey) return null;
+            const key = typeof colOrKey === 'string' ? colOrKey : colOrKey.key;
+            if (key && !String(key).startsWith('__col_')) {
+                const byKey = row.querySelector('td[data-column-key="' + key + '"]');
+                if (byKey) return byKey;
+            }
+            if (typeof colOrKey === 'object' && typeof colOrKey.cellIndex === 'number') {
+                return row.cells[colOrKey.cellIndex] || null;
+            }
+            if (typeof key === 'string' && key.startsWith('__col_')) {
+                const idx = Number(key.slice(6));
+                if (Number.isInteger(idx)) return row.cells[idx] || null;
+            }
+            return null;
+        }
+
+        function resolveCellKeyAndRole(cell) {
+            if (!cell) return { role: 'skip', key: '' };
+            const explicit = cell.dataset ? (cell.dataset.columnKey || cell.dataset.col || '') : '';
+            if (explicit) {
+                if (explicit === 'row_no' || explicit === 'seq') return { role: 'row_no', key: explicit };
+                if (['actions', 'action', 'select', 'chk', 'selection', 'label'].includes(explicit)) {
+                    return { role: 'skip', key: explicit };
+                }
+                return { role: 'data', key: explicit };
+            }
+            if (!autoColumns) return { role: 'skip', key: '' };
+            const tr = cell.parentNode;
+            const idx = tr && tr.cells ? Array.from(tr.cells).indexOf(cell) : -1;
+            if (idx < 0) return { role: 'skip', key: '' };
+            const headerRow = getHeaderRow();
+            const th = headerRow && headerRow.cells ? headerRow.cells[idx] : null;
+            const kind = th ? inferHeaderKind(th) : 'data';
+            const thKey = th && th.dataset ? (th.dataset.columnKey || th.dataset.col || '') : '';
+            return { role: kind, key: thKey || ('__col_' + idx) };
         }
 
         function getControl(cell, colDef) {
@@ -620,16 +710,22 @@
                 const found = cell.querySelector(colDef.selector);
                 if (found) return found;
             }
-            return cell.querySelector('input, select, textarea');
+            return cell.querySelector('input:not([type="hidden"]), select, textarea');
         }
 
         function readCellValue(row, colDef) {
-            const cell = getCell(row, colDef.key);
+            const cell = getCell(row, colDef);
             if (!cell) return '';
             if (typeof colDef.getValue === 'function') return String(colDef.getValue(row, cell) ?? '');
             const ctrl = getControl(cell, colDef);
             if (!ctrl) {
-                return cell.textContent.replace(/[¥￥]/g, '').trim();
+                if (cell.dataset && cell.dataset.value !== undefined && cell.dataset.value !== '') {
+                    return String(cell.dataset.value).trim();
+                }
+                return String(cell.textContent || '')
+                    .replace(/[¥￥]/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
             }
             if (ctrl.type === 'checkbox') return ctrl.checked ? '是' : '否';
             if (ctrl.tagName === 'SELECT') {
@@ -642,9 +738,9 @@
         function isRowUsed(row) {
             const cols = getVisibleColumns(row);
             return cols.some(c => {
-                if (c.readonly) return false;
+                if (!readonlyMode && c.readonly) return false;
                 const val = readCellValue(row, c).trim();
-                return val !== '' && val !== '0' && val !== '0.00' && val !== '否';
+                return val !== '' && val !== '0' && val !== '0.00' && val !== '否' && val !== '-';
             });
         }
 
@@ -693,8 +789,9 @@
             const values = [];
             selectedCells.forEach(td => {
                 const row = td.closest('tr');
-                const key = td.dataset.columnKey;
-                const def = colMap.get(key) || { key, readonly: true };
+                const resolved = resolveCellKeyAndRole(td);
+                const cols = getVisibleColumns(row);
+                const def = cols.find(c => c.key === resolved.key) || colMap.get(resolved.key) || { key: resolved.key, readonly: true };
                 values.push(readCellValue(row, def));
             });
             const summary = summarizeNumericValues(values);
@@ -755,7 +852,7 @@
             selectedCells = [];
             for (let r = minR; r <= maxR; r++) {
                 for (let c = minC; c <= maxC; c++) {
-                    const td = getCell(rows[r], cols[c].key);
+                    const td = getCell(rows[r], cols[c]);
                     if (td) {
                         td.classList.add('doc-grid-cell-selected');
                         selectedCells.push(td);
@@ -763,7 +860,8 @@
                 }
             }
             if (anchor && rows[anchor.rowIdx]) {
-                const anchorTd = getCell(rows[anchor.rowIdx], anchor.colKey);
+                const anchorCol = cols.find(c => c.key === anchor.colKey) || anchor.colKey;
+                const anchorTd = getCell(rows[anchor.rowIdx], anchorCol);
                 if (anchorTd) anchorTd.classList.add('doc-grid-cell-anchor');
             }
             selectionRect = {
@@ -1495,18 +1593,21 @@
                     return;
                 }
                 const cell = event.target.closest('td, th');
-                if (!cell || event.target.closest('button, a, .col-resize, .resize-handle, .material-dropdown')) return;
+                if (!cell || event.target.closest('button, a, .col-resize, .resize-handle, .cb-col-resizer, .cb-sort-indicator, .material-dropdown, .supplier-dropdown, .material-menu, .excel-edit-input, .cell-editing')) return;
+                if (readonlyMode && event.target.closest('input, select, textarea')) return;
                 const rows = getRows();
                 if (!rows.length) return;
-                const key = cell.dataset.columnKey;
+                const resolved = resolveCellKeyAndRole(cell);
+                const key = resolved.key;
                 const cols = getVisibleColumns(rows[0]);
 
                 // 1) 点击表头选整列（仅有效数据行，支持 Shift 扩选多列）
-                if (cell.tagName === 'TH' && key && key !== 'row_no' && key !== 'actions' && key !== 'select') {
+                if (cell.tagName === 'TH' && resolved.role === 'data') {
                     const colIdx = cols.findIndex(c => c.key === key);
                     if (colIdx < 0) return;
                     const lastUsed = rows.reduce((acc, r, idx) => isRowUsed(r) ? idx : acc, 0);
                     if (event.shiftKey && anchor) {
+                        event.preventDefault();
                         const anchorC = cols.findIndex(c => c.key === anchor.colKey);
                         if (anchorC >= 0) {
                             applyRectSelection(0, anchorC, lastUsed, colIdx);
@@ -1522,9 +1623,10 @@
                 const row = cell.closest('tr');
                 if (!body.contains(row)) return;
                 const rowIdx = rows.indexOf(row);
+                if (rowIdx < 0) return;
 
                 // 2) 点击序号选整行（支持 Shift 扩选多行）
-                if (key === 'row_no') {
+                if (resolved.role === 'row_no') {
                     if (!cols.length) return;
                     event.preventDefault();
                     if (event.shiftKey && anchor) {
@@ -1538,6 +1640,8 @@
                     table.classList.add('doc-grid-selecting');
                     return;
                 }
+
+                if (resolved.role !== 'data') return;
 
                 // 3) 点击数据单元格（单选 / Shift 扩选 / 开始拖拽框选）
                 const colIdx = cols.findIndex(c => c.key === key);
@@ -1565,15 +1669,18 @@
             const row = td.closest('tr');
             const rows = getRows();
             const rowIdx = rows.indexOf(row);
+            if (rowIdx < 0) return;
             const cols = getVisibleColumns(row);
-            const key = td.dataset.columnKey;
+            const resolved = resolveCellKeyAndRole(td);
+            const key = resolved.key;
 
             if (draggingSelect && anchor) {
-                if (key === 'row_no') {
+                if (resolved.role === 'row_no') {
                     table.classList.add('doc-grid-selecting');
                     applyRectSelection(anchor.rowIdx, 0, rowIdx, cols.length - 1);
                     return;
                 }
+                if (resolved.role !== 'data') return;
                 const colIdx = cols.findIndex(c => c.key === key);
                 const anchorC = cols.findIndex(c => c.key === anchor.colKey);
                 if (colIdx < 0 || anchorC < 0) return;
@@ -1698,14 +1805,25 @@
         on(table, 'input', bumpRevision);
         on(table, 'change', bumpRevision);
 
-        // 复制（编辑页 & 只读详情页均支持）
-        on(table, 'copy', event => {
+        // 复制（编辑页 & 只读详情页均支持；监听 document 确保无焦点的只读表格也能响应 Ctrl+C）
+        on(doc, 'copy', event => {
             if (!selectionRect || !selectedCells.length || !event.clipboardData) return;
-            const active = event.target;
-            // 单格内有局部选中文字时放行浏览器原生复制
+            const active = event.target || doc.activeElement;
+            if (active && active !== doc.body && active !== doc.documentElement &&
+                !table.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+                return;
+            }
+            // ExcelTable 双击编辑态或表单输入框内有局部选中文字时放行浏览器原生复制
+            if (active && active.closest && active.closest('.excel-edit-input, .cell-editing')) {
+                return;
+            }
             if (selectedCells.length === 1 && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
                 typeof active.selectionStart === 'number' && active.selectionEnd > active.selectionStart) {
                 return;
+            }
+            if (selectedCells.length === 1 && typeof root.getSelection === 'function') {
+                const winSel = root.getSelection();
+                if (winSel && winSel.toString().trim()) return;
             }
             const tsv = getSelectedTsv();
             if (!tsv) return;
@@ -1713,6 +1831,16 @@
             event.preventDefault();
             notify('已复制 ' + selectionRect.rows + ' 行 × ' + selectionRect.cols + ' 列', 'success');
         });
+
+        // 只读详情页按 Esc 清除选区（编辑页有独立 keydown 处理）
+        if (readonlyMode) {
+            on(doc, 'keydown', event => {
+                if (event.key === 'Escape' && selectedCells.length) {
+                    if (event.target && event.target.closest && event.target.closest('.excel-edit-input, .cell-editing')) return;
+                    clearSelection();
+                }
+            });
+        }
 
         // 剪切（仅编辑页）
         on(table, 'cut', event => {
@@ -1759,6 +1887,7 @@
 
         // 键盘导航与快捷键（下拉联想打开或输入法组字态下 100% 让权）
         on(table, 'keydown', event => {
+            if (readonlyMode) return;
             if (event.isComposing || event.keyCode === 229) return;
             if (hasVisibleDropdown(doc)) return;
 
@@ -2014,6 +2143,14 @@
         };
     }
 
+    function attachReadonly(tableOrId, extra) {
+        return attach(Object.assign({
+            table: tableOrId,
+            readonly: true,
+            autoColumns: true
+        }, extra || {}));
+    }
+
     const api = {
         parseTsv,
         toTsv,
@@ -2030,6 +2167,7 @@
         planMatrixPaste,
         createMaterialLookup,
         attach,
+        attachReadonly,
         MAX_PASTE_ROWS
     };
 

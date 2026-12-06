@@ -527,7 +527,12 @@ class ExcelTable {
             if (this.isEditing) return;
 
             // Ctrl+C 复制：成功提示必须等待写入确认。
-            if (e.ctrlKey && e.key === 'c' && this.currentCell) {
+            // 若统一表格引擎处于多格选区态，则让权由其输出完整矩形 TSV。
+            if (e.ctrlKey && e.key.toLowerCase() === 'c' && this.currentCell) {
+                const gridInst = this.table && this.table._wmsDocumentGridInstance;
+                const sel = gridInst && typeof gridInst.getSelectionRect === 'function'
+                    ? gridInst.getSelectionRect() : null;
+                if (sel && (sel.rows > 1 || sel.cols > 1)) return;
                 e.preventDefault();
                 const value = this.currentCell.dataset.value || this.currentCell.textContent.replace(/[¥,]/g, '').trim();
                 let copied = false;

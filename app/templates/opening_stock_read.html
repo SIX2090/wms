@@ -2,6 +2,9 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% block title %}期初库存明细{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
+{% block extra_css %}
+<link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
+{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
     <h2>期初库存明细</h2>
@@ -22,7 +25,7 @@
     </form>
     {% endif %}
     <div class="table-responsive">
-    <table class="table table-striped align-middle">
+    <table class="table table-striped align-middle" id="openingStockReadTable">
         <thead><tr><th>单据号</th><th>建账日期</th><th>仓库</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>数量</th><th>单价</th><th>金额</th><th>备注</th></tr></thead>
         <tbody>
         {% for line in lines %}
@@ -46,4 +49,15 @@
     </nav>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    if (window.WMS && window.WMS.DocumentGrid) {
+        window.openingStockReadGrid = window.WMS.DocumentGrid.attachReadonly('openingStockReadTable');
+    }
+});
+</script>
 {% endblock %}

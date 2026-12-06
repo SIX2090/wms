@@ -1,4 +1,4 @@
-"""统一 Excel 级单据表格编辑与双向复制粘贴引擎（批一 + 批二）契约与运行时测试。"""
+"""统一 Excel 级单据表格编辑与双向复制粘贴引擎（批一 + 批二 + 批三）契约与运行时测试。"""
 from pathlib import Path
 import shutil
 import subprocess
@@ -72,3 +72,26 @@ def test_opening_stock_preserves_paste_modal_and_saved_line_protection():
     assert 'data-column-key="material_code"' in tpl_src
     assert 'canDeleteRow:' in js_src
     assert 'rows[idx].line_id' in js_src
+
+
+@pytest.mark.parametrize('template,table_id', [
+    ('in_order_detail.html', 'itemTable'),
+    ('out_order_detail.html', 'itemTable'),
+    ('purchase_request_detail.html', 'itemTable'),
+    ('purchase_order_detail.html', 'itemTable'),
+    ('sales_order_detail.html', 'itemTable'),
+    ('after_sale_out_detail.html', 'itemTable'),
+    ('subcontract_detail.html', 'productTable'),
+    ('opening_stock_read.html', 'openingStockReadTable'),
+])
+def test_batch3_detail_templates_attach_readonly_grid(template, table_id):
+    tpl_src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    assert "filename='css/document-grid-clipboard.css'" in tpl_src
+    assert "filename='js/document-grid-clipboard.js'" in tpl_src
+    assert f"attachReadonly('{table_id}')" in tpl_src
+
+
+def test_excel_table_yields_multi_cell_copy_to_unified_grid():
+    src = (ROOT / 'app/static/js/excel-table.js').read_text(encoding='utf-8')
+    assert '_wmsDocumentGridInstance' in src
+    assert 'getSelectionRect' in src

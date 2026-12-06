@@ -276,6 +276,16 @@ function matchesAny(node, parts) {
             if ((!attrMatch[1] || node.tagName === attrMatch[1].toUpperCase()) && node.dataset.columnKey === attrMatch[2]) return true;
             continue;
         }
+        const typeMatch = p.match(/^(\w+)?\[type="([^"]+)"\]$/);
+        if (typeMatch) {
+            if ((!typeMatch[1] || node.tagName === typeMatch[1].toUpperCase()) && node.type === typeMatch[2]) return true;
+            continue;
+        }
+        const notHiddenMatch = p.match(/^input:not\(\[type="hidden"\]\)$/i);
+        if (notHiddenMatch) {
+            if (node.tagName === 'INPUT' && node.type !== 'hidden') return true;
+            continue;
+        }
         if (p.startsWith('.') && node.classList.contains(p.slice(1))) return true;
         if (p.toUpperCase() === node.tagName) return true;
     }
@@ -541,6 +551,101 @@ async function runDomRuntimeTests() {
     assert.equal(pasteRo, false);
     assert.equal(tbody.rows[0].querySelector('.material-qty').value, '12');
     roInstance.destroy();
+
+    // I. 批三只读详情页自动列识别（无 data-column-key、含勾选列/序号列/操作列/colSpan 合计行、document 级 copy 与状态栏求和）
+    const detailTable = makeElement('table', doc);
+    detailTable.id = 'detailViewTable';
+    const dHead = makeElement('thead', doc);
+    const dHeadRow = makeElement('tr', doc);
+    const thSpecs = [
+        { label: '', checkbox: true },
+        { label: '序号' },
+        { label: '物料编码' },
+        { label: '物料名称' },
+        { label: '数量' },
+        { label: '单价' },
+        { label: '操作' }
+    ];
+    thSpecs.forEach(spec => {
+        const th = makeElement('th', doc);
+        if (spec.checkbox) {
+            const cb = makeElement('input', doc);
+            cb.type = 'checkbox';
+            th.appendChild(cb);
+        } else {
+            th.textContent = spec.label;
+        }
+        dHeadRow.appendChild(th);
+    });
+    dHead.appendChild(dHeadRow);
+    detailTable.appendChild(dHead);
+
+    const dBody = makeElement('tbody', doc);
+    const dataMatrix = [
+        ['1', 'M001', '螺栓', '10', '¥2.50'],
+        ['2', 'M002', '螺母', '20', '¥1.25']
+    ];
+    dataMatrix.forEach(vals => {
+        const tr = makeElement('tr', doc);
+        const tdCb = makeElement('td', doc);
+        const cb = makeElement('input', doc);
+        cb.type = 'checkbox';
+        tdCb.appendChild(cb);
+        tr.appendChild(tdCb);
+        vals.forEach(v => {
+            const td = makeElement('td', doc);
+            td.textContent = v;
+            tr.appendChild(td);
+        });
+        const tdAct = makeElement('td', doc);
+        const btn = makeElement('button', doc);
+        btn.textContent = '删除';
+        tdAct.appendChild(btn);
+        tr.appendChild(tdAct);
+        dBody.appendChild(tr);
+    });
+    // 追加一行 colSpan 合并提示行，验证自动跳过
+    const mergedTr = makeElement('tr', doc);
+    const mergedTd = makeElement('td', doc);
+    mergedTd.colSpan = 7;
+    mergedTd.textContent = '合并小计';
+    mergedTr.appendChild(mergedTd);
+    dBody.appendChild(mergedTr);
+
+    detailTable.appendChild(dBody);
+    doc.body.appendChild(detailTable);
+
+    const detailInst = grid.attachReadonly(detailTable, { document: doc });
+    // 1) 点击第 1 行序号列选整行（仅业务数据列 4 列，自动跳过勾选框/序号/操作按钮）
+    dBody.rows[0].cells[1].dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    // Shift+点击第 2 行序号列扩选 2 行
+    dBody.rows[1].cells[1].dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+    assert.deepEqual(detailInst.getSelectionRect(), { r1: 0, r2: 1, c1: 0, c2: 3, rows: 2, cols: 4 });
+    // 2) 在 document 上触发 copy（模拟只读表格无焦点直接按 Ctrl+C）
+    let copiedPlain = '';
+    const copyEv = makeEvent('copy', {
+        target: doc.body,
+        clipboardData: { setData: (k, v) => { if (k === 'text/plain') copiedPlain = v; } }
+    });
+    doc.dispatchEvent(copyEv);
+    assert.equal(copyEv.defaultPrevented, true);
+    assert.equal(copiedPlain, 'M001\t螺栓\t10\t2.50\r\nM002\t螺母\t20\t1.25');
+    // 3) 右下角状态栏精确汇总数值（10+20+2.5+1.25 = 33.75）
+    const statusBar = doc.body.querySelector('.doc-grid-status-bar');
+    assert.ok(statusBar && statusBar.innerHTML.includes('33.75'));
+    // 4) 点击「数量」表头选整列（仅覆盖 2 条数据行，不含 colSpan 行）
+    dHeadRow.cells[4].dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    assert.equal(detailInst.getSelectedTsv(), '10\r\n20');
+    // 5) 只读详情页禁止清空与弹出编辑右键菜单
+    assert.equal(detailInst.clearSelectedCells(), false);
+    const roCtx = makeEvent('contextmenu', { clientX: 10, clientY: 10 });
+    dBody.rows[0].cells[2].dispatchEvent(roCtx);
+    assert.equal(doc.body.querySelector('.doc-grid-context-menu'), null);
+    // 6) 按 Esc 清除选区并隐藏状态栏
+    doc.dispatchEvent(makeEvent('keydown', { key: 'Escape' }));
+    assert.equal(detailInst.getSelectionRect(), null);
+    assert.equal(doc.body.querySelector('.doc-grid-status-bar'), null);
+    detailInst.destroy();
 }
 
 (async () => {
