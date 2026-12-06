@@ -208,25 +208,28 @@ def test_mobile_inbound_other_in_production_return_end_to_end(inbound_scene):
     assert '产线多余料退回' in (order.remark or '')
 
     # R2 多仓校验：只增加 B 仓库，不影响 A 仓库
-    wh_b_stock = wms.get_warehouse_stock_quantities(inbound_scene['wh_b_obj']).get(inbound_scene['material_id'], 0)
-    wh_a_stock = wms.get_warehouse_stock_quantities(inbound_scene['wh_a_obj']).get(inbound_scene['material_id'], 0)
+    wh_b_obj = wms.Warehouse.query.filter_by(code='WH-B').first()
+    wh_a_obj = wms.Warehouse.query.filter_by(code='WH-A').first()
+    wh_b_stock = wms.get_warehouse_stock_quantities(wh_b_obj).get(inbound_scene['material_id'], 0)
+    wh_a_stock = wms.get_warehouse_stock_quantities(wh_a_obj).get(inbound_scene['material_id'], 0)
     assert float(wh_b_stock) == 4.0
     assert float(wh_a_stock) == 10.0
 
-    # 电脑端 /other_in_order 列表与详情页均可见该单据与退料信息
-    login_resp = client.post(
+    # 电脑端 /other_in_order（按单据所在仓库筛选）列表与详情页均可见该单据与退料信息
+    web_client = wms.app.test_client()
+    login_resp = web_client.post(
         '/login',
         data={'username': inbound_scene['username'], 'password': 'TestPass123!'},
         follow_redirects=False,
     )
     assert login_resp.status_code in (200, 302)
-    pc_list = client.get('/other_in_order')
+    pc_list = web_client.get('/other_in_order?warehouse=WH-B')
     assert pc_list.status_code == 200
     list_html = pc_list.get_data(as_text=True)
     assert data['order_no'] in list_html
     assert '生产退料' in list_html
 
-    pc_detail = client.get(f"/in_order/{data['id']}")
+    pc_detail = web_client.get(f"/in_order/{data['id']}")
     assert pc_detail.status_code == 200
     detail_html = pc_detail.get_data(as_text=True)
     assert '退料部门：装配车间' in detail_html
