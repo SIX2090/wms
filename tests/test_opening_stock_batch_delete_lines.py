@@ -40,10 +40,12 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app import app as flask_app  # noqa: E402
 from app import (  # noqa: E402
+    LocationInventory,
     Material,
     OpeningStock,
     OpeningStockDoc,
     StockTransaction,
+    SystemSetting,
     Unit,
     User,
     Warehouse,
@@ -90,8 +92,8 @@ class TestOpeningStockBatchDeleteLines:
         self.ctx.pop()
 
     def _wipe(self):
-        for model in (OpeningStock, OpeningStockDoc, StockTransaction,
-                      Material, Warehouse, Unit, User):
+        for model in (LocationInventory, OpeningStock, OpeningStockDoc, StockTransaction,
+                      Material, Warehouse, Unit, User, SystemSetting):
             db.session.query(model).delete()
         db.session.commit()
 
