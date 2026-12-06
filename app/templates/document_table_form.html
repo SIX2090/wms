@@ -1435,6 +1435,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 const mat = findMaterialByCode(code);
                 if (mat) fillMaterialFields(row, mat); else clearMaterialFields(row);
             },
+            captureRowMeta: (row) => ({
+                checkLineId: row.dataset ? (row.dataset.checkLineId || '') : '',
+                bomOriginal: row._bomOriginal ? Object.assign({}, row._bomOriginal) : null
+            }),
+            restoreRowMeta: (row, meta) => {
+                if (!meta) return;
+                if (row.dataset && meta.checkLineId !== undefined) row.dataset.checkLineId = meta.checkLineId || '';
+                row._bomOriginal = meta.bomOriginal ? Object.assign({}, meta.bomOriginal) : null;
+            },
             recalcRow: (row) => calcRow(row),
             recalcTotal: () => calcTotal()
         });

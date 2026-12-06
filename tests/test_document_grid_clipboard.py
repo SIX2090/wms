@@ -107,3 +107,49 @@ def test_unified_grid_yields_to_legacy_keydown_and_filldown():
     # WmsFillDown 尊重 defaultPrevented，避免与选区 Ctrl+D 双触发越界覆盖
     fill_idx = app_src.index('Ctrl+D / Cmd+D')
     assert 'if (e.defaultPrevented) return;' in app_src[fill_idx:fill_idx + 400]
+
+
+def test_audit_fixes_page_hooks_and_guards():
+    # A-01: 7 套编辑页 + 2 套委外弹窗全部配置隐藏元数据快照恢复
+    for rel, markers in (
+        ('app/templates/sales_order_edit.html', ('captureRowMeta:', 'restoreRowMeta:', 'salesLineId', '_salesSnapshot')),
+        ('app/templates/purchase_order_add.html', ('captureRowMeta:', 'restoreRowMeta:', '_purchaseSnapshot')),
+        ('app/templates/purchase_request_add.html', ('captureRowMeta:', 'restoreRowMeta:', '_requestOriginal', 'supplierId')),
+        ('app/templates/after_sale_out_add.html', ('captureRowMeta:', 'restoreRowMeta:', '_afterSaleOriginal')),
+        ('app/templates/out_order_add.html', ('captureRowMeta:', 'restoreRowMeta:', 'salesSourceId', 'sourceInItemId')),
+        ('app/static/js/pages/in-order-add.js', ('captureRowMeta:', 'restoreRowMeta:', 'sourcePurchaseOrderItemId', 'allowSeries: true')),
+        ('app/templates/document_table_form.html', ('captureRowMeta:', 'restoreRowMeta:', 'checkLineId', '_bomOriginal')),
+        ('app/templates/subcontract_issue.html', ('captureRowMeta:', 'restoreRowMeta:', 'hide.bs.modal', 'clearSelection')),
+        ('app/templates/subcontract_receive.html', ('captureRowMeta:', 'restoreRowMeta:', 'hide.bs.modal', 'clearSelection')),
+    ):
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        for marker in markers:
+            assert marker in src, f'{rel} 缺少审计修复守卫标记 {marker}'
+
+    # A-02 & A-08: 期初库存已建账行锁定、仓库前置校验与排序暂停守卫
+    opening_src = (ROOT / 'app/static/js/pages/opening-stock.js').read_text(encoding='utf-8')
+    assert 'isCellLocked:' in opening_src
+    assert '未匹配到仓库' in opening_src
+    assert 'clearSelection' in opening_src
+    app_src = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    assert "table.dataset.detailSortSuspend === '1'" in app_src
+
+
+def test_material_api_by_codes_case_insensitive_lookup(bom_case):
+    """A-05：/material/api/by_codes 支持大小写不敏感查码（与单行手输同口径）。"""
+    client, _ids = bom_case
+    resp = client.get('/material/api/by_codes?code=b-m')
+    assert resp.status_code == 200
+    payload = resp.get_json()
+    assert payload['status'] == 'success'
+    assert len(payload['data']) == 1
+    assert payload['data'][0]['code'] == 'B-M'
+
+    # 混合大小写重复码去重
+    resp_dup = client.get('/material/api/by_codes?code=b-m&code=B-M')
+    assert resp_dup.status_code == 200
+    assert len(resp_dup.get_json()['data']) == 1
+
+    # 超 100 字符编码仍按规范返回 400
+    resp_long = client.get('/material/api/by_codes?code=' + ('X' * 101))
+    assert resp_long.status_code == 400

@@ -1015,7 +1015,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: true });
         const inCols = [
             { key: 'material_code', selector: '.material-code', label: '物料编码', headerAliases: ['编码', '物料代码'], maxLength: 50 },
-            { key: 'box_no', selector: '.material-box-no', label: '箱体编号', headerAliases: ['箱号'], maxLength: 100 },
+            { key: 'box_no', selector: '.material-box-no', label: '箱体编号', headerAliases: ['箱号'], maxLength: 100, allowSeries: true },
             { key: 'brand', selector: '.material-brand', label: '品牌', readonly: true },
             { key: 'material_name', selector: '.material-name', label: '物料名称', headerAliases: ['设备名称', '品名', '名称'], maxLength: 100, readonly: !receiptPage.isProductIn },
             { key: 'spec', selector: '.material-spec', label: '规格', headerAliases: ['规格型号'], maxLength: 100, readonly: !receiptPage.isProductIn },
@@ -1024,7 +1024,7 @@ document.addEventListener('DOMContentLoaded', function() {
             { key: 'price', selector: '.material-price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
             { key: 'amount', label: '金额', readonly: true },
             { key: 'stock', label: '当前库存', readonly: true },
-            { key: 'batch_no', selector: '.material-batch-no', label: '批次号', maxLength: 50 },
+            { key: 'batch_no', selector: '.material-batch-no', label: '批次号', maxLength: 50, allowSeries: true },
             { key: 'expiry_date', selector: '.material-expiry', label: '有效期', type: 'date' },
             { key: 'is_customer_supplied', selector: '.line-customer-supplied', label: '客供', type: 'boolean' },
             { key: 'contract_no', selector: '.line-contract-no', label: '合同编号', headerAliases: ['合同号'], maxLength: 50 },
@@ -1088,6 +1088,33 @@ document.addEventListener('DOMContentLoaded', function() {
                 const input = row.querySelector('.material-code');
                 if (input) input.value = code || '';
                 handleMaterialCodeInput(row);
+            },
+            captureRowMeta: (row) => {
+                const contractInput = row.querySelector('.line-contract-no');
+                return {
+                    sourcePurchaseOrderItemId: row.dataset ? (row.dataset.sourcePurchaseOrderItemId || '') : '',
+                    sourcePurchaseOrderNo: row.dataset ? (row.dataset.sourcePurchaseOrderNo || '') : '',
+                    archiveContractId: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractId || '') : '',
+                    archiveContractNo: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractNo || '') : '',
+                    archiveProject: contractInput && contractInput.dataset ? (contractInput.dataset.archiveProject || '') : ''
+                };
+            },
+            restoreRowMeta: (row, meta) => {
+                if (!meta) return;
+                if (row.dataset) {
+                    row.dataset.sourcePurchaseOrderItemId = meta.sourcePurchaseOrderItemId || '';
+                    row.dataset.sourcePurchaseOrderNo = meta.sourcePurchaseOrderNo || '';
+                }
+                const contractInput = row.querySelector('.line-contract-no');
+                if (contractInput && meta.archiveContractId && window.WMS && window.WMS.purchaseReceiptContractLookup && window.WMS.ContractAutocomplete) {
+                    window.WMS.ContractAutocomplete.setReceiptSelection(
+                        contractInput, meta.archiveContractId, meta.archiveContractNo || '', meta.archiveProject || ''
+                    );
+                } else if (contractInput && contractInput.dataset) {
+                    contractInput.dataset.archiveContractId = meta.archiveContractId || '';
+                    contractInput.dataset.archiveContractNo = meta.archiveContractNo || '';
+                    contractInput.dataset.archiveProject = meta.archiveProject || '';
+                }
             },
             afterRowPatch: (row, cells) => {
                 if (cells.some(c => ['material_code', 'material_name', 'spec', 'unit'].includes(c.colDef.key))) {

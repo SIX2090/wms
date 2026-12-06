@@ -1692,6 +1692,19 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (input) input.value = code || '';
                 handleMaterialCodeInput(row);
             },
+            captureRowMeta: (row) => {
+                const srcIn = row.querySelector('.line-source-in-item-id');
+                return {
+                    salesSourceId: row.dataset ? (row.dataset.salesSourceId || '') : '',
+                    sourceInItemId: srcIn ? (srcIn.value || '') : ''
+                };
+            },
+            restoreRowMeta: (row, meta) => {
+                if (!meta) return;
+                if (row.dataset) row.dataset.salesSourceId = meta.salesSourceId || '';
+                const srcIn = row.querySelector('.line-source-in-item-id');
+                if (srcIn) srcIn.value = meta.sourceInItemId || '';
+            },
             recalcRow: (row) => calcAmount(row),
             recalcTotal: () => { if (typeof calcTotal === 'function') calcTotal(); }
         });

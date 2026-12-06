@@ -138,6 +138,14 @@ function runPureTests() {
 function makeElement(tag, ownerDoc) {
     const listeners = new Map();
     const classes = new Set();
+    let _ownText = '';
+    let _ownHtml = '';
+    let _connected = true;
+    function setTreeConnected(node, val) {
+        if (!node || typeof node !== 'object') return;
+        if (typeof node._setConnected === 'function') node._setConnected(val);
+        else node.isConnected = val;
+    }
     const el = {
         tagName: tag.toUpperCase(),
         ownerDocument: ownerDoc,
@@ -151,24 +159,35 @@ function makeElement(tag, ownerDoc) {
         readOnly: false,
         disabled: false,
         checked: false,
-        isConnected: true,
-        textContent: '',
-        innerHTML: '',
+        _setConnected(val) {
+            _connected = !!val;
+            el.children.forEach(ch => setTreeConnected(ch, _connected));
+        },
         classList: {
             add: (...c) => c.forEach(x => classes.add(x)),
             remove: (...c) => c.forEach(x => classes.delete(x)),
             contains: c => classes.has(c)
         },
         appendChild(child) {
+            if (child.parentNode && child.parentNode !== el) {
+                const oldIdx = child.parentNode.children.indexOf(child);
+                if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+            }
             child.parentNode = el;
             el.children.push(child);
+            setTreeConnected(child, _connected);
             return child;
         },
         insertBefore(child, ref) {
+            if (child.parentNode) {
+                const oldIdx = child.parentNode.children.indexOf(child);
+                if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+            }
             child.parentNode = el;
             const idx = el.children.indexOf(ref);
             if (idx < 0) el.children.push(child);
             else el.children.splice(idx, 0, child);
+            setTreeConnected(child, _connected);
             return child;
         },
         remove() {
@@ -176,6 +195,7 @@ function makeElement(tag, ownerDoc) {
             const idx = el.parentNode.children.indexOf(el);
             if (idx >= 0) el.parentNode.children.splice(idx, 1);
             el.parentNode = null;
+            el._setConnected(false);
         },
         contains(target) {
             let cur = target;
@@ -203,13 +223,35 @@ function makeElement(tag, ownerDoc) {
         querySelectorAll(sel) {
             const parts = sel.split(',').map(s => s.trim());
             const out = [];
-            function walk(node) {
+            function walk(node, matchList) {
                 for (const ch of node.children) {
-                    if (matchesAny(ch, parts)) out.push(ch);
-                    walk(ch);
+                    if (matchesAny(ch, matchList)) out.push(ch);
+                    walk(ch, matchList);
                 }
             }
-            walk(el);
+            for (const part of parts) {
+                const chain = part.split(/\s+/).filter(Boolean);
+                if (chain.length <= 1) {
+                    walk(el, [part]);
+                } else {
+                    let current = [el];
+                    for (const step of chain) {
+                        const next = [];
+                        for (const node of current) {
+                            const found = [];
+                            (function walkStep(n) {
+                                for (const ch of n.children) {
+                                    if (matchesAny(ch, [step])) found.push(ch);
+                                    walkStep(ch);
+                                }
+                            })(node);
+                            next.push(...found);
+                        }
+                        current = next;
+                    }
+                    current.forEach(n => { if (!out.includes(n)) out.push(n); });
+                }
+            }
             return out;
         },
         addEventListener(type, fn, opts) {
@@ -251,6 +293,24 @@ function makeElement(tag, ownerDoc) {
         getClientRects() { return [{}]; },
         _listeners: listeners
     };
+    Object.defineProperty(el, 'isConnected', {
+        get: () => _connected,
+        set: val => { el._setConnected(val); }
+    });
+    Object.defineProperty(el, 'textContent', {
+        get: () => el.children.length ? el.children.map(c => c.textContent || '').join('') : _ownText,
+        set: val => {
+            _ownText = String(val == null ? '' : val);
+            if (el.children.length) {
+                el.children.forEach(ch => { ch.parentNode = null; setTreeConnected(ch, false); });
+                el.children.length = 0;
+            }
+        }
+    });
+    Object.defineProperty(el, 'innerHTML', {
+        get: () => el.children.length ? el.children.map(c => c.innerHTML || c.textContent || '').join('') : (_ownHtml || _ownText),
+        set: val => { _ownHtml = String(val == null ? '' : val); }
+    });
     Object.defineProperty(el, 'className', {
         get: () => Array.from(classes).join(' '),
         set: val => { classes.clear(); String(val || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); }
@@ -309,6 +369,16 @@ async function runDomRuntimeTests() {
     doc.body = makeElement('body', doc);
     doc.appendChild(doc.body);
     doc.createElement = tag => makeElement(tag, doc);
+    doc.createTextNode = text => ({
+        tagName: '#TEXT',
+        parentNode: null,
+        children: [],
+        textContent: String(text == null ? '' : text),
+        innerHTML: String(text == null ? '' : text),
+        isConnected: true,
+        classList: { contains: () => false, add() {}, remove() {} },
+        dataset: {}
+    });
     doc.getElementById = id => doc.body.querySelectorAll('table,tbody,tr,td,div').find(n => n.id === id) || null;
     global.Event = function Event(type) { return makeEvent(type); };
     const toasts = [];
@@ -726,9 +796,473 @@ async function runDomRuntimeTests() {
     conflictInst.destroy();
 }
 
+async function runAuditRegressionTests() {
+    const Grid = grid;
+    // 1) T-04 & T-09 & A-11 纯函数边界：4位小数算式、非法算式、负号前置货币、汇总精度
+    assert.equal(Grid.evaluateSimpleFormula('=0.0001+0.0002', 4), '0.0003');
+    assert.equal(Grid.evaluateSimpleFormula('=-1.005', 2), '-1.01');
+    assert.equal(Grid.evaluateSimpleFormula('=--5', 2), null);
+    assert.equal(Grid.evaluateSimpleFormula('=+++3', 2), null);
+    assert.equal(Grid.evaluateSimpleFormula('=999999999999999999999*999999999999999999999', 2), null);
+    assert.equal(Grid.evaluateSimpleFormula('=' + '('.repeat(17) + '1' + ')'.repeat(17), 2), null);
+    assert.equal(Grid.cleanNumericText('-¥1,234.50'), '-1234.50');
+    assert.deepEqual(Grid.validateNumber('-¥1,234.50', 'nonzero_signed', 2), { ok: true, value: '-1234.50' });
+    const negSum = Grid.summarizeNumericValues(['-¥100', '¥200']);
+    assert.equal(negSum.count, 2);
+    assert.equal(negSum.sum, '100');
+
+    // 共用轻量文档环境
+    const doc = makeElement('document', null);
+    doc.ownerDocument = doc;
+    doc.body = makeElement('body', doc);
+    doc.appendChild(doc.body);
+    doc.createElement = tag => makeElement(tag, doc);
+    doc.createTextNode = text => ({
+        tagName: '#TEXT', parentNode: null, children: [],
+        textContent: String(text == null ? '' : text), innerHTML: String(text == null ? '' : text),
+        isConnected: true, classList: { contains: () => false, add() {}, remove() {} }, dataset: {}
+    });
+    doc.getElementById = id => doc.body.querySelectorAll('table,tbody,tr,td,div').find(n => n.id === id) || null;
+    global.Event = function Event(type) { return makeEvent(type); };
+    const toasts = [];
+    global.showToast = (msg, type) => toasts.push({ msg, type });
+
+    // 2) T-01：撤销/重做隐藏元数据（salesLineId / _salesSnapshot / salesSourceId / supplier-id）与 col.setValue 恢复
+    {
+        const table = makeElement('table', doc);
+        table.id = 't01Table';
+        const tbody = makeElement('tbody', doc);
+        tbody.id = 't01Body';
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+        const suppliers = [{ id: '1', name: '甲公司' }, { id: '2', name: '乙公司' }];
+        function makeRow() {
+            const tr = makeElement('tr', doc);
+            const tdCode = makeElement('td', doc); tdCode.dataset.columnKey = 'material_code';
+            const inpCode = makeElement('input', doc); inpCode.classList.add('material-code'); tdCode.appendChild(inpCode);
+            const tdSup = makeElement('td', doc); tdSup.dataset.columnKey = 'supplier';
+            const inpSup = makeElement('input', doc); inpSup.classList.add('supplier-name');
+            const hidSup = makeElement('input', doc); hidSup.type = 'hidden'; hidSup.classList.add('supplier-id');
+            tdSup.appendChild(inpSup); tdSup.appendChild(hidSup);
+            const tdQty = makeElement('td', doc); tdQty.dataset.columnKey = 'quantity';
+            const inpQty = makeElement('input', doc); inpQty.classList.add('material-qty'); tdQty.appendChild(inpQty);
+            tr.appendChild(tdCode); tr.appendChild(tdSup); tr.appendChild(tdQty);
+            tbody.appendChild(tr);
+            return tr;
+        }
+        const r0 = makeRow();
+        r0.dataset.salesLineId = 'L-100';
+        r0.dataset.salesSourceId = 'SOI-9';
+        r0._salesSnapshot = { line_id: 100, code: 'M001', material: { id: 1, code: 'M001' } };
+        r0.querySelector('.material-code').value = 'M001';
+        r0.querySelector('.supplier-name').value = '甲公司';
+        r0.querySelector('.supplier-id').value = '1';
+        r0.querySelector('.material-qty').value = '5';
+        const r1 = makeRow();
+        r1.querySelector('.material-code').value = 'M002';
+        r1.querySelector('.material-qty').value = '2';
+
+        const inst = Grid.attach({
+            document: doc, table, bodyId: 't01Body',
+            columns: [
+                { key: 'material_code', selector: '.material-code', label: '物料编码' },
+                {
+                    key: 'supplier', selector: '.supplier-name', label: '供应商',
+                    setValue: (row, _cell, ctrl, val) => {
+                        ctrl.value = val;
+                        const hit = suppliers.find(s => s.name === val);
+                        row.querySelector('.supplier-id').value = hit ? hit.id : '';
+                    }
+                },
+                { key: 'quantity', selector: '.material-qty', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true }
+            ],
+            createRow: makeRow,
+            captureRowMeta: row => ({
+                salesLineId: row.dataset.salesLineId || '',
+                salesSourceId: row.dataset.salesSourceId || '',
+                salesSnapshot: row._salesSnapshot ? Object.assign({}, row._salesSnapshot) : null,
+                supplierId: row.querySelector('.supplier-id').value || ''
+            }),
+            restoreRowMeta: (row, meta) => {
+                row.dataset.salesLineId = meta.salesLineId || '';
+                row.dataset.salesSourceId = meta.salesSourceId || '';
+                row._salesSnapshot = meta.salesSnapshot ? Object.assign({}, meta.salesSnapshot) : null;
+                row.querySelector('.supplier-id').value = meta.supplierId || '';
+            },
+            restoreMaterialCode: (row, code) => { row.querySelector('.material-code').value = code || ''; }
+        });
+        // 覆盖供应商为乙公司后撤销：.supplier-id 必须同步恢复为 '1'
+        const pOk = await inst.executePaste('乙公司\r\n乙公司', r0.querySelector('td[data-column-key="supplier"]'));
+        assert.equal(pOk, true);
+        assert.equal(r0.querySelector('.supplier-id').value, '2');
+        assert.equal(inst.undo(), true);
+        assert.equal(tbody.rows[0].querySelector('.supplier-name').value, '甲公司');
+        assert.equal(tbody.rows[0].querySelector('.supplier-id').value, '1');
+        // 框选 2 行右键删除选中 2 行再 Ctrl+Z 撤销：重建行必须恢复 salesLineId / salesSourceId / _salesSnapshot
+        tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+        tbody.rows[1].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+        tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 10, clientY: 10 }));
+        const delBtn = doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.textContent.includes('删除选中'));
+        assert.ok(delBtn);
+        delBtn.dispatchEvent(makeEvent('click'));
+        assert.equal(tbody.rows.length, 1);
+        assert.equal(inst.undo(), true);
+        assert.equal(tbody.rows.length, 2);
+        assert.equal(tbody.rows[0].dataset.salesLineId, 'L-100');
+        assert.equal(tbody.rows[0].dataset.salesSourceId, 'SOI-9');
+        assert.equal(tbody.rows[0]._salesSnapshot.line_id, 100);
+        inst.destroy();
+    }
+
+    // 3) T-02：期初已建账行锁定 + 非法仓库前置报错不置空 + 排序暂停标志
+    {
+        const table = makeElement('table', doc);
+        table.id = 't02Table';
+        const tbody = makeElement('tbody', doc);
+        tbody.id = 't02Body';
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+        const dataRows = [
+            { line_id: 88, warehouse_id: '1', warehouse_name: '1号仓', material_code: 'M001', quantity: '10' },
+            { line_id: null, warehouse_id: '1', warehouse_name: '1号仓', material_code: '', quantity: '' }
+        ];
+        function makeOpeningTr(idx) {
+            const tr = makeElement('tr', doc);
+            tr.dataset.index = String(idx);
+            const tdWh = makeElement('td', doc); tdWh.dataset.columnKey = 'warehouse';
+            const sel = makeElement('select', doc); sel.value = dataRows[idx].warehouse_id;
+            sel.options = [{ value: '', textContent: '请选择' }, { value: '1', textContent: '1号仓' }];
+            sel.selectedIndex = 1;
+            tdWh.appendChild(sel);
+            const tdCode = makeElement('td', doc); tdCode.dataset.columnKey = 'material_code';
+            const inpCode = makeElement('input', doc); inpCode.value = dataRows[idx].material_code; tdCode.appendChild(inpCode);
+            const tdQty = makeElement('td', doc); tdQty.dataset.columnKey = 'quantity';
+            const inpQty = makeElement('input', doc); inpQty.value = dataRows[idx].quantity; tdQty.appendChild(inpQty);
+            tr.appendChild(tdWh); tr.appendChild(tdCode); tr.appendChild(tdQty);
+            tbody.appendChild(tr);
+            return tr;
+        }
+        makeOpeningTr(0);
+        makeOpeningTr(1);
+        let sawSortSuspend = false;
+        const inst = Grid.attach({
+            document: doc, table, bodyId: 't02Body',
+            columns: [
+                {
+                    key: 'warehouse', label: '仓库',
+                    validate: raw => (!raw || raw === '1号仓') ? { ok: true } : { ok: false, error: '未匹配到仓库' },
+                    setValue: (tr, _c, ctrl, val) => {
+                        if (table.dataset.detailSortSuspend === '1') sawSortSuspend = true;
+                        ctrl.value = val === '1号仓' ? '1' : '';
+                        dataRows[Number(tr.dataset.index)].warehouse_id = ctrl.value;
+                    }
+                },
+                { key: 'material_code', label: '物料编码' },
+                { key: 'quantity', label: '数量', type: 'number', numberRule: 'nonnegative', maxDecimals: 4, allowFormula: true }
+            ],
+            isCellLocked: (tr, colDef) => {
+                const r = dataRows[Number(tr.dataset.index)];
+                return !!(r && r.line_id && (colDef.key === 'material_code' || colDef.key === 'warehouse'));
+            }
+        });
+        // 已建账行物料编码被锁定，单列粘贴拒绝修改
+        const blocked = await inst.executePaste('M999', tbody.rows[0].querySelector('td[data-column-key="material_code"]'));
+        assert.equal(blocked, false);
+        assert.equal(tbody.rows[0].querySelector('td[data-column-key="material_code"] input').value, 'M001');
+        // 未建账行粘贴不存在仓库：前置报错，绝不静默置空原仓库
+        const badWh = await inst.executePaste('不存在的仓', tbody.rows[1].querySelector('td[data-column-key="warehouse"]'));
+        assert.equal(badWh, false);
+        assert.equal(dataRows[1].warehouse_id, '1');
+        // 合法粘贴期间 detailSortSuspend 置位且结束后自动清理
+        const okWh = await inst.executePaste('1号仓\tM001\t=0.0001+0.0002', tbody.rows[1].querySelector('td[data-column-key="warehouse"]'));
+        assert.equal(okWh, true);
+        assert.equal(sawSortSuspend, true);
+        assert.equal(table.dataset.detailSortSuspend, undefined);
+        assert.equal(tbody.rows[1].querySelector('td[data-column-key="quantity"] input').value, '0.0003');
+        inst.destroy();
+    }
+
+    // 4) T-03 & T-04 & T-05：fillSelection 切仓竞态/下填校验/不误递增 + 失焦算式正数拦截 + 大小写不敏感查码与超100字符拦截
+    {
+        const table = makeElement('table', doc);
+        table.id = 't03Table';
+        const tbody = makeElement('tbody', doc);
+        tbody.id = 't03Body';
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+        function makeRow() {
+            const tr = makeElement('tr', doc);
+            const tdCode = makeElement('td', doc); tdCode.dataset.columnKey = 'material_code';
+            const inpCode = makeElement('input', doc); tdCode.appendChild(inpCode);
+            const tdBox = makeElement('td', doc); tdBox.dataset.columnKey = 'box_no';
+            const inpBox = makeElement('input', doc); tdBox.appendChild(inpBox);
+            const tdQty = makeElement('td', doc); tdQty.dataset.columnKey = 'quantity';
+            const inpQty = makeElement('input', doc); tdQty.appendChild(inpQty);
+            tr.appendChild(tdCode); tr.appendChild(tdBox); tr.appendChild(tdQty);
+            tbody.appendChild(tr);
+            return tr;
+        }
+        makeRow(); makeRow();
+        let currentWh = 'W1';
+        let lookupCalls = 0;
+        const inst = Grid.attach({
+            document: doc, table, bodyId: 't03Body',
+            columns: [
+                { key: 'material_code', label: '物料编码' },
+                { key: 'box_no', label: '箱体编号', allowSeries: true },
+                { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true }
+            ],
+            captureContext: () => ({ wh: currentWh }),
+            contextUnchanged: snap => snap.wh === currentWh,
+            lookupMaterials: async codes => {
+                lookupCalls++;
+                await new Promise(r => setTimeout(r, 15));
+                const map = new Map();
+                codes.forEach(c => {
+                    if (c.toLowerCase() === 'm001') map.set('M001', { id: 1, code: 'M001', name: '标准螺栓' });
+                });
+                return map;
+            },
+            fillMaterial: (row, mat) => { row.querySelector('td[data-column-key="material_code"] input').value = mat.code; }
+        });
+        // T-05a: 小写 m001 粘贴命中主档 M001 并规范回填
+        const lowerOk = await inst.executePaste('m001\tBX-01\t5', tbody.rows[0].querySelector('td[data-column-key="material_code"]'));
+        assert.equal(lowerOk, true);
+        assert.equal(tbody.rows[0].querySelector('td[data-column-key="material_code"] input').value, 'M001');
+        // T-05b: 超 100 字符编码前置拦截，不发起网络请求
+        const beforeCalls = lookupCalls;
+        const tooLongOk = await inst.executePaste('X'.repeat(101), tbody.rows[0].querySelector('td[data-column-key="material_code"]'));
+        assert.equal(tooLongOk, false);
+        assert.equal(lookupCalls, beforeCalls);
+        // T-03a: 拖拽填充柄(seriesIncrement=true)时，box_no(allowSeries=true) 递增 BX-02，material_code 绝不递增成 M002
+        tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+        tbody.rows[1].querySelector('td[data-column-key="box_no"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+        const fillOk = await inst.fillSelection('down', true);
+        assert.equal(fillOk, true);
+        assert.equal(tbody.rows[1].querySelector('td[data-column-key="material_code"] input').value, 'M001');
+        assert.equal(tbody.rows[1].querySelector('td[data-column-key="box_no"] input').value, 'BX-02');
+        // T-03b: fillSelection 切仓竞态拦截
+        tbody.rows[1].querySelector('td[data-column-key="material_code"] input').value = '';
+        tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+        tbody.rows[1].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+        const racingFill = inst.fillSelection('down', false);
+        currentWh = 'W2';
+        assert.equal(await racingFill, false);
+        assert.equal(tbody.rows[1].querySelector('td[data-column-key="material_code"] input').value, '');
+        // T-03c: 向下填充空数量拦截（numberRule='positive'）
+        tbody.rows[0].querySelector('td[data-column-key="quantity"] input').value = '';
+        tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+        tbody.rows[1].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+        assert.equal(await inst.fillSelection('down', false), false);
+        // T-04: 失焦/回车输入 =10-20 被正数规则拒绝，不得写入 -10
+        const qtyInput = tbody.rows[0].querySelector('td[data-column-key="quantity"] input');
+        qtyInput.value = '=10-20';
+        qtyInput.dispatchEvent(makeEvent('focusout'));
+        assert.equal(qtyInput.value, '=10-20');
+        const enterEv = makeEvent('keydown', { key: 'Enter' });
+        qtyInput.dispatchEvent(enterEv);
+        assert.equal(enterEv.defaultPrevented, true);
+        assert.equal(qtyInput.value, '=10-20');
+        inst.destroy();
+    }
+
+    // 5) T-06：产品入库 5 列特例（跨只读 brand 列）报错精准高亮 & 成功粘贴精准框选至 quantity
+    {
+        const table = makeElement('table', doc);
+        table.id = 't06Table';
+        const tbody = makeElement('tbody', doc);
+        tbody.id = 't06Body';
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+        const colDefs = [
+            { key: 'material_code', label: '物料编码' },
+            { key: 'box_no', label: '箱体编号' },
+            { key: 'brand', label: '品牌', readonly: true },
+            { key: 'material_name', label: '物料名称' },
+            { key: 'spec', label: '规格' },
+            { key: 'unit', label: '单位' },
+            { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive' }
+        ];
+        function makeProdRow() {
+            const tr = makeElement('tr', doc);
+            colDefs.forEach(c => {
+                const td = makeElement('td', doc);
+                td.dataset.columnKey = c.key;
+                const inp = makeElement('input', doc);
+                if (c.readonly) inp.readOnly = true;
+                td.appendChild(inp);
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+            return tr;
+        }
+        makeProdRow();
+        const inst = Grid.attach({
+            document: doc, table, bodyId: 't06Body',
+            columns: colDefs,
+            resolvePasteColumns: (text, visibleCols, startIdx) => {
+                if (visibleCols[startIdx]?.key !== 'box_no') return null;
+                const rows = Grid.parseTsv(text);
+                if (rows.every(r => r.length === 5)) {
+                    return {
+                        columns: ['box_no', 'material_name', 'spec', 'unit', 'quantity'].map(k => colDefs.find(c => c.key === k)),
+                        startColIndex: 0
+                    };
+                }
+                return null;
+            }
+        });
+        // 第 5 列数量非法：必须高亮到 quantity 而不是 spec
+        const badOk = await inst.executePaste('BX1\t配电柜\t800*600\t台\tabc', tbody.rows[0].querySelector('td[data-column-key="box_no"]'));
+        assert.equal(badOk, false);
+        assert.equal(tbody.rows[0].querySelector('td[data-column-key="quantity"]').classList.contains('doc-grid-cell-error'), true);
+        assert.equal(tbody.rows[0].querySelector('td[data-column-key="spec"]').classList.contains('doc-grid-cell-error'), false);
+        // 合法 5 列粘贴：选区必须从 box_no(1) 覆盖到 quantity(6)
+        const goodOk = await inst.executePaste('BX1\t配电柜\t800*600\t台\t3', tbody.rows[0].querySelector('td[data-column-key="box_no"]'));
+        assert.equal(goodOk, true);
+        const rect = inst.getSelectionRect();
+        assert.equal(rect.c1, 1);
+        assert.equal(rect.c2, 6);
+        inst.destroy();
+    }
+
+    // 6) T-07 & T-08 & T-09b & T-10：拖列换序、弹窗隐藏清状态栏、可排序表头与详情输入框隔离、空态行过滤、盘点 0 vs 空值全链路
+    {
+        // T-07a 拖列换序后按新视觉列序复制粘贴 + T-09b 编辑页 colSpan 空态行跳过
+        const table = makeElement('table', doc);
+        table.id = 't07Table';
+        const tbody = makeElement('tbody', doc);
+        tbody.id = 't07Body';
+        table.appendChild(tbody);
+        doc.body.appendChild(table);
+        // 插入空态占位行（colSpan=3）验证被跳过
+        const emptyTr = makeElement('tr', doc);
+        const emptyTd = makeElement('td', doc); emptyTd.colSpan = 3; emptyTr.appendChild(emptyTd);
+        tbody.appendChild(emptyTr);
+        const tr = makeElement('tr', doc);
+        const tdA = makeElement('td', doc); tdA.dataset.columnKey = 'col_a';
+        const inpA = makeElement('input', doc); tdA.appendChild(inpA);
+        const tdB = makeElement('td', doc); tdB.dataset.columnKey = 'col_b';
+        const inpB = makeElement('input', doc); tdB.appendChild(inpB);
+        // 模拟用户拖动列把 col_b 换到 col_a 前面
+        tr.appendChild(tdB); tr.appendChild(tdA);
+        tbody.appendChild(tr);
+        const inst = Grid.attach({
+            document: doc, table, bodyId: 't07Body',
+            columns: [{ key: 'col_a', label: 'A' }, { key: 'col_b', label: 'B' }]
+        });
+        assert.equal(await inst.executePaste('先B\t后A', tdB), true);
+        assert.equal(inpB.value, '先B');
+        assert.equal(inpA.value, '后A');
+        // T-07b 隐藏表格或清除选区后，状态栏消失且 document copy 不再复制旧选区
+        assert.ok(doc.body.querySelector('.doc-grid-status-bar'));
+        table.style.display = 'none';
+        let copiedVal = null;
+        doc.dispatchEvent(makeEvent('copy', { clipboardData: { setData: (_t, v) => { copiedVal = v; } } }));
+        assert.equal(copiedVal, null);
+        assert.equal(doc.body.querySelector('.doc-grid-status-bar'), null);
+        inst.destroy();
+
+        // T-08：可排序表头普通单击只排序不选列 + readonlyMode 聚焦 input 不框选 + 跳过「本次出库」列
+        const roTable = makeElement('table', doc);
+        roTable.id = 't08Table';
+        const roHead = makeElement('thead', doc);
+        const roHeadTr = makeElement('tr', doc);
+        const thCode = makeElement('th', doc); thCode.textContent = '物料编码'; thCode.classList.add('cb-detail-sortable');
+        const thQty = makeElement('th', doc); thQty.textContent = '订单数量';
+        const thOut = makeElement('th', doc); thOut.textContent = '本次出库';
+        roHeadTr.appendChild(thCode); roHeadTr.appendChild(thQty); roHeadTr.appendChild(thOut);
+        roHead.appendChild(roHeadTr);
+        const roBody = makeElement('tbody', doc);
+        const roTr = makeElement('tr', doc);
+        const roTd0 = makeElement('td', doc); roTd0.textContent = 'M001';
+        const roTd1 = makeElement('td', doc); roTd1.textContent = '10';
+        const roTd2 = makeElement('td', doc);
+        const roOutInput = makeElement('input', doc); roOutInput.value = '5'; roTd2.appendChild(roOutInput);
+        roTr.appendChild(roTd0); roTr.appendChild(roTd1); roTr.appendChild(roTd2);
+        roBody.appendChild(roTr);
+        roTable.appendChild(roHead); roTable.appendChild(roBody);
+        doc.body.appendChild(roTable);
+        const roInst = Grid.attachReadonly(roTable, { document: doc });
+        // 可排序表头普通 click 不触发选列
+        thCode.dispatchEvent(makeEvent('click', { shiftKey: false }));
+        assert.equal(roInst.getSelectionRect(), null);
+        // Shift+Click 可排序表头正常选整列
+        thCode.dispatchEvent(makeEvent('click', { shiftKey: true }));
+        assert.deepEqual(roInst.getSelectionRect(), { r1: 0, r2: 0, c1: 0, c2: 0, rows: 1, cols: 1 });
+        roInst.clearSelection();
+        // 聚焦动态输入控件「本次出库」不触发选区蓝框
+        roOutInput.dispatchEvent(makeEvent('focusin'));
+        assert.equal(roInst.getSelectionRect(), null);
+        // 选中订单数量并整行校验：本次出库列已被跳过不进入 TSV
+        roTd0.dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+        roTd1.dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+        assert.equal(roInst.getSelectedTsv(), 'M001\t10');
+        roInst.destroy();
+
+        // T-10：盘点单空值 vs 0 值在粘贴、清空、Ctrl+D、撤销全链路中 dataset.counted 与多行合计完全一致
+        const chkTable = makeElement('table', doc);
+        chkTable.id = 't10Table';
+        const chkBody = makeElement('tbody', doc);
+        chkBody.id = 't10Body';
+        chkTable.appendChild(chkBody);
+        doc.body.appendChild(chkTable);
+        function makeCheckRow(sysStock) {
+            const tr = makeElement('tr', doc);
+            tr.dataset.counted = 'false';
+            const tdSys = makeElement('td', doc); tdSys.dataset.columnKey = 'system_stock';
+            const inpSys = makeElement('input', doc); inpSys.readOnly = true; inpSys.value = sysStock; tdSys.appendChild(inpSys);
+            const tdAct = makeElement('td', doc); tdAct.dataset.columnKey = 'actual_stock';
+            const inpAct = makeElement('input', doc); inpAct.classList.add('actual-stock'); tdAct.appendChild(inpAct);
+            const tdDiff = makeElement('td', doc); tdDiff.dataset.columnKey = 'diff';
+            const inpDiff = makeElement('input', doc); inpDiff.readOnly = true; inpDiff.classList.add('line-diff'); tdDiff.appendChild(inpDiff);
+            tr.appendChild(tdSys); tr.appendChild(tdAct); tr.appendChild(tdDiff);
+            chkBody.appendChild(tr);
+            return tr;
+        }
+        const cr0 = makeCheckRow('10');
+        const cr1 = makeCheckRow('10');
+        function recalcCheck() {
+            const rows = chkBody.rows;
+            const allCounted = rows.every(r => r.dataset.counted === 'true' && r.querySelector('.actual-stock').value !== '');
+            if (!allCounted) {
+                rows.forEach(r => { r.querySelector('.line-diff').value = ''; });
+                return;
+            }
+            const sum = rows.reduce((s, r) => s + Number(r.querySelector('.actual-stock').value), 0);
+            rows[0].querySelector('.line-diff').value = String(sum - 10);
+        }
+        const chkInst = Grid.attach({
+            document: doc, table: chkTable, bodyId: 't10Body',
+            columns: [
+                { key: 'system_stock', label: '账面', readonly: true },
+                { key: 'actual_stock', selector: '.actual-stock', label: '本行实盘', type: 'number', numberRule: 'stocktake_nullable', allowFormula: true },
+                { key: 'diff', label: '差异', readonly: true }
+            ],
+            recalcTotal: recalcCheck
+        });
+        assert.equal(await chkInst.executePaste('0\r\n3', cr0.querySelector('td[data-column-key="actual_stock"]')), true);
+        assert.equal(cr0.dataset.counted, 'true');
+        assert.equal(cr1.dataset.counted, 'true');
+        assert.equal(cr0.querySelector('.line-diff').value, '-7');
+        // 清空两格 -> counted 均回 false、diff 置空
+        assert.equal(chkInst.clearSelectedCells(), true);
+        assert.equal(cr0.dataset.counted, 'false');
+        assert.equal(cr1.dataset.counted, 'false');
+        assert.equal(cr0.querySelector('.line-diff').value, '');
+        // 撤销清空 -> counted 均恢复 true、diff 恢复 -7
+        assert.equal(chkInst.undo(), true);
+        assert.equal(cr0.dataset.counted, 'true');
+        assert.equal(cr1.dataset.counted, 'true');
+        assert.equal(cr0.querySelector('.line-diff').value, '-7');
+        chkInst.destroy();
+    }
+}
+
 (async () => {
     runPureTests();
     await runDomRuntimeTests();
+    await runAuditRegressionTests();
     console.log('ALL document-grid-clipboard TESTS PASSED');
 })().catch(err => {
     console.error(err);

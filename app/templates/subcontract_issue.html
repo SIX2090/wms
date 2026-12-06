@@ -449,6 +449,15 @@ if (window.WMS && window.WMS.DocumentGrid) {
             var hit = materialsCache.find(function(m) { return String(m.code || '').toLowerCase() === String(code).trim().toLowerCase(); });
             if (hit) fillSubcontractIssueMaterial(row, hit);
         },
+        captureRowMeta: function(row) {
+            var idEl = row.querySelector('.material-id');
+            return { materialId: idEl ? (idEl.value || '') : '' };
+        },
+        restoreRowMeta: function(row, meta) {
+            if (!meta) return;
+            var idEl = row.querySelector('.material-id');
+            if (idEl && meta.materialId) idEl.value = meta.materialId;
+        },
         rowActions: {
             add: function() {
                 var row = addItemRow();
@@ -457,6 +466,11 @@ if (window.WMS && window.WMS.DocumentGrid) {
             insert: function(row) { insertItemRowBefore(row); },
             copy: function(row) { copyItemRow(row); },
             remove: function(row) { removeItemRow(row); }
+        }
+    });
+    $('#addModal').on('hide.bs.modal', function() {
+        if (window.subcontractIssueDocumentGrid && typeof window.subcontractIssueDocumentGrid.clearSelection === 'function') {
+            window.subcontractIssueDocumentGrid.clearSelection();
         }
     });
 }

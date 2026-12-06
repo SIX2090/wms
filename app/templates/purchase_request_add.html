@@ -1308,6 +1308,33 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (hit) selectMaterial(row, hit);
                 else row.querySelector('.material-code').value = code;
             },
+            captureRowMeta: function(row) {
+                const codeInput = row.querySelector('.material-code');
+                const unitInput = row.querySelector('.unit-name');
+                const supplierIdInput = row.querySelector('.supplier-id');
+                return {
+                    requestOriginal: row._requestOriginal ? Object.assign({}, row._requestOriginal) : null,
+                    materialId: codeInput && codeInput.dataset ? (codeInput.dataset.materialId || '') : '',
+                    selectedMaterialCode: codeInput && codeInput.dataset ? (codeInput.dataset.selectedMaterialCode || '') : '',
+                    unitId: unitInput && unitInput.dataset ? (unitInput.dataset.unitId || '') : '',
+                    supplierId: supplierIdInput ? (supplierIdInput.value || '') : ''
+                };
+            },
+            restoreRowMeta: function(row, meta) {
+                if (!meta) return;
+                row._requestOriginal = meta.requestOriginal ? Object.assign({}, meta.requestOriginal) : null;
+                const codeInput = row.querySelector('.material-code');
+                if (codeInput && codeInput.dataset) {
+                    if (meta.materialId) codeInput.dataset.materialId = meta.materialId;
+                    if (meta.selectedMaterialCode) codeInput.dataset.selectedMaterialCode = meta.selectedMaterialCode;
+                }
+                const unitInput = row.querySelector('.unit-name');
+                if (unitInput && unitInput.dataset && meta.unitId) {
+                    unitInput.dataset.unitId = meta.unitId;
+                }
+                const supplierIdInput = row.querySelector('.supplier-id');
+                if (supplierIdInput) supplierIdInput.value = meta.supplierId || '';
+            },
             rowActions: {
                 add: function() {
                     const row = addNewRow();

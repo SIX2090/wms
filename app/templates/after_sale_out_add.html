@@ -934,6 +934,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (hit) fillAfterSaleMaterialForGrid(row, hit);
                 else row.querySelector('.material-code').value = code;
             },
+            captureRowMeta: function(row) {
+                return {
+                    afterSaleOriginal: row._afterSaleOriginal ? Object.assign({}, row._afterSaleOriginal) : null
+                };
+            },
+            restoreRowMeta: function(row, meta) {
+                if (!meta) return;
+                row._afterSaleOriginal = meta.afterSaleOriginal ? Object.assign({}, meta.afterSaleOriginal) : null;
+            },
             rowActions: {
                 add: function() {
                     const row = addNewRow();

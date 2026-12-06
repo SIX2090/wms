@@ -1299,6 +1299,21 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (hit) fillMaterial(row, hit);
                 else clearMaterial(row);
             },
+            captureRowMeta: function(row) {
+                const codeInput = row.querySelector('.material-code');
+                return {
+                    purchaseSnapshot: row._purchaseSnapshot ? Object.assign({}, row._purchaseSnapshot) : null,
+                    materialId: codeInput && codeInput.dataset ? (codeInput.dataset.materialId || '') : ''
+                };
+            },
+            restoreRowMeta: function(row, meta) {
+                if (!meta) return;
+                row._purchaseSnapshot = meta.purchaseSnapshot ? Object.assign({}, meta.purchaseSnapshot) : null;
+                const codeInput = row.querySelector('.material-code');
+                if (codeInput && codeInput.dataset && meta.materialId) {
+                    codeInput.dataset.materialId = meta.materialId;
+                }
+            },
             rowActions: {
                 add: function() {
                     const row = addNewRow();

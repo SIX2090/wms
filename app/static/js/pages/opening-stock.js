@@ -52,6 +52,9 @@ function warehouseOptionsHtml(selectedId) {
 }
 
 function renderRows() {
+    if (window.openingStockDocumentGrid && typeof window.openingStockDocumentGrid.clearSelection === 'function') {
+        window.openingStockDocumentGrid.clearSelection();
+    }
     closeMaterialMenu();
     if (rows.length === 0) {
         gridBody.innerHTML = `<tr><td colspan="${GRID_COLSPAN}" class="text-center text-muted" style="padding:18px;">暂无明细，请点击"添加物料"开始录入</td></tr>`;
@@ -1180,6 +1183,9 @@ function switchTab(tabName) {
     const tabs = document.querySelectorAll('.tabs .tab');
     tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
     if (tabName === 'summary') {
+        if (window.openingStockDocumentGrid && typeof window.openingStockDocumentGrid.clearSelection === 'function') {
+            window.openingStockDocumentGrid.clearSelection();
+        }
         detailView.style.display = 'none';
         summaryView.style.display = '';
         renderSummary();
@@ -1334,15 +1340,30 @@ function initOpeningStockDocumentGrid() {
             key: 'warehouse',
             label: '仓库',
             headerAliases: ['仓库编码', '仓库名称'],
+            validate: function(raw) {
+                const text = String(raw || '').trim();
+                if (!text) return { ok: true };
+                if (!resolveOpeningWarehouseByText(text)) {
+                    return { ok: false, error: '未匹配到仓库「' + text + '」，请填写已启用的仓库编码或名称' };
+                }
+                return { ok: true };
+            },
             setValue: function(tr, _cell, ctrl, val) {
                 const idx = Number(tr.dataset.index);
                 if (!Number.isInteger(idx) || !rows[idx]) return;
-                const hit = resolveOpeningWarehouseByText(val);
-                const nextId = hit ? String(hit.id) : '';
-                const nextName = hit ? hit.name : '';
-                ctrl.value = nextId;
-                rows[idx].warehouse_id = nextId;
-                rows[idx].warehouse_name = nextName;
+                const text = String(val || '').trim();
+                if (!text) {
+                    ctrl.value = '';
+                    rows[idx].warehouse_id = '';
+                    rows[idx].warehouse_name = '';
+                    scheduleDraftSave();
+                    return;
+                }
+                const hit = resolveOpeningWarehouseByText(text);
+                if (!hit) return;
+                ctrl.value = String(hit.id);
+                rows[idx].warehouse_id = String(hit.id);
+                rows[idx].warehouse_name = hit.name;
                 scheduleDraftSave();
             }
         }
@@ -1496,6 +1517,11 @@ function initOpeningStockDocumentGrid() {
         canDeleteRow: function(tr) {
             const idx = Number(tr.dataset.index);
             return !(Number.isInteger(idx) && rows[idx] && rows[idx].line_id);
+        },
+        isCellLocked: function(tr, colDef) {
+            const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+            if (!Number.isInteger(idx) || !rows[idx] || !rows[idx].line_id) return false;
+            return colDef.key === 'material_code' || colDef.key === 'warehouse';
         },
         blockedDeleteMessage: '选中行包含已建账记录，请勾选后点击「删除选中行」或行内删除按钮按库存回冲确认流程操作',
         deleteRows: function(trs) {
