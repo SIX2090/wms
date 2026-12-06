@@ -9,6 +9,7 @@
 {% block title %}{{ page_title or '新增售后出库单' }}{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 .page-header {
     background: #fff;
@@ -373,6 +374,7 @@
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 let sourcePickerKind = 'sales', sourcePickerField = '', sourcePickerPage = 1, sourcePickerGeneration = 0;
 function clearSourcePicker(field) {
@@ -860,6 +862,86 @@ document.addEventListener('DOMContentLoaded', function() {
                 price: 80,
                 amount: 90,
                 remark: 120
+            }
+        });
+    }
+    // ==================== 统一 Excel 级表格选区与双向复制粘贴 ====================
+    if (window.WMS && window.WMS.DocumentGrid) {
+        const afterSaleLookup = window.WMS.DocumentGrid.createMaterialLookup({
+            materials: materials,
+            requireWarehouse: true,
+            getWarehouse: function() {
+                return document.querySelector('[name="warehouse_id"]')?.value || '';
+            }
+        });
+        function fillAfterSaleMaterialForGrid(row, material) {
+            if (!material) return;
+            row.querySelector('.material-code').value = material.code || '';
+            row.querySelector('.material-brand').value = material.brand || '';
+            row.querySelector('.material-name').value = material.name || '';
+            row.querySelector('.material-spec').value = material.spec || '';
+            const unit = material.unit;
+            row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : (unit?.name || '');
+            row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock))
+                ? parseFloat(material.stock).toFixed(2) : '0.00';
+            if (row.querySelector('.material-price').value === '') {
+                row.querySelector('.material-price').value = material.price || 0;
+            }
+            calcAmount(row);
+        }
+        window.afterSaleOutDocumentGrid = window.WMS.DocumentGrid.attach({
+            table: 'materialTable',
+            bodyId: 'materialTableBody',
+            readonly: !canEditAfterSaleOut,
+            columns: [
+                { key: 'material_code', label: '物料编码', headerAliases: ['编码', '料号'] },
+                { key: 'brand', label: '品牌', readonly: true },
+                { key: 'material_name', label: '物料名称', readonly: true },
+                { key: 'spec', label: '规格', readonly: true },
+                { key: 'unit', label: '单位', readonly: true },
+                { key: 'stock', label: '当前库存', readonly: true },
+                { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+                { key: 'price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
+                { key: 'amount', label: '金额', readonly: true },
+                { key: 'remark', label: '备注', maxLength: 500 }
+            ],
+            createRow: function() { return addNewRow(); },
+            renumberRows: renumberRows,
+            recalcRow: calcAmount,
+            recalcTotal: calcTotal,
+            beforeMaterialLookup: afterSaleLookup.beforeMaterialLookup,
+            captureContext: afterSaleLookup.captureContext,
+            contextUnchanged: afterSaleLookup.contextUnchanged,
+            lookupMaterials: afterSaleLookup.lookupMaterials,
+            fillMaterial: fillAfterSaleMaterialForGrid,
+            clearMaterial: function(row) {
+                ['.material-code', '.material-brand', '.material-name', '.material-spec', '.material-unit', '.material-stock'].forEach(function(sel) {
+                    const el = row.querySelector(sel);
+                    if (el) el.value = '';
+                });
+                calcAmount(row);
+            },
+            restoreMaterialCode: function(row, code) {
+                if (!code) {
+                    ['.material-code', '.material-brand', '.material-name', '.material-spec', '.material-unit', '.material-stock'].forEach(function(sel) {
+                        const el = row.querySelector(sel);
+                        if (el) el.value = '';
+                    });
+                    calcAmount(row);
+                    return;
+                }
+                const hit = materials.find(m => String(m.code || '').toLowerCase() === String(code).trim().toLowerCase());
+                if (hit) fillAfterSaleMaterialForGrid(row, hit);
+                else row.querySelector('.material-code').value = code;
+            },
+            rowActions: {
+                add: function() {
+                    const row = addNewRow();
+                    row.querySelector('.material-code').focus();
+                },
+                insert: function(row) { insertRowBefore(row); },
+                copy: function(row) { copyRowAfter(row); },
+                remove: function(row) { deleteRow(row); }
             }
         });
     }

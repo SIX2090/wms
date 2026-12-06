@@ -6,6 +6,7 @@
 {% block body_class %}wms-no-global-actionbar{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 .opening-doc { background:#f7f8fb; min-height:calc(100vh - 80px); padding:14px 16px 0; }
 .opening-toolbar { background:#fff; border:1px solid #dfe5f2; border-radius:6px; padding:8px 12px; display:flex; align-items:center; justify-content:space-between; gap:12px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
@@ -184,19 +185,19 @@
             <table class="opening-grid" id="openingGrid"{% if editing_doc %} data-detail-sort{% endif %}>
                 <thead>
                     <tr>
-                        <th style="width:38px;" class="text-center"><input type="checkbox" id="openingCheckAll" title="全选 / 取消全选" aria-label="全选明细行"></th>
-                        <th style="width:42px;">序号</th>
-                        <th style="width:120px;">仓库</th>
-                        {% if location_management_enabled %}<th style="width:110px;">库位 <span class="text-danger">*</span></th>{% endif %}
-                        <th style="width:150px;">物料编码</th>
-                        <th>物料名称</th>
-                        <th style="width:100px;">规格</th>
-                        <th style="width:70px;">单位</th>
-                        <th style="width:100px;">数量</th>
-                        <th style="width:100px;">单价</th>
-                        <th style="width:120px;">期初余额</th>
-                        <th style="width:160px;">备注</th>
-                        <th style="width:92px;">操作</th>
+                        <th style="width:38px;" class="text-center" data-column-key="select"><input type="checkbox" id="openingCheckAll" title="全选 / 取消全选" aria-label="全选明细行"></th>
+                        <th style="width:42px;" data-column-key="row_no">序号</th>
+                        <th style="width:120px;" data-column-key="warehouse">仓库</th>
+                        {% if location_management_enabled %}<th style="width:110px;" data-column-key="location">库位 <span class="text-danger">*</span></th>{% endif %}
+                        <th style="width:150px;" data-column-key="material_code">物料编码</th>
+                        <th data-column-key="material_name">物料名称</th>
+                        <th style="width:100px;" data-column-key="spec">规格</th>
+                        <th style="width:70px;" data-column-key="unit">单位</th>
+                        <th style="width:100px;" data-column-key="quantity">数量</th>
+                        <th style="width:100px;" data-column-key="price">单价</th>
+                        <th style="width:120px;" data-column-key="amount">期初余额</th>
+                        <th style="width:160px;" data-column-key="remark">备注</th>
+                        <th style="width:92px;" data-column-key="actions">操作</th>
                     </tr>
                 </thead>
                 <tbody id="openingGridBody"></tbody>
@@ -324,5 +325,6 @@ const existingRows = [
 ];
 
 </script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/opening-stock.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

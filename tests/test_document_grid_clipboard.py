@@ -1,4 +1,4 @@
-"""统一 Excel 级单据表格编辑与双向复制粘贴引擎（批一）契约与运行时测试。"""
+"""统一 Excel 级单据表格编辑与双向复制粘贴引擎（批一 + 批二）契约与运行时测试。"""
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,3 +43,32 @@ def test_legacy_paste_scripts_yield_when_unified_grid_active():
     ):
         src = (ROOT / rel).read_text(encoding='utf-8')
         assert 'documentGridActive' in src, f'{rel} 缺少统一引擎防双触发守卫'
+
+
+@pytest.mark.parametrize('template,script_target,legacy_markers', [
+    ('sales_order_add.html', 'app/templates/sales_order_add.html', ('id="pasteBtn"', 'openSalesBatchDialog', 'rowActions:')),
+    ('sales_order_edit.html', 'app/templates/sales_order_edit.html', ('id="pasteBtn"', 'openSalesBatchDialog', 'rowActions:')),
+    ('purchase_request_add.html', 'app/templates/purchase_request_add.html', ('registerDetailRowActions(', 'insertRowBefore', 'copyRowAfter', 'rowActions:')),
+    ('purchase_order_add.html', 'app/templates/purchase_order_add.html', ('registerDetailRowActions(', 'insertRowBefore', 'copyRowAfter', 'rowActions:')),
+    ('after_sale_out_add.html', 'app/templates/after_sale_out_add.html', ('registerDetailRowActions(', 'insertRowBefore', 'copyRowAfter', 'rowActions:')),
+    ('opening_stock.html', 'app/static/js/pages/opening-stock.js', ('canDeleteRow:', 'scheduleDraftSave()', 'rowActions:')),
+    ('subcontract_issue.html', 'app/templates/subcontract_issue.html', ('registerDetailRowActions(', 'insertItemRowBefore', 'copyItemRow', 'rowActions:')),
+    ('subcontract_receive.html', 'app/templates/subcontract_receive.html', ('registerDetailRowActions(', 'insertItemRowBefore', 'copyItemRow', 'rowActions:')),
+])
+def test_batch2_templates_attach_unified_grid_without_breaking_legacy(template, script_target, legacy_markers):
+    tpl_src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    assert "filename='css/document-grid-clipboard.css'" in tpl_src
+    assert "filename='js/document-grid-clipboard.js'" in tpl_src
+    js_src = (ROOT / script_target).read_text(encoding='utf-8')
+    assert 'WMS.DocumentGrid.attach(' in js_src
+    for marker in legacy_markers:
+        assert marker in js_src or marker in tpl_src, f'{template} 缺少既有能力标记 {marker}'
+
+
+def test_opening_stock_preserves_paste_modal_and_saved_line_protection():
+    tpl_src = (ROOT / 'app/templates/opening_stock.html').read_text(encoding='utf-8')
+    js_src = (ROOT / 'app/static/js/pages/opening-stock.js').read_text(encoding='utf-8')
+    assert 'id="pasteImportModal"' in tpl_src
+    assert 'data-column-key="material_code"' in tpl_src
+    assert 'canDeleteRow:' in js_src
+    assert 'rows[idx].line_id' in js_src

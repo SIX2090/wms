@@ -84,7 +84,7 @@
         return cleaned;
     }
 
-    function validateNumber(raw, rule) {
+    function validateNumber(raw, rule, maxDecimals) {
         const cleaned = cleanNumericText(raw);
         if (cleaned === '') {
             if (rule === 'stocktake_nullable' || rule === 'optional_nonnegative' || rule === 'optional_positive') {
@@ -92,11 +92,12 @@
             }
             return { ok: false, error: '不能为空' };
         }
+        const decimals = Number.isInteger(maxDecimals) && maxDecimals > 0 ? maxDecimals : 2;
         const pattern = rule === 'nonzero_signed'
-            ? /^-?(?:\d+(?:\.\d{1,2})?)$/
-            : /^(?:\d+(?:\.\d{1,2})?)$/;
+            ? new RegExp('^-?(?:\\d+(?:\\.\\d{1,' + decimals + '})?)$')
+            : new RegExp('^(?:\\d+(?:\\.\\d{1,' + decimals + '})?)$');
         if (!pattern.test(cleaned)) {
-            return { ok: false, error: '须为有效数字，最多两位小数' };
+            return { ok: false, error: '须为有效数字，最多 ' + decimals + ' 位小数' };
         }
         const num = Number(cleaned);
         if (!Number.isFinite(num)) {
@@ -112,6 +113,28 @@
             return { ok: false, error: '不能为 0' };
         }
         return { ok: true, value: cleaned };
+    }
+
+    function cleanTaxRateText(raw) {
+        const half = toHalfWidth(raw).trim();
+        if (!half) return { ok: true, value: '' };
+        const isPercent = half.endsWith('%');
+        const cleaned = cleanNumericText(isPercent ? half.slice(0, -1) : half);
+        if (!cleaned || !/^\d+(?:\.\d+)?$/.test(cleaned)) {
+            return { ok: false, error: '税率格式无效，请输入 0~1 小数或 0%~100% 百分比' };
+        }
+        let num = Number(cleaned);
+        if (!Number.isFinite(num)) {
+            return { ok: false, error: '税率超出范围' };
+        }
+        if (isPercent) num = num / 100;
+        if (num < 0 || num > 1) {
+            return { ok: false, error: '税率须在 0~1（或 0%~100%）之间' };
+        }
+        const formatted = String(Math.round((num + Number.EPSILON) * 10000) / 10000)
+            .replace(/(\.\d*?[1-9])0+$/, '$1')
+            .replace(/\.0+$/, '');
+        return { ok: true, value: formatted };
     }
 
     function cleanDateText(raw) {
@@ -389,7 +412,19 @@
                 }
 
                 if (colDef.type === 'number') {
-                    const check = validateNumber(processed, colDef.numberRule || 'positive');
+                    const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                    if (!check.ok) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + check.error
+                        });
+                        continue;
+                    }
+                    processed = check.value;
+                } else if (colDef.type === 'tax_rate') {
+                    const check = cleanTaxRateText(processed);
                     if (!check.ok) {
                         errors.push({
                             row: absRow + 1,
@@ -462,6 +497,8 @@
     function hasVisibleDropdown(doc) {
         const selectors = [
             '.material-dropdown',
+            '.supplier-dropdown',
+            '.material-menu',
             '.contract-dropdown',
             '.quick-select-dropdown',
             '.quick-select-panel',
@@ -554,7 +591,7 @@
             const cols = [];
             Array.from(refRow.cells).forEach(cell => {
                 const key = cell.dataset ? cell.dataset.columnKey : '';
-                if (!key || key === 'row_no' || key === 'actions') return;
+                if (!key || key === 'row_no' || key === 'actions' || key === 'select') return;
                 if (!isElementVisible(cell)) return;
                 const def = colMap.get(key);
                 if (def) {
@@ -595,6 +632,10 @@
                 return cell.textContent.replace(/[¥￥]/g, '').trim();
             }
             if (ctrl.type === 'checkbox') return ctrl.checked ? '是' : '否';
+            if (ctrl.tagName === 'SELECT') {
+                const opt = ctrl.options && ctrl.selectedIndex >= 0 ? ctrl.options[ctrl.selectedIndex] : null;
+                return ctrl.value ? String(opt ? opt.textContent.trim() : ctrl.value) : '';
+            }
             return String(ctrl.value ?? '');
         }
 
@@ -752,6 +793,9 @@
         // -------------------- 3. 撤销 / 重做快照栈 --------------------
 
         function captureSnapshot() {
+            if (typeof config.captureSnapshot === 'function') {
+                return config.captureSnapshot();
+            }
             const rows = getRows();
             return rows.map(row => {
                 const cols = getVisibleColumns(row);
@@ -780,6 +824,12 @@
         }
 
         function restoreSnapshot(snapshot) {
+            if (typeof config.restoreSnapshot === 'function') {
+                config.restoreSnapshot(snapshot);
+                markFormDirty();
+                bumpRevision();
+                return;
+            }
             if (!Array.isArray(snapshot) || !snapshot.length) return;
             // 调整行数至快照行数
             while (body.rows.length < snapshot.length) {
@@ -932,6 +982,21 @@
                         c.colDef.setValue(row, cell, ctrl, c.value);
                     } else if (ctrl.type === 'checkbox') {
                         ctrl.checked = !!c.value;
+                    } else if (ctrl.tagName === 'SELECT') {
+                        const targetText = String(c.value ?? '').trim().toLowerCase();
+                        let matchedVal = '';
+                        if (targetText && ctrl.options) {
+                            const opts = Array.from(ctrl.options);
+                            const exact = opts.find(o =>
+                                String(o.value || '').trim().toLowerCase() === targetText ||
+                                String(o.textContent || '').trim().toLowerCase() === targetText
+                            ) || opts.find(o =>
+                                o.value && String(o.textContent || '').trim().toLowerCase().includes(targetText)
+                            );
+                            if (exact) matchedVal = exact.value;
+                        }
+                        ctrl.value = matchedVal;
+                        ctrl.dispatchEvent(new Event('change', { bubbles: true }));
                     } else {
                         ctrl.value = c.value;
                     }
@@ -1058,10 +1123,24 @@
                 }
                 if (ctrl.type === 'checkbox') {
                     if (ctrl.checked) { ctrl.checked = false; changed++; touchedRows.add(row); }
+                } else if (ctrl.tagName === 'SELECT') {
+                    if (ctrl.value !== '') {
+                        if (typeof colDef.setValue === 'function') colDef.setValue(row, td, ctrl, '');
+                        else {
+                            ctrl.value = '';
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                        changed++;
+                        touchedRows.add(row);
+                    }
                 } else if (ctrl.value !== '') {
-                    ctrl.value = '';
-                    if (colDef.key === 'actual_stock' && row.dataset) row.dataset.counted = 'false';
-                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof colDef.setValue === 'function') {
+                        colDef.setValue(row, td, ctrl, '');
+                    } else {
+                        ctrl.value = '';
+                        if (colDef.key === 'actual_stock' && row.dataset) row.dataset.counted = 'false';
+                        ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
                     changed++;
                     touchedRows.add(row);
                 }
@@ -1093,7 +1172,7 @@
                         const colDef = cols[c];
                         if (!colDef || isCellLocked(r, colDef)) continue;
                         const baseVal = readCellValue(rows[r1], colDef);
-                        const nextVal = seriesIncrement && colDef.type !== 'number' && colDef.type !== 'date' && colDef.type !== 'boolean'
+                        const nextVal = seriesIncrement && colDef.type !== 'number' && colDef.type !== 'tax_rate' && colDef.type !== 'date' && colDef.type !== 'boolean'
                             ? incrementSeriesValue(baseVal, r - r1)
                             : (colDef.type === 'boolean' ? cleanBooleanText(baseVal).value : baseVal);
                         rowPatch.cells.push({ colIndex: c, colDef, value: nextVal });
@@ -1109,7 +1188,11 @@
                         const colDef = cols[c];
                         if (!colDef || isCellLocked(r, colDef)) continue;
                         if (colDef.type === 'number') {
-                            const check = validateNumber(baseVal, colDef.numberRule || 'positive');
+                            const check = validateNumber(baseVal, colDef.numberRule || 'positive', colDef.maxDecimals);
+                            if (!check.ok) continue;
+                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
+                        } else if (colDef.type === 'tax_rate') {
+                            const check = cleanTaxRateText(baseVal);
                             if (!check.ok) continue;
                             rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
                         } else if (colDef.type === 'date') {
@@ -1266,6 +1349,25 @@
             const rows = getRows();
             const toDelete = rows.slice(selectionRect.r1, selectionRect.r2 + 1);
             if (!toDelete.length) return;
+            if (typeof config.canDeleteRow === 'function') {
+                const blocked = toDelete.find(r => !config.canDeleteRow(r));
+                if (blocked) {
+                    notify(config.blockedDeleteMessage || '选中行包含已建账或受保护记录，请使用行内或工具栏删除按钮按确认流程操作', 'warning');
+                    return;
+                }
+            }
+            if (typeof config.deleteRows === 'function') {
+                const snapshot = captureSnapshot();
+                const ok = config.deleteRows(toDelete, selectionRect);
+                if (ok !== false) {
+                    markFormDirty();
+                    pushUndo(snapshot);
+                    bumpRevision();
+                    clearSelection();
+                    notify('已删除 ' + toDelete.length + ' 行（可按 Ctrl+Z 撤销）', 'info');
+                }
+                return;
+            }
             const snapshot = captureSnapshot();
             toDelete.forEach(r => r.remove());
             const minRows = Math.max(1, config.minRows || 1);
@@ -1400,7 +1502,7 @@
                 const cols = getVisibleColumns(rows[0]);
 
                 // 1) 点击表头选整列（仅有效数据行，支持 Shift 扩选多列）
-                if (cell.tagName === 'TH' && key && key !== 'row_no' && key !== 'actions') {
+                if (cell.tagName === 'TH' && key && key !== 'row_no' && key !== 'actions' && key !== 'select') {
                     const colIdx = cols.findIndex(c => c.key === key);
                     if (colIdx < 0) return;
                     const lastUsed = rows.reduce((acc, r, idx) => isRowUsed(r) ? idx : acc, 0);
@@ -1535,7 +1637,7 @@
             const td = event.target.closest('td');
             if (!td || !body.contains(td)) return;
             const key = td.dataset.columnKey;
-            if (!key || key === 'actions') return;
+            if (!key || key === 'actions' || key === 'select') return;
             event.preventDefault();
             // 阻止冒泡到 document 上的 WmsDetailRowActions，避免叠弹两个右键菜单
             event.stopPropagation();
@@ -1640,6 +1742,7 @@
             const colDef = colMap.get(td.dataset.columnKey);
             const hasDirtyFormat = colDef && (
                 (colDef.type === 'number' && /[¥￥$,，\uFF10-\uFF19]/.test(text)) ||
+                (colDef.type === 'tax_rate' && /[%％\uFF10-\uFF19]/.test(text)) ||
                 (colDef.type === 'date' && /[/.]/.test(text))
             );
             // 零干扰原则：单格聚焦且粘贴普通单值时放行浏览器原生粘贴
@@ -1917,6 +2020,7 @@
         toHalfWidth,
         cleanNumericText,
         validateNumber,
+        cleanTaxRateText,
         cleanDateText,
         cleanBooleanText,
         evaluateSimpleFormula,

@@ -26,6 +26,19 @@ function runPureTests() {
     assert.equal(grid.validateNumber('-5.5', 'nonzero_signed').ok, true);
     assert.equal(grid.validateNumber('0', 'nonzero_signed').ok, false);
     assert.equal(grid.validateNumber('1.234', 'positive').ok, false);
+    // 期初库存 4 位小数规则
+    assert.deepEqual(grid.validateNumber('12.3456', 'nonnegative', 4), { ok: true, value: '12.3456' });
+    assert.equal(grid.validateNumber('12.34567', 'nonnegative', 4).ok, false);
+
+    // 2b. 销售订单税率清洗（支持 0~1 小数与百分比自动转换）
+    assert.deepEqual(grid.cleanTaxRateText('13%'), { ok: true, value: '0.13' });
+    assert.deepEqual(grid.cleanTaxRateText('6.5％'), { ok: true, value: '0.065' });
+    assert.deepEqual(grid.cleanTaxRateText('0.13'), { ok: true, value: '0.13' });
+    assert.deepEqual(grid.cleanTaxRateText('0%'), { ok: true, value: '0' });
+    assert.deepEqual(grid.cleanTaxRateText(''), { ok: true, value: '' });
+    assert.equal(grid.cleanTaxRateText('13').ok, false);
+    assert.equal(grid.cleanTaxRateText('150%').ok, false);
+    assert.equal(grid.cleanTaxRateText('-0.1').ok, false);
 
     // 3. 日期与布尔清洗
     assert.deepEqual(grid.cleanDateText('2026/6/1'), { ok: true, value: '2026-06-01' });
@@ -109,6 +122,16 @@ function runPureTests() {
     });
     assert.equal(bad.ok, false);
     assert.equal(bad.errors[0].row, 2);
+
+    // 8b. 销售订单税率列粘贴自动将 13% 清洗为 0.13
+    const taxPlan = grid.planMatrixPaste({
+        text: '13%\r\n0.06',
+        visibleColumns: [{ key: 'tax_rate', label: '税率', type: 'tax_rate' }],
+        startColIndex: 0,
+        startRowIndex: 0
+    });
+    assert.equal(taxPlan.ok, true);
+    assert.deepEqual(taxPlan.patches.map(p => p.cells[0].value), ['0.13', '0.06']);
 }
 
 // 9. 轻量 DOM 运行时测试（验证选区、下拉让权、单格原生放行、异步物料查询、切仓竞态、Ctrl+Z/Y、只读模式）
@@ -382,6 +405,27 @@ async function runDomRuntimeTests() {
     assert.equal(downWhileOpen.defaultPrevented, false);
     dropdown.style.display = 'none';
 
+    // A2. 供应商下拉(.supplier-dropdown)与期初物料菜单(.material-menu)打开时同样让权
+    const supDropdown = makeElement('div', doc);
+    supDropdown.classList.add('supplier-dropdown');
+    supDropdown.style.display = 'block';
+    doc.body.appendChild(supDropdown);
+    const downWhileSupOpen = makeEvent('keydown', { key: 'ArrowDown' });
+    firstCodeInput.dispatchEvent(downWhileSupOpen);
+    assert.equal(downWhileSupOpen.defaultPrevented, false);
+    supDropdown.style.display = 'none';
+
+    const matMenu = makeElement('div', doc);
+    matMenu.classList.add('material-menu');
+    matMenu.hidden = false;
+    matMenu.style.display = 'block';
+    doc.body.appendChild(matMenu);
+    const downWhileMenuOpen = makeEvent('keydown', { key: 'ArrowDown' });
+    firstCodeInput.dispatchEvent(downWhileMenuOpen);
+    assert.equal(downWhileMenuOpen.defaultPrevented, false);
+    matMenu.hidden = true;
+    matMenu.style.display = 'none';
+
     // B. 单格普通粘贴普通纯文本必须放行浏览器原生（不 preventDefault）
     const plainPaste = makeEvent('paste', { clipboardData: { getData: () => 'M001' } });
     firstCodeInput.dispatchEvent(plainPaste);
@@ -457,6 +501,30 @@ async function runDomRuntimeTests() {
     doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('删除行')).dispatchEvent(makeEvent('click'));
     assert.deepEqual(rowActionCalls, ['add', 'insert', 'copy', 'remove']);
     ctxInstance.destroy();
+
+    // G2. 受保护行（如期初库存已建账行）严禁通过右键多行删除绕过确认流程
+    tbody.rows[0].dataset.protectedSaved = '1';
+    const protectedInst = grid.attach({
+        document: doc,
+        table,
+        bodyId: 'testBody',
+        columns: [
+            { key: 'material_code', selector: '.material-code', label: '物料编码' },
+            { key: 'quantity', selector: '.material-qty', label: '数量' }
+        ],
+        canDeleteRow: tr => tr.dataset.protectedSaved !== '1'
+    });
+    const beforeCount = tbody.rows.length;
+    // 选中第 1~2 行并右键尝试多行删除
+    tbody.rows[0].querySelector('td[data-column-key="row_no"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    tbody.rows[1].querySelector('td[data-column-key="row_no"]').dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+    tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    const delMultiBtn = doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('删除选中'));
+    assert.ok(delMultiBtn);
+    delMultiBtn.dispatchEvent(makeEvent('click'));
+    assert.equal(tbody.rows.length, beforeCount);
+    protectedInst.destroy();
+    delete tbody.rows[0].dataset.protectedSaved;
 
     // H. 只读模式（详情查看页）：允许复制 TSV，严禁粘贴/清空
     const roInstance = grid.attach({

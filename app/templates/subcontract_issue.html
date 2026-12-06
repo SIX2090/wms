@@ -7,6 +7,9 @@
 {% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
 
 {% block title %}委外发料单{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
+{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
@@ -210,21 +213,21 @@
                         <table class="table table-sm" id="itemTable">
                             <thead>
                                 <tr>
-                                    <th>物料编码/名称</th>
-                                    <th>数量</th>
-                                    <th>单位</th>
-                                    <th>备注</th>
-                                    <th>操作</th>
+                                    <th data-column-key="material_code">物料编码/名称</th>
+                                    <th data-column-key="quantity">数量</th>
+                                    <th data-column-key="unit">单位</th>
+                                    <th data-column-key="remark">备注</th>
+                                    <th data-column-key="actions">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="itemTableBody">
                                 <tr>
-                                    <td>
+                                    <td data-column-key="material_code">
                                         <input type="hidden" name="material_id" class="material-id">
                                         <input type="text" name="material_code" class="form-control form-control-sm material-input" placeholder="扫码或输入编码/名称/规格" data-ks="material" data-ks-put="code">
                                     </td>
-                                    <td><input type="number" class="form-control form-control-sm" name="quantity" value="1" min="0.01" step="0.01"></td>
-                                    <td>
+                                    <td data-column-key="quantity"><input type="number" class="form-control form-control-sm" name="quantity" value="1" min="0.01" step="0.01"></td>
+                                    <td data-column-key="unit">
                                         <select class="form-control form-control-sm" name="unit_id">
                                             <option value="">请选择</option>
                                             {% for unit in units %}
@@ -232,8 +235,8 @@
                                             {% endfor %}
                                         </select>
                                     </td>
-                                    <td><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
-                                    <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
+                                    <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
+                                    <td data-column-key="actions"><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -267,6 +270,7 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
 <script>
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07）
 
@@ -292,12 +296,12 @@ loadMaterials();
 function addItemRow() {
     var row = `
     <tr>
-        <td>
+        <td data-column-key="material_code">
             <input type="hidden" name="material_id" class="material-id">
             <input type="text" name="material_code" class="form-control form-control-sm material-input" placeholder="扫码或输入编码/名称/规格" data-ks="material" data-ks-put="code">
         </td>
-        <td><input type="number" class="form-control form-control-sm" name="quantity" value="1" min="0.01" step="0.01"></td>
-        <td>
+        <td data-column-key="quantity"><input type="number" class="form-control form-control-sm" name="quantity" value="1" min="0.01" step="0.01"></td>
+        <td data-column-key="unit">
             <select class="form-control form-control-sm" name="unit_id">
                 <option value="">请选择</option>
                 {% for unit in units %}
@@ -305,8 +309,8 @@ function addItemRow() {
                 {% endfor %}
             </select>
         </td>
-        <td><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
-        <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
+        <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
+        <td data-column-key="actions"><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
     </tr>`;
     $('#itemTableBody').append(row);
     bindMaterialInput($('#itemTableBody tr:last'));
@@ -383,6 +387,79 @@ registerDetailRowActions({
     copy: function(row) { copyItemRow(row); },
     remove: function(row) { removeItemRow(row); }
 });
+
+// 统一 Excel 级表格选区与双向复制粘贴（新增发料弹窗明细表）
+if (window.WMS && window.WMS.DocumentGrid) {
+    var issueLookup = window.WMS.DocumentGrid.createMaterialLookup({
+        materials: materialsCache,
+        requireWarehouse: true,
+        getWarehouse: function() {
+            var el = document.getElementById('issueWarehouse');
+            return el ? el.value : '';
+        }
+    });
+    function fillSubcontractIssueMaterial(row, mat) {
+        if (!row || !mat) return;
+        var idEl = row.querySelector('.material-id');
+        var codeEl = row.querySelector('[name="material_code"]');
+        var unitSel = row.querySelector('[name="unit_id"]');
+        if (idEl) idEl.value = mat.id || '';
+        if (codeEl) codeEl.value = mat.code || '';
+        if (unitSel && mat.unit) {
+            var unitId = typeof mat.unit === 'object' ? mat.unit.id : '';
+            var unitName = typeof mat.unit === 'object' ? (mat.unit.name || '') : String(mat.unit);
+            if (unitId) {
+                unitSel.value = String(unitId);
+            } else if (unitName) {
+                var hit = Array.from(unitSel.options).find(function(o) { return o.textContent.trim() === unitName; });
+                if (hit) unitSel.value = hit.value;
+            }
+        }
+    }
+    window.subcontractIssueDocumentGrid = window.WMS.DocumentGrid.attach({
+        table: 'itemTable',
+        bodyId: 'itemTableBody',
+        readonly: {{ (not can_manage_subcontract)|tojson }},
+        columns: [
+            { key: 'material_code', label: '物料编码/名称', selector: '[name="material_code"]', headerAliases: ['物料编码', '编码', '料号'] },
+            { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+            { key: 'unit', label: '单位', selector: '[name="unit_id"]' },
+            { key: 'remark', label: '备注', selector: '[name="item_remark"]', maxLength: 500 }
+        ],
+        createRow: addItemRow,
+        recalcTotal: function() {
+            if (window.WMS && window.WMS.refreshQuantityTotals) window.WMS.refreshQuantityTotals('itemTable');
+        },
+        beforeMaterialLookup: issueLookup.beforeMaterialLookup,
+        captureContext: issueLookup.captureContext,
+        contextUnchanged: issueLookup.contextUnchanged,
+        lookupMaterials: issueLookup.lookupMaterials,
+        fillMaterial: fillSubcontractIssueMaterial,
+        clearMaterial: function(row) {
+            var idEl = row.querySelector('.material-id');
+            var codeEl = row.querySelector('[name="material_code"]');
+            if (idEl) idEl.value = '';
+            if (codeEl) codeEl.value = '';
+        },
+        restoreMaterialCode: function(row, code) {
+            var codeEl = row.querySelector('[name="material_code"]');
+            var idEl = row.querySelector('.material-id');
+            if (codeEl) codeEl.value = code || '';
+            if (!code) { if (idEl) idEl.value = ''; return; }
+            var hit = materialsCache.find(function(m) { return String(m.code || '').toLowerCase() === String(code).trim().toLowerCase(); });
+            if (hit) fillSubcontractIssueMaterial(row, hit);
+        },
+        rowActions: {
+            add: function() {
+                var row = addItemRow();
+                $(row).find('.material-input').focus();
+            },
+            insert: function(row) { insertItemRowBefore(row); },
+            copy: function(row) { copyItemRow(row); },
+            remove: function(row) { removeItemRow(row); }
+        }
+    });
+}
 
 // 选择委外加工单时联动其仓库（父单无仓库时保持当前选择，通常为默认仓）
 // P1-6（2026-09-25）：下拉 value 改为仓库 ID，故回填用 data-warehouse-id

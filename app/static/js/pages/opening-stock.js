@@ -61,19 +61,19 @@ function renderRows() {
     }
     gridBody.innerHTML = rows.map((row, index) => `
         <tr data-index="${index}">
-            <td class="text-center"><input type="checkbox" class="opening-row-check" data-index="${index}"${selectedFlags[index] ? ' checked' : ''} onchange="onRowCheckToggle(${index}, this.checked)" aria-label="勾选第 ${index + 1} 行"></td>
-            <td class="row-no">${index + 1}</td>
-            <td><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
-            ${LOCATION_ENABLED ? `<td><input data-field="location" value="${escapeHtml(row.location || '')}" placeholder="库位" oninput="updateField(${index}, 'location', this.value);"></td>` : ''}
-            <td class="code-cell"><input data-field="material_code" value="${escapeHtml(row.material_code || '')}" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index});"></td>
-            <td><input value="${escapeHtml(row.material_name || '')}" readonly></td>
-            <td><input value="${escapeHtml(row.spec || '')}" readonly></td>
-            <td><input value="${escapeHtml(row.unit || '')}" readonly></td>
-            <td class="num"><input type="number" min="0" step="0.0001" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);"></td>
-            <td class="num"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);"></td>
-            <td class="amount"><input value="${formatMoney(amountOf(row), false)}" readonly></td>
-            <td><input data-field="remark" value="${escapeHtml(row.remark || '')}" oninput="updateField(${index}, 'remark', this.value);"></td>
-            <td><div class="action-cell"><button class="icon-btn" type="button" onclick="insertRowAfter(${index})" title="插入行"><i class="bi bi-plus-circle"></i></button><button class="icon-btn danger" type="button" onclick="deleteRow(${index})" title="${row.line_id ? '删除本行（已建账，将立即回冲库存）' : '删除本行（尚未保存）'}"><i class="bi bi-trash"></i></button></div></td>
+            <td class="text-center" data-column-key="select"><input type="checkbox" class="opening-row-check" data-index="${index}"${selectedFlags[index] ? ' checked' : ''} onchange="onRowCheckToggle(${index}, this.checked)" aria-label="勾选第 ${index + 1} 行"></td>
+            <td class="row-no" data-column-key="row_no">${index + 1}</td>
+            <td data-column-key="warehouse"><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
+            ${LOCATION_ENABLED ? `<td data-column-key="location"><input data-field="location" value="${escapeHtml(row.location || '')}" placeholder="库位" oninput="updateField(${index}, 'location', this.value);"></td>` : ''}
+            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="${escapeHtml(row.material_code || '')}" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index});"></td>
+            <td data-column-key="material_name"><input value="${escapeHtml(row.material_name || '')}" readonly></td>
+            <td data-column-key="spec"><input value="${escapeHtml(row.spec || '')}" readonly></td>
+            <td data-column-key="unit"><input value="${escapeHtml(row.unit || '')}" readonly></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);"></td>
+            <td class="amount" data-column-key="amount"><input value="${formatMoney(amountOf(row), false)}" readonly></td>
+            <td data-column-key="remark"><input data-field="remark" value="${escapeHtml(row.remark || '')}" oninput="updateField(${index}, 'remark', this.value);"></td>
+            <td data-column-key="actions"><div class="action-cell"><button class="icon-btn" type="button" onclick="insertRowAfter(${index})" title="插入行"><i class="bi bi-plus-circle"></i></button><button class="icon-btn danger" type="button" onclick="deleteRow(${index})" title="${row.line_id ? '删除本行（已建账，将立即回冲库存）' : '删除本行（尚未保存）'}"><i class="bi bi-trash"></i></button></div></td>
         </tr>
     `).join('');
     syncCheckAllState();
@@ -1255,6 +1255,8 @@ document.addEventListener('DOMContentLoaded', function() {
     renderRows();
     // P1-D：渲染完再看有没有可恢复的草稿（此时才拿得到"当前是否已有内容"）
     checkDraftOnLoad();
+    // 统一 Excel 级表格选区与双向复制粘贴（保留原草稿、已建账行删除保护与粘贴导入弹窗）
+    initOpeningStockDocumentGrid();
     // P1-D：表头三件套（日期/仓库/备注）也是用户录入的一部分——
     // 用户选好日期仓库、录了十几行，刷新后表头蒸发同样得重来。
     // 它们不在 rows 里，用委托监听统一记录（草稿里一并存 head 字段）。
@@ -1284,3 +1286,248 @@ window.addEventListener('pagehide', function() {
         persistDraftNow();
     }
 });
+
+// ==================== 统一 Excel 级表格选区与双向复制粘贴 ====================
+function resolveOpeningWarehouseByText(raw) {
+    const text = String(raw || '').trim().toLowerCase();
+    if (!text) return null;
+    return warehouseOptions.find(w => {
+        const code = String(warehouseCodeById[w.id] || '').trim().toLowerCase();
+        const name = String(w.name || '').trim().toLowerCase();
+        return String(w.id) === text || (code && code === text) || name === text;
+    }) || warehouseOptions.find(w => String(w.name || '').toLowerCase().includes(text)) || null;
+}
+
+function appendOpeningRowInPlace() {
+    if (rows.length === 0) {
+        gridBody.innerHTML = '';
+    }
+    const index = rows.length;
+    const row = emptyRow();
+    rows.push(row);
+    selectedFlags.push(false);
+    const html = `
+        <tr data-index="${index}">
+            <td class="text-center" data-column-key="select"><input type="checkbox" class="opening-row-check" data-index="${index}" onchange="onRowCheckToggle(${index}, this.checked)" aria-label="勾选第 ${index + 1} 行"></td>
+            <td class="row-no" data-column-key="row_no">${index + 1}</td>
+            <td data-column-key="warehouse"><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
+            ${LOCATION_ENABLED ? `<td data-column-key="location"><input data-field="location" value="" placeholder="库位" oninput="updateField(${index}, 'location', this.value);"></td>` : ''}
+            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index});"></td>
+            <td data-column-key="material_name"><input value="" readonly></td>
+            <td data-column-key="spec"><input value="" readonly></td>
+            <td data-column-key="unit"><input value="" readonly></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="" oninput="updateField(${index}, 'quantity', this.value);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);"></td>
+            <td class="amount" data-column-key="amount"><input value="${formatMoney(0, false)}" readonly></td>
+            <td data-column-key="remark"><input data-field="remark" value="" oninput="updateField(${index}, 'remark', this.value);"></td>
+            <td data-column-key="actions"><div class="action-cell"><button class="icon-btn" type="button" onclick="insertRowAfter(${index})" title="插入行"><i class="bi bi-plus-circle"></i></button><button class="icon-btn danger" type="button" onclick="deleteRow(${index})" title="删除本行（尚未保存）"><i class="bi bi-trash"></i></button></div></td>
+        </tr>`;
+    gridBody.insertAdjacentHTML('beforeend', html);
+    syncCheckAllState();
+    return gridBody.lastElementChild;
+}
+
+function initOpeningStockDocumentGrid() {
+    if (!window.WMS || !window.WMS.DocumentGrid) return;
+    const cols = [
+        {
+            key: 'warehouse',
+            label: '仓库',
+            headerAliases: ['仓库编码', '仓库名称'],
+            setValue: function(tr, _cell, ctrl, val) {
+                const idx = Number(tr.dataset.index);
+                if (!Number.isInteger(idx) || !rows[idx]) return;
+                const hit = resolveOpeningWarehouseByText(val);
+                const nextId = hit ? String(hit.id) : '';
+                const nextName = hit ? hit.name : '';
+                ctrl.value = nextId;
+                rows[idx].warehouse_id = nextId;
+                rows[idx].warehouse_name = nextName;
+                scheduleDraftSave();
+            }
+        }
+    ];
+    if (LOCATION_ENABLED) {
+        cols.push({
+            key: 'location',
+            label: '库位',
+            maxLength: 100,
+            setValue: function(tr, _cell, ctrl, val) {
+                const idx = Number(tr.dataset.index);
+                ctrl.value = val;
+                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'location', val);
+            }
+        });
+    }
+    cols.push(
+        { key: 'material_code', label: '物料编码', headerAliases: ['编码', '料号'] },
+        { key: 'material_name', label: '物料名称', readonly: true },
+        { key: 'spec', label: '规格', readonly: true },
+        { key: 'unit', label: '单位', readonly: true },
+        {
+            key: 'quantity',
+            label: '数量',
+            type: 'number',
+            numberRule: 'nonnegative',
+            maxDecimals: 4,
+            allowFormula: true,
+            setValue: function(tr, _cell, ctrl, val) {
+                const idx = Number(tr.dataset.index);
+                ctrl.value = val;
+                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'quantity', val);
+            }
+        },
+        {
+            key: 'price',
+            label: '单价',
+            type: 'number',
+            numberRule: 'optional_nonnegative',
+            maxDecimals: 4,
+            allowFormula: true,
+            setValue: function(tr, _cell, ctrl, val) {
+                const idx = Number(tr.dataset.index);
+                ctrl.value = val;
+                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'price', val);
+            }
+        },
+        { key: 'amount', label: '期初余额', readonly: true, headerAliases: ['金额', '余额'] },
+        {
+            key: 'remark',
+            label: '备注',
+            maxLength: 500,
+            setValue: function(tr, _cell, ctrl, val) {
+                const idx = Number(tr.dataset.index);
+                ctrl.value = val;
+                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'remark', val);
+            }
+        }
+    );
+
+    window.openingStockDocumentGrid = window.WMS.DocumentGrid.attach({
+        table: 'openingGrid',
+        bodyId: 'openingGridBody',
+        columns: cols,
+        createRow: appendOpeningRowInPlace,
+        recalcTotal: updateTotal,
+        lookupMaterials: async function(codes) {
+            const found = new Map();
+            const missing = [];
+            codes.forEach(code => {
+                const hit = findMaterialByCode(code);
+                if (hit) found.set(code, hit);
+                else missing.push(code);
+            });
+            for (let offset = 0; offset < missing.length; offset += 500) {
+                const chunk = missing.slice(offset, offset + 500);
+                const data = await WMS.api.post('/opening_stock/materials/lookup', { codes: chunk });
+                if (!data || !Array.isArray(data.items)) {
+                    throw new Error('物料解析响应格式无效');
+                }
+                data.items.forEach(cacheMaterial);
+            }
+            codes.forEach(code => {
+                const hit = findMaterialByCode(code);
+                if (hit) found.set(code, hit);
+            });
+            return found;
+        },
+        fillMaterial: function(tr, mat) {
+            const idx = Number(tr.dataset.index);
+            if (!Number.isInteger(idx) || !rows[idx] || !mat) return;
+            const prevPrice = rows[idx].price;
+            const nextPrice = prevPrice !== undefined && prevPrice !== null && prevPrice !== ''
+                ? prevPrice : (mat.price || 0);
+            rows[idx] = {
+                ...rows[idx],
+                material_id: mat.id,
+                material_code: mat.code || '',
+                material_name: mat.name || '',
+                spec: mat.spec || '',
+                unit: mat.unit || '',
+                price: nextPrice
+            };
+            const setInput = (key, val) => {
+                const td = tr.querySelector('td[data-column-key="' + key + '"] input');
+                if (td) td.value = val == null ? '' : String(val);
+            };
+            setInput('material_code', rows[idx].material_code);
+            setInput('material_name', rows[idx].material_name);
+            setInput('spec', rows[idx].spec);
+            setInput('unit', rows[idx].unit);
+            setInput('price', rows[idx].price);
+            const amtInput = tr.querySelector('.amount input');
+            if (amtInput) amtInput.value = formatMoney(amountOf(rows[idx]), false);
+            updateTotal();
+            scheduleDraftSave();
+        },
+        clearMaterial: function(tr) {
+            const idx = Number(tr.dataset.index);
+            if (!Number.isInteger(idx) || !rows[idx]) return;
+            rows[idx].material_id = '';
+            rows[idx].material_code = '';
+            rows[idx].material_name = '';
+            rows[idx].spec = '';
+            rows[idx].unit = '';
+            ['material_code', 'material_name', 'spec', 'unit'].forEach(key => {
+                const input = tr.querySelector('td[data-column-key="' + key + '"] input');
+                if (input) input.value = '';
+            });
+            const amtInput = tr.querySelector('.amount input');
+            if (amtInput) amtInput.value = formatMoney(amountOf(rows[idx]), false);
+            updateTotal();
+            scheduleDraftSave();
+        },
+        captureSnapshot: function() {
+            return rows.map(r => Object.assign({}, r));
+        },
+        restoreSnapshot: function(snap) {
+            if (!Array.isArray(snap)) return;
+            const currentSavedIds = rows.filter(r => r.line_id).map(r => String(r.line_id)).sort().join(',');
+            const snapSavedIds = snap.filter(r => r.line_id).map(r => String(r.line_id)).sort().join(',');
+            if (currentSavedIds !== snapSavedIds) {
+                showToast('包含已回冲落库的建账行变更，无法通过撤销恢复', 'warning');
+                return;
+            }
+            rows = snap.map(r => Object.assign({}, r));
+            syncSelectedFlags(rows.length);
+            renderRows();
+            scheduleDraftSave();
+        },
+        canDeleteRow: function(tr) {
+            const idx = Number(tr.dataset.index);
+            return !(Number.isInteger(idx) && rows[idx] && rows[idx].line_id);
+        },
+        blockedDeleteMessage: '选中行包含已建账记录，请勾选后点击「删除选中行」或行内删除按钮按库存回冲确认流程操作',
+        deleteRows: function(trs) {
+            const idxs = trs.map(tr => Number(tr.dataset.index)).filter(i => Number.isInteger(i) && i >= 0 && i < rows.length);
+            if (!idxs.length) return false;
+            removeRowsAt(idxs);
+            scheduleDraftSave();
+            return true;
+        },
+        rowActions: {
+            add: function() { addRow(); },
+            insert: function(tr) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                if (Number.isInteger(idx) && idx >= 0) insertRowAfter(idx);
+                else addRow();
+            },
+            copy: function(tr) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                if (Number.isInteger(idx) && rows[idx]) {
+                    rows.splice(idx + 1, 0, { ...rows[idx], line_id: null, remark: '' });
+                    selectedFlags.splice(idx + 1, 0, false);
+                    syncSelectedFlags(rows.length);
+                    renderRows();
+                    scheduleDraftSave();
+                } else {
+                    copyPreviousRow();
+                }
+            },
+            remove: function(tr) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                if (Number.isInteger(idx) && idx >= 0) deleteRow(idx);
+            }
+        }
+    });
+}
