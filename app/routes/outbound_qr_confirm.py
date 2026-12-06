@@ -559,6 +559,9 @@ def register_outbound_qr_confirm_routes(app):
             ), 404)
             return _build_confirm_page_headers(resp)
 
+        if request.method == 'POST':
+            record_failure(tok_rate_key, 60)
+
         order = OutOrder.query.options(
             joinedload(OutOrder.department),
             joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
@@ -644,8 +647,7 @@ def register_outbound_qr_confirm_routes(app):
             ))
             return _build_confirm_page_headers(resp)
 
-        # POST：记录令牌请求频次并执行确认与原子扣库
-        record_failure(tok_rate_key, 60)
+        # POST：校验表单与身份并执行原子扣库
         try:
             form_input = PickConfirmFormInput.model_validate({
                 'confirm_csrf': (request.form.get('confirm_csrf') or '').strip(),

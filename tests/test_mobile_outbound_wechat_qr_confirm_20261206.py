@@ -1197,6 +1197,7 @@ def test_export_confirm_columns_pc_direct_filter_and_strict_outbound_whitelist(q
         json={
             'business_type': '领料单',
             'warehouse_code': 'WH-A',
+            'employee_id': qr_scene['emp_zhang'].id,
             'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
         },
     )
