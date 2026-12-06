@@ -185,15 +185,29 @@ def test_feature_010_clipboard_image_detection():
     assert 'alreadyHasAttachment' in content, '已有附件时仍会弹提示'
 
 
+def _media_helper_content():
+    return (Path(__file__).parent.parent / 'app' / 'android-native-wms' /
+            'app' / 'src' / 'main' / 'java' / 'com' / 'factory' / 'wms' / 'ui' /
+            'util' / 'MediaAttachmentHelper.kt').read_text(encoding='utf-8', errors='replace')
+
+
 def test_fix_011_gallery_clipboard_compressed():
-    """FIX-011：相册/剪贴板图片统一压缩（最长边 1600px + JPEG85），防 413"""
+    """FIX-011 / MOB-AUD-04：相册/剪贴板图片统一走两阶段降采样解码压缩，防 OOM 与 413"""
     content = _screen_content()
-    # 相册路径和剪贴板路径都必须走解码压缩，不能直接 readBytes
+    helper = _media_helper_content()
+    # 相册路径和剪贴板路径都必须走 MediaAttachmentHelper 两阶段降采样压缩，不能直接 readBytes
     gallery_section = content[content.find('val galleryLauncher'):content.find('val fileLauncher')]
-    assert 'BitmapFactory.decodeStream' in gallery_section, '相册仍直传原图'
+    assert 'MediaAttachmentHelper.decodeUriToCompressedBase64' in gallery_section, '相册未走统一下采样压缩入口'
     assert gallery_section.count('readBytes()') == 0, '相册未压缩直传'
     clipboard_section = content[content.find('clipboardImageDetected.value != null'):content.find('Scaffold(')]
-    assert 'BitmapFactory.decodeStream' in clipboard_section, '剪贴板仍直传原图'
+    assert 'MediaAttachmentHelper.decodeUriToCompressedBase64' in clipboard_section, '剪贴板未走统一下采样压缩入口'
+    assert clipboard_section.count('readBytes()') == 0, '剪贴板未压缩直传'
+    # 核实公共压缩入口内部真实执行两阶段 BitmapFactory.decodeStream 降采样、JPEG 压缩与 Bitmap 回收
+    assert 'inJustDecodeBounds = true' in helper, '压缩入口缺少两阶段尺寸探查'
+    assert 'inSampleSize = calculateInSampleSize' in helper, '压缩入口缺少降采样倍率计算'
+    assert 'BitmapFactory.decodeStream' in helper, '压缩入口未调用 BitmapFactory.decodeStream'
+    assert 'Bitmap.CompressFormat.JPEG' in helper, '压缩入口未执行 JPEG 压缩'
+    assert '.recycle()' in helper, '压缩入口未及时回收临时 Bitmap'
 
 
 def test_feature_012_image_in_message_model():
