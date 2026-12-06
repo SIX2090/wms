@@ -60,6 +60,7 @@ def qr_scene(monkeypatch):
 
     def _refresh_fixture_user():
         g.pop('_login_user', None)
+        g.pop('_system_setting_cache', None)
 
     hooks = dict(wms.app.before_request_funcs)
     hooks[None] = [_refresh_fixture_user, *hooks.get(None, [])]
