@@ -94,7 +94,7 @@ def qr_scene(monkeypatch):
 
         unit = wms.Unit.query.filter_by(name='个').first()
         if not unit:
-            unit = wms.Unit(name='个')
+            unit = wms.Unit(code='PCS', name='个')
             wms.db.session.add(unit)
         cat = wms.MaterialCategory.query.filter_by(name='默认分类').first()
         if not cat:
