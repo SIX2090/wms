@@ -37,6 +37,8 @@ import com.factory.wms.ui.components.rememberCameraLauncherWithPermission
 import com.factory.wms.ui.components.WmsExpandableSection
 import com.factory.wms.ui.components.WmsMaterialIdentity
 import com.factory.wms.ui.components.WmsQuantityText
+import com.factory.wms.ui.components.QuantityStepperButtonTopOffset
+import com.factory.wms.ui.components.QuantityStepperSupportingText
 import com.factory.wms.ui.components.ScanQuantityStepper
 import androidx.activity.compose.BackHandler
 import com.factory.wms.ui.components.WmsEmptyState
@@ -824,7 +826,9 @@ fun ScanScreenBase(
                                 val newVal = (current - 1).coerceAtLeast(0.0)
                                 onManualQtyChange(formatQuantity(newVal))
                             },
-                            modifier = Modifier.size(WmsDimens.TouchTargetMin),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = submitColor.copy(alpha = 0.1f)
@@ -843,10 +847,6 @@ fun ScanScreenBase(
                             onValueChange = onManualQtyChange,
                             label = { Text("数量") },
                             isError = quantityInputError(manualQty, allowZeroQuantity) != null,
-                            supportingText = {
-                                Text(quantityInputError(manualQty, allowZeroQuantity)
-                                    ?: if (allowZeroQuantity) "实盘数量可为 0，支持小数" else "数量必须大于 0，支持小数")
-                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
@@ -873,7 +873,9 @@ fun ScanScreenBase(
                                 val newVal = current + 1
                                 onManualQtyChange(formatQuantity(newVal))
                             },
-                            modifier = Modifier.size(WmsDimens.TouchTargetMin),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = submitColor
@@ -887,6 +889,12 @@ fun ScanScreenBase(
                             )
                         }
                     }
+                    val manualQtyError = quantityInputError(manualQty, allowZeroQuantity)
+                    QuantityStepperSupportingText(
+                        supportingText = manualQtyError
+                            ?: if (allowZeroQuantity) "实盘数量可为 0，支持小数" else "数量必须大于 0，支持小数",
+                        isError = manualQtyError != null
+                    )
                 }
             },
             confirmButton = {

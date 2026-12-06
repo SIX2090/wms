@@ -603,3 +603,12 @@
 - 修复。切仓先使旧请求失效，再按新仓查询；列表与详情使用所选仓。选择仓库即加载本仓全部物料（含本仓领完、已登记期初或有库位行的零余额）。旧接口从全公司档案分页；现统一按本仓库存记录限定候选、数量、排序、筛选与分页。仅其他仓有记录、仅建档或误收后已完全冲回且无其他本仓依据的物料不会混入。查询物料档案单独进入。
 - 回归。隔离接口按 A→B→A 核对同一物料，两仓余额分别为 2 和 13。Android 回归覆盖旧仓首页和下一页迟到、用户手选条件、当前仓列表及单料详情。生产手机安装后的现场结果由使用人核对。
 - 生效确认。3.9.63 原生页面和 2026.12.40 后端分别按正式更新通道及线上健康响应核对。现场手机安装情况待设备确认。
+
+### BUG-2026-12-06-001: 手机端入库/出库手动添加物料弹窗及同类数量步进器按钮与输入框未对齐
+
+- 现场证据：用户反馈手机 WMS Android App 入库与出库「手动添加」物料弹窗中，数量行左右 `-`、`+` 按钮与「数量」输入框未垂直对齐（按钮明显偏下），且中间提示语“数量必须大于 0，支持小数”被挤成两行。
+- 根因：两层叠加。① `ScanScreenBase.kt` 与 `OpeningStockScreen.kt` 手动添加弹窗将 `supportingText` 放在 `OutlinedTextField` 内部，在窄弹窗下被左右按钮挤压折行并将输入框底部向下撑高 ~43dp（1.5x 大字号下 ~98dp），导致 `Row(Alignment.CenterVertically)` 把按钮拉到整个含提示区域的中心而明显偏下；② Material 3 带浮动 `label` 的 `OutlinedTextField` 顶部固定保留 `8.dp` 标签溢出区（`OutlinedTextFieldTopPadding`），无顶边距补偿时按钮中心会相对边框中心偏上 `4.dp`。
+- 同类点已排查：全仓库排查 Android 全部页面及移动端网页（`mobile_*.html`）。共确认 5 处同根因消费点并同步修复：`ScanScreenBase.kt`（入库/出库/盘点共用手动添加弹窗）、`OpeningStockScreen.kt`（期初手动添加弹窗、编辑已建账明细弹窗、修改数量弹窗共 3 处）与 `AiScreens.kt`（识物盘点实盘数量步进器）。其余 `ScanQuantityStepper.kt`（48dp 等高 `Surface + BasicTextField`）、各报表/档案/AI 聊天搜索行（仅 `placeholder` 无 `label`/`supportingText`）及 H5 移动端模板均无此问题。
+- 修复：在 `WmsComponents.kt` 新增 `QuantityStepperButtonTopOffset = 8.dp` 与 `QuantityStepperSupportingText` 全宽提示组件；将 `ScanScreenBase.kt`、`OpeningStockScreen.kt` 手动添加弹窗的提示/错误文案移出 `OutlinedTextField` 至步进器行下方全宽显示，并给全部 5 处步进器的 `-`/`+` 按钮前置 `.padding(top = QuantityStepperButtonTopOffset)`（保持 `48.dp` 触控尺寸），使按钮视觉中心在任意系统字体缩放下严格对齐输入框边框中心。同步升版至 `v3.9.83 (107)` / `2026.12.71`。
+- 回归：新增 Android Robolectric 真实渲染几何单测 `NativeManualQuantityStepperAlignmentTest`（覆盖 `ScanScreenBase` 默认/1.5x 字号、`OpeningStockScreen` 手动添加及 `AiScreens` 识物盘点，断言左右按钮与输入框边框中心偏差 ≤ 1dp 且提示在输入框下方独立成行）与 Python 静态契约测试 `tests/test_bug_2026_12_06_001_android_stepper_alignment.py`；已完成 R8 文件备份法回退验证（回退后 Python 2 项失败、Android 几何单测 4/4 失败，恢复后全绿）。
+- 生效确认：待确认（待推送目标 SHA 的完整 CI 及新 APK 安装到现场手机后核验）。

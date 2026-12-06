@@ -44,6 +44,8 @@ import com.factory.wms.data.model.QuantityDraft
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.ui.components.ScannerDialog
+import com.factory.wms.ui.components.QuantityStepperButtonTopOffset
+import com.factory.wms.ui.components.QuantityStepperSupportingText
 import com.factory.wms.ui.components.ScanQuantityStepper
 import com.factory.wms.ui.components.WarehousePickerDialog
 import com.factory.wms.ui.components.WmsEmptyState
@@ -292,7 +294,9 @@ fun OpeningStockScreen(
                                 val current = editBuiltQty.toDoubleOrNull() ?: 1.0
                                 editBuiltQty = formatQuantity((current - 1).coerceAtLeast(0.0))
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             enabled = item.quantity != null && item.price != null,
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
@@ -325,7 +329,9 @@ fun OpeningStockScreen(
                                 val current = editBuiltQty.toDoubleOrNull() ?: 0.0
                                 editBuiltQty = formatQuantity(current + 1)
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             enabled = item.quantity != null && item.price != null,
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = CardCyan)
@@ -529,7 +535,9 @@ fun OpeningStockScreen(
                                 val current = manualQty.toDoubleOrNull() ?: 1.0
                                 manualQty = formatQuantity((current - 1).coerceAtLeast(0.0))
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = CardCyan.copy(alpha = 0.1f)
@@ -547,9 +555,6 @@ fun OpeningStockScreen(
                             shape = RoundedCornerShape(12.dp),
                             // AI-APP-FIX-105：非法/非正数量即时标红，配合"添加"按钮禁用。
                             isError = manualQty.toPositiveQtyOrNull() == null,
-                            supportingText = {
-                                Text(if (manualQty.toPositiveQtyOrNull() == null) "请输入大于 0 的有效数量" else "数量必须大于 0，支持小数")
-                            },
                             // AI-MOB-SCAN-UX-01：数量框弹数字键盘。
                             // 这里不绑 onDone 加行：本对话框的"添加"按钮有 enabled = 编码非空
                             // 的前置条件（见下方 confirmButton），回车直接提交会绕过该校验。
@@ -568,13 +573,20 @@ fun OpeningStockScreen(
                                 val current = manualQty.toDoubleOrNull() ?: 0.0
                                 manualQty = formatQuantity(current + 1)
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = CardCyan)
                         ) {
                             Icon(Icons.Outlined.Add, "加1", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                     }
+                    val openingQtyInvalid = manualQty.toPositiveQtyOrNull() == null
+                    QuantityStepperSupportingText(
+                        supportingText = if (openingQtyInvalid) "请输入大于 0 的有效数量" else "数量必须大于 0，支持小数",
+                        isError = openingQtyInvalid
+                    )
                 }
             },
             confirmButton = {
@@ -631,7 +643,9 @@ fun OpeningStockScreen(
                                 val current = editQty.toDoubleOrNull() ?: 1.0
                                 editQty = formatQuantity((current - 1).coerceAtLeast(0.0))
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = CardCyan.copy(alpha = 0.1f)
@@ -662,7 +676,9 @@ fun OpeningStockScreen(
                                 val current = editQty.toDoubleOrNull() ?: 0.0
                                 editQty = formatQuantity(current + 1)
                             },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .padding(top = QuantityStepperButtonTopOffset)
+                                .size(WmsDimens.TouchTargetMin),
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = CardCyan)
                         ) {

@@ -1076,6 +1076,34 @@ fun wmsOutlinedTextFieldColors(accent: Color = Primary): TextFieldColors =
     )
 
 /**
+ * Material 3 带浮动 label 的 [OutlinedTextField] 顶部固定预留 8.dp（OutlinedTextFieldTopPadding）。
+ * 在 [Row](verticalAlignment = Alignment.CenterVertically) 中将此顶边距前置在左右 `-`/`+` 按钮外侧，
+ * 可使按钮视觉中心在任意系统字体缩放下严格对齐输入框边框中心。
+ */
+internal val QuantityStepperButtonTopOffset = 8.dp
+
+/**
+ * 数量步进器行下方的全宽辅助/错误提示文案。
+ * 移出 [OutlinedTextField] 的 supportingText 槽位，避免窄弹窗下提示折行撑高输入框底部、
+ * 导致左右 `-`/`+` 按钮与输入框本体视觉错位。
+ */
+@Composable
+internal fun QuantityStepperSupportingText(
+    supportingText: String,
+    isError: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = supportingText,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, start = 4.dp, end = 4.dp)
+    )
+}
+
+/**
  * 为可能含重复业务键的列表项生成稳定唯一 key：业务键在前 + 同键第 N 次出现序号。
  * 避免直接拼接列表 index 导致增删行时状态/动画错位，也避免重复业务键触发 LazyColumn 崩溃。
  */

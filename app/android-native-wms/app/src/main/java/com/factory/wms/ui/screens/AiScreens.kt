@@ -52,6 +52,7 @@ import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.ui.components.AiCaptureScaffold
+import com.factory.wms.ui.components.QuantityStepperButtonTopOffset
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsOutlinedActionButton
@@ -1181,7 +1182,9 @@ fun StocktakeRecognizeScreen(
                                 if (next.isFinite() && next >= 0.0) countQty = formatQuantity(next)
                             }
                         },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .padding(top = QuantityStepperButtonTopOffset)
+                            .size(WmsDimens.TouchTargetMin),
                         shape = RoundedCornerShape(12.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = CardPurple.copy(alpha = 0.1f)
@@ -1222,7 +1225,9 @@ fun StocktakeRecognizeScreen(
                                 if (next.isFinite() && next != current) countQty = formatQuantity(next)
                             }
                         },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .padding(top = QuantityStepperButtonTopOffset)
+                            .size(WmsDimens.TouchTargetMin),
                         shape = RoundedCornerShape(12.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = CardPurple
