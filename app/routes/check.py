@@ -1427,7 +1427,7 @@ def register_check_routes(app):
             ).filter(db.or_(*conditions)).distinct()
         sort_col = getattr(InventoryCheck, sort_by, InventoryCheck.created_at)
         checks = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).all()
-        from services.stocktake import stocktake_display_values
+        from services.stocktake import stocktake_display_values, stocktake_item_display_location
         for check in checks:
             values = stocktake_display_values(check.items)
             if check.items:
@@ -1447,7 +1447,7 @@ def register_check_routes(app):
                         item.reason or '',
                         '草稿' if check.status == 'pending' else ('已完成' if check.status == 'completed' else (check.status or '')),
                         check.remark or '',
-                        item.area or '', values[item.id]['count_total'],
+                        stocktake_item_display_location(item), values[item.id]['count_total'],
                     ])
             else:
                 rows.append([check.check_no, check.date.strftime('%Y-%m-%d') if check.date else '', check.warehouse or '', '', '', '', '', 0, None, None, '', '草稿' if check.status == 'pending' else ('已完成' if check.status == 'completed' else (check.status or '')), check.remark or '', '', None])
@@ -1627,12 +1627,18 @@ def register_check_routes(app):
     @app.route('/check/<int:id>/export')
     @login_required
     def export_single_check(id):
-        from services.stocktake import stocktake_display_values
+        from services.stocktake import (
+            sort_stocktake_items_for_print,
+            stocktake_display_values,
+            stocktake_item_display_location,
+        )
         import io
         from openpyxl import Workbook
         from app import InventoryCheck
         from utils import _sanitize_excel_cell
         check = InventoryCheck.query.get_or_404(id)
+        sort_mode = 'original' if (request.args.get('sort') or '').strip().lower() == 'original' else 'location'
+        ordered_items = sort_stocktake_items_for_print(check.items, sort_by=sort_mode)
         wb = Workbook()
         ws = wb.active
         ws.title = '盘点单'
@@ -1640,9 +1646,9 @@ def register_check_routes(app):
         # 回查（INV-BATCH-001-D），导出却没有，Excel 里无法筛漏盘行；末列表头
         # 由「备注」正名为「差异原因」（写入的一直是 item.reason，且与导入别名对齐）。
         ws.append(['单据编号', '日期', '物料编码', '物料名称', '规格', '单位', '系统库存', '实际库存', '差异数量', '差异原因', '盘点人', '盘点时间', '仓库', '区域', '物料实盘合计'])
-        values = stocktake_display_values(check.items)
-        if check.items:
-            for item in check.items:
+        values = stocktake_display_values(ordered_items)
+        if ordered_items:
+            for item in ordered_items:
                 ws.append([_sanitize_excel_cell(v) for v in [
                     check.check_no,
                     check.date.strftime('%Y-%m-%d') if check.date else '',
@@ -1657,7 +1663,7 @@ def register_check_routes(app):
                     item.counted_by_user.username if getattr(item, 'counted_by_user', None) else '',
                     item.counted_at.strftime('%Y-%m-%d %H:%M') if getattr(item, 'counted_at', None) else '',
                     check.warehouse or '',
-                    item.area or '', values[item.id]['count_total'],
+                    stocktake_item_display_location(item), values[item.id]['count_total'],
                 ]])
         output = io.BytesIO()
         wb.save(output)
@@ -1667,11 +1673,25 @@ def register_check_routes(app):
     @app.route('/check/<int:id>/print')
     @login_required
     def print_single_check(id):
-        from services.stocktake import stocktake_display_values
+        from services.stocktake import (
+            sort_stocktake_items_for_print,
+            stocktake_display_values,
+            stocktake_item_display_location,
+        )
         from sqlalchemy.orm import joinedload
         from app import InventoryCheck, InventoryCheckItem, Material
         check = InventoryCheck.query.options(
             joinedload(InventoryCheck.items).joinedload(InventoryCheckItem.material).joinedload(Material.unit),
             joinedload(InventoryCheck.operator)
         ).get_or_404(id)
-        return render_template('check_print.html', check=check, values=stocktake_display_values(check.items))
+        sort_mode = 'original' if (request.args.get('sort') or '').strip().lower() == 'original' else 'location'
+        ordered_items = sort_stocktake_items_for_print(check.items, sort_by=sort_mode)
+        display_locations = {item.id: stocktake_item_display_location(item) for item in ordered_items}
+        return render_template(
+            'check_print.html',
+            check=check,
+            items=ordered_items,
+            values=stocktake_display_values(ordered_items),
+            display_locations=display_locations,
+            sort_by=sort_mode,
+        )

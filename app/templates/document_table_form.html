@@ -339,6 +339,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             {% if doc_type == 'requisition' %}<th style="width:100px;" data-column-key="brand">品牌<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
                             <th style="width:110px;" data-column-key="spec">规格<span class="col-resize"></span></th>
+                            {% if doc_type == 'check' %}<th style="width:110px;" data-column-key="storage_location">存放库位<span class="col-resize"></span></th>{% endif %}
                             <th style="width:75px;" data-column-key="unit">单位<span class="col-resize"></span></th>
                             {% if doc_type in ['transfer', 'requisition', 'check'] %}
                             <th style="width:95px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
@@ -372,7 +373,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                     <tfoot>
                         <tr>
                             {% if doc_type == 'check' %}
-                            <td colspan="7" class="text-end">合计：</td>
+                            <td colspan="8" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="actual_stock">0.00</td>
                             {# INV-BATCH-001-D：尾部列数与表头(物料实盘合计/净差异/库位/差异原因 + 可选盘点归属/操作)严格对齐 #}
                             <td colspan="{{ 6 if (can_save and order_id) else (5 if (can_save or order_id) else 4) }}"></td>
@@ -467,6 +468,7 @@ function fillMaterialFields(row, material) {
     row.querySelector('.material-brand') && (row.querySelector('.material-brand').value = material.brand || '');
     row.querySelector('.material-name').value = material.name || '';
     row.querySelector('.material-spec').value = material.spec || '';
+    row.querySelector('.material-storage-location') && (row.querySelector('.material-storage-location').value = material.storage_location || '');
     row.querySelector('.material-unit').value = getMaterialUnit(material);
     const unitSelect = row.querySelector('.unit-id');
     if (unitSelect && getMaterialUnitId(material)) unitSelect.value = getMaterialUnitId(material);
@@ -507,6 +509,7 @@ function clearMaterialFields(row) {
     row.querySelector('.material-brand') && (row.querySelector('.material-brand').value = '');
     row.querySelector('.material-name').value = '';
     row.querySelector('.material-spec').value = '';
+    row.querySelector('.material-storage-location') && (row.querySelector('.material-storage-location').value = '');
     row.querySelector('.material-unit').value = '';
     row.querySelector('.material-stock') && (row.querySelector('.material-stock').value = '');
     if (docType === 'check') {
@@ -533,6 +536,7 @@ function rowCells(item) {
         ${docType === 'requisition' ? '<td data-column-key="brand"><input type="text" class="material-brand" readonly></td>' : ''}
         <td data-column-key="material_name"><input type="text" class="material-name" readonly></td>
         <td data-column-key="spec"><input type="text" class="material-spec" readonly></td>
+        ${docType === 'check' ? '<td data-column-key="storage_location"><input type="text" class="material-storage-location" readonly></td>' : ''}
         <td data-column-key="unit"><input type="text" class="material-unit" ${docType === 'bom' && !readonly ? 'style="display:none;"' : ''} readonly><select class="unit-id ${docType === 'bom' && !readonly ? '' : 'd-none'}" ${disabledAttr}>${unitOptions(unitId)}</select></td>`;
     if (docType === 'transfer' || docType === 'requisition' || docType === 'check') {
         html += '<td class="num-col" data-column-key="stock"><input type="text" class="material-stock" readonly></td>';
@@ -604,6 +608,7 @@ function createRow(item) {
         row.querySelector('.material-brand') && (row.querySelector('.material-brand').value = item.brand || (itemMaterial && itemMaterial.brand) || '');
         row.querySelector('.material-name').value = item.name || '';
         row.querySelector('.material-spec').value = item.spec || '';
+        row.querySelector('.material-storage-location') && (row.querySelector('.material-storage-location').value = item.storage_location || (itemMaterial && itemMaterial.storage_location) || '');
         row.querySelector('.material-unit').value = item.unit || '';
         row.querySelector('.unit-id').value = item.unit_id || '';
         row.querySelector('.material-stock') && (row.querySelector('.material-stock').value =
@@ -718,6 +723,7 @@ function copyRowAfter(row) {
     target.querySelector('.material-brand') && (target.querySelector('.material-brand').value = row.querySelector('.material-brand')?.value || '');
     target.querySelector('.material-name').value = row.querySelector('.material-name').value;
     target.querySelector('.material-spec').value = row.querySelector('.material-spec').value;
+    target.querySelector('.material-storage-location') && (target.querySelector('.material-storage-location').value = row.querySelector('.material-storage-location')?.value || '');
     target.querySelector('.material-unit').value = row.querySelector('.material-unit').value;
     target.querySelector('.unit-id').value = row.querySelector('.unit-id').value;
     if (target.querySelector('.material-stock') && row.querySelector('.material-stock')) {
@@ -821,11 +827,12 @@ function showDropdown(row, showAll, candidates) {
         return;
     }
     const filtered = candidates || materials.filter(function(m) {
-        return showAll || String(m.code||'').toLowerCase().includes(keyword) || String(m.brand||'').toLowerCase().includes(keyword) || String(m.name||'').toLowerCase().includes(keyword) || String(m.spec||'').toLowerCase().includes(keyword);
+        return showAll || String(m.code||'').toLowerCase().includes(keyword) || String(m.brand||'').toLowerCase().includes(keyword) || String(m.name||'').toLowerCase().includes(keyword) || String(m.spec||'').toLowerCase().includes(keyword) || String(m.storage_location||'').toLowerCase().includes(keyword);
     });
     if (!filtered.length) { dropdown.style.display = 'none'; return; }
     dropdown.innerHTML = filtered.map(function(m) {
-        return `<div class="material-dropdown-item" data-code="${escapeHtml(m.code)}"><span class="code">${escapeHtml(m.code)}</span><span class="meta">${escapeHtml(m.brand || '')}</span> - ${escapeHtml(m.name)}<span class="meta">${escapeHtml(m.spec || '')}</span><span class="meta">${escapeHtml(getMaterialUnit(m))}</span><span class="meta">库存 ${formatQty(m.stock)}</span></div>`;
+        const locMeta = m.storage_location ? `<span class="meta">库位 ${escapeHtml(m.storage_location)}</span>` : '';
+        return `<div class="material-dropdown-item" data-code="${escapeHtml(m.code)}"><span class="code">${escapeHtml(m.code)}</span><span class="meta">${escapeHtml(m.brand || '')}</span> - ${escapeHtml(m.name)}<span class="meta">${escapeHtml(m.spec || '')}</span>${locMeta}<span class="meta">${escapeHtml(getMaterialUnit(m))}</span><span class="meta">库存 ${formatQty(m.stock)}</span></div>`;
     }).join('');
     dropdown.querySelectorAll('.material-dropdown-item').forEach(function(item) {
         item.addEventListener('click', function() {

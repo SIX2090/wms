@@ -37,12 +37,42 @@
         }
         .text-end { text-align: right; }
         .remark { margin-top: 14px; }
+        .print-toolbar {
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .print-toolbar a, .print-toolbar button {
+            padding: 4px 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+            background: #fff;
+            color: #111827;
+            text-decoration: none;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .print-toolbar a.active {
+            background: #1d4ed8;
+            border-color: #1d4ed8;
+            color: #fff;
+        }
         @media print {
             body { margin: 0; }
+            .no-print { display: none !important; }
         }
     </style>
 </head>
 <body>
+    {% set active_sort = sort_by if sort_by is defined else 'location' %}
+    {% set print_items = items if items is defined else check.items %}
+    <div class="print-toolbar no-print">
+        <a href="{{ url_for('print_single_check', id=check.id, sort='location') }}" class="{{ 'active' if active_sort == 'location' else '' }}">按库位排序</a>
+        <a href="{{ url_for('print_single_check', id=check.id, sort='original') }}" class="{{ 'active' if active_sort == 'original' else '' }}">按原顺序</a>
+        <button type="button" onclick="window.print()">打印</button>
+    </div>
     <h1>库存盘点单</h1>
     <div class="meta">
         <div><span class="label">仓库：</span>{{ check.warehouse }}</div>
@@ -69,7 +99,7 @@
             </tr>
         </thead>
         <tbody>
-            {% for item in check.items %}
+            {% for item in print_items %}
             {% set amounts = values[item.id] %}
             <tr>
                 <td>{{ loop.index }}</td>
@@ -81,7 +111,7 @@
                 <td class="text-end">{% if item.has_actual_count %}{{ "%.2f"|format(item.actual_stock) }}{% endif %}</td>
                 <td class="text-end">{% if amounts.count_total is not none %}{{ "%.2f"|format(amounts.count_total) }}{% endif %}</td>
                 <td class="text-end">{% if amounts.difference is not none %}{{ "%.2f"|format(amounts.difference) }}{% endif %}</td>
-                <td>{{ item.area or '' }}</td>
+                <td>{{ display_locations[item.id] if display_locations is defined else (item.area or (item.material.storage_location if item.material else '') or '') }}</td>
                 <td>{{ item.reason or '' }}</td>
             </tr>
             {% else %}

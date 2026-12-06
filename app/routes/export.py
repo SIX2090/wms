@@ -444,6 +444,13 @@ def register_export_routes(app):
         output = build_material_import_template_stream()
         return send_file(output, download_name='material_template.xlsx', as_attachment=True)
 
+    @app.route('/export/template/material_location')
+    @login_required
+    def export_material_location_template():
+        from services.material_location_import import build_material_location_template_stream
+        output = build_material_location_template_stream()
+        return send_file(output, download_name='material_location_import_template.xlsx', as_attachment=True)
+
     @app.route('/export/template/in_order')
     @login_required
     def export_in_order_template():

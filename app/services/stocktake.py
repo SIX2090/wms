@@ -1,9 +1,52 @@
 """Shared rules for warehouse counts and the adjustments they generate."""
 
+import re
+
 from db import db
 from models.documents import AdjustmentOrder, AdjustmentOrderItem, InventoryCheck, InventoryCheckItem
 from models.inventory import StockTransaction
 from sqlalchemy.orm import aliased
+
+_NATURAL_PART = re.compile(r'(\d+)')
+
+
+def _natural_tokens(text):
+    tokens = []
+    for part in _NATURAL_PART.split((text or '').strip()):
+        if not part:
+            continue
+        if part.isdigit():
+            tokens.append((0, int(part), ''))
+        else:
+            tokens.append((1, 0, part.lower()))
+    return tuple(tokens)
+
+
+def stocktake_item_display_location(item):
+    """Return explicit row area first, falling back to Material.storage_location."""
+    area = (getattr(item, 'area', None) or '').strip()
+    if area:
+        return area
+    material = getattr(item, 'material', None)
+    return (getattr(material, 'storage_location', None) or '').strip()
+
+
+def stocktake_location_sort_key(item):
+    """Sort stocktake lines by display location (natural ascending, blank last), then code and id."""
+    location = stocktake_item_display_location(item)
+    material = getattr(item, 'material', None)
+    code = (getattr(material, 'code', None) or '').strip().lower()
+    raw_id = getattr(item, 'id', None)
+    item_id = raw_id if isinstance(raw_id, int) else 0
+    return (0 if location else 1, _natural_tokens(location), code, item_id)
+
+
+def sort_stocktake_items_for_print(items, sort_by='location'):
+    """Order stocktake lines for printing/exporting without mutating persisted rows."""
+    rows = list(items or [])
+    if (sort_by or '').strip().lower() == 'original':
+        return rows
+    return sorted(rows, key=stocktake_location_sort_key)
 
 
 STOCKTAKE_SOURCES = ('check', 'check_scan')

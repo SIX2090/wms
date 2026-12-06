@@ -777,7 +777,8 @@ def render_purchase_request_excel(path, order, items, date_str=None):
 
 
 def render_doc_excel_print(target_code, order, items=None, template_id=None,
-                           static_folder=None, date_str=None, preserve_layout=False):
+                           static_folder=None, date_str=None, preserve_layout=False,
+                           sort_by=None):
     """按注册表填充单据 Excel 模板，返回 (BytesIO, 文件名)；未注册返回 None。"""
     spec = DOC_EXCEL_PRINT_TYPES.get(target_code)
     if spec is None or order is None:
@@ -822,10 +823,18 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             'issued_quantity': item.quantity if order.status == 'completed' else 0
         }) for item in (print_items or [])]
     if target_code == 'check':
-        from services.stocktake import stocktake_display_values
-        print_items = list(print_items or [])
+        from services.stocktake import (
+            sort_stocktake_items_for_print,
+            stocktake_display_values,
+            stocktake_item_display_location,
+        )
+        effective_sort = 'original' if (sort_by or '').strip().lower() == 'original' else 'location'
+        print_items = sort_stocktake_items_for_print(print_items, sort_by=effective_sort)
         values = stocktake_display_values(print_items)
-        print_items = [_project(item, item_fields, values[item.id]) for item in print_items]
+        print_items = [
+            _project(item, item_fields, {**values[item.id], 'area': stocktake_item_display_location(item)})
+            for item in print_items
+        ]
     if target_code == 'purchase_request':
         output = render_purchase_request_excel(path, print_order, print_items, date_str)
     else:

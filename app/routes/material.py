@@ -129,6 +129,9 @@ def register_material_routes(app):
         stock_filter = (request.args.get('stock_filter') or '').strip()
         if not inventory_alert_enabled() and stock_filter in {'low', 'normal'}:
             stock_filter = ''
+        location_filter = (request.args.get('location_filter') or '').strip()
+        if location_filter not in ('filled', 'empty'):
+            location_filter = ''
         # 停用筛（2026-09-25）：默认只看启用，避免已被停用的重复物料继续占位干扰；
         # 需要清理时切到「停用 / 全部」即可找回并重新启用。
         status_filter = (request.args.get('status') or 'active').strip()
@@ -170,6 +173,18 @@ def register_material_routes(app):
             query = query.filter(_material_low_stock_filter())
         elif stock_filter == 'negative':
             query = query.filter(Material.stock < 0)
+        if location_filter == 'filled':
+            query = query.filter(
+                Material.storage_location.isnot(None),
+                db.func.trim(Material.storage_location) != '',
+            )
+        elif location_filter == 'empty':
+            query = query.filter(
+                db.or_(
+                    Material.storage_location.is_(None),
+                    db.func.trim(Material.storage_location) == '',
+                )
+            )
         if status_filter != 'all':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)
@@ -184,7 +199,8 @@ def register_material_routes(app):
         return render_template('material.html', materials=materials,
                              categories=all_categories, category_rows=category_rows, units=units, suppliers=suppliers,
                              pagination=pagination, sort_by=sort_by, sort_order=sort_order, per_page=per_page,
-                             stock_filter=stock_filter, category_id=category_id, status_filter=status_filter)
+                             stock_filter=stock_filter, location_filter=location_filter,
+                             category_id=category_id, status_filter=status_filter)
 
     @app.route('/material/api/list')
     @login_required
@@ -1597,6 +1613,9 @@ def register_material_routes(app):
         stock_filter = (request.args.get('stock_filter') or '').strip()
         if not inventory_alert_enabled() and stock_filter in {'low', 'normal'}:
             stock_filter = ''
+        location_filter = (request.args.get('location_filter') or '').strip()
+        if location_filter not in ('filled', 'empty'):
+            location_filter = ''
         status_filter = (request.args.get('status') or 'active').strip()
         if status_filter not in ('active', 'inactive', 'all'):
             status_filter = 'active'
@@ -1640,6 +1659,18 @@ def register_material_routes(app):
             query = query.filter(_material_low_stock_filter())
         elif stock_filter == 'negative':
             query = query.filter(Material.stock < 0)
+        if location_filter == 'filled':
+            query = query.filter(
+                Material.storage_location.isnot(None),
+                db.func.trim(Material.storage_location) != '',
+            )
+        elif location_filter == 'empty':
+            query = query.filter(
+                db.or_(
+                    Material.storage_location.is_(None),
+                    db.func.trim(Material.storage_location) == '',
+                )
+            )
         if status_filter != 'all':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)
@@ -1648,7 +1679,7 @@ def register_material_routes(app):
         total_rows = query.count()
         if total_rows > max_rows:
             flash(f'当前筛选结果 {total_rows} 条，超过系统参数设置的导出上限 {max_rows} 条，请缩小筛选范围后再导出。', 'warning')
-            return redirect(url_for('material_list', search=search, stock_filter=stock_filter, category_id=category_id, status=status_filter, sort=sort_by, order=sort_order))
+            return redirect(url_for('material_list', search=search, stock_filter=stock_filter, location_filter=location_filter or None, category_id=category_id, status=status_filter, sort=sort_by, order=sort_order))
         from utils import _sanitize_excel_cell
         for m in query.all():
             row = [m.code, m.name, m.brand or '', m.spec or '', m.storage_location or '', m.unit.name if m.unit else '', m.category.name if m.category else '', m.supplier.name if m.supplier else '', m.stock or 0]
@@ -1991,6 +2022,157 @@ def register_material_routes(app):
                 return api_error(f'物料导入失败，请稍后重试或联系管理员')
             flash('物料导入失败，请稍后重试', 'danger')
         return redirect(url_for('material_list'))
+
+    @app.route('/material/location_import/template')
+    @login_required
+    def download_material_location_template():
+        from services.material_location_import import build_material_location_template_stream
+
+        output = build_material_location_template_stream()
+        return send_file(output, download_name='material_location_import_template.xlsx', as_attachment=True)
+
+    @app.route('/material/location_import', methods=['POST'])
+    @require_role('warehouse')
+    @login_required
+    def import_material_locations():
+        from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+        from app import (
+            api_error,
+            import_max_rows,
+            log_audit,
+            log_operation,
+            sanitize_text_input,
+            validate_excel_extension,
+            validate_excel_size,
+        )
+        from services.material_location_import import (
+            apply_material_location_import_plan,
+            parse_and_plan_material_location_import,
+        )
+
+        class MaterialLocationImportOptions(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+            dry_run: bool = False
+            allow_clear: bool = False
+
+            @field_validator('dry_run', 'allow_clear', mode='before')
+            @classmethod
+            def parse_flag(cls, value):
+                if isinstance(value, bool):
+                    return value
+                text = str(value or '').strip().lower()
+                if text in ('', '0', 'false', 'no', 'off'):
+                    return False
+                if text in ('1', 'true', 'yes', 'on'):
+                    return True
+                raise ValueError('无效的布尔选项')
+
+        try:
+            opts = MaterialLocationImportOptions(
+                dry_run=request.form.get('dry_run', False),
+                allow_clear=request.form.get('allow_clear', False),
+            )
+        except ValidationError:
+            return api_error('导入参数格式不正确')
+
+        file = request.files.get('file')
+        if not file or not file.filename:
+            return api_error('请选择要导入的库位 Excel 文件')
+        ext_ok, ext_msg = validate_excel_extension(file.filename)
+        if not ext_ok:
+            return api_error(ext_msg)
+        size_ok, size_msg = validate_excel_size(file)
+        if not size_ok:
+            return api_error(size_msg)
+
+        plan, parse_err = parse_and_plan_material_location_import(
+            file,
+            max_rows=import_max_rows(),
+            allow_clear=opts.allow_clear,
+        )
+        if parse_err:
+            return api_error(parse_err)
+
+        if opts.dry_run:
+            return jsonify({
+                'status': 'success',
+                'dry_run': True,
+                'allow_clear': opts.allow_clear,
+                'total_rows': plan['total_rows'],
+                'updatable_count': plan['updatable_count'],
+                'assign_count': plan['assign_count'],
+                'change_count': plan['change_count'],
+                'clear_count': plan['clear_count'],
+                'unchanged_count': plan['unchanged_count'],
+                'skipped_count': plan['skipped_count'],
+                'duplicate_count': plan['duplicate_count'],
+                'truncated': plan['truncated'],
+                'rows': plan['rows'],
+            })
+
+        try:
+            outcome = apply_material_location_import_plan(plan)
+        except Exception as exc:  # noqa: BLE001
+            db.session.rollback()
+            current_app.logger.error('批量导入物料库位失败: %s', exc)
+            return jsonify({'status': 'error', 'msg': '库位导入失败，请稍后重试或联系管理员'}), 500
+
+        updated = outcome['updated_count']
+        if updated > 0:
+            filename = sanitize_text_input(file.filename or '', max_len=100)
+            log_audit(
+                'import_material_location',
+                'material',
+                outcome['new_snapshots'][0]['id'],
+                target_name=f'批量导入物料库位 {updated} 条',
+                old_data=outcome['old_snapshots'][:200],
+                new_data={
+                    'filename': filename,
+                    'allow_clear': opts.allow_clear,
+                    'updated_count': updated,
+                    'assign_count': outcome['assign_count'],
+                    'change_count': outcome['change_count'],
+                    'clear_count': outcome['clear_count'],
+                    'unchanged_count': plan['unchanged_count'],
+                    'skipped_count': plan['skipped_count'],
+                    'items': outcome['new_snapshots'][:200],
+                },
+            )
+            log_operation(
+                '批量导入库位',
+                f'批量更新 {updated} 条物料存放库位（新增 {outcome["assign_count"]}，变更 {outcome["change_count"]}，清空 {outcome["clear_count"]}，未变化 {plan["unchanged_count"]}，跳过 {plan["skipped_count"]}）',
+                'material',
+            )
+            from routes.options_api import invalidate_options_pool
+            invalidate_options_pool('material')
+
+        parts = [f'共更新 {updated} 条物料库位']
+        detail_parts = []
+        if outcome['assign_count']:
+            detail_parts.append(f'新增 {outcome["assign_count"]} 条')
+        if outcome['change_count']:
+            detail_parts.append(f'变更 {outcome["change_count"]} 条')
+        if outcome['clear_count']:
+            detail_parts.append(f'清空 {outcome["clear_count"]} 条')
+        if detail_parts:
+            parts[0] += f'（{"、".join(detail_parts)}）'
+        if plan['unchanged_count']:
+            parts.append(f'未变化 {plan["unchanged_count"]} 条')
+        if plan['skipped_count']:
+            parts.append(f'跳过 {plan["skipped_count"]} 条')
+        resp = {
+            'status': 'success',
+            'msg': '，'.join(parts),
+            'updated_count': updated,
+            'assign_count': outcome['assign_count'],
+            'change_count': outcome['change_count'],
+            'clear_count': outcome['clear_count'],
+            'unchanged_count': plan['unchanged_count'],
+            'skipped_count': plan['skipped_count'],
+        }
+        if plan['skip_details']:
+            resp['errors'] = plan['skip_details'][:50]
+        return jsonify(resp)
 
     @app.route('/material/print_label')
     @login_required

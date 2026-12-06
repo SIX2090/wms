@@ -42,6 +42,37 @@
             </div>
         </div>
     </div>
+    <div class="col-md-6">
+        <div class="card {% if module_type == 'material_location' %}batch-card-highlight{% endif %}" id="material-location-import-card">
+            <div class="card-header"><h5 class="mb-0">批量导入库位（按物料编码更新）</h5></div>
+            <div class="card-body">
+                <p class="text-muted small">按表头名称自动匹配，仅需 <strong>物料编码、库位</strong> 两列（其余无关列自动忽略）。只更新存量物料基础资料中的存放库位，不影响出入库和库存。<strong>先预检、确认无误再导入。</strong></p>
+                <form class="import-form" data-url="/material/location_import" enctype="multipart/form-data" id="materialLocationImportForm">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="mb-2">
+                        <label class="form-label">选择文件</label>
+                        <input type="file" class="form-control" name="file" accept=".xlsx" required>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="materialLocationAllowClear" name="allow_clear" value="1">
+                        <label class="form-check-label small" for="materialLocationAllowClear">允许空库位单元格清空原库位（默认留空跳过，不覆盖原库位）</label>
+                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="materialLocationPrecheckBtn" onclick="precheckMaterialLocation()">
+                        <i class="bi bi-clipboard-check"></i> 预检（不导入）
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-sm ms-1 d-none" id="materialLocationConfirmBtn">
+                        <i class="bi bi-upload"></i> 确认导入
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1 d-none" id="materialLocationCancelBtn" onclick="cancelMaterialLocationPrecheck()">
+                        取消
+                    </button>
+                    <a href="/material/location_import/template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                </form>
+                <div class="import-result mt-2"></div>
+                <div id="materialLocationPreview" class="mt-2 d-none"></div>
+            </div>
+        </div>
+    </div>
     {% endif %}
 </div>
 {% endif %}
@@ -329,6 +360,9 @@ document.querySelectorAll('.import-form').forEach(function(form) {
         if (form.id === 'openingStockImportForm' && !hasCurrentOpeningStockPrecheck()) {
             return;
         }
+        if (form.id === 'materialLocationImportForm' && !hasCurrentMaterialLocationPrecheck()) {
+            return;
+        }
         var btn = form.querySelector('button[type="submit"]');
         var resultDiv = form.parentElement.querySelector('.import-result');
         var url = form.dataset.url;
@@ -339,6 +373,7 @@ document.querySelectorAll('.import-form').forEach(function(form) {
         var formData = new FormData(form);
         form.dataset.importBusy = 'true';
         if (form.id === 'openingStockImportForm') setOpeningStockImportBusy(true);
+        if (form.id === 'materialLocationImportForm') setMaterialLocationImportBusy(true);
         WMS.api.postRaw(url, formData).then(function(res) {
             if (res && res.status === 'success') {
                 var html = '<div class="alert alert-success py-1 mb-1"><i class="bi bi-check-circle"></i> ' + escapeHtml(res.msg) + '</div>';
@@ -373,6 +408,9 @@ document.querySelectorAll('.import-form').forEach(function(form) {
                 if (form.id === 'openingStockImportForm') {
                     resetOpeningStockImport();
                 }
+                if (form.id === 'materialLocationImportForm') {
+                    resetMaterialLocationImport();
+                }
             } else {
                 var errMsg = (res && res.msg) ? res.msg : '未知错误';
                 resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(errMsg) + '</div>';
@@ -405,6 +443,7 @@ document.querySelectorAll('.import-form').forEach(function(form) {
             btn.disabled = false;
             btn.innerHTML = originalHtml;
             if (form.id === 'openingStockImportForm') setOpeningStockImportBusy(false);
+            if (form.id === 'materialLocationImportForm') setMaterialLocationImportBusy(false);
         });
     });
 });
@@ -618,6 +657,236 @@ document.addEventListener('change', function(e) {
             if (resultDiv) resultDiv.innerHTML = '<div class="alert alert-warning py-1 mb-1">文件已更换，请重新预检</div>';
         }
     }
+    if (e.target && e.target.closest && e.target.closest('#materialLocationImportForm')
+        && (e.target.type === 'file' || e.target.id === 'materialLocationAllowClear')) {
+        var locForm = document.getElementById('materialLocationImportForm');
+        var locPreview = document.getElementById('materialLocationPreview');
+        var locResult = locForm ? locForm.parentElement.querySelector('.import-result') : null;
+        if (locPreview) {
+            resetMaterialLocationImport();
+            if (locResult) {
+                var hint = e.target.type === 'file' ? '文件已更换，请重新预检' : '空值处理选项已更改，请重新预检';
+                locResult.innerHTML = '<div class="alert alert-warning py-1 mb-1">' + hint + '</div>';
+            }
+        }
+    }
 });
+
+// ==================== 批量导入库位两段式（预检 → 确认更新） ====================
+var materialLocationPrechecked = false;
+var materialLocationPrecheckedFile = null;
+var materialLocationPrecheckedAllowClear = false;
+var materialLocationPrecheckVersion = 0;
+
+function materialLocationFile() {
+    var form = document.getElementById('materialLocationImportForm');
+    var input = form && form.querySelector('input[type="file"]');
+    return input && input.files && input.files[0];
+}
+
+function materialLocationAllowClearChecked() {
+    var checkbox = document.getElementById('materialLocationAllowClear');
+    return Boolean(checkbox && checkbox.checked);
+}
+
+function hasCurrentMaterialLocationPrecheck() {
+    return materialLocationPrechecked
+        && materialLocationPrecheckedFile === materialLocationFile()
+        && materialLocationPrecheckedAllowClear === materialLocationAllowClearChecked();
+}
+
+function setMaterialLocationImportBusy(busy) {
+    var form = document.getElementById('materialLocationImportForm');
+    if (!form) return;
+    var input = form.querySelector('input[type="file"]');
+    if (input) input.disabled = busy;
+    var allowClear = document.getElementById('materialLocationAllowClear');
+    if (allowClear) allowClear.disabled = busy;
+    var preBtn = document.getElementById('materialLocationPrecheckBtn');
+    if (preBtn) preBtn.disabled = busy;
+    var preview = document.getElementById('materialLocationPreview');
+    if (preview) {
+        preview.querySelectorAll('button').forEach(function(button) { button.disabled = busy; });
+    }
+}
+
+function resetMaterialLocationImport() {
+    materialLocationPrechecked = false;
+    materialLocationPrecheckedFile = null;
+    materialLocationPrecheckedAllowClear = false;
+    materialLocationPrecheckVersion += 1;
+    var preview = document.getElementById('materialLocationPreview');
+    if (preview) { preview.classList.add('d-none'); preview.innerHTML = ''; }
+    var confirmBtn = document.getElementById('materialLocationConfirmBtn');
+    var cancelBtn = document.getElementById('materialLocationCancelBtn');
+    var preBtn = document.getElementById('materialLocationPrecheckBtn');
+    if (confirmBtn) confirmBtn.classList.add('d-none');
+    if (cancelBtn) cancelBtn.classList.add('d-none');
+    if (preBtn) {
+        preBtn.classList.remove('d-none');
+        preBtn.disabled = false;
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+    }
+}
+
+function cancelMaterialLocationPrecheck() {
+    var form = document.getElementById('materialLocationImportForm');
+    if (form && form.dataset.importBusy === 'true') return;
+    var resultDiv = form ? form.parentElement.querySelector('.import-result') : null;
+    if (resultDiv) resultDiv.innerHTML = '';
+    resetMaterialLocationImport();
+}
+
+function precheckMaterialLocation() {
+    var form = document.getElementById('materialLocationImportForm');
+    if (!form || form.dataset.importBusy === 'true') return;
+    var fileInput = form.querySelector('input[type="file"]');
+    var resultDiv = form.parentElement.querySelector('.import-result');
+    var preview = document.getElementById('materialLocationPreview');
+    var preBtn = document.getElementById('materialLocationPrecheckBtn');
+
+    if (!fileInput || !fileInput.files || !fileInput.files.length) {
+        resultDiv.innerHTML = '<div class="alert alert-warning py-1 mb-1">请先选择要导入的库位文件</div>';
+        return;
+    }
+
+    var checkedFile = fileInput.files[0];
+    var allowClear = materialLocationAllowClearChecked();
+    resetMaterialLocationImport();
+    var requestVersion = materialLocationPrecheckVersion;
+    preBtn.disabled = true;
+    preBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> 预检中...';
+    resultDiv.innerHTML = '';
+
+    var formData = new FormData(form);
+    formData.set('dry_run', 'true');
+    formData.set('allow_clear', allowClear ? '1' : '0');
+
+    WMS.api.postRaw(form.dataset.url, formData).then(function(res) {
+        if (requestVersion !== materialLocationPrecheckVersion
+            || checkedFile !== materialLocationFile()
+            || allowClear !== materialLocationAllowClearChecked()) return;
+        preBtn.disabled = false;
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 重新预检';
+        if (!res || res.status !== 'success') {
+            resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1">'
+                + escapeHtml((res && res.msg) || '预检失败') + '</div>';
+            return;
+        }
+        renderMaterialLocationPreview(res, resultDiv, preview);
+        materialLocationPrecheckedFile = checkedFile;
+        materialLocationPrecheckedAllowClear = allowClear;
+    }).catch(function(err) {
+        if (requestVersion !== materialLocationPrecheckVersion
+            || checkedFile !== materialLocationFile()
+            || allowClear !== materialLocationAllowClearChecked()) return;
+        preBtn.disabled = false;
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+        resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1">'
+            + escapeHtml((err && err.message) || '预检请求失败') + '</div>';
+    });
+}
+
+function renderMaterialLocationPreview(res, resultDiv, preview) {
+    var rows = res.rows || [];
+    var updatable = typeof res.updatable_count === 'number' && Number.isFinite(res.updatable_count) ? res.updatable_count : 0;
+    var assignCount = res.assign_count || 0;
+    var changeCount = res.change_count || 0;
+    var clearCount = res.clear_count || 0;
+    var unchangedCount = res.unchanged_count || 0;
+    var skippedCount = res.skipped_count || 0;
+    var dupCount = res.duplicate_count || 0;
+
+    var head = '<div class="alert alert-info py-2 mb-2">'
+        + '<i class="bi bi-info-circle"></i> <strong>预检结果（尚未更新任何数据）</strong>：'
+        + '待更新 <strong>' + updatable + '</strong> 条'
+        + '（新增 ' + assignCount + '，变更 ' + changeCount
+        + (clearCount ? '，<span class="text-danger">清空 ' + clearCount + '</span>' : '')
+        + '），未变化 ' + unchangedCount + ' 条'
+        + (skippedCount ? '，跳过 <strong class="text-danger">' + skippedCount + '</strong> 条' : '')
+        + '</div>';
+
+    if (dupCount > 0) {
+        head += '<div class="alert alert-warning py-1 mb-2">'
+            + '<i class="bi bi-exclamation-triangle"></i> 表格中存在 ' + dupCount
+            + ' 行重复的物料编码，重复行已标记跳过，请核对是否需要先在表格里去重。'
+            + '</div>';
+    }
+
+    var tbl = '<div class="table-responsive" style="max-height:360px;overflow:auto;">'
+        + '<table class="table table-sm table-hover mb-1"><thead class="table-light"><tr>'
+        + '<th>行</th><th>物料编码</th><th>物料名称</th><th>原库位</th><th>新库位</th><th>结果</th></tr></thead><tbody>';
+
+    if (!rows.length) {
+        tbl += '<tr><td colspan="6" class="text-center text-muted py-4">预检结果为空：文件里没有解析到任何数据行</td></tr>';
+    }
+
+    rows.forEach(function(r) {
+        var rowCls = '';
+        var badge = '';
+        if (r.action === 'update') {
+            if (r.change_type === 'assign') {
+                badge = '<span class="badge bg-success">新增库位</span>';
+            } else if (r.change_type === 'clear') {
+                rowCls = 'table-warning';
+                badge = '<span class="badge bg-warning text-dark">清空库位</span>';
+            } else {
+                rowCls = 'table-warning';
+                badge = '<span class="badge bg-primary">变更库位</span>';
+            }
+        } else if (r.action === 'unchanged') {
+            badge = '<span class="badge bg-secondary">未变化</span>';
+        } else {
+            rowCls = 'table-danger';
+            badge = '<span class="badge bg-danger">跳过</span> ' + escapeHtml(r.reason || '');
+        }
+        tbl += '<tr class="' + rowCls + '">'
+            + '<td>' + escapeHtml(r.row_no) + '</td>'
+            + '<td><code>' + escapeHtml(r.material_code || '') + '</code></td>'
+            + '<td>' + escapeHtml(r.material_name || '-') + '</td>'
+            + '<td>' + escapeHtml(r.old_location || '-') + '</td>'
+            + '<td>' + escapeHtml(r.new_location || '-') + '</td>'
+            + '<td>' + badge + '</td>'
+            + '</tr>';
+    });
+    tbl += '</tbody></table></div>';
+    if (res.truncated) {
+        tbl += '<div class="text-muted small">仅显示前 500 行（共 ' + escapeHtml(res.total_rows) + ' 行）；确认导入将处理整个文件。</div>';
+    }
+
+    var foot = '';
+    if (updatable > 0) {
+        foot = '<div class="mt-2"><button class="btn btn-primary btn-sm" type="button" onclick="confirmMaterialLocationImport()">'
+            + '<i class="bi bi-check2-circle"></i> 确认更新这 ' + updatable + ' 条库位</button>'
+            + '<button class="btn btn-outline-secondary btn-sm ms-1" type="button" onclick="cancelMaterialLocationPrecheck()">取消</button>'
+            + '</div>';
+    } else {
+        foot = '<div class="alert alert-secondary py-1 mb-0 mt-2">没有需要更新的库位行，请核对文件或空值选项后重新预检。</div>';
+    }
+
+    preview.innerHTML = head + tbl + foot;
+    preview.classList.remove('d-none');
+    resultDiv.innerHTML = '';
+    materialLocationPrechecked = updatable > 0;
+    var confirmBtn = document.getElementById('materialLocationConfirmBtn');
+    var cancelBtn = document.getElementById('materialLocationCancelBtn');
+    if (confirmBtn) confirmBtn.classList.add('d-none');
+    if (cancelBtn) cancelBtn.classList.add('d-none');
+}
+
+function confirmMaterialLocationImport() {
+    var form = document.getElementById('materialLocationImportForm');
+    if (!form || form.dataset.importBusy === 'true') return;
+    if (!hasCurrentMaterialLocationPrecheck()) {
+        resetMaterialLocationImport();
+        form.parentElement.querySelector('.import-result').textContent = '文件或选项已更换，请重新预检';
+        return;
+    }
+    if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+    } else {
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    }
+}
 </script>
 {% endblock %}

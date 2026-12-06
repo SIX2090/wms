@@ -60,11 +60,15 @@ def _make_doc_print_excel_view(flask_app, target_code, model_name):
         if target_code == 'adjustment' and order.status == 'deleted':
             abort(404)
         try:
+            extra_kwargs = {}
+            if target_code == 'check':
+                extra_kwargs['sort_by'] = request.args.get('sort')
             result = render_doc_excel_print(
                 target_code, order,
                 template_id=request.args.get('template_id', type=int),
                 static_folder=flask_app.static_folder,
                 preserve_layout=bool(getattr(g, 'document_excel_layout', False)),
+                **extra_kwargs,
             )
         except PrintFieldError as exc:
             return app_module.api_error(str(exc), 400)

@@ -28377,6 +28377,7 @@ def _material_line_data(item, quantity=None, extra=None):
         'code': material.code if material else '',
         'name': material.name if material else '',
         'spec': material.spec if material else '',
+        'storage_location': (getattr(material, 'storage_location', None) or '') if material else '',
         'unit_id': unit.id if unit else '',
         'unit': unit.name if unit else '',
         'stock': float(material.stock or 0) if material else 0,
