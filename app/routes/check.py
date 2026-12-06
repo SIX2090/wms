@@ -1637,7 +1637,7 @@ def register_check_routes(app):
         from app import InventoryCheck
         from utils import _sanitize_excel_cell
         check = InventoryCheck.query.get_or_404(id)
-        sort_mode = 'original' if (request.args.get('sort') or '').strip().lower() == 'original' else 'location'
+        sort_mode = 'location' if (request.args.get('sort') or '').strip().lower() == 'location' else 'original'
         ordered_items = sort_stocktake_items_for_print(check.items, sort_by=sort_mode)
         wb = Workbook()
         ws = wb.active

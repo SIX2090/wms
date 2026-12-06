@@ -66,7 +66,7 @@ def test_import_page_only_shows_authorized_forms(role_page, role):
     assert response.status_code == 200
     controls = Controls(response.get_data(as_text=True))
     urls = {a['data-url'] for tag, a in controls.nodes if tag == 'form' and 'data-url' in a}
-    all_urls = {'/material/import', '/import/in_order', '/import/out_order', '/category/import',
+    all_urls = {'/material/import', '/material/location_import', '/import/in_order', '/import/out_order', '/category/import',
         '/opening_stock/import', '/unit/import', '/supplier/import', '/employee/import',
         '/bom/import', '/warehouse/import', '/department/import', '/customer/import'}
     expected = all_urls if role == 'admin' else (

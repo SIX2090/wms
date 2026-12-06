@@ -15,7 +15,6 @@ from openpyxl import Workbook, load_workbook
 from werkzeug.security import generate_password_hash
 
 import app as wms
-from doc_print_excel import render_doc_excel_print
 from services.material_location_import import (
     apply_material_location_import_plan,
     build_material_location_template_stream,
@@ -63,7 +62,7 @@ def scene(monkeypatch):
             password_hash=generate_password_hash('pw123'),
             must_change_password=False,
         )
-        wh = wms.Warehouse(code='WHA', name='A仓库', is_default=True, is_active=True)
+        wh = wms.Warehouse(code='WHA', name='A仓库', is_default=True, status='active')
         unit = wms.Unit(code='PCS', name='个')
         wms.db.session.add_all([admin, purchaser, wh, unit])
         wms.db.session.flush()
@@ -170,7 +169,7 @@ def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     assert wms.db.session.get(wms.Material, ids['m1']).storage_location == 'A2'
     assert wms.db.session.get(wms.Material, ids['m2']).storage_location == 'A10'
     assert wms.db.session.get(wms.Material, ids['m3']).storage_location == 'A10'
-    audit = wms.OperationAudit.query.filter_by(operation_type='import_material_location').first()
+    audit = wms.OperationAudit.query.filter_by(operation='import_material_location').first()
     assert audit is not None
 
     # 3) 显式勾选 allow_clear 才清空
@@ -302,13 +301,19 @@ def test_check_detail_print_and_export_display_material_location_without_mutatin
     assert [row[0] for row in data_rows] == ['M-003', 'M-001', 'M-002', 'M-004']
     assert [row[10] or '' for row in data_rows] == ['A1', 'A2', 'A10', '']
 
-    # 4) 单张导出与列表导出在区域列带出库位且不改变 15 列结构
+    # 4) 单张导出默认保持原序并带出库位（?sort=location 可按库位升序），列表导出保持 15 列结构不变
     single_exp = client.get(f'/check/{check.id}/export')
     assert single_exp.status_code == 200
     s_rows = list(load_workbook(io.BytesIO(single_exp.data)).active.iter_rows(values_only=True))
     assert len(s_rows[0]) == 15
-    assert [r[2] for r in s_rows[1:]] == ['M-003', 'M-001', 'M-002', 'M-004']
-    assert [r[13] or '' for r in s_rows[1:]] == ['A1', 'A2', 'A10', '']
+    assert [r[2] for r in s_rows[1:]] == ['M-004', 'M-002', 'M-001', 'M-003']
+    assert [r[13] or '' for r in s_rows[1:]] == ['', 'A10', 'A2', 'A1']
+
+    single_exp_sorted = client.get(f'/check/{check.id}/export?sort=location')
+    assert single_exp_sorted.status_code == 200
+    ss_rows = list(load_workbook(io.BytesIO(single_exp_sorted.data)).active.iter_rows(values_only=True))
+    assert [r[2] for r in ss_rows[1:]] == ['M-003', 'M-001', 'M-002', 'M-004']
+    assert [r[13] or '' for r in ss_rows[1:]] == ['A1', 'A2', 'A10', '']
 
     list_exp = client.get(f'/check/export?warehouse_id={wh.id}')
     assert list_exp.status_code == 200
