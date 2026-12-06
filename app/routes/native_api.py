@@ -1083,6 +1083,7 @@ def register_native_api_routes(app):
             add_login_log(status='success', username=username, user=user)
             db.session.add(token)
             db.session.commit()
+            from services.outbound_qr_confirm import get_outbound_qr_config
             return api_json_success({
                 'token': plaintext_token,
                 'expires_in': 7 * 24 * 60 * 60,
@@ -1094,6 +1095,7 @@ def register_native_api_routes(app):
                     'role': user.role,
                 },
                 'capabilities': _mobile_user_capabilities(user),
+                'outbound_qr_config': get_outbound_qr_config(),
             }, '登录成功')
         except Exception as e:
             db.session.rollback()
@@ -1116,8 +1118,36 @@ def register_native_api_routes(app):
                          resolve_request_warehouse,
                          round_to_2_decimals)
         from services.warehouse_stock_service import apply_stock_delta
+        from services.outbound_qr_confirm import (
+            MOBILE_OUTBOUND_PREFIX_MAP,
+            create_direct_fallback_record,
+            get_outbound_qr_config,
+            normalize_mobile_outbound_type,
+            validate_direct_fallback_reason,
+        )
         from routes.print_queue import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
+        business_type, bt_error = normalize_mobile_outbound_type(
+            payload.get('business_type') or payload.get('type')
+        )
+        if bt_error:
+            return api_json_error(bt_error, 400)
+        qr_cfg = get_outbound_qr_config()
+        if business_type == '其他出库' and not qr_cfg['other_out_allow_direct']:
+            return api_json_error('系统已关闭手机端其他出库直接出库，请使用微信扫码确认出库', 403)
+        if business_type == '领料单' and not qr_cfg['outbound_allow_direct_fallback']:
+            return api_json_error('系统已关闭手机端生产领料直接出库，请使用微信扫码确认出库', 403)
+        raw_fallback_reason = payload.get('fallback_reason')
+        raw_fallback_detail = payload.get('fallback_detail')
+        normalized_fallback_reason = None
+        if raw_fallback_reason is not None or payload.get('require_fallback_reason'):
+            normalized_fallback_reason, fb_err = validate_direct_fallback_reason(
+                business_type,
+                raw_fallback_reason,
+                raw_fallback_detail,
+            )
+            if fb_err:
+                return api_json_error(fb_err, 400)
         parsed, error = parse_api_lines(payload)
         if error:
             return api_json_error(error)
@@ -1325,8 +1355,36 @@ def register_native_api_routes(app):
                          location_required_on_save, parse_api_lines, parse_float_value,
                          resolve_request_warehouse, round_to_2_decimals)
         from services.warehouse_stock_service import apply_stock_delta
+        from services.outbound_qr_confirm import (
+            MOBILE_OUTBOUND_PREFIX_MAP,
+            create_direct_fallback_record,
+            get_outbound_qr_config,
+            normalize_mobile_outbound_type,
+            validate_direct_fallback_reason,
+        )
         from routes.print_queue import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
+        business_type, bt_error = normalize_mobile_outbound_type(
+            payload.get('business_type') or payload.get('type')
+        )
+        if bt_error:
+            return api_json_error(bt_error, 400)
+        qr_cfg = get_outbound_qr_config()
+        if business_type == '其他出库' and not qr_cfg['other_out_allow_direct']:
+            return api_json_error('系统已关闭手机端其他出库直接出库，请使用微信扫码确认出库', 403)
+        if business_type == '领料单' and not qr_cfg['outbound_allow_direct_fallback']:
+            return api_json_error('系统已关闭手机端生产领料直接出库，请使用微信扫码确认出库', 403)
+        raw_fallback_reason = payload.get('fallback_reason')
+        raw_fallback_detail = payload.get('fallback_detail')
+        normalized_fallback_reason = None
+        if raw_fallback_reason is not None or payload.get('require_fallback_reason'):
+            normalized_fallback_reason, fb_err = validate_direct_fallback_reason(
+                business_type,
+                raw_fallback_reason,
+                raw_fallback_detail,
+            )
+            if fb_err:
+                return api_json_error(fb_err, 400)
         parsed, error = parse_api_lines(payload)
         if error:
             return api_json_error(error)
@@ -1375,7 +1433,14 @@ def register_native_api_routes(app):
             # 按 code/name 查询兜底（与 PC 领料单 routes/mobile.py 口径一致），
             # 命中 → department_id + customer=部门名；picker → OutOrder.picker
             # 专用字段。部门不再借用 purpose 文本（purpose 固定来源标记）。
-            from app import Department
+            from app import Department, Employee, get_request_ip
+            preset_emp = None
+            raw_emp_id = payload.get('employee_id')
+            if raw_emp_id not in (None, ''):
+                try:
+                    preset_emp = db.session.get(Employee, int(raw_emp_id))
+                except (TypeError, ValueError):
+                    preset_emp = None
             department = None
             department_id_input = payload.get('department_id')
             try:
@@ -1390,22 +1455,32 @@ def register_native_api_routes(app):
                     department = Department.query.filter(
                         db.or_(Department.code == department_text,
                                Department.name == department_text)).first()
+            if department is None and preset_emp is not None and preset_emp.department_id:
+                department = db.session.get(Department, preset_emp.department_id)
             receiver_text = (payload.get('receiver') or '').strip() or None
-            picker_text = (payload.get('picker') or '').strip() or None
+            picker_text = (payload.get('picker') or '').strip() or (preset_emp.name if preset_emp else None)
 
             remark_input = (payload.get('remark') or '').strip()[:200]
+            purpose_input = (payload.get('purpose') or '').strip()[:200]
+            if not purpose_input:
+                purpose_input = '其他出库' if business_type == '其他出库' else 'Android原生端提交'
+            if business_type == '其他出库':
+                order_customer = receiver_text or (department.name if department else None)
+            else:
+                order_customer = (department.name if department else receiver_text) or None
+            order_prefix = MOBILE_OUTBOUND_PREFIX_MAP[business_type]
             order = OutOrder(
-                order_no=generate_order_no('OU'),
+                order_no=generate_order_no(order_prefix),
                 date=date.today(),
-                customer=(department.name if department else receiver_text) or None,
-                # BUG-2026-09-10-002：手机原生端出库即仓库领料，业务类型与 PC 领料单统一为「领料单」；
+                customer=order_customer,
+                # BUG-2026-09-10-002：手机原生端出库支持「领料单」(OU)与「其他出库」(OO)；
                 # 历史 'Android扫码出库' 单据由 daily_detail 报表口径兼容命中。
                 # AND-DEF-11：来源标记保留在 purpose，用户备注独立保存在 remark。
-                business_type='领料单',
+                business_type=business_type,
                 warehouse=order_warehouse,
                 department_id=department.id if department else None,
                 picker=picker_text,
-                purpose='Android原生端提交',
+                purpose=purpose_input,
                 location=document_location,
                 remark=remark_input,
                 status='completed',
@@ -1460,12 +1535,30 @@ def register_native_api_routes(app):
                     return api_json_error(msg)
             order.total_amount = round_to_2_decimals(total_amount)
             _save_evidence(evidence, 'out_order', order.id, user.id)
+            if normalized_fallback_reason:
+                create_direct_fallback_record(
+                    order,
+                    user_id=user.id,
+                    fallback_reason=normalized_fallback_reason,
+                    preset_employee_id=preset_emp.id if preset_emp else None,
+                    preset_picker_name=picker_text,
+                    client_ip=get_request_ip(),
+                    user_agent=(request.headers.get('User-Agent') or '').strip()[:300],
+                )
             enqueue_auto_print_job('out_order', order.id, order.warehouse,
                                    created_by=user.id, source_event='scan_outbound')
             db.session.flush()
-            response = api_json_success({'id': order.id, 'order_no': order.order_no}, '出库提交成功')
+            response = api_json_success({
+                'id': order.id,
+                'order_no': order.order_no,
+                'business_type': order.business_type,
+                'purpose': order.purpose or '',
+            }, '出库提交成功')
             from services.document_stock_audit import stage_stock_document_snapshot
-            stage_stock_document_snapshot(order, deleting=False, actor=user)
+            stage_stock_document_snapshot(
+                order, deleting=False, actor=user,
+                reason=f'未扫码直接出库（原因：{normalized_fallback_reason}）' if normalized_fallback_reason else None,
+            )
             stage_document_response(response.get_json())
             db.session.commit()
             return response
@@ -4600,3 +4693,8 @@ def register_native_api_routes(app):
             'actions': body.get('actions') or [],
             'conversation_id': conversation_id,
         }, 'AI 助手回复')
+
+    from services.outbound_qr_confirm import register_outbound_qr_system_settings
+    from routes.outbound_qr_confirm import register_outbound_qr_confirm_routes
+    register_outbound_qr_system_settings()
+    register_outbound_qr_confirm_routes(app)

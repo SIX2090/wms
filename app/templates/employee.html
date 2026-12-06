@@ -88,6 +88,15 @@
                             {% if can_maintain %}<button class="btn btn-sm btn-outline-danger" onclick="deleteEmployee({{ emp.id }})">
                                 <i class="bi bi-trash"></i> 删除
                             </button>{% endif %}
+                            {% set emp_binding = (device_binding_map or {}).get(emp.id) if device_binding_map is defined else none %}
+                            {% if emp_binding %}
+                            <span class="badge bg-success-subtle text-success border border-success-subtle ms-1" title="微信领料设备：{{ emp_binding.device_label }}（最近：{{ emp_binding.last_confirmed_at or '-' }}）">已绑微信</span>
+                            {% if current_user.role in ['admin', 'warehouse'] %}
+                            <button type="button" class="btn btn-sm btn-outline-warning ms-1 js-unbind-picker-device" data-employee-id="{{ emp.id }}" data-employee-name="{{ emp.name }}">
+                                解绑设备
+                            </button>
+                            {% endif %}
+                            {% endif %}
                         </td>
                     </tr>
                     {% else %}

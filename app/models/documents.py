@@ -925,6 +925,67 @@ class SalesOrderItem(db.Model):
     contract = db.relationship('Contract', foreign_keys=[contract_id])
 
 
+class PickerDeviceBinding(db.Model):
+    """领料/领用人微信浏览器设备绑定表（0 费用首次当面绑定，后续免选自动识别）。"""
+    __tablename__ = 'picker_device_binding'
+    __table_args__ = (
+        db.Index('idx_picker_device_token_hash', 'device_token_hash'),
+        db.Index('idx_picker_device_employee_active', 'employee_id', 'is_active'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    device_token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    employee_id = db.Column(db.Integer, db.ForeignKey('employee.id'), nullable=False)
+    employee_name = db.Column(db.String(50), nullable=False)
+    department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=True)
+    bound_by_user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    first_bound_order_id = db.Column(db.Integer, db.ForeignKey('out_order.id'), nullable=True)
+    device_label = db.Column(db.String(120), nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    last_confirmed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    employee = db.relationship('Employee', foreign_keys=[employee_id])
+    department = db.relationship('Department', foreign_keys=[department_id])
+    bound_by = db.relationship('User', foreign_keys=[bound_by_user_id])
+
+
+class OutboundConfirmToken(db.Model):
+    """移动端出库（生产领料 / 其他出库）微信扫码确认令牌与直出留痕表。"""
+    __tablename__ = 'outbound_confirm_token'
+    __table_args__ = (
+        db.Index('idx_outbound_confirm_order', 'out_order_id'),
+        db.Index('idx_outbound_confirm_status_exp', 'status', 'expires_at'),
+        db.Index('idx_outbound_confirm_mode_status', 'confirm_mode', 'status'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    out_order_id = db.Column(db.Integer, db.ForeignKey('out_order.id'), nullable=False)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    confirm_mode = db.Column(db.String(20), nullable=False, default='wechat_qr')  # wechat_qr / direct_fallback
+    status = db.Column(db.String(20), nullable=False, default='pending')  # pending / confirmed / expired / cancelled
+    preset_employee_id = db.Column(db.Integer, db.ForeignKey('employee.id'), nullable=True)
+    preset_picker_name = db.Column(db.String(50), nullable=True)
+    confirmed_employee_id = db.Column(db.Integer, db.ForeignKey('employee.id'), nullable=True)
+    confirmed_by = db.Column(db.String(50), nullable=True)
+    confirmed_department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=True)
+    device_binding_id = db.Column(db.Integer, db.ForeignKey('picker_device_binding.id'), nullable=True)
+    fallback_reason = db.Column(db.String(200), nullable=True)
+    client_ip = db.Column(db.String(64), nullable=True)
+    user_agent = db.Column(db.String(300), nullable=True)
+    created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    confirmed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    out_order = db.relationship('OutOrder', foreign_keys=[out_order_id])
+    preset_employee = db.relationship('Employee', foreign_keys=[preset_employee_id])
+    confirmed_employee = db.relationship('Employee', foreign_keys=[confirmed_employee_id])
+    confirmed_department = db.relationship('Department', foreign_keys=[confirmed_department_id])
+    device_binding = db.relationship('PickerDeviceBinding', foreign_keys=[device_binding_id])
+    creator = db.relationship('User', foreign_keys=[created_by])
+
+
 @event.listens_for(Session, 'before_flush')
 def retain_document_sequences(session, flush_context, instances):
     """Keep allocated/imported numbers after edits or deletion, in the same transaction."""

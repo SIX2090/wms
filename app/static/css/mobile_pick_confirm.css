@@ -1,0 +1,219 @@
+body {
+    margin: 0;
+    padding: 0;
+    background: #f4f6f9;
+    color: #1f2937;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+.confirm-container {
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 16px 14px 36px;
+}
+.confirm-header {
+    background: linear-gradient(135deg, #1d4ed8, #2563eb);
+    color: #fff;
+    border-radius: 14px;
+    padding: 18px 16px;
+    margin-bottom: 14px;
+}
+.confirm-header.is-success {
+    background: linear-gradient(135deg, #059669, #10b981);
+}
+.confirm-header.is-danger {
+    background: linear-gradient(135deg, #b91c1c, #dc2626);
+}
+.confirm-badge {
+    display: inline-block;
+    font-size: 12px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    margin-bottom: 8px;
+}
+.confirm-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+}
+.confirm-subtitle {
+    margin: 6px 0 0;
+    font-size: 13px;
+    opacity: 0.92;
+}
+.confirm-card {
+    background: #fff;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+.card-title {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #111827;
+}
+.meta-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+.meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.meta-full {
+    grid-column: 1 / -1;
+}
+.meta-label {
+    font-size: 12px;
+    color: #6b7280;
+}
+.meta-val {
+    font-size: 14px;
+    font-weight: 500;
+    color: #111827;
+}
+.meta-line {
+    margin: 4px 0;
+    font-size: 13px;
+    color: #4b5563;
+}
+.identity-card.is-info {
+    border-left: 4px solid #2563eb;
+}
+.identity-card.is-warning {
+    border-left: 4px solid #d97706;
+    background: #fffbeb;
+}
+.identity-card.is-danger {
+    border-left: 4px solid #dc2626;
+    background: #fef2f2;
+}
+.picker-highlight {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 700;
+    color: #111827;
+}
+.identity-note {
+    margin: 0;
+    font-size: 13px;
+    color: #4b5563;
+    line-height: 1.5;
+}
+.form-error {
+    margin: 8px 0 0;
+    font-size: 13px;
+    color: #b91c1c;
+    font-weight: 600;
+}
+.item-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid #f3f4f6;
+    gap: 10px;
+}
+.item-row:first-child {
+    border-top: none;
+    padding-top: 2px;
+}
+.item-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.item-name {
+    font-size: 15px;
+    font-weight: 600;
+    color: #111827;
+    word-break: break-all;
+}
+.item-meta {
+    font-size: 12px;
+    color: #6b7280;
+}
+.item-qty {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1d4ed8;
+    white-space: nowrap;
+}
+.mismatch-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #fffbeb;
+    border: 1px solid #f59e0b;
+    border-radius: 10px;
+    font-size: 14px;
+    margin-bottom: 12px;
+}
+.confirm-btn {
+    width: 100%;
+    height: 48px;
+    border: none;
+    border-radius: 12px;
+    background: #059669;
+    color: #fff;
+    font-size: 17px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.confirm-btn:disabled {
+    background: #9ca3af;
+    cursor: not-allowed;
+}
+.countdown-text {
+    text-align: center;
+    font-size: 13px;
+    color: #6b7280;
+    margin: 10px 0 0;
+}
+.confirm-status-box {
+    text-align: center;
+    padding: 24px 16px;
+}
+.status-icon {
+    width: 52px;
+    height: 52px;
+    line-height: 52px;
+    border-radius: 50%;
+    margin: 0 auto 12px;
+    font-size: 28px;
+    font-weight: 700;
+    color: #fff;
+    background: #059669;
+}
+.confirm-status-box.is-danger .status-icon {
+    background: #dc2626;
+}
+.status-heading {
+    margin: 0 0 8px;
+    font-size: 19px;
+}
+.status-text {
+    margin: 4px 0;
+    font-size: 14px;
+    color: #374151;
+}
+.status-hint {
+    margin: 10px 0 0;
+    font-size: 13px;
+    color: #047857;
+    background: #ecfdf5;
+    padding: 8px 10px;
+    border-radius: 8px;
+}

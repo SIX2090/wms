@@ -50,7 +50,24 @@ def register_employee_routes(app):
         query, sort_by = _apply_master_order(query, Employee, sort_by, sort_order, allowed_sorts, 'name')
         employees = query.all()
         departments = Department.query.order_by(Department.code.asc()).all()
+        from models.documents import PickerDeviceBinding
+        emp_ids = [e.id for e in employees]
+        device_binding_map = {}
+        if emp_ids:
+            bindings = (
+                PickerDeviceBinding.query
+                .filter(PickerDeviceBinding.employee_id.in_(emp_ids), PickerDeviceBinding.is_active.is_(True))
+                .order_by(PickerDeviceBinding.id.desc())
+                .all()
+            )
+            for b in bindings:
+                if b.employee_id not in device_binding_map:
+                    device_binding_map[b.employee_id] = {
+                        'device_label': b.device_label or '已绑定微信',
+                        'last_confirmed_at': b.last_confirmed_at.strftime('%Y-%m-%d %H:%M') if b.last_confirmed_at else '',
+                    }
         return render_template('employee.html', employees=employees, departments=departments,
+                               device_binding_map=device_binding_map,
                                filters={'search': search, 'status': status_filter, 'department_id': dept_filter},
                                sort_by=sort_by, sort_order=sort_order)
 
@@ -179,9 +196,26 @@ def register_employee_routes(app):
                     n = SalesOrder.query.filter_by(salesperson_id=emp.id).count()
                     if n:
                         blockers.append(f'销售订单(salesperson_id) 引用 {n} 次')
+                from models.documents import OutboundConfirmToken, PickerDeviceBinding
+                confirm_cnt = OutboundConfirmToken.query.filter(
+                    db.or_(
+                        OutboundConfirmToken.confirmed_employee_id == emp.id,
+                        OutboundConfirmToken.preset_employee_id == emp.id,
+                    ),
+                    OutboundConfirmToken.status == 'confirmed',
+                ).count()
+                if confirm_cnt:
+                    blockers.append(f'出库扫码确认记录引用 {confirm_cnt} 次')
                 if blockers:
                     return jsonify({'status': 'error',
                                     'msg': f'员工“{emp.name}”已被业务单据引用，禁止删除：\n' + '\n'.join(blockers)}), 409
+                OutboundConfirmToken.query.filter(
+                    db.or_(
+                        OutboundConfirmToken.confirmed_employee_id == emp.id,
+                        OutboundConfirmToken.preset_employee_id == emp.id,
+                    )
+                ).update({'preset_employee_id': None, 'confirmed_employee_id': None}, synchronize_session=False)
+                PickerDeviceBinding.query.filter_by(employee_id=emp.id).delete(synchronize_session=False)
                 db.session.delete(emp)
         try:
             db.session.commit()

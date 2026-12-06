@@ -154,6 +154,11 @@
                     <span><i class="bi bi-tag"></i> {{ order.business_type or '领料单' }}</span>
                     <span><i class="bi bi-person"></i> {{ order.operator.username if order.operator else '-' }}</span>
                     {% if order.picker %}<span><i class="bi bi-person-check"></i> 领料人：{{ order.picker }}</span>{% endif %}
+                    {% if confirm_info %}
+                    <span class="badge bg-{{ confirm_info.badge }}">
+                        {{ confirm_info.label }}{% if confirm_info.category == 'wechat_confirmed' and confirm_info.confirmed_by %}（{{ confirm_info.confirmed_by }} {{ confirm_info.confirmed_at }}）{% elif confirm_info.category == 'direct_fallback' and confirm_info.fallback_reason %}（原因：{{ confirm_info.fallback_reason }}）{% endif %}
+                    </span>
+                    {% endif %}
                 </div>
             </div>
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">

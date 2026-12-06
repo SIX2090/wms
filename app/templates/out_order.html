@@ -91,6 +91,16 @@
                 </select>
             </div>
             <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="outOrderFilterConfirmStatus">确认状态</label>
+                <select id="outOrderFilterConfirmStatus" name="confirm_status" class="form-select form-select-sm">
+                    <option value="" {% if not filters.confirm_status %}selected{% endif %}>全部确认方式</option>
+                    <option value="wechat_confirmed" {% if filters.confirm_status == 'wechat_confirmed' %}selected{% endif %}>微信已确认</option>
+                    <option value="direct_fallback" {% if filters.confirm_status == 'direct_fallback' %}selected{% endif %}>未扫码直出</option>
+                    <option value="qr_pending" {% if filters.confirm_status == 'qr_pending' %}selected{% endif %}>待扫码确认</option>
+                    <option value="pc_direct" {% if filters.confirm_status == 'pc_direct' %}selected{% endif %}>电脑端录单</option>
+                </select>
+            </div>
+            <div class="col-md-2">
                 <label class="form-label small text-muted mb-1" for="outOrderFilterDateStart">开始日期</label>
                 <input id="outOrderFilterDateStart" type="date" name="date_start" class="form-control form-control-sm" value="{{ filters.date_start }}">
             </div>
@@ -116,7 +126,7 @@
             </div>
             <div class="col-md-3 d-flex gap-2 justify-content-end">
                 <button type="submit" class="btn btn-primary btn-sm px-3"><i class="bi bi-search"></i> 筛选</button>
-                {% if filters.status or filters.search or filters.date_start or filters.date_end or filters.picker or filters.contract_no or filters.project_name %}
+                {% if filters.status or filters.confirm_status or filters.search or filters.date_start or filters.date_end or filters.picker or filters.contract_no or filters.project_name %}
                 {% set _clear_pairs = [('warehouse_id', filters.warehouse_id), ('business_type', filters.business_type if list_base_path != '/other_out_order' else ''), ('embedded', '1' if request.args.get('embedded') == '1' else '')] %}
                 {% set _clear_qs = dict(_clear_pairs|selectattr('1')|list)|urlencode %}
                 <a href="{{ list_base_path }}{% if _clear_qs %}?{{ _clear_qs }}{% endif %}" class="btn btn-outline-secondary btn-sm">清除</a>
@@ -180,6 +190,16 @@
                     <td data-column-key="project_name">{{ item.project_name or item.out_order.project_name or '-' }}</td>
                     <td data-column-key="status">
                         {{ list_macros.status_badge(item.out_order.status, 'outbound') }}
+                        {% if item.confirm_info %}
+                        <div class="mt-1">
+                            <span class="badge bg-{{ item.confirm_info.badge }}" title="{{ item.confirm_info.fallback_reason or item.confirm_info.confirmed_at }}">{{ item.confirm_info.label }}</span>
+                            {% if item.confirm_info.category == 'wechat_confirmed' and item.confirm_info.confirmed_by %}
+                            <small class="text-muted d-block">{{ item.confirm_info.confirmed_by }} {{ item.confirm_info.confirmed_at[5:16] if item.confirm_info.confirmed_at else '' }}</small>
+                            {% elif item.confirm_info.category == 'direct_fallback' and item.confirm_info.fallback_reason %}
+                            <small class="text-muted d-block">{{ item.confirm_info.fallback_reason }}</small>
+                            {% endif %}
+                        </div>
+                        {% endif %}
                     </td>
                     <td data-column-key="actions" class="text-nowrap">
                         <a href="{{ detail_url }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
@@ -236,7 +256,7 @@
         #}
         {% set _page_query = {
             'page': 1, 'sort': sort_by, 'order': sort_order, 'per_page': per_page,
-            'status': filters.status, 'search': filters.search,
+            'status': filters.status, 'confirm_status': filters.confirm_status, 'search': filters.search,
             'date_start': filters.date_start, 'date_end': filters.date_end,
             'picker': filters.picker,
             'contract_no': filters.contract_no, 'project_name': filters.project_name,

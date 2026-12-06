@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ page_title or '出库扫码确认' }} - 仓库管理系统</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile_pick_confirm.css') }}">
+</head>
+<body>
+    <main class="confirm-container">
+        <header class="confirm-header {% if page_state == 'confirmed' %}is-success{% elif page_state in ('expired', 'invalid', 'error') %}is-danger{% endif %}">
+            <div class="confirm-badge">
+                {% if page_state == 'confirmed' %}已确认出库{% elif page_state == 'pending' %}待扫码确认{% else %}提示{% endif %}
+            </div>
+            <h1 class="confirm-title">{{ page_title or '出库扫码确认' }}</h1>
+            {% if order %}
+            <p class="confirm-subtitle">单号：{{ order.order_no }} · 仓库：{{ order.warehouse }}</p>
+            {% endif %}
+        </header>
+
+        {% if page_state in ('invalid', 'expired', 'error') %}
+        <section class="confirm-card confirm-status-box is-danger">
+            <div class="status-icon">!</div>
+            <p class="status-text">{{ error_msg or '二维码已失效，请让仓管重新生成。' }}</p>
+        </section>
+
+        {% elif page_state == 'confirmed' %}
+        <section class="confirm-card confirm-status-box is-success">
+            <div class="status-icon">✓</div>
+            <h2 class="status-heading">已完成出库确认</h2>
+            <p class="status-text">确认人：<strong>{{ confirmed_by or '-' }}</strong></p>
+            <p class="status-text">确认时间：{{ confirmed_at or '-' }}</p>
+            {% if just_bound %}
+            <p class="status-hint">已记住本机微信身份，下次领料可直接免选姓名 2 秒确认。</p>
+            {% endif %}
+        </section>
+
+        <section class="confirm-card">
+            <h3 class="card-title">出库明细（共 {{ order.items|length }} 行 · 合计 {{ '%.4g'|format(total_qty) }}）</h3>
+            {% if order.purpose %}
+            <p class="meta-line">出库用途：{{ order.purpose }}</p>
+            {% endif %}
+            {% if order.customer or (order.department and order.department.name) %}
+            <p class="meta-line">领用部门/单位：{{ order.department.name if order.department else order.customer }}</p>
+            {% endif %}
+            <ul class="item-list">
+                {% for item in order.items %}
+                <li class="item-row">
+                    <div class="item-main">
+                        <span class="item-name">{{ item.material.name if item.material else ('物料#' ~ item.material_id) }}</span>
+                        <span class="item-meta">{{ item.material.code if item.material else '' }}{% if item.material and item.material.spec %} · {{ item.material.spec }}{% endif %}</span>
+                    </div>
+                    <div class="item-qty">{{ '%.4g'|format(item.quantity or 0) }} {{ item.material.unit.name if item.material and item.material.unit else '' }}</div>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+
+        {% else %}
+        <section class="confirm-card">
+            <div class="meta-grid">
+                <div class="meta-item"><span class="meta-label">单据类型</span><span class="meta-val">{{ order.business_type or '领料单' }}</span></div>
+                <div class="meta-item"><span class="meta-label">出库仓库</span><span class="meta-val">{{ order.warehouse }}</span></div>
+                {% if order.purpose %}
+                <div class="meta-item"><span class="meta-label">出库用途</span><span class="meta-val">{{ order.purpose }}</span></div>
+                {% endif %}
+                {% if order.department or order.customer %}
+                <div class="meta-item"><span class="meta-label">部门/单位</span><span class="meta-val">{{ order.department.name if order.department else order.customer }}</span></div>
+                {% endif %}
+                {% if order.remark %}
+                <div class="meta-item meta-full"><span class="meta-label">备注</span><span class="meta-val">{{ order.remark }}</span></div>
+                {% endif %}
+            </div>
+        </section>
+
+        <section class="confirm-card identity-card {% if identity.mode == 'blocked_unbound' %}is-danger{% elif identity.mode == 'mismatch' %}is-warning{% else %}is-info{% endif %}">
+            <h3 class="card-title">领用人身份核对</h3>
+            {% if identity.employee_name %}
+            <p class="picker-highlight">{{ identity.employee_name }}{% if identity.department_name %}（{{ identity.department_name }}）{% endif %}</p>
+            {% endif %}
+            <p class="identity-note">{{ identity.message }}</p>
+            {% if form_error and form_error != identity.message %}
+            <p class="form-error">{{ form_error }}</p>
+            {% endif %}
+        </section>
+
+        <section class="confirm-card">
+            <h3 class="card-title">物料明细（共 {{ order.items|length }} 行 · 合计 {{ '%.4g'|format(total_qty) }}）</h3>
+            <ul class="item-list">
+                {% for item in order.items %}
+                <li class="item-row">
+                    <div class="item-main">
+                        <span class="item-name">{{ item.material.name if item.material else ('物料#' ~ item.material_id) }}</span>
+                        <span class="item-meta">{{ item.material.code if item.material else '' }}{% if item.material and item.material.spec %} · {{ item.material.spec }}{% endif %}</span>
+                    </div>
+                    <div class="item-qty">{{ '%.4g'|format(item.quantity or 0) }} {{ item.material.unit.name if item.material and item.material.unit else '' }}</div>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+
+        {% if identity.mode != 'blocked_unbound' %}
+        <form id="pickConfirmForm" method="post" class="confirm-form">
+            <input type="hidden" name="csrf_token" value="{{ confirm_csrf }}">
+            <input type="hidden" name="confirm_csrf" value="{{ confirm_csrf }}">
+            {% if identity.needs_mismatch_ack %}
+            <label class="mismatch-check">
+                <input type="checkbox" id="acceptMismatchCheckbox" name="accept_mismatch" value="1">
+                <span>我确认由【{{ identity.bound_name }}】本人实际领用上述物料</span>
+            </label>
+            {% endif %}
+            <button type="submit" id="pickConfirmSubmitBtn" class="confirm-btn" data-needs-mismatch="{{ '1' if identity.needs_mismatch_ack else '0' }}" {% if identity.needs_mismatch_ack %}disabled{% endif %}>
+                {{ action_label }}
+            </button>
+            <p class="countdown-text" id="pickConfirmCountdown" data-remaining="{{ remaining_seconds }}">
+                二维码剩余有效时间：<span id="countdownClock">--:--</span>
+            </p>
+        </form>
+        {% endif %}
+        {% endif %}
+    </main>
+    <script src="{{ url_for('static', filename='js/mobile_pick_confirm.js') }}" defer></script>
+</body>
+</html>

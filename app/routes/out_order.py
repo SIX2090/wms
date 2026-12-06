@@ -478,8 +478,40 @@ def register_out_order_routes(app):
             query = query.filter(OutOrder.requisition_filter())
         else:
             query = query.filter(OutOrder.business_type == explicit_bt)
+        confirm_status_filter = (request.args.get('confirm_status') or '').strip()
+        if confirm_status_filter in ('wechat_confirmed', 'direct_fallback', 'qr_pending', 'pc_direct'):
+            from models.documents import OutboundConfirmToken
+            if confirm_status_filter == 'wechat_confirmed':
+                query = query.filter(db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                    OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                    OutboundConfirmToken.status == 'confirmed',
+                ))
+            elif confirm_status_filter == 'direct_fallback':
+                query = query.filter(db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                    OutboundConfirmToken.confirm_mode == 'direct_fallback',
+                    OutboundConfirmToken.status == 'confirmed',
+                ))
+            elif confirm_status_filter == 'qr_pending':
+                query = query.filter(
+                    OutOrder.status == 'pending',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                        OutboundConfirmToken.status.in_(('pending', 'expired')),
+                    ),
+                )
+            elif confirm_status_filter == 'pc_direct':
+                query = query.filter(~db.exists().where(
+                    OutboundConfirmToken.out_order_id == OutOrder.id,
+                ))
+        else:
+            confirm_status_filter = ''
         query = query.order_by(*_out_order_detail_ordering(sort_by, sort_order))
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
+        from services.outbound_qr_confirm import load_out_order_confirm_map
+        confirm_map = load_out_order_confirm_map([order.id for order, _ in pagination.items])
         items = [
             type('OutOrderListRow', (), {
                 'out_order': order,
@@ -489,11 +521,13 @@ def register_out_order_routes(app):
                 'amount': item.amount if item else 0,
                 'contract_no': item.contract_no if item else '',
                 'project_name': item.project_name if item else '',
+                'confirm_info': confirm_map.get(order.id),
             })()
             for order, item in pagination.items
         ]
         filters = {
             'status': status_filter,
+            'confirm_status': confirm_status_filter,
             'search': search,
             'date_start': date_start.strftime('%Y-%m-%d') if date_start else '',
             'date_end': date_end.strftime('%Y-%m-%d') if date_end else '',
@@ -554,7 +588,10 @@ def register_out_order_routes(app):
             [serialize_supplier(s) for s in Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()]
             if order.business_type == '采购退货出库' else []
         )
+        from services.outbound_qr_confirm import load_out_order_confirm_map
+        confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
         return render_template('out_order_detail.html', order=order,
+                               confirm_info=confirm_info,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order')),
                                box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), suppliers=suppliers, warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
@@ -1831,6 +1868,11 @@ def register_out_order_routes(app):
             StockTransaction.query.filter_by(
                 reference_type='out_order', reference_id=order.id
             ).delete(synchronize_session=False)
+            from models.documents import OutboundConfirmToken, PickerDeviceBinding
+            PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
+                {'first_bound_order_id': None}, synchronize_session=False
+            )
+            OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
             db.session.delete(order)
             deleted_at = datetime.now()
             db.session.commit()
@@ -1892,6 +1934,11 @@ def register_out_order_routes(app):
                 StockTransaction.query.filter_by(
                     reference_type='out_order', reference_id=order.id
                 ).delete(synchronize_session=False)
+                from models.documents import OutboundConfirmToken, PickerDeviceBinding
+                PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
+                    {'first_bound_order_id': None}, synchronize_session=False
+                )
+                OutboundConfirmToken.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
                 db.session.delete(order)
                 deleted_at = datetime.now()
                 db.session.commit()
@@ -2139,10 +2186,12 @@ def register_out_order_routes(app):
         order = _load_out_order_for_print(id)
         box_numbers = get_out_order_box_numbers(order)
         template = None if box_numbers else get_default_print_template(OutOrderPrintTemplate)
+        from services.outbound_qr_confirm import load_out_order_confirm_map
+        confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
         # 打印模板仅允许 Excel：历史 HTML 模板不再渲染，一律回退内置打印页
         if request.args.get('format') != 'html' and template and template.template_type == 'excel':
-            return render_template('print_out_with_excel.html', order=order, template=template)
-        return render_template('print_out.html', order=order, box_numbers=box_numbers)
+            return render_template('print_out_with_excel.html', order=order, template=template, confirm_info=confirm_info)
+        return render_template('print_out.html', order=order, box_numbers=box_numbers, confirm_info=confirm_info)
 
     @app.route('/out_order/<int:id>/print_with_template')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
