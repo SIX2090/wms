@@ -293,6 +293,7 @@ class ScanViewModel(
     private var editDraftClearJob: Job? = null
     private var outboundQrPollJob: Job? = null
     private var outboundQrCountdownJob: Job? = null
+    private var pendingDirectFallback: Pair<String?, String?>? = null
 
     override fun onCleared() {
         stopOutboundQrPolling()
@@ -1932,14 +1933,19 @@ class ScanViewModel(
         }
     }
 
-    fun submitOutbound() {
-        submitOutboundDirect(null, null)
-    }
-
     fun submitOutboundDirect(
         fallbackReason: String? = null,
         fallbackDetail: String? = null
     ) {
+        pendingDirectFallback = fallbackReason to fallbackDetail
+        submitOutbound()
+    }
+
+    fun submitOutbound() {
+        val directPair = pendingDirectFallback
+        pendingDirectFallback = null
+        val fallbackReason = directPair?.first
+        val fallbackDetail = directPair?.second
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch

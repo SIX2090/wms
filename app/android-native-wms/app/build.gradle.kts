@@ -81,8 +81,8 @@ android {
         //           FunctionCardItem）；语音关闭时不再实例化 VoiceOutDraftViewModel；NavHost 加 220ms 轻量转场
         //           （底栏 Tab 仅淡入、其余微滑动）；「我的」页队列状态仅待同步/失败时占位；骨架屏微光尊重
         //           系统「减少动态效果」。
-        versionCode = 102
-        versionName = "3.9.78"
+        versionCode = 103
+        versionName = "3.9.79"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 
