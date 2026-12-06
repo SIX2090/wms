@@ -3,6 +3,7 @@ package com.factory.wms.update
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
@@ -11,7 +12,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun AppUpdatePanel(manager: AppUpdateManager) {
-    val state by manager.state.collectAsState()
+    val state by manager.state.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

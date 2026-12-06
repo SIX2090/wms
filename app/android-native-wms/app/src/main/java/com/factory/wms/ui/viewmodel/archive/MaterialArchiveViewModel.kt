@@ -128,9 +128,13 @@ class MaterialArchiveViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun uploadImage(materialId: Int, imagePart: MultipartBody.Part) {
+        if (_uiState.value.uploading) return
+        val owner = RetrofitClient.sessionSnapshot()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(uploading = true, error = null)
             val result = repository.uploadMaterialArchiveImage(materialId, imagePart)
+            currentCoroutineContext().ensureActive()
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             _uiState.value = _uiState.value.copy(uploading = false)
             result.fold(
                 onSuccess = { _ ->

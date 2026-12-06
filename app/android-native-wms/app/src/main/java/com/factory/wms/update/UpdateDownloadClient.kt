@@ -172,8 +172,22 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
     }
 
     companion object {
+        internal const val METADATA_CONNECT_TIMEOUT_SECONDS = 8
+        internal const val METADATA_READ_TIMEOUT_SECONDS = 10
+
         fun client(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                val url = chain.request().url
+                val isMetadata = url.host == "api.github.com" || url.encodedPath.endsWith(".json")
+                if (isMetadata) {
+                    chain.withConnectTimeout(METADATA_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .withReadTimeout(METADATA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .proceed(chain.request())
+                } else {
+                    chain.proceed(chain.request())
+                }
+            }
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(5, TimeUnit.MINUTES).build()
     }

@@ -1101,7 +1101,7 @@ private fun OutboundQrConfirmDialog(
     }
     val mins = session.remainingSeconds / 60
     val secs = session.remainingSeconds % 60
-    val clockText = String.format("%02d:%02d", mins, secs)
+    val clockText = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
     val isExpired = session.status == "expired" || session.remainingSeconds <= 0
 
     AlertDialog(

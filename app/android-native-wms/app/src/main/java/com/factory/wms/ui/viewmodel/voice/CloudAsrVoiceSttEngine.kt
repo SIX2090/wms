@@ -53,6 +53,7 @@ class CloudAsrVoiceSttEngine(
     private val capturing = AtomicBoolean(false)
     private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
+    private val pcmLock = Any()
     private val pcmBuffer = ByteArrayOutputStream()
 
     override fun isAvailable(): Boolean = true
@@ -62,7 +63,7 @@ class CloudAsrVoiceSttEngine(
             Log.w(TAG, "start() called while already started, ignoring")
             return
         }
-        pcmBuffer.reset()
+        synchronized(pcmLock) { pcmBuffer.reset() }
         startAudioCapture()
         started = true
     }
@@ -71,7 +72,7 @@ class CloudAsrVoiceSttEngine(
         if (!started) return
         started = false
         stopAudioCapture()
-        val pcm = pcmBuffer.toByteArray()
+        val pcm = synchronized(pcmLock) { pcmBuffer.toByteArray() }
         if (pcm.isEmpty()) {
             listener?.onError(SttError.NoMatch)
             return
@@ -164,7 +165,22 @@ class CloudAsrVoiceSttEngine(
                 -1
             }
             if (n <= 0) continue
-            pcmBuffer.write(buf, 0, n)
+            val reachedLimit = synchronized(pcmLock) {
+                val remain = MAX_PCM_BYTES - pcmBuffer.size()
+                if (remain <= 0) {
+                    true
+                } else {
+                    val toWrite = minOf(n, remain)
+                    pcmBuffer.write(buf, 0, toWrite)
+                    pcmBuffer.size() >= MAX_PCM_BYTES
+                }
+            }
+            if (reachedLimit) {
+                Log.i(TAG, "auto stop: max recording duration reached (${MAX_PCM_BYTES} bytes)")
+                capturing.set(false)
+                uploadScope.launch { runCatching { stop() } }
+                return
+            }
             val rms = computeRms(buf, n)
             if (!speechStarted) {
                 if (rms >= SPEECH_RMS_THRESHOLD) speechStarted = true
@@ -304,5 +320,8 @@ class CloudAsrVoiceSttEngine(
         private const val SPEECH_RMS_THRESHOLD = 500
         /** 连续静音多少帧自动停止并上传（100ms/帧，12 帧 = 1.2 秒）。 */
         private const val SILENCE_TIMEOUT_FRAMES = 12
+        /** 最长连续录音硬上限（30 秒 @16kHz 16-bit mono = 960KB），防止嘈杂环境内存无限增长。 */
+        private const val MAX_RECORD_SECONDS = 30
+        internal const val MAX_PCM_BYTES = SAMPLE_RATE * CHANNELS * (BITS_PER_SAMPLE / 8) * MAX_RECORD_SECONDS
     }
 }

@@ -226,6 +226,10 @@ internal class AppUpdateManager(
         if (gate.isStartupRecoveryPending()) return
         val canStart = synchronized(stateLock) { foreground && autoInstall && sessionId < 0 }
         if (!canStart || !mutable.value.ready) return
+        if (!requestPermission && gate.isInteractiveBusy()) {
+            mutable.value = mutable.value.copy(message = "更新已就绪，待当前扫码确认结束后自动安装")
+            return
+        }
         if (!installer.permitted()) {
             mutable.value = mutable.value.copy(message = "更新已下载，请允许 WMS 安装应用后继续")
             if (requestPermission) runCatching {
@@ -247,6 +251,10 @@ internal class AppUpdateManager(
                 // Verify again after cache/process changes, before acquiring the business lease.
                 withContext(io) { verify(apk, release) }
                 val readyForLease = synchronized(stateLock) { foreground && autoInstall && sessionId < 0 }
+                if (!requestPermission && gate.isInteractiveBusy()) {
+                    mutable.value = mutable.value.copy(message = "更新已就绪，待当前扫码确认结束后自动安装")
+                    return@launch
+                }
                 if (!readyForLease || !gate.beginInstall()) {
                     mutable.value = mutable.value.copy(message = "更新已就绪，等待当前业务操作结束")
                     return@launch

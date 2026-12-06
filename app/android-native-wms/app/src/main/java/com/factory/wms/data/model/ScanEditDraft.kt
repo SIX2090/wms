@@ -22,7 +22,8 @@ data class PersistedQrSessionDraft(
     val qrPngBase64: String? = null,
     val confirmUrl: String? = null,
     val expiresAt: String? = null,
-    val remainingSeconds: Int? = null
+    val remainingSeconds: Int? = null,
+    val ttlSeconds: Int? = null
 )
 
 data class ScanEditDraft(
@@ -48,6 +49,7 @@ data class ScanEditDraft(
     ,val outboundReceiver: String? = null
     ,val inboundPurpose: String? = null
     ,val pendingQrSession: PersistedQrSessionDraft? = null
+    ,val pendingQrRequestId: String? = null
     ,val outboundFallbackReason: String? = null
     ,val outboundFallbackDetail: String? = null
 )

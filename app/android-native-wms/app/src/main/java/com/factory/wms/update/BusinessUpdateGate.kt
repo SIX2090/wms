@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 /** One process-wide lock: acquiring installation and starting a write are atomic. */
 internal class UpdateBusinessGate {
     private var writers = 0
+    private var interactiveGuards = 0
     private var installing = false
     /**
      * 启动期异步恢复更新租约前的内存屏障：
@@ -71,6 +72,15 @@ internal class UpdateBusinessGate {
     }
 
     @Synchronized fun endInstall() { installing = false }
+
+    /** 前台交互守卫（如正在展示微信扫码确认弹窗）：仅延迟自动触发安装，不阻塞手动点击安装。 */
+    @Synchronized fun beginInteractiveGuard() { interactiveGuards++ }
+
+    @Synchronized fun endInteractiveGuard() {
+        if (interactiveGuards > 0) interactiveGuards--
+    }
+
+    @Synchronized fun isInteractiveBusy(): Boolean = interactiveGuards > 0
 
 }
 

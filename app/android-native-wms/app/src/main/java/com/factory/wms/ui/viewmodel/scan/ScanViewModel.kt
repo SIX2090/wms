@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
@@ -159,6 +160,7 @@ data class ScanUiState(
     val outboundQrConfig: OutboundQrConfigDto = OutboundQrConfigDto(),
     val outboundQrConfigLoaded: Boolean = false,
     val outboundQrSession: OutboundQrSessionState? = null,
+    val pendingQrRequestId: String? = null,
     val outboundFallbackReason: String? = null,
     val outboundFallbackDetail: String? = null,
     // 提交成功后待打印的单据信息（"打印单据"按钮）
@@ -221,6 +223,7 @@ data class OutboundQrSessionState(
     val confirmUrl: String = "",
     val expiresAt: String = "",
     val remainingSeconds: Int = 300,
+    val ttlSeconds: Int = 300,
     val status: String = "pending", // pending / confirmed / expired / cancelled
     val confirmedBy: String = "",
     val isPolling: Boolean = false,
@@ -297,9 +300,21 @@ class ScanViewModel(
     private var editDraftClearJob: Job? = null
     private var outboundQrPollJob: Job? = null
     private var outboundQrCountdownJob: Job? = null
+    private var qrUpdateGuardHeld: Boolean = false
+
+    private fun syncQrInteractiveGuard(active: Boolean) {
+        if (active && !qrUpdateGuardHeld) {
+            qrUpdateGuardHeld = true
+            com.factory.wms.update.businessUpdateGate.beginInteractiveGuard()
+        } else if (!active && qrUpdateGuardHeld) {
+            qrUpdateGuardHeld = false
+            com.factory.wms.update.businessUpdateGate.endInteractiveGuard()
+        }
+    }
 
     override fun onCleared() {
         stopOutboundQrPolling()
+        syncQrInteractiveGuard(false)
         super.onCleared()
     }
 
@@ -333,9 +348,11 @@ class ScanViewModel(
                     qrPngBase64 = s.qrPngBase64,
                     confirmUrl = s.confirmUrl,
                     expiresAt = s.expiresAt,
-                    remainingSeconds = s.remainingSeconds
+                    remainingSeconds = null,
+                    ttlSeconds = s.ttlSeconds
                 )
             }
+            ,pendingQrRequestId = state.pendingQrRequestId
             ,outboundFallbackReason = state.outboundFallbackReason
             ,outboundFallbackDetail = state.outboundFallbackDetail
             ,materialWarnings = state.materialWarnings.filterKeys { code -> state.scanLines.any { it.material_code == code } }
@@ -378,10 +395,14 @@ class ScanViewModel(
                         qrPngBase64 = q.qrPngBase64.orEmpty(),
                         confirmUrl = q.confirmUrl.orEmpty(),
                         expiresAt = q.expiresAt.orEmpty(),
-                        remainingSeconds = (q.remainingSeconds ?: 0).coerceAtLeast(0),
+                        remainingSeconds = (q.remainingSeconds ?: q.ttlSeconds ?: 0).coerceAtLeast(0),
+                        ttlSeconds = (q.ttlSeconds ?: q.remainingSeconds ?: 300).coerceAtLeast(1),
                         status = "pending",
                         isPolling = true
                     )
+                }
+                if (restoredQrSession != null) {
+                    syncQrInteractiveGuard(true)
                 }
                 _uiState.value = _uiState.value.copy(
                     scanLines = lines, totalQuantity = lines.sumOf { it.quantity },
@@ -399,6 +420,7 @@ class ScanViewModel(
                     outboundPurpose = draft.outboundPurpose.orEmpty(),
                     outboundReceiver = draft.outboundReceiver.orEmpty(),
                     outboundQrSession = restoredQrSession,
+                    pendingQrRequestId = draft.pendingQrRequestId,
                     outboundFallbackReason = draft.outboundFallbackReason,
                     outboundFallbackDetail = draft.outboundFallbackDetail,
                     quantityDrafts = draft.quantityDrafts.orEmpty(),
@@ -528,11 +550,13 @@ class ScanViewModel(
 
     fun addEvidence(encodedJpeg: String) {
         if (draftEditingBlocked()) return
-        if (_uiState.value.evidence.size >= 3) {
-            _uiState.value = _uiState.value.copy(error = "每张单据最多3张取证照片")
-            return
+        _uiState.update { state ->
+            if (state.evidence.size >= 3) {
+                state.copy(error = "每张单据最多3张取证照片")
+            } else {
+                state.copy(evidence = state.evidence + encodedJpeg, pendingQrRequestId = null)
+            }
         }
-        _uiState.value = _uiState.value.copy(evidence = _uiState.value.evidence + encodedJpeg)
     }
 
     fun loadLocationOptions(force: Boolean = false) {
@@ -734,6 +758,7 @@ class ScanViewModel(
         }
         _uiState.value = _uiState.value.copy(
             scanLines = current,
+            pendingQrRequestId = null,
             scanFeedback = if (_uiState.value.materialWarnings[line.material_code] == MATERIAL_PENDING) {
                 "${line.material_code} 待校验，联网后核对"
             } else if (existingIndex >= 0) {
@@ -881,6 +906,7 @@ class ScanViewModel(
         }
         _uiState.value = _uiState.value.copy(
             scanLines = current,
+            pendingQrRequestId = null,
             quantityDrafts = _uiState.value.quantityDrafts - quantityDraftKey(expected),
             totalQuantity = total,
             error = null,
@@ -966,6 +992,7 @@ class ScanViewModel(
             current.removeAt(index)
             _uiState.value = _uiState.value.copy(
                 scanLines = current,
+                pendingQrRequestId = null,
                 quantityDrafts = _uiState.value.quantityDrafts - quantityDraftKey(expected),
                 scanFeedback = "${expected.material_code} 已移除",
                 totalQuantity = current.sumOf { it.quantity }
@@ -986,7 +1013,7 @@ class ScanViewModel(
         stocktakeDraftReadComplete = true
         _uiState.value = _uiState.value.copy(scanLines = emptyList(), quantityDrafts = emptyMap(), materialWarnings = emptyMap(), totalQuantity = 0.0,
             error = if (_uiState.value.stocktakeDraftUnreadable) null else _uiState.value.error,
-            outboundRemark = "", stocktakeIdentityError = null, stocktakeDraftUnreadable = false)
+            outboundRemark = "", pendingQrRequestId = null, stocktakeIdentityError = null, stocktakeDraftUnreadable = false)
         stocktakeSourceWarehouse = null
         stocktakeSourceCheckId = null
         useHomeWarehouse(homeWarehouseId)
@@ -1182,7 +1209,7 @@ class ScanViewModel(
     /** 入库备注（送货单号等），与草稿同步落盘。 */
     fun onOutboundRemarkChange(value: String) {
         if (draftEditingBlocked()) return
-        _uiState.value = _uiState.value.copy(outboundRemark = value)
+        _uiState.value = _uiState.value.copy(outboundRemark = value, pendingQrRequestId = null)
     }
 
     fun selectOutboundBusinessType(businessType: String) {
@@ -1230,24 +1257,127 @@ class ScanViewModel(
 
     fun dismissOutboundQrSession() {
         stopOutboundQrPolling()
-        _uiState.value = _uiState.value.copy(outboundQrSession = null)
+        syncQrInteractiveGuard(false)
+        _uiState.value = _uiState.value.copy(outboundQrSession = null, pendingQrRequestId = null)
+    }
+
+    private fun applyOutboundQrConfirmed(
+        orderId: Long,
+        orderNo: String?,
+        confirmedBy: String?,
+        fallbackPresetName: String = ""
+    ) {
+        stopOutboundQrPolling()
+        syncQrInteractiveGuard(false)
+        val latest = _uiState.value
+        val pickerLabel = confirmedBy?.takeIf { it.isNotBlank() }
+            ?: fallbackPresetName.ifBlank { "领用人" }
+        val resolvedNo = orderNo?.takeIf { it.isNotBlank() }
+            ?: latest.outboundQrSession?.orderNo.orEmpty()
+        _uiState.value = latest.copy(
+            outboundQrSession = null,
+            pendingQrRequestId = null,
+            success = "$pickerLabel 已扫码确认出库（单号：$resolvedNo）",
+            offlineQueuedNotice = null,
+            scanLines = emptyList(),
+            outboundRemark = "",
+            outboundPurpose = if (latest.outboundBusinessType == "其他出库") "其他出库" else "",
+            outboundReceiver = "",
+            outboundFallbackReason = null,
+            outboundFallbackDetail = null,
+            evidence = emptyList(),
+            totalQuantity = 0.0,
+            contractNo = "",
+            contractSuggestions = emptyList(),
+            submittedPrint = SubmittedPrintInfo(
+                jobType = "out_order",
+                targetId = orderId.toInt(),
+                orderNo = resolvedNo
+            )
+        )
+        clearEditDraftAsync()
+        if (_uiState.value.scanLines.isEmpty()) useHomeWarehouse(homeWarehouseId)
     }
 
     private fun startOutboundQrLoops(orderId: Long) {
         stopOutboundQrPolling()
+        syncQrInteractiveGuard(true)
         outboundQrCountdownJob = viewModelScope.launch {
             while (true) {
                 delay(1000)
                 val cur = _uiState.value.outboundQrSession ?: break
                 if (cur.orderId != orderId || cur.status != "pending") break
                 val nextSec = (cur.remainingSeconds - 1).coerceAtLeast(0)
-                _uiState.value = _uiState.value.copy(
-                    outboundQrSession = cur.copy(
-                        remainingSeconds = nextSec,
-                        status = if (nextSec <= 0) "expired" else cur.status
+                if (nextSec > 0) {
+                    _uiState.value = _uiState.value.copy(
+                        outboundQrSession = cur.copy(remainingSeconds = nextSec)
                     )
+                    continue
+                }
+                // MOB-AUD-02：倒计时归零前主动向服务端做一次终态核实，避免临界确认被误判过期。
+                var resolved = false
+                repository.getOutboundQrStatus(orderId).fold(
+                    onSuccess = { st ->
+                        val latest = _uiState.value.outboundQrSession ?: return@fold
+                        if (latest.orderId != orderId) return@fold
+                        when (st.status) {
+                            "confirmed" -> {
+                                applyOutboundQrConfirmed(orderId, st.orderNo, st.confirmedBy, latest.presetPickerName)
+                                resolved = true
+                            }
+                            "pending" -> {
+                                val serverSec = (st.remainingSeconds ?: 0).coerceAtLeast(0)
+                                if (serverSec > 0) {
+                                    _uiState.value = _uiState.value.copy(
+                                        outboundQrSession = latest.copy(remainingSeconds = serverSec, isPolling = true)
+                                    )
+                                } else {
+                                    _uiState.value = _uiState.value.copy(
+                                        outboundQrSession = latest.copy(
+                                            remainingSeconds = 0,
+                                            status = "expired",
+                                            isPolling = false
+                                        )
+                                    )
+                                    stopOutboundQrPolling()
+                                    resolved = true
+                                }
+                            }
+                            "cancelled" -> {
+                                stopOutboundQrPolling()
+                                syncQrInteractiveGuard(false)
+                                _uiState.value = _uiState.value.copy(outboundQrSession = null, pendingQrRequestId = null)
+                                clearEditDraftAsync()
+                                resolved = true
+                            }
+                            else -> {
+                                _uiState.value = _uiState.value.copy(
+                                    outboundQrSession = latest.copy(
+                                        remainingSeconds = 0,
+                                        status = "expired",
+                                        isPolling = false
+                                    )
+                                )
+                                stopOutboundQrPolling()
+                                resolved = true
+                            }
+                        }
+                    },
+                    onFailure = {
+                        val latest = _uiState.value.outboundQrSession ?: return@fold
+                        if (latest.orderId != orderId) return@fold
+                        _uiState.value = _uiState.value.copy(
+                            outboundQrSession = latest.copy(
+                                remainingSeconds = 0,
+                                status = "expired",
+                                isPolling = false
+                            )
+                        )
+                        stopOutboundQrPolling()
+                        resolved = true
+                    }
                 )
-                if (nextSec <= 0) break
+                if (resolved) break
             }
         }
         outboundQrPollJob = viewModelScope.launch {
@@ -1256,60 +1386,56 @@ class ScanViewModel(
                 val cur = _uiState.value.outboundQrSession ?: break
                 if (cur.orderId != orderId || cur.status != "pending") break
                 val res = repository.getOutboundQrStatus(orderId)
-                res.onSuccess { st ->
-                    val latest = _uiState.value.outboundQrSession ?: return@onSuccess
-                    if (latest.orderId != orderId) return@onSuccess
-                    when (st.status) {
-                        "confirmed" -> {
+                res.fold(
+                    onSuccess = { st ->
+                        val latest = _uiState.value.outboundQrSession ?: return@fold
+                        if (latest.orderId != orderId) return@fold
+                        when (st.status) {
+                            "confirmed" -> {
+                                applyOutboundQrConfirmed(orderId, st.orderNo, st.confirmedBy, latest.presetPickerName)
+                            }
+                            "expired" -> {
+                                _uiState.value = _uiState.value.copy(
+                                    outboundQrSession = latest.copy(
+                                        status = "expired",
+                                        remainingSeconds = 0,
+                                        isPolling = false
+                                    )
+                                )
+                                stopOutboundQrPolling()
+                            }
+                            "cancelled" -> {
+                                stopOutboundQrPolling()
+                                syncQrInteractiveGuard(false)
+                                _uiState.value = _uiState.value.copy(outboundQrSession = null, pendingQrRequestId = null)
+                                clearEditDraftAsync()
+                            }
+                            else -> {
+                                val serverSec = st.remainingSeconds ?: latest.remainingSeconds
+                                _uiState.value = _uiState.value.copy(
+                                    outboundQrSession = latest.copy(
+                                        remainingSeconds = serverSec.coerceAtLeast(0),
+                                        isPolling = true,
+                                        error = null
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { e ->
+                        val msg = e.message.orEmpty()
+                        if (msg.contains("不存在") || msg.contains("404") || msg.contains("未生成")) {
                             stopOutboundQrPolling()
-                            val pickerLabel = st.confirmedBy?.takeIf { it.isNotBlank() } ?: latest.presetPickerName.ifBlank { "领用人" }
+                            syncQrInteractiveGuard(false)
                             _uiState.value = _uiState.value.copy(
                                 outboundQrSession = null,
-                                success = "$pickerLabel 已扫码确认出库（单号：${st.orderNo ?: latest.orderNo}）",
-                                offlineQueuedNotice = null,
-                                scanLines = emptyList(),
-                                outboundRemark = "",
-                                outboundPurpose = if (_uiState.value.outboundBusinessType == "其他出库") "其他出库" else "",
-                                outboundReceiver = "",
-                                evidence = emptyList(),
-                                totalQuantity = 0.0,
-                                contractNo = "",
-                                contractSuggestions = emptyList(),
-                                submittedPrint = SubmittedPrintInfo(
-                                    jobType = "out_order",
-                                    targetId = orderId.toInt(),
-                                    orderNo = st.orderNo ?: latest.orderNo
-                                )
+                                pendingQrRequestId = null,
+                                error = "该出库单已被取消或删除，请核对后重新生成"
                             )
                             clearEditDraftAsync()
-                            if (_uiState.value.scanLines.isEmpty()) useHomeWarehouse(homeWarehouseId)
-                        }
-                        "expired" -> {
-                            _uiState.value = _uiState.value.copy(
-                                outboundQrSession = latest.copy(
-                                    status = "expired",
-                                    remainingSeconds = 0,
-                                    isPolling = false
-                                )
-                            )
-                            stopOutboundQrPolling()
-                        }
-                        "cancelled" -> {
-                            stopOutboundQrPolling()
-                            _uiState.value = _uiState.value.copy(outboundQrSession = null)
-                        }
-                        else -> {
-                            val serverSec = st.remainingSeconds ?: latest.remainingSeconds
-                            _uiState.value = _uiState.value.copy(
-                                outboundQrSession = latest.copy(
-                                    remainingSeconds = serverSec.coerceAtLeast(0),
-                                    isPolling = true,
-                                    error = null
-                                )
-                            )
                         }
                     }
-                }
+                )
             }
         }
     }
@@ -1329,30 +1455,7 @@ class ScanViewModel(
                     if (latest.orderId != orderId) return@fold
                     when (st.status) {
                         "confirmed" -> {
-                            stopOutboundQrPolling()
-                            val pickerLabel = st.confirmedBy?.takeIf { it.isNotBlank() } ?: latest.presetPickerName.ifBlank { "领用人" }
-                            _uiState.value = _uiState.value.copy(
-                                outboundQrSession = null,
-                                success = "$pickerLabel 已扫码确认出库（单号：${st.orderNo ?: latest.orderNo}）",
-                                offlineQueuedNotice = null,
-                                scanLines = emptyList(),
-                                outboundRemark = "",
-                                outboundPurpose = if (_uiState.value.outboundBusinessType == "其他出库") "其他出库" else "",
-                                outboundReceiver = "",
-                                outboundFallbackReason = null,
-                                outboundFallbackDetail = null,
-                                evidence = emptyList(),
-                                totalQuantity = 0.0,
-                                contractNo = "",
-                                contractSuggestions = emptyList(),
-                                submittedPrint = SubmittedPrintInfo(
-                                    jobType = "out_order",
-                                    targetId = orderId.toInt(),
-                                    orderNo = st.orderNo ?: latest.orderNo
-                                )
-                            )
-                            clearEditDraftAsync()
-                            if (_uiState.value.scanLines.isEmpty()) useHomeWarehouse(homeWarehouseId)
+                            applyOutboundQrConfirmed(orderId, st.orderNo, st.confirmedBy, latest.presetPickerName)
                         }
                         "pending" -> {
                             val serverSec = (st.remainingSeconds ?: latest.remainingSeconds).coerceAtLeast(0)
@@ -1378,7 +1481,8 @@ class ScanViewModel(
                         }
                         else -> {
                             stopOutboundQrPolling()
-                            _uiState.value = _uiState.value.copy(outboundQrSession = null)
+                            syncQrInteractiveGuard(false)
+                            _uiState.value = _uiState.value.copy(outboundQrSession = null, pendingQrRequestId = null)
                             clearEditDraftAsync()
                         }
                     }
@@ -1389,7 +1493,8 @@ class ScanViewModel(
                     val msg = e.message.orEmpty()
                     if (msg.contains("不存在") || msg.contains("404") || msg.contains("未生成")) {
                         stopOutboundQrPolling()
-                        _uiState.value = _uiState.value.copy(outboundQrSession = null)
+                        syncQrInteractiveGuard(false)
+                        _uiState.value = _uiState.value.copy(outboundQrSession = null, pendingQrRequestId = null)
                         clearEditDraftAsync()
                     } else {
                         // 离线或临时超时：保留弹窗供用户重试或刷新，避免误删已提交草稿
@@ -1411,34 +1516,65 @@ class ScanViewModel(
             if (!locationReadyForSubmission()) return@launch
             if (_uiState.value.isLoading) return@launch
             val state = _uiState.value
+            if (state.pendingSubmissionId != null) {
+                _uiState.value = state.copy(error = "上次直出提交结果待核实，请先核实原请求，不可另开扫码确认单")
+                return@launch
+            }
+            if (state.quantityDrafts.isNotEmpty()) {
+                _uiState.value = state.copy(error = "请先确定或取消数量修改")
+                return@launch
+            }
+            if (state.outboundQrSession != null && state.outboundQrSession.status == "pending") {
+                _uiState.value = state.copy(error = "当前已有待确认的扫码出库单，请先处理")
+                return@launch
+            }
             val warehouse = state.selectedWarehouse
             if (warehouse == null) {
-                _uiState.value = _uiState.value.copy(error = "请选择仓库")
+                _uiState.value = state.copy(error = "请选择仓库")
                 return@launch
             }
             val lines = state.scanLines
             if (lines.isEmpty()) {
-                _uiState.value = _uiState.value.copy(error = "请先扫描物料")
+                _uiState.value = state.copy(error = "请先扫描物料")
                 return@launch
             }
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            val businessType = if (state.outboundBusinessType == "其他出库") "其他出库" else "领料单"
+            if (editDraftOperation != null) {
+                val currentKey = try {
+                    repository.editDraftKey(editDraftOperation!!)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (currentKey == null || currentKey != editDraftKey) {
+                    _uiState.value = _uiState.value.copy(error = "登录账号或服务器已变更，请重新进入本页")
+                    return@launch
+                }
+            }
+            if (!reviewScanMaterials()) return@launch
+            val qrReqId = _uiState.value.pendingQrRequestId ?: UUID.randomUUID().toString()
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, pendingQrRequestId = qrReqId)
+            if (editDraftKey != null) {
+                persistEditDraft()
+            }
+            val latestState = _uiState.value
+            val businessType = if (latestState.outboundBusinessType == "其他出库") "其他出库" else "领料单"
             val request = OutboundRequest(
-                lines = lines,
+                lines = latestState.scanLines,
                 businessType = businessType,
-                receiver = if (businessType == "其他出库") state.outboundReceiver.trim().ifBlank { null } else null,
-                department = state.selectedDepartment?.name,
-                departmentId = state.selectedDepartment?.id,
-                picker = state.selectedEmployee?.name,
-                employeeId = state.selectedEmployee?.id,
-                purpose = state.outboundPurpose.trim().ifBlank { null },
+                receiver = if (businessType == "其他出库") latestState.outboundReceiver.trim().ifBlank { null } else null,
+                department = latestState.selectedDepartment?.name,
+                departmentId = latestState.selectedDepartment?.id,
+                picker = latestState.selectedEmployee?.name,
+                employeeId = latestState.selectedEmployee?.id,
+                purpose = latestState.outboundPurpose.trim().ifBlank { null },
                 warehouse = warehouse.code,
                 warehouseCode = warehouse.code,
-                contractNo = state.contractNo.trim().ifBlank { null },
-                remark = state.outboundRemark.trim().ifBlank { null },
-                evidence = state.evidence
+                contractNo = latestState.contractNo.trim().ifBlank { null },
+                remark = latestState.outboundRemark.trim().ifBlank { null },
+                evidence = latestState.evidence
             )
-            val result = repository.createOutboundQrDraft(request)
+            val result = repository.createOutboundQrDraft(request, qrReqId)
             result.fold(
                 onSuccess = { draft ->
                     val oid = draft.orderId
@@ -1450,6 +1586,7 @@ class ScanViewModel(
                     val ttl = (draft.ttlSeconds ?: 300).coerceAtLeast(1)
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
+                        pendingQrRequestId = null,
                         outboundQrSession = OutboundQrSessionState(
                             orderId = oid,
                             orderNo = draft.orderNo.orEmpty(),
@@ -1457,12 +1594,13 @@ class ScanViewModel(
                             purpose = draft.purpose.orEmpty(),
                             warehouseLabel = "${warehouse.code} ${warehouse.name.orEmpty()}".trim(),
                             presetPickerName = draft.presetPickerName.orEmpty(),
-                            lineCount = lines.size,
-                            totalQuantity = state.totalQuantity,
+                            lineCount = latestState.scanLines.size,
+                            totalQuantity = latestState.totalQuantity,
                             qrPngBase64 = qrB64,
                             confirmUrl = draft.confirmUrl.orEmpty(),
                             expiresAt = draft.expiresAt.orEmpty(),
                             remainingSeconds = ttl,
+                            ttlSeconds = ttl,
                             status = "pending",
                             isPolling = true
                         )
@@ -1471,12 +1609,17 @@ class ScanViewModel(
                 },
                 onFailure = { e ->
                     val msg = e.message.orEmpty()
+                    val clearReqId = e is WmsRepository.Companion.BusinessException && e.safeToEdit
                     val friendly = if (msg.contains("网络") || msg.contains("连接") || msg.contains("超时")) {
                         "当前离线无法生成扫码确认码，请联网后重试或使用直接出库"
                     } else {
                         msg.ifBlank { "生成扫码确认码失败" }
                     }
-                    _uiState.value = _uiState.value.copy(isLoading = false, error = friendly)
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        pendingQrRequestId = if (clearReqId) null else _uiState.value.pendingQrRequestId,
+                        error = friendly
+                    )
                 }
             )
         }
@@ -1499,6 +1642,7 @@ class ScanViewModel(
                             confirmUrl = draft.confirmUrl ?: latest.confirmUrl,
                             expiresAt = draft.expiresAt ?: latest.expiresAt,
                             remainingSeconds = ttl,
+                            ttlSeconds = ttl,
                             status = "pending",
                             isPolling = true,
                             isRefreshing = false,
@@ -1508,11 +1652,19 @@ class ScanViewModel(
                     startOutboundQrLoops(cur.orderId)
                 },
                 onFailure = { e ->
+                    val msg = e.message.orEmpty()
+                    if (msg.contains("已完成") || msg.contains("已确认") || msg.contains("409")) {
+                        val checked = repository.getOutboundQrStatus(cur.orderId).getOrNull()
+                        if (checked?.status == "confirmed") {
+                            applyOutboundQrConfirmed(cur.orderId, checked.orderNo, checked.confirmedBy, cur.presetPickerName)
+                            return@fold
+                        }
+                    }
                     val latest = _uiState.value.outboundQrSession ?: return@fold
                     _uiState.value = _uiState.value.copy(
                         outboundQrSession = latest.copy(
                             isRefreshing = false,
-                            error = e.message ?: "刷新二维码失败"
+                            error = msg.ifBlank { "刷新二维码失败" }
                         )
                     )
                 }
@@ -1530,30 +1682,21 @@ class ScanViewModel(
             )
             repository.cancelOutboundQr(cur.orderId).fold(
                 onSuccess = {
+                    syncQrInteractiveGuard(false)
                     _uiState.value = _uiState.value.copy(
                         outboundQrSession = null,
+                        pendingQrRequestId = null,
                         success = "已取消扫码确认，可继续修改明细"
                     )
                 },
                 onFailure = { e ->
                     val msg = e.message.orEmpty()
-                    if (msg.contains("已确认")) {
+                    if (msg.contains("已确认") || msg.contains("已完成")) {
                         // 领料人刚刚已确认，主动拉一次最新状态闭环
-                        repository.getOutboundQrStatus(cur.orderId).onSuccess { st ->
-                            if (st.status == "confirmed") {
-                                val pickerLabel = st.confirmedBy?.takeIf { it.isNotBlank() } ?: "领用人"
-                                _uiState.value = _uiState.value.copy(
-                                    outboundQrSession = null,
-                                    success = "$pickerLabel 已扫码确认出库（单号：${st.orderNo ?: cur.orderNo}）",
-                                    scanLines = emptyList(),
-                                    outboundRemark = "",
-                                    evidence = emptyList(),
-                                    totalQuantity = 0.0,
-                                    submittedPrint = SubmittedPrintInfo("out_order", cur.orderId.toInt(), st.orderNo ?: cur.orderNo)
-                                )
-                                clearEditDraftAsync()
-                                return@onSuccess
-                            }
+                        val checked = repository.getOutboundQrStatus(cur.orderId).getOrNull()
+                        if (checked?.status == "confirmed") {
+                            applyOutboundQrConfirmed(cur.orderId, checked.orderNo, checked.confirmedBy, cur.presetPickerName)
+                            return@fold
                         }
                     }
                     val latest = _uiState.value.outboundQrSession ?: return@fold
@@ -2068,6 +2211,9 @@ class ScanViewModel(
                         success = "已过账（入库单号: ${submitResult.order_no}）",
                         offlineQueuedNotice = null,
                         scanLines = emptyList(),
+                        inboundRemark = "",
+                        contractNo = "",
+                        contractSuggestions = emptyList(),
                         evidence = emptyList(),
                         totalQuantity = 0.0,
                         submittedPrint = submitResult.id?.let {
@@ -2090,6 +2236,9 @@ class ScanViewModel(
                             submittedPrint = null,
                             error = null,
                             scanLines = emptyList(),
+                            inboundRemark = "",
+                            contractNo = "",
+                            contractSuggestions = emptyList(),
                             evidence = emptyList(),
                             totalQuantity = 0.0
                         )
@@ -2160,6 +2309,7 @@ class ScanViewModel(
                         isLoading = false,
                         success = "已过账（出库单号: ${submitResult.order_no}）",
                         offlineQueuedNotice = null,
+                        pendingQrRequestId = null,
                         scanLines = emptyList(),
                         outboundRemark = "",
                         outboundPurpose = if (businessType == "其他出库") "其他出库" else "",
@@ -2186,11 +2336,16 @@ class ScanViewModel(
                             success = null,
                             offlineQueuedNotice = e.message,
                             submittedPrint = null,
+                            pendingQrRequestId = null,
                             error = null,
                             scanLines = emptyList(),
                             outboundRemark = "",
+                            outboundPurpose = if (businessType == "其他出库") "其他出库" else "",
+                            outboundReceiver = "",
                             evidence = emptyList(),
-                            totalQuantity = 0.0
+                            totalQuantity = 0.0,
+                            contractNo = "",
+                            contractSuggestions = emptyList()
                         )
                     } else {
                         _uiState.value = _uiState.value.copy(isLoading = false, error = e.message)

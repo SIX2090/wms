@@ -252,7 +252,11 @@ fun ScanScreenBase(
             }.getOrNull()?.let { bitmap ->
                 val output = ByteArrayOutputStream()
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 70, output)
-                viewModel.addEvidence(Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+                val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                if (!bitmap.isRecycled) bitmap.recycle()
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    viewModel.addEvidence(encoded)
+                }
             }
         }
     }

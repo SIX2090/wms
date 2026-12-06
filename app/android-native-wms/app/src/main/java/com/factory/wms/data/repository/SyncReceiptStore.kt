@@ -42,7 +42,9 @@ internal class SyncReceiptStore(private val context: Context) {
     fun list(server: String?, userId: Int?): List<SyncReceipt> {
         if (server == null || userId == null) return emptyList()
         val json = preferences(server, userId).getString("recent", null) ?: return emptyList()
-        return gson.fromJson(json, Array<SyncReceipt>::class.java).toList()
+        return runCatching {
+            gson.fromJson(json, Array<SyncReceipt>::class.java)?.toList().orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     // All writers are serialized by OfflineQueueManager.syncMutex. Replace a repeated

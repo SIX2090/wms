@@ -404,7 +404,7 @@ class WmsRepository(
             context.dataStore.edit {
                 val draftKey = stringPreferencesKey(key)
                 val ownerKey = stringPreferencesKey("${key}_owner")
-                if (draft == null || draft.lines.isEmpty()) {
+                if (draft == null || (draft.lines.isEmpty() && draft.pendingQrSession == null)) {
                     it.remove(draftKey)
                     it.remove(ownerKey)
                 } else {
@@ -461,7 +461,25 @@ class WmsRepository(
             val code = entry.line.material_code
             if (code.isBlank()) null else entry
         }
-        draft.copy(lines = safeLines)
+        val safeQr = runCatching {
+            draft.pendingQrSession?.takeIf { it.orderId > 0L }?.let { q ->
+                q.copy(
+                    orderNo = q.orderNo?.trim(),
+                    businessType = q.businessType?.trim(),
+                    purpose = q.purpose?.trim(),
+                    warehouseLabel = q.warehouseLabel?.trim(),
+                    presetPickerName = q.presetPickerName?.trim(),
+                    qrPngBase64 = q.qrPngBase64?.trim(),
+                    confirmUrl = q.confirmUrl?.trim(),
+                    expiresAt = q.expiresAt?.trim()
+                )
+            }
+        }.getOrNull()
+        draft.copy(
+            lines = safeLines,
+            pendingQrSession = safeQr,
+            pendingQrRequestId = draft.pendingQrRequestId?.trim()?.ifBlank { null }
+        )
     }.getOrNull()
 
     suspend fun clearStocktakeDraft(key: String = stocktakeDraftKey()) {
@@ -842,6 +860,7 @@ class WmsRepository(
                     quantity = quantity
                 )
             )
+            operationLogDao?.trimToRecent()
         }
     }
 
@@ -1022,27 +1041,42 @@ class WmsRepository(
         }
     }
 
-    suspend fun getOutboundQrConfig(): Result<OutboundQrConfigDto> = safeCall {
-        api.getOutboundQrConfig()
+    suspend fun getOutboundQrConfig(): Result<OutboundQrConfigDto> {
+        ensureSession()
+        return safeCall {
+            api.getOutboundQrConfig()
+        }
     }
 
     suspend fun createOutboundQrDraft(
         request: OutboundRequest,
         requestId: String = newRequestId()
-    ): Result<OutboundQrDraftResult> = safeCall {
-        api.createOutboundQrDraft(requestId, request)
+    ): Result<OutboundQrDraftResult> {
+        ensureSession()
+        return safeCall {
+            api.createOutboundQrDraft(requestId, request)
+        }
     }
 
-    suspend fun getOutboundQrStatus(orderId: Long): Result<OutboundQrStatusResult> = safeCall {
-        api.getOutboundQrStatus(orderId)
+    suspend fun getOutboundQrStatus(orderId: Long): Result<OutboundQrStatusResult> {
+        ensureSession()
+        return safeCall {
+            api.getOutboundQrStatus(orderId)
+        }
     }
 
-    suspend fun refreshOutboundQr(orderId: Long): Result<OutboundQrDraftResult> = safeCall {
-        api.refreshOutboundQr(orderId)
+    suspend fun refreshOutboundQr(orderId: Long): Result<OutboundQrDraftResult> {
+        ensureSession()
+        return safeCall {
+            api.refreshOutboundQr(orderId)
+        }
     }
 
-    suspend fun cancelOutboundQr(orderId: Long): Result<OutboundQrCancelResult> = safeCall {
-        api.cancelOutboundQr(orderId)
+    suspend fun cancelOutboundQr(orderId: Long): Result<OutboundQrCancelResult> {
+        ensureSession()
+        return safeCall {
+            api.cancelOutboundQr(orderId)
+        }
     }
 
     suspend fun submitStocktake(request: StocktakeRequest, requestId: String? = null): Result<SubmitResult> =
@@ -1102,6 +1136,10 @@ class WmsRepository(
             } catch (invalid: com.google.gson.JsonParseException) {
                 if (!delivery.mayHaveReachedServer) throw invalid
                 throw IOException("服务器回执不完整，请用原请求核对", invalid)
+            }
+            if (operationType != PendingOperationEntity.TYPE_STOCKTAKE &&
+                (response.code() >= 500 || response.code() == 429)) {
+                throw IOException("服务端暂时不可用 (${response.code()})")
             }
             val envelope = response.body()
             if (response.isSuccessful && envelope?.isOk() == true) {
@@ -1199,6 +1237,7 @@ class WmsRepository(
                     )
                 }
             }
+            operationLogDao?.trimToRecent()
         }.onFailure {
             // 操作日志写失败不得影响已成功的业务提交
             android.util.Log.w("WmsRepository", "写操作日志失败: ${it.message}")
@@ -1217,7 +1256,8 @@ class WmsRepository(
      * 失败时服务端可能返回 JSON 错误（Content-Type: application/json），需识别并抛出。
      */
     suspend fun documentOcrExcel(imagePart: okhttp3.MultipartBody.Part): Result<Pair<String, String>> {
-        return runCatching {
+        ensureSession()
+        return try {
             val response = api.documentOcrExcel(imagePart)
             if (!response.isSuccessful) {
                 val errBody = response.errorBody()?.string()
@@ -1236,7 +1276,7 @@ class WmsRepository(
                 ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
                 ?: Regex("filename=\"?([^\"]+)\"?").find(disp)?.groupValues?.get(1)
                 ?: "单据导出_${System.currentTimeMillis()}.xlsx"
-            withContext(Dispatchers.IO) {
+            val saved = withContext(Dispatchers.IO) {
                 val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS)
                     ?: context.filesDir
                 if (!dir.exists()) dir.mkdirs()
@@ -1251,6 +1291,11 @@ class WmsRepository(
                 )
                 Pair(outFile.absolutePath, safeName)
             }
+            Result.success(saved)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -1271,13 +1316,13 @@ class WmsRepository(
     }
 
     suspend fun getLocationOptions(warehouseCode: String): Result<LocationOptions> {
-        return runCatching {
+        return try {
             val first = safeCall { api.getLocationOptions(warehouseCode, 1) }.getOrThrow()
             check(first.enabled != null && first.totalPages != null) { "库位配置响应不完整" }
             val expectedTotalPages = first.totalPages
             check(expectedTotalPages >= 0) { "库位分页数异常" }
             if (first.enabled == false || expectedTotalPages == 0) {
-                return@runCatching first.copy(items = first.items.orEmpty().distinct())
+                return Result.success(first.copy(items = first.items.orEmpty().distinct()))
             }
             val items = mutableListOf<String>()
             items.addAll(first.items.orEmpty())
@@ -1296,10 +1341,16 @@ class WmsRepository(
                 }
                 items.addAll(pageItems)
             }
-            last.copy(
-                items = items.distinct(),
-                defaultLocation = defaultLocation ?: last.defaultLocation
+            Result.success(
+                last.copy(
+                    items = items.distinct(),
+                    defaultLocation = defaultLocation ?: last.defaultLocation
+                )
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

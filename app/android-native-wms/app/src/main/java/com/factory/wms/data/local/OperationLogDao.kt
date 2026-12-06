@@ -14,6 +14,12 @@ interface OperationLogDao {
     @Insert
     suspend fun insert(log: OperationLogEntity)
 
+    @Query(
+        "DELETE FROM operation_logs WHERE id NOT IN " +
+            "(SELECT id FROM operation_logs ORDER BY timestamp DESC, id DESC LIMIT :keep)"
+    )
+    suspend fun trimToRecent(keep: Int = 500)
+
     @Query("DELETE FROM operation_logs")
     suspend fun deleteAll()
 }

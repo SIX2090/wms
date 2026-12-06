@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
+import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.data.model.InboundDraftRequest
 import com.factory.wms.data.model.InboundDraftResult
 import com.factory.wms.data.model.WarehouseDto
@@ -50,6 +51,7 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
     // 拍错照片时用户只能干等）。取消即中止协程并复位 isLoading。
     private var ocrJob: Job? = null
     private var recognizeJob: Job? = null
+    private var excelExportJob: Job? = null
 
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
@@ -74,9 +76,11 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
 
     fun documentOcr(imagePart: MultipartBody.Part) {
         ocrJob?.cancel()
+        val owner = RetrofitClient.sessionSnapshot()
         ocrJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, ocrResult = null, ocrReply = null)
             val result = repository.documentOcr(imagePart)
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             result.fold(
                 onSuccess = { data ->
                     val detectedSupplier = data?.supplier?.trim().orEmpty()
@@ -100,9 +104,13 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
      * 独立 isExporting 状态，不占用 isLoading（避免「识别中」文案复用）。
      */
     fun exportOcrExcel(imagePart: MultipartBody.Part) {
-        viewModelScope.launch {
+        if (_uiState.value.isExportingExcel) return
+        excelExportJob?.cancel()
+        val owner = RetrofitClient.sessionSnapshot()
+        excelExportJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isExportingExcel = true, excelExportedPath = null, error = null)
             val result = repository.documentOcrExcel(imagePart)
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             result.fold(
                 onSuccess = { (path, name) ->
                     _uiState.value = _uiState.value.copy(
@@ -133,9 +141,11 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recognizeMaterial(imagePart: MultipartBody.Part) {
         recognizeJob?.cancel()
+        val owner = RetrofitClient.sessionSnapshot()
         recognizeJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, recognizedMaterial = null, recognizedReply = null)
             val result = repository.recognizeMaterial(imagePart)
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             result.fold(
                 onSuccess = { data ->
                     _uiState.value = _uiState.value.copy(
@@ -162,8 +172,10 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadWarehouses() {
         if (_uiState.value.warehouses.isNotEmpty() || _uiState.value.isLoading) return
+        val owner = RetrofitClient.sessionSnapshot()
         viewModelScope.launch {
             val result = repository.getWarehouses()
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             result.fold(
                 onSuccess = { warehouses ->
                     _uiState.value = _uiState.value.copy(
@@ -184,6 +196,7 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun submitInboundDraft(businessType: String, remark: String? = null, autoCreateMaterial: Boolean = false) {
+        if (_uiState.value.draftSubmitting) return
         val ocr = _uiState.value.ocrResult ?: run {
             _uiState.value = _uiState.value.copy(error = "请先识别单据")
             return
@@ -236,9 +249,11 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
             remark = remark,
             autoCreateMaterial = autoCreateMaterial
         )
+        val owner = RetrofitClient.sessionSnapshot()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(draftSubmitting = true, error = null)
             val result = repository.createInboundDraft(request)
+            if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             _uiState.value = _uiState.value.copy(draftSubmitting = false)
             result.fold(
                 onSuccess = { data ->

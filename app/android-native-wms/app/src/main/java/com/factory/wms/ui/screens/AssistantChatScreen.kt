@@ -45,6 +45,7 @@ import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.WmsEmptyState
 import com.factory.wms.ui.components.WmsGradientHeader
 import com.factory.wms.ui.theme.*
+import com.factory.wms.ui.util.MediaAttachmentHelper
 import com.factory.wms.ui.viewmodel.ai.AssistantChatMessage
 import com.factory.wms.ui.viewmodel.ai.AssistantChatViewModel
 import com.factory.wms.ui.viewmodel.ai.AssistantVoiceInputViewModel
@@ -120,28 +121,10 @@ fun AssistantChatScreen(
     // 复用 components/CameraLauncher.kt（含权限申请与 OEM 兼容授权，ScanScreenBase 同款）。
     val cameraCapture = rememberCameraLauncherWithPermission(snackbarHostState) { uri: Uri ->
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    BitmapFactory.decodeStream(input)
-                }
-            }.getOrNull()?.let { bitmap ->
-                // 限制最长边 1024px + JPEG 70%：vision 模型处理小图更快（千问 APP 同款策略）
-                // base64 后 ~300KB，上传快、识别快、504 超时风险大幅降低
-                val maxSide = 1024
-                val scaled = if (bitmap.width > maxSide || bitmap.height > maxSide) {
-                    val scale = maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
-                    Bitmap.createScaledBitmap(
-                        bitmap,
-                        (bitmap.width * scale).toInt().coerceAtLeast(1),
-                        (bitmap.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                } else {
-                    bitmap
-                }
-                val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            val base64 = runCatching {
+                MediaAttachmentHelper.decodeUriToCompressedBase64(context.contentResolver, uri)
+            }.getOrNull()
+            if (base64 != null) {
                 scope.launch { viewModel.setPendingImage(base64) }
             }
         }
@@ -152,30 +135,9 @@ fun AssistantChatScreen(
     ) { uri: Uri? ->
         uri?.let {
             scope.launch(Dispatchers.IO) {
-                // FIX-2026-10-07-011：相册原图动辄 3-5MB（HEIC 更大），base64 后
-                // +33% 极易超 nginx client_max_body_size（默认 1M）→ 413。
-                // 与拍照同口径：解码后按最长边 1024px 压缩 + JPEG 70%（千问 APP 同款策略）
-                // base64 后 ~300KB，上传快、识别快、504 超时风险大幅降低
-                val bitmap = runCatching {
-                    context.contentResolver.openInputStream(it)?.use { input ->
-                        BitmapFactory.decodeStream(input)
-                    }
+                val base64 = runCatching {
+                    MediaAttachmentHelper.decodeUriToCompressedBase64(context.contentResolver, it)
                 }.getOrNull() ?: return@launch
-                val maxSide = 1024
-                val scaled = if (bitmap.width > maxSide || bitmap.height > maxSide) {
-                    val scale = maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
-                    Bitmap.createScaledBitmap(
-                        bitmap,
-                        (bitmap.width * scale).toInt().coerceAtLeast(1),
-                        (bitmap.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                } else {
-                    bitmap
-                }
-                val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                 scope.launch { viewModel.setPendingImage(base64) }
             }
         }
@@ -187,8 +149,6 @@ fun AssistantChatScreen(
         uri?.let {
             scope.launch(Dispatchers.IO) {
                 // AUDIT-2026-10-07-009-P1：文件名从 ContentResolver 查 DISPLAY_NAME。
-                // uri.lastPathSegment 在 content:// URI 下返回 provider 内部 ID（如 msf:76），
-                // 不带扩展名 → 后端按扩展名路由解析会直接拒绝。
                 val fileName = runCatching {
                     context.contentResolver.query(it, null, null, null, null)?.use { cursor ->
                         val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -196,9 +156,25 @@ fun AssistantChatScreen(
                     }
                 }.getOrNull() ?: it.lastPathSegment ?: "文件"
 
+                val declaredSize = MediaAttachmentHelper.queryUriSize(context.contentResolver, it)
+                if (declaredSize != null && declaredSize > MediaAttachmentHelper.MAX_ATTACHMENT_BYTES) {
+                    scope.launch { snackbarHostState.showSnackbar("附件不能超过 8MB") }
+                    return@launch
+                }
+
+                var openedStream = false
                 val bytes = runCatching {
-                    context.contentResolver.openInputStream(it)?.use { input -> input.readBytes() }
-                }.getOrNull() ?: return@launch
+                    context.contentResolver.openInputStream(it)?.use { input ->
+                        openedStream = true
+                        MediaAttachmentHelper.readBoundedBytes(input)
+                    }
+                }.getOrNull()
+                if (bytes == null) {
+                    if (openedStream) {
+                        scope.launch { snackbarHostState.showSnackbar("附件不能超过 8MB") }
+                    }
+                    return@launch
+                }
 
                 val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 scope.launch { viewModel.setPendingFile(base64, fileName) }
@@ -298,30 +274,12 @@ fun AssistantChatScreen(
             )
             if (result == SnackbarResult.ActionPerformed) {
                 scope.launch(Dispatchers.IO) {
-                    // FIX-2026-10-07-011：同相册口径；2026-10-09 对齐相册/拍照压缩（1024px + JPEG 70%），降低 504
-                    val bitmap = runCatching {
+                    val base64 = runCatching {
                         clipUri?.let { uri ->
-                            context.contentResolver.openInputStream(uri)?.use { input ->
-                                BitmapFactory.decodeStream(input)
-                            }
+                            MediaAttachmentHelper.decodeUriToCompressedBase64(context.contentResolver, uri)
                         }
                     }.getOrNull()
-                    if (bitmap != null) {
-                        val maxSide = 1024
-                        val scaled = if (bitmap.width > maxSide || bitmap.height > maxSide) {
-                            val scale = maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
-                            Bitmap.createScaledBitmap(
-                                bitmap,
-                                (bitmap.width * scale).toInt().coerceAtLeast(1),
-                                (bitmap.height * scale).toInt().coerceAtLeast(1),
-                                true
-                            )
-                        } else {
-                            bitmap
-                        }
-                        val baos = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                        val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    if (base64 != null) {
                         scope.launch { viewModel.setPendingImage(base64) }
                     }
                 }
@@ -715,17 +673,21 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
             color = if (message.isUser) Primary.readableOn(Color.White) else CardBackground,
             tonalElevation = if (message.isUser) 0.dp else 1.dp
         ) {
-            // FEATURE-2026-10-07-012：用户图片消息渲染缩略图（点击全屏查看）
+            // FEATURE-2026-10-07-012 / MOB-AUD-04：用户图片消息在后台线程异步解码缩略图（点击全屏查看）
             if (message.isUser && message.image != null) {
-                val bitmap = remember(message.id) {
-                    runCatching {
-                        val bytes = Base64.decode(message.image, Base64.NO_WRAP)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    }.getOrNull()
+                var bitmap by remember(message.id, message.image) { mutableStateOf<Bitmap?>(null) }
+                LaunchedEffect(message.id, message.image) {
+                    bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        runCatching {
+                            val bytes = Base64.decode(message.image, Base64.NO_WRAP)
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        }.getOrNull()
+                    }
                 }
-                if (bitmap != null) {
+                val loadedBitmap = bitmap
+                if (loadedBitmap != null) {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = loadedBitmap.asImageBitmap(),
                         contentDescription = "已发送图片",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -829,16 +791,22 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
  */
 @Composable
 private fun FullScreenImageViewer(base64: String, onDismiss: () -> Unit) {
-    val bitmap = remember(base64) {
-        runCatching {
-            val bytes = Base64.decode(base64, Base64.NO_WRAP)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+    var decodeState by remember(base64) { mutableStateOf<Pair<Boolean, Bitmap?>>(false to null) }
+    LaunchedEffect(base64) {
+        val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching {
+                val bytes = Base64.decode(base64, Base64.NO_WRAP)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+        decodeState = true to decoded
     }
-    if (bitmap == null) {
-        onDismiss()
+    val (decodeFinished, bitmap) = decodeState
+    if (decodeFinished && bitmap == null) {
+        LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    if (bitmap == null) return
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
