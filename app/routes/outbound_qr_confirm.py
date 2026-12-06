@@ -158,10 +158,8 @@ def register_outbound_qr_confirm_routes(app):
             _native_document_location,
             _native_outbound_stock_error,
         )
-        from services.native_request_idempotency import (
-            activate_native_business_transaction,
-            stage_document_response,
-        )
+        from services.native_request_idempotency import activate_native_business_transaction
+        from services.web_document_idempotency import stage_document_response
         from services.outbound_qr_confirm import (
             MOBILE_OUTBOUND_PREFIX_MAP,
             create_qr_token_for_order,
@@ -365,7 +363,7 @@ def register_outbound_qr_confirm_routes(app):
         OutboundQrRefreshInput.model_validate(request.get_json(silent=True) or {})
         from app import OutOrder, api_json_error, api_json_success
         from models.documents import OutboundConfirmToken
-        from services.native_request_idempotency import begin_native_document_write
+        from services.web_document_idempotency import begin_native_document_write
         from services.outbound_qr_confirm import (
             create_qr_token_for_order,
             get_outbound_qr_config,
@@ -445,7 +443,7 @@ def register_outbound_qr_confirm_routes(app):
         from app import OutOrder, OutOrderItem, api_json_error, api_json_success
         from document_evidence import DocumentEvidence
         from models.documents import OutboundConfirmToken
-        from services.native_request_idempotency import begin_native_document_write
+        from services.web_document_idempotency import begin_native_document_write
 
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
@@ -506,7 +504,7 @@ def register_outbound_qr_confirm_routes(app):
         from rate_limit import is_rate_limited, record_failure
         from routes.print_queue import enqueue_auto_print_job
         from services.document_stock_audit import stage_stock_document_snapshot
-        from services.native_request_idempotency import begin_native_document_write
+        from services.web_document_idempotency import begin_native_document_write
         from services.outbound_qr_confirm import (
             PICKER_DEVICE_COOKIE_MAX_AGE,
             PICKER_DEVICE_COOKIE_NAME,
