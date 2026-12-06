@@ -53,7 +53,7 @@ def qr_scene(monkeypatch):
     import app as wms
     from flask import g
     from werkzeug.security import generate_password_hash
-    from services.warehouse_stock_service import apply_opening_balance
+    from services.warehouse_stock_service import apply_stock_delta
 
     monkeypatch.setitem(wms.app.config, 'TESTING', True)
     monkeypatch.setitem(wms.app.config, 'WTF_CSRF_ENABLED', False)
@@ -112,7 +112,7 @@ def qr_scene(monkeypatch):
                 username='qr_wh',
                 password_hash=generate_password_hash('TestPass123!'),
                 role='warehouse',
-                is_active=True,
+                status='normal',
                 must_change_password=False,
             )
             wms.db.session.add(wh_user)
@@ -123,15 +123,15 @@ def qr_scene(monkeypatch):
                 username='qr_viewer',
                 password_hash=generate_password_hash('TestPass123!'),
                 role='viewer',
-                is_active=True,
+                status='normal',
                 must_change_password=False,
             )
             wms.db.session.add(viewer)
 
         wms.db.session.flush()
-        ok1, _ = apply_opening_balance(mat1, 100.0, warehouse=wh_a.name, operator_id=wh_user.id)
-        ok2, _ = apply_opening_balance(mat1, 20.0, warehouse=wh_b.name, operator_id=wh_user.id)
-        ok3, _ = apply_opening_balance(mat2, 50.0, warehouse=wh_a.name, operator_id=wh_user.id)
+        ok1, _ = apply_stock_delta(mat1, 100.0, transaction_type='in', reference_type='opening_stock', warehouse=wh_a.name, operator_id=wh_user.id)
+        ok2, _ = apply_stock_delta(mat1, 20.0, transaction_type='in', reference_type='opening_stock', warehouse=wh_b.name, operator_id=wh_user.id)
+        ok3, _ = apply_stock_delta(mat2, 50.0, transaction_type='in', reference_type='opening_stock', warehouse=wh_a.name, operator_id=wh_user.id)
         assert ok1 and ok2 and ok3
         wms.db.session.commit()
 
