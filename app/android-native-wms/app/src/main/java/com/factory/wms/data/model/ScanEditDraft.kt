@@ -31,4 +31,5 @@ data class ScanEditDraft(
     ,val outboundBusinessType: String? = null
     ,val outboundPurpose: String? = null
     ,val outboundReceiver: String? = null
+    ,val inboundPurpose: String? = null
 )

@@ -1118,6 +1118,11 @@ def register_native_api_routes(app):
                          resolve_request_warehouse,
                          round_to_2_decimals)
         from services.warehouse_stock_service import apply_stock_delta
+        from services.mobile_inbound_service import (
+            compose_other_in_remark,
+            normalize_mobile_inbound_business_type,
+            resolve_mobile_inbound_purpose,
+        )
         from routes.print_queue import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
         parsed, error = parse_api_lines(payload)
@@ -1126,13 +1131,10 @@ def register_native_api_routes(app):
         evidence, evidence_error = _decode_evidence(payload)
         if evidence_error:
             return api_json_error(evidence_error, 400)
-        business_type = (payload.get('business_type') or payload.get('type') or '').strip()
-        if business_type in ('product', '产品', '产品入库'):
-            business_type = '产品入库'
-        elif business_type in ('purchase', '采购', '采购入库', ''):
-            business_type = '采购入库'
-        else:
-            business_type = business_type[:50]
+        raw_business_type = (payload.get('business_type') or payload.get('type') or '').strip()
+        business_type, order_prefix, bt_error = normalize_mobile_inbound_business_type(raw_business_type)
+        if bt_error:
+            return api_json_error(bt_error, 400)
         if business_type == '采购入库' and purchase_in_order_requires_order():
             return api_json_error('系统要求采购入库必须关联采购订单，请从采购订单下推或选单生成入库单', 403)
         warehouse, warehouse_error = resolve_request_warehouse(payload)
@@ -1170,23 +1172,24 @@ def register_native_api_routes(app):
         # 注意 InOrder **没有**供应商文本列（只有 supplier_id 外键，见
         # models/documents.py），所以"未建档供应商"无法保留原文——不臆造 Supplier
         # 主数据，也不假装存下了，现场请先在主数据建档。
-        from app import Contract, Supplier
+        from app import Contract, Department, Employee, Supplier
         supplier = None
-        supplier_id_input = payload.get('supplier_id')
-        try:
-            supplier_id_input = int(supplier_id_input) if supplier_id_input not in (None, '') else None
-        except (TypeError, ValueError):
-            supplier_id_input = None
-        if supplier_id_input:
-            supplier = db.session.get(Supplier, supplier_id_input)
+        if business_type != '其他入库':
+            supplier_id_input = payload.get('supplier_id')
+            try:
+                supplier_id_input = int(supplier_id_input) if supplier_id_input not in (None, '') else None
+            except (TypeError, ValueError):
+                supplier_id_input = None
+            if supplier_id_input:
+                supplier = db.session.get(Supplier, supplier_id_input)
+                if supplier is None:
+                    return api_json_error('请选择有效的供应商')
             if supplier is None:
-                return api_json_error('请选择有效的供应商')
-        if supplier is None:
-            supplier_text = (payload.get('supplier') or payload.get('supplier_name') or '').strip()
-            if supplier_text:
-                supplier = Supplier.query.filter(
-                    db.or_(Supplier.code == supplier_text,
-                           Supplier.name == supplier_text)).first()
+                supplier_text = (payload.get('supplier') or payload.get('supplier_name') or '').strip()
+                if supplier_text:
+                    supplier = Supplier.query.filter(
+                        db.or_(Supplier.code == supplier_text,
+                               Supplier.name == supplier_text)).first()
 
         # 合同编号：命中合同档案回填 contract_id/project_name，未命中保留用户输入文本
         # （与 /api/outbound 同一段实现，出库已稳定运行，此处对齐而非另写一套）。
@@ -1200,18 +1203,58 @@ def register_native_api_routes(app):
         order_contract_no = (contract.contract_no if contract else contract_no_input) or None
         order_project_name = (contract.project_name if contract else None) or None
 
-        # 备注（送货单号等现场信息落点）：purpose 与 remark 不再被常量占满。
-        # purpose 保留来源标记以便报表区分手机端单据，remark 交给用户。
-        remark_input = (payload.get('remark') or '').strip() or 'Android原生端提交'
+        # 备注（送货单号、退料部门/退料人等现场信息落点）：purpose 与 remark 不再被常量占满。
+        raw_remark_input = (payload.get('remark') or '').strip()
+        if business_type == '其他入库':
+            dept_name = (payload.get('department') or '').strip()
+            dept_id_raw = payload.get('department_id')
+            if dept_id_raw not in (None, ''):
+                try:
+                    dept_id_val = int(dept_id_raw)
+                except (TypeError, ValueError):
+                    return api_json_error('退料部门参数无效', 400)
+                dept_obj = db.session.get(Department, dept_id_val)
+                if dept_obj is None:
+                    return api_json_error('请选择有效的退料部门', 400)
+                dept_name = dept_obj.name or dept_name
+
+            returner_name = (
+                payload.get('returner')
+                or payload.get('picker')
+                or payload.get('employee_name')
+                or ''
+            ).strip()
+            emp_id_raw = payload.get('employee_id')
+            if emp_id_raw not in (None, ''):
+                try:
+                    emp_id_val = int(emp_id_raw)
+                except (TypeError, ValueError):
+                    return api_json_error('退料人参数无效', 400)
+                emp_obj = db.session.get(Employee, emp_id_val)
+                if emp_obj is None:
+                    return api_json_error('请选择有效的退料人', 400)
+                returner_name = emp_obj.name or returner_name
+                if not dept_name and getattr(emp_obj, 'department', None):
+                    dept_name = emp_obj.department.name or ''
+
+            remark_input = compose_other_in_remark(
+                raw_remark_input,
+                department_name=dept_name,
+                returner_name=returner_name,
+            )
+        else:
+            remark_input = raw_remark_input or 'Android原生端提交'
+
+        order_purpose = resolve_mobile_inbound_purpose(business_type, payload.get('purpose'))
 
         try:
             order = InOrder(
-                order_no=generate_order_no('IN'),
+                order_no=generate_order_no(order_prefix),
                 date=date.today(),
                 warehouse=order_warehouse,
                 supplier_id=supplier.id if supplier else None,
                 business_type=business_type,
-                purpose='Android扫码入库',
+                purpose=order_purpose,
                 location=document_location,
                 remark=remark_input,
                 status='completed',
@@ -1269,7 +1312,15 @@ def register_native_api_routes(app):
             enqueue_auto_print_job('in_order', order.id, order.warehouse,
                                    created_by=user.id, source_event='scan_inbound')
             db.session.flush()
-            response = api_json_success({'id': order.id, 'order_no': order.order_no}, '入库提交成功')
+            response = api_json_success(
+                {
+                    'id': order.id,
+                    'order_no': order.order_no,
+                    'business_type': order.business_type,
+                    'purpose': order.purpose,
+                },
+                '入库提交成功',
+            )
             from services.document_stock_audit import stage_stock_document_snapshot
             stage_stock_document_snapshot(order, deleting=False, actor=user)
             stage_document_response(response.get_json())

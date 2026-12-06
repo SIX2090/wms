@@ -30,10 +30,22 @@ data class InboundRequest(
     val supplier: String? = null,
     /** 合同编号（选填）：命中合同档案由后端回填 contract_id/工程名称 */
     @SerializedName("contract_no") val contractNo: String? = null,
-    /** 入库备注（选填）：现场常用来记送货单号/采购单号，留空则后端写默认值 */
+    /** 2026-12-06 入库用途（其他入库快捷用途，如生产退料/盘盈补录/样品归还/其他入库） */
+    val purpose: String? = null,
+    /** 2026-12-06 退料/交料部门主键（其他入库选填，由后端自动写入备注） */
+    @SerializedName("department_id") val departmentId: Long? = null,
+    /** 2026-12-06 退料/交料部门名称（选填文本兜底） */
+    val department: String? = null,
+    /** 2026-12-06 退料/交料人员工主键（其他入库选填，由后端自动写入备注） */
+    @SerializedName("employee_id") val employeeId: Long? = null,
+    /** 2026-12-06 退料/交料人姓名（选填文本兜底） */
+    val returner: String? = null,
+    /** 入库备注（选填）：现场常用来记送货单号/采购单号/退料说明，留空则后端写默认值 */
     val remark: String? = null,
     val evidence: List<String> = emptyList()
 )
+
+val DEFAULT_OTHER_IN_PURPOSES = listOf("生产退料", "盘盈补录", "样品归还", "其他入库")
 
 data class OutboundPreflightResult(
     @SerializedName("warehouse_code") val warehouseCode: String? = null

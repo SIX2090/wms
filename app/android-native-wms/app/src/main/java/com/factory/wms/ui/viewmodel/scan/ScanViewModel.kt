@@ -146,8 +146,10 @@ data class ScanUiState(
     val suppliers: List<SupplierDto> = emptyList(),
     val suppliersLoading: Boolean = false,
     val selectedSupplier: SupplierDto? = null,
-    /** 入库备注（选填，现场常用来记送货单号/采购单号） */
+    /** 入库备注（选填，现场常用来记送货单号/采购单号/退料说明） */
     val inboundRemark: String = "",
+    /** 2026-12-06 手机端其他入库用途（默认生产退料） */
+    val inboundPurpose: String = "生产退料",
     val outboundRemark: String = "",
     /** 2026-12-06 手机端出库业务类型（领料单 / 其他出库）与用途/单位 */
     val outboundBusinessType: String = "领料单",
@@ -316,6 +318,7 @@ class ScanViewModel(
             ,outboundBusinessType = state.outboundBusinessType
             ,outboundPurpose = state.outboundPurpose
             ,outboundReceiver = state.outboundReceiver
+            ,inboundPurpose = state.inboundPurpose
             ,materialWarnings = state.materialWarnings.filterKeys { code -> state.scanLines.any { it.material_code == code } }
         )
     }
@@ -350,6 +353,7 @@ class ScanViewModel(
                     // BUG-2026-09-18-008：恢复供应商/备注（旧草稿无此字段时 Gson 给 null/空串，等价于未选）
                     selectedSupplier = draft.supplier,
                     inboundRemark = draft.inboundRemark,
+                    inboundPurpose = draft.inboundPurpose?.takeIf { it.isNotBlank() } ?: "生产退料",
                     outboundRemark = draft.outboundRemark.orEmpty(),
                     outboundBusinessType = if (draft.outboundBusinessType == "其他出库") "其他出库" else "领料单",
                     outboundPurpose = draft.outboundPurpose.orEmpty(),
@@ -1435,6 +1439,28 @@ class ScanViewModel(
         _uiState.value = _uiState.value.copy(inboundRemark = value)
     }
 
+    /** 2026-12-06 切换手机端入库业务类型（采购入库 / 其他入库含生产退料）。 */
+    fun selectInboundBusinessType(businessType: String) {
+        if (draftEditingBlocked()) return
+        val normalized = if (businessType == "其他入库") "其他入库" else "采购入库"
+        val current = _uiState.value
+        val nextPurpose = if (normalized == "其他入库" && current.inboundPurpose.isBlank()) {
+            "生产退料"
+        } else {
+            current.inboundPurpose
+        }
+        _uiState.value = current.copy(
+            inboundBusinessType = normalized,
+            inboundPurpose = nextPurpose
+        )
+    }
+
+    /** 2026-12-06 其他入库用途（如生产退料 / 盘盈补录 / 样品归还 / 其他入库）。 */
+    fun onInboundPurposeChange(value: String) {
+        if (draftEditingBlocked()) return
+        _uiState.value = _uiState.value.copy(inboundPurpose = value.take(100))
+    }
+
     // ── INV-BATCH-001-E：盘点单选单（电脑端创建进行中盘点单后手机选择） ──
 
     /** 拉取当前所选仓库的进行中盘点单列表。 */
@@ -1853,7 +1879,7 @@ class ScanViewModel(
         }
     }
 
-    fun submitInbound(businessType: String = "采购入库") {
+    fun submitInbound(businessType: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
@@ -1873,20 +1899,30 @@ class ScanViewModel(
                 _uiState.value = _uiState.value.copy(error = "请先扫描物料")
                 return@launch
             }
+            val resolvedType = when {
+                state.pendingSubmissionId != null -> state.inboundBusinessType
+                !businessType.isNullOrBlank() -> businessType
+                else -> state.inboundBusinessType.ifBlank { "采购入库" }
+            }
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            _uiState.value = _uiState.value.copy(inboundBusinessType =
-                if (state.pendingSubmissionId == null) businessType else state.inboundBusinessType)
+            _uiState.value = _uiState.value.copy(inboundBusinessType = resolvedType)
             val requestId = prepareDraftSubmission() ?: return@launch
+            val isOtherIn = _uiState.value.inboundBusinessType == "其他入库"
             // BUG-2026-09-18-008：单头字段随请求体下发。
-            // 离线补传走的也是同一份 payloadJson，因此断网时选的供应商/备注同样保留。
+            // 离线补传走的也是同一份 payloadJson，因此断网时选的供应商/备注/退料信息同样保留。
             val request = InboundRequest(
                 lines = lines,
                 businessType = _uiState.value.inboundBusinessType,
                 warehouse = warehouse.code,
                 warehouseCode = warehouse.code,
-                supplierId = _uiState.value.selectedSupplier?.id,
-                supplier = _uiState.value.selectedSupplier?.name,
+                supplierId = if (isOtherIn) null else _uiState.value.selectedSupplier?.id,
+                supplier = if (isOtherIn) null else _uiState.value.selectedSupplier?.name,
                 contractNo = _uiState.value.contractNo.ifBlank { null },
+                purpose = if (isOtherIn) _uiState.value.inboundPurpose.ifBlank { "生产退料" } else null,
+                departmentId = if (isOtherIn) _uiState.value.selectedDepartment?.id else null,
+                department = if (isOtherIn) _uiState.value.selectedDepartment?.name else null,
+                employeeId = if (isOtherIn) _uiState.value.selectedEmployee?.id else null,
+                returner = if (isOtherIn) _uiState.value.selectedEmployee?.name else null,
                 remark = _uiState.value.inboundRemark.ifBlank { null },
                 evidence = _uiState.value.evidence
             )

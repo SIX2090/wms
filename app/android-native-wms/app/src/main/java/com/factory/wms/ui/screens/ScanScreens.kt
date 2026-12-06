@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.factory.wms.R
 import com.factory.wms.data.model.CheckOrderDto
+import com.factory.wms.data.model.DEFAULT_OTHER_IN_PURPOSES
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.ui.components.OfflineDataBanner
@@ -92,6 +93,9 @@ fun InboundScreen(
     var showWarehouseDialog by remember { mutableStateOf(false) }
     // BUG-2026-09-18-008：供应商下拉（选填）弹窗开关
     var showSupplierDialog by remember { mutableStateOf(false) }
+    // 2026-12-06：其他入库（生产退料）复用部门/员工下拉弹窗开关
+    var showDepartmentDialog by remember { mutableStateOf(false) }
+    var showEmployeeDialog by remember { mutableStateOf(false) }
     var manualCode by rememberSaveable { mutableStateOf("") }
     var manualQty by rememberSaveable { mutableStateOf("1") }
     var acknowledgedPrintTargetId by remember { mutableStateOf<Int?>(null) }
@@ -107,6 +111,13 @@ fun InboundScreen(
         // BUG-2026-09-18-008：供应商档案只需拉一次，用于「供应商」下拉
         if (uiState.suppliers.isEmpty() && !uiState.suppliersLoading) {
             viewModel.loadSuppliers()
+        }
+        // 2026-12-06：其他入库（生产退料）复用出库页现有的「部门 / 员工」下拉
+        if (uiState.departments.isEmpty() && !uiState.departmentsLoading) {
+            viewModel.loadDepartments()
+        }
+        if (uiState.employees.isEmpty() && !uiState.employeesLoading) {
+            viewModel.loadEmployees()
         }
     }
 
@@ -225,29 +236,122 @@ fun InboundScreen(
                     accentColor = CardBlue,
                     onClick = { showWarehouseDialog = true }
                 )
+                Spacer(Modifier.height(8.dp))
+                // 2026-12-06：方案 A —— 入库页顶部切换「采购入库 / 其他入库（生产退料）」，与出库页对称
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("采购入库" to "采购入库", "其他入库" to "其他入库 / 退料").forEach { (typeKey, typeLabel) ->
+                        val selected = uiState.inboundBusinessType == typeKey
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.selectInboundBusinessType(typeKey) },
+                            label = { Text(typeLabel, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
+                            colors = wmsFilterChipColors(CardBlue),
+                            border = wmsFilterChipBorder(selected, CardBlue),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         },
-        detailsCount = listOf(uiState.selectedSupplier != null, uiState.inboundRemark.isNotBlank()).count { it },
+        detailsCount = if (uiState.inboundBusinessType == "其他入库") {
+            listOf(
+                uiState.inboundPurpose.isNotBlank(),
+                uiState.selectedDepartment != null,
+                uiState.selectedEmployee != null,
+                uiState.contractNo.isNotBlank(),
+                uiState.inboundRemark.isNotBlank()
+            ).count { it }
+        } else {
+            listOf(uiState.selectedSupplier != null, uiState.inboundRemark.isNotBlank()).count { it }
+        },
         details = {
             Column {
-                // BUG-2026-09-18-008：供应商/备注（均选填）。
-                // 此前入库请求体只有明细行，InOrder.supplier_id 恒为 NULL，
-                // 每日报表「采购入库」的供应商列永远空白、采购对账断链。
-                PartySelectorCard(
-                    label = "供应商（选填）",
-                    placeholder = "请选择供应商",
-                    valueText = uiState.selectedSupplier?.let {
-                        "${it.code.orEmpty()} ${it.name.orEmpty()}".trim()
-                    },
-                    icon = Icons.Outlined.Storefront,
-                    accentColor = CardBlue,
-                    onClick = { showSupplierDialog = true }
-                )
-                InboundRemarkCard(
-                    remark = uiState.inboundRemark,
-                    onRemarkChange = { viewModel.onInboundRemarkChange(it) },
-                    accentColor = CardBlue
-                )
+                val isOtherIn = uiState.inboundBusinessType == "其他入库"
+                if (isOtherIn) {
+                    Text(
+                        "入库用途（默认生产退料）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OnSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DEFAULT_OTHER_IN_PURPOSES.forEach { tag ->
+                            val picked = uiState.inboundPurpose == tag
+                            FilterChip(
+                                selected = picked,
+                                onClick = { viewModel.onInboundPurposeChange(tag) },
+                                label = { Text(tag, fontSize = 12.sp) },
+                                colors = wmsFilterChipColors(CardBlue),
+                                border = wmsFilterChipBorder(picked, CardBlue)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = uiState.inboundPurpose,
+                        onValueChange = viewModel::onInboundPurposeChange,
+                        label = { Text("自定义入库用途") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = wmsOutlinedTextFieldColors(CardBlue)
+                    )
+                    PartySelectorCard(
+                        label = "退料/交料部门（选填）",
+                        placeholder = "请选择退料部门",
+                        valueText = uiState.selectedDepartment?.let { "${it.code.orEmpty()} ${it.name.orEmpty()}".trim() },
+                        icon = Icons.Outlined.AccountBox,
+                        accentColor = CardBlue,
+                        onClick = { showDepartmentDialog = true }
+                    )
+                    PartySelectorCard(
+                        label = "退料/交料人（选填）",
+                        placeholder = "请选择退料人",
+                        valueText = uiState.selectedEmployee?.let {
+                            "${it.code.orEmpty()} ${it.name.orEmpty()}".trim()
+                        },
+                        icon = Icons.Outlined.Person,
+                        accentColor = CardBlue,
+                        onClick = { showEmployeeDialog = true }
+                    )
+                    InboundRemarkCard(
+                        remark = uiState.inboundRemark,
+                        onRemarkChange = { viewModel.onInboundRemarkChange(it) },
+                        accentColor = CardBlue,
+                        hint = "如生产退料原因、工单号或说明（部门/人将自动写入备注）"
+                    )
+                    ContractInputCard(
+                        contractNo = uiState.contractNo,
+                        suggestions = uiState.contractSuggestions,
+                        loading = uiState.contractSuggestionsLoading,
+                        onContractNoChange = { viewModel.onContractNoChange(it) },
+                        onSelect = { viewModel.selectContract(it) },
+                        accentColor = CardBlue
+                    )
+                } else {
+                    // BUG-2026-09-18-008：供应商/备注（均选填）。
+                    // 此前入库请求体只有明细行，InOrder.supplier_id 恒为 NULL，
+                    // 每日报表「采购入库」的供应商列永远空白、采购对账断链。
+                    PartySelectorCard(
+                        label = "供应商（选填）",
+                        placeholder = "请选择供应商",
+                        valueText = uiState.selectedSupplier?.let {
+                            "${it.code.orEmpty()} ${it.name.orEmpty()}".trim()
+                        },
+                        icon = Icons.Outlined.Storefront,
+                        accentColor = CardBlue,
+                        onClick = { showSupplierDialog = true }
+                    )
+                    InboundRemarkCard(
+                        remark = uiState.inboundRemark,
+                        onRemarkChange = { viewModel.onInboundRemarkChange(it) },
+                        accentColor = CardBlue
+                    )
+                }
             }
         }
     )
@@ -307,6 +411,54 @@ fun InboundScreen(
         )
     }
 
+    // 2026-12-06：其他入库（生产退料）退料部门选择对话框
+    if (showDepartmentDialog) {
+        PartyPickerDialog(
+            title = "选择退料部门",
+            items = uiState.departments.map {
+                PartyPickerItem(id = it.id, title = "${it.code.orEmpty()} ${it.name.orEmpty()}".trim())
+            },
+            selectedId = uiState.selectedDepartment?.id,
+            loading = uiState.departmentsLoading,
+            icon = Icons.Outlined.AccountBox,
+            accentColor = CardBlue,
+            onDismiss = { showDepartmentDialog = false },
+            onSelect = { item ->
+                viewModel.selectDepartment(item?.let { sel ->
+                    uiState.departments.firstOrNull { it.id == sel.id }
+                })
+                showDepartmentDialog = false
+            },
+            onRetry = { viewModel.loadDepartments() }
+        )
+    }
+
+    // 2026-12-06：其他入库（生产退料）退料人选择对话框
+    if (showEmployeeDialog) {
+        PartyPickerDialog(
+            title = "选择退料人",
+            items = uiState.employees.map {
+                PartyPickerItem(
+                    id = it.id,
+                    title = "${it.code.orEmpty()} ${it.name.orEmpty()}".trim(),
+                    subtitle = listOfNotNull(it.position, it.departmentName).filter { s -> s.isNotBlank() }.joinToString(" · ")
+                )
+            },
+            selectedId = uiState.selectedEmployee?.id,
+            loading = uiState.employeesLoading,
+            icon = Icons.Outlined.Person,
+            accentColor = CardBlue,
+            onDismiss = { showEmployeeDialog = false },
+            onSelect = { item ->
+                viewModel.selectEmployee(item?.let { sel ->
+                    uiState.employees.firstOrNull { it.id == sel.id }
+                })
+                showEmployeeDialog = false
+            },
+            onRetry = { viewModel.loadEmployees() }
+        )
+    }
+
     if (showSubmitDialog) {
         // AI-APP-FIX-406：自绘弹窗骨架 → WmsSubmitConfirmDialog（正文信息行保留本页口径）
         WmsSubmitConfirmDialog(
@@ -329,16 +481,29 @@ fun InboundScreen(
                 // 提交是一次**真实账目错误**（库存进错仓），而提交后单据已 completed
                 // 无补录入口。此处补齐仓库与单头信息，并给出未选仓库的前置提示。
                 val wh = uiState.selectedWarehouse
+                val isOtherIn = uiState.inboundBusinessType == "其他入库"
                 // AI-APP-FIX-508：逐行渲染——长备注限 2 行省略，其余行限 1 行，
                 // 避免一条长备注把确认弹窗撑到看不清「确认提交」按钮。
                 val lines = buildList<Pair<String, Int>> {
+                    add("单据类型：${uiState.inboundBusinessType}" to 1)
                     if (wh == null) {
                         add("尚未选择收货仓库，请先选择仓库" to 2)
                     } else {
                         add("收货仓库：${wh.code} ${wh.name.orEmpty()}" to 1)
                     }
-                    uiState.selectedSupplier?.let {
-                        add("供应商：${it.name.orEmpty()}" to 1)
+                    if (isOtherIn) {
+                        val purpose = uiState.inboundPurpose.ifBlank { "生产退料" }
+                        add("入库用途：$purpose" to 1)
+                        uiState.selectedDepartment?.let {
+                            add("退料部门：${it.name.orEmpty()}" to 1)
+                        }
+                        uiState.selectedEmployee?.let {
+                            add("退料人：${it.name.orEmpty()}" to 1)
+                        }
+                    } else {
+                        uiState.selectedSupplier?.let {
+                            add("供应商：${it.name.orEmpty()}" to 1)
+                        }
                     }
                     if (uiState.contractNo.isNotBlank()) {
                         add("合同编号：${uiState.contractNo}" to 1)
