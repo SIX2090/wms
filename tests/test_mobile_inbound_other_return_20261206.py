@@ -110,7 +110,8 @@ def inbound_scene(monkeypatch):
         wms.db.session.add(supplier)
 
         unit = wms.Unit(code='PCS', name='个')
-        wms.db.session.add(unit)
+        cat = wms.MaterialCategory(code='CAT-DEF', name='默认分类')
+        wms.db.session.add_all([unit, cat])
         wms.db.session.flush()
 
         mat = wms.Material(
@@ -118,7 +119,8 @@ def inbound_scene(monkeypatch):
             name='6204轴承',
             spec='标准',
             unit_id=unit.id,
-            stock=10.0,
+            category_id=cat.id,
+            stock=0,
             price=12.5,
             status='active',
         )
@@ -129,15 +131,16 @@ def inbound_scene(monkeypatch):
             password_hash=generate_password_hash('TestPass123!'),
             role='warehouse',
             status='normal',
+            must_change_password=False,
         )
         wms.db.session.add(user)
-        wms.db.session.commit()
+        wms.db.session.flush()
 
         from services.warehouse_stock_service import apply_stock_delta
         ok, msg = apply_stock_delta(
             mat, 10.0,
             transaction_type='in',
-            reference_type='opening',
+            reference_type='opening_stock',
             reference_id=0,
             remark='测试期初',
             warehouse='A仓库',
@@ -146,14 +149,18 @@ def inbound_scene(monkeypatch):
         assert ok, msg
         wms.db.session.commit()
 
-        token_str, _api_token = wms.issue_api_token(user)
-        wms.db.session.commit()
+        api_client = wms.app.test_client()
+        login_resp = api_client.post('/api/login', json={'username': user.username, 'password': 'TestPass123!'})
+        assert login_resp.status_code == 200, login_resp.get_data(as_text=True)
+        token_str = login_resp.get_json()['data']['token']
 
         yield {
             'wms': wms,
             'headers': {'Authorization': f'Bearer {token_str}'},
             'warehouse_a': 'WH-A',
             'warehouse_b': 'WH-B',
+            'wh_a_obj': wh_a,
+            'wh_b_obj': wh_b,
             'dept_id': dept_prod.id,
             'emp_id': emp_zhang.id,
             'supplier_id': supplier.id,
@@ -201,12 +208,12 @@ def test_mobile_inbound_other_in_production_return_end_to_end(inbound_scene):
     assert '产线多余料退回' in (order.remark or '')
 
     # R2 多仓校验：只增加 B 仓库，不影响 A 仓库
-    wh_b_stock = wms.get_warehouse_stock_quantities('B仓库').get(inbound_scene['material_id'], 0)
-    wh_a_stock = wms.get_warehouse_stock_quantities('A仓库').get(inbound_scene['material_id'], 0)
+    wh_b_stock = wms.get_warehouse_stock_quantities(inbound_scene['wh_b_obj']).get(inbound_scene['material_id'], 0)
+    wh_a_stock = wms.get_warehouse_stock_quantities(inbound_scene['wh_a_obj']).get(inbound_scene['material_id'], 0)
     assert float(wh_b_stock) == 4.0
     assert float(wh_a_stock) == 10.0
 
-    # 电脑端 /other_in_order 能直接查到该单据
+    # 电脑端 /other_in_order 列表与详情页均可见该单据与退料信息
     login_resp = client.post(
         '/login',
         data={'username': inbound_scene['username'], 'password': 'TestPass123!'},
@@ -215,9 +222,16 @@ def test_mobile_inbound_other_in_production_return_end_to_end(inbound_scene):
     assert login_resp.status_code in (200, 302)
     pc_list = client.get('/other_in_order')
     assert pc_list.status_code == 200
-    html = pc_list.get_data(as_text=True)
-    assert data['order_no'] in html
-    assert '装配车间' in html
+    list_html = pc_list.get_data(as_text=True)
+    assert data['order_no'] in list_html
+    assert '生产退料' in list_html
+
+    pc_detail = client.get(f"/in_order/{data['id']}")
+    assert pc_detail.status_code == 200
+    detail_html = pc_detail.get_data(as_text=True)
+    assert '退料部门：装配车间' in detail_html
+    assert '退料人：张三' in detail_html
+    assert '产线多余料退回' in detail_html
 
 
 def test_mobile_inbound_other_in_auto_fills_employee_department_and_validates_ids(inbound_scene):
