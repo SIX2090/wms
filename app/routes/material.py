@@ -265,7 +265,8 @@ def register_material_routes(app):
         codes = request.args.getlist('code')
         if not codes or len(codes) > 200 or any(not code.strip() or len(code) > 100 for code in codes):
             return jsonify(status='error', msg='请提供1至200个有效物料编码，每个不超过100字符'), 400
-        query = Material.query.filter(Material.code.in_(list(dict.fromkeys(code.strip() for code in codes))))
+        lower_codes = list(dict.fromkeys(code.strip().lower() for code in codes))
+        query = Material.query.filter(db.func.lower(Material.code).in_(lower_codes))
         selectable = material_selectable_filter(False)
         if selectable is not None:
             query = query.filter(selectable)

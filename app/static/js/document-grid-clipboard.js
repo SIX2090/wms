@@ -74,9 +74,9 @@
     function cleanNumericText(raw) {
         const half = toHalfWidth(raw).trim();
         if (!half) return '';
-        // 清洗货币符号、千分位逗号、普通/不间断空格
+        // 清洗货币符号（含负号在前如 -¥1,234.50）、千分位逗号、普通/不间断空格
         let cleaned = half.replace(/[\s\u00A0]+/g, '')
-            .replace(/^[¥￥$€£]+/, '')
+            .replace(/^([+-]?)[¥￥$€£]+/, '$1')
             .replace(/,/g, '');
         if (/^\.\d+$/.test(cleaned)) cleaned = '0' + cleaned;
         if (/^-\.\d+$/.test(cleaned)) cleaned = '-0' + cleaned.slice(1);
@@ -168,11 +168,32 @@
         return { ok: false, error: '布尔列请填 是/否' };
     }
 
+    function roundHalfUp(num, decimals) {
+        const dec = Number.isInteger(decimals) && decimals >= 0 ? decimals : 2;
+        const factor = Math.pow(10, dec);
+        const sign = num < 0 ? -1 : 1;
+        const abs = Math.abs(num);
+        const rounded = Math.floor(abs * factor + 0.5 + 1e-12) / factor;
+        const res = sign * rounded;
+        return Object.is(res, -0) ? 0 : res;
+    }
+
+    function formatDecimalFixed(num, decimals) {
+        if (!Number.isFinite(num)) return null;
+        const dec = Number.isInteger(decimals) && decimals >= 0 ? decimals : 2;
+        const rounded = roundHalfUp(num, dec);
+        if (!Number.isFinite(rounded)) return null;
+        const fixed = rounded.toFixed(dec);
+        if (/[eE]/.test(fixed)) return null;
+        return fixed.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    }
+
     /**
      * 纯递归下降安全四则算式解析器（零 eval / 零 new Function）。
      * 仅接受以 '=' 开头的纯数字四则算式（如 '=24*15'、'=(10+2.5)*4'）。
+     * 按列 maxDecimals（默认 2）执行对称 HALF_UP 舍入，限制嵌套深度 <= 16 与单次一元符。
      */
-    function evaluateSimpleFormula(raw) {
+    function evaluateSimpleFormula(raw, maxDecimals) {
         const half = toHalfWidth(raw).trim();
         if (!half.startsWith('=')) return null;
         const expr = half.slice(1)
@@ -183,6 +204,8 @@
             return null;
         }
         let pos = 0;
+        let depth = 0;
+        const MAX_PAREN_DEPTH = 16;
 
         function peek() { return expr[pos]; }
         function parseExpr() {
@@ -197,29 +220,32 @@
             return left;
         }
         function parseTerm() {
-            let left = parseFactor();
+            let left = parseFactor(true);
             if (left === null) return null;
             while (peek() === '*' || peek() === '/') {
                 const op = expr[pos++];
-                const right = parseFactor();
+                const right = parseFactor(true);
                 if (right === null) return null;
                 if (op === '/' && right === 0) return null;
                 left = op === '*' ? left * right : left / right;
             }
             return left;
         }
-        function parseFactor() {
-            if (peek() === '+') { pos++; return parseFactor(); }
-            if (peek() === '-') {
+        function parseFactor(allowUnary) {
+            if (allowUnary && peek() === '+') { pos++; return parseFactor(false); }
+            if (allowUnary && peek() === '-') {
                 pos++;
-                const val = parseFactor();
+                const val = parseFactor(false);
                 return val === null ? null : -val;
             }
             if (peek() === '(') {
+                depth++;
+                if (depth > MAX_PAREN_DEPTH) return null;
                 pos++;
                 const val = parseExpr();
                 if (val === null || peek() !== ')') return null;
                 pos++;
+                depth--;
                 return val;
             }
             const start = pos;
@@ -229,16 +255,16 @@
                 pos++;
             }
             if (pos === start || dotCount > 1) return null;
-            const num = Number(expr.slice(start, pos));
+            const token = expr.slice(start, pos);
+            if (token === '.') return null;
+            const num = Number(token);
             return Number.isFinite(num) ? num : null;
         }
 
         const result = parseExpr();
         if (result === null || pos !== expr.length || !Number.isFinite(result)) return null;
-        // 统一保留最多两位小数并去尾零
-        const rounded = Math.round((result + Number.EPSILON) * 100) / 100;
-        if (!Number.isFinite(rounded)) return null;
-        return String(rounded).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+        const dec = Number.isInteger(maxDecimals) && maxDecimals > 0 ? maxDecimals : 2;
+        return formatDecimalFixed(result, dec);
     }
 
     /** 智能递增填充（支持末尾数字段如 PA03-01 -> PA03-02，保持前导零） */
@@ -256,25 +282,36 @@
         return prefix + nextStr + suffix;
     }
 
-    /** 十进制缩放精确汇总（避免 0.1+0.2 浮点尾差） */
+    /** 十进制缩放精确汇总（避免 0.1+0.2 浮点尾差，并防超大数整数溢出） */
     function summarizeNumericValues(values) {
         const SCALE = 10000;
+        const SAFE_LIMIT = 1e11;
         let count = 0;
         let sumScaled = 0;
+        let floatSum = 0;
+        let useFloat = false;
         for (const raw of values) {
             const cleaned = cleanNumericText(raw);
             if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) continue;
             const num = Number(cleaned);
             if (!Number.isFinite(num)) continue;
             count++;
-            sumScaled += Math.round(num * SCALE);
+            floatSum += num;
+            if (!useFloat) {
+                if (Math.abs(num) > SAFE_LIMIT || Math.abs(sumScaled + num * SCALE) > Number.MAX_SAFE_INTEGER / 2) {
+                    useFloat = true;
+                } else {
+                    sumScaled += Math.round(num * SCALE);
+                }
+            }
         }
-        const sum = sumScaled / SCALE;
-        const avg = count ? Math.round((sum / count) * 100) / 100 : 0;
-        const fmt = n => String(Math.round((n + Number.EPSILON) * 10000) / 10000)
-            .replace(/(\.\d*?[1-9])0+$/, '$1')
-            .replace(/\.0+$/, '');
-        return { count, sum: fmt(sum), avg: fmt(avg), sumNumber: sum };
+        const sum = useFloat ? floatSum : (sumScaled / SCALE);
+        const avg = count ? roundHalfUp(sum / count, 2) : 0;
+        const fmt = (n, dec) => {
+            const out = formatDecimalFixed(n, dec);
+            return out === null ? String(n) : out;
+        };
+        return { count, sum: fmt(sum, 4), avg: fmt(avg, 2), sumNumber: sum };
     }
 
     function normalizeHeaderLabel(text) {
@@ -398,7 +435,7 @@
 
                 let processed = String(rawCell == null ? '' : rawCell).trim();
                 if (processed.startsWith('=') && (colDef.type === 'number' || colDef.allowFormula)) {
-                    const evalResult = evaluateSimpleFormula(processed);
+                    const evalResult = evaluateSimpleFormula(processed, colDef.maxDecimals);
                     if (evalResult === null) {
                         errors.push({
                             row: absRow + 1,
@@ -460,12 +497,35 @@
                     }
                     processed = check.value;
                 } else {
-                    if (colDef.maxLength && processed.length > colDef.maxLength) {
+                    const effectiveMaxLen = colDef.maxLength || (colDef.key === 'material_code' ? 100 : 0);
+                    if (effectiveMaxLen && processed.length > effectiveMaxLen) {
                         errors.push({
                             row: absRow + 1,
                             colIndex: absCol,
                             col: colDef.label || colDef.key,
-                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」超过 ' + colDef.maxLength + ' 字符'
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」超过 ' + effectiveMaxLen + ' 字符'
+                        });
+                        continue;
+                    }
+                }
+
+                if (typeof colDef.validate === 'function') {
+                    const customCheck = colDef.validate(processed, absRow, colDef);
+                    if (customCheck && customCheck.ok === false) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + (customCheck.error || '格式无效')
+                        });
+                        continue;
+                    }
+                    if (typeof customCheck === 'string' && customCheck) {
+                        errors.push({
+                            row: absRow + 1,
+                            colIndex: absCol,
+                            col: colDef.label || colDef.key,
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + customCheck
                         });
                         continue;
                     }
@@ -579,9 +639,11 @@
 
         const undoStack = [];
         const redoStack = [];
+        const errorHighlightTimers = new Set();
         let statusBarEl = null;
         let contextMenuEl = null;
         let fillHandleEl = null;
+        let lastDragRectKey = '';
 
         const bumpRevision = () => { revision++; };
 
@@ -607,7 +669,7 @@
             const label = getHeaderLabel(th);
             if (key === 'row_no' || key === 'seq' || label === '序' || label === '序号') return 'row_no';
             if (key === 'actions' || key === 'action' || key === 'select' || key === 'chk' || key === 'selection' || key === 'label') return 'skip';
-            if (label === '操作' || label === '选择' || label === '标签') return 'skip';
+            if (label === '操作' || label === '选择' || label === '标签' || label === '本次出库' || label === '本次入库' || label === '本次下推') return 'skip';
             if (typeof th.querySelector === 'function' && th.querySelector('input[type="checkbox"]')) return 'skip';
             return 'data';
         }
@@ -616,10 +678,8 @@
             if (!row || !row.cells || !row.cells.length) return false;
             if (row.classList && row.classList.contains('total-row')) return false;
             if (row.dataset && row.dataset.totalRow === 'true') return false;
-            if (autoColumns) {
-                const cells = Array.from(row.cells);
-                if (cells.some(c => (c.colSpan || 1) > 1)) return false;
-            }
+            const cells = Array.from(row.cells);
+            if (cells.some(c => (c.colSpan || 1) > 1)) return false;
             return true;
         }
 
@@ -649,7 +709,7 @@
                 });
                 return cols;
             }
-            const refRow = row || body.rows[0] || getHeaderRow();
+            const refRow = row || getRows()[0] || getHeaderRow();
             if (!refRow) return [];
             const cols = [];
             Array.from(refRow.cells).forEach(cell => {
@@ -752,7 +812,7 @@
 
         function isCellLocked(rowIdx, colDef) {
             if (readonlyMode || !colDef || colDef.readonly) return true;
-            const row = body.rows[rowIdx];
+            const row = getRows()[rowIdx];
             if (!row) return false;
             if (typeof config.isCellLocked === 'function' && config.isCellLocked(row, colDef)) {
                 return true;
@@ -793,11 +853,18 @@
                 return;
             }
             const values = [];
+            const rowColsCache = new Map();
             selectedCells.forEach(td => {
                 const row = td.closest('tr');
+                if (!row) return;
+                let colsByKey = rowColsCache.get(row);
+                if (!colsByKey) {
+                    colsByKey = new Map();
+                    getVisibleColumns(row).forEach(c => colsByKey.set(c.key, c));
+                    rowColsCache.set(row, colsByKey);
+                }
                 const resolved = resolveCellKeyAndRole(td);
-                const cols = getVisibleColumns(row);
-                const def = cols.find(c => c.key === resolved.key) || colMap.get(resolved.key) || { key: resolved.key, readonly: true };
+                const def = colsByKey.get(resolved.key) || colMap.get(resolved.key) || { key: resolved.key, readonly: true };
                 values.push(readCellValue(row, def));
             });
             const summary = summarizeNumericValues(values);
@@ -806,13 +873,28 @@
                 statusBarEl.className = 'doc-grid-status-bar';
                 doc.body.appendChild(statusBarEl);
             }
-            let html = '<span>已选 <strong>' + selectedCells.length + '</strong> 格</span>';
+            statusBarEl.textContent = '';
+            const makeTextNode = (txt) => {
+                if (typeof doc.createTextNode === 'function') return doc.createTextNode(txt);
+                const t = doc.createElement('span');
+                t.textContent = txt;
+                return t;
+            };
+            const appendMetric = (prefix, strongText, suffix) => {
+                const span = doc.createElement('span');
+                span.appendChild(makeTextNode(prefix));
+                const strong = doc.createElement('strong');
+                strong.textContent = String(strongText);
+                span.appendChild(strong);
+                if (suffix) span.appendChild(makeTextNode(suffix));
+                statusBarEl.appendChild(span);
+            };
+            appendMetric('已选 ', selectedCells.length, ' 格');
             if (summary.count > 0) {
-                html += '<span>数值 <strong>' + summary.count + '</strong></span>' +
-                    '<span>求和 <strong>' + summary.sum + '</strong></span>' +
-                    '<span>平均 <strong>' + summary.avg + '</strong></span>';
+                appendMetric('数值 ', summary.count, '');
+                appendMetric('求和 ', summary.sum, '');
+                appendMetric('平均 ', summary.avg, '');
             }
-            statusBarEl.innerHTML = html;
         }
 
         function renderFillHandle() {
@@ -878,20 +960,28 @@
             updateStatusBar();
         }
 
-        function highlightErrorCell(rowIdx, colIdx) {
+        function highlightErrorCell(rowIdx, colIdxOrKey) {
             const rows = getRows();
             const row = rows[rowIdx];
             if (!row) return;
-            const cols = getVisibleColumns(row);
-            const col = cols[colIdx];
-            if (!col) return;
-            const td = getCell(row, col.key);
+            let td = null;
+            if (typeof colIdxOrKey === 'string' && colIdxOrKey) {
+                td = getCell(row, colIdxOrKey);
+            } else if (typeof colIdxOrKey === 'number') {
+                const cols = getVisibleColumns(row);
+                const col = cols[colIdxOrKey];
+                if (col) td = getCell(row, col);
+            }
             if (!td) return;
             td.classList.add('doc-grid-cell-error');
             if (typeof td.scrollIntoView === 'function') {
                 td.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
-            setTimeout(() => td.classList.remove('doc-grid-cell-error'), 3000);
+            const timerId = setTimeout(() => {
+                errorHighlightTimers.delete(timerId);
+                td.classList.remove('doc-grid-cell-error');
+            }, 3000);
+            errorHighlightTimers.add(timerId);
         }
 
         // -------------------- 3. 撤销 / 重做快照栈 --------------------
@@ -935,44 +1025,66 @@
                 return;
             }
             if (!Array.isArray(snapshot) || !snapshot.length) return;
-            // 调整行数至快照行数
-            while (body.rows.length < snapshot.length) {
-                if (typeof config.createRow === 'function') config.createRow();
-                else break;
-            }
-            while (body.rows.length > snapshot.length && body.rows.length > 1) {
-                body.rows[body.rows.length - 1].remove();
-            }
-            snapshot.forEach((snapRow, idx) => {
-                const row = body.rows[idx];
-                if (!row) return;
-                const cols = getVisibleColumns(row);
-                if (row.dataset) {
-                    row.dataset.materialId = snapRow.materialId || '';
-                    if (snapRow.counted !== undefined) row.dataset.counted = snapRow.counted;
+            table.dataset.detailSortSuspend = '1';
+            try {
+                // 调整行数至快照行数（统一基于 getRows 跳过空态占位行）
+                while (getRows().length < snapshot.length) {
+                    if (typeof config.createRow === 'function') config.createRow();
+                    else break;
                 }
-                const codeCol = cols.find(c => c.key === 'material_code');
-                const codeVal = codeCol ? (snapRow.values.material_code || '') : '';
-                if (codeCol && typeof config.restoreMaterialCode === 'function') {
-                    config.restoreMaterialCode(row, codeVal, snapRow);
+                while (getRows().length > snapshot.length && getRows().length > 1) {
+                    const currentRows = getRows();
+                    currentRows[currentRows.length - 1].remove();
                 }
-                cols.forEach(col => {
-                    if (col.readonly) return;
-                    if (!(col.key in snapRow.values)) return;
-                    if (col.key === 'material_code' && typeof config.restoreMaterialCode === 'function') return;
-                    const cell = getCell(row, col.key);
-                    const ctrl = getControl(cell, col);
-                    if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
-                    if (ctrl.type === 'checkbox') ctrl.checked = !!snapRow.values[col.key];
-                    else ctrl.value = snapRow.values[col.key];
+                const targetRows = getRows();
+                snapshot.forEach((snapRow, idx) => {
+                    const row = targetRows[idx];
+                    if (!row) return;
+                    const cols = getVisibleColumns(row);
+                    if (row.dataset) {
+                        row.dataset.materialId = snapRow.materialId || '';
+                        if (snapRow.counted !== undefined) row.dataset.counted = snapRow.counted;
+                    }
+                    if (typeof config.restoreRowMeta === 'function' && snapRow.extra) {
+                        config.restoreRowMeta(row, snapRow.extra);
+                    }
+                    const codeCol = cols.find(c => c.key === 'material_code');
+                    const codeVal = codeCol ? (snapRow.values.material_code || '') : '';
+                    if (codeCol && typeof config.restoreMaterialCode === 'function') {
+                        config.restoreMaterialCode(row, codeVal, snapRow);
+                    }
+                    cols.forEach(col => {
+                        if (col.readonly) return;
+                        if (!(col.key in snapRow.values)) return;
+                        if (col.key === 'material_code' && typeof config.restoreMaterialCode === 'function') return;
+                        const cell = getCell(row, col.key);
+                        const ctrl = getControl(cell, col);
+                        if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                        const nextVal = snapRow.values[col.key];
+                        if (typeof col.setValue === 'function') {
+                            col.setValue(row, cell, ctrl, nextVal);
+                        } else if (ctrl.type === 'checkbox') {
+                            ctrl.checked = !!nextVal;
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        } else if (ctrl.tagName === 'SELECT') {
+                            ctrl.value = nextVal;
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        } else {
+                            ctrl.value = nextVal;
+                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    });
+                    if (typeof config.restoreRowMeta === 'function' && snapRow.extra) {
+                        config.restoreRowMeta(row, snapRow.extra);
+                    }
+                    if (typeof config.recalcRow === 'function') config.recalcRow(row);
                 });
-                if (typeof config.restoreRowMeta === 'function' && snapRow.extra) {
-                    config.restoreRowMeta(row, snapRow.extra);
-                }
-                if (typeof config.recalcRow === 'function') config.recalcRow(row);
-            });
-            if (typeof config.renumberRows === 'function') config.renumberRows();
-            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                if (typeof config.renumberRows === 'function') config.renumberRows();
+                if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            } finally {
+                delete table.dataset.detailSortSuspend;
+            }
             markFormDirty();
             bumpRevision();
         }
@@ -1004,32 +1116,53 @@
 
         // -------------------- 4. 写入与应用补丁（复用页面原有回调） --------------------
 
+        function lookupMaterialFromMap(materialMap, code) {
+            if (!materialMap || !(materialMap instanceof Map) || !code) return null;
+            const trimmed = String(code).trim();
+            if (!trimmed) return null;
+            return materialMap.get(trimmed) || materialMap.get(trimmed.toLowerCase()) || null;
+        }
+
         async function lookupMaterialsIfNeeded(patches) {
             if (typeof config.lookupMaterials !== 'function') {
                 return { ok: true, map: new Map() };
             }
-            const codes = [];
+            const uniqueByLower = new Map();
             const codeLocations = [];
             patches.forEach(rp => {
                 rp.cells.forEach(c => {
                     if (c.colDef.key === 'material_code' && c.value) {
-                        codes.push(c.value);
-                        codeLocations.push({ code: c.value, row: rp.rowIndex + 1, colIndex: c.colIndex });
+                        const trimmed = String(c.value).trim();
+                        const lower = trimmed.toLowerCase();
+                        if (!uniqueByLower.has(lower)) uniqueByLower.set(lower, trimmed);
+                        codeLocations.push({ code: trimmed, row: rp.rowIndex + 1, colIndex: c.colIndex, colKey: c.colDef.key });
                     }
                 });
             });
-            if (!codes.length) return { ok: true, map: new Map() };
+            if (!uniqueByLower.size) return { ok: true, map: new Map() };
             if (typeof config.beforeMaterialLookup === 'function') {
                 const preErr = config.beforeMaterialLookup();
                 if (preErr) return { ok: false, error: preErr };
             }
-            const uniqueCodes = [...new Set(codes)];
+            const uniqueCodes = Array.from(uniqueByLower.values());
             const found = await config.lookupMaterials(uniqueCodes, MATERIAL_LOOKUP_BATCH);
             if (!(found instanceof Map)) {
                 return { ok: false, error: '物料查询结果无效，请重试' };
             }
+            // 统一建立大小写不敏感索引（同时保留原键）
+            const normalizedMap = new Map();
+            found.forEach((mat, key) => {
+                if (key) {
+                    normalizedMap.set(String(key).trim(), mat);
+                    normalizedMap.set(String(key).trim().toLowerCase(), mat);
+                }
+                if (mat && typeof mat.code === 'string' && mat.code.trim()) {
+                    normalizedMap.set(mat.code.trim(), mat);
+                    normalizedMap.set(mat.code.trim().toLowerCase(), mat);
+                }
+            });
             if (!config.allowUnknownMaterialCode) {
-                const missing = codeLocations.filter(item => !found.has(item.code));
+                const missing = codeLocations.filter(item => !lookupMaterialFromMap(normalizedMap, item.code));
                 if (missing.length) {
                     const summary = missing.slice(0, 5)
                         .map(item => '第 ' + item.row + ' 行 ' + item.code)
@@ -1037,85 +1170,92 @@
                     return {
                         ok: false,
                         error: '物料不存在或已停用：' + summary,
-                        firstError: { rowIdx: missing[0].row - 1, colIdx: missing[0].colIndex }
+                        firstError: { rowIdx: missing[0].row - 1, colIdx: missing[0].colIndex, colKey: missing[0].colKey }
                     };
                 }
             }
-            return { ok: true, map: found };
+            return { ok: true, map: normalizedMap };
         }
 
         function applyPatchesToDom(patches, materialMap) {
             const snapshot = captureSnapshot();
             let maxRowIndex = 0;
             patches.forEach(rp => { if (rp.rowIndex > maxRowIndex) maxRowIndex = rp.rowIndex; });
-            while (body.rows.length <= maxRowIndex) {
-                if (typeof config.createRow === 'function') config.createRow();
-                else break;
-            }
-            patches.forEach(rp => {
-                const row = body.rows[rp.rowIndex];
-                if (!row) return;
-                // 先处理物料编码列（确保后续覆盖数量/单价不被主档默认值冲掉！）
-                const codeCell = rp.cells.find(c => c.colDef.key === 'material_code');
-                if (codeCell) {
-                    const codeVal = codeCell.value;
-                    if (!codeVal) {
-                        if (typeof config.clearMaterial === 'function') config.clearMaterial(row);
-                        else {
-                            const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
-                            if (ctrl) ctrl.value = '';
-                        }
-                    } else {
-                        const mat = materialMap.get(codeVal);
-                        if (mat && typeof config.fillMaterial === 'function') {
-                            config.fillMaterial(row, mat);
-                        } else if (typeof config.setRawMaterialCode === 'function') {
-                            config.setRawMaterialCode(row, codeVal);
+            table.dataset.detailSortSuspend = '1';
+            try {
+                while (getRows().length <= maxRowIndex) {
+                    if (typeof config.createRow === 'function') config.createRow();
+                    else break;
+                }
+                const targetRows = getRows();
+                patches.forEach(rp => {
+                    const row = targetRows[rp.rowIndex];
+                    if (!row) return;
+                    // 先处理物料编码列（确保后续覆盖数量/单价不被主档默认值冲掉！）
+                    const codeCell = rp.cells.find(c => c.colDef.key === 'material_code');
+                    if (codeCell) {
+                        const codeVal = codeCell.value;
+                        if (!codeVal) {
+                            if (typeof config.clearMaterial === 'function') config.clearMaterial(row);
+                            else {
+                                const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
+                                if (ctrl) ctrl.value = '';
+                            }
                         } else {
-                            const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
-                            if (ctrl) ctrl.value = codeVal;
+                            const mat = lookupMaterialFromMap(materialMap, codeVal);
+                            if (mat && typeof config.fillMaterial === 'function') {
+                                config.fillMaterial(row, mat);
+                            } else if (typeof config.setRawMaterialCode === 'function') {
+                                config.setRawMaterialCode(row, codeVal);
+                            } else {
+                                const ctrl = getControl(getCell(row, 'material_code'), codeCell.colDef);
+                                if (ctrl) ctrl.value = codeVal;
+                            }
                         }
                     }
-                }
-                rp.cells.forEach(c => {
-                    if (c.colDef.key === 'material_code') return;
-                    const cell = getCell(row, c.colDef.key);
-                    const ctrl = getControl(cell, c.colDef);
-                    if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
-                    if (typeof c.colDef.setValue === 'function') {
-                        c.colDef.setValue(row, cell, ctrl, c.value);
-                    } else if (ctrl.type === 'checkbox') {
-                        ctrl.checked = !!c.value;
-                    } else if (ctrl.tagName === 'SELECT') {
-                        const targetText = String(c.value ?? '').trim().toLowerCase();
-                        let matchedVal = '';
-                        if (targetText && ctrl.options) {
-                            const opts = Array.from(ctrl.options);
-                            const exact = opts.find(o =>
-                                String(o.value || '').trim().toLowerCase() === targetText ||
-                                String(o.textContent || '').trim().toLowerCase() === targetText
-                            ) || opts.find(o =>
-                                o.value && String(o.textContent || '').trim().toLowerCase().includes(targetText)
-                            );
-                            if (exact) matchedVal = exact.value;
+                    rp.cells.forEach(c => {
+                        if (c.colDef.key === 'material_code') return;
+                        const cell = getCell(row, c.colDef.key);
+                        const ctrl = getControl(cell, c.colDef);
+                        if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                        if (typeof c.colDef.setValue === 'function') {
+                            c.colDef.setValue(row, cell, ctrl, c.value);
+                        } else if (ctrl.type === 'checkbox') {
+                            ctrl.checked = !!c.value;
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        } else if (ctrl.tagName === 'SELECT') {
+                            const targetText = String(c.value ?? '').trim().toLowerCase();
+                            let matchedVal = '';
+                            if (targetText && ctrl.options) {
+                                const opts = Array.from(ctrl.options);
+                                const exact = opts.find(o =>
+                                    String(o.value || '').trim().toLowerCase() === targetText ||
+                                    String(o.textContent || '').trim().toLowerCase() === targetText
+                                ) || opts.find(o =>
+                                    o.value && String(o.textContent || '').trim().toLowerCase().includes(targetText)
+                                );
+                                if (exact) matchedVal = exact.value;
+                            }
+                            ctrl.value = matchedVal;
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        } else {
+                            ctrl.value = c.value;
                         }
-                        ctrl.value = matchedVal;
-                        ctrl.dispatchEvent(new Event('change', { bubbles: true }));
-                    } else {
-                        ctrl.value = c.value;
+                        if (c.colDef.key === 'actual_stock' && row.dataset) {
+                            row.dataset.counted = String(c.value !== '');
+                        }
+                        ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                    if (typeof config.afterRowPatch === 'function') {
+                        config.afterRowPatch(row, rp.cells);
                     }
-                    if (c.colDef.key === 'actual_stock' && row.dataset) {
-                        row.dataset.counted = String(c.value !== '');
-                    }
-                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof config.recalcRow === 'function') config.recalcRow(row);
                 });
-                if (typeof config.afterRowPatch === 'function') {
-                    config.afterRowPatch(row, rp.cells);
-                }
-                if (typeof config.recalcRow === 'function') config.recalcRow(row);
-            });
-            if (typeof config.renumberRows === 'function') config.renumberRows();
-            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                if (typeof config.renumberRows === 'function') config.renumberRows();
+                if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            } finally {
+                delete table.dataset.detailSortSuspend;
+            }
             markFormDirty();
             pushUndo(snapshot);
             bumpRevision();
@@ -1166,7 +1306,8 @@
                     (plan.errors.length > 5 ? ' 等共 ' + plan.errors.length + ' 处错误' : '');
                 notify('粘贴未执行：' + top, 'warning');
                 if (plan.errors[0] && typeof plan.errors[0].colIndex === 'number') {
-                    highlightErrorCell(plan.errors[0].row - 1, plan.errors[0].colIndex);
+                    const errColKey = effectiveCols[plan.errors[0].colIndex]?.key;
+                    highlightErrorCell(plan.errors[0].row - 1, errColKey || plan.errors[0].colIndex);
                 }
                 return false;
             }
@@ -1184,17 +1325,28 @@
                 if (!lookup.ok) {
                     notify(lookup.error, 'danger');
                     if (lookup.firstError) {
-                        highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colIdx);
+                        highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
                     }
                     return false;
                 }
                 applyPatchesToDom(plan.patches, lookup.map);
-                // 选中刚粘贴的区域便于核对或立即 Ctrl+Z
-                const endR = Math.min(body.rows.length - 1, startRowIdx + plan.targetRows - 1);
-                const endC = Math.min(cols.length - 1, startColIdx + plan.targetCols - 1);
-                anchor = { rowIdx: startRowIdx, colKey: cols[startColIdx].key };
-                focusEnd = { rowIdx: endR, colKey: cols[endC].key };
-                applyRectSelection(startRowIdx, startColIdx, endR, endC);
+                // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
+                const currentRows = getRows();
+                const endR = Math.min(currentRows.length - 1, startRowIdx + plan.targetRows - 1);
+                const latestCols = getVisibleColumns(currentRows[startRowIdx] || row);
+                const firstKey = effectiveCols[effectiveStartCol]?.key;
+                const lastKey = effectiveCols[effectiveStartCol + plan.targetCols - 1]?.key;
+                const mappedStartC = firstKey ? latestCols.findIndex(c => c.key === firstKey) : startColIdx;
+                const mappedEndC = lastKey ? latestCols.findIndex(c => c.key === lastKey) : -1;
+                const selStartC = mappedStartC >= 0 ? mappedStartC : startColIdx;
+                const selEndC = mappedEndC >= 0
+                    ? mappedEndC
+                    : Math.min(latestCols.length - 1, selStartC + plan.targetCols - 1);
+                const minSelC = Math.min(selStartC, selEndC);
+                const maxSelC = Math.max(selStartC, selEndC);
+                anchor = { rowIdx: startRowIdx, colKey: latestCols[minSelC]?.key || cols[startColIdx].key };
+                focusEnd = { rowIdx: endR, colKey: latestCols[maxSelC]?.key || cols[startColIdx].key };
+                applyRectSelection(startRowIdx, minSelC, endR, maxSelC);
                 notify('已粘贴 ' + plan.patches.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
                 return true;
             } catch (err) {
@@ -1226,7 +1378,13 @@
                     return;
                 }
                 if (ctrl.type === 'checkbox') {
-                    if (ctrl.checked) { ctrl.checked = false; changed++; touchedRows.add(row); }
+                    if (ctrl.checked) {
+                        ctrl.checked = false;
+                        ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        changed++;
+                        touchedRows.add(row);
+                    }
                 } else if (ctrl.tagName === 'SELECT') {
                     if (ctrl.value !== '') {
                         if (typeof colDef.setValue === 'function') colDef.setValue(row, td, ctrl, '');
@@ -1261,14 +1419,56 @@
             return true;
         }
 
+        function validateValueForFill(rawVal, colDef, rowIdx) {
+            let processed = String(rawVal == null ? '' : rawVal).trim();
+            if (colDef.type === 'number') {
+                const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                if (!check.ok) return { ok: false, error: check.error };
+                processed = check.value;
+            } else if (colDef.type === 'tax_rate') {
+                const check = cleanTaxRateText(processed);
+                if (!check.ok) return { ok: false, error: check.error };
+                processed = check.value;
+            } else if (colDef.type === 'date') {
+                const check = cleanDateText(processed);
+                if (!check.ok) return { ok: false, error: check.error };
+                processed = check.value;
+            } else if (colDef.type === 'boolean') {
+                const check = cleanBooleanText(processed);
+                if (!check.ok) return { ok: false, error: check.error };
+                processed = check.value;
+            } else {
+                const effectiveMaxLen = colDef.maxLength || (colDef.key === 'material_code' ? 100 : 0);
+                if (effectiveMaxLen && processed.length > effectiveMaxLen) {
+                    return { ok: false, error: '超过 ' + effectiveMaxLen + ' 字符' };
+                }
+            }
+            if (typeof colDef.validate === 'function') {
+                const customCheck = colDef.validate(processed, rowIdx, colDef);
+                if (customCheck && customCheck.ok === false) {
+                    return { ok: false, error: customCheck.error || '格式无效' };
+                }
+                if (typeof customCheck === 'string' && customCheck) {
+                    return { ok: false, error: customCheck };
+                }
+            }
+            return { ok: true, value: processed };
+        }
+
         async function fillSelection(direction, seriesIncrement) {
             if (!isEnabled() || !selectionRect) return false;
+            if (busyLookup) {
+                notify('正在查询物料档案，请稍候再填充', 'info');
+                return false;
+            }
             const { r1, r2, c1, c2 } = selectionRect;
             if (direction === 'down' && r2 <= r1) return false;
             if (direction === 'right' && c2 <= c1) return false;
             const rows = getRows();
+            if (!rows[r1]) return false;
             const cols = getVisibleColumns(rows[r1]);
             const patches = [];
+            const errors = [];
             if (direction === 'down') {
                 for (let r = r1 + 1; r <= r2; r++) {
                     const rowPatch = { rowIndex: r, cells: [] };
@@ -1276,10 +1476,20 @@
                         const colDef = cols[c];
                         if (!colDef || isCellLocked(r, colDef)) continue;
                         const baseVal = readCellValue(rows[r1], colDef);
-                        const nextVal = seriesIncrement && colDef.type !== 'number' && colDef.type !== 'tax_rate' && colDef.type !== 'date' && colDef.type !== 'boolean'
+                        // 仅白名单显式声明 allowSeries: true 的编号列允许拖动递增，防止误递增物料编码/仓库/单位
+                        const candidate = seriesIncrement && colDef.allowSeries === true
                             ? incrementSeriesValue(baseVal, r - r1)
-                            : (colDef.type === 'boolean' ? cleanBooleanText(baseVal).value : baseVal);
-                        rowPatch.cells.push({ colIndex: c, colDef, value: nextVal });
+                            : baseVal;
+                        const checked = validateValueForFill(candidate, colDef, r);
+                        if (!checked.ok) {
+                            errors.push({
+                                row: r + 1,
+                                colKey: colDef.key,
+                                message: '第 ' + (r + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + checked.error
+                            });
+                            continue;
+                        }
+                        rowPatch.cells.push({ colIndex: c, colDef, value: checked.value });
                     }
                     if (rowPatch.cells.length) patches.push(rowPatch);
                 }
@@ -1291,38 +1501,46 @@
                     for (let c = c1 + 1; c <= c2; c++) {
                         const colDef = cols[c];
                         if (!colDef || isCellLocked(r, colDef)) continue;
-                        if (colDef.type === 'number') {
-                            const check = validateNumber(baseVal, colDef.numberRule || 'positive', colDef.maxDecimals);
-                            if (!check.ok) continue;
-                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
-                        } else if (colDef.type === 'tax_rate') {
-                            const check = cleanTaxRateText(baseVal);
-                            if (!check.ok) continue;
-                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
-                        } else if (colDef.type === 'date') {
-                            const check = cleanDateText(baseVal);
-                            if (!check.ok) continue;
-                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
-                        } else if (colDef.type === 'boolean') {
-                            const check = cleanBooleanText(baseVal);
-                            if (!check.ok) continue;
-                            rowPatch.cells.push({ colIndex: c, colDef, value: check.value });
-                        } else {
-                            rowPatch.cells.push({ colIndex: c, colDef, value: baseVal });
-                        }
+                        const checked = validateValueForFill(baseVal, colDef, r);
+                        if (!checked.ok) continue;
+                        rowPatch.cells.push({ colIndex: c, colDef, value: checked.value });
                     }
                     if (rowPatch.cells.length) patches.push(rowPatch);
                 }
             }
-            if (!patches.length) return false;
-            const lookup = await lookupMaterialsIfNeeded(patches);
-            if (!lookup.ok) {
-                notify(lookup.error, 'danger');
+            if (errors.length) {
+                const top = errors.slice(0, 5).map(e => e.message).join('；');
+                notify('填充未执行：' + top, 'warning');
+                highlightErrorCell(errors[0].row - 1, errors[0].colKey);
                 return false;
             }
-            applyPatchesToDom(patches, lookup.map);
-            notify('已填充完成（可按 Ctrl+Z 撤销）', 'success');
-            return true;
+            if (!patches.length) return false;
+            const ticket = revision;
+            const contextSnapshot = typeof config.captureContext === 'function' ? config.captureContext() : null;
+            busyLookup = true;
+            try {
+                const lookup = await lookupMaterialsIfNeeded(patches);
+                if (!body.isConnected || revision !== ticket || !isEnabled() ||
+                    (typeof config.contextUnchanged === 'function' && !config.contextUnchanged(contextSnapshot))) {
+                    notify('页面状态或仓库已变化，请核对后重新填充', 'warning');
+                    return false;
+                }
+                if (!lookup.ok) {
+                    notify(lookup.error, 'danger');
+                    if (lookup.firstError) {
+                        highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
+                    }
+                    return false;
+                }
+                applyPatchesToDom(patches, lookup.map);
+                notify('已填充完成（可按 Ctrl+Z 撤销）', 'success');
+                return true;
+            } catch (err) {
+                notify('填充失败：' + (err && err.message ? err.message : '网络异常'), 'danger');
+                return false;
+            } finally {
+                busyLookup = false;
+            }
         }
 
         function getSelectedTsv() {
@@ -1433,12 +1651,22 @@
             }
             cols.forEach(col => {
                 if (col.readonly || col.key === 'material_code') return;
-                const val = readCellValue(refRow, col);
+                const refCell = getCell(refRow, col.key);
+                const refCtrl = getControl(refCell, col);
                 const cell = getCell(newRow, col.key);
                 const ctrl = getControl(cell, col);
                 if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
-                if (ctrl.type === 'checkbox') ctrl.checked = (val === '是');
-                else ctrl.value = val;
+                if (ctrl.tagName === 'SELECT' && refCtrl && refCtrl.tagName === 'SELECT') {
+                    ctrl.value = refCtrl.value;
+                    ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                } else if (ctrl.type === 'checkbox') {
+                    ctrl.checked = refCtrl ? !!refCtrl.checked : (readCellValue(refRow, col) === '是');
+                    ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                } else {
+                    ctrl.value = readCellValue(refRow, col);
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                }
             });
             if (typeof config.recalcRow === 'function') config.recalcRow(newRow);
             if (typeof config.renumberRows === 'function') config.renumberRows();
@@ -1475,7 +1703,7 @@
             const snapshot = captureSnapshot();
             toDelete.forEach(r => r.remove());
             const minRows = Math.max(1, config.minRows || 1);
-            while (body.rows.length < minRows && typeof config.createRow === 'function') {
+            while (getRows().length < minRows && typeof config.createRow === 'function') {
                 config.createRow();
             }
             if (typeof config.renumberRows === 'function') config.renumberRows();
@@ -1524,22 +1752,34 @@
                 {
                     label: '新增行', shortcut: 'Alt+1',
                     action: () => {
-                        if (typeof rowActions.add === 'function') rowActions.add(row);
-                        else insertRowRelative(row, 1);
+                        if (typeof rowActions.add === 'function') {
+                            const snapshot = captureSnapshot();
+                            rowActions.add(row);
+                            pushUndo(snapshot);
+                            bumpRevision();
+                        } else insertRowRelative(row, 1);
                     }
                 },
                 {
                     label: '插入行', shortcut: 'Alt+2',
                     action: () => {
-                        if (typeof rowActions.insert === 'function') rowActions.insert(row);
-                        else insertRowRelative(row, 0);
+                        if (typeof rowActions.insert === 'function') {
+                            const snapshot = captureSnapshot();
+                            rowActions.insert(row);
+                            pushUndo(snapshot);
+                            bumpRevision();
+                        } else insertRowRelative(row, 0);
                     }
                 },
                 {
                     label: '复制行', shortcut: 'Alt+3',
                     action: () => {
-                        if (typeof rowActions.copy === 'function') rowActions.copy(row);
-                        else duplicateRow(row);
+                        if (typeof rowActions.copy === 'function') {
+                            const snapshot = captureSnapshot();
+                            rowActions.copy(row);
+                            pushUndo(snapshot);
+                            bumpRevision();
+                        } else duplicateRow(row);
                     }
                 },
                 {
@@ -1548,7 +1788,14 @@
                     danger: true,
                     action: () => {
                         if (selectedRowCount <= 1 && typeof rowActions.remove === 'function') {
+                            const canTrackUndo = typeof config.canDeleteRow !== 'function' || config.canDeleteRow(row);
+                            const snapshot = canTrackUndo ? captureSnapshot() : null;
+                            const beforeCount = getRows().length;
                             rowActions.remove(row);
+                            if (snapshot && getRows().length !== beforeCount) {
+                                pushUndo(snapshot);
+                                bumpRevision();
+                            }
                         } else {
                             deleteSelectedRows();
                         }
@@ -1569,8 +1816,15 @@
                 btn.type = 'button';
                 btn.className = 'doc-grid-context-item' + (item.danger ? ' doc-grid-context-danger' : '');
                 btn.disabled = !!item.disabled;
-                btn.innerHTML = '<span>' + item.label + '</span>' +
-                    (item.shortcut ? '<span class="shortcut">' + item.shortcut + '</span>' : '');
+                const labelSpan = doc.createElement('span');
+                labelSpan.textContent = item.label;
+                btn.appendChild(labelSpan);
+                if (item.shortcut) {
+                    const scSpan = doc.createElement('span');
+                    scSpan.className = 'shortcut';
+                    scSpan.textContent = item.shortcut;
+                    btn.appendChild(scSpan);
+                }
                 btn.addEventListener('click', () => {
                     hideContextMenu();
                     item.action();
@@ -1669,7 +1923,11 @@
             if (draggingSelect && anchor) {
                 if (resolved.role === 'row_no') {
                     table.classList.add('doc-grid-selecting');
-                    applyRectSelection(anchor.rowIdx, 0, rowIdx, cols.length - 1);
+                    const rectKey = anchor.rowIdx + ':0:' + rowIdx + ':' + (cols.length - 1);
+                    if (rectKey !== lastDragRectKey) {
+                        lastDragRectKey = rectKey;
+                        applyRectSelection(anchor.rowIdx, 0, rowIdx, cols.length - 1);
+                    }
                     return;
                 }
                 if (resolved.role !== 'data') return;
@@ -1680,7 +1938,11 @@
                     table.classList.add('doc-grid-selecting');
                 }
                 focusEnd = { rowIdx, colKey: key };
-                applyRectSelection(anchor.rowIdx, anchorC, rowIdx, colIdx);
+                const rectKey = anchor.rowIdx + ':' + anchorC + ':' + rowIdx + ':' + colIdx;
+                if (rectKey !== lastDragRectKey) {
+                    lastDragRectKey = rectKey;
+                    applyRectSelection(anchor.rowIdx, anchorC, rowIdx, colIdx);
+                }
             } else if (draggingFill && selectionRect) {
                 const colIdx = cols.findIndex(c => c.key === key);
                 if (colIdx < 0) return;
@@ -1710,6 +1972,7 @@
         on(doc, 'pointerup', () => {
             if (draggingSelect) {
                 draggingSelect = false;
+                lastDragRectKey = '';
                 table.classList.remove('doc-grid-selecting');
             }
             if (draggingFill) {
@@ -1771,6 +2034,8 @@
                 const th = event.target.closest ? event.target.closest('th') : null;
                 if (!th || !table.contains(th)) return;
                 if (event.target.closest('button, a, input, select, textarea, .col-resize, .resize-handle, .cb-col-resizer, .cb-sort-indicator, .wms-fill-down-btn')) return;
+                // 可排序表头（data-detail-sort）：普通单击仅排序不叠选整列；按住 Shift 单击可选整列
+                if (th.classList && th.classList.contains('cb-detail-sortable') && !event.shiftKey) return;
                 const rows = getRows();
                 if (!rows.length) return;
                 const resolved = resolveCellKeyAndRole(th);
@@ -1797,6 +2062,7 @@
         on(table, 'focusin', event => {
             const ctrl = event.target;
             if (!ctrl || (ctrl.closest && ctrl.closest('.excel-edit-input, .cell-editing'))) return;
+            if (readonlyMode && ctrl.closest && ctrl.closest('input, select, textarea')) return;
             const td = ctrl.tagName === 'TD' ? ctrl : (ctrl.closest ? ctrl.closest('td') : null);
             if (!td || !body.contains(td)) return;
             if (ctrl.tagName === 'INPUT' || ctrl.tagName === 'TEXTAREA' || ctrl.tagName === 'SELECT') {
@@ -1819,7 +2085,7 @@
             }
         });
 
-        // 失焦时自动计算单格四则算式（如 =24*15）
+        // 失焦时自动计算单格四则算式（如 =24*15），并按列规则校验防止写入非法负数/超限值
         on(table, 'focusout', event => {
             if (!isEnabled()) return;
             const ctrl = event.target;
@@ -1829,14 +2095,25 @@
             const colDef = colMap.get(td.dataset.columnKey);
             if (!colDef || (colDef.type !== 'number' && !colDef.allowFormula)) return;
             if (String(ctrl.value || '').trim().startsWith('=')) {
-                const res = evaluateSimpleFormula(ctrl.value);
-                if (res !== null) {
-                    ctrl.value = res;
-                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
-                    const row = td.closest('tr');
-                    if (typeof config.recalcRow === 'function') config.recalcRow(row);
-                    if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                const res = evaluateSimpleFormula(ctrl.value, colDef.maxDecimals);
+                if (res === null) {
+                    notify('算式格式无效：' + ctrl.value, 'warning');
+                    return;
                 }
+                if (colDef.type === 'number') {
+                    const check = validateNumber(res, colDef.numberRule || 'positive', colDef.maxDecimals);
+                    if (!check.ok) {
+                        notify('「' + (colDef.label || colDef.key) + '」算式结果' + check.error + '（结果：' + res + '）', 'warning');
+                        return;
+                    }
+                    ctrl.value = check.value;
+                } else {
+                    ctrl.value = res;
+                }
+                ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                const row = td.closest('tr');
+                if (typeof config.recalcRow === 'function') config.recalcRow(row);
+                if (typeof config.recalcTotal === 'function') config.recalcTotal();
             }
         });
 
@@ -1846,6 +2123,10 @@
         // 复制（编辑页 & 只读详情页均支持；监听 document 确保无焦点的只读表格也能响应 Ctrl+C）
         on(doc, 'copy', event => {
             if (!selectionRect || !selectedCells.length || !event.clipboardData) return;
+            if (!isElementVisible(table) || !selectedCells[0] || !selectedCells[0].isConnected) {
+                clearSelection();
+                return;
+            }
             const active = event.target || doc.activeElement;
             // 弹窗或表外输入控件聚焦时，100% 放行原生复制
             if (active && active !== doc.body && active !== doc.documentElement && !table.contains(active)) {
@@ -1923,8 +2204,9 @@
             }
             event.preventDefault();
             event.stopPropagation();
-            const startCell = (isMultiSelection && selectionRect)
-                ? (getCell(body.rows[selectionRect.r1], getVisibleColumns(body.rows[selectionRect.r1])[selectionRect.c1]?.key) || td)
+            const pasteRows = getRows();
+            const startCell = (isMultiSelection && selectionRect && pasteRows[selectionRect.r1])
+                ? (getCell(pasteRows[selectionRect.r1], getVisibleColumns(pasteRows[selectionRect.r1])[selectionRect.c1]?.key) || td)
                 : td;
             executePaste(text, startCell);
         }, true);
@@ -2085,18 +2367,31 @@
                 return;
             }
 
-            // Enter：先支持单格算式求值；再尊重已有 MaterialPicker.bindEntryRow
+            // Enter：先支持单格算式求值（同样执行列规则校验）；再尊重已有 MaterialPicker.bindEntryRow
             if (!ctrlKey && !event.altKey && key === 'Enter') {
                 const colDef = cols[colIdx];
                 if (active && active.tagName === 'INPUT' && (colDef.type === 'number' || colDef.allowFormula) &&
                     String(active.value || '').trim().startsWith('=')) {
-                    const res = evaluateSimpleFormula(active.value);
-                    if (res !== null) {
-                        active.value = res;
-                        active.dispatchEvent(new Event('input', { bubbles: true }));
-                        if (typeof config.recalcRow === 'function') config.recalcRow(row);
-                        if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                    const res = evaluateSimpleFormula(active.value, colDef.maxDecimals);
+                    if (res === null) {
+                        event.preventDefault();
+                        notify('算式格式无效：' + active.value, 'warning');
+                        return;
                     }
+                    if (colDef.type === 'number') {
+                        const check = validateNumber(res, colDef.numberRule || 'positive', colDef.maxDecimals);
+                        if (!check.ok) {
+                            event.preventDefault();
+                            notify('「' + (colDef.label || colDef.key) + '」算式结果' + check.error + '（结果：' + res + '）', 'warning');
+                            return;
+                        }
+                        active.value = check.value;
+                    } else {
+                        active.value = res;
+                    }
+                    active.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof config.recalcRow === 'function') config.recalcRow(row);
+                    if (typeof config.recalcTotal === 'function') config.recalcTotal();
                 }
                 if (event.defaultPrevented) return; // 尊重既有 Enter 跳格
                 if (event.shiftKey && rowIdx > 0) {
@@ -2113,13 +2408,19 @@
             destroy() {
                 listeners.forEach(({ target, type, fn, opts }) => target.removeEventListener(type, fn, opts));
                 listeners.length = 0;
+                errorHighlightTimers.forEach(id => clearTimeout(id));
+                errorHighlightTimers.clear();
+                table.classList.remove('doc-grid-selecting');
+                table.querySelectorAll('.doc-grid-cell-error').forEach(el => el.classList.remove('doc-grid-cell-error'));
                 clearSelection();
                 hideContextMenu();
                 clearFillPreview();
+                delete table.dataset.detailSortSuspend;
                 delete table.dataset.documentGridActive;
                 delete body.dataset.documentGridActive;
                 delete table._wmsDocumentGridInstance;
             },
+            clearSelection,
             getSelectionRect: () => selectionRect,
             getSelectedTsv,
             executePaste,
@@ -2179,8 +2480,11 @@
                     }
                     list.forEach(m => {
                         if (m && typeof m.code === 'string') {
-                            found.set(m.code, m);
-                            const idx = materials.findIndex(item => item && item.code === m.code);
+                            const trimmed = m.code.trim();
+                            found.set(trimmed, m);
+                            found.set(trimmed.toLowerCase(), m);
+                            const lower = trimmed.toLowerCase();
+                            const idx = materials.findIndex(item => item && typeof item.code === 'string' && item.code.trim().toLowerCase() === lower);
                             if (idx < 0) materials.push(m);
                             else materials[idx] = m;
                         }

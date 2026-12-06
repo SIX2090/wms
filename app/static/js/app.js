@@ -3952,7 +3952,7 @@ function setupDetailRowSorting(table) {
         return Number.isFinite(number) ? number : null;
     }
     function applySort() {
-        if (!active) return;
+        if (!active || table.dataset.detailSortSuspend === '1') return;
         const rows = dataRows(), original = new Map(rows.map((row, index) => [row, index]));
         const sorted = rows.slice().sort(function(left, right) {
             const a = value(left, active), b = value(right, active);
