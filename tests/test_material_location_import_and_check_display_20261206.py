@@ -136,16 +136,16 @@ def test_apply_material_location_import_plan(scene):
 
 def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     client, _, ids = scene
-    xlsx = _make_xlsx([
+    xlsx_bytes = _make_xlsx([
         ['物料编码', '库位'],
         ['M-001', 'A2'],
         ['M-002', ''],
         ['M-003', 'A10'],
-    ])
+    ]).getvalue()
     # 1) dry_run 预检不落库
     r_pre = client.post(
         '/material/location_import',
-        data={'file': (xlsx, 'locs.xlsx'), 'dry_run': 'true', 'allow_clear': '0'},
+        data={'file': (io.BytesIO(xlsx_bytes), 'locs.xlsx'), 'dry_run': 'true', 'allow_clear': '0'},
         content_type='multipart/form-data',
     )
     assert r_pre.status_code == 200
@@ -157,10 +157,9 @@ def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     assert wms.db.session.get(wms.Material, ids['m2']).storage_location == 'A10'
 
     # 2) 默认不清空原库位正式导入
-    xlsx.seek(0)
     r_apply = client.post(
         '/material/location_import',
-        data={'file': (xlsx, 'locs.xlsx'), 'dry_run': 'false', 'allow_clear': '0'},
+        data={'file': (io.BytesIO(xlsx_bytes), 'locs.xlsx'), 'dry_run': 'false', 'allow_clear': '0'},
         content_type='multipart/form-data',
     )
     assert r_apply.status_code == 200
@@ -173,10 +172,10 @@ def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     assert audit is not None
 
     # 3) 显式勾选 allow_clear 才清空
-    clear_xlsx = _make_xlsx([['物料编码', '库位'], ['M-002', '']])
+    clear_bytes = _make_xlsx([['物料编码', '库位'], ['M-002', '']]).getvalue()
     r_clear = client.post(
         '/material/location_import',
-        data={'file': (clear_xlsx, 'clear.xlsx'), 'dry_run': '0', 'allow_clear': '1'},
+        data={'file': (io.BytesIO(clear_bytes), 'clear.xlsx'), 'dry_run': '0', 'allow_clear': '1'},
         content_type='multipart/form-data',
     )
     assert r_clear.status_code == 200
@@ -186,10 +185,9 @@ def test_location_import_http_precheck_apply_allow_clear_and_rbac(scene):
     # 4) 权限拦截：采购角色无权导入物料库位
     buyer_client = wms.app.test_client()
     assert buyer_client.post('/login', data={'username': 'loc_buyer', 'password': 'pw123'}).status_code in (302, 303)
-    clear_xlsx.seek(0)
     r_forbidden = buyer_client.post(
         '/material/location_import',
-        data={'file': (clear_xlsx, 'clear.xlsx')},
+        data={'file': (io.BytesIO(clear_bytes), 'clear.xlsx')},
         content_type='multipart/form-data',
     )
     assert r_forbidden.status_code == 403
