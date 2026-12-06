@@ -37,13 +37,24 @@ from utils import require_role
 from utils import parse_float_value, round_money_product, round_to_2_decimals
 
 
+from pydantic import BaseModel, Field
+
 _SALES_OPEN_SHIPMENT_STATUSES = ('pending', 'partial')
 _SALES_SHIPMENT_SCOPES = {
     'open': _SALES_OPEN_SHIPMENT_STATUSES,
     'pending': ('pending',),
     'partial': ('partial',),
     'shipped': ('shipped',),
+    'closed': ('closed',),
 }
+
+
+class CloseSalesOrderRequest(BaseModel):
+    reason: str = Field(default='', max_length=200)
+
+
+class ReopenSalesOrderRequest(BaseModel):
+    reason: str = Field(default='', max_length=200)
 
 
 def _apply_sales_shipment_filter(query, scope):
@@ -401,7 +412,7 @@ def register_sales_routes(app):
         today = date.today()
         overdue_orders = SalesOrder.query.filter(
             SalesOrder.status.in_(['draft', 'confirmed']),
-            SalesOrder.shipment_status != 'shipped',
+            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
             SalesOrder.delivery_date < today,
             SalesOrder.delivery_date.isnot(None)
         ).all()
@@ -514,7 +525,7 @@ def register_sales_routes(app):
         conversions = []
         for item in source_items:
             order = item.sales_order
-            if not order or order.status != 'confirmed' or order.shipment_status == 'shipped':
+            if not order or order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
                 return jsonify({'status': 'error', 'msg': '只能选择已确认且仍有待发货数量的销售订单明细'}), 400
             warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
             if warehouse_error:
@@ -722,8 +733,8 @@ def register_sales_routes(app):
     def sales_order_detail(id):
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (AfterSaleOutOrder, Material, OutOrder, OutOrderItem, SalesOrder,
-                         SalesOrderItem, STOCK_COMPARE_EPSILON, round_to_2_decimals,
+        from app import (AfterSaleOutOrder, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+                         SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, round_to_2_decimals,
                          sales_shipment_status_label, sales_status_label)
         order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
         item_ids = [item.id for item in order.items]
@@ -770,6 +781,39 @@ def register_sales_routes(app):
             occupied = pending_draft_qty_by_item.get(item.id, 0.0)
             creatable = round_to_2_decimals(max(0.0, unshipped - occupied))
             creatable_qty_by_item[item.id] = 0.0 if creatable <= STOCK_COMPARE_EPSILON else creatable
+        # 追溯关联销售退货入库单，汇总已退货与净实发数量
+        ret_conds = [InOrder.source_sales_order_id == order.id]
+        if item_ids:
+            ret_conds.append(InOrderItem.source_sales_order_item_id.in_(item_ids))
+        related_sales_return_orders = InOrder.query.options(
+            joinedload(InOrder.items),
+        ).outerjoin(InOrderItem, InOrderItem.in_order_id == InOrder.id).filter(
+            InOrder.business_type == '销售退货',
+            db.or_(*ret_conds),
+        ).distinct().order_by(InOrder.date.desc(), InOrder.id.desc()).all()
+        returned_qty_by_item = {item.id: 0.0 for item in order.items}
+        total_returned_qty = 0.0
+        for ret_in in related_sales_return_orders:
+            if ret_in.status != 'completed':
+                continue
+            for ret_item in (ret_in.items or ()):
+                qty = float(ret_item.quantity or 0)
+                if qty <= 0:
+                    continue
+                sid = ret_item.source_sales_order_item_id
+                if sid not in returned_qty_by_item:
+                    cands = items_by_material.get(ret_item.material_id, [])
+                    if len(cands) == 1:
+                        sid = cands[0]
+                if sid in returned_qty_by_item:
+                    returned_qty_by_item[sid] = round_to_2_decimals(returned_qty_by_item[sid] + qty)
+                total_returned_qty = round_to_2_decimals(total_returned_qty + qty)
+        total_shipped_qty = round_to_2_decimals(sum(float(item.shipped_quantity or 0) for item in order.items))
+        sales_return_summary = {
+            'shipped_qty': total_shipped_qty,
+            'returned_qty': total_returned_qty,
+            'net_shipped_qty': round_to_2_decimals(max(0.0, total_shipped_qty - total_returned_qty)),
+        }
         related_after_sale_orders = AfterSaleOutOrder.query.filter(
             AfterSaleOutOrder.source_sales_order_id == order.id,
         ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.id.desc()).all()
@@ -777,6 +821,9 @@ def register_sales_routes(app):
             'sales_order_detail.html',
             order=order,
             related_sales_out_orders=related_sales_out_orders,
+            related_sales_return_orders=related_sales_return_orders,
+            returned_qty_by_item=returned_qty_by_item,
+            sales_return_summary=sales_return_summary,
             pending_sales_outbound_orders=pending_sales_outbound_orders,
             pending_draft_qty_by_item=pending_draft_qty_by_item,
             creatable_qty_by_item=creatable_qty_by_item,
@@ -1042,6 +1089,9 @@ def register_sales_routes(app):
         )
         if not lock_ok:
             return jsonify({'status': 'error', 'msg': '请先确认销售订单或订单已被并发修改'}), 400
+        if order.shipment_status == 'closed':
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '该销售订单已尾差结案，请先重新打开后再生成出库草稿'}), 400
         warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
         if warehouse_error:
             db.session.rollback()
@@ -1164,6 +1214,10 @@ def register_sales_routes(app):
                     continue
                 if order.shipment_status == 'shipped':
                     skipped.append(f'{order.order_no}(已全部发货)')
+                    db.session.rollback()
+                    continue
+                if order.shipment_status == 'closed':
+                    skipped.append(f'{order.order_no}(已尾差结案)')
                     db.session.rollback()
                     continue
                 warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
@@ -1540,6 +1594,112 @@ def register_sales_routes(app):
         db.session.commit()
         log_operation('取消销售订单', f'销售订单：{order.order_no}', 'sales_order', order.id)
         return jsonify({'status': 'success', 'msg': '销售订单已取消'})
+
+    @app.route('/sales/<int:id>/close', methods=['POST'])
+    @require_role('warehouse', 'purchase', 'sales')
+    @login_required
+    def close_sales_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (OutOrder, OutOrderItem, SalesOrder, _acquire_order_write_lock,
+                         log_operation)
+        from services.document_stock_audit import stage_order_audit
+        try:
+            body = request.get_json(silent=True)
+            if body is None:
+                body = {'reason': request.form.get('reason', '')}
+            req = CloseSalesOrderRequest(**(body if isinstance(body, dict) else {}))
+        except ValidationError as exc:
+            return jsonify({'status': 'error', 'msg': f'参数无效：{exc}'}), 400
+        reason = (req.reason or '').strip()
+        order = SalesOrder.query.get_or_404(id)
+        if order.status != 'confirmed' or order.shipment_status not in ('pending', 'partial'):
+            return jsonify({'status': 'error', 'msg': '只有已确认且待发货或部分发货的销售订单可以尾差结案'}), 400
+        locked, ok = _acquire_order_write_lock(
+            SalesOrder, id, 'confirmed', selectinload(SalesOrder.items)
+        )
+        if not ok or not locked:
+            return jsonify({'status': 'error', 'msg': '销售订单状态已变更，请刷新后重试'}), 409
+        order = locked
+        if order.shipment_status not in ('pending', 'partial'):
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '只有待发货或部分发货的销售订单可以尾差结案'}), 400
+        pending_outbound = OutOrder.query.filter_by(
+            source_sales_order_id=order.id, status='pending'
+        ).first()
+        if not pending_outbound:
+            item_ids = [item.id for item in order.items if item.id]
+            if item_ids:
+                pending_outbound = (
+                    OutOrder.query.join(OutOrderItem, OutOrderItem.out_order_id == OutOrder.id)
+                    .filter(
+                        OutOrder.status == 'pending',
+                        OutOrderItem.source_sales_order_item_id.in_(item_ids),
+                    ).first()
+                )
+        if pending_outbound:
+            db.session.rollback()
+            return jsonify({
+                'status': 'error',
+                'msg': f'存在未完成的关联销售出库草稿 {pending_outbound.order_no}，请先完成或删除草稿后再尾差结案',
+            }), 400
+        old_state = {'status': order.status, 'shipment_status': order.shipment_status}
+        order.status = 'closed'
+        order.shipment_status = 'closed'
+        if reason:
+            order.remark = ((order.remark or '') + f'\n结案原因：{reason}').strip()
+        stage_order_audit(
+            'close_sales_order', order, old=old_state,
+            new={'status': order.status, 'shipment_status': order.shipment_status},
+            reason=reason or '销售订单尾差结案',
+        )
+        db.session.commit()
+        log_operation('结案销售订单', f'销售订单：{order.order_no}' + (f'（{reason}）' if reason else ''), 'sales_order', order.id)
+        return jsonify({'status': 'success', 'msg': '销售订单已尾差结案，未发余量已关闭'})
+
+    @app.route('/sales/<int:id>/reopen', methods=['POST'])
+    @require_role('warehouse', 'purchase', 'sales')
+    @login_required
+    def reopen_sales_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (SalesOrder, _acquire_order_write_lock, log_operation,
+                         recalculate_sales_order)
+        from services.document_stock_audit import stage_order_audit
+        try:
+            body = request.get_json(silent=True) or {}
+            req = ReopenSalesOrderRequest(**(body if isinstance(body, dict) else {}))
+        except ValidationError as exc:
+            return jsonify({'status': 'error', 'msg': f'参数无效：{exc}'}), 400
+        order = SalesOrder.query.get_or_404(id)
+        if order.status != 'closed' or order.shipment_status != 'closed':
+            return jsonify({'status': 'error', 'msg': '只有人工尾差结案的销售订单可以重新打开'}), 400
+        locked, ok = _acquire_order_write_lock(
+            SalesOrder, id, 'closed', selectinload(SalesOrder.items)
+        )
+        if not ok or not locked:
+            return jsonify({'status': 'error', 'msg': '销售订单状态已变更，请刷新后重试'}), 409
+        order = locked
+        if order.shipment_status != 'closed':
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '只有人工尾差结案的销售订单可以重新打开'}), 400
+        old_state = {'status': order.status, 'shipment_status': order.shipment_status}
+        order.status = 'confirmed'
+        order.shipment_status = 'pending'
+        recalculate_sales_order(order, recalculate_amounts=False)
+        stage_order_audit(
+            'reopen_sales_order', order, old=old_state,
+            new={'status': order.status, 'shipment_status': order.shipment_status},
+            reason=(req.reason or '').strip() or '重开已结案销售订单',
+        )
+        db.session.commit()
+        log_operation('重开销售订单', f'销售订单：{order.order_no}', 'sales_order', order.id)
+        return jsonify({
+            'status': 'success',
+            'msg': '销售订单已重新打开',
+            'order_status': order.status,
+            'shipment_status': order.shipment_status,
+        })
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/delete', methods=['POST'])

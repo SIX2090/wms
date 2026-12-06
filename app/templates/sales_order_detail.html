@@ -49,10 +49,15 @@
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_edit_page', id=order.id, from_list=sales_return_url if has_from_list else none) }}"><i class="bi bi-pencil-square"></i> 修改订单</a>
                 <button class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
-                {% elif order.status=='confirmed' and order.shipment_status != 'shipped' %}
+                {% elif order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                 <button class="btn btn-sm btn-success" data-document-action="salesOrderDetail" onclick="createOutbound()"><i class="bi bi-box-arrow-up"></i> 生成销售出库草稿</button>
                 <button class="btn btn-sm btn-outline-success" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-check2-square"></i> 按选定数量下推</button>
+                <button class="btn btn-sm btn-outline-secondary" data-document-action="salesOrderDetail" onclick="openCloseSalesOrderModal()"><i class="bi bi-lock"></i> 尾差结案</button>
+                {% if order.shipment_status == 'pending' %}
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('cancel_sales_order', id=order.id) }}','取消销售订单？')">取消订单</button>
+                {% endif %}
+                {% elif order.status=='closed' and order.shipment_status == 'closed' %}
+                <button class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="reopenSalesOrder()"><i class="bi bi-unlock"></i> 重新打开</button>
                 {% endif %}
                 {% endif %}
             </div>
@@ -80,7 +85,7 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">交货日期</span>
-                    <span class="info-value {% if order.delivery_date and order.delivery_date < today %}text-danger{% endif %}">{{ order.delivery_date or '-' }}{% if order.delivery_date and order.delivery_date < today and order.status in ['draft', 'confirmed'] and order.shipment_status != 'shipped' %} <span class="badge bg-danger ms-1">逾期</span>{% endif %}</span>
+                    <span class="info-value {% if order.delivery_date and order.delivery_date < today %}text-danger{% endif %}">{{ order.delivery_date or '-' }}{% if order.delivery_date and order.delivery_date < today and order.status in ['draft', 'confirmed'] and order.shipment_status not in ['shipped', 'closed'] %} <span class="badge bg-danger ms-1">逾期</span>{% endif %}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">发货仓库</span>
@@ -188,7 +193,7 @@
             <th class="resizable-th" data-col="colContractNo">合同编号<div class="resize-handle"></div></th>
             <th class="resizable-th" data-col="colProjectName">工程名称<div class="resize-handle"></div></th>
             <th class="resizable-th" data-col="colRemark">备注<div class="resize-handle"></div></th>
-            {% if order.status=='confirmed' and order.shipment_status != 'shipped' %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
+            {% if order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -199,7 +204,9 @@
             <td>{{ item.material.spec or '-' }}</td>
             <td>{{ item.material.unit.name if item.material.unit else '-' }}</td>
             <td class="text-end">{{ (item.quantity)|quantity }}</td>
-            <td class="text-end">{{ (item.shipped_quantity or 0)|quantity }}</td>
+            {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
+            {% set _ship_qty = (item.shipped_quantity or 0) %}
+            <td class="text-end" data-shipped-quantity="{{ '%.2f'|format(_ship_qty) }}" data-returned-quantity="{{ '%.2f'|format(_ret_qty) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ '%.2f'|format(_ret_qty) }} / 净 {{ '%.2f'|format([0, _ship_qty - _ret_qty]|max) }}</div>{% endif %}</td>
             <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) }}</td>
             <td class="text-end">{{ '%.2f'|format(item.price or 0) }}</td>
             <td class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0) }}%</td>
@@ -211,7 +218,7 @@
             <td>{{ item.contract_no or order.contract_no or '-' }}</td>
             <td>{{ item.project_name or order.project_name or '-' }}</td>
             <td>{{ item.remark or '' }}</td>
-            {% if order.status=='confirmed' and order.shipment_status != 'shipped' %}
+            {% if order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
             {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) %}
             {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(2) %}
             {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(2) %}
@@ -224,7 +231,7 @@
             <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.tax_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
-            <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if order.status == 'confirmed' and order.shipment_status != 'shipped' else 0) }}"></td>
+            <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
           </tr>
         </tbody>
       </table>
@@ -252,6 +259,35 @@
           </tr>
         {% else %}
           <tr><td colspan="7" class="text-center text-muted py-3">尚未生成销售出库单</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card mt-3" id="salesReturnOrdersCard">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <strong>关联销售退货入库单</strong>
+      <span class="text-muted small">
+        共 {{ (related_sales_return_orders|length) if related_sales_return_orders is defined else 0 }} 张{% if sales_return_summary is defined %} · 已发 <strong>{{ '%.2f'|format(sales_return_summary.shipped_qty) }}</strong> · 退货 <strong class="text-danger">{{ '%.2f'|format(sales_return_summary.returned_qty) }}</strong> · 净实发 <strong class="text-success">{{ '%.2f'|format(sales_return_summary.net_shipped_qty) }}</strong>{% endif %}
+      </span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0 align-middle">
+        <thead><tr><th>退货入库单号</th><th>日期</th><th>仓库</th><th>状态</th><th class="text-end">退货数量</th><th class="text-end">金额</th><th>备注</th></tr></thead>
+        <tbody>
+        {% for ret_in in (related_sales_return_orders if related_sales_return_orders is defined else []) %}
+          <tr>
+            <td><a href="{{ url_for('in_order_detail', id=ret_in.id) }}" target="_blank" rel="noopener">{{ ret_in.order_no }}</a></td>
+            <td>{{ ret_in.date or '-' }}</td>
+            <td>{{ ret_in.warehouse or '-' }}</td>
+            <td><span class="badge {% if ret_in.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if ret_in.status == 'completed' else '待处理' }}</span></td>
+            <td class="text-end">{{ (ret_in.items|sum(attribute='quantity') if ret_in.items else 0)|round(2) }}</td>
+            <td class="text-end">¥ {{ '%.2f'|format(ret_in.total_amount or 0) }}</td>
+            <td>{{ ret_in.remark or '-' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="text-center text-muted py-3">无关联销售退货入库单</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -286,6 +322,26 @@
     </div>
   </div>
   {% endif %}
+
+  <div class="modal fade" id="closeSalesOrderModal" tabindex="-1" aria-labelledby="closeSalesOrderModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="closeSalesOrderModalLabel"><i class="bi bi-lock"></i> 销售订单尾差结案</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted mb-2">结案后未发货余量将关闭并释放库存占用，不能再继续下推出库单（后续如有需要可点「重新打开」恢复）。</p>
+          <label class="form-label small" for="closeSalesReasonInput">结案原因（选填，最多 200 字）</label>
+          <textarea class="form-control form-control-sm" id="closeSalesReasonInput" rows="3" maxlength="200" placeholder="例如：客户取消尾数、已按实发结算等"></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+          <button type="button" class="btn btn-sm btn-primary" onclick="submitCloseSalesOrder()">确认尾差结案</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div class="modal fade" id="aiAnomalyModal" tabindex="-1" aria-labelledby="aiAnomalyModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
@@ -340,6 +396,30 @@ function postAction(url, msg) {
 }
 function createOutbound() {
   return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。');
+}
+function openCloseSalesOrderModal() {
+  const reasonEl = document.getElementById('closeSalesReasonInput');
+  if (reasonEl) reasonEl.value = '';
+  const modalEl = document.getElementById('closeSalesOrderModal');
+  if (modalEl) new bootstrap.Modal(modalEl).show();
+}
+function submitCloseSalesOrder() {
+  const reason = (document.getElementById('closeSalesReasonInput')?.value || '').trim();
+  const modalEl = document.getElementById('closeSalesOrderModal');
+  const modal = modalEl ? bootstrap.Modal.getInstance(modalEl) : null;
+  if (modal) modal.hide();
+  return runSalesDetailAction(function() {
+    return WMS.api.postRaw('{{ url_for('close_sales_order', id=order.id) }}', { reason: reason }).then(function(d) {
+      if (d && d.status === 'success') {
+        showToast(d.msg || '销售订单已尾差结案', 'success');
+        return waitForSalesDetailNavigation(function() { location.reload(); });
+      }
+      showToast((d && d.msg) || '结案失败', 'danger', 5000);
+    }).catch(function(err) { showToast('结案失败：' + (err.message || '请稍后重试'), 'danger', 5000); });
+  });
+}
+function reopenSalesOrder() {
+  return postAction('{{ url_for('reopen_sales_order', id=order.id) }}', '确认重新打开此已结案销售订单，恢复未发余量继续发货？');
 }
 function createSelectedOutbound() {
   return runSalesDetailAction(function() {

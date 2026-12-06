@@ -76,6 +76,8 @@
 {% macro shipment_badge(shipment_status) -%}
 {%- if shipment_status == 'shipped' -%}
 <span class="badge bg-success">已发货</span>
+{%- elif shipment_status == 'closed' -%}
+<span class="badge bg-secondary">已结案</span>
 {%- elif shipment_status == 'partial' -%}
 <span class="badge bg-info text-dark">部分发货</span>
 {%- elif shipment_status == 'pending' -%}

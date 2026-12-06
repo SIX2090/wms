@@ -52,6 +52,7 @@ class CreatePrintJobRequest(BaseModel):
     target_id: int | None = None  # 单据 ID（label 时为空）
     target_ids: str | None = None  # label 场景：逗号分隔物料 ID
     copies: int = 1
+    force_reprint: bool = False  # 为 True 时允许绕过 5 分钟同单 pending 防连点去重
 
     @field_validator('job_type')
     @classmethod
@@ -517,6 +518,19 @@ def enqueue_auto_print_job(job_type, target_id, warehouse_name, target_ids=None,
     if not auto_print_on_submit_enabled():
         return None
     from app import PrintJob
+    from datetime import datetime, timedelta
+    recent_cutoff = datetime.now() - timedelta(seconds=60)
+    existing_auto = PrintJob.query.filter(
+        PrintJob.job_type == job_type,
+        PrintJob.target_id == target_id,
+        PrintJob.target_ids == target_ids,
+        PrintJob.copies == copies,
+        PrintJob.status == 'pending',
+        PrintJob.source_event == source_event,
+        PrintJob.created_at >= recent_cutoff,
+    ).order_by(PrintJob.id.desc()).first()
+    if existing_auto is not None:
+        return existing_auto
     assignment = _resolve_job_assignment(job_type, warehouse_name)
     job = PrintJob(
         job_type=job_type,
@@ -643,6 +657,25 @@ def register_print_queue_routes(app):
             ids = [int(value) for value in req.target_ids.split(',') if value.strip().isdigit()]
             if not ids or Material.query.filter(Material.id.in_(ids)).count() != len(set(ids)):
                 return jsonify({'status': 'error', 'msg': '标签物料不存在或格式无效'}), 400
+
+        from datetime import datetime, timedelta
+        if not req.force_reprint:
+            dedupe_cutoff = datetime.now() - timedelta(minutes=5)
+            existing_pending = PrintJob.query.filter(
+                PrintJob.job_type == req.job_type,
+                PrintJob.target_id == req.target_id,
+                PrintJob.target_ids == req.target_ids,
+                PrintJob.copies == req.copies,
+                PrintJob.status == 'pending',
+                PrintJob.created_at >= dedupe_cutoff,
+            ).order_by(PrintJob.id.desc()).first()
+            if existing_pending is not None:
+                return jsonify({
+                    'status': 'success',
+                    'msg': '该单据已在打印队列中等待出纸，已自动避免重复打印',
+                    'job_id': existing_pending.id,
+                    'deduplicated': True,
+                })
 
         assignment = _resolve_job_assignment(req.job_type, warehouse_name)
         job = PrintJob(

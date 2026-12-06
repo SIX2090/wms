@@ -6002,7 +6002,7 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
         .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
         .filter(
             SalesOrder.status == 'confirmed',
-            SalesOrder.shipment_status != 'shipped',
+            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
             warehouse_id_or_legacy_text(SalesOrder, warehouse),
         )
     )
@@ -37662,7 +37662,7 @@ def sales_status_label(status):
     }.get(status, status or '-')
 
 def sales_shipment_status_label(status):
-    return {'pending': '待发货', 'partial': '部分发货', 'shipped': '已发货'}.get(status, status or '-')
+    return {'pending': '待发货', 'partial': '部分发货', 'shipped': '已发货', 'closed': '已结案'}.get(status, status or '-')
 
 def recalculate_sales_order(order, *, recalculate_amounts=True):
     """重新计算销售订单的金额、税额和发货状态。
@@ -37731,8 +37731,10 @@ def recalculate_sales_order(order, *, recalculate_amounts=True):
         total_included = float(order.total_amount or 0)
     order.shipped_amount = round_to_2_decimals(shipped_amount)
     order.remaining_amount = round_to_2_decimals(total_included - shipped_amount)
-    # SALES-AUDIT-001：partial/shipped 分支同样不得覆盖 cancelled 状态，
-    # 否则「确认→下推草稿→取消订单→完成草稿」会让 cancelled 订单被出库完成静默复活
+    # SALES-AUDIT-001：partial/shipped 分支同样不得覆盖 cancelled 或人工尾差结案状态，
+    # 否则「确认→下推草稿→取消/结案订单→刷新」会让已取消或已结案订单被静默复活
+    if order.status == 'closed' and order.shipment_status == 'closed':
+        return
     if total_quantity <= 0 or shipped_total_qty <= 0:
         order.shipment_status = 'pending'
         if order.status not in ('draft', 'cancelled'):
@@ -38133,7 +38135,7 @@ def api_sales_order_selectable():
         joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit),
     ).filter(
         SalesOrder.status == 'confirmed',
-        SalesOrder.shipment_status != 'shipped',
+        SalesOrder.shipment_status.notin_(['shipped', 'closed']),
     )
     if customer_id:
         query = query.filter(SalesOrder.customer_id == customer_id)

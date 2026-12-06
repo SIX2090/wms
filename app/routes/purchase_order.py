@@ -789,16 +789,19 @@ def register_purchase_order_routes(app):
     @login_required
     def purchase_order_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem,
+        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+                         PurchaseOrder, PurchaseOrderItem,
                          build_purchase_order_execution, get_active_warehouses, get_default_warehouse,
-                         get_recent_operation_logs, purchase_order_status_label)
+                         get_recent_operation_logs, purchase_order_status_label, round_to_2_decimals)
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.purchase_request),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
         ).get_or_404(id)
         item_ids = [item.id for item in order.items]
-        related_query = InOrder.query.outerjoin(InOrderItem, InOrderItem.in_order_id == InOrder.id).filter(
+        related_query = InOrder.query.options(
+            joinedload(InOrder.items),
+        ).outerjoin(InOrderItem, InOrderItem.in_order_id == InOrder.id).filter(
             db.or_(
                 InOrder.source_purchase_order_id == order.id,
                 InOrderItem.source_purchase_order_item_id.in_(item_ids) if item_ids else False,
@@ -810,10 +813,68 @@ def register_purchase_order_routes(app):
         ).all()
         warehouses = get_active_warehouses()
         item_execution = build_purchase_order_execution(order)
+        # 追溯关联采购退货单，汇总已退货与净实收数量
+        in_order_ids = [in_ord.id for in_ord in related_in_orders if in_ord.id]
+        in_item_to_po_item = {}
+        po_items_by_material = {}
+        for po_item in order.items:
+            po_items_by_material.setdefault(po_item.material_id, []).append(po_item.id)
+        for in_ord in related_in_orders:
+            for in_item in (in_ord.items or ()):
+                if in_item.source_purchase_order_item_id in item_ids:
+                    in_item_to_po_item[in_item.id] = in_item.source_purchase_order_item_id
+                else:
+                    cands = po_items_by_material.get(in_item.material_id, [])
+                    if len(cands) == 1:
+                        in_item_to_po_item[in_item.id] = cands[0]
+        in_item_ids = list(in_item_to_po_item.keys())
+        related_return_orders = []
+        if in_order_ids or in_item_ids:
+            ret_conds = []
+            if in_order_ids:
+                ret_conds.append(OutOrder.source_in_order_id.in_(in_order_ids))
+            if in_item_ids:
+                ret_conds.append(OutOrderItem.source_in_order_item_id.in_(in_item_ids))
+            related_return_orders = OutOrder.query.options(
+                joinedload(OutOrder.items),
+            ).outerjoin(OutOrderItem, OutOrderItem.out_order_id == OutOrder.id).filter(
+                OutOrder.business_type == '采购退货',
+                db.or_(*ret_conds),
+            ).distinct().order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
+        returned_qty_by_item = {po_item.id: 0.0 for po_item in order.items}
+        total_returned_qty = 0.0
+        for ret_order in related_return_orders:
+            if ret_order.status != 'completed':
+                continue
+            for ret_item in (ret_order.items or ()):
+                qty = float(ret_item.quantity or 0)
+                if qty <= 0:
+                    continue
+                target_po_item_id = in_item_to_po_item.get(ret_item.source_in_order_item_id)
+                if target_po_item_id is None:
+                    cands = po_items_by_material.get(ret_item.material_id, [])
+                    if len(cands) == 1:
+                        target_po_item_id = cands[0]
+                if target_po_item_id in returned_qty_by_item:
+                    returned_qty_by_item[target_po_item_id] = round_to_2_decimals(
+                        returned_qty_by_item[target_po_item_id] + qty
+                    )
+                total_returned_qty = round_to_2_decimals(total_returned_qty + qty)
+        total_completed_received_qty = round_to_2_decimals(
+            sum(float(item_execution.get(po_item.id, {}).get('completed_quantity', 0) or 0) for po_item in order.items)
+        )
+        purchase_return_summary = {
+            'completed_received_qty': total_completed_received_qty,
+            'returned_qty': total_returned_qty,
+            'net_received_qty': round_to_2_decimals(max(0.0, total_completed_received_qty - total_returned_qty)),
+        }
         return render_template(
             'purchase_order_detail.html',
             order=order,
             related_in_orders=related_in_orders,
+            related_return_orders=related_return_orders,
+            returned_qty_by_item=returned_qty_by_item,
+            purchase_return_summary=purchase_return_summary,
             warehouses=warehouses, default_warehouse=get_default_warehouse(),
             status_label=purchase_order_status_label,
             item_execution=item_execution,

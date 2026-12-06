@@ -84,6 +84,7 @@
                     <option value="pending" {% if filters.shipment_status == 'pending' %}selected{% endif %}>待发货</option>
                     <option value="partial" {% if filters.shipment_status == 'partial' %}selected{% endif %}>部分发货</option>
                     <option value="shipped" {% if filters.shipment_status == 'shipped' %}selected{% endif %}>已发完</option>
+                    <option value="closed" {% if filters.shipment_status == 'closed' %}selected{% endif %}>已结案</option>
                 </select>
             </div>
             <div class="col-md-2">
@@ -170,7 +171,7 @@
                         <td>{{ order.project_name or '-' }}</td>
                         <td>
                             {{ order.delivery_date.strftime('%Y-%m-%d') if order.delivery_date else '-' }}
-                            {% if order.delivery_date and order.delivery_date < today and order.status in ['draft', 'confirmed'] and order.shipment_status != 'shipped' %}
+                            {% if order.delivery_date and order.delivery_date < today and order.status in ['draft', 'confirmed'] and order.shipment_status not in ['shipped', 'closed'] %}
                             <span class="badge bg-danger ms-1">逾期</span>
                             {% endif %}
                         </td>
@@ -206,7 +207,7 @@
                                 <i class="bi bi-check-lg"></i>
                             </button>
                             {% endif %}
-                            {% if order.status == 'confirmed' and order.shipment_status != 'shipped' %}
+                            {% if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                             <button type="button" class="btn btn-sm btn-outline-success" title="生成出库草稿" data-action="createOut" data-id="{{ order.id }}">
                                 <i class="bi bi-box-arrow-up"></i>
                             </button>

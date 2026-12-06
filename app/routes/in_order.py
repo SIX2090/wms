@@ -2672,9 +2672,14 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 return api_error(req_err)
             try:
+                audit_reason = '完成入库单'
+                if force_submit:
+                    ignored_dups = [a.get('existing_order') for a in _check_in_order_anomalies(order) if a.get('existing_order')]
+                    if ignored_dups:
+                        audit_reason = f'完成入库单（人工确认忽略疑似重复提醒：{"、".join(ignored_dups[:3])}）'
                 stage_stock_document_snapshot(
                     order, deleting=False, operation='complete_in_order',
-                    checkpoint=audit_checkpoint, reason='完成入库单',
+                    checkpoint=audit_checkpoint, reason=audit_reason,
                 )
                 db.session.commit()
                 share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()

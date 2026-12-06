@@ -1772,9 +1772,14 @@ def register_out_order_routes(app):
             order.status = 'completed'
             sync_sales_order_shipment(order, quantity_sign=1)
             recalculate_order_total(order)
+            audit_reason = '完成出库单'
+            if force_submit:
+                ignored_dups = [a.get('existing_order') for a in _check_out_order_anomalies(order) if a.get('existing_order')]
+                if ignored_dups:
+                    audit_reason = f'完成出库单（人工确认忽略疑似重复提醒：{"、".join(ignored_dups[:3])}）'
             stage_stock_document_snapshot(
                 order, deleting=False, operation='complete_out_order',
-                checkpoint=audit_checkpoint, reason='完成出库单',
+                checkpoint=audit_checkpoint, reason=audit_reason,
             )
             db.session.commit()
             log_operation(f'完成{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id)
