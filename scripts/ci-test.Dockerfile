@@ -11,7 +11,7 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 COPY source/app/requirements*.txt /opt/requirements/
 RUN pip install --no-cache-dir -r /opt/requirements/requirements-test.txt
 COPY source/tools/browser_checks/package*.json /opt/wms/tools/browser_checks/
-RUN npm ci --prefix /opt/wms/tools/browser_checks --ignore-scripts --no-audit --no-fund
+RUN if [ "$BROWSER" = 1 ]; then npm ci --prefix /opt/wms/tools/browser_checks --ignore-scripts --no-audit --no-fund; fi
 COPY source/ /opt/wms/
 COPY baseline/ /opt/wms-baseline/
 COPY request.json /opt/wms-ci-request.json

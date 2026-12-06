@@ -191,3 +191,42 @@ def test_container_parent_exports_reports_before_preserving_exit_code(tmp_path, 
     monkeypatch.setattr(scope['time'], 'sleep', exported)
     assert entry['main']() == exit_code
     assert len(calls) == 2 and (proof.parent / 'reports-exported').exists()
+
+
+def test_build_image_command_optional_gha_cache_and_validation(tmp_path):
+    build = runner['build_image_command']
+    iid = tmp_path / 'iid'
+    plain = build(tmp_path, iid, False, env={})
+    assert plain[:3] == ['docker', 'build', '--build-arg']
+
+    ro = build(tmp_path, iid, False, env={'WMS_DOCKER_GHA_CACHE_SCOPE': 'ci-python-base', 'WMS_DOCKER_GHA_CACHE_MODE': 'ro'})
+    assert ro[:4] == ['docker', 'buildx', 'build', '--load']
+    assert '--cache-from' in ro and 'type=gha,scope=ci-python-base' in ro
+    assert '--cache-to' not in ro
+
+    rw = build(tmp_path, iid, True, env={'WMS_DOCKER_GHA_CACHE_SCOPE': 'ci-browser', 'WMS_DOCKER_GHA_CACHE_MODE': 'rw'})
+    assert '--cache-to' in rw and 'type=gha,mode=max,scope=ci-browser' in rw
+    assert 'BROWSER=1' in rw
+
+    for bad_env in (
+        {'WMS_DOCKER_GHA_CACHE_SCOPE': 'bad scope!'},
+        {'WMS_DOCKER_GHA_CACHE_SCOPE': 'ci-python-base', 'WMS_DOCKER_GHA_CACHE_MODE': 'write'},
+    ):
+        with pytest.raises(ValueError):
+            build(tmp_path, iid, False, env=bad_env)
+
+
+def test_run_changed_tests_whitelist_and_empty_noop(tmp_path):
+    changed = runpy.run_path(str(ROOT / 'scripts/run_changed_tests.py'))
+    tests_dir = tmp_path / 'tests'
+    tests_dir.mkdir()
+    (tests_dir / 'test_ok.py').write_text('def test_x(): pass\n', encoding='utf-8')
+    (tests_dir / 'verify_skip.py').write_text('', encoding='utf-8')
+    parsed = changed['parse_changed_test_files'](
+        'tests/test_ok.py, ../escape.py, tests/verify_skip.py, tests/test_missing.py, tests/test_ok.py, app/app.py',
+        repo_root=tmp_path,
+    )
+    assert parsed == ['tests/test_ok.py']
+
+    with mock.patch.dict(os.environ, {'WMS_CHANGED_TEST_FILES': ''}, clear=False):
+        assert changed['main']() == 0

@@ -211,26 +211,70 @@ jobs:
           echo "详细日志请查看上方各 step 输出"
 
   # ==========================================================================
-  # Job 2a-2c：主单元测试套件（CI-PERF-2026-09-24 起按片并行）
+  # Job 1b：本次改动测试快速预检（30~45s 内暴露新增/修改测试笔误，不替代全量 8 分片）
   # ==========================================================================
-  # 原单 job 跑全量 362 个 test_*.py（实测 ~180s），在 verify 切成 4 片后
-  # 它成了**新的关键路径**（WMS CI #1230 实测：verify 各片 65–88s、
-  # lint 70s、smoke 33s，而 unit-tests 一步就是 180s）。
-  #
-  # 为什么切片有效、而 `-n 16` 无效（实测数据，非推测）：
-  #   本机 32 核上 `-n 4` = 123s、`-n 16` = 143s（**反而更慢**）→ 套件不是
-  #   CPU 密集，而是 IO 密集（每个测试自己 import app + 建库，2–4s 级）；
-  #   单机加并发只会加剧 IO 争抢。但切成多片后每片独占**一台独立 runner**
-  #   （4 核 VM，互不抢 IO），关键路径变成「全量时间/片数 + 启动开销」。
-  #   实测 1 片（121 文件）= 43.2s / 839 passed，3 片并行预计 ~75s。
-  #
-  # 分片规则与 scripts/run_verify_parallel.py 同款：按 sorted() 序号取模
-  # （`i % shards == shard`），每片均匀混入长短耗时文件，避免某片全是慢文件。
-  # 362 文件 → 121+121+120，不重不漏（离线验算）。
-  #
-  # pytest 参数与原 job **完全一致**（-q -p no:pylama -n 4 --dist loadfile），
-  # 切片只改变"喂给 pytest 的文件集合"，不改变执行方式与隔离模型。
-  # 任一 shard 失败独立亮红（A12：只加强不削弱）。
+  changed-tests:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed test files
+        id: detect
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.before }}"
+          if [ -z "${BASE:-}" ] || [ "${BASE}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE="$(git rev-parse HEAD~1)"
+            else
+              BASE=""
+            fi
+          fi
+          FILES=""
+          if [ -n "${BASE}" ]; then
+            FILES="$(git diff --name-only --diff-filter=ACMR "${BASE}..HEAD" -- 'tests/test_*.py' | paste -sd ',' - || true)"
+          fi
+          echo "WMS_CHANGED_TEST_FILES=${FILES}" >> "$GITHUB_ENV"
+          if [ -n "${FILES}" ]; then
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+            echo "Detected changed unit test files: ${FILES}"
+          else
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+            echo "No changed tests/test_*.py in this push; skipping quick precheck."
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.detect.outputs.has_files == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Changed unit tests quick precheck"
+        if: steps.detect.outputs.has_files == 'true'
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_changed_tests.py
+
+      - name: Upload changed test failure details
+        if: always() && steps.detect.outputs.has_files == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: changed-tests-results
+          path: output/changed-tests.*
+          if-no-files-found: ignore
+
+  # ==========================================================================
+  # Job 2a-2h：主单元测试套件（CI-PERF-2026-12-06 扩至 8 片并行 + 容器层缓存）
+  # ==========================================================================
+  # 2026-09-24 拆 3 片时全仓 362 个 test_*.py；至 2026-12-06 已增长至 1,183 个
+  # 文件 / 6,091 条用例，3 片最慢片达 9m21s。扩至 8 片（每片 ~148 文件），去掉
+  # 宿主机未被容器使用的 pip install，并复用只读 Buildx 基础依赖层缓存，
+  # 全量校验不重不漏、隔离边界不变，总耗时预计从 ~9.5m 压至 ~3m。
   unit-tests-shard-0:
     needs: changes
     if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
@@ -240,40 +284,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
-
-      # 单元测试（BUG-2026-08-16-018 / CI-PERF-2026-09-17 / CI-PERF-2026-09-24）
-      #
-      # 已去掉 --cov=app --cov-report=* --cov-fail-under=0：
-      #   1) `--cov-fail-under=0` 意味着它**不拦任何门槛**，产出的 coverage.xml
-      #      在本 workflow 里也没有任何上传/发布动作，属纯白跑；
-      #   2) 实测覆盖率测量开销占整个主套件的约 70%（526s → 310s）；
-      #   3) 修复类提交在本地都已有等价的测试证据，覆盖率报告不是它们的判据。
-      # 若将来要恢复覆盖率门禁，应拆成独立 job 并把 fail-under 设成真实阈值，
-      # 而不是以 fail-under=0 的形式挂在主套件的关键路径上。
-      #
-      # -n 4 --dist loadfile：按**文件**分发到各 worker，文件内部仍串行执行。
-      # 这样既拿到并行收益，又不改变文件内的执行顺序（历史那批测试间状态污染
-      # 是"文件之间互相污染"，loadfile 保持文件边界，实测与串行零差异）。
-      - name: "Unit tests - shard 0/3 (pytest-xdist -n 4 --dist loadfile)"
+      - name: "Unit tests - shard 0/8 (pytest-xdist -n 4 --dist loadfile)"
         env:
-          VERIFY_TEST_SHARDS: '3'
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
           VERIFY_TEST_SHARD: '0'
           VERIFY_TEST_WORKERS: '4'
         run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
       - name: Upload unit failure details
         if: always()
         uses: actions/upload-artifact@v7
@@ -291,27 +313,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
-
-      - name: "Unit tests - shard 1/3 (pytest-xdist -n 4 --dist loadfile)"
+      - name: "Unit tests - shard 1/8 (pytest-xdist -n 4 --dist loadfile)"
         env:
-          VERIFY_TEST_SHARDS: '3'
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
           VERIFY_TEST_SHARD: '1'
           VERIFY_TEST_WORKERS: '4'
         run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
       - name: Upload unit failure details
         if: always()
         uses: actions/upload-artifact@v7
@@ -329,33 +342,169 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
-
-      - name: "Unit tests - shard 2/3 (pytest-xdist -n 4 --dist loadfile)"
+      - name: "Unit tests - shard 2/8 (pytest-xdist -n 4 --dist loadfile)"
         env:
-          VERIFY_TEST_SHARDS: '3'
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
           VERIFY_TEST_SHARD: '2'
           VERIFY_TEST_WORKERS: '4'
         run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
       - name: Upload unit failure details
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: unit-shard-2-results
           path: output/unit-shard-2.*
+          if-no-files-found: warn
+
+  unit-tests-shard-3:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Unit tests - shard 3/8 (pytest-xdist -n 4 --dist loadfile)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
+          VERIFY_TEST_SHARD: '3'
+          VERIFY_TEST_WORKERS: '4'
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
+      - name: Upload unit failure details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-shard-3-results
+          path: output/unit-shard-3.*
+          if-no-files-found: warn
+
+  unit-tests-shard-4:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Unit tests - shard 4/8 (pytest-xdist -n 4 --dist loadfile)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
+          VERIFY_TEST_SHARD: '4'
+          VERIFY_TEST_WORKERS: '4'
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
+      - name: Upload unit failure details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-shard-4-results
+          path: output/unit-shard-4.*
+          if-no-files-found: warn
+
+  unit-tests-shard-5:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Unit tests - shard 5/8 (pytest-xdist -n 4 --dist loadfile)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
+          VERIFY_TEST_SHARD: '5'
+          VERIFY_TEST_WORKERS: '4'
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
+      - name: Upload unit failure details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-shard-5-results
+          path: output/unit-shard-5.*
+          if-no-files-found: warn
+
+  unit-tests-shard-6:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Unit tests - shard 6/8 (pytest-xdist -n 4 --dist loadfile)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
+          VERIFY_TEST_SHARD: '6'
+          VERIFY_TEST_WORKERS: '4'
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
+      - name: Upload unit failure details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-shard-6-results
+          path: output/unit-shard-6.*
+          if-no-files-found: warn
+
+  unit-tests-shard-7:
+    needs: changes
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: "Unit tests - shard 7/8 (pytest-xdist -n 4 --dist loadfile)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
+          VERIFY_TEST_SHARDS: '8'
+          VERIFY_TEST_SHARD: '7'
+          VERIFY_TEST_WORKERS: '4'
+        run: python3 scripts/run_ci_isolated.py -- python scripts/run_tests_sharded.py
+
+      - name: Upload unit failure details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-shard-7-results
+          path: output/unit-shard-7.*
           if-no-files-found: warn
 
   # ==========================================================================
@@ -379,24 +528,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: "Verify regression - shard 0/4 (BUG-2026-08-16-017)"
         timeout-minutes: 20
         env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
           VERIFY_WORKERS: '4'
           VERIFY_SHARDS: '4'
           VERIFY_SHARD: '0'
@@ -419,24 +558,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: "Verify regression - shard 1/4 (BUG-2026-08-16-017)"
         timeout-minutes: 20
         env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
           VERIFY_WORKERS: '4'
           VERIFY_SHARDS: '4'
           VERIFY_SHARD: '1'
@@ -459,24 +588,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: "Verify regression - shard 2/4 (BUG-2026-08-16-017)"
         timeout-minutes: 20
         env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
           VERIFY_WORKERS: '4'
           VERIFY_SHARDS: '4'
           VERIFY_SHARD: '2'
@@ -499,24 +618,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: "Verify regression - shard 3/4 (BUG-2026-08-16-017)"
         timeout-minutes: 20
         env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: ro
           VERIFY_WORKERS: '4'
           VERIFY_SHARDS: '4'
           VERIFY_SHARD: '3'
@@ -532,7 +641,7 @@ jobs:
           retention-days: 7
 
   # ==========================================================================
-  # Job 4：冒烟测试（与 verify 各片并行，CI-PERF-2026-09-24 起独立）
+  # Job 4：冒烟测试（与 verify 各片并行，兼任 Buildx 基础依赖层缓存写入者）
   # ==========================================================================
   # 原串在 verify 之后（verify 跑完才启服务），现已无数据依赖，拆开并行。
   smoke:
@@ -544,23 +653,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r app/requirements-test.txt
-
-      - name: Create required directories
-        run: |
-          mkdir -p app/logs app/instance app/uploads logs
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       # 冒烟测试：启动 WMS 服务跑 121 项全量冒烟
       - name: "Smoke test (启动服务跑 121 项)"
+        env:
+          WMS_DOCKER_GHA_CACHE_SCOPE: ci-python-base
+          WMS_DOCKER_GHA_CACHE_MODE: rw
         run: python3 scripts/run_ci_isolated.py -- python scripts/run_smoke_in_ci.py
 
       # CI summary
@@ -655,7 +755,7 @@ jobs:
   # The selected branch must finish successfully; skipped/cancelled is never green.
   gate:
     if: ${{ always() }}
-    needs: ["changes", "docs-checks", "lint-and-static", "unit-tests-shard-0", "unit-tests-shard-1", "unit-tests-shard-2", "verify-shard-0", "verify-shard-1", "verify-shard-2", "verify-shard-3", "smoke", "browser-material-entry"]
+    needs: ["changes", "docs-checks", "lint-and-static", "changed-tests", "unit-tests-shard-0", "unit-tests-shard-1", "unit-tests-shard-2", "unit-tests-shard-3", "unit-tests-shard-4", "unit-tests-shard-5", "unit-tests-shard-6", "unit-tests-shard-7", "verify-shard-0", "verify-shard-1", "verify-shard-2", "verify-shard-3", "smoke", "browser-material-entry"]
     runs-on: ubuntu-24.04
     steps:
       - name: Require successful classification and selected checks
@@ -672,7 +772,7 @@ jobs:
               raise SystemExit('Change classification did not succeed')
           docs_only = (os.environ['EVENT_NAME'] == 'push' and os.environ['REF_NAME'] == 'refs/heads/main'
                        and needs['changes'].get('outputs', {}).get('docs_only') == 'true')
-          required = ['docs-checks'] if docs_only else ['lint-and-static', 'unit-tests-shard-0', 'unit-tests-shard-1', 'unit-tests-shard-2', 'verify-shard-0', 'verify-shard-1', 'verify-shard-2', 'verify-shard-3', 'smoke', 'browser-material-entry']
+          required = ['docs-checks'] if docs_only else ['lint-and-static', 'changed-tests', 'unit-tests-shard-0', 'unit-tests-shard-1', 'unit-tests-shard-2', 'unit-tests-shard-3', 'unit-tests-shard-4', 'unit-tests-shard-5', 'unit-tests-shard-6', 'unit-tests-shard-7', 'verify-shard-0', 'verify-shard-1', 'verify-shard-2', 'verify-shard-3', 'smoke', 'browser-material-entry']
           failed = {name: needs.get(name, {}).get('result', 'missing')
                     for name in required if needs.get(name, {}).get('result') != 'success'}
           if failed:

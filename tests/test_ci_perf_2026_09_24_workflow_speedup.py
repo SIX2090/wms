@@ -239,11 +239,11 @@ def test_t6b_ci_keeps_lint_and_unit_tests():
     data = _load(CI)
     jobs = data["jobs"]
     assert "lint-and-static" in jobs, "丢了 lint-and-static job"
-    # CI-PERF-2026-09-24：unit-tests 拆成 3 片（unit-tests-shard-0/1/2），
-    # 校验"主套件仍被完整跑"改为对分片求并集。
+    # CI-PERF-2026-12-06：unit-tests 从 3 片扩至 8 片（unit-tests-shard-0..7），
+    # 校验"主套件仍被完整跑"改为对 8 个分片求并集。
     shard_jobs = [j for j in jobs if re.match(r"unit-tests-shard-\d+$", j)]
-    assert len(shard_jobs) == 3, \
-        f"unit-tests 分片数应为 3，实际 {len(shard_jobs)}：{shard_jobs}"
+    assert len(shard_jobs) == 8, \
+        f"unit-tests 分片数应为 8，实际 {len(shard_jobs)}：{shard_jobs}"
     unit_cmds = " ".join(
         s.get("run", "") for j in shard_jobs for s in jobs[j]["steps"]
     )
@@ -269,7 +269,7 @@ def test_t6c_unit_test_shards_are_complete_and_disjoint():
         for p in glob.glob(str(REPO / "tests" / "test_*.py"))
     )
     assert all_files, "没找到 tests/test_*.py，本用例前提失效"
-    shards = 3
+    shards = 8
     buckets = [
         [f for i, f in enumerate(all_files) if i % shards == s]
         for s in range(shards)
@@ -287,9 +287,9 @@ def test_t6c_unit_test_shards_are_complete_and_disjoint():
         for s in cfg["steps"]:
             env = s.get("env", {})
             if "VERIFY_TEST_SHARD" in env:
-                assert env["VERIFY_TEST_SHARDS"] == "3", f"{j} 的 SHARDS 不是 3"
+                assert env["VERIFY_TEST_SHARDS"] == "8", f"{j} 的 SHARDS 不是 8"
                 seen.add(int(env["VERIFY_TEST_SHARD"]))
-    assert seen == {0, 1, 2}, f"分片序号未覆盖 0..2：{seen}"
+    assert seen == set(range(8)), f"分片序号未覆盖 0..7：{seen}"
 
 
 # ------------------------------------------- T7 AI Verify 覆盖不缩水

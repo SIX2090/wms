@@ -23,7 +23,27 @@ LABEL = 'wms.synthetic.run'
 STATE_MOUNTS = ('/work', '/tmp', '/opt/wms/app/instance', '/opt/wms/app/logs',
                 '/opt/wms/app/backups', '/opt/wms/app/static/uploads', '/opt/wms/output')
 FORWARDED = ('VERIFY_TEST_SHARDS', 'VERIFY_TEST_SHARD', 'VERIFY_TEST_WORKERS',
-             'VERIFY_SHARDS', 'VERIFY_SHARD', 'VERIFY_WORKERS', 'VERIFY_AI_WORKERS', 'AI_LEDGER_ENFORCE')
+             'VERIFY_SHARDS', 'VERIFY_SHARD', 'VERIFY_WORKERS', 'VERIFY_AI_WORKERS',
+             'AI_LEDGER_ENFORCE', 'WMS_CHANGED_TEST_FILES')
+_CACHE_SCOPE_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+
+
+def build_image_command(scratch, iid, browser, env=None):
+    """Build the immutable source image; optionally reuse BuildKit GHA base-layer cache."""
+    source_env = os.environ if env is None else env
+    scope = (source_env.get('WMS_DOCKER_GHA_CACHE_SCOPE') or '').strip()
+    if not scope:
+        return ['docker', 'build', '--build-arg', 'BROWSER=' + str(int(browser)), '--iidfile', str(iid), str(scratch)]
+    if not _CACHE_SCOPE_RE.fullmatch(scope):
+        raise ValueError('invalid Docker cache scope')
+    mode = (source_env.get('WMS_DOCKER_GHA_CACHE_MODE') or 'ro').strip().lower()
+    if mode not in ('ro', 'rw'):
+        raise ValueError('invalid Docker cache mode')
+    cmd = ['docker', 'buildx', 'build', '--load', '--cache-from', f'type=gha,scope={scope}']
+    if mode == 'rw':
+        cmd += ['--cache-to', f'type=gha,mode=max,scope={scope}']
+    cmd += ['--build-arg', 'BROWSER=' + str(int(browser)), '--iidfile', str(iid), str(scratch)]
+    return cmd
 
 
 def run(args, **kwargs):
@@ -161,7 +181,7 @@ def main(argv=None):
         (scratch / 'Dockerfile').write_text(dockerfile)
         iid = scratch / 'image-id'
         browser = command == ['node', 'tests/material_browser_check.cjs']
-        run(['docker', 'build', '--build-arg', 'BROWSER=' + str(int(browser)), '--iidfile', str(iid), str(scratch)])
+        run(build_image_command(scratch, iid, browser))
         image = iid.read_text().strip()
         options = ['docker', 'create', '--label', LABEL + '=' + nonce,
                    '--user', '10001:10001', '--network', 'none', '--read-only',

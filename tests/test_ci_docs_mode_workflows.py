@@ -17,7 +17,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FULL = {
-    'ci': ['lint-and-static', 'unit-tests-shard-0', 'unit-tests-shard-1', 'unit-tests-shard-2',
+    'ci': ['lint-and-static', 'changed-tests',
+           'unit-tests-shard-0', 'unit-tests-shard-1', 'unit-tests-shard-2', 'unit-tests-shard-3',
+           'unit-tests-shard-4', 'unit-tests-shard-5', 'unit-tests-shard-6', 'unit-tests-shard-7',
            'verify-shard-0', 'verify-shard-1', 'verify-shard-2', 'verify-shard-3', 'smoke', 'browser-material-entry'],
     'verify': ['static-checks', 'ai-core'],
     'perf': ['perf'],
@@ -156,7 +158,32 @@ def test_actual_gate_forces_full_for_non_main_push_even_if_output_says_docs(name
     assert run_gate(name, needs, event, ref).returncode != 0
 
 
-FULL_JOB_SNAPSHOTS = {'ci': {'lint-and-static': 'e29a066ab39791082a86d43dd35166f36b9884be44f9832f46c6f41dc3601cfa', 'unit-tests-shard-0': '0a26f1fc07866a57ed15c79d4a93f4d689ea4b0b553c9f838f0c3c192517d8f9', 'unit-tests-shard-1': 'dbc2b587545ac865df0dff025863238f74fd591662e579dfa24f2cb61f2963d6', 'unit-tests-shard-2': 'a175c814841f13c705777a8bd9795189a93fd8de18de10aa464e8f4d69186d4f', 'verify-shard-0': '756f4cd0965ffc090d3b83efa017e5388e50c2e6a788443f62910de45a7f20d8', 'verify-shard-1': '5f672c414cad0f85c77370f8f8eabbe5a5321d19b55a3da9130f946c61f9c219', 'verify-shard-2': '7fe22c8604b138a0f1502b50368e096443d2102a350194914b69d9a4bfd25297', 'verify-shard-3': '9e4d7e9e118b436d95d7a7b2e696e272f275e839bb4d16fa177127612a15b7bc', 'smoke': 'e11741363cf8b8bee6ceb7296ac9b1d53a5043abc3df6881a5ce06967d768f1d'}, 'verify': {'static-checks': 'aeb6c1ab08dae83ce1519272efe117fe27845b9004ab995a33ec9acda8986685', 'ai-core': 'dc9740e367698278609cbaf79f79c64fc0aeb71a7afc22c781a0d5dd1e5471cc'}, 'perf': {'perf': 'c68500bafe6b1f7d3bf444fe69a9c4d0df27eca54c229520c079831394ad2997'}}
+FULL_JOB_SNAPSHOTS = {
+    'ci': {
+        'lint-and-static': 'e29a066ab39791082a86d43dd35166f36b9884be44f9832f46c6f41dc3601cfa',
+        'changed-tests': '9df0e0f0ff130e119e9aaf241ca6098b1042296c85a1e871b30e38ce03c89915',
+        'unit-tests-shard-0': '998f5fd4f6ab67fa882f4e9db57b8ba2fe141d1036980ae637451133f8748581',
+        'unit-tests-shard-1': '7472f52d14be6713e59d52dbfc21d6524c1e0f8ca1bbf752d7da7fb0e9a398a2',
+        'unit-tests-shard-2': '291440ed671c801f099f71dc34c5db695038af5b623e981a707d934d391aa5bd',
+        'unit-tests-shard-3': '835381fd86204c1b96997a6db45f27c3eabb25b4381a357184dc867c79fa7fdb',
+        'unit-tests-shard-4': 'cf585e7a4b96a35feee6613d88bdb5d2b9f548156b183f42e1630ba8c5d8e4d8',
+        'unit-tests-shard-5': '035d14f345ebafc9e615528ea7cfc85f692a94c5811b1e811e5b0efc3e39836e',
+        'unit-tests-shard-6': 'b8d9b347fa9dead4d7286e64684e230ed8ef290dddeaf5d2256b715b3484717d',
+        'unit-tests-shard-7': 'ae5afa939c4a2c19f4cacd98aa96155f80bb34e6432f53dc3bae1ad79d02f1a4',
+        'verify-shard-0': '3436a64ba7cbb34ae77263cf552698cea81bb57435d748abe735db69a0fbdf73',
+        'verify-shard-1': '2b381832c3a4864af66ee4f284ce61826a82c49ba4ad0c843bb93954ffca2ea9',
+        'verify-shard-2': '413f4f371452690783158e6d81b0b3ebc4a6c437b5302c11b02ef878a0e2e36a',
+        'verify-shard-3': 'ed4d2f4725b7d878bf651a93e19bd07edf4c42420c3930d0413c87b6a5215d5c',
+        'smoke': '9cf4d6f97527d4ce35a7d961d354a5f84263a2123d4236b4a2c5e18809359447',
+    },
+    'verify': {
+        'static-checks': 'aeb6c1ab08dae83ce1519272efe117fe27845b9004ab995a33ec9acda8986685',
+        'ai-core': 'dc9740e367698278609cbaf79f79c64fc0aeb71a7afc22c781a0d5dd1e5471cc',
+    },
+    'perf': {
+        'perf': 'c68500bafe6b1f7d3bf444fe69a9c4d0df27eca54c229520c079831394ad2997',
+    },
+}
 
 
 @pytest.mark.parametrize('name', FULL)
@@ -213,9 +240,9 @@ def test_original_full_validation_payloads_are_preserved(name):
 
 @pytest.mark.parametrize('name', ['ci', 'verify'])
 def test_dynamic_validation_commands_require_the_kernel_launcher(name):
-    targets = {'verify_wms_bugs.py', 'ci_check_inventory_identity.py', 'run_tests_sharded.py',
-               'run_verify_parallel.py', 'run_smoke_in_ci.py', 'verify_ai_all.py',
-               'verify_production_readiness.py', 'material_browser_check.cjs'}
+    targets = {'verify_wms_bugs.py', 'ci_check_inventory_identity.py', 'run_changed_tests.py',
+               'run_tests_sharded.py', 'run_verify_parallel.py', 'run_smoke_in_ci.py',
+               'verify_ai_all.py', 'verify_production_readiness.py', 'material_browser_check.cjs'}
     checked = 0
     for job in workflow(name)['jobs'].values():
         for step in job['steps']:
@@ -224,7 +251,7 @@ def test_dynamic_validation_commands_require_the_kernel_launcher(name):
                 assert command.startswith('python3 scripts/run_ci_isolated.py -- '), command
                 assert not step.get('continue-on-error')
                 checked += 1
-    assert checked == (11 if name == 'ci' else 3)
+    assert checked == (17 if name == 'ci' else 3)
 
 
 def test_performance_advisory_never_hides_classifier_or_docs_failure():
