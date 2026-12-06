@@ -1389,7 +1389,6 @@ def register_native_api_routes(app):
         payload = request.get_json(silent=True) or {}
         business_type, bt_error = normalize_mobile_outbound_type(
             payload.get('business_type') or payload.get('type'),
-            allow_legacy_fallback=True,
         )
         if bt_error:
             return api_json_error(bt_error, 400)

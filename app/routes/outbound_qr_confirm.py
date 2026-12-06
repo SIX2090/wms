@@ -224,6 +224,10 @@ def register_outbound_qr_confirm_routes(app):
         cfg = get_outbound_qr_config()
         ttl_seconds = cfg['outbound_qr_ttl_seconds']
         prefix = MOBILE_OUTBOUND_PREFIX_MAP[business_type]
+        try:
+            base_url = resolve_public_confirm_base_url(request.url_root)
+        except ValueError as host_err:
+            return api_json_error(str(host_err), 400)
 
         try:
             activate_native_business_transaction()
@@ -288,7 +292,6 @@ def register_outbound_qr_confirm_routes(app):
             )
             db.session.flush()
 
-            base_url = resolve_public_confirm_base_url(request.url_root)
             confirm_url = f'{base_url}/m/pick-confirm/{plaintext_token}'
             qr_png_base64 = render_qr_png_base64(confirm_url, size=280)
 
@@ -371,6 +374,11 @@ def register_outbound_qr_confirm_routes(app):
             resolve_public_confirm_base_url,
         )
 
+        try:
+            base_url = resolve_public_confirm_base_url(request.url_root)
+        except ValueError as host_err:
+            return api_json_error(str(host_err), 400)
+
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
         try:
@@ -407,7 +415,6 @@ def register_outbound_qr_confirm_routes(app):
                 preset_picker_name=preset_name,
             )
             db.session.flush()
-            base_url = resolve_public_confirm_base_url(request.url_root)
             confirm_url = f'{base_url}/m/pick-confirm/{plaintext_token}'
             qr_png_base64 = render_qr_png_base64(confirm_url, size=280)
             db.session.commit()
@@ -444,6 +451,11 @@ def register_outbound_qr_confirm_routes(app):
         from document_evidence import DocumentEvidence
         from models.documents import OutboundConfirmToken
         from services.web_document_idempotency import begin_native_document_write
+
+        try:
+            base_url = resolve_public_confirm_base_url(request.url_root)
+        except ValueError as host_err:
+            return api_json_error(str(host_err), 400)
 
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
@@ -498,6 +510,7 @@ def register_outbound_qr_confirm_routes(app):
             OutOrderItem,
             User,
             get_request_ip,
+            location_management_enabled,
             validate_inventory_warehouse,
         )
         from models.documents import OutboundConfirmToken
@@ -568,8 +581,19 @@ def register_outbound_qr_confirm_routes(app):
         action_label = '确认出库' if is_other_out else '确认领料'
         total_qty = sum(float(item.quantity or 0) for item in order.items)
 
-        # 已确认状态（GET 或 重复 POST）：幂等展示绿色回执，绝不重复扣库
-        if token_record.status == 'confirmed' or order.status == 'completed':
+        # 已反提交状态：明确提示原确认已失效，不得展示绿色已完成回执
+        if token_record.status == 'reverted':
+            resp = make_response(render_template(
+                'mobile_pick_confirm.html',
+                page_state='expired',
+                page_title=page_title,
+                order=order,
+                error_msg='该出库单已被仓管反提交回草稿，原确认已失效；如需重新确认请让仓管重新生成二维码。',
+            ))
+            return _build_confirm_page_headers(resp)
+
+        # 已确认状态（GET 或 重复 POST）：仅当单据仍为 completed 时幂等展示绿色回执，绝不重复扣库
+        if token_record.status == 'confirmed' and order.status == 'completed':
             resp = make_response(render_template(
                 'mobile_pick_confirm.html',
                 page_state='confirmed',
@@ -580,6 +604,15 @@ def register_outbound_qr_confirm_routes(app):
                 total_qty=total_qty,
                 confirmed_by=token_record.confirmed_by or order.picker or '',
                 confirmed_at=token_record.confirmed_at.strftime('%Y-%m-%d %H:%M:%S') if token_record.confirmed_at else '',
+            ))
+            return _build_confirm_page_headers(resp)
+        if order.status == 'completed':
+            resp = make_response(render_template(
+                'mobile_pick_confirm.html',
+                page_state='expired',
+                page_title=page_title,
+                order=order,
+                error_msg='该出库单已通过其他方式完成过账，本二维码已失效。',
             ))
             return _build_confirm_page_headers(resp)
 
@@ -616,7 +649,8 @@ def register_outbound_qr_confirm_routes(app):
             ))
             return _build_confirm_page_headers(resp)
 
-        # POST：执行确认与原子扣库
+        # POST：记录令牌请求频次并执行确认与原子扣库
+        record_failure(tok_rate_key, 60)
         try:
             form_input = PickConfirmFormInput.model_validate({
                 'confirm_csrf': (request.form.get('confirm_csrf') or '').strip(),
@@ -624,6 +658,7 @@ def register_outbound_qr_confirm_routes(app):
                 'accept_mismatch': request.form.get('accept_mismatch'),
             })
         except ValidationError:
+            record_failure(ip_rate_key, 60)
             resp = make_response(render_template(
                 'mobile_pick_confirm.html',
                 page_state='error',
@@ -633,7 +668,7 @@ def register_outbound_qr_confirm_routes(app):
             return _build_confirm_page_headers(resp)
         submitted_csrf = (form_input.confirm_csrf or form_input.csrf_token or '').strip()
         if not submitted_csrf or not hmac.compare_digest(submitted_csrf, csrf_value):
-            record_failure(tok_rate_key, 60)
+            record_failure(ip_rate_key, 60)
             resp = make_response(render_template(
                 'mobile_pick_confirm.html',
                 page_state='error',
@@ -645,6 +680,7 @@ def register_outbound_qr_confirm_routes(app):
         accept_mismatch = form_input.accept_mismatch == '1'
         identity = evaluate_wechat_confirm_identity(token_record, binding, accept_mismatch=accept_mismatch)
         if not identity['allowed']:
+            record_failure(ip_rate_key, 60)
             remaining = max(0, int((token_record.expires_at - now).total_seconds())) if token_record.expires_at else 0
             resp = make_response(render_template(
                 'mobile_pick_confirm.html',
@@ -660,6 +696,11 @@ def register_outbound_qr_confirm_routes(app):
                 form_error=identity['message'],
             ), 400)
             return _build_confirm_page_headers(resp)
+
+        try:
+            base_url = resolve_public_confirm_base_url(request.url_root)
+        except ValueError as host_err:
+            return api_json_error(str(host_err), 400)
 
         if db.engine.dialect.name == 'sqlite':
             begin_native_document_write()
@@ -683,8 +724,19 @@ def register_outbound_qr_confirm_routes(app):
                 ), 404)
                 return _build_confirm_page_headers(resp)
 
-            # 写锁内二次检查：已确认直接返回绿色回执，保证并发幂等
-            if locked_token.status == 'confirmed' or locked_order.status == 'completed':
+            # 写锁内二次检查：已反提交或已确认分支处理
+            if locked_token.status == 'reverted':
+                db.session.rollback()
+                resp = make_response(render_template(
+                    'mobile_pick_confirm.html',
+                    page_state='expired',
+                    page_title=page_title,
+                    order=locked_order,
+                    error_msg='该出库单已被仓管反提交回草稿，原确认已失效；如需重新确认请让仓管重新生成二维码。',
+                ))
+                return _build_confirm_page_headers(resp)
+
+            if locked_token.status == 'confirmed' and locked_order.status == 'completed':
                 db.session.rollback()
                 resp = make_response(render_template(
                     'mobile_pick_confirm.html',
@@ -696,6 +748,16 @@ def register_outbound_qr_confirm_routes(app):
                     total_qty=sum(float(i.quantity or 0) for i in locked_order.items),
                     confirmed_by=locked_token.confirmed_by or locked_order.picker or '',
                     confirmed_at=locked_token.confirmed_at.strftime('%Y-%m-%d %H:%M:%S') if locked_token.confirmed_at else '',
+                ))
+                return _build_confirm_page_headers(resp)
+            if locked_order.status == 'completed':
+                db.session.rollback()
+                resp = make_response(render_template(
+                    'mobile_pick_confirm.html',
+                    page_state='expired',
+                    page_title=page_title,
+                    order=locked_order,
+                    error_msg='该出库单已通过其他方式完成过账，本二维码已失效。',
                 ))
                 return _build_confirm_page_headers(resp)
 
@@ -721,6 +783,16 @@ def register_outbound_qr_confirm_routes(app):
                     page_title=page_title,
                     error_msg=wh_err or '出库仓库无效或已停用',
                 ), 400)
+                return _build_confirm_page_headers(resp)
+
+            if location_management_enabled() and not (locked_order.location or '').strip():
+                db.session.rollback()
+                resp = make_response(render_template(
+                    'mobile_pick_confirm.html',
+                    page_state='error',
+                    page_title=page_title,
+                    error_msg='系统已启用库位管理，该出库单未填写库位，请联系仓管取消后重新选库位出单。',
+                ), 409)
                 return _build_confirm_page_headers(resp)
 
             from routes.out_order import _out_order_stock_error
@@ -828,13 +900,15 @@ def register_outbound_qr_confirm_routes(app):
                 just_bound=bool(new_cookie_plaintext),
             ))
             if new_cookie_plaintext:
+                forwarded_proto = (request.headers.get('X-Forwarded-Proto') or '').split(',')[0].strip().lower()
+                is_https = bool(request.is_secure or forwarded_proto == 'https')
                 resp.set_cookie(
                     PICKER_DEVICE_COOKIE_NAME,
                     new_cookie_plaintext,
                     max_age=PICKER_DEVICE_COOKIE_MAX_AGE,
                     httponly=True,
                     samesite='Lax',
-                    secure=bool(request.is_secure),
+                    secure=is_https,
                 )
             return _build_confirm_page_headers(resp)
         except OperationalError:

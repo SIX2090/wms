@@ -197,6 +197,8 @@
                             <small class="text-muted d-block">{{ item.confirm_info.confirmed_by }} {{ item.confirm_info.confirmed_at[5:16] if item.confirm_info.confirmed_at else '' }}</small>
                             {% elif item.confirm_info.category == 'direct_fallback' and item.confirm_info.fallback_reason %}
                             <small class="text-muted d-block">{{ item.confirm_info.fallback_reason }}</small>
+                            {% elif item.confirm_info.category == 'reverted' and item.confirm_info.confirmed_by %}
+                            <small class="text-muted d-block">原确认：{{ item.confirm_info.confirmed_by }}</small>
                             {% endif %}
                         </div>
                         {% endif %}

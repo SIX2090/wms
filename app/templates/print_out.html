@@ -58,7 +58,7 @@
         <div class="info-item"><span class="info-label">操作员：</span>{{ order.operator.username if order.operator else '-' }}</div>
         <div class="info-item"><span class="info-label">状　　态：</span>{{ '已完成' if order.status == 'completed' else '待处理' }}</div>
         {% if confirm_info %}
-        <div class="info-item"><span class="info-label">确认方式：</span>{{ confirm_info.label }}{% if confirm_info.category == 'wechat_confirmed' and confirm_info.confirmed_by %}（{{ confirm_info.confirmed_by }} {{ confirm_info.confirmed_at }}）{% elif confirm_info.category == 'direct_fallback' and confirm_info.fallback_reason %}（原因：{{ confirm_info.fallback_reason }}）{% endif %}</div>
+        <div class="info-item"><span class="info-label">确认方式：</span>{{ confirm_info.label }}{% if confirm_info.category == 'wechat_confirmed' and confirm_info.confirmed_by %}（{{ confirm_info.confirmed_by }} {{ confirm_info.confirmed_at }}）{% elif confirm_info.category == 'direct_fallback' and confirm_info.fallback_reason %}（原因：{{ confirm_info.fallback_reason }}）{% elif confirm_info.category == 'reverted' and confirm_info.confirmed_by %}（原确认人：{{ confirm_info.confirmed_by }}）{% endif %}</div>
         {% endif %}
     </div>
 

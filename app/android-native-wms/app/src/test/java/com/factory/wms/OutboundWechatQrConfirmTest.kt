@@ -121,4 +121,40 @@ class OutboundWechatQrConfirmTest {
         assertEquals("张三", status.confirmedBy)
         assertEquals("completed", status.orderStatus)
     }
+
+    @Test
+    fun `ScanEditDraft 持久化活跃扫码会话与直出原因并兼容旧版草稿`() {
+        val draft = com.factory.wms.data.model.ScanEditDraft(
+            lines = listOf(com.factory.wms.data.model.DraftScanLine(ScanLine("M001", 2.0))),
+            warehouse = com.factory.wms.data.model.WarehouseDto(id = 1, code = "WH-A", name = "A仓库"),
+            department = null,
+            employee = null,
+            contractNo = "",
+            outboundBusinessType = "领料单",
+            pendingQrSession = com.factory.wms.data.model.PersistedQrSessionDraft(
+                orderId = 202L,
+                orderNo = "OU202612060009",
+                businessType = "领料单",
+                warehouseLabel = "WH-A A仓库",
+                presetPickerName = "张三",
+                lineCount = 1,
+                totalQuantity = 2.0,
+                qrPngBase64 = "iVBORw0KGgo=",
+                remainingSeconds = 240
+            ),
+            outboundFallbackReason = "未带手机",
+            outboundFallbackDetail = "现场忘记带"
+        )
+        val restored = gson.fromJson(gson.toJson(draft), com.factory.wms.data.model.ScanEditDraft::class.java)
+        assertEquals(202L, restored.pendingQrSession?.orderId)
+        assertEquals("OU202612060009", restored.pendingQrSession?.orderNo)
+        assertEquals("未带手机", restored.outboundFallbackReason)
+        assertEquals("现场忘记带", restored.outboundFallbackDetail)
+
+        val legacyJson = """{"lines":[],"contractNo":"","inboundBusinessType":"采购入库","inboundRemark":""}"""
+        val legacy = gson.fromJson(legacyJson, com.factory.wms.data.model.ScanEditDraft::class.java)
+        assertEquals(null, legacy.pendingQrSession)
+        assertEquals(null, legacy.outboundFallbackReason)
+        assertEquals(null, legacy.outboundFallbackDetail)
+    }
 }

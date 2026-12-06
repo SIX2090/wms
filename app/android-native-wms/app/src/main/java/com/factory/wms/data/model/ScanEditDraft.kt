@@ -10,6 +10,21 @@ data class DraftScanLine(
     val unit: String? = null
 )
 
+data class PersistedQrSessionDraft(
+    val orderId: Long,
+    val orderNo: String? = null,
+    val businessType: String? = null,
+    val purpose: String? = null,
+    val warehouseLabel: String? = null,
+    val presetPickerName: String? = null,
+    val lineCount: Int? = null,
+    val totalQuantity: Double? = null,
+    val qrPngBase64: String? = null,
+    val confirmUrl: String? = null,
+    val expiresAt: String? = null,
+    val remainingSeconds: Int? = null
+)
+
 data class ScanEditDraft(
     val lines: List<DraftScanLine>,
     val warehouse: WarehouseDto?,
@@ -32,4 +47,7 @@ data class ScanEditDraft(
     ,val outboundPurpose: String? = null
     ,val outboundReceiver: String? = null
     ,val inboundPurpose: String? = null
+    ,val pendingQrSession: PersistedQrSessionDraft? = null
+    ,val outboundFallbackReason: String? = null
+    ,val outboundFallbackDetail: String? = null
 )

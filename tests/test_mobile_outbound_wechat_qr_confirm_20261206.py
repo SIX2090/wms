@@ -207,7 +207,8 @@ def test_register_outbound_qr_system_settings(qr_scene):
     from services.outbound_qr_confirm import register_outbound_qr_system_settings
 
     keys = register_outbound_qr_system_settings()
-    assert len(keys) == 4
+    assert len(keys) == 5
+    assert 'wms_public_url' in keys
     for key in keys:
         assert key in wms.SYSTEM_SETTING_DEFINITIONS
     # 幂等再次调用不重复新增分组
@@ -818,13 +819,14 @@ def test_pc_filter_revert_audit_retention_and_employee_unbind(qr_scene):
     print_html = web.get(f"/out_order/{d1['order_id']}/print?format=html").get_data(as_text=True)
     assert '微信已确认' in print_html and '张三' in print_html
 
-    # 反提交领料单：恢复库存且保留历史确认记录不删除
+    # 反提交领料单：恢复库存且保留历史确认记录（状态降级为 reverted，不物理删除）
     stock_before_revert = wms.db.session.get(wms.Material, qr_scene['mat1'].id).stock
     rv = web.post(f"/out_order/{d1['order_id']}/revert")
     assert rv.status_code == 200
     wms.db.session.expire_all()
     assert wms.db.session.get(wms.Material, qr_scene['mat1'].id).stock == stock_before_revert + 6.0
-    assert OutboundConfirmToken.query.filter_by(out_order_id=d1['order_id'], status='confirmed').count() == 1
+    reverted_tok = OutboundConfirmToken.query.filter_by(out_order_id=d1['order_id'], status='reverted').first()
+    assert reverted_tok is not None and reverted_tok.confirmed_by == '张三' and reverted_tok.confirmed_at is not None
 
     # 员工页展示绑定并解绑；解绑后旧微信 Cookie 失效
     emp_html = web.get('/employee').get_data(as_text=True)
@@ -842,3 +844,368 @@ def test_pc_filter_revert_audit_retention_and_employee_unbind(qr_scene):
         headers={'X-Requested-With': 'XMLHttpRequest'},
     )
     assert ub_403.status_code == 403
+
+
+def _make_tiny_jpeg_b64() -> str:
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new('RGB', (16, 16), color=(20, 120, 220)).save(buf, format='JPEG', quality=80)
+    return base64.b64encode(buf.getvalue()).decode('ascii')
+
+
+def test_revert_wechat_confirmed_out_order_downgrades_token_status(qr_scene):
+    """AUD-20261206-01：反提交后降级确认状态，防止改单重审冒充原微信确认背书。"""
+    wms = qr_scene['wms']
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    wx_client = wms.app.test_client()
+    web = wms.app.test_client()
+    _login_web(web, 'qr_wh')
+
+    r = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud01-qr-1'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'employee_id': qr_scene['emp_zhang'].id,
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 2}],
+        },
+    )
+    assert r.status_code == 200
+    draft = r.get_json()['data']
+    token = _extract_token_from_url(draft['confirm_url'])
+
+    g = wx_client.get(f'/m/pick-confirm/{token}')
+    csrf_val = _extract_csrf(g.get_data(as_text=True))
+    p = wx_client.post(f'/m/pick-confirm/{token}', data={'confirm_csrf': csrf_val})
+    assert p.status_code == 200 and '已完成出库确认' in p.get_data(as_text=True)
+
+    # 电脑端反提交回草稿
+    rv = web.post(f"/out_order/{draft['order_id']}/revert")
+    assert rv.status_code == 200
+
+    # 原微信链接不得再渲染绿色「已完成出库确认」
+    old_link = wx_client.get(f'/m/pick-confirm/{token}').get_data(as_text=True)
+    assert '反提交' in old_link and '已完成出库确认' not in old_link
+
+    # wechat_confirmed 筛选不再命中已反提交草稿
+    filtered = web.get('/out_order?confirm_status=wechat_confirmed').get_data(as_text=True)
+    assert draft['order_no'] not in filtered
+
+    # 电脑端直接重新完成（如改数后重审）：详情页和打印页不得再冒充「微信已确认」
+    re_comp = web.post(f"/out_order/{draft['order_id']}/complete?force=1")
+    assert re_comp.status_code == 200
+    detail_html = web.get(f"/out_order/{draft['order_id']}").get_data(as_text=True)
+    assert '原确认已反提交' in detail_html and '微信已确认' not in detail_html
+    print_html = web.get(f"/out_order/{draft['order_id']}/print?format=html").get_data(as_text=True)
+    assert '原确认已反提交' in print_html and '微信已确认' not in print_html
+
+
+def test_pc_delete_and_batch_delete_orders_with_document_evidence(qr_scene):
+    """AUD-20261206-02：带手机取证照的出入库草稿在电脑端单删与批删均不触发 SQLite 外键失败。"""
+    wms = qr_scene['wms']
+    from document_evidence import DocumentEvidence
+
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    web = wms.app.test_client()
+    _login_web(web, 'qr_wh')
+    img_b64 = _make_tiny_jpeg_b64()
+
+    # 1) 带照片的 qr_draft 出库草稿（单删 + 批删）
+    r1 = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud02-out-1'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'evidence': [img_b64],
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    r2 = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud02-out-2'},
+        json={
+            'business_type': '其他出库',
+            'warehouse_code': 'WH-A',
+            'evidence': [img_b64],
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    oid1 = r1.get_json()['data']['order_id']
+    oid2 = r2.get_json()['data']['order_id']
+    assert DocumentEvidence.query.filter_by(out_order_id=oid1).count() == 1
+    assert DocumentEvidence.query.filter_by(out_order_id=oid2).count() == 1
+
+    d_one = web.post(f'/out_order/{oid1}/delete')
+    assert d_one.status_code == 200, d_one.get_data(as_text=True)
+    assert DocumentEvidence.query.filter_by(out_order_id=oid1).count() == 0
+
+    d_batch = web.post('/out_order/batch_delete', json={'ids': [oid2]})
+    assert d_batch.status_code == 200, d_batch.get_data(as_text=True)
+    assert DocumentEvidence.query.filter_by(out_order_id=oid2).count() == 0
+
+    # 2) 带照片的手机生产退料（其他入库 OI）反提交后单删 + 批删
+    ri1 = api.post(
+        '/api/inbound',
+        headers={**headers, 'X-Idempotency-Key': 'aud02-in-1'},
+        json={
+            'business_type': '其他入库',
+            'purpose': '生产退料',
+            'warehouse_code': 'WH-A',
+            'evidence': [img_b64],
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 2}],
+        },
+    )
+    ri2 = api.post(
+        '/api/inbound',
+        headers={**headers, 'X-Idempotency-Key': 'aud02-in-2'},
+        json={
+            'business_type': '其他入库',
+            'purpose': '生产退料',
+            'warehouse_code': 'WH-A',
+            'evidence': [img_b64],
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 2}],
+        },
+    )
+    assert ri1.status_code == 200 and ri2.status_code == 200
+    iid1 = ri1.get_json()['data']['id']
+    iid2 = ri2.get_json()['data']['id']
+    assert DocumentEvidence.query.filter_by(in_order_id=iid1).count() == 1
+    assert DocumentEvidence.query.filter_by(in_order_id=iid2).count() == 1
+
+    assert web.post(f'/in_order/{iid1}/revert').status_code == 200
+    assert web.post(f'/in_order/{iid2}/revert').status_code == 200
+
+    di_one = web.post(f'/in_order/{iid1}/delete')
+    assert di_one.status_code == 200, di_one.get_data(as_text=True)
+    assert DocumentEvidence.query.filter_by(in_order_id=iid1).count() == 0
+
+    di_batch = web.post('/in_order/batch_delete', json={'ids': [iid2]})
+    assert di_batch.status_code == 200, di_batch.get_data(as_text=True)
+    assert DocumentEvidence.query.filter_by(in_order_id=iid2).count() == 0
+
+
+def test_rebind_employee_device_deactivates_previous_device_cookie(qr_scene):
+    """AUD-20261206-05：同一员工换新手机绑定后，旧手机 Cookie 立即失效不再自动认人。"""
+    wms = qr_scene['wms']
+    from models.documents import PickerDeviceBinding
+
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    old_phone = wms.app.test_client()
+    new_phone = wms.app.test_client()
+
+    # 1) 旧手机首次绑定张三
+    r1 = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud05-old'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'employee_id': qr_scene['emp_zhang'].id,
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    tok1 = _extract_token_from_url(r1.get_json()['data']['confirm_url'])
+    csrf1 = _extract_csrf(old_phone.get(f'/m/pick-confirm/{tok1}').get_data(as_text=True))
+    assert old_phone.post(f'/m/pick-confirm/{tok1}', data={'confirm_csrf': csrf1}).status_code == 200
+
+    # 2) 新手机再次当面绑定张三（自动停用旧手机）
+    r2 = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud05-new'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'employee_id': qr_scene['emp_zhang'].id,
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    tok2 = _extract_token_from_url(r2.get_json()['data']['confirm_url'])
+    csrf2 = _extract_csrf(new_phone.get(f'/m/pick-confirm/{tok2}').get_data(as_text=True))
+    assert new_phone.post(f'/m/pick-confirm/{tok2}', data={'confirm_csrf': csrf2}).status_code == 200
+
+    assert PickerDeviceBinding.query.filter_by(employee_id=qr_scene['emp_zhang'].id, is_active=True).count() == 1
+
+    # 3) 生成无预设领料人的二维码：旧手机扫应被阻断，新手机扫仍可自动认人
+    r3 = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud05-check'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    tok3 = _extract_token_from_url(r3.get_json()['data']['confirm_url'])
+    old_html = old_phone.get(f'/m/pick-confirm/{tok3}').get_data(as_text=True)
+    assert '尚未绑定' in old_html
+    new_html = new_phone.get(f'/m/pick-confirm/{tok3}').get_data(as_text=True)
+    assert '已自动识别' in new_html and '张三' in new_html
+
+
+def test_public_confirm_url_blocks_untrusted_host_when_unconfigured(qr_scene, monkeypatch):
+    """AUD-20261206-03：未配 WMS_PUBLIC_URL/wms_public_url 时拒绝外部不可信 Host 头防钓鱼二维码。"""
+    wms = qr_scene['wms']
+    from services.outbound_qr_confirm import resolve_public_confirm_base_url
+
+    monkeypatch.delenv('WMS_PUBLIC_URL', raising=False)
+    wms.set_system_setting('wms_public_url', '')
+    wms.db.session.commit()
+
+    with pytest.raises(ValueError):
+        resolve_public_confirm_base_url('https://evil.example.com/')
+
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    bad_resp = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud03-bad-host', 'Host': 'evil.example.com'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert bad_resp.status_code == 400
+    assert '受信任' in bad_resp.get_json().get('msg', '')
+
+    # 在系统设置配置 wms_public_url 后优先采用配置地址
+    wms.set_system_setting('wms_public_url', 'https://wms.company.local/')
+    wms.db.session.commit()
+    ok_resp = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud03-ok-setting', 'Host': 'evil.example.com'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.get_json()['data']['confirm_url'].startswith('https://wms.company.local/m/pick-confirm/')
+
+
+def test_wechat_confirm_blocks_blank_location_when_location_enabled(qr_scene):
+    """AUD-20261206-07：草稿建于关闭库位时，开启库位管理后微信确认应返回 409 拦截且不扣库存。"""
+    wms = qr_scene['wms']
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    wx_client = wms.app.test_client()
+
+    r = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud07-loc'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'employee_id': qr_scene['emp_zhang'].id,
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 3}],
+        },
+    )
+    assert r.status_code == 200
+    draft = r.get_json()['data']
+    token = _extract_token_from_url(draft['confirm_url'])
+    csrf_val = _extract_csrf(wx_client.get(f'/m/pick-confirm/{token}').get_data(as_text=True))
+
+    stock_before = wms.db.session.get(wms.Material, qr_scene['mat1'].id).stock
+    wms.set_system_setting('location_management_enabled', '1')
+    wms.db.session.commit()
+
+    p = wx_client.post(f'/m/pick-confirm/{token}', data={'confirm_csrf': csrf_val})
+    assert p.status_code == 409
+    assert '库位' in p.get_data(as_text=True)
+    wms.db.session.expire_all()
+    assert wms.db.session.get(wms.Material, qr_scene['mat1'].id).stock == stock_before
+
+
+def test_export_confirm_columns_pc_direct_filter_and_strict_outbound_whitelist(qr_scene):
+    """AUD-20261206-06/07/10：导出末尾追加确认列、pc_direct 排除旧手机单、严格白名单与 POST 限流。"""
+    import io
+    from openpyxl import load_workbook
+    import rate_limit
+
+    wms = qr_scene['wms']
+    api = qr_scene['api_client']
+    headers = qr_scene['headers']
+    web = wms.app.test_client()
+    _login_web(web, 'qr_wh')
+
+    # 1) 严格白名单：拼写变体 sales_outbound 不得静默回落领料单
+    bad_bt = api.post(
+        '/api/outbound',
+        headers={**headers, 'X-Idempotency-Key': 'aud10-bad-bt'},
+        json={
+            'business_type': 'sales_outbound',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert bad_bt.status_code == 400
+
+    # 2) 旧版无 fallback_reason 的手机出库单不被 pc_direct 误归类为电脑端录单
+    legacy_mob = api.post(
+        '/api/outbound',
+        headers={**headers, 'X-Idempotency-Key': 'aud07-legacy-mob'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert legacy_mob.status_code == 200
+    legacy_no = legacy_mob.get_json()['data']['order_no']
+    pc_html = web.get('/out_order?confirm_status=pc_direct').get_data(as_text=True)
+    assert legacy_no not in pc_html
+
+    # 3) 带原因直出单在导出末尾新增「确认方式」「确认详情」列
+    fb_mob = api.post(
+        '/api/outbound',
+        headers={**headers, 'X-Idempotency-Key': 'aud07-fb-exp'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'fallback_reason': '未带手机',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    assert fb_mob.status_code == 200
+    fb_no = fb_mob.get_json()['data']['order_no']
+
+    exp = web.get('/out_order/export?confirm_status=direct_fallback')
+    assert exp.status_code == 200
+    sheet = load_workbook(io.BytesIO(exp.data)).active
+    rows = list(sheet.values)
+    header = list(rows[0])
+    assert header[-2:] == ['确认方式', '确认详情']
+    matched = [dict(zip(header, row)) for row in rows[1:] if row[0] == fb_no]
+    assert len(matched) == 1
+    assert matched[0]['确认方式'] == '未扫码直出'
+    assert '未带手机' in matched[0]['确认详情']
+
+    # 4) AUD-20261206-06：同一 Token 高频 POST 触发 429 限流
+    rate_limit.reset()
+    qr = api.post(
+        '/api/outbound/qr_draft',
+        headers={**headers, 'X-Idempotency-Key': 'aud06-rl'},
+        json={
+            'business_type': '领料单',
+            'warehouse_code': 'WH-A',
+            'lines': [{'material_code': 'M-QR-001', 'quantity': 1}],
+        },
+    )
+    tok = _extract_token_from_url(qr.get_json()['data']['confirm_url'])
+    wx = wms.app.test_client()
+    csrf_val = _extract_csrf(wx.get(f'/m/pick-confirm/{tok}').get_data(as_text=True))
+    statuses = []
+    for _ in range(22):
+        res = wx.post(f'/m/pick-confirm/{tok}', data={'confirm_csrf': csrf_val})
+        statuses.append(res.status_code)
+    assert 429 in statuses
+    rate_limit.reset()

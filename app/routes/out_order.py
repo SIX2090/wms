@@ -482,17 +482,23 @@ def register_out_order_routes(app):
         if confirm_status_filter in ('wechat_confirmed', 'direct_fallback', 'qr_pending', 'pc_direct'):
             from models.documents import OutboundConfirmToken
             if confirm_status_filter == 'wechat_confirmed':
-                query = query.filter(db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                    OutboundConfirmToken.confirm_mode == 'wechat_qr',
-                    OutboundConfirmToken.status == 'confirmed',
-                ))
+                query = query.filter(
+                    OutOrder.status == 'completed',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                        OutboundConfirmToken.status == 'confirmed',
+                    ),
+                )
             elif confirm_status_filter == 'direct_fallback':
-                query = query.filter(db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                    OutboundConfirmToken.confirm_mode == 'direct_fallback',
-                    OutboundConfirmToken.status == 'confirmed',
-                ))
+                query = query.filter(
+                    OutOrder.status == 'completed',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'direct_fallback',
+                        OutboundConfirmToken.status == 'confirmed',
+                    ),
+                )
             elif confirm_status_filter == 'qr_pending':
                 query = query.filter(
                     OutOrder.status == 'pending',
@@ -503,9 +509,19 @@ def register_out_order_routes(app):
                     ),
                 )
             elif confirm_status_filter == 'pc_direct':
-                query = query.filter(~db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                ))
+                query = query.filter(
+                    ~db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                    ),
+                    db.or_(
+                        OutOrder.purpose.is_(None),
+                        ~OutOrder.purpose.in_(('Android原生端提交', 'Android扫码出库', '手机扫码出库')),
+                    ),
+                    db.or_(
+                        OutOrder.business_type.is_(None),
+                        OutOrder.business_type != 'Android扫码出库',
+                    ),
+                )
         else:
             confirm_status_filter = ''
         query = query.order_by(*_out_order_detail_ordering(sort_by, sort_order))
@@ -1819,6 +1835,11 @@ def register_out_order_routes(app):
                         db.session.rollback()
                         return api_error(err or '库存恢复失败')
             order.status = 'pending'
+            from models.documents import OutboundConfirmToken
+            OutboundConfirmToken.query.filter_by(
+                out_order_id=order.id,
+                status='confirmed',
+            ).update({'status': 'reverted'}, synchronize_session=False)
             sync_sales_order_shipment(order, quantity_sign=-1)
             recalculate_order_total(order)
             stage_stock_document_snapshot(
@@ -1868,7 +1889,9 @@ def register_out_order_routes(app):
             StockTransaction.query.filter_by(
                 reference_type='out_order', reference_id=order.id
             ).delete(synchronize_session=False)
+            from document_evidence import DocumentEvidence
             from models.documents import OutboundConfirmToken, PickerDeviceBinding
+            DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
             PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
                 {'first_bound_order_id': None}, synchronize_session=False
             )
@@ -1934,7 +1957,9 @@ def register_out_order_routes(app):
                 StockTransaction.query.filter_by(
                     reference_type='out_order', reference_id=order.id
                 ).delete(synchronize_session=False)
+                from document_evidence import DocumentEvidence
                 from models.documents import OutboundConfirmToken, PickerDeviceBinding
+                DocumentEvidence.query.filter_by(out_order_id=order.id).delete(synchronize_session=False)
                 PickerDeviceBinding.query.filter_by(first_bound_order_id=order.id).update(
                     {'first_bound_order_id': None}, synchronize_session=False
                 )
@@ -2385,7 +2410,7 @@ def register_out_order_routes(app):
         if export_bt not in ('领料单', '其他出库', '销售出库', '采购退货出库'):
             export_bt = ''
         ws.title = _out_order_title(export_bt)
-        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注'])
+        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
         if export_bt:
             query = query.filter(OutOrder.business_type == export_bt)
         else:
@@ -2394,17 +2419,23 @@ def register_out_order_routes(app):
         if export_confirm_status in ('wechat_confirmed', 'direct_fallback', 'qr_pending', 'pc_direct'):
             from models.documents import OutboundConfirmToken
             if export_confirm_status == 'wechat_confirmed':
-                query = query.filter(db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                    OutboundConfirmToken.confirm_mode == 'wechat_qr',
-                    OutboundConfirmToken.status == 'confirmed',
-                ))
+                query = query.filter(
+                    OutOrder.status == 'completed',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'wechat_qr',
+                        OutboundConfirmToken.status == 'confirmed',
+                    ),
+                )
             elif export_confirm_status == 'direct_fallback':
-                query = query.filter(db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                    OutboundConfirmToken.confirm_mode == 'direct_fallback',
-                    OutboundConfirmToken.status == 'confirmed',
-                ))
+                query = query.filter(
+                    OutOrder.status == 'completed',
+                    db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                        OutboundConfirmToken.confirm_mode == 'direct_fallback',
+                        OutboundConfirmToken.status == 'confirmed',
+                    ),
+                )
             elif export_confirm_status == 'qr_pending':
                 query = query.filter(
                     OutOrder.status == 'pending',
@@ -2415,9 +2446,19 @@ def register_out_order_routes(app):
                     ),
                 )
             elif export_confirm_status == 'pc_direct':
-                query = query.filter(~db.exists().where(
-                    OutboundConfirmToken.out_order_id == OutOrder.id,
-                ))
+                query = query.filter(
+                    ~db.exists().where(
+                        OutboundConfirmToken.out_order_id == OutOrder.id,
+                    ),
+                    db.or_(
+                        OutOrder.purpose.is_(None),
+                        ~OutOrder.purpose.in_(('Android原生端提交', 'Android扫码出库', '手机扫码出库')),
+                    ),
+                    db.or_(
+                        OutOrder.business_type.is_(None),
+                        OutOrder.business_type != 'Android扫码出库',
+                    ),
+                )
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
             from app import api_error
@@ -2426,7 +2467,19 @@ def register_out_order_routes(app):
             _warehouse_document_match_clause(OutOrder.warehouse, warehouse))
         query = query.order_by(*_out_order_detail_ordering(sort_by, sort_order))
         rows = query.all()
+        from services.outbound_qr_confirm import load_out_order_confirm_map
+        export_confirm_map = load_out_order_confirm_map([order.id for order, _ in rows])
         for order, item in rows:
+            cinfo = export_confirm_map.get(order.id)
+            confirm_mode_label = cinfo['label'] if cinfo else ''
+            confirm_detail_text = ''
+            if cinfo:
+                if cinfo['category'] == 'wechat_confirmed':
+                    confirm_detail_text = f"{cinfo.get('confirmed_by') or ''} {cinfo.get('confirmed_at') or ''}".strip()
+                elif cinfo['category'] == 'direct_fallback':
+                    confirm_detail_text = cinfo.get('fallback_reason') or ''
+                elif cinfo['category'] == 'reverted':
+                    confirm_detail_text = f"原确认人：{cinfo.get('confirmed_by') or '-'}（已反提交）"
             if item is not None:
                 ws.append([_sanitize_excel_cell(v) for v in [
                     order.order_no,
@@ -2446,7 +2499,9 @@ def register_out_order_routes(app):
                     item.price or 0,
                     item.amount or 0,
                     '未审核/待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                    order.remark or ''
+                    order.remark or '',
+                    confirm_mode_label,
+                    confirm_detail_text,
                 ]])
             else:
                 # 待完成但尚无明细的单据也导出（outerjoin 保留），数量/金额留空
@@ -2459,7 +2514,9 @@ def register_out_order_routes(app):
                     order.warehouse or '',
                     '', '', '', order.contract_no or '', order.project_name or '', '', None, None, None,
                     '未审核/待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                    order.remark or ''
+                    order.remark or '',
+                    confirm_mode_label,
+                    confirm_detail_text,
                 ]])
         output = io.BytesIO()
         wb.save(output)

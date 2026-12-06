@@ -9,10 +9,12 @@ from datetime import datetime, timedelta
 import hashlib
 import hmac
 import io
+import ipaddress
 import os
 import secrets
 from urllib.parse import urlparse
 
+from flask import current_app, has_app_context
 from db import db
 
 PICKER_DEVICE_COOKIE_NAME = 'wms_picker_device'
@@ -27,6 +29,7 @@ MOBILE_OUTBOUND_TYPE_ALIASES = {
     '': '领料单',
     '领料单': '领料单',
     '生产领料': '领料单',
+    'android扫码出库': '领料单',
     'requisition': '领料单',
     'out': '领料单',
     '其他出库': '其他出库',
@@ -70,6 +73,13 @@ OUTBOUND_QR_SETTING_DEFINITIONS = (
         'min': 60,
         'max': 1800,
         'remark': '领料/领用人微信扫码确认二维码的有效时长，默认 300 秒（5 分钟），允许范围 60~1800 秒。',
+    },
+    {
+        'key': 'wms_public_url',
+        'label': '手机扫码确认外部访问地址',
+        'type': 'text',
+        'default': '',
+        'remark': '如 https://wms.example.com 或 http://10.1.0.9:8080；留空时仅允许本机或局域网受信任地址生成确认二维码，防止伪造 Host 钓鱼。',
     },
 )
 
@@ -164,7 +174,7 @@ def normalize_mobile_outbound_type(
     *,
     allow_legacy_fallback: bool = False,
 ) -> tuple[str | None, str | None]:
-    """严格白名单归一化手机端出库业务类型：仅允许 领料单 / 其他出库。"""
+    """严格白名单归一化手机端出库业务类型：仅允许 领料单 / 其他出库（含历史合法别名）。"""
     cleaned = (raw_type or '').strip()
     lowered = cleaned.lower()
     if cleaned in MOBILE_OUTBOUND_FORBIDDEN_TYPES or lowered in MOBILE_OUTBOUND_FORBIDDEN_TYPES:
@@ -172,8 +182,6 @@ def normalize_mobile_outbound_type(
     normalized = MOBILE_OUTBOUND_TYPE_ALIASES.get(lowered) or MOBILE_OUTBOUND_TYPE_ALIASES.get(cleaned)
     if normalized in MOBILE_OUTBOUND_ALLOWED_TYPES:
         return normalized, None
-    if allow_legacy_fallback:
-        return '领料单', None
     return None, f'手机端仅支持「领料单」和「其他出库」，不支持「{cleaned}」'
 
 
@@ -227,22 +235,45 @@ def render_qr_png_base64(content: str, *, size: int = 280) -> str:
     return base64.b64encode(buf.getvalue()).decode('ascii')
 
 
+def _is_trusted_fallback_host(hostname: str | None) -> bool:
+    host = (hostname or '').strip().lower()
+    if not host:
+        return False
+    if host in ('localhost', '127.0.0.1', '::1'):
+        return True
+    if has_app_context():
+        server_name = (current_app.config.get('SERVER_NAME') or '').strip().lower()
+        if server_name:
+            configured_host = server_name.split(':', 1)[0]
+            if host == configured_host:
+                return True
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        return bool(ip_obj.is_private or ip_obj.is_loopback)
+    except ValueError:
+        return False
+
+
 def resolve_public_confirm_base_url(request_root: str) -> str:
-    """解析微信扫码确认链接基地址：WMS_PUBLIC_URL 环境变量 > 系统设置 > 当前请求根地址。"""
+    """解析微信扫码确认链接基地址：WMS_PUBLIC_URL 环境变量 > 系统设置 > 受信任请求根地址。"""
     from app import get_system_setting
 
-    candidates = (
+    explicit_candidates = (
         (os.environ.get('WMS_PUBLIC_URL') or '').strip(),
         (get_system_setting('wms_public_url', '') or '').strip(),
-        (request_root or '').strip(),
     )
-    for raw in candidates:
+    for raw in explicit_candidates:
         if not raw:
             continue
         parsed = urlparse(raw)
         if parsed.scheme in ('http', 'https') and parsed.netloc:
             return raw.rstrip('/')
-    return (request_root or '').rstrip('/')
+
+    fallback = (request_root or '').strip()
+    parsed_fb = urlparse(fallback)
+    if parsed_fb.scheme in ('http', 'https') and parsed_fb.netloc and _is_trusted_fallback_host(parsed_fb.hostname):
+        return fallback.rstrip('/')
+    raise ValueError('当前访问域名未配置为受信任地址，请管理员在系统设置中填写「手机扫码确认外部访问地址」或配置 WMS_PUBLIC_URL')
 
 
 def resolve_picker_device_binding(raw_cookie_token: str | None):
@@ -366,11 +397,15 @@ def evaluate_wechat_confirm_identity(token_record, binding, *, accept_mismatch: 
 
 def load_out_order_confirm_map(order_ids: list[int] | set[int]) -> dict[int, dict]:
     """批量加载出库单最新确认状态映射，避免列表页 N+1 查询。"""
-    from models.documents import OutboundConfirmToken
+    from models.documents import OutOrder, OutboundConfirmToken
 
     clean_ids = sorted({int(oid) for oid in (order_ids or []) if oid})
     if not clean_ids:
         return {}
+    order_status_map = {
+        oid: status
+        for oid, status in db.session.query(OutOrder.id, OutOrder.status).filter(OutOrder.id.in_(clean_ids)).all()
+    }
     rows = (
         OutboundConfirmToken.query
         .filter(OutboundConfirmToken.out_order_id.in_(clean_ids))
@@ -383,9 +418,14 @@ def load_out_order_confirm_map(order_ids: list[int] | set[int]) -> dict[int, dic
         if row.out_order_id in result:
             continue
         effective_status = row.status
+        order_status = order_status_map.get(row.out_order_id, '')
         if row.confirm_mode == 'wechat_qr' and row.status == 'pending' and row.expires_at and row.expires_at < now:
             effective_status = 'expired'
-        if row.confirm_mode == 'wechat_qr' and effective_status == 'confirmed':
+        if effective_status == 'reverted' or (effective_status == 'confirmed' and order_status != 'completed'):
+            category = 'reverted'
+            label = '原确认已反提交'
+            badge = 'secondary'
+        elif row.confirm_mode == 'wechat_qr' and effective_status == 'confirmed':
             category = 'wechat_confirmed'
             label = '微信已确认'
             badge = 'success'
@@ -493,10 +533,17 @@ def bind_picker_device_for_employee(
     first_bound_order_id: int,
     user_agent: str = '',
 ) -> tuple[object, str]:
-    """为员工创建新的微信浏览器设备绑定并返回 (binding, plaintext_cookie_token)。"""
+    """为员工创建新的微信浏览器设备绑定并返回 (binding, plaintext_cookie_token)。
+
+    采用单员工新绑顶替旧绑策略：同一事务内先停用该员工旧活跃设备，防止淘汰旧机继续免选领料。
+    """
     from models.documents import PickerDeviceBinding
 
     now = datetime.now()
+    PickerDeviceBinding.query.filter_by(
+        employee_id=employee.id,
+        is_active=True,
+    ).update({'is_active': False}, synchronize_session=False)
     plaintext_cookie = secrets.token_urlsafe(32)
     binding = PickerDeviceBinding(
         device_token_hash=_sha256_hex(plaintext_cookie),
