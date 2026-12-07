@@ -178,7 +178,12 @@ def register_transfer_routes(app):
                     db.session.add(transfer)
 
             transfer.transfer_no = transfer_no
-            transfer.date = _parse_form_date(data.get('date'), transfer.date if order_id else date.today())
+            from app import is_future_date
+            parsed_transfer_date = _parse_form_date(data.get('date'), transfer.date if order_id else date.today())
+            if is_future_date(parsed_transfer_date):
+                db.session.rollback()
+                return api_error('调拨日期不能晚于今天')
+            transfer.date = parsed_transfer_date
             transfer.from_warehouse = from_warehouse
             transfer.to_warehouse = to_warehouse
             # from_location/to_location 保留为库位字段；未开启库位管理时与仓库相同（历史兼容）
@@ -489,6 +494,10 @@ def register_transfer_routes(app):
             if not ok:
                 return api_error('该调拨单已提交，不能重复操作')
             transfer = locked
+            from app import is_future_date
+            if is_future_date(transfer.date):
+                db.session.rollback()
+                return api_error('调拨日期不能晚于今天')
             if not transfer.items:
                 db.session.rollback()
                 return api_error('调拨单没有明细，无法完成')

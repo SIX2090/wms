@@ -212,7 +212,12 @@ def register_requisition_routes(app):
                     db.session.add(requisition)
 
             requisition.req_no = req_no
-            requisition.date = _parse_form_date(data.get('date'), requisition.date if order_id else date.today())
+            from app import is_future_date
+            parsed_req_date = _parse_form_date(data.get('date'), requisition.date if order_id else date.today())
+            if is_future_date(parsed_req_date):
+                db.session.rollback()
+                return api_error('领料日期不能晚于今天')
+            requisition.date = parsed_req_date
             requisition.bom_id = _clean_int(header.get('bom_id'))
             requisition.production_order = (header.get('production_order') or '').strip()
             requisition.purpose = (header.get('purpose') or '').strip()
@@ -656,6 +661,10 @@ def register_requisition_routes(app):
             if not ok:
                 return api_error('当前工单领料单状态不可完结')
             requisition = locked
+            from app import is_future_date
+            if is_future_date(requisition.date):
+                db.session.rollback()
+                return api_error('领料日期不能晚于今天')
             # BUG-2026-08-05-008：加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃
             if not (requisition.warehouse or '').strip():
                 default_wh = get_default_warehouse()
@@ -1194,6 +1203,36 @@ def register_requisition_routes(app):
         if not issued_by_mat:
             return api_error('原工单领料单无可退物料数量')
 
+        # AUD-017：扣除该领料单历史累计已生成退料量（含草稿与已完成），避免反复退料超发
+        returned_total_by_mat = {}
+        req_return_prefix = f'生产退料：原领料单 {order.req_no}'
+        escaped_req_prefix = req_return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        existing_req_returns = (
+            InOrder.query
+            .options(joinedload(InOrder.items))
+            .filter(
+                InOrder.business_type == '其他入库',
+                InOrder.status.in_(('pending', 'completed')),
+                db.or_(
+                    InOrder.purpose == req_return_prefix,
+                    InOrder.purpose.like(f'{escaped_req_prefix} /%', escape='\\'),
+                    InOrder.purpose.like(f'{escaped_req_prefix} %', escape='\\'),
+                ),
+            )
+            .all()
+        )
+        for ret_ord in existing_req_returns:
+            for ritem in (ret_ord.items or ()):
+                if not ritem.material_id:
+                    continue
+                returned_total_by_mat[ritem.material_id] = round_to_2_decimals(
+                    returned_total_by_mat.get(ritem.material_id, 0.0) + float(ritem.quantity or 0)
+                )
+        returnable_by_mat = {
+            mid: round_to_2_decimals(max(0.0, issued_qty - returned_total_by_mat.get(mid, 0.0)))
+            for mid, issued_qty in issued_by_mat.items()
+        }
+
         draft_lines = []
         if req_payload.items:
             requested_sum = {}
@@ -1204,13 +1243,23 @@ def register_requisition_routes(app):
                     requested_sum.get(row.material_id, 0.0) + float(row.quantity)
                 )
             for mid, qty in requested_sum.items():
-                if qty > issued_by_mat[mid] + 1e-6:
+                max_returnable = returnable_by_mat.get(mid, 0.0)
+                if qty > max_returnable + 1e-6:
                     mat = mat_obj_map.get(mid) or db.session.get(Material, mid)
                     code = mat.code if mat else str(mid)
-                    return api_error(f'物料 {code} 退料数量 {qty:.2f} 超过原领料数量 {issued_by_mat[mid]:.2f}')
+                    already = returned_total_by_mat.get(mid, 0.0)
+                    return api_error(
+                        f'物料 {code} 退料数量 {qty:.2f} 超过剩余可退数量 {max_returnable:.2f}（原领料 {issued_by_mat[mid]:.2f}，已退含草稿 {already:.2f}）'
+                    )
                 draft_lines.append((mid, qty))
         else:
-            draft_lines = list(issued_by_mat.items())
+            draft_lines = [
+                (mid, rem)
+                for mid, rem in returnable_by_mat.items()
+                if rem > 1e-6
+            ]
+            if not draft_lines:
+                return api_error('原工单领料单已全部生成退料单，无剩余可退数量')
 
         order_no = generate_order_no('OI')
         purpose_parts = [f'生产退料：原领料单 {order.req_no}']

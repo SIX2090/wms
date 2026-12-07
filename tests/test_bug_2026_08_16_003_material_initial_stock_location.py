@@ -110,20 +110,20 @@ def test_initial_stock_skips_location_inventory_when_disabled(client):
         assert StockTransaction.query.filter_by(material_id=material.id).count() == 1
 
 
-def test_initial_stock_without_default_warehouse_still_succeeds(client):
-    """无默认仓库：不写库位账、流水 location 为空，但建料成功（兼容旧行为）。"""
+def test_initial_stock_without_default_warehouse_is_rejected(client):
+    """AUD-015：无默认仓库且未指定仓库时，禁止带初始库存建料落 warehouse_id=NULL 孤儿流水。"""
     with app_module.app.app_context():
         Warehouse.query.filter_by(name="主仓").update({"is_default": False})
         db.session.commit()
         set_system_setting("location_management_enabled", "1")
         db.session.commit()
     resp = _add_material(client, "M-INIT-3", "30")
-    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert resp.status_code == 400, resp.get_data(as_text=True)
+    assert resp.get_json().get("status") == "error", resp.get_json()
     with app_module.app.app_context():
-        material = Material.query.filter_by(code="M-INIT-3").first()
-        assert material is not None
-        assert abs((material.stock or 0) - 30) < 1e-6
-        assert LocationInventory.query.filter_by(material_id=material.id).count() == 0
+        assert Material.query.filter_by(code="M-INIT-3").first() is None
+        assert StockTransaction.query.filter(StockTransaction.warehouse_id.is_(None)).count() == 0
+        assert LocationInventory.query.count() == 0
 
 
 def test_location_inventory_failure_rolls_back_material(client, monkeypatch):

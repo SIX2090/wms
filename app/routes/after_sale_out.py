@@ -311,6 +311,9 @@ def register_after_sale_out_routes(app):
             order_date = parse_date_value(data.get('date'), date.today())
             if not order_date:
                 return api_error('日期格式不正确，请重新选择日期')
+            from app import is_future_date
+            if is_future_date(order_date):
+                return api_error('出库日期不能晚于今天')
             customer = (data.get('customer') or '').strip()
             contact = (data.get('contact') or '').strip()
             phone = (data.get('phone') or '').strip()
@@ -524,6 +527,10 @@ def register_after_sale_out_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该售后出库单状态已变化，不能重复完成'}), 409
             order = locked
+            from app import is_future_date
+            if is_future_date(order.date):
+                db.session.rollback()
+                return api_error('出库日期不能晚于今天')
 
             # BUG-2026-08-02-006 修复：售后出库完成时仓库必填校验，与出库单一致。
             # 存量未填仓库的 pending 单据完成时先自动带入默认仓库，无默认仓库才拒绝。

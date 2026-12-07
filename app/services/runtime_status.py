@@ -77,7 +77,7 @@ def initialize_runtime_status(app):
         if not external_operations_paused():
             return None
         path = request.path
-        device_write = path.startswith(('/print_queue/', '/print_agent/')) and request.method != 'GET'
+        device_write = path.startswith(('/print_queue/', '/print_agent/', '/print_routing/')) and request.method != 'GET'
         # 清理预览是带签名的只读选择，保持放行；两条清理 POST 会删记录/图片并改写领取保护。
         share_write = (path in {'/wechat_share/save', '/wechat_share/run', '/wechat_share/run_now',
                                 '/wechat_share/logs/clear', '/wechat_share/logs/cleanup'}

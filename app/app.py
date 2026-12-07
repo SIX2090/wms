@@ -8375,6 +8375,7 @@ def api_subcontract_quick_issue():
 @app.route('/api/subcontract/quick_receive', methods=['POST'])
 @require_role('production')
 @login_required
+@web_document_command_idempotent
 def api_subcontract_quick_receive():
     """Receive subcontract finished goods quickly."""
     if current_user.role not in ['admin', 'production']:
@@ -8383,13 +8384,23 @@ def api_subcontract_quick_receive():
     data = request.get_json(silent=True) or {}
     order_id = data.get('order_id')
     material_id = data.get('material_id')
-    quantity = data.get('quantity', 0)
-    scrap_qty = data.get('scrap_qty', 0)
+    raw_qty = parse_float_value(data.get('quantity'), 0)
+    raw_scrap = parse_float_value(data.get('scrap_qty', data.get('scrap_quantity', 0)), 0)
+    raw_price = parse_float_value(data.get('price'), 0)
 
     if not order_id:
         return api_error('缺少委外单 ID')
     if not material_id:
         return api_error('缺少成品物料 ID')
+    if not math.isfinite(raw_qty) or raw_qty <= 0:
+        return api_error('收货数量必须大于 0')
+    if not math.isfinite(raw_scrap) or raw_scrap < 0:
+        return api_error('报废数量不能为负数')
+    if not math.isfinite(raw_price) or raw_price < 0:
+        return api_error('加工费单价不能为负数')
+
+    quantity = normalize_stock_quantity(raw_qty)
+    scrap_qty = normalize_stock_quantity(raw_scrap)
     if quantity <= 0:
         return api_error('收货数量必须大于 0')
 
@@ -8398,9 +8409,9 @@ def api_subcontract_quick_receive():
         return api_error('委外单不存在，请刷新后重试')
 
     order, lock_ok = _acquire_order_write_lock(
-        SubcontractOrder, order_id, ('pending', 'processing', 'completed'))
+        SubcontractOrder, order_id, ('pending', 'processing'))
     if not lock_ok:
-        return api_error('委外单状态已变化或已被删除，请刷新后重试')
+        return api_error('委外单状态已变化（已完结或已取消），请刷新后重试')
     # P0-BUGFIX: 仓库必填，从父委外单继承（AGENTS.md 规则一）
     warehouse = getattr(order, 'warehouse', '') or ''
     if not warehouse:
@@ -8411,6 +8422,11 @@ def api_subcontract_quick_receive():
     if not wh_ok:
         db.session.rollback()
         return api_error(wh_error)
+
+    location = (data.get('location') or '').strip()
+    if location_management_enabled() and not location:
+        db.session.rollback()
+        return api_error('已开启库位管理，请输入库位')
 
     # 编号与收货同事务；取得写锁后读取当前物料状态。
     receive_no = generate_order_no('SR')
@@ -8423,51 +8439,57 @@ def api_subcontract_quick_receive():
         subcontract_order_id=order_id,
         supplier_id=order.supplier_id,
         warehouse=warehouse,
+        location=location,
         status='completed',
+        total_quantity=quantity,
+        total_scrap=scrap_qty,
         operator_id=current_user.id
     )
     db.session.add(receive)
     db.session.flush()
+    from services.document_stock_audit import stock_document_audit_checkpoint, stage_stock_document_snapshot
+    audit_checkpoint = stock_document_audit_checkpoint(receive, created=True)
 
-    price = round_to_2_decimals(parse_float_value(data.get('price'), 0))
+    price = round_to_2_decimals(raw_price)
     receive_item = SubcontractReceiveItem(
         receive_id=receive.id,
         material_id=material_id,
         quantity=quantity,
         scrap_quantity=scrap_qty,
+        unit_id=material.unit_id,
         price=price,
         amount=round_money_product(quantity, price),
     )
     db.session.add(receive_item)
 
     # P2-3 收敛：三账（①总账 + ③流水 + ②库位账）经唯一入口写入。
-    # BUG-2026-09-20-008 同型第二处：本路由（老 API `/api/subcontract/quick_receive`）
-    # 原仅 `add_stock` 只写①总账+③流水，开启库位管理时**从不写②库位账**——
-    # 与已修的 `api_subcontract_quick_issue`（同文件 L7460）以及网页版
-    # `routes/subcontract.py::quick_receive_subcontract`（batch 4）同根因。
-    # 库位键不显式传入：本路由的 SubcontractReceive 未设 location 字段，
-    # 入口内部回退 `location or _stock_location_from_warehouse(warehouse)`，
-    # 与网页版 `location or warehouse` 口径逐字一致，收发两端不会落在不同库位。
     from services.warehouse_stock_service import apply_stock_delta
     ok, msg = apply_stock_delta(material, quantity,
                                 transaction_type='subcontract_receive',
                                 reference_type='subcontract_receive',
                                 reference_id=receive.id,
-                                warehouse=receive.warehouse)
+                                warehouse=receive.warehouse,
+                                location=location)
     if not ok:
         db.session.rollback()
         return jsonify({'status': 'error', 'msg': msg or '库存增加失败'}), 500
 
     from services.subcontract_receipts import refresh_subcontract_receipts
+    payload = {'status': 'success', 'msg': '收货成功', 'receive_id': receive.id, 'receive_no': receive_no}
     try:
         refresh_subcontract_receipts(order.id)
+        stage_stock_document_snapshot(
+            receive, deleting=False, operation='complete_subcontract_receive', checkpoint=audit_checkpoint,
+            target_name=receive.receive_no, reason='快速委外收货API',
+        )
+        stage_document_response(payload, 200)
         db.session.commit()
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"委外收货失败: {e}")
         return jsonify({'status': 'error', 'msg': '收货失败，请稍后重试'}), 500
     log_operation('委外收货', f'委外收货单：{receive_no}', 'subcontract_receive', receive.id)
-    return jsonify({'status': 'success', 'msg': '收货成功'})
+    return jsonify(payload)
 
 def validate_password_strength(password):
     """Validate password strength rules.
@@ -8863,9 +8885,14 @@ def _init_business_data_keep_users_and_settings(include_master_data=False):
 def _opening_stock_payload_from_request():
     material_id = request.form.get('material_id', type=int)
     warehouse_id = request.form.get('warehouse_id', type=int)
-    # AI-OS-APP-001：支持表单日期，缺省当天
+    # AI-OS-APP-001：支持表单日期，缺省当天；AUD-019 严格校验格式与未来日期
     raw_date = (request.form.get('date') or '').strip()
-    doc_date = _parse_opening_stock_date(raw_date)
+    try:
+        doc_date = _parse_opening_stock_date(raw_date, strict=True)
+    except ValueError as date_err:
+        return None, str(date_err)
+    if is_future_date(doc_date):
+        return None, '期初建账日期不能晚于今天'
     # BUG-2026-08-16-002：期初库位（可选，空则以仓库名作占位行落库位账）
     location = (request.form.get('location') or '').strip()
     try:
@@ -8914,14 +8941,15 @@ def _opening_stock_payload_from_request():
     except (ArithmeticError, ValueError, OverflowError):
         return None, '数量或金额超出可处理范围'
 
-def _parse_opening_stock_date(raw):
-    """解析期初建账日期，非法或缺省返回当天。"""
+def _parse_opening_stock_date(raw, *, strict=False):
+    """解析期初建账日期；strict=True 时对非空非法格式抛 ValueError，否则缺省返回当天。"""
     raw = (raw or '').strip()
     if raw:
         try:
             return datetime.strptime(raw, '%Y-%m-%d').date()
         except (ValueError, TypeError):
-            pass
+            if strict:
+                raise ValueError('建账日期格式不正确，请使用 YYYY-MM-DD')
     return date.today()
 
 def _apply_opening_stock_balance(opening, material, new_quantity, new_price, new_amount, remark,
@@ -9268,6 +9296,14 @@ def _opening_stock_normalize_items(items, Material, Warehouse, normalize_stock_q
                 return None, {'msg': f'第 {index} 行明细标识超出范围', 'code': 400}
 
         raw_date = (item.get('date') or '').strip()
+        item_date = None
+        if raw_date:
+            try:
+                item_date = _parse_opening_stock_date(raw_date, strict=True)
+            except ValueError as date_err:
+                return None, {'msg': f'第 {index} 行{date_err}', 'code': 400}
+            if is_future_date(item_date):
+                return None, {'msg': f'第 {index} 行期初建账日期不能晚于今天', 'code': 400}
         try:
             normalized_items.append({
                 'line_id': line_id,
@@ -9276,7 +9312,7 @@ def _opening_stock_normalize_items(items, Material, Warehouse, normalize_stock_q
                 'material': material,
                 'warehouse': warehouse,
                 # 空表示"跟随单据头日期"，由调用方补；非空则用明细自带日期
-                'date': _parse_opening_stock_date(raw_date) if raw_date else None,
+                'date': item_date,
                 # BUG-2026-08-16-002：期初库位（可选，空则以仓库名占位）
                 'location': ((item.get('location') or '')).strip(),
                 'quantity': normalize_stock_quantity(quantity),
@@ -10024,7 +10060,11 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
                     doc_cond,
                 )).fetchone()
             if dup is not None:
-                new_qty = round_to_2_decimals((dup.quantity or 0) + (row.quantity or 0))
+                # AUD-001：保持 4 位十进制精度，防止截断历史 4 位期初量导致后续回冲校验失败；
+                # 并在删除源期初行前将对应 opening_stock 流水 reference_id 原子改指到目标行 dup.id。
+                new_qty = float((
+                    Decimal(str(dup.quantity or 0)) + Decimal(str(row.quantity or 0))
+                ).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
                 new_amt = round_to_2_decimals((dup.amount or 0) + (row.amount or 0))
                 new_price = (round_to_2_decimals(new_amt / new_qty) if new_qty > 0
                              else round_to_2_decimals(dup.price or row.price or 0))
@@ -10034,6 +10074,14 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
                         amount=new_amt,
                         price=new_price,
                     ))
+                st_tbl = db.metadata.tables.get('stock_transaction')
+                if st_tbl is not None:
+                    db.session.execute(
+                        st_tbl.update().where(
+                            st_tbl.c.reference_type == 'opening_stock',
+                            st_tbl.c.reference_id == row.id,
+                        ).values(reference_id=dup.id, material_id=target.id)
+                    )
                 db.session.execute(os_tbl.delete().where(os_tbl.c.id == row.id))
             else:
                 db.session.execute(
@@ -37739,9 +37787,11 @@ def sync_sales_order_shipment(outbound, quantity_sign=1):
             order = SalesOrder.query.filter_by(order_no=source_match.group(1)).first()
     if not order and not any(item.source_sales_order_item_id for item in outbound.items):
         return None
-    # SALES-AUDIT-001 防御纵深：已取消的销售订单禁止再回写发货进度，
-    # 防止 cancelled 订单通过完成出库草稿被静默复活。
+    # SALES-AUDIT-001 防御纵深：已取消或已结案的销售订单禁止正向回写发货进度，
+    # 防止 cancelled/closed 订单通过完成出库草稿被静默复活或绕过结案继续发货。
     if order and order.status == 'cancelled':
+        return None
+    if order and quantity_sign > 0 and (order.status == 'closed' or order.shipment_status == 'closed'):
         return None
     items_by_material = {}
     if order:
@@ -37762,8 +37812,11 @@ def sync_sales_order_shipment(outbound, quantity_sign=1):
                 sales_item = candidates[0]
         if not sales_item:
             continue
-        # PC-P0-05：多单选单出库表头 order 为 None，逐行必须检查来源销售订单未取消
+        # PC-P0-05：多单选单出库表头 order 为 None，逐行必须检查来源销售订单未取消且正向发货未结案
         if sales_item.sales_order and sales_item.sales_order.status == 'cancelled':
+            continue
+        if (sales_item.sales_order and quantity_sign > 0
+                and (sales_item.sales_order.status == 'closed' or sales_item.sales_order.shipment_status == 'closed')):
             continue
         # SALES-AUDIT-004 / PC-P1-03（2026-11-26 拍板）：全方言（含 SQLite）统一使用可移植
         # CASE + COALESCE 原子回写 shipped_quantity，防止历史 NULL 传播或方言差异。
@@ -37817,6 +37870,8 @@ def sales_outbound_remaining_check(outbound):
             header_order = order
     if header_order and header_order.status == 'cancelled':
         return False, f'销售订单 {header_order.order_no} 已取消，不能完成出库'
+    if header_order and (header_order.status == 'closed' or header_order.shipment_status == 'closed'):
+        return False, f'销售订单 {header_order.order_no} 已结案，不能完成出库'
     if header_order and header_order.status == 'draft':
         return False, f'销售订单 {header_order.order_no} 尚未确认，请先确认后再出库'
     ids = {row.source_sales_order_item_id for row in outbound.items if row.source_sales_order_item_id}
@@ -37858,6 +37913,8 @@ def sales_outbound_remaining_check(outbound):
         source = sources[sid]
         if source.sales_order and source.sales_order.status == 'cancelled':
             return False, f'销售订单 {source.sales_order.order_no} 已取消，不能完成出库'
+        if source.sales_order and (source.sales_order.status == 'closed' or source.sales_order.shipment_status == 'closed'):
+            return False, f'销售订单 {source.sales_order.order_no} 已结案，不能完成出库'
         if source.sales_order and source.sales_order.status == 'draft':
             return False, f'销售订单 {source.sales_order.order_no} 尚未确认，请先确认后再出库'
         remaining = round_to_2_decimals((source.quantity or 0) - (source.shipped_quantity or 0))

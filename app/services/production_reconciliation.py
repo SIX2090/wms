@@ -305,6 +305,7 @@ def build_subcontract_reconciliation(order):
                 'theoretical_consumed_qty': Decimal(0),
                 'has_theoretical': False,
                 'returned_qty': Decimal(0),
+                'pending_returned_qty': Decimal(0),
             }
             mat_map[mid] = row
         return row
@@ -334,26 +335,36 @@ def build_subcontract_reconciliation(order):
             if consumed_sets > 0:
                 row['theoretical_consumed_qty'] += consumed_sets * _to_dec(bitem.quantity)
 
-    # 3. 追溯关联的「委外余料退回」其他入库单
+    # 3. 追溯关联的「委外余料退回」其他入库单（精确匹配或分隔符前缀匹配，防 SC-1 误吞 SC-10）
     return_prefix = f'委外余料退回：原委外单 {order.order_no}'
+    escaped_prefix = return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
     related_return_orders = (
         InOrder.query
         .options(selectinload(InOrder.items).joinedload(InOrderItem.material))
         .filter(
             InOrder.business_type == '其他入库',
-            InOrder.purpose.like(f'{return_prefix}%'),
+            db.or_(
+                InOrder.purpose == return_prefix,
+                InOrder.purpose.like(f'{escaped_prefix} /%', escape='\\'),
+                InOrder.purpose.like(f'{escaped_prefix} %', escape='\\'),
+            ),
         )
         .order_by(InOrder.date.desc(), InOrder.id.desc())
         .all()
     )
     for ret_ord in related_return_orders:
-        if ret_ord.status != 'completed':
-            continue
-        for ritem in (ret_ord.items or ()):
-            if not ritem.material_id:
-                continue
-            row = _ensure_mat(ritem.material, ritem.material_id)
-            row['returned_qty'] += _to_dec(ritem.quantity)
+        if ret_ord.status == 'completed':
+            for ritem in (ret_ord.items or ()):
+                if not ritem.material_id:
+                    continue
+                row = _ensure_mat(ritem.material, ritem.material_id)
+                row['returned_qty'] += _to_dec(ritem.quantity)
+        elif ret_ord.status == 'pending':
+            for ritem in (ret_ord.items or ()):
+                if not ritem.material_id:
+                    continue
+                row = _ensure_mat(ritem.material, ritem.material_id)
+                row['pending_returned_qty'] = row.get('pending_returned_qty', Decimal(0)) + _to_dec(ritem.quantity)
 
     materials = []
     for row in mat_map.values():

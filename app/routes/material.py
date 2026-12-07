@@ -488,22 +488,30 @@ def register_material_routes(app):
                 from app import MaterialImage
                 db.session.add(MaterialImage(material_id=material.id, image=image_path, sort_order=0))
                 sync_material_primary_image(material)
-            # BUG-2026-08-04-009: 新增物料带初始库存时补一条审计流水，保证库存台账/月报
-            # 可追溯（与期初库存调整 opening_stock 语义一致）。仅在有初始库存时记录。
+            # BUG-2026-08-04-009 / AUD-015: 新增物料带初始库存时必须归属有效启用仓库，
+            # 严禁在无显式仓库且无默认仓库时落入 warehouse_id=NULL 孤儿流水。
             if initial_stock and initial_stock > 0:
-                _default_wh = get_default_warehouse()
-                _loc = _default_wh.name if _default_wh else None
+                from app import validate_inventory_warehouse
+                raw_init_wh = (request.form.get('warehouse') or '').strip()
+                raw_init_wh_id = request.form.get('warehouse_id')
+                if raw_init_wh or raw_init_wh_id not in (None, ''):
+                    _target_wh, _wh_err = validate_inventory_warehouse(raw_init_wh, raw_init_wh_id)
+                    if _wh_err or _target_wh is None:
+                        db.session.rollback()
+                        _cleanup_upload_file(image_path)
+                        return api_error(_wh_err or '请选择有效的启用仓库后再填写初始库存')
+                else:
+                    _target_wh = get_default_warehouse()
+                    if _target_wh is None or (_target_wh.status or 'active') != 'active':
+                        db.session.rollback()
+                        _cleanup_upload_file(image_path)
+                        return api_error('请先在仓库管理中设置启用默认仓库（或在新增时指定仓库）后再填写初始库存')
+                _loc = _target_wh.name
                 # P1-7③（2026-09-25）：建账收敛到专用入口 apply_opening_balance。
-                # 语义等价、不是换皮：
-                #   - ①总账不动（Material.stock 在构造时已赋 initial_stock，
-                #     绝不能再走 apply_stock_delta，否则初始库存翻倍）；
-                #   - ③写一条 'opening' 流水（原 add_stock_transaction，参数逐字一致）；
-                #   - ②仅在开库位时写，库位键 (location or '').strip() or 仓库名
-                #     与原 `_loc` 回退口径一致（_default_wh 为空时两者都不写）。
                 ok_open, msg_open = apply_opening_balance(
                     material,
                     initial_stock,
-                    warehouse=_default_wh,
+                    warehouse=_target_wh,
                     location=_loc,
                     reference_type='material_initial',
                     reference_id=material.id,

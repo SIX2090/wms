@@ -2722,7 +2722,7 @@ def register_in_order_routes(app):
                          STOCK_COMPARE_EPSILON, Warehouse, _acquire_order_write_lock,
                          _active_in_order_push_lines, _material_stock_unattributed,
                          _purchase_returned_quantity_by_source_item,
-                         allow_negative_stock, api_error,
+                         allow_negative_stock, api_error, assert_warehouse_active,
                          get_default_warehouse, get_warehouse_stock_quantities,
                          is_stock_sufficient,
                          log_operation,
@@ -2812,6 +2812,12 @@ def register_in_order_routes(app):
             # 在删行触发ORM autoflush前解析真实主键，数字/字符串别名也不能
             # 把同一行同时放进删除和修改；不据客户端原始ID猜行归属。
             active_pushes = _active_in_order_push_lines(order.id)
+            pushed_by_item = {}
+            for _pl in active_pushes.all():
+                if _pl.source_item_id:
+                    pushed_by_item[_pl.source_item_id] = round_to_2_decimals(
+                        pushed_by_item.get(_pl.source_item_id, 0) + float(_pl.pushed_quantity or 0)
+                    )
             returned_by_item = _purchase_returned_quantity_by_source_item([row.id for row in order.items])
             if deleted_items and active_pushes.filter(
                     DocumentPushLine.source_item_id.in_(deleted_items)).first():
@@ -2869,6 +2875,8 @@ def register_in_order_routes(app):
                         return fail(err or '库存回退失败')
                     if item.source_purchase_order_item:
                         source_item = item.source_purchase_order_item
+                        if source_item.purchase_order and source_item.purchase_order.status in ('closed', 'cancelled'):
+                            return fail('来源采购单已关闭或取消，不能删除关联入库明细')
                         reserved = float(source_item.received_quantity or 0)
                         if not _recorded_quantity_matches(reserved, normalize_stock_quantity(reserved)):
                             return fail('历史采购预留数量超过两位精度，无法证明本次释放数量，请先核对原始单据')
@@ -2969,6 +2977,10 @@ def register_in_order_routes(app):
                     )
                     db.session.add(new_item)
                     financial_change = True
+                    # AUD-004：已完成入库单增行前校验原仓仍处于启用状态
+                    wh_active, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
+                    if not wh_active:
+                        return fail(wh_err)
                     # P2-3 收敛：新增明细入账经单点入口。
                     ok, err = apply_stock_delta(
                         material, quantity,
@@ -3017,7 +3029,15 @@ def register_in_order_routes(app):
                             return fail('单价不能小于0')
 
                         qty_diff = new_qty - old_qty
+                        if qty_diff > 0:
+                            wh_active, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
+                            if not wh_active:
+                                return fail(wh_err)
                         if qty_diff < 0:
+                            if order.business_type != '产品入库':
+                                pushed_qty = pushed_by_item.get(item.id, 0)
+                                if pushed_qty > STOCK_COMPARE_EPSILON and pushed_qty - new_qty > STOCK_COMPARE_EPSILON:
+                                    return fail(f'修改后的入库数量 {new_qty:.2f} 小于已下推数量 {pushed_qty:.2f}，请先处理关联下游单据', 409)
                             returned_qty = returned_by_item.get(item.id, 0)
                             if returned_qty > STOCK_COMPARE_EPSILON and returned_qty - new_qty > STOCK_COMPARE_EPSILON:
                                 return fail(f'修改后的入库数量 {new_qty:.2f} 小于已完成采购退货数量 {returned_qty:.2f}，请先反提交对应退货单', 409)
@@ -3041,6 +3061,8 @@ def register_in_order_routes(app):
                                     return fail(f'物料 {item.material.code if item.material else "-"} 库存不足，当前库存：{current_stock:.2f}，需要：{deduct_qty:.2f}')
                         if item.source_purchase_order_item and abs(qty_diff) > STOCK_COMPARE_EPSILON:
                             source_item = item.source_purchase_order_item
+                            if source_item.purchase_order and source_item.purchase_order.status in ('closed', 'cancelled'):
+                                return fail('来源采购单已关闭或取消，不能修改关联入库数量')
                             reserved = float(source_item.received_quantity or 0)
                             if not _recorded_quantity_matches(reserved, normalize_stock_quantity(reserved)):
                                 return fail('历史采购预留数量超过两位精度，无法证明本次调整数量，请先核对原始单据')
@@ -3108,6 +3130,8 @@ def register_in_order_routes(app):
                 row.id: {'material_id': row.material_id, 'qty': float(row.quantity or 0), 'price': float(row.price or 0)}
                 for row in InOrderItem.query.filter_by(in_order_id=id).all()
             }
+            if not after_items:
+                return fail('已完成入库单至少保留一条明细，如需整单取消请先反提交再删除')
             added_rows = [{'item_id': k, **v} for k, v in after_items.items()
                           if k not in before_items]
             removed_rows = [{'item_id': k, **v} for k, v in before_items.items()

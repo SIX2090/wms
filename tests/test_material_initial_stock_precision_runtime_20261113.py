@@ -61,19 +61,27 @@ def test_real_material_create_uses_one_initial_stock_in_three_ledgers(initial_st
     assert w.StockTransaction.query.filter_by(warehouse_id=b.id).count() == 0
 
 
-def test_real_material_without_default_keeps_normalized_quantity_unattributed(initial_stock_scene):
+def test_real_material_without_default_rejects_unattributed_and_accepts_explicit_warehouse(initial_stock_scene):
     client, a, _b = initial_stock_scene
     a.is_default = False
     w.set_system_setting('location_management_enabled', '1')
     w.db.session.commit()
+    resp_reject = client.post('/material/add', data={
+        'code': 'SYN-UNKNOWN', 'name': '合成无默认仓物料', 'stock': '1.005', 'price': '0'})
+    assert resp_reject.status_code == 400 and resp_reject.get_json()['status'] == 'error', resp_reject.get_json()
+    assert w.Material.query.filter_by(code='SYN-UNKNOWN').count() == 0
+    assert w.StockTransaction.query.count() == 0
+
     response = client.post('/material/add', data={
-        'code':'SYN-UNKNOWN', 'name':'合成无默认仓物料', 'stock':'1.005', 'price':'0'})
+        'code': 'SYN-EXPLICIT-WH', 'name': '合成指定仓物料', 'stock': '1.005', 'price': '0',
+        'warehouse_id': str(a.id)})
     assert response.status_code == 200 and response.get_json()['status'] == 'success', response.get_json()
-    material = w.Material.query.filter_by(code='SYN-UNKNOWN').one()
+    material = w.Material.query.filter_by(code='SYN-EXPLICIT-WH').one()
     assert material.stock == 1.01
     txn = w.StockTransaction.query.filter_by(material_id=material.id).one()
-    assert txn.quantity == 1.01 and txn.warehouse_id is None
-    assert w.LocationInventory.query.filter_by(material_id=material.id).count() == 0
+    assert txn.quantity == 1.01 and txn.warehouse_id == a.id
+    locs = w.LocationInventory.query.filter_by(material_id=material.id).all()
+    assert [(row.warehouse_id, row.quantity) for row in locs] == [(a.id, 1.01)]
 
 
 def test_real_material_stock_above_bound_stays_rejected(initial_stock_scene):

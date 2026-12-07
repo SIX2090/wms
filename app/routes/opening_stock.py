@@ -495,7 +495,16 @@ def register_opening_stock_routes(app):
 
                 header_date = data.get('date')
                 if header_date:
-                    doc.date = _parse_opening_stock_date(header_date)
+                    from app import is_future_date
+                    try:
+                        parsed_header_date = _parse_opening_stock_date(header_date, strict=True)
+                    except ValueError as date_err:
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'msg': str(date_err)}), 400
+                    if is_future_date(parsed_header_date):
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'msg': '期初建账日期不能晚于今天'}), 400
+                    doc.date = parsed_header_date
                 header_wh = data.get('warehouse_id')
                 if header_wh not in (None, ''):
                     try:
@@ -699,8 +708,17 @@ def register_opening_stock_routes(app):
             return jsonify({'status': 'error', 'msg': error['msg']}), error['code']
 
         try:
+            from app import is_future_date
             header_date_raw = (data.get('date') or '').strip()
-            header_date = _parse_opening_stock_date(header_date_raw) if header_date_raw else date.today()
+            if header_date_raw:
+                try:
+                    header_date = _parse_opening_stock_date(header_date_raw, strict=True)
+                except ValueError as date_err:
+                    return jsonify({'status': 'error', 'msg': str(date_err)}), 400
+                if is_future_date(header_date):
+                    return jsonify({'status': 'error', 'msg': '期初建账日期不能晚于今天'}), 400
+            else:
+                header_date = date.today()
 
             header_wh = data.get('warehouse_id')
             header_warehouse_id = None
@@ -1152,7 +1170,13 @@ def register_opening_stock_routes(app):
             return jsonify({'status': 'error', 'msg': '请选择建账日期'}), 400
 
         try:
-            new_date = _parse_opening_stock_date(raw)
+            from app import is_future_date
+            try:
+                new_date = _parse_opening_stock_date(raw, strict=True)
+            except ValueError as date_err:
+                return jsonify({'status': 'error', 'msg': str(date_err)}), 400
+            if is_future_date(new_date):
+                return jsonify({'status': 'error', 'msg': '期初建账日期不能晚于今天'}), 400
             doc.date = new_date
             doc.updated_at = datetime.now()
             line_count = 0

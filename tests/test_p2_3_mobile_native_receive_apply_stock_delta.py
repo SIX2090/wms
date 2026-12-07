@@ -222,7 +222,7 @@ def test_quick_receive_api_syncs_location_inventory_when_enabled(client):
     oid = _create_receive_order()
     mid = _material_id()
     resp = client.post("/api/subcontract/quick_receive",
-                       json={"order_id": oid, "material_id": mid, "quantity": 7})
+                       json={"order_id": oid, "material_id": mid, "quantity": 7, "location": WAREHOUSE})
     assert resp.get_json().get("status") == "success", resp.get_json()
     with app_module.app.app_context():
         assert _stock() == 7, "①总账未入账"

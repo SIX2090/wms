@@ -145,7 +145,7 @@ def log_startup_self_check(app, db=None, include_db=False):
 #   启动迁移禁用场景由调用方跳过（schema 本就声明不管理）。
 # ==========================================================================
 
-_SCHEMA_CHECK_OFF = ('1', 'true', 'yes', 'on', 'off')
+_SCHEMA_CHECK_OFF = ('0', 'false', 'no', 'off')
 
 
 def _model_type_family(col_type):
@@ -251,7 +251,7 @@ def schema_diff(app, db, engine=None):
 def verify_schema_or_raise(app, db, engine=None):
     """启动门禁：schema diff 有硬错误即 RuntimeError（阻断启动）并明示差异。
 
-    WMS_SCHEMA_CHECK=off/1/true 可显式关闭（排障逃生门）。
+    WMS_SCHEMA_CHECK=off/0/false 可显式关闭（排障逃生门）。
     engine 可选：指定反射目标库引擎（默认 db.engine），测试/排障用。
     """
     if os.environ.get('WMS_SCHEMA_CHECK', '').strip().lower() in _SCHEMA_CHECK_OFF:

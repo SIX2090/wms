@@ -986,6 +986,8 @@ def register_out_order_routes(app):
                         return jsonify({'status': 'error', 'msg': '来源销售订单不存在'}), 400
                     if source_sales_order.status == 'cancelled':
                         return jsonify({'status': 'error', 'msg': f'销售订单 {source_sales_order.order_no} 已取消，不能创建销售出库'}), 400
+                    if source_sales_order.status == 'closed' or source_sales_order.shipment_status == 'closed':
+                        return jsonify({'status': 'error', 'msg': f'销售订单 {source_sales_order.order_no} 已结案，不能创建销售出库'}), 400
                     if source_sales_order.status == 'draft':
                         return jsonify({'status': 'error', 'msg': f'销售订单 {source_sales_order.order_no} 尚未确认，请先确认后再出库'}), 400
                     if source_sales_order.warehouse_id and source_sales_order.warehouse_id != sales_warehouse.id:

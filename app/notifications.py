@@ -269,25 +269,49 @@ class NotificationManager:
 
 
     def check_inventory_ledgers(self):
-        """记录当日全仓账簿核对结果。同日重跑更新同一条站内通知。"""
-        from app import Notification, db
+        """记录当日全仓账簿核对结果。同日重跑更新同一条站内通知；差异触发高优未读及管理员邮件。"""
+        import html as _html
+        from app import Notification, User, db
         from services.warehouse_stock_service import inventory_reconciliation_summary
 
         title, content = inventory_reconciliation_summary()
+        has_diff = '发现差异' in (title or '')
         now = datetime.now()
         key = {'type': 'inventory_reconciliation', 'target_id': int(now.strftime('%Y%m%d'))}
         try:
             existing = Notification.query.filter_by(**key).update({
-                Notification.title: title, Notification.content: content,
-                Notification.is_read: db.case((Notification.content != content, False), else_=Notification.is_read),
+                Notification.title: title,
+                Notification.content: content,
+                Notification.is_read: False if has_diff else True,
                 Notification.created_at: now,
             }, synchronize_session=False)
             if not existing:
-                db.session.add(Notification(**key, title=title, content=content, created_at=now))
+                db.session.add(Notification(
+                    **key,
+                    title=title,
+                    content=content,
+                    is_read=(not has_diff),
+                    created_at=now,
+                ))
             db.session.commit()
         except Exception:
             db.session.rollback()
             raise
+
+        if has_diff:
+            try:
+                admins = User.query.filter_by(role='admin').all()
+                escaped_content = _html.escape(content or '')
+                html_body = (
+                    f'<h3>⚠️ { _html.escape(title) }</h3>'
+                    f'<p>{escaped_content}</p>'
+                    f'<p>巡检时间：{now.strftime("%Y-%m-%d %H:%M:%S")}</p>'
+                )
+                for admin in admins:
+                    if getattr(admin, 'email', None):
+                        self.send_email(admin.email, f'【紧急账簿告警】{title}', html_body, text_content=content)
+            except Exception as e:
+                logging.getLogger(__name__).error(f'check_inventory_ledgers 发送告警邮件失败: {e}', exc_info=True)
 
 
 # 全局通知管理器实例
@@ -308,11 +332,19 @@ def init_notification_scheduler(app, db, Material, User):
     # 传入会被吞入 **trigger_args 再传给 add_job，与装饰器内部硬编码的 True 位置参数冲突，
     # 报 "got multiple values for argument 'replace_existing'"。因此改用 add_job 直接调用。
     def daily_stock_check():
+        logger = logging.getLogger(__name__)
         with app.app_context():
-            logging.getLogger(__name__).info('执行每日库存检查...')
-            notification_manager.check_low_stock(db, Material, User)
-            notification_manager.check_expiring_materials(db, Material, User)
-            notification_manager.check_inventory_ledgers()
+            logger.info('执行每日库存检查...')
+            for step_name, step_fn in (
+                ('check_low_stock', lambda: notification_manager.check_low_stock(db, Material, User)),
+                ('check_expiring_materials', lambda: notification_manager.check_expiring_materials(db, Material, User)),
+                ('check_inventory_ledgers', lambda: notification_manager.check_inventory_ledgers()),
+            ):
+                try:
+                    step_fn()
+                except Exception as exc:
+                    db.session.rollback()
+                    logger.error(f'daily_stock_check 子任务 {step_name} 失败: {exc}', exc_info=True)
 
     scheduler.add_job(
         daily_stock_check,

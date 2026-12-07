@@ -21,6 +21,8 @@
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明。
 from __future__ import annotations
 
+import math
+
 from pydantic import BaseModel, Field
 from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -303,6 +305,36 @@ def register_subcontract_routes(app):
         if not issued_by_mat:
             return api_error('该委外单尚无已完成的发料记录，无法生成余料退回草稿')
 
+        # AUD-017：扣除历史累计已退回数量（含草稿与已完成），避免反复生成超额退料单
+        returned_total_by_mat = {}
+        return_prefix = f'委外余料退回：原委外单 {order.order_no}'
+        escaped_prefix = return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        existing_return_orders = (
+            InOrder.query
+            .options(selectinload(InOrder.items))
+            .filter(
+                InOrder.business_type == '其他入库',
+                InOrder.status.in_(('pending', 'completed')),
+                db.or_(
+                    InOrder.purpose == return_prefix,
+                    InOrder.purpose.like(f'{escaped_prefix} /%', escape='\\'),
+                    InOrder.purpose.like(f'{escaped_prefix} %', escape='\\'),
+                ),
+            )
+            .all()
+        )
+        for ret_ord in existing_return_orders:
+            for ritem in (ret_ord.items or ()):
+                if not ritem.material_id:
+                    continue
+                returned_total_by_mat[ritem.material_id] = round_to_2_decimals(
+                    returned_total_by_mat.get(ritem.material_id, 0.0) + float(ritem.quantity or 0)
+                )
+        returnable_by_mat = {
+            mid: round_to_2_decimals(max(0.0, issued_qty - returned_total_by_mat.get(mid, 0.0)))
+            for mid, issued_qty in issued_by_mat.items()
+        }
+
         draft_lines = []
         if req_payload.items:
             requested_sum = {}
@@ -313,21 +345,33 @@ def register_subcontract_routes(app):
                     requested_sum.get(row.material_id, 0.0) + float(row.quantity)
                 )
             for mid, qty in requested_sum.items():
-                if qty > issued_by_mat[mid] + 1e-6:
+                max_returnable = returnable_by_mat.get(mid, 0.0)
+                if qty > max_returnable + 1e-6:
                     mat = db.session.get(Material, mid)
                     code = mat.code if mat else str(mid)
-                    return api_error(f'物料 {code} 退回数量 {qty:.2f} 超过累计已发料数量 {issued_by_mat[mid]:.2f}')
+                    already = returned_total_by_mat.get(mid, 0.0)
+                    return api_error(
+                        f'物料 {code} 退回数量 {qty:.2f} 超过剩余可退数量 {max_returnable:.2f}（累计已发 {issued_by_mat[mid]:.2f}，已退含草稿 {already:.2f}）'
+                    )
                 draft_lines.append((mid, qty))
         else:
-            # 优先按计算出的外协在手余料（>0）带出；若无正余料则退回按已发料明细带出供手工调整
+            # 优先按计算出的外协在手余料（>0）且不超过剩余可退量带出；否则按剩余可退量带出
             for row in reconciliation['materials']:
-                if float(row['issued_qty']) <= 0:
+                mid = row['material_id']
+                max_returnable = returnable_by_mat.get(mid, 0.0)
+                if max_returnable <= 1e-6:
                     continue
-                rem = float(row['vendor_remaining_qty'])
+                rem = min(float(row['vendor_remaining_qty']), max_returnable)
                 if rem > 1e-6:
-                    draft_lines.append((row['material_id'], round_to_2_decimals(rem)))
+                    draft_lines.append((mid, round_to_2_decimals(rem)))
             if not draft_lines:
-                draft_lines = [(mid, round_to_2_decimals(qty)) for mid, qty in issued_by_mat.items()]
+                draft_lines = [
+                    (mid, round_to_2_decimals(rem))
+                    for mid, rem in returnable_by_mat.items()
+                    if rem > 1e-6
+                ]
+            if not draft_lines:
+                return api_error('该委外单已发料已全部生成退料单，无剩余可退数量')
 
         order_no = generate_order_no('OI')
         purpose_text = f'委外余料退回：原委外单 {order.order_no}'[:200]
@@ -601,11 +645,11 @@ def register_subcontract_routes(app):
             return api_error('发料数量必须大于 0')
 
         try:
-            # BUG-2026-08-16-020：加写锁后复核状态，防止并发发料/收货竞态改主单状态
+            # BUG-2026-08-16-020 / AUD-005：加写锁后复核状态，已完结/已取消主单禁止继续发料
             order, ok = _acquire_order_write_lock(
-                SubcontractOrder, id, ('pending', 'processing', 'completed'))
+                SubcontractOrder, id, ('pending', 'processing'))
             if not ok:
-                return api_error('委外单状态已变化或已被删除，请刷新后重试')
+                return api_error('委外单已完结、已取消或已被删除，不能继续发料')
 
             # P0-BUGFIX: 仓库必填，从父委外单继承（AGENTS.md 规则一）
             warehouse = getattr(order, 'warehouse', '') or ''
@@ -700,19 +744,25 @@ def register_subcontract_routes(app):
         from services.warehouse_stock_service import apply_stock_delta
         order = SubcontractOrder.query.get_or_404(id)
         material_code = (request.form.get('material_code') or '').strip()
-        quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
-        price = round_to_2_decimals(parse_float_value(request.form.get('price'), 0))
+        raw_qty = parse_float_value(request.form.get('quantity'), 0)
+        raw_price = parse_float_value(request.form.get('price'), 0)
         if not material_code:
             return api_error('请输入产品编码')
+        if not math.isfinite(raw_qty) or raw_qty <= 0:
+            return api_error('收货数量必须大于 0')
+        if not math.isfinite(raw_price) or raw_price < 0:
+            return api_error('加工费单价不能为负数')
+        quantity = round_to_2_decimals(raw_qty)
+        price = round_to_2_decimals(raw_price)
         if quantity <= 0:
             return api_error('收货数量必须大于 0')
 
         try:
-            # BUG-2026-08-16-020：加写锁后复核状态，防止并发发料/收货竞态改主单状态
+            # BUG-2026-08-16-020 / AUD-005：加写锁后复核状态，已完结/已取消主单禁止继续收货
             order, ok = _acquire_order_write_lock(
-                SubcontractOrder, id, ('pending', 'processing', 'completed'))
+                SubcontractOrder, id, ('pending', 'processing'))
             if not ok:
-                return api_error('委外单状态已变化或已被删除，请刷新后重试')
+                return api_error('委外单已完结、已取消或已被删除，不能继续收货')
 
             # P0-BUGFIX: 仓库必填，从父委外单继承（AGENTS.md 规则一）
             warehouse = getattr(order, 'warehouse', '') or ''
@@ -1470,6 +1520,8 @@ def register_subcontract_routes(app):
             subcontract_order = SubcontractOrder.query.get(int(subcontract_order_id))
             if not subcontract_order:
                 return api_error('委外加工单不存在')
+            if subcontract_order.status not in ('pending', 'processing'):
+                return api_error('委外加工单已完结或已取消，不能新增发料单')
 
             # P0-BUGFIX: 仓库必填，优先从父委外单继承（AGENTS.md 规则一）
             # P1-6（2026-09-25）：同时收 warehouse_id（ID 优先）与 warehouse 名称（旧客户端兜底）
@@ -1725,6 +1777,12 @@ def register_subcontract_routes(app):
             if not ok:
                 return api_error('该委外发料单已提交，不能重复操作')
             issue = locked
+            if issue.subcontract_order_id:
+                from app import SubcontractOrder
+                parent_order = SubcontractOrder.query.filter_by(id=issue.subcontract_order_id).with_for_update().first()
+                if not parent_order or parent_order.status not in ('pending', 'processing'):
+                    db.session.rollback()
+                    return api_error('关联委外加工单已完结、已取消或不存在，不能完成发料')
             location_error = _complete_subcontract_location(issue)
             if location_error:
                 db.session.rollback()
@@ -1813,6 +1871,12 @@ def register_subcontract_routes(app):
             if not ok:
                 return api_error('该委外发料单已反提交，不能重复操作')
             issue = locked
+            if issue.subcontract_order_id:
+                from app import SubcontractOrder
+                parent_order = SubcontractOrder.query.filter_by(id=issue.subcontract_order_id).with_for_update().first()
+                if parent_order and parent_order.status in ('completed', 'cancelled'):
+                    db.session.rollback()
+                    return api_error('关联委外加工单已完结或已取消，不能反提交发料单')
             audit_checkpoint = stock_document_audit_checkpoint(issue)
             recorded_result = _reverse_recorded_order_stock(issue)
             if recorded_result is not None and not recorded_result[0]:
@@ -2199,6 +2263,8 @@ def register_subcontract_routes(app):
             subcontract_order = SubcontractOrder.query.get(int(subcontract_order_id))
             if not subcontract_order:
                 return api_error('委外加工单不存在')
+            if subcontract_order.status not in ('pending', 'processing'):
+                return api_error('委外加工单已完结或已取消，不能新增收货单')
 
             # P0-BUGFIX: 仓库必填，优先从父委外单继承（AGENTS.md 规则一）
             # P1-6（2026-09-25）：同时收 warehouse_id（ID 优先）与 warehouse 名称（旧客户端兜底）
@@ -2247,12 +2313,24 @@ def register_subcontract_routes(app):
             total_quantity = 0
             total_scrap = 0
             for idx, material_id in enumerate(material_ids):
-                quantity = round_to_2_decimals(parse_float_value(quantities[idx] if idx < len(quantities) else None, 0))
-                scrap_quantity = round_to_2_decimals(parse_float_value(scrap_quantities[idx] if idx < len(scrap_quantities) else None, 0))
-                price = round_to_2_decimals(parse_float_value(prices[idx] if idx < len(prices) else None, 0))
+                raw_qty = parse_float_value(quantities[idx] if idx < len(quantities) else None, 0)
+                raw_scrap = parse_float_value(scrap_quantities[idx] if idx < len(scrap_quantities) else None, 0)
+                raw_price = parse_float_value(prices[idx] if idx < len(prices) else None, 0)
                 material_code = (material_codes[idx] if idx < len(material_codes) else '').strip()
-                if (not material_id and not material_code) or quantity <= 0:
+                if (not material_id and not material_code) or (math.isfinite(raw_qty) and raw_qty <= 0):
                     continue
+                if not math.isfinite(raw_qty) or raw_qty <= 0:
+                    db.session.rollback()
+                    return api_error('收货数量必须大于 0')
+                if not math.isfinite(raw_scrap) or raw_scrap < 0:
+                    db.session.rollback()
+                    return api_error('报废数量不能为负数')
+                if not math.isfinite(raw_price) or raw_price < 0:
+                    db.session.rollback()
+                    return api_error('加工费单价不能为负数')
+                quantity = round_to_2_decimals(raw_qty)
+                scrap_quantity = round_to_2_decimals(raw_scrap)
+                price = round_to_2_decimals(raw_price)
                 material = None
                 if material_id:
                     try:
@@ -2399,14 +2477,28 @@ def register_subcontract_routes(app):
         receive = SubcontractReceive.query.get_or_404(id)
         if receive.status != 'pending':
             return api_error('只有待收货状态可以添加明细')
+        if receive.subcontract_order_id:
+            from app import SubcontractOrder
+            parent_order = db.session.get(SubcontractOrder, receive.subcontract_order_id)
+            if not parent_order or parent_order.status not in ('pending', 'processing'):
+                return api_error('关联委外加工单已完结或已取消，不能添加收货明细')
         
         try:
             material_code = (request.form.get('material_code') or '').strip()
-            quantity = parse_float_value(request.form.get('quantity'), 0)
-            scrap_quantity = parse_float_value(request.form.get('scrap_quantity'), 0)
+            raw_qty = parse_float_value(request.form.get('quantity'), 0)
+            raw_scrap = parse_float_value(request.form.get('scrap_quantity'), 0)
+            raw_price = parse_float_value(request.form.get('price'), 0)
 
             if not material_code:
                 return api_error('请选择物料')
+            if not math.isfinite(raw_qty) or raw_qty <= 0:
+                return api_error('收货数量必须大于0')
+            if not math.isfinite(raw_scrap) or raw_scrap < 0:
+                return api_error('报废数量不能为负数')
+            if not math.isfinite(raw_price) or raw_price < 0:
+                return api_error('加工费单价不能为负数')
+            quantity = round_to_2_decimals(raw_qty)
+            scrap_quantity = round_to_2_decimals(raw_scrap)
             if quantity <= 0:
                 return api_error('收货数量必须大于0')
             
@@ -2415,7 +2507,7 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error(f'物料 {material_code} 已停用，不能收货' if material else f'物料 {material_code} 不存在')
 
-            price = round_to_2_decimals(parse_float_value(request.form.get('price'), 0))
+            price = round_to_2_decimals(raw_price)
             item = SubcontractReceiveItem(
                 receive_id=id,
                 material_id=material.id,
@@ -2465,6 +2557,12 @@ def register_subcontract_routes(app):
             if not ok:
                 return api_error('该委外收货单已提交，不能重复操作')
             receive = locked
+            if receive.subcontract_order_id:
+                from app import SubcontractOrder
+                parent_order = SubcontractOrder.query.filter_by(id=receive.subcontract_order_id).with_for_update().first()
+                if not parent_order or parent_order.status not in ('pending', 'processing'):
+                    db.session.rollback()
+                    return api_error('关联委外加工单已完结、已取消或不存在，不能完成收货')
             if not getattr(receive, 'warehouse', ''):
                 db.session.rollback()
                 return api_error('收货单未指定仓库，无法完成')
@@ -2487,6 +2585,12 @@ def register_subcontract_routes(app):
                 if not item.material or item.material.status == 'inactive':
                     db.session.rollback()
                     return api_error(f'物料 {item.material.code} 已停用，不能收货' if item.material else '收货物料不存在')
+                if (item.scrap_quantity or 0) < 0:
+                    db.session.rollback()
+                    return api_error('收货明细报废数量不能为负数')
+                if (item.price or 0) < 0:
+                    db.session.rollback()
+                    return api_error('收货明细加工费单价不能为负数')
                 # P2-3 收敛：与 quick_receive_subcontract 对称，经单点入口
                 # （库位同步由入口内部完成，库位键与存量逐字一致）。
                 ok, err = apply_stock_delta(

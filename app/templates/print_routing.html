@@ -6,10 +6,10 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h2><i class="bi bi-pc-display"></i> 打印工作台路由</h2>
         <div class="d-flex gap-2">
-            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#wsAddModal">
+            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#wsAddModal"{% if runtime_external_paused %} disabled{% endif %}>
                 <i class="bi bi-plus-lg"></i> 新增工作站
             </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#ruleAddModal" onclick="prepareRuleModal()">
+            <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#ruleAddModal" onclick="prepareRuleModal()"{% if runtime_external_paused %} disabled{% endif %}>
                 <i class="bi bi-diagram-3"></i> 新增路由规则
             </button>
             <a href="/print_routing/download_agent" class="btn btn-outline-success btn-sm">
@@ -61,7 +61,7 @@
                         </div>
                     </div>
                     <div class="d-flex justify-content-end mb-1">
-                        <button class="btn btn-outline-success btn-sm py-0 px-2" onclick='openAddPrinter({{ ws.id }}, {{ ws.code | tojson }})'>
+                        <button class="btn btn-outline-success btn-sm py-0 px-2" onclick='openAddPrinter({{ ws.id }}, {{ ws.code | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>
                             <i class="bi bi-plus-lg"></i> 新增打印机
                         </button>
                     </div>
@@ -83,10 +83,10 @@
                                 </td>
                                 <td>{{ '是' if p.enabled else '否' }}</td>
                                 <td>
-                                    <button class="btn btn-outline-primary btn-sm py-0 px-1" onclick='editPrinter({{ ws.id }}, {{ p.id }}, {{ p.system_name | tojson }}, {{ p.display_name | tojson }}, {{ p.printer_type | tojson }}, {{ 1 if p.enabled else 0 }})'>
+                                    <button class="btn btn-outline-primary btn-sm py-0 px-1" onclick='editPrinter({{ ws.id }}, {{ p.id }}, {{ p.system_name | tojson }}, {{ p.display_name | tojson }}, {{ p.printer_type | tojson }}, {{ 1 if p.enabled else 0 }})'{% if runtime_external_paused %} disabled{% endif %}>
                                         编辑
                                     </button>
-                                    <button class="btn btn-outline-danger btn-sm py-0 px-1" onclick='deletePrinter({{ p.id }}, {{ p.display_name | tojson }})'>删</button>
+                                    <button class="btn btn-outline-danger btn-sm py-0 px-1" onclick='deletePrinter({{ p.id }}, {{ p.display_name | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>删</button>
                                 </td>
                             </tr>
                             {% else %}
@@ -96,10 +96,10 @@
                     </table>
                 </div>
                 <div class="card-footer text-end py-1">
-                    <button class="btn btn-outline-primary btn-sm" onclick='editWs({{ ws.id }}, {{ ws.name | tojson }}, {{ ws.warehouse_id | tojson }}, {{ ws.enabled | tojson }})'>编辑</button>
-                    <button class="btn btn-outline-warning btn-sm" onclick="resetToken({{ ws.id }})">重置令牌</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick='editWs({{ ws.id }}, {{ ws.name | tojson }}, {{ ws.warehouse_id | tojson }}, {{ ws.enabled | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>编辑</button>
+                    <button class="btn btn-outline-warning btn-sm" onclick="resetToken({{ ws.id }})"{% if runtime_external_paused %} disabled{% endif %}>重置令牌</button>
                     <a href="/print_routing/download_agent?ws={{ ws.code | urlencode }}" class="btn btn-outline-success btn-sm">下载代理(含令牌)</a>
-                    <button class="btn btn-outline-danger btn-sm" onclick='deleteWs({{ ws.id }}, {{ ws.code | tojson }})'>删除</button>
+                    <button class="btn btn-outline-danger btn-sm" onclick='deleteWs({{ ws.id }}, {{ ws.code | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>删除</button>
                 </div>
             </div>
         </div>
@@ -131,8 +131,8 @@
                         <td>{{ '是' if r.enabled else '否' }}</td>
                         <td>
                             <button class="btn btn-outline-primary btn-sm py-0 px-1"
-                                    onclick='editRule({{ r.id }}, {{ r.name | tojson }}, {{ r.business_event | tojson }}, {{ r.warehouse_id | tojson }}, {{ r.workstation_id | tojson }}, {{ r.printer_id | tojson }}, {{ r.priority }}, {{ r.enabled | tojson }})'>编辑</button>
-                            <button class="btn btn-outline-danger btn-sm py-0 px-1" onclick='deleteRule({{ r.id }}, {{ r.name | tojson }})'>删除</button>
+                                    onclick='editRule({{ r.id }}, {{ r.name | tojson }}, {{ r.business_event | tojson }}, {{ r.warehouse_id | tojson }}, {{ r.workstation_id | tojson }}, {{ r.printer_id | tojson }}, {{ r.priority }}, {{ r.enabled | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>编辑</button>
+                            <button class="btn btn-outline-danger btn-sm py-0 px-1" onclick='deleteRule({{ r.id }}, {{ r.name | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>删除</button>
                         </td>
                     </tr>
                     {% else %}
@@ -170,7 +170,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="addWs()">创建</button>
+                <button type="button" class="btn btn-primary" onclick="addWs()"{% if runtime_external_paused %} disabled{% endif %}>创建</button>
             </div>
         </div>
     </div>
@@ -202,7 +202,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="saveWs()">保存</button>
+                <button type="button" class="btn btn-primary" onclick="saveWs()"{% if runtime_external_paused %} disabled{% endif %}>保存</button>
             </div>
         </div>
     </div>
@@ -241,7 +241,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="savePrinter()">保存</button>
+                <button type="button" class="btn btn-primary" onclick="savePrinter()"{% if runtime_external_paused %} disabled{% endif %}>保存</button>
             </div>
         </div>
     </div>
@@ -285,7 +285,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="addPrinter()">创建</button>
+                <button type="button" class="btn btn-primary" onclick="addPrinter()"{% if runtime_external_paused %} disabled{% endif %}>创建</button>
             </div>
         </div>
     </div>
@@ -348,7 +348,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="saveRule()">保存</button>
+                <button type="button" class="btn btn-primary" onclick="saveRule()"{% if runtime_external_paused %} disabled{% endif %}>保存</button>
             </div>
         </div>
     </div>

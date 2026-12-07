@@ -424,11 +424,15 @@ def register_adjustment_routes(app):
 
             parsed_date = None
             if date_str:
+                from app import is_future_date
                 try:
                     parsed_date = datetime.strptime(date_str, '%Y-%m-%d').date()
                 except ValueError:
                     db.session.rollback()
                     return api_error('日期格式不正确')
+                if is_future_date(parsed_date):
+                    db.session.rollback()
+                    return api_error('调整日期不能晚于今天')
 
             if order_id and stocktake_adjustment_history(adjustment.id):
                 from app import resolve_inventory_warehouse_id
@@ -628,6 +632,10 @@ def register_adjustment_routes(app):
             if not ok:
                 return api_error('该调整单已提交，不能重复操作')
             adjustment = locked
+            from app import is_future_date
+            if is_future_date(adjustment.date):
+                db.session.rollback()
+                return api_error('调整日期不能晚于今天')
             audit_checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')
             from app import assert_warehouse_active
             warehouse_ok, warehouse_message = assert_warehouse_active(adjustment.warehouse, allow_empty=False)
