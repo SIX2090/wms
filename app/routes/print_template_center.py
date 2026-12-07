@@ -21,7 +21,6 @@ from pydantic import BaseModel, field_validator
 
 from db import db
 from print_template_files import _discard_unreferenced_template_file
-from utils import require_role
 
 TARGET_TYPES = {
     'document': '单据打印',
@@ -203,7 +202,6 @@ def register_print_template_center_routes(app):
 
     @app.route('/print_templates/create_blank', methods=['POST'])
     @login_required
-    @require_role('admin')
     def create_blank_print_template():
         """在线新建：复制内置模板生成新模板并直达在线编辑器（免本地上传）。"""
         from pydantic import ValidationError
@@ -248,7 +246,6 @@ def register_print_template_center_routes(app):
 
     @app.route('/print_templates/upload', methods=['POST'])
     @login_required
-    @require_role('admin')
     def upload_print_template():
         model = _model()
         name = (request.form.get('name') or '').strip()
@@ -288,7 +285,6 @@ def register_print_template_center_routes(app):
 
     @app.route('/print_templates/<int:template_id>/set_default', methods=['POST'])
     @login_required
-    @require_role('admin')
     def set_print_template_default(template_id):
         model = _model()
         template = db.session.get(model, template_id)
@@ -306,15 +302,14 @@ def register_print_template_center_routes(app):
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
-        from print_fill import template_file_abspath
-        path = template_file_abspath(template.excel_template_path, app.static_folder)
+        from doc_print_excel import resolve_template_file_for_read
+        path = resolve_template_file_for_read(template, app.static_folder)
         if not path or not os.path.exists(path):
             return jsonify({'status': 'error', 'msg': '模板文件不存在'}), 404
         return send_file(path, as_attachment=True, download_name=f'{template.name}.xlsx')
 
     @app.route('/print_templates/<int:template_id>/delete', methods=['POST'])
     @login_required
-    @require_role('admin')
     def delete_print_template_center(template_id):
         model = _model()
         template = db.session.get(model, template_id)

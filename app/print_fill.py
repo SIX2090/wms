@@ -633,6 +633,67 @@ def _sheet_dimensions_to_json(ws):
     return col_widths, row_heights
 
 
+def _sheet_print_area_str(ws):
+    """返回工作表单区域打印范围（如 A1:B3）；无或多区域返回 None。"""
+    from openpyxl.utils import get_column_letter
+    from services.report_print_preview import _print_bounds
+    bounds = _print_bounds(ws)
+    if len(bounds) != 1:
+        return None
+    left, top, right, bottom = bounds[0]
+    return f'{get_column_letter(left)}{top}:{get_column_letter(right)}{bottom}'
+
+
+def _normalize_print_area(raw):
+    """校验并返回标准单区域打印范围（如 A1:B3）；空返回 None。"""
+    from openpyxl.utils import column_index_from_string, get_column_letter
+    if raw is None:
+        return None
+    text = str(raw).strip().upper().replace('$', '')
+    if not text:
+        return None
+    m = re.fullmatch(r'([A-Z]{1,3})([1-9]\d*):([A-Z]{1,3})([1-9]\d*)', text)
+    if not m:
+        raise ValueError('打印区域格式无效，请使用如 A1:B3 的区域坐标')
+    c1, r1 = column_index_from_string(m.group(1)), int(m.group(2))
+    c2, r2 = column_index_from_string(m.group(3)), int(m.group(4))
+    if r1 > r2:
+        r1, r2 = r2, r1
+    if c1 > c2:
+        c1, c2 = c2, c1
+    if r2 > _MAX_TEMPLATE_ROWS or c2 > _MAX_TEMPLATE_COLS:
+        raise ValueError('打印区域超出模板允许范围')
+    return f'{get_column_letter(c1)}{r1}:{get_column_letter(c2)}{r2}'
+
+
+def _expand_print_area_if_needed(ws):
+    """工作表存在单区域 print_area 时，自动扩展以覆盖所有非空单元格与合并区，防截断/报错。"""
+    from openpyxl.utils import get_column_letter
+    from services.report_print_preview import _print_bounds
+    bounds = _print_bounds(ws)
+    if len(bounds) != 1:
+        return
+    left, top, right, bottom = bounds[0]
+    new_left, new_top, new_right, new_bottom = left, top, right, bottom
+    for row in ws.iter_rows():
+        for cell in row:
+            if cell.value is not None and (not isinstance(cell.value, str) or cell.value.strip() != ''):
+                new_left = min(new_left, cell.column)
+                new_top = min(new_top, cell.row)
+                new_right = max(new_right, cell.column)
+                new_bottom = max(new_bottom, cell.row)
+    for rng in ws.merged_cells.ranges:
+        new_left = min(new_left, rng.min_col)
+        new_top = min(new_top, rng.min_row)
+        new_right = max(new_right, rng.max_col)
+        new_bottom = max(new_bottom, rng.max_row)
+    if (new_left, new_top, new_right, new_bottom) != (left, top, right, bottom):
+        ws.print_area = (
+            f'{get_column_letter(new_left)}{new_top}:'
+            f'{get_column_letter(new_right)}{new_bottom}'
+        )
+
+
 def serialize_print_template_grid(template_path):
     """把打印模板 .xlsx 序列化为浏览器网格 JSON。
 
@@ -690,6 +751,7 @@ def serialize_print_template_grid(template_path):
             sheets.append({
                 'name': ws.title,
                 'page_setup': _sheet_page_setup(ws),
+                'print_area': _sheet_print_area_str(ws),
                 'max_row': max(ws.max_row or 1, max(map(int, row_heights), default=1)),
                 'max_col': max(ws.max_column or 1, max(map(int, col_widths), default=1)),
                 'merges': merges,
@@ -1011,6 +1073,7 @@ def apply_print_template_grid(template_path, sheets_data):
             ws = sheets_map.get(name)
             if ws is None:
                 raise ValueError(f'工作表「{name}」不存在')
+            # 先做全部合法性校验，确保任一非法输入都不落盘（原子性）
             row_map = {}
             for (r, c, value) in (sheet.get('upserts') or []):
                 r = int(r)
@@ -1023,15 +1086,7 @@ def apply_print_template_grid(template_path, sheets_data):
                 if msg:
                     raise ValueError(f'第{r}行第{c}列：{msg}')
                 row_map.setdefault(r, {})[c] = value
-            # 先处理单元格值（行索引删除前基于原始行号）
-            for r, cols in sorted(row_map.items()):
-                for c, value in cols.items():
-                    cell = ws.cell(r, c)
-                    if value is None or (isinstance(value, str) and value.strip() == ''):
-                        cell.value = None
-                    else:
-                        cell.value = value
-            # 样式回写（先全部校验再逐格应用，任一非法即整体不落盘）
+
             style_ops = []
             for item in (sheet.get('styles') or []):
                 if not (isinstance(item, (list, tuple)) and len(item) == 3):
@@ -1044,6 +1099,27 @@ def apply_print_template_grid(template_path, sheets_data):
                 if msg:
                     raise ValueError(f'第{r}行第{c}列样式：{msg}')
                 style_ops.append((r, c, style))
+
+            has_explicit_print_area = 'print_area' in sheet
+            normalized_print_area = _normalize_print_area(sheet.get('print_area')) if has_explicit_print_area else None
+
+            del_rows = sorted(set(int(x) for x in (sheet.get('del_rows') or [])),
+                              reverse=True)
+            # 先执行 unmerges 与合并/删行相交校验，保证被取消合并的单元格在 upserts 写入前已恢复可写，
+            # 防止 openpyxl 对 MergedCell 赋值抛出 read-only AttributeError。
+            unmerges = _parse_grid_unmerges(sheet.get('unmerges'))
+            merges = _parse_grid_merges(sheet.get('merges'))
+            apply_merges_after_delete = _apply_grid_merges(
+                ws, unmerges, merges, [r for r in del_rows if r >= 1])
+
+            # 写入单元格值与样式（行删除前基于原始行号）
+            for r, cols in sorted(row_map.items()):
+                for c, value in cols.items():
+                    cell = ws.cell(r, c)
+                    if value is None or (isinstance(value, str) and value.strip() == ''):
+                        cell.value = None
+                    else:
+                        cell.value = value
             for r, c, style in style_ops:
                 _apply_grid_style(ws.cell(r, c), style)
             if sheet.get('page_setup') is not None:
@@ -1082,19 +1158,15 @@ def apply_print_template_grid(template_path, sheets_data):
                 if msg:
                     raise ValueError(f'第{r}行：{msg}')
                 ws.row_dimensions[r].height = float(height)
-            del_rows = sorted(set(int(x) for x in (sheet.get('del_rows') or [])),
-                              reverse=True)
-            # 合并区：先取消合并并做全部相交校验（非法即不落盘），
-            # 新增合并待删行完成后按平移落盘
-            unmerges = _parse_grid_unmerges(sheet.get('unmerges'))
-            merges = _parse_grid_merges(sheet.get('merges'))
-            apply_merges_after_delete = _apply_grid_merges(
-                ws, unmerges, merges, [r for r in del_rows if r >= 1])
             for r in del_rows:
                 if r < 1:
                     continue
                 ws.delete_rows(r, 1)
             apply_merges_after_delete()
+            if has_explicit_print_area:
+                ws.print_area = normalized_print_area
+            else:
+                _expand_print_area_if_needed(ws)
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)

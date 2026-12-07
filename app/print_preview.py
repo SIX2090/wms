@@ -159,7 +159,7 @@ def _sample_value_for_path(path: str, idx: int):
         return f'6901234{idx:05d}'
     if leaf == 'code':
         return f'M{idx:04d}'
-    if leaf == 'name' and 'material' in path:
+    if leaf == 'name' and ('material' in path or path == 'name'):
         return f'示例物料{idx}'
     if leaf == 'spec':
         return '6204-2RS'
@@ -167,7 +167,7 @@ def _sample_value_for_path(path: str, idx: int):
         return 'SKF'
     if leaf == 'warehouse' or leaf.endswith('warehouse'):
         return '主仓库'
-    if leaf == 'location':
+    if leaf in ('location', 'storage_location'):
         return 'A-01-01'
     if leaf == 'status':
         return '已完成'

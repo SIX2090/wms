@@ -6,7 +6,7 @@
 
 测试用例：
   T1. 中心页含标签分类、在线新建入口与入库/出库/标签设计器统一入口
-  T2. create_blank 权限：未登录跳转、非 admin 拒绝
+  T2. create_blank 权限：未登录跳转、已登录普通账号也可在线新建并编辑
   T3. create_blank 参数校验：非法分类/非法编码/未注册编码 → 400
   T4. create_blank 单据模板：生成文件+建行+跳转在线编辑器
   T5. create_blank 标签模板：生成含条码占位符的可编辑模板
@@ -67,8 +67,9 @@ def test_center_page_shows_label_and_create_blank():
     assert 'report_inventory' in html  # 报表编码联动选项
 
 
-def test_create_blank_requires_login_and_admin():
+def test_create_blank_requires_login_allows_any_authenticated_user():
     m.app.config['TESTING'] = True
+    m.app.config['WTF_CSRF_ENABLED'] = False
     with m.app.app_context():
         m.db.drop_all()
         m.db.create_all()
@@ -81,11 +82,13 @@ def test_create_blank_requires_login_and_admin():
     resp = anon.post('/print_templates/create_blank', data={
         'name': 'x', 'target_type': 'document', 'target_code': 'check'})
     assert resp.status_code in (301, 302, 401)
+    assert '/login' in (resp.headers.get('Location') or '') or resp.status_code == 401
     worker = m.app.test_client()
     worker.post('/login', data={'username': 'worker', 'password': 'worker'})
     resp2 = worker.post('/print_templates/create_blank', data={
-        'name': 'x', 'target_type': 'document', 'target_code': 'check'})
-    assert resp2.status_code in (302, 401, 403)
+        'name': '普通员工自建模板', 'target_type': 'document', 'target_code': 'check'})
+    assert resp2.status_code == 302
+    assert '/global_print_template/' in (resp2.headers.get('Location') or '')
 
 
 def test_create_blank_validation():

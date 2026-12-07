@@ -39,8 +39,14 @@
         }
         table.grid td.cell.sel { background: #e8f0fe !important; outline: 2px solid #0d6efd; outline-offset: -2px; }
         table.grid td.cell.drop-target { outline: 2px dashed #198754 !important; background: #e8f7ef !important; }
+        table.grid td.cell.pa-top { box-shadow: inset 0 2px 0 0 #198754; }
+        table.grid td.cell.pa-bottom { box-shadow: inset 0 -2px 0 0 #198754; }
+        table.grid td.cell.pa-left { box-shadow: inset 2px 0 0 0 #198754; }
+        table.grid td.cell.pa-right { box-shadow: inset -2px 0 0 0 #198754; }
         table.grid td.cell[contenteditable="true"] { cursor: text; outline: 2px solid #198754; outline-offset: -2px; background: #fff !important; }
         table.grid.painter-mode td.cell { cursor: copy; }
+        .painter-hint { display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #e7f1ff; border: 1px solid #b6d4fe; color: #084298; font-size: 12px; align-items: center; justify-content: space-between; gap: 8px; }
+        .painter-hint.show { display: flex; }
         .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
         .fmt-toolbar { margin-bottom: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; }
         .editor-tool-row, .field-options { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -98,7 +104,7 @@
         </div>
         <div class="d-flex flex-wrap gap-2">
             {% if prefix == "global" %}<a href="/print_templates" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板中心</a>{% else %}<a href="/{{ prefix }}_print_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板列表</a>{% endif %}
-            <button class="btn btn-outline-secondary btn-sm" id="btnPageSetup"><i class="bi bi-file-earmark-ruled"></i> 页面设置</button>
+            <button class="btn btn-outline-primary btn-sm" id="btnPageSetup" title="点击修改纸张大小、方向、页边距和打印缩放"><i class="bi bi-file-earmark-ruled"></i> 纸张大小/页面设置</button>
             <button class="btn btn-outline-primary btn-sm" id="btnPreview"><i class="bi bi-printer"></i> 示例预览</button>
             <button class="btn btn-primary btn-sm" id="btnSave"><i class="bi bi-save"></i> 保存模板</button>
         </div>
@@ -109,10 +115,10 @@
     <div class="editor-body" id="editorArea">
         <div class="fmt-toolbar" id="fmtToolbar">
             <div class="editor-tool-row" role="group" aria-label="常用编辑">
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销 Ctrl+Z" aria-label="撤销"><i class="bi bi-arrow-counterclockwise"></i></button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="重做 Ctrl+Y" aria-label="重做"><i class="bi bi-arrow-clockwise"></i></button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFormatPainter" title="格式刷（单击刷一次，双击连续刷，Esc退出）" aria-label="格式刷"><i class="bi bi-brush"></i></button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnClearFormat" title="清除选中单元格格式" aria-label="清除格式"><i class="bi bi-eraser-fill"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销上一步操作（Ctrl+Z）" aria-label="撤销"><i class="bi bi-arrow-counterclockwise"></i> 撤销</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="恢复刚才撤销的操作（Ctrl+Y）" aria-label="重做"><i class="bi bi-arrow-clockwise"></i> 重做</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFormatPainter" title="复制样式（格式刷）：把当前格子的字体/字号/加粗/颜色/对齐/边框套用到其他格子（不改文字）。用法：先点已调好样式的格子 → 点此按钮 → 再点目标格子（双击可连续刷，Esc退出）" aria-label="复制样式(格式刷)"><i class="bi bi-brush"></i> 复制样式(格式刷)</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnClearFormat" title="恢复选中单元格为默认样式（不删文字）" aria-label="清除样式"><i class="bi bi-eraser-fill"></i> 清除样式</button>
                 <span class="editor-tool-sep"></span>
                 <select id="tbFontName" class="form-select form-select-sm" title="字体">
                     <option value="">字体</option>
@@ -139,9 +145,11 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="tbUnderline" title="下划线 Ctrl+U" aria-label="下划线"><i class="bi bi-type-underline"></i></button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="tbWrap" title="自动换行" aria-label="自动换行"><i class="bi bi-text-wrap"></i></button>
                 <span class="editor-tool-sep"></span>
+                <span class="tb-label">字色</span>
                 <input type="color" id="tbFontColor" value="#000000" title="字体颜色">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="tbFontColorClear" title="清除字体颜色" aria-label="清除字体颜色"><i class="bi bi-eraser"></i>A</button>
-                <input type="color" id="tbBgColor" value="#ffffff" title="背景色">
+                <span class="tb-label">底色</span>
+                <input type="color" id="tbBgColor" value="#ffffff" title="背景填充色">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="tbBgColorClear" title="清除背景色" aria-label="清除背景色"><i class="bi bi-eraser"></i></button>
                 <span class="editor-tool-sep"></span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="tbHLeft" title="左对齐" aria-label="左对齐"><i class="bi bi-text-left"></i></button>
@@ -162,6 +170,13 @@
                 <span class="editor-tool-sep"></span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnMerge" title="合并选中单元格"><i class="bi bi-intersect"></i> 合并</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUnmerge" title="取消合并">取消合并</button>
+                <span class="editor-tool-sep"></span>
+                <button type="button" class="btn btn-sm btn-outline-success" id="btnSetPrintArea" title="把当前选中的区域设为打印范围（网格绿框标识）"><i class="bi bi-bounding-box-circles"></i> 设为打印区域</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnClearPrintArea" title="清除固定打印区域，改为自动打印全部内容">清除打印区域</button>
+            </div>
+            <div class="painter-hint" id="painterHint">
+                <span id="painterHintText">已开启复制样式（格式刷）：点击或拖选目标单元格即可把字体、字号、颜色、对齐和边框套用过去（文字内容不变）。</span>
+                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btnStopPainter">退出复制样式</button>
             </div>
             <div class="editor-options">
                 <details class="editor-option" id="phPanel" open>
@@ -232,13 +247,17 @@
 
     <div class="status-bar">
         <span id="statusInfo">正在加载…</span>
-        <span>行 × 列：<span id="sizeInfo"></span></span>
+        <span class="d-flex gap-3 flex-wrap">
+            <span>纸张：<strong id="paperStatusInfo">A4 纵向</strong></span>
+            <span>打印区域：<strong id="printAreaInfo">自动（全部内容）</strong></span>
+            <span>行 × 列：<span id="sizeInfo"></span></span>
+        </span>
     </div>
 
     <!-- 右键菜单 -->
     <div id="ctxmenu">
         <div class="mi" data-op="clearContent">清空内容</div>
-        <div class="mi" data-op="clearFormat">清除格式</div>
+        <div class="mi" data-op="clearFormat">清除样式</div>
         <div class="sep"></div>
         <div class="mi" data-op="insRowU">在上方插入行</div>
         <div class="mi" data-op="insRowD">在下方插入行</div>
@@ -250,41 +269,52 @@
         <div class="sep"></div>
         <div class="mi" data-op="merge">合并单元格</div>
         <div class="mi" data-op="unmerge">取消合并</div>
+        <div class="sep"></div>
+        <div class="mi" data-op="setPrintArea">设为打印区域</div>
+        <div class="mi" data-op="clearPrintArea">清除打印区域</div>
     </div>
 
     <!-- 页面设置 -->
     <div class="modal fade" id="pageModal" tabindex="-1" aria-labelledby="pageSetupTitle">
         <div class="modal-dialog">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title" id="pageSetupTitle">页面设置</h5>
+                <div class="modal-header"><h5 class="modal-title" id="pageSetupTitle">纸张大小与页面设置</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭页面设置"></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-2 align-items-center mb-2">
-                        <div class="col-3"><label for="pgSize" class="col-form-label col-form-label-sm">纸张</label></div>
+                        <div class="col-3"><label for="pgSize" class="col-form-label col-form-label-sm">纸张规格</label></div>
                         <div class="col-9"><select id="pgSize" class="form-select form-select-sm">
-                            <option value="A4">A4（210 × 297 mm）</option>
-                            <option value="A5">A5（148 × 210 mm）</option>
-                            <option value="B5">B5（JIS，182 × 257 mm）</option>
-                            <option value="label_90x50">标签纸（90 × 50 mm）</option>
-                            <option value="label_60x40">标签纸（60 × 40 mm）</option>
-                            <option value="label_100x50">标签纸（100 × 50 mm）</option>
-                            <option value="custom">自定义</option>
+                            <optgroup label="热敏标签纸">
+                                <option value="label_40x20">热敏标签纸（40 × 20 mm）</option>
+                                <option value="label_60x40">热敏标签纸（60 × 40 mm）</option>
+                                <option value="label_90x50">热敏标签纸（90 × 50 mm，标准物料标签）</option>
+                                <option value="label_100x50">热敏标签纸（100 × 50 mm）</option>
+                                <option value="label_100x150">箱贴/快递标签纸（100 × 150 mm）</option>
+                            </optgroup>
+                            <optgroup label="单据 / 报表纸张">
+                                <option value="A4">A4（210 × 297 mm）</option>
+                                <option value="A5">A5（148 × 210 mm）</option>
+                                <option value="B5">B5（JIS，182 × 257 mm）</option>
+                                <option value="tri_241x140">三联针打纸（241 × 140 mm，二等分）</option>
+                                <option value="tri_241x280">三联针打纸（241 × 280 mm，整张）</option>
+                                <option value="custom">自定义宽 × 高（mm）</option>
+                            </optgroup>
                         </select></div>
                     </div>
                     <div class="row g-2 align-items-center mb-2">
-                        <div class="col-3"><label for="pgOrient" class="col-form-label col-form-label-sm">方向</label></div>
+                        <div class="col-3"><label for="pgOrient" class="col-form-label col-form-label-sm">打印方向</label></div>
                         <div class="col-9"><select id="pgOrient" class="form-select form-select-sm">
-                            <option value="portrait">纵向</option>
-                            <option value="landscape">横向</option>
+                            <option value="portrait">纵向（竖着打）</option>
+                            <option value="landscape">横向（横着打）</option>
                         </select></div>
                     </div>
                     <div class="row g-2 align-items-center mb-2" id="customSize" style="display:none">
-                        <div class="col-3"><label class="col-form-label col-form-label-sm">宽高 mm</label></div>
-                        <div class="col-9 d-flex gap-1 align-items-center">
-                            <input type="number" id="pgW" class="form-control form-control-sm" style="width:80px" min="20" max="1200" step="any" aria-label="纸张宽度（毫米）"> ×
-                            <input type="number" id="pgH" class="form-control form-control-sm" style="width:80px" min="20" max="1200" step="any" aria-label="纸张高度（毫米）">
-                            <span class="small text-muted">用 Excel 打印自定义纸张时，请在打印设置中确认尺寸。</span>
+                        <div class="col-3"><label class="col-form-label col-form-label-sm">自定义宽高 mm</label></div>
+                        <div class="col-9 d-flex gap-1 align-items-center flex-wrap">
+                            <input type="number" id="pgW" class="form-control form-control-sm" style="width:84px" min="20" max="1200" step="any" aria-label="纸张宽度（毫米）"> ×
+                            <input type="number" id="pgH" class="form-control form-control-sm" style="width:84px" min="20" max="1200" step="any" aria-label="纸张高度（毫米）"> mm
+                            <div class="w-100 small text-muted">例如 90 × 50 表示宽 90 毫米、高 50 毫米；打印时请在打印机首选项中选择相同尺寸。</div>
                         </div>
                     </div>
                     <div class="row g-2 align-items-center mb-2">
@@ -296,10 +326,11 @@
                             <label for="pgMr">右</label><input type="number" id="pgMr" class="form-control form-control-sm" style="width:64px" min="0">
                         </div>
                     </div>
-                    <div class="row g-2 align-items-center">
+                    <div class="row g-2 align-items-center mb-2">
                         <div class="col-3"><label for="pgScale" class="col-form-label col-form-label-sm">缩放 %</label></div>
                         <div class="col-9"><input type="number" id="pgScale" class="form-control form-control-sm" style="width:80px" min="30" max="200"></div>
                     </div>
+                    <div class="small text-muted bg-light rounded p-2">提示：选好纸张尺寸点「确定」后，别忘了点击右上角「保存模板」才会永久保存到 Excel 模板里。</div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-sm btn-primary" id="btnPageOk">确定</button>

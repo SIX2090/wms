@@ -154,6 +154,7 @@ class _GridSheetModel(BaseModel):
     """一个工作表内的编辑动作。"""
     name: str
     page_setup: _PageSetupModel | None = None
+    print_area: str | None = None
     upserts: list[tuple[int, int, object]] = []
     del_rows: list[int] = []
     styles: list[tuple[int, int, _CellStyleModel]] = []
@@ -213,7 +214,7 @@ class _GridSheetModel(BaseModel):
 
     def to_engine_payload(self) -> dict:
         """转换为引擎入参；styles 按 exclude_unset 保留「缺失=保持」语义。"""
-        return {
+        payload = {
             'name': self.name,
             'page_setup': self.page_setup.model_dump() if self.page_setup else None,
             'upserts': [list(u) for u in self.upserts],
@@ -225,6 +226,9 @@ class _GridSheetModel(BaseModel):
             'merges': [m.model_dump() for m in self.merges],
             'unmerges': [list(u) for u in self.unmerges],
         }
+        if 'print_area' in self.model_fields_set:
+            payload['print_area'] = self.print_area
+        return payload
 
 
 class PrintTemplateGridRequest(BaseModel):
@@ -293,7 +297,8 @@ def _grid_page(prefix, template_id):
 def _grid_read(prefix, template_id):
     import os
     from app import api_error
-    from print_fill import serialize_print_template_grid, template_file_abspath
+    from doc_print_excel import resolve_template_file_for_read
+    from print_fill import serialize_print_template_grid
 
     model = _model_for(prefix)
     template = db.session.get(model, template_id)
@@ -301,8 +306,7 @@ def _grid_read(prefix, template_id):
         return api_error('模板不存在', 404)
     if not template.excel_template_path:
         return api_error('打印模板缺少 Excel 文件', 404)
-    template_path = template_file_abspath(template.excel_template_path,
-                                          _static_folder())
+    template_path = resolve_template_file_for_read(template, _static_folder())
     if not template_path or not os.path.exists(template_path):
         return api_error('打印模板文件不存在', 404)
     try:
@@ -353,10 +357,12 @@ def _preview_data(prefix, template_id):
 
 
 def _grid_write(prefix, template_id):
+    from datetime import datetime
     import os
     import tempfile
     from app import api_error
-    from print_fill import apply_print_template_grid, template_file_abspath
+    from doc_print_excel import resolve_template_file_for_read
+    from print_fill import apply_print_template_grid
 
     try:
         req = PrintTemplateGridRequest.model_validate(
@@ -370,10 +376,25 @@ def _grid_write(prefix, template_id):
         return api_error('模板不存在', 404)
     if not template.excel_template_path:
         return api_error('打印模板缺少 Excel 文件', 404)
-    template_path = template_file_abspath(template.excel_template_path,
-                                          _static_folder())
-    if not template_path or not os.path.exists(template_path):
+    static_root = _static_folder()
+    source_path = resolve_template_file_for_read(template, static_root)
+    if not source_path or not os.path.exists(source_path):
         return api_error('打印模板文件不存在', 404)
+
+    # 若记录仍指向共享 builtin_* 内置文件，保存时自动转存为该记录专属副本：
+    # 1) 不污染共享内置源文件；2) 存量库旧 builtin_*_default.xlsx 指针立刻转为自定义生效。
+    new_url_path = None
+    cur_url = (template.excel_template_path or '').strip()
+    if cur_url.startswith('/static/uploads/print_templates/builtin_') and static_root:
+        code = getattr(template, 'target_code', None) or prefix
+        safe_code = re.sub(r'[^a-zA-Z0-9_]', '_', str(code))[:40] or 'tpl'
+        filename = f'custom_{safe_code}_{template.id}_{datetime.now().strftime("%Y%m%d%H%M%S%f")}.xlsx'
+        rel_dir = os.path.join('uploads', 'print_templates')
+        os.makedirs(os.path.join(static_root, rel_dir), exist_ok=True)
+        template_path = os.path.join(static_root, rel_dir, filename)
+        new_url_path = f'/static/uploads/print_templates/{filename}'
+    else:
+        template_path = source_path
 
     sheets_data = [s.to_engine_payload() for s in req.sheets]
     if not sheets_data:
@@ -387,7 +408,7 @@ def _grid_write(prefix, template_id):
         )
         os.close(fd)
         with open(tmp_path, 'wb') as f:
-            f.write(apply_print_template_grid(template_path, sheets_data).read())
+            f.write(apply_print_template_grid(source_path, sheets_data).read())
         # AI-WMS-REPLACE-RETRY：Windows 上替换模板文件会因目标仍被占用而抛
         # WinError 5/13/32。持有者通常是还没被 GC 回收的 openpyxl workbook——
         # 部分模板读取路径没有显式 close，句柄只能等回收才释放，于是首次
@@ -424,15 +445,17 @@ def _grid_write(prefix, template_id):
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
 
+    if new_url_path:
+        template.excel_template_path = new_url_path
     template.updated_at = db.func.now()
     db.session.commit()
     return jsonify({'status': 'success', 'msg': '模板已更新'})
 
 
 def register_print_template_editor_routes(app):
-    """注册所有打印模板的在线编辑路由（入库/出库）。
+    """注册所有打印模板的在线编辑路由（入库/出库/全局）。
 
-    覆盖入库与出库打印模板；其他单据的打印模板接入时在此追加前缀即可。
+    按用户 2026-12-07 拍板：允许所有已登录用户在线编辑 Excel 打印模板。
     """
     for prefix in ('in_order', 'out_order', 'global'):
         _install(app, prefix)
@@ -446,26 +469,22 @@ def _install(app, prefix):
 
     @app.route(f'/{prefix}_print_template/<int:template_id>/edit', endpoint=page_ep)
     @login_required
-    @require_role('admin')
     def _edit_page(template_id, _prefix=prefix):
         return _grid_page(_prefix, template_id)
 
     @app.route(f'/{prefix}_print_template/<int:template_id>/grid', endpoint=read_ep)
     @login_required
-    @require_role('admin')
     def _read_grid(template_id, _prefix=prefix):
         return _grid_read(_prefix, template_id)
 
     @app.route(f'/{prefix}_print_template/<int:template_id>/grid', methods=['POST'],
                endpoint=write_ep)
     @login_required
-    @require_role('admin')
     def _write_grid(template_id, _prefix=prefix):
         return _grid_write(_prefix, template_id)
 
     @app.route(f'/{prefix}_print_template/<int:template_id>/preview_data',
                endpoint=preview_ep)
     @login_required
-    @require_role('admin')
     def _preview(template_id, _prefix=prefix):
         return _preview_data(_prefix, template_id)

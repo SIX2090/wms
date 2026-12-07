@@ -2348,7 +2348,6 @@ def register_out_order_routes(app):
 
     @app.route('/out_order/print_template')
     @app.route('/out_order_print_template')
-    @require_role('admin')
     @login_required
     def out_order_print_template_list():
         from app import OutOrderPrintTemplate, _print_template_query_from_args
@@ -2360,7 +2359,6 @@ def register_out_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order_print_template/add', methods=['POST'])
-    @require_role('admin')
     @login_required
     def add_out_order_print_template():
         from app import OutOrderPrintTemplate, create_print_template
@@ -2368,7 +2366,6 @@ def register_out_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order_print_template/<int:template_id>/set_default', methods=['POST'])
-    @require_role('admin')
     @login_required
     def set_default_out_order_print_template(template_id):
         from app import OutOrderPrintTemplate, set_default_print_template
@@ -2376,7 +2373,6 @@ def register_out_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order_print_template/<int:template_id>/delete', methods=['POST'])
-    @require_role('admin')
     @login_required
     def delete_out_order_print_template(template_id):
         from app import OutOrderPrintTemplate, delete_print_template

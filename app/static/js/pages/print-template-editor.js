@@ -29,7 +29,16 @@
     let resizeState = null;
     const pageCfg = { size: 'A4', orient: 'portrait', w: 210, h: 297, mt: 12, mb: 12, ml: 12, mr: 12, scale: 100 };
     const PAPER = { A4: [210, 297], A5: [148, 210], B5: [182, 257] };
-    const LABEL_PRESETS = { label_90x50: [90, 50], label_60x40: [60, 40], label_100x50: [100, 50] };
+    const CUSTOM_PRESETS = {
+        label_40x20: { dims: [40, 20], margin: 0, label: '标签纸 40×20mm' },
+        label_60x40: { dims: [60, 40], margin: 0, label: '标签纸 60×40mm' },
+        label_90x50: { dims: [90, 50], margin: 0, label: '标签纸 90×50mm' },
+        label_100x50: { dims: [100, 50], margin: 0, label: '标签纸 100×50mm' },
+        label_100x150: { dims: [100, 150], margin: 0, label: '箱贴 100×150mm' },
+        tri_241x140: { dims: [241, 140], margin: 5, label: '三联纸 241×140mm' },
+        tri_241x280: { dims: [241, 280], margin: 5, label: '三联纸 241×280mm' },
+    };
+    let formulaSnap = null;
 
     const gridTable = document.getElementById('gridTable');
     const keyTrap = document.getElementById('keyTrap');
@@ -95,7 +104,30 @@
             }
         });
         st.page_setup = structuredClone(sheet.page_setup || pageCfg);
+        st.print_area = String(sheet.print_area || '').trim();
         return st;
+    }
+
+    function parsePrintAreaRect(areaStr) {
+        const m = String(areaStr || '').trim().replace(/\$/g, '').match(/^([A-Za-z]+)(\d+):([A-Za-z]+)(\d+)$/);
+        if (!m) return null;
+        const colToIdx = s => {
+            let n = 0;
+            const up = s.toUpperCase();
+            for (let i = 0; i < up.length; i++) n = n * 26 + (up.charCodeAt(i) - 64);
+            return n - 1;
+        };
+        const c1 = colToIdx(m[1]), r1 = parseInt(m[2], 10) - 1;
+        const c2 = colToIdx(m[3]), r2 = parseInt(m[4], 10) - 1;
+        if ([c1, r1, c2, r2].some(v => !Number.isFinite(v) || v < 0)) return null;
+        return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+    }
+
+    function updatePrintAreaSummary() {
+        const el = document.getElementById('printAreaInfo');
+        if (!el) return;
+        const pa = S && S.print_area ? S.print_area : '';
+        el.textContent = pa || '自动（全部内容）';
     }
 
     /* ==================== 渲染 ==================== */
@@ -149,6 +181,7 @@
                 colLetter(c) + '<span class="col-resizer" data-resize-col="' + c + '"></span></th>';
         });
         html += '</tr></thead><tbody>';
+        const paRect = parsePrintAreaRect(S.print_area);
         S.rows.forEach((row, r) => {
             html += '<tr' + (row.hu ? ' style="height:' + huToPx(row.hu) + 'px"' : '') + '>';
             html += '<th class="rowh" data-r="' + r + '" title="点击选中整行，拖动下边界调行高">' +
@@ -157,7 +190,17 @@
                 if (cell.cov) return;
                 const span = (cell.rs > 1 ? ' rowspan="' + cell.rs + '"' : '') + (cell.cs > 1 ? ' colspan="' + cell.cs + '"' : '');
                 const css = styleToCssText(cell.s);
-                html += '<td class="cell" data-r="' + r + '" data-c="' + c + '"' + span +
+                let cls = 'cell';
+                if (paRect) {
+                    const er = r + cell.rs - 1, ec = c + cell.cs - 1;
+                    if (er >= paRect.r1 && r <= paRect.r2 && ec >= paRect.c1 && c <= paRect.c2) {
+                        if (r === paRect.r1) cls += ' pa-top';
+                        if (er === paRect.r2) cls += ' pa-bottom';
+                        if (c === paRect.c1) cls += ' pa-left';
+                        if (ec === paRect.c2) cls += ' pa-right';
+                    }
+                }
+                html += '<td class="' + cls + '" data-r="' + r + '" data-c="' + c + '"' + span +
                     (css ? ' style="' + css + '"' : '') + '>' + escapeHtml(cellDisplay(cell.t)) + '</td>';
             });
             html += '</tr>';
@@ -165,6 +208,7 @@
         html += '</tbody>';
         gridTable.innerHTML = html;
         document.getElementById('sizeInfo').textContent = R() + ' × ' + C();
+        updatePrintAreaSummary();
         renderSelection();
     }
 
@@ -380,6 +424,23 @@
             render();
             return;
         }
+        if (op === 'setPrintArea') {
+            if (!rect) return toast('请先拖选要设为打印区域的单元格范围', 'warning');
+            const pa = colLetter(rect.c1) + (rect.r1 + 1) + ':' + colLetter(rect.c2) + (rect.r2 + 1);
+            pushHistory();
+            S.print_area = pa;
+            render();
+            toast('已将打印区域设为 ' + pa + '（保存后生效）', 'success');
+            return;
+        }
+        if (op === 'clearPrintArea') {
+            if (!S.print_area) return toast('当前已是自动打印全部内容', 'info');
+            pushHistory();
+            S.print_area = '';
+            render();
+            toast('已清除固定打印区域，改为自动打印全部内容', 'success');
+            return;
+        }
         if (!rect && op !== 'insRowD') return toast('请先选中单元格/行/列', 'warning');
         if (rect && op === 'delRow' && !confirm('确定删除第 ' + (rect.r1 + 1) + ' ~ ' + (rect.r2 + 1) + ' 行吗？')) return;
         if (rect && op === 'delCol' && !confirm('确定删除第 ' + colLetter(rect.c1) + ' ~ ' + colLetter(rect.c2) + ' 列吗？')) return;
@@ -472,6 +533,8 @@
         gridTable.classList.remove('painter-mode');
         const btn = document.getElementById('btnFormatPainter');
         if (btn) btn.classList.remove('active');
+        const hint = document.getElementById('painterHint');
+        if (hint) hint.classList.remove('show');
     }
     function applyPainterToSelection() {
         if (!painterStyle) return;
@@ -618,8 +681,18 @@
     });
 
     /* ==================== 顶部公式/内容编辑栏 ==================== */
+    function commitFormula() {
+        if (!formulaSnap || !selA || !S) { formulaSnap = null; return; }
+        if (stableStringify(formulaSnap) !== stableStringify(S)) {
+            if (clip?.cut) clip = null;
+            undoStack.push(formulaSnap);
+            if (undoStack.length > 100) undoStack.shift();
+            redoStack.length = 0;
+            refreshDirty();
+        }
+        formulaSnap = null;
+    }
     if (formulaInput) {
-        let formulaSnap = null;
         formulaInput.addEventListener('focus', () => {
             if (!selA || !S) return;
             formulaSnap = structuredClone(S);
@@ -632,17 +705,6 @@
             const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
             if (td) td.textContent = cellDisplay(cell.t);
         });
-        const commitFormula = () => {
-            if (!formulaSnap || !selA || !S) { formulaSnap = null; return; }
-            if (stableStringify(formulaSnap) !== stableStringify(S)) {
-                if (clip?.cut) clip = null;
-                undoStack.push(formulaSnap);
-                if (undoStack.length > 100) undoStack.shift();
-                redoStack.length = 0;
-                refreshDirty();
-            }
-            formulaSnap = null;
-        };
         formulaInput.addEventListener('blur', commitFormula);
         formulaInput.addEventListener('keydown', e => {
             if (e.key === 'Enter') {
@@ -893,15 +955,26 @@
     document.getElementById('btnRedo').onclick = redo;
     const btnPainter = document.getElementById('btnFormatPainter');
     if (btnPainter) {
+        const showPainterHint = (sticky) => {
+            const hint = document.getElementById('painterHint');
+            const text = document.getElementById('painterHintText');
+            if (text) {
+                text.textContent = sticky
+                    ? '已锁定连续复制样式（格式刷）：可连续点击多个目标单元格套用字体/颜色/对齐/边框，按 Esc 或点右侧按钮退出。'
+                    : '已复制样式（格式刷）：点击或拖选目标单元格即可套用字体、字号、颜色、对齐和边框（文字不变）。';
+            }
+            if (hint) hint.classList.add('show');
+        };
         btnPainter.onclick = () => {
             if (painterStyle) { stopPainter(); return; }
             const cells = selectedCells();
-            if (!cells.length) return toast('请先选中一个参考样式的单元格', 'warning');
+            if (!cells.length) return toast('请先点击一个已经调好样式的单元格，再点「复制样式(格式刷)」', 'warning');
             painterStyle = structuredClone(cells[0].s || {});
             painterSticky = false;
             gridTable.classList.add('painter-mode');
             btnPainter.classList.add('active');
-            toast('格式刷已开启：点击或拖选目标单元格即可刷入样式', 'info');
+            showPainterHint(false);
+            toast('已复制当前格子样式：接下来点击目标格子就能套用（文字不会变）', 'info');
         };
         btnPainter.ondblclick = () => {
             const cells = selectedCells();
@@ -910,11 +983,18 @@
             painterSticky = true;
             gridTable.classList.add('painter-mode');
             btnPainter.classList.add('active');
-            toast('格式刷已锁定连续模式（按 Esc 退出）', 'info');
+            showPainterHint(true);
+            toast('已锁定连续复制样式（按 Esc 退出）', 'info');
         };
     }
+    const btnStopPainter = document.getElementById('btnStopPainter');
+    if (btnStopPainter) btnStopPainter.onclick = stopPainter;
     const btnClearFmt = document.getElementById('btnClearFormat');
     if (btnClearFmt) btnClearFmt.onclick = () => opRowCol('clearFormat');
+    const btnSetPA = document.getElementById('btnSetPrintArea');
+    if (btnSetPA) btnSetPA.onclick = () => opRowCol('setPrintArea');
+    const btnClearPA = document.getElementById('btnClearPrintArea');
+    if (btnClearPA) btnClearPA.onclick = () => opRowCol('clearPrintArea');
     ['insRowU', 'insRowD', 'delRow', 'insColL', 'insColR', 'delCol', 'merge', 'unmerge'].forEach(op => {
         const id = { insRowU: 'btnInsRowU', insRowD: 'btnInsRowD', delRow: 'btnDelRow', insColL: 'btnInsColL', insColR: 'btnInsColR', delCol: 'btnDelCol', merge: 'btnMerge', unmerge: 'btnUnmerge' }[op];
         document.getElementById(id).onclick = () => opRowCol(op);
@@ -1197,13 +1277,19 @@
             Object.keys(col_widths).length + Object.keys(row_heights).length;
         const pageChanged = stableStringify(N.page_setup) !== stableStringify(O.page_setup);
         if (pageChanged) payload.page_setup = N.page_setup;
-        return count || pageChanged ? payload : null;
+        const paChanged = String(N.print_area || '') !== String(O.print_area || '');
+        if (paChanged) payload.print_area = String(N.print_area || '');
+        return count || pageChanged || paChanged ? payload : null;
     }
     function onSave() {
         if (saveInFlight) return;
         if (!S || !sheets.length) return toast('模板尚未加载完成，请加载成功后再保存', 'warning');
         let payload, submitted;
         try {
+            if (formulaInput && document.activeElement === formulaInput && typeof formulaInput.blur === 'function') {
+                formulaInput.blur();
+            }
+            commitFormula();
             exitEdit();
             payload = sheets.map(buildSheetPayload).filter(Boolean);
             if (!payload.length) return toast('没有需要保存的改动', 'warning');
@@ -1234,16 +1320,34 @@
 
     /* ==================== 页面设置 ==================== */
     function pageDims(cfg = pageCfg) { return cfg.orient === 'portrait' ? [cfg.w, cfg.h] : [cfg.h, cfg.w]; }
+    function formatPaperSummary(cfg = pageCfg) {
+        const [w, h] = pageDims(cfg);
+        const orientText = cfg.orient === 'landscape' ? '横向' : '纵向';
+        const fmt = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
+        if (cfg.size && cfg.size !== 'custom' && PAPER[cfg.size]) {
+            return cfg.size + '（' + fmt(w) + '×' + fmt(h) + 'mm ' + orientText + '）';
+        }
+        return fmt(w) + '×' + fmt(h) + 'mm ' + orientText;
+    }
+    function syncPaperBadge() {
+        const summary = formatPaperSummary(pageCfg);
+        const btn = document.getElementById('btnPageSetup');
+        if (btn) btn.innerHTML = '<i class="bi bi-file-earmark-ruled"></i> 纸张：' + escapeHtml(summary);
+        const st = document.getElementById('paperStatusInfo');
+        if (st) st.textContent = summary;
+    }
     function applyPageStyle(extraRules = '') {
         const [w, h] = pageDims();
         document.getElementById('pageStyle').textContent =
             '@page{size:' + w + 'mm ' + h + 'mm;margin:' + pageCfg.mt + 'mm ' + pageCfg.mr + 'mm ' + pageCfg.mb + 'mm ' + pageCfg.ml + 'mm;}' + extraRules;
+        syncPaperBadge();
     }
     const pageModal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('pageModal'));
     document.getElementById('btnPageSetup').onclick = () => {
         let presetKey = pageCfg.size;
         if (pageCfg.size === 'custom') {
-            for (const [key, dims] of Object.entries(LABEL_PRESETS)) {
+            for (const [key, spec] of Object.entries(CUSTOM_PRESETS)) {
+                const dims = spec.dims;
                 if (Math.abs(pageCfg.w - dims[0]) < 0.5 && Math.abs(pageCfg.h - dims[1]) < 0.5 && pageCfg.orient === 'portrait') {
                     presetKey = key;
                     break;
@@ -1262,21 +1366,22 @@
     document.getElementById('pgSize').onchange = e => {
         const val = e.target.value;
         document.getElementById('customSize').style.display = val === 'custom' ? 'flex' : 'none';
-        if (LABEL_PRESETS[val]) {
-            const [lw, lh] = LABEL_PRESETS[val];
+        if (CUSTOM_PRESETS[val]) {
+            const spec = CUSTOM_PRESETS[val];
+            const [lw, lh] = spec.dims;
             document.getElementById('pgOrient').value = 'portrait';
             document.getElementById('pgW').value = lw;
             document.getElementById('pgH').value = lh;
-            ['pgMt', 'pgMb', 'pgMl', 'pgMr'].forEach(id => { document.getElementById(id).value = 0; });
+            ['pgMt', 'pgMb', 'pgMl', 'pgMr'].forEach(id => { document.getElementById(id).value = spec.margin; });
             document.getElementById('pgScale').value = 100;
         }
     };
     document.getElementById('btnPageOk').onclick = () => {
         if (!S) return toast('模板尚未加载完成', 'warning');
         const rawSize = document.getElementById('pgSize').value;
-        const size = LABEL_PRESETS[rawSize] ? 'custom' : rawSize;
+        const size = CUSTOM_PRESETS[rawSize] ? 'custom' : rawSize;
         const orient = document.getElementById('pgOrient').value;
-        const [w, h] = LABEL_PRESETS[rawSize] ? LABEL_PRESETS[rawSize]
+        const [w, h] = CUSTOM_PRESETS[rawSize] ? CUSTOM_PRESETS[rawSize].dims
             : size === 'custom' ? ['pgW', 'pgH'].map(id => +document.getElementById(id).value) : PAPER[size];
         const [mt, mb, ml, mr] = ['pgMt', 'pgMb', 'pgMl', 'pgMr'].map(id => +document.getElementById(id).value);
         const scale = +document.getElementById('pgScale').value;

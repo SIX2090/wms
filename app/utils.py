@@ -849,10 +849,6 @@ READ_ONLY_DENIED_PREFIXES = (
     '/batch_import',    # 批量导入（写入口）
     '/opening_stock',   # 期初库存（写入口）
     '/print_routing',   # 打印路由（运维）
-    '/print_templates', # 打印模板（运维）
-    '/in_order_print_template',   # 入库打印模板编辑（运维）
-    '/out_order_print_template',  # 出库打印模板编辑（运维）
-    '/global_print_template',     # 全局打印模板编辑（运维）
     '/print_queue',     # 打印队列（运维）
     '/print_alerts',    # 打印告警（运维）
     '/print_fill',      # 打印填充（运维）
@@ -863,8 +859,23 @@ READ_ONLY_DENIED_PREFIXES = (
 READ_ONLY_DENY_MSG = '当前账号为只读权限，不能新增、修改或删除数据'
 
 # 这些端点在只读角色被拒时要放行，否则登录后连退出、刷新 CSRF 或改自己的密码都做不到。
+# 2026-12-07 用户拍板：允许系统内所有已登录用户在线编辑与管理 Excel 打印模板，
+# 故同步放行打印模板中心与在线编辑器相关端点；业务单据/库存/用户/系统设置写限制不变。
 READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS = frozenset({
     'static', 'login', 'logout', 'change_own_password', 'api_csrf_refresh', 'index', 'favicon',
+    'print_templates', 'download_builtin_print_template', 'create_blank_print_template',
+    'upload_print_template', 'set_print_template_default', 'download_print_template',
+    'delete_print_template_center',
+    'in_order_print_template_list', 'add_in_order_print_template',
+    'set_default_in_order_print_template', 'delete_in_order_print_template',
+    'out_order_print_template_list', 'add_out_order_print_template',
+    'set_default_out_order_print_template', 'delete_out_order_print_template',
+    'global_print_template_editor_page', 'global_print_template_grid_read',
+    'global_print_template_grid_write', 'global_print_template_preview_data',
+    'in_order_print_template_editor_page', 'in_order_print_template_grid_read',
+    'in_order_print_template_grid_write', 'in_order_print_template_preview_data',
+    'out_order_print_template_editor_page', 'out_order_print_template_grid_read',
+    'out_order_print_template_grid_write', 'out_order_print_template_preview_data',
 })
 
 

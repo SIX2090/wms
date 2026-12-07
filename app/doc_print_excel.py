@@ -743,6 +743,34 @@ def _template_path_or_builtin(template, static_folder, target_code):
     return _builtin_template_abspath(static_folder, target_code)
 
 
+def resolve_template_file_for_read(template, static_folder):
+    """在线编辑/下载读取模板文件时的权威路径解析。
+
+    对存量库里尚未刷新、仍指向旧版 builtin_<code_>_default.xlsx 的记录，
+    在 WMS_NO_DB_TOUCH=1 下也能直接读到最新内置版式（如 90×50mm 物料二维码标签），
+    避免编辑看到旧版且保存被忽略。
+    """
+    from print_fill import template_file_abspath
+    if template is None:
+        return None
+    target_code = getattr(template, 'target_code', '') or ''
+    if target_code and _legacy_builtin_template(target_code, template):
+        return _builtin_template_abspath(static_folder, target_code)
+    if not getattr(template, 'excel_template_path', None):
+        return None
+    resolved = template_file_abspath(template.excel_template_path, static_folder)
+    if not resolved or not static_folder:
+        return None
+    root = os.path.abspath(static_folder)
+    cand = os.path.abspath(resolved)
+    try:
+        if os.path.commonpath([root, cand]) != root:
+            return None
+    except ValueError:
+        return None
+    return cand
+
+
 def purchase_request_print_rows(items):
     """Adapt both master materials and manually entered request lines without writes."""
     from app import purchase_request_item_has_material

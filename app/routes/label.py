@@ -77,6 +77,11 @@ def register_label_routes(app):
         from services.label_excel_preview import build_excel_label_preview
         raw_tid = (request.args.get('template_id') or '').strip()
         template_name = '系统默认物料标签模板'
+        from flask_login import current_user
+        if not current_user.is_authenticated:
+            if raw_tid:
+                return jsonify(status='error', msg='免登录打印仅支持使用系统默认标签模板'), 403
+            raw_tid = ''
         if raw_tid:
             if not raw_tid.isdigit() or int(raw_tid) <= 0:
                 return jsonify(status='error', msg='所选 Excel 标签模板参数无效，请重新选择'), 400
@@ -161,9 +166,11 @@ def register_label_routes(app):
                 'barcode': m.code or '',
                 'date': today,
             })
+        from flask_login import current_user
+        req_template_id = request.args.get('template_id', type=int) if current_user.is_authenticated else None
         result = render_label_excel_print(
             'material_label', rows,
-            template_id=request.args.get('template_id', type=int),
+            template_id=req_template_id,
             static_folder=app.static_folder,
             qr_base_url=request.args.get('qr_base_url'),
         )

@@ -4402,7 +4402,6 @@ def register_in_order_routes(app):
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
     @app.route('/in_order_print_template')
-    @require_role('admin')
     @login_required
     def in_order_print_template_list():
         from app import InOrderPrintTemplate, _print_template_query_from_args
@@ -4414,7 +4413,6 @@ def register_in_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order_print_template/add', methods=['POST'])
-    @require_role('admin')
     @login_required
     def add_in_order_print_template():
         from app import InOrderPrintTemplate, create_print_template
@@ -4422,7 +4420,6 @@ def register_in_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order_print_template/<int:template_id>/set_default', methods=['POST'])
-    @require_role('admin')
     @login_required
     def set_default_in_order_print_template(template_id):
         from app import InOrderPrintTemplate, set_default_print_template
@@ -4430,7 +4427,6 @@ def register_in_order_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order_print_template/<int:template_id>/delete', methods=['POST'])
-    @require_role('admin')
     @login_required
     def delete_in_order_print_template(template_id):
         from app import InOrderPrintTemplate, delete_print_template

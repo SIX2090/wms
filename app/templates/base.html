@@ -709,6 +709,13 @@
                 </div>
             </li>
             {% endif %}
+            {% if current_user.role != 'admin' %}
+            <li class="nav-item">
+                <a class="nav-link" href="/print_templates">
+                    <i class="bi bi-file-earmark-spreadsheet"></i> Excel打印模板
+                </a>
+            </li>
+            {% endif %}
             {% if current_user.role == 'purchase' %}
             <li class="nav-item">
                 <a class="nav-link" href="/approval">
@@ -889,6 +896,13 @@
                     <li><a class="nav-link" href="/wechat_share"><i class="bi bi-circle"></i> 微信分享{% if runtime_external_paused %}<span class="badge text-bg-warning ms-1">暂停</span>{% endif %}</a></li>
                     <li><a class="nav-link" href="/backup"><i class="bi bi-circle"></i> 数据备份</a></li>
                 </ul>
+            </li>
+            {% endif %}
+            {% if current_user.role != 'admin' %}
+            <li class="nav-item">
+                <a class="nav-link" href="/print_templates">
+                    <i class="bi bi-file-earmark-spreadsheet"></i> Excel打印模板
+                </a>
             </li>
             {% endif %}
             {% if current_user.role == 'purchase' %}
