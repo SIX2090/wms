@@ -18,7 +18,7 @@
     <form class="row g-2 align-items-end" method="post" action="/print_templates/create_blank">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="col-md-3"><label class="form-label">模板名称</label><input class="form-control" name="name" required placeholder="如：采购订单打印模板A"{% if selected_code == 'purchase_request' %} value="材料申请单"{% endif %}></div>
-      <div class="col-md-2"><label class="form-label">模板分类</label><select class="form-select" name="target_type" data-code-source required>{% for key,label in target_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label">模板分类</label><select class="form-select" name="target_type" data-code-source required>{% for key,label in target_types.items() %}<option value="{{ key }}"{% if selected_type == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="col-md-3"><label class="form-label">业务编码</label><input class="form-control" name="target_code" list="codeListBlank" data-code-target required placeholder="选择或输入业务编码" value="{{ selected_code }}"><datalist id="codeListBlank"></datalist></div>
       <div class="col-md-2"><button class="btn btn-success w-100">新建并在线设计</button></div>
       <div class="col-md-2 text-muted small">按内置版式生成，可改可删</div>
@@ -30,7 +30,7 @@
     <form class="row g-2 align-items-end" method="post" action="/print_templates/upload" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="col-md-2"><label class="form-label">模板名称</label><input class="form-control" name="name" required placeholder="如：采购订单打印"></div>
-      <div class="col-md-2"><label class="form-label">模板分类</label><select class="form-select" name="target_type" data-code-source required>{% for key,label in target_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label">模板分类</label><select class="form-select" name="target_type" data-code-source required>{% for key,label in target_types.items() %}<option value="{{ key }}"{% if selected_type == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="col-md-3"><label class="form-label">业务编码</label><input class="form-control" name="target_code" list="codeListUpload" data-code-target required placeholder="选择或输入业务编码" value="{{ selected_code }}"><datalist id="codeListUpload"></datalist></div>
       <div class="col-md-3"><label class="form-label">Excel文件</label><input class="form-control" type="file" name="excel_file" accept=".xlsx" required></div>
       <div class="col-md-1 form-check ms-2"><input class="form-check-input" type="checkbox" name="is_default" value="1" id="isDefault"><label class="form-check-label" for="isDefault">默认</label></div>

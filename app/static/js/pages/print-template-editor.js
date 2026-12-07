@@ -229,9 +229,36 @@
         renderSelection();
     }
 
+    function expandRectForMerges(rect) {
+        if (!rect || !S) return rect;
+        const b = { r1: rect.r1, r2: rect.r2, c1: rect.c1, c2: rect.c2 };
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (let r = 0; r < R(); r++) {
+                for (let c = 0; c < C(); c++) {
+                    const cell = S.rows[r].cells[c];
+                    if (cell.cov || (cell.rs === 1 && cell.cs === 1)) continue;
+                    const er = r + cell.rs - 1, ec = c + cell.cs - 1;
+                    if (er < b.r1 || r > b.r2 || ec < b.c1 || c > b.c2) continue;
+                    if (r < b.r1) { b.r1 = r; changed = true; }
+                    if (er > b.r2) { b.r2 = er; changed = true; }
+                    if (c < b.c1) { b.c1 = c; changed = true; }
+                    if (ec > b.c2) { b.c2 = ec; changed = true; }
+                }
+            }
+        }
+        return b;
+    }
+    function resolveAnchorCoord(r, c) {
+        if (!S || r < 0 || r >= R() || c < 0 || c >= C()) return { r, c };
+        const cell = S.rows[r].cells[c];
+        return cell && cell.cov ? { r: cell.cov[0], c: cell.cov[1] } : { r, c };
+    }
     function normSel() {
         if (!selA || !selF) return null;
-        return { r1: Math.min(selA.r, selF.r), r2: Math.max(selA.r, selF.r), c1: Math.min(selA.c, selF.c), c2: Math.max(selA.c, selF.c) };
+        const raw = { r1: Math.min(selA.r, selF.r), r2: Math.max(selA.r, selF.r), c1: Math.min(selA.c, selF.c), c2: Math.max(selA.c, selF.c) };
+        return expandRectForMerges(raw);
     }
     function renderSelection() {
         gridTable.querySelectorAll('td.sel').forEach(td => td.classList.remove('sel'));
@@ -748,7 +775,7 @@
                 commitFormula();
                 if (selA) {
                     const nr = Math.min(R() - 1, selA.r + (S.rows[selA.r].cells[selA.c].rs || 1));
-                    selA = selF = { r: nr, c: selA.c };
+                    selA = selF = resolveAnchorCoord(nr, selA.c);
                     renderSelection();
                 }
                 keyTrap.focus();
@@ -778,7 +805,8 @@
             else if (e.key === 'Enter' && !e.altKey && !e.shiftKey) {
                 const { r, c } = editCtx;
                 exitEdit();
-                selA = selF = { r: Math.min(R() - 1, r + (S.rows[r].cells[c].rs || 1)), c };
+                const nr = Math.min(R() - 1, r + (S.rows[r].cells[c].rs || 1));
+                selA = selF = resolveAnchorCoord(nr, c);
                 renderSelection(); keyTrap.focus(); e.preventDefault();
             }
             return;
@@ -801,8 +829,10 @@
         }
         if (e.key === 'Tab') {
             const delta = e.shiftKey ? -1 : 1;
-            const nc = Math.max(0, Math.min(C() - 1, selA.c + delta));
-            selA = selF = { r: selA.r, c: nc };
+            const cur = S.rows[selA.r].cells[selA.c];
+            const step = delta > 0 ? (cur.cs || 1) : -1;
+            const nc = Math.max(0, Math.min(C() - 1, selA.c + step));
+            selA = selF = resolveAnchorCoord(selA.r, nc);
             renderSelection(); e.preventDefault();
             return;
         }
@@ -814,10 +844,14 @@
         } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
             const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
             const base = e.shiftKey ? selF : selA;
-            const nr = Math.max(0, Math.min(R() - 1, base.r + d[0]));
-            const nc = Math.max(0, Math.min(C() - 1, base.c + d[1]));
-            if (e.shiftKey) selF = { r: nr, c: nc };
-            else selA = selF = { r: nr, c: nc };
+            const baseCell = S.rows[base.r].cells[base.c];
+            const dr = d[0] > 0 ? (baseCell.rs || 1) : d[0];
+            const dc = d[1] > 0 ? (baseCell.cs || 1) : d[1];
+            const nr = Math.max(0, Math.min(R() - 1, base.r + dr));
+            const nc = Math.max(0, Math.min(C() - 1, base.c + dc));
+            const target = resolveAnchorCoord(nr, nc);
+            if (e.shiftKey) selF = target;
+            else selA = selF = target;
             renderSelection(); e.preventDefault();
         } else if (e.key === 'Enter') {
             const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
@@ -839,9 +873,19 @@
             if (!editCtx) keyTrap.focus();
         }
         e.preventDefault();
+        ctxmenu.style.visibility = 'hidden';
         ctxmenu.style.display = 'block';
-        ctxmenu.style.left = Math.min(e.clientX, innerWidth - 170) + 'px';
-        ctxmenu.style.top = Math.min(e.clientY, innerHeight - 260) + 'px';
+        const mw = ctxmenu.offsetWidth || 180;
+        const mh = ctxmenu.offsetHeight || 360;
+        const vw = window.innerWidth || 1024;
+        const vh = window.innerHeight || 768;
+        const left = Math.max(8, Math.min(e.clientX, vw - mw - 8));
+        let top = e.clientY;
+        if (top + mh > vh - 8) top = Math.max(8, e.clientY - mh);
+        if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
+        ctxmenu.style.left = left + 'px';
+        ctxmenu.style.top = top + 'px';
+        ctxmenu.style.visibility = 'visible';
     });
     document.addEventListener('click', e => { if (!ctxmenu.contains(e.target)) ctxmenu.style.display = 'none'; });
     ctxmenu.querySelectorAll('.mi').forEach(mi => mi.addEventListener('click', () => {
@@ -1040,6 +1084,23 @@
             if (sb) sb.classList.toggle('collapsed');
         };
     }
+    const btnOpenFullWindow = document.getElementById('btnOpenFullWindow');
+    if (btnOpenFullWindow) {
+        try {
+            if (window.self !== window.top) {
+                btnOpenFullWindow.style.display = '';
+                btnOpenFullWindow.onclick = () => window.open(window.location.href, '_blank', 'noopener');
+            }
+        } catch (err) {
+            btnOpenFullWindow.style.display = '';
+            btnOpenFullWindow.onclick = () => window.open(window.location.href, '_blank', 'noopener');
+        }
+    }
+    // 窄屏/内嵌 iframe 默认收起左侧字段面板，优先给表格留足满屏空间（点顶部「字段面板」随时展开）
+    if (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 960) {
+        const sb = document.getElementById('fieldSidebar');
+        if (sb) sb.classList.add('collapsed');
+    }
     const canvasZoomEl = document.getElementById('canvasZoom');
     if (canvasZoomEl) {
         canvasZoomEl.onchange = e => {
@@ -1129,7 +1190,15 @@
         document.getElementById('tbWrap').classList.toggle('active', !!s.wrap);
         ['left', 'center', 'right'].forEach(v => document.getElementById('tbH' + v[0].toUpperCase() + v.slice(1)).classList.toggle('active', s.h_align === v));
         [['tbVTop', 'top'], ['tbVCenter', 'center'], ['tbVBottom', 'bottom']].forEach(([id, v]) => document.getElementById(id).classList.toggle('active', s.v_align === v));
-        document.getElementById('tbFontSize').value = s.font_size || '';
+        const fontSizeEl = document.getElementById('tbFontSize');
+        const fsVal = s.font_size ? String(s.font_size) : '';
+        if (fsVal && fontSizeEl && fontSizeEl.options && !Array.from(fontSizeEl.options).some(o => o.value === fsVal)) {
+            const opt = document.createElement('option');
+            opt.value = fsVal;
+            opt.textContent = fsVal;
+            fontSizeEl.appendChild(opt);
+        }
+        fontSizeEl.value = fsVal;
         document.getElementById('tbFontName').value = s.font_name || '';
     }
 
@@ -1581,8 +1650,7 @@
             for (let i = 0; i < m.rowspan; i++) for (let j = 0; j < m.colspan; j++)
                 covered.add((m.row + i) + ':' + (m.col + j));
         });
-        let html = '<div class="pv-sheet-name">工作表：' + escapeHtml(sh.name) + '</div>';
-        html += '<table class="pv"><colgroup>';
+        let html = '<table class="pv"><colgroup>';
         for (let c = 0; c < st.cols.length; c++) html += '<col style="width:' + wuToPx(columnWidth(st, c)) + 'px">';
         html += '</colgroup><tbody>';
         expanded.rows.forEach(ri => {
@@ -1605,6 +1673,10 @@
     }
     function renderPreview() {
         const rules = [];
+        const zoomSel = document.getElementById('previewZoom');
+        const zoomMode = zoomSel ? (zoomSel.value || 'auto') : 'auto';
+        const previewArea = document.getElementById('previewArea');
+        const availPx = (previewArea && previewArea.clientWidth > 120) ? (previewArea.clientWidth - 48) : 0;
         const pages = sheets.map((sh, index) => {
             const cfg = sh.S.page_setup || pageCfg;
             const [w, h] = pageDims(cfg);
@@ -1613,13 +1685,28 @@
             const contentWidth = sh.S.cols.reduce((width, _, col) => width + wuToPx(columnWidth(sh.S, col)), 0);
             const availableWidth = Math.max(1, w - cfg.ml - cfg.mr) * 96 / 25.4;
             const scale = Math.min(cfg.scale / 100, availableWidth / contentWidth);
-            return '<section class="paper ' + name + '" style="width:' + w + 'mm;min-height:' + h +
-                'mm;padding:' + cfg.mt + 'mm ' + cfg.mr + 'mm ' + cfg.mb + 'mm ' + cfg.ml + 'mm">' +
+            const paperPx = w * 96 / 25.4;
+            let viewZoom = 1;
+            if (zoomMode === 'auto') {
+                if (availPx > 0 && paperPx > availPx) viewZoom = Math.max(0.4, Math.floor((availPx / paperPx) * 100) / 100);
+            } else {
+                const parsed = parseFloat(zoomMode);
+                if (Number.isFinite(parsed) && parsed > 0) viewZoom = parsed;
+            }
+            const paperZoomStyle = viewZoom !== 1 ? ';zoom:' + viewZoom : '';
+            return '<div class="pv-sheet-wrap">' +
+                '<div class="pv-sheet-banner no-print">工作表：' + escapeHtml(sh.name) + '（' + w + ' × ' + h + ' mm）</div>' +
+                '<section class="paper ' + name + '" style="width:' + w + 'mm;min-height:' + h +
+                'mm;padding:' + cfg.mt + 'mm ' + cfg.mr + 'mm ' + cfg.mb + 'mm ' + cfg.ml + 'mm' + paperZoomStyle + '">' +
                 '<div style="width:' + contentWidth + 'px;zoom:' + scale + '">' +
-                renderPreviewSheet(sh, previewCtx) + '</div></section>';
+                renderPreviewSheet(sh, previewCtx) + '</div></section></div>';
         });
         applyPageStyle(rules.join(''));
         document.getElementById('previewContent').innerHTML = pages.join('');
+    }
+    const previewZoomEl = document.getElementById('previewZoom');
+    if (previewZoomEl) {
+        previewZoomEl.onchange = () => { if (previewCtx) renderPreview(); };
     }
     function enterPreview() {
         exitEdit();
