@@ -9,85 +9,188 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='cdn/bootstrap-icons-1.10.0.css') }}">
     <script src="{{ url_for('static', filename='js/api.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <style>
-        html, body { height: 100%; margin: 0; }
+        html, body { height: 100%; margin: 0; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: #f1f5f9; }
         body { display: flex; flex-direction: column; }
-        .editor-header { background: #fff; border-bottom: 1px solid #e5e7eb; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-        .editor-header .title { font-size: 16px; font-weight: 600; }
-        .editor-header .muted { color: #6b7280; font-size: 13px; }
-        .editor-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px clamp(10px, 2vw, 20px); background: #f3f4f6; }
-        .sheet-tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
-        .sheet-tab { padding: 6px 16px; border-radius: 6px 6px 0 0; border: 1px solid #e5e7eb; border-bottom: none; background: #e9edf2; cursor: pointer; font-size: 13px; }
-        .sheet-tab.active { background: #fff; font-weight: 600; color: #0d6efd; }
-        .sheet-tab .dirty-dot { color: #dc3545; }
-        .grid-wrap { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: auto; width: fit-content; max-width: 100%; max-height: 68vh; padding: 8px; }
+
+        /* 顶部标题栏：紧凑单行 */
+        .editor-header {
+            background: #fff; border-bottom: 1px solid #e2e8f0; padding: 8px 16px;
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+            flex-shrink: 0; z-index: 10;
+        }
+        .editor-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+        .editor-header .title { font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 6px; }
+        .editor-header .muted { color: #64748b; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+
+        /* 顶部双层紧凑工具栏 */
+        .fmt-toolbar {
+            background: #fff; border-bottom: 1px solid #e2e8f0; padding: 6px 14px;
+            flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+        }
+        .editor-tool-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+        .editor-tool-row.sub-row {
+            padding-top: 5px; border-top: 1px dashed #e2e8f0;
+        }
+        .editor-tool-sep { width: 1px; height: 20px; background: #e2e8f0; margin: 0 3px; }
+        .fmt-toolbar select.form-select-sm { width: auto; height: 28px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+        .fmt-toolbar .btn-sm { padding: 3px 8px; font-size: 12px; line-height: 1.35; }
+        .fmt-toolbar .btn.active { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+        .fmt-toolbar input[type="color"] { width: 28px; height: 26px; padding: 1px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; }
+        .fmt-toolbar input.dim-input { width: 58px; height: 28px; padding: 2px 6px; font-size: 12px; }
+        .tb-label { font-size: 12px; color: #64748b; user-select: none; }
+
+        .painter-hint {
+            display: none; padding: 6px 12px; border-radius: 6px; background: #eff6ff;
+            border: 1px solid #93c5fd; color: #1e40af; font-size: 12px;
+            align-items: center; justify-content: space-between; gap: 8px;
+        }
+        .painter-hint.show { display: flex; }
+
+        /* 主工作区：左侧字段面板 + 右侧满屏画布 */
+        #editorArea {
+            flex: 1; min-height: 0; min-width: 0;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        .workspace-main {
+            flex: 1; min-height: 0; min-width: 0;
+            display: flex; overflow: hidden;
+        }
+
+        /* 左侧字段插入面板 */
+        .field-sidebar {
+            width: 268px; flex-shrink: 0; background: #fff; border-right: 1px solid #e2e8f0;
+            display: flex; flex-direction: column; min-height: 0; transition: width .15s ease;
+        }
+        .field-sidebar.collapsed { width: 0; border-right: none; overflow: hidden; }
+        .field-sidebar-head {
+            padding: 10px 12px 8px; border-bottom: 1px solid #f1f5f9; flex-shrink: 0;
+        }
+        .field-sidebar-title {
+            font-size: 13px; font-weight: 700; color: #0f172a;
+            display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;
+        }
+        .field-sidebar-hint { font-size: 11px; color: #64748b; line-height: 1.4; margin-bottom: 8px; }
+        .field-sidebar-body {
+            flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 16px;
+        }
+        .editor-field-group { margin-bottom: 12px; }
+        .editor-field-group:last-child { margin-bottom: 0; }
+        .editor-field-group-title {
+            display: block; font-size: 11px; font-weight: 700; color: #64748b;
+            letter-spacing: .04em; margin-bottom: 6px; padding-left: 2px;
+        }
+        .field-options { display: flex; flex-wrap: wrap; gap: 6px; }
+        .ph-chip {
+            border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 5px;
+            padding: 4px 8px; font-size: 12px; color: #1d4ed8; cursor: grab; user-select: none;
+            transition: background .12s, border-color .12s, transform .08s;
+        }
+        .ph-chip:hover { background: #dbeafe; border-color: #60a5fa; }
+        .ph-chip:active { cursor: grabbing; transform: scale(0.97); }
+
+        /* 右侧主画布区 */
+        .canvas-pane {
+            flex: 1; min-width: 0; min-height: 0;
+            display: flex; flex-direction: column; background: #f1f5f9;
+        }
+        .formula-bar {
+            display: flex; align-items: center; gap: 8px; background: #fff;
+            border-bottom: 1px solid #e2e8f0; padding: 5px 12px; flex-shrink: 0;
+        }
+        .formula-bar .cell-ref {
+            min-width: 68px; text-align: center; font-weight: 700; font-size: 12px; color: #1e293b;
+            background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 3px 8px;
+            font-variant-numeric: tabular-nums;
+        }
+        .formula-bar .fx-badge { font-style: italic; font-weight: 700; color: #64748b; padding: 0 2px; user-select: none; font-size: 13px; }
+        .formula-bar input { flex: 1; border: none; outline: none; font-size: 13px; background: transparent; min-width: 120px; color: #0f172a; }
+
+        .canvas-scroll {
+            flex: 1; min-height: 0; min-width: 0; overflow: auto;
+            padding: 16px 20px 24px; display: flex; flex-direction: column; align-items: flex-start;
+        }
+        .grid-wrap {
+            background: #fff; border: 1px solid #cbd5e1; border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, .06);
+            padding: 10px; width: fit-content; transform-origin: top left;
+        }
         table.grid { border-collapse: collapse; table-layout: fixed; }
         table.grid th.corner, table.grid th.colh, table.grid th.rowh {
-            background: #f8fafc; border: 1px solid #dcdfe4; font-weight: 600; color: #6b7280; font-size: 11px;
-            min-width: 42px; height: 24px; text-align: center; user-select: none; cursor: pointer;
+            background: #f8fafc; border: 1px solid #cbd5e1; font-weight: 600; color: #64748b; font-size: 11px;
+            min-width: 40px; height: 24px; text-align: center; user-select: none; cursor: pointer;
             position: relative;
         }
         table.grid th.colh { position: sticky; top: 0; z-index: 2; }
-        table.grid th.rowh { position: sticky; left: 0; z-index: 1; width: 42px; }
-        table.grid th.colh:hover, table.grid th.rowh:hover, table.grid th.corner:hover { background: #dbeafe; color: #0d6efd; }
+        table.grid th.rowh { position: sticky; left: 0; z-index: 1; width: 40px; }
+        table.grid th.colh:hover, table.grid th.rowh:hover, table.grid th.corner:hover { background: #e0f2fe; color: #0369a1; }
+        table.grid th.colh.active-hdr, table.grid th.rowh.active-hdr { background: #dbeafe; color: #1d4ed8; font-weight: 700; }
         table.grid th.colh .col-resizer { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 3; }
-        table.grid th.colh .col-resizer:hover, table.grid th.colh.resizing .col-resizer { background: rgba(13,110,253,.35); }
+        table.grid th.colh .col-resizer:hover, table.grid th.colh.resizing .col-resizer { background: rgba(13,110,253,.4); }
         table.grid th.rowh .row-resizer { position: absolute; left: 0; bottom: -3px; width: 100%; height: 7px; cursor: row-resize; z-index: 3; }
-        table.grid th.rowh .row-resizer:hover, table.grid th.rowh.resizing .row-resizer { background: rgba(13,110,253,.35); }
+        table.grid th.rowh .row-resizer:hover, table.grid th.rowh.resizing .row-resizer { background: rgba(13,110,253,.4); }
         table.grid td.cell {
-            border: 1px solid #e3e5e8; height: 28px; padding: 2px 6px; font-size: 13px;
-            word-break: break-all; overflow: hidden; cursor: cell; background: #fff; min-width: 60px;
+            border: 1px solid #e2e8f0; min-height: 28px; padding: 4px 7px; font-size: 13px; line-height: 1.35;
+            overflow-wrap: anywhere; cursor: cell; background: #fff; min-width: 64px;
+        }
+        table.grid td.cell .ph-pill {
+            display: inline-block; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+            border-radius: 3px; padding: 0 4px; font-size: 0.92em; line-height: 1.3; margin: 1px 0;
         }
         table.grid td.cell.sel { background: #e8f0fe !important; outline: 2px solid #0d6efd; outline-offset: -2px; }
         table.grid td.cell.drop-target { outline: 2px dashed #198754 !important; background: #e8f7ef !important; }
-        table.grid td.cell.pa-top { box-shadow: inset 0 2px 0 0 #198754; }
-        table.grid td.cell.pa-bottom { box-shadow: inset 0 -2px 0 0 #198754; }
-        table.grid td.cell.pa-left { box-shadow: inset 2px 0 0 0 #198754; }
-        table.grid td.cell.pa-right { box-shadow: inset -2px 0 0 0 #198754; }
-        table.grid td.cell[contenteditable="true"] { cursor: text; outline: 2px solid #198754; outline-offset: -2px; background: #fff !important; }
+        table.grid td.cell.pa-top { box-shadow: inset 0 2px 0 0 #16a34a; }
+        table.grid td.cell.pa-bottom { box-shadow: inset 0 -2px 0 0 #16a34a; }
+        table.grid td.cell.pa-left { box-shadow: inset 2px 0 0 0 #16a34a; }
+        table.grid td.cell.pa-right { box-shadow: inset -2px 0 0 0 #16a34a; }
+        table.grid td.cell[contenteditable="true"] { cursor: text; outline: 2px solid #16a34a; outline-offset: -2px; background: #fff !important; }
         table.grid.painter-mode td.cell { cursor: copy; }
-        .painter-hint { display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #e7f1ff; border: 1px solid #b6d4fe; color: #084298; font-size: 12px; align-items: center; justify-content: space-between; gap: 8px; }
-        .painter-hint.show { display: flex; }
-        .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-        .fmt-toolbar { margin-bottom: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; }
-        .editor-tool-row, .field-options { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-        .editor-tool-sep { width: 1px; height: 22px; background: #e5e7eb; margin: 0 2px; }
-        .formula-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 4px 8px; }
-        .formula-bar .cell-ref { min-width: 72px; text-align: center; font-weight: 600; font-size: 12px; color: #374151; background: #f3f4f6; border-radius: 4px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
-        .formula-bar .fx-badge { font-style: italic; font-weight: 700; color: #6b7280; padding: 0 4px; user-select: none; }
-        .formula-bar input { flex: 1; border: none; outline: none; font-size: 13px; background: transparent; min-width: 120px; }
-        .editor-options { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); margin-top: 8px; }
-        .editor-option { min-width: 0; border: 1px solid #e5e7eb; border-radius: 6px; }
-        .editor-option summary { cursor: pointer; padding: 6px 9px; font-size: 0.875rem; }
-        .editor-option-body { padding: 0 8px 8px; }
-        .editor-option[open] { grid-column: 1 / -1; }
-        .editor-field-group { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-        .editor-field-group + .editor-field-group { margin-top: 6px; }
-        #selectionInfo { min-width: 5em; font-variant-numeric: tabular-nums; }
-        .fmt-toolbar select.form-select-sm { width: auto; }
-        .fmt-toolbar .btn.active { background: #0d6efd; color: #fff; border-color: #0d6efd; }
-        .fmt-toolbar input[type="color"] { width: 32px; height: 30px; padding: 2px; border: 1px solid #d7dbe1; border-radius: 4px; background: #fff; cursor: pointer; }
-        .fmt-toolbar input.dim-input { width: 64px; }
-        .tb-label { font-size: 12px; color: #6b7280; }
-        .ph-chip { border: 1px solid #d0e2ff; background: #f8fbff; border-radius: 4px; padding: 2px 8px; font-size: 12px; color: #0d6efd; cursor: grab; user-select: none; }
-        .ph-chip:hover { background: #e7f1ff; }
-        .ph-chip:active { cursor: grabbing; }
-        .toast-slot { position: fixed; bottom: 36px; right: 16px; max-width: calc(100% - 32px); z-index: 2000; pointer-events: none; }
-        .status-bar { padding: 6px 20px; background: #f9fafb; border-top: 1px solid #e5e7eb; font-size: 12px; color: #6b7280; display: flex; justify-content: space-between; }
+
+        /* 工作表底部标签栏（类 Excel 放画布底部） */
+        .sheet-bar {
+            background: #e2e8f0; border-top: 1px solid #cbd5e1; padding: 4px 12px 0;
+            display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+        }
+        .sheet-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+        .sheet-tab {
+            padding: 5px 14px; border-radius: 6px 6px 0 0; border: 1px solid #cbd5e1; border-bottom: none;
+            background: #f1f5f9; cursor: pointer; font-size: 12px; color: #475569;
+        }
+        .sheet-tab.active { background: #fff; font-weight: 700; color: #0d6efd; border-color: #cbd5e1; }
+        .sheet-tab .dirty-dot { color: #dc2626; }
+
+        .toast-slot { position: fixed; bottom: 42px; right: 16px; max-width: calc(100% - 32px); z-index: 2000; pointer-events: none; }
+        .status-bar {
+            padding: 5px 16px; background: #fff; border-top: 1px solid #e2e8f0; font-size: 12px; color: #475569;
+            display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0;
+        }
+        .status-bar strong { color: #0f172a; font-weight: 600; }
+
         /* 右键菜单 */
-        #ctxmenu { display: none; position: fixed; z-index: 3000; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 4px 0; min-width: 150px; }
-        #ctxmenu .mi { padding: 7px 16px; font-size: 13px; cursor: pointer; white-space: nowrap; }
-        #ctxmenu .mi:hover { background: #e7f1ff; color: #0d6efd; }
-        #ctxmenu .sep { height: 1px; background: #eee; margin: 4px 0; }
+        #ctxmenu {
+            display: none; position: fixed; z-index: 3000; background: #fff; border: 1px solid #cbd5e1;
+            border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, .16); padding: 4px 0; min-width: 164px;
+        }
+        #ctxmenu .mi { padding: 7px 16px; font-size: 13px; cursor: pointer; white-space: nowrap; color: #1e293b; }
+        #ctxmenu .mi:hover { background: #eff6ff; color: #1d4ed8; }
+        #ctxmenu .sep { height: 1px; background: #e2e8f0; margin: 4px 0; }
+
         /* 打印预览 */
-        #previewArea { display: none; }
-        #previewContent .paper { background: #fff; margin: 0 auto 24px; box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+        #previewArea { display: none; flex: 1; min-height: 0; overflow: auto; padding: 14px 20px; background: #e2e8f0; }
+        .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+        #previewContent .paper { background: #fff; margin: 0 auto 24px; box-shadow: 0 4px 16px rgba(15, 23, 42, .18); }
         #previewContent table.pv { border-collapse: collapse; table-layout: fixed; width: 100%; }
         #previewContent table.pv td { padding: 2px 6px; font-size: 12px; }
-        #previewContent .pv-sheet-name { font-size: 12px; color: #6b7280; margin: 8px 0 4px; }
+        #previewContent .pv-sheet-name { font-size: 12px; color: #64748b; margin: 8px 0 4px; }
         #previewContent .img-ph { display: inline-block; border: 1px dashed #94a3b8; color: #64748b; font-size: 11px; padding: 4px 10px; text-align: center; min-width: 80px; }
         #previewContent .ph-miss { color: #9ca3af; }
+
+        @media (max-width: 900px) {
+            .workspace-main { flex-direction: column; }
+            .field-sidebar { width: 100%; max-height: 200px; border-right: none; border-bottom: 1px solid #e2e8f0; }
+            .field-sidebar.collapsed { max-height: 0; width: 100%; border-bottom: none; }
+        }
         @media print {
-            html, body { display: block; height: auto; }
+            html, body { display: block; height: auto; overflow: visible; }
             body > :not(#previewArea), #previewArea .no-print { display: none !important; }
             #previewArea { display: block; overflow: visible; padding: 0; background: #fff; }
             #previewContent .paper { box-shadow: none; margin: 0; min-height: 0 !important; break-after: page; }
@@ -98,25 +201,41 @@
 </head>
 <body>
     <div class="editor-header">
-        <div>
-            <div class="title"><i class="bi bi-pencil-square"></i> 在线编辑打印模板 · {{ template_name }}</div>
-            <div class="muted">{{ template_label }}{% if is_default %} <span class="badge bg-success">默认模板</span>{% endif %}</div>
+        <div class="editor-header-left">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnToggleSidebar" title="收起或展开左侧字段面板">
+                <i class="bi bi-layout-sidebar"></i> 字段面板
+            </button>
+            <div>
+                <div class="title">
+                    <i class="bi bi-file-earmark-spreadsheet text-primary"></i>
+                    <span>{{ template_name }}</span>
+                    {% if is_default %}<span class="badge bg-success">默认模板</span>{% endif %}
+                </div>
+                <div class="muted">{{ template_label }}</div>
+            </div>
         </div>
-        <div class="d-flex flex-wrap gap-2">
-            {% if prefix == "global" %}<a href="/print_templates" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板中心</a>{% else %}<a href="/{{ prefix }}_print_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板列表</a>{% endif %}
-            <button class="btn btn-outline-primary btn-sm" id="btnPageSetup" title="点击修改纸张大小、方向、页边距和打印缩放"><i class="bi bi-file-earmark-ruled"></i> 纸张大小/页面设置</button>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button class="btn btn-outline-primary btn-sm" id="btnPageSetup" title="点击修改纸张大小、打印方向、页边距和缩放比例">
+                <i class="bi bi-file-earmark-ruled"></i> 纸张大小/页面设置
+            </button>
             <button class="btn btn-outline-primary btn-sm" id="btnPreview"><i class="bi bi-printer"></i> 示例预览</button>
             <button class="btn btn-primary btn-sm" id="btnSave"><i class="bi bi-save"></i> 保存模板</button>
+            {% if prefix == "global" %}
+            <a href="/print_templates" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板中心</a>
+            {% else %}
+            <a href="/{{ prefix }}_print_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回模板列表</a>
+            {% endif %}
         </div>
     </div>
 
     <div class="toast-slot" id="toastSlot" role="status" aria-live="polite"></div>
 
-    <div class="editor-body" id="editorArea">
+    <div id="editorArea">
         <div class="fmt-toolbar" id="fmtToolbar">
-            <div class="editor-tool-row" role="group" aria-label="常用编辑">
+            <!-- 第一行：样式与格式 -->
+            <div class="editor-tool-row" role="group" aria-label="样式编辑">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销上一步操作（Ctrl+Z）" aria-label="撤销"><i class="bi bi-arrow-counterclockwise"></i> 撤销</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="恢复刚才撤销的操作（Ctrl+Y）" aria-label="重做"><i class="bi bi-arrow-clockwise"></i> 重做</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRedo" title="重做（Ctrl+Y）" aria-label="重做"><i class="bi bi-arrow-clockwise"></i> 重做</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFormatPainter" title="复制样式（格式刷）：把当前格子的字体/字号/加粗/颜色/对齐/边框套用到其他格子（不改文字）。用法：先点已调好样式的格子 → 点此按钮 → 再点目标格子（双击可连续刷，Esc退出）" aria-label="复制样式(格式刷)"><i class="bi bi-brush"></i> 复制样式(格式刷)</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnClearFormat" title="恢复选中单元格为默认样式（不删文字）" aria-label="清除样式"><i class="bi bi-eraser-fill"></i> 清除样式</button>
                 <span class="editor-tool-sep"></span>
@@ -170,77 +289,90 @@
                 <span class="editor-tool-sep"></span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnMerge" title="合并选中单元格"><i class="bi bi-intersect"></i> 合并</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUnmerge" title="取消合并">取消合并</button>
+            </div>
+
+            <!-- 第二行：行列增删、宽高、打印区域与视图缩放（直达免折叠） -->
+            <div class="editor-tool-row sub-row" role="group" aria-label="表格结构与页面布局">
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowU" title="在选中行上方插入一行">+上插行</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowD" title="在选中行下方插入一行">+下插行</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelRow" title="删除当前选中行">-删行</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColL" title="在选中列左侧插入一列">+左插列</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColR" title="在选中列右侧插入一列">+右插列</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelCol" title="删除当前选中列">-删列</button>
+                <span class="editor-tool-sep"></span>
+                <label for="tbColWidth" class="tb-label">列宽</label>
+                <input type="number" class="form-control form-control-sm dim-input" id="tbColWidth" min="1" max="200" step="0.5" placeholder="8.43" title="选中列的宽度（也可直接拖动列标右边界）">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW" aria-label="应用列宽">套用</button>
+                <label for="tbRowHeight" class="tb-label">行高</label>
+                <input type="number" class="form-control form-control-sm dim-input" id="tbRowHeight" min="1" max="500" step="1" placeholder="默认" title="选中行的行高（磅，也可拖动行号下边界）">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH" aria-label="应用行高">套用</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnAutoFitAll" title="根据内容自动调整所有列宽，防止文字折行挤在一起"><i class="bi bi-arrows-expand"></i> 一键适配列宽</button>
                 <span class="editor-tool-sep"></span>
                 <button type="button" class="btn btn-sm btn-outline-success" id="btnSetPrintArea" title="把当前选中的区域设为打印范围（网格绿框标识）"><i class="bi bi-bounding-box-circles"></i> 设为打印区域</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnClearPrintArea" title="清除固定打印区域，改为自动打印全部内容">清除打印区域</button>
+                <span class="editor-tool-sep"></span>
+                <label for="canvasZoom" class="tb-label">视图</label>
+                <select id="canvasZoom" class="form-select form-select-sm" title="仅调整编辑画面显示大小，不影响实际打印尺寸">
+                    <option value="0.75">75%</option>
+                    <option value="0.9">90%</option>
+                    <option value="1" selected>100%</option>
+                    <option value="1.25">125%</option>
+                    <option value="1.5">150%</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="btnShortcutsHelp" data-bs-toggle="modal" data-bs-target="#shortcutsModal" title="查看快捷操作说明">
+                    <i class="bi bi-question-circle"></i> 操作指南
+                </button>
             </div>
+
             <div class="painter-hint" id="painterHint">
                 <span id="painterHintText">已开启复制样式（格式刷）：点击或拖选目标单元格即可把字体、字号、颜色、对齐和边框套用过去（文字内容不变）。</span>
                 <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btnStopPainter">退出复制样式</button>
             </div>
-            <div class="editor-options">
-                <details class="editor-option" id="phPanel" open>
-                    <summary>插入字段（点击插入或直接拖拽到单元格）</summary>
-                    <div class="editor-option-body">
-                        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
-                            <input type="search" class="form-control form-control-sm" id="phSearch" placeholder="搜索字段名（如：编码、规格、二维码）" style="max-width:260px;">
-                            <span class="small text-muted">点击字段插入到当前单元格，或直接拖到任意单元格。</span>
-                        </div>
-                        <div id="phChips"></div>
-                    </div>
-                </details>
-                <details class="editor-option" id="templateStructure">
-                    <summary>行列增删</summary>
-                    <div class="editor-option-body editor-tool-row">
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowU" title="在上方插入行">在上方插入行</button>
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsRowD" title="在下方插入行">在下方插入行</button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelRow" title="删除选中行">删除行</button>
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColL" title="在左侧插入列">在左侧插入列</button>
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInsColR" title="在右侧插入列">在右侧插入列</button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnDelCol" title="删除选中列">删除列</button>
-                    </div>
-                </details>
-                <details class="editor-option" id="templateDimensions">
-                    <summary>列宽与行高（也可直接拖拉列标/行号边线）</summary>
-                    <div class="editor-option-body editor-tool-row">
-                        <label for="tbColWidth" class="tb-label">列宽</label>
-                        <input type="number" class="form-control form-control-sm dim-input" id="tbColWidth" min="1" max="200" step="0.5" placeholder="8.43">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW" aria-label="应用列宽">应用</button>
-                        <label for="tbRowHeight" class="tb-label">行高（磅）</label>
-                        <input type="number" class="form-control form-control-sm dim-input" id="tbRowHeight" min="1" max="500" step="1" placeholder="默认">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH" aria-label="应用行高">应用</button>
-                        <span class="small text-muted">双击列标右边界可自动适应列宽</span>
-                    </div>
-                </details>
-                <details class="editor-option" id="templateShortcuts">
-                    <summary>Excel 快捷键</summary>
-                    <div class="editor-option-body small text-muted">
-                        <p class="mb-1">单击选中直接打字或用上方编辑栏改值；双击/F2 原地编辑；拖动列标/行号边线调宽高；右键打开快捷菜单。</p>
-                        <p class="mb-0">Ctrl+S 保存 · Ctrl+B/I/U 样式 · Ctrl+Z/Y 撤销重做 · Ctrl+C/X/V 复制剪切粘贴 · Tab/Enter 移格 · Shift+方向键扩选 · Delete 清空。</p>
-                    </div>
-                </details>
-            </div>
         </div>
 
-        <div class="formula-bar" aria-label="单元格编辑栏">
-            <span class="cell-ref" id="selectionInfo" aria-label="当前选区">请选择</span>
-            <span class="fx-badge">fx</span>
-            <input type="text" id="formulaInput" placeholder="选中单元格后在此直接输入文字或字段代码（回车确认，Esc 取消）" autocomplete="off">
-        </div>
+        <div class="workspace-main">
+            <!-- 左侧：可搜索、可拖拽的字段面板 -->
+            <aside class="field-sidebar" id="fieldSidebar" aria-label="可插入字段">
+                <div class="field-sidebar-head">
+                    <div class="field-sidebar-title">
+                        <span><i class="bi bi-tags text-primary"></i> 插入业务字段</span>
+                    </div>
+                    <div class="field-sidebar-hint">点击字段插入到当前单元格，或直接拖到右侧任意格子。</div>
+                    <input type="search" class="form-control form-control-sm" id="phSearch" placeholder="搜索字段（如：编码、规格、二维码）">
+                </div>
+                <div class="field-sidebar-body">
+                    <div id="phChips"></div>
+                </div>
+            </aside>
 
-        <div class="sheet-tabs" id="sheetTabs"></div>
+            <!-- 右侧：公式栏 + 满屏表格画布 + 底部工作表标签 -->
+            <main class="canvas-pane">
+                <div class="formula-bar" aria-label="单元格编辑栏">
+                    <span class="cell-ref" id="selectionInfo" aria-label="当前选区">A1</span>
+                    <span class="fx-badge">fx</span>
+                    <input type="text" id="formulaInput" placeholder="选中单元格后在此直接输入文字或字段代码（回车确认，Esc 取消）" autocomplete="off">
+                </div>
 
-        <div class="grid-wrap">
-            <table class="grid" id="gridTable"></table>
+                <div class="canvas-scroll">
+                    <div class="grid-wrap" id="gridWrap">
+                        <table class="grid" id="gridTable"></table>
+                    </div>
+                </div>
+
+                <div class="sheet-bar">
+                    <div class="sheet-tabs" id="sheetTabs"></div>
+                    <span class="small text-muted d-none d-md-inline">双击列标右边界可单列自适应 · 右键单元格可快速增删行列</span>
+                </div>
+            </main>
         </div>
     </div>
 
     <!-- 打印预览视图 -->
-    <div class="editor-body" id="previewArea">
+    <div id="previewArea">
         <div class="toolbar no-print">
             <button class="btn btn-sm btn-outline-secondary" id="btnExitPreview"><i class="bi bi-arrow-left"></i> 返回编辑</button>
             <button class="btn btn-sm btn-primary" id="btnDoPrint"><i class="bi bi-printer"></i> 打印样张</button>
-            <span class="muted small">样张使用示例数据，包含当前编辑。正式打印请从单据详情进入。</span>
+            <span class="text-muted small">样张使用示例数据，包含当前未保存修改。正式打印请从单据或标签页面进入。</span>
         </div>
         <div id="previewContent"></div>
     </div>
@@ -250,7 +382,7 @@
         <span class="d-flex gap-3 flex-wrap">
             <span>纸张：<strong id="paperStatusInfo">A4 纵向</strong></span>
             <span>打印区域：<strong id="printAreaInfo">自动（全部内容）</strong></span>
-            <span>行 × 列：<span id="sizeInfo"></span></span>
+            <span>行 × 列：<strong id="sizeInfo"></strong></span>
         </span>
     </div>
 
@@ -335,6 +467,28 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-sm btn-primary" id="btnPageOk">确定</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 操作指南弹窗 -->
+    <div class="modal fade" id="shortcutsModal" tabindex="-1" aria-labelledby="shortcutsModalTitle">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="shortcutsModalTitle">Excel 打印模板在线编辑指南</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+                </div>
+                <div class="modal-body small">
+                    <p class="mb-2"><strong>1. 设置纸张大小：</strong>点右上角蓝色「纸张：xxx」按钮，选择热敏标签纸（如 90×50mm）、A4、三联针打纸或自定义宽高（mm），点确定后再保存模板。</p>
+                    <p class="mb-2"><strong>2. 插入动态字段：</strong>先点击右边表格里的目标格子，再点左侧「插入业务字段」按钮，或直接把字段拖进格子里。</p>
+                    <p class="mb-2"><strong>3. 复制样式（格式刷）：</strong>把某个格子的字体、字号、加粗、颜色、对齐、边框复制到别的格子（只改外观，不改文字）。步骤：点已调好的格子 → 点「复制样式(格式刷)」 → 再点目标格子。</p>
+                    <p class="mb-2"><strong>4. 调列宽/行高：</strong>把鼠标放到列标（A/B/C）右边界或行号（1/2/3）下边界直接拖动；点工具栏「一键适配列宽」可瞬间撑开过窄的列。</p>
+                    <p class="mb-0"><strong>5. 常用快捷键：</strong><code>Ctrl+S</code> 保存 · <code>Ctrl+Z / Y</code> 撤销重做 · <code>Ctrl+B / I / U</code> 加粗/斜体/下划线 · <code>Ctrl+C / X / V</code> 复制剪切粘贴 · <code>F2</code>/双击编辑 · <code>Delete</code> 清空。</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-primary" data-bs-dismiss="modal">知道了</button>
                 </div>
             </div>
         </div>

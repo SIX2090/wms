@@ -58,6 +58,23 @@
             return label ? '〈' + label + '〉' : token;
         });
     }
+    function cellDisplayHtml(text) {
+        const s = text == null ? '' : String(text);
+        const re = /\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g;
+        let out = '', last = 0, m;
+        while ((m = re.exec(s)) !== null) {
+            out += escapeHtml(s.slice(last, m.index));
+            last = m.index + m[0].length;
+            const label = FIELD_LABELS.get('{' + (m[1] || m[2]) + '}');
+            if (label) {
+                out += '<span class="ph-pill">〈' + escapeHtml(label) + '〉</span>';
+            } else {
+                out += escapeHtml(m[0]);
+            }
+        }
+        out += escapeHtml(s.slice(last));
+        return out;
+    }
     function stableStringify(obj) {
         if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
         const keys = Object.keys(obj).sort();
@@ -201,7 +218,7 @@
                     }
                 }
                 html += '<td class="' + cls + '" data-r="' + r + '" data-c="' + c + '"' + span +
-                    (css ? ' style="' + css + '"' : '') + '>' + escapeHtml(cellDisplay(cell.t)) + '</td>';
+                    (css ? ' style="' + css + '"' : '') + '>' + cellDisplayHtml(cell.t) + '</td>';
             });
             html += '</tr>';
         });
@@ -218,6 +235,7 @@
     }
     function renderSelection() {
         gridTable.querySelectorAll('td.sel').forEach(td => td.classList.remove('sel'));
+        gridTable.querySelectorAll('th.active-hdr').forEach(th => th.classList.remove('active-hdr'));
         const rect = normSel();
         if (rect) {
             gridTable.querySelectorAll('td.cell').forEach(td => {
@@ -225,6 +243,14 @@
                 const cell = S.rows[r].cells[c];
                 if (r + cell.rs - 1 >= rect.r1 && r <= rect.r2 && c + cell.cs - 1 >= rect.c1 && c <= rect.c2)
                     td.classList.add('sel');
+            });
+            gridTable.querySelectorAll('th.colh').forEach(th => {
+                const c = +th.dataset.c;
+                if (c >= rect.c1 && c <= rect.c2) th.classList.add('active-hdr');
+            });
+            gridTable.querySelectorAll('th.rowh').forEach(th => {
+                const r = +th.dataset.r;
+                if (r >= rect.r1 && r <= rect.r2) th.classList.add('active-hdr');
             });
         }
         syncToolbar(rect);
@@ -489,7 +515,7 @@
         td.contentEditable = 'false';
         const cell = S.rows[r].cells[c];
         cell.t = td.innerText.replace(/\n+$/, '');
-        td.textContent = cellDisplay(cell.t);
+        td.innerHTML = cellDisplayHtml(cell.t);
         if (formulaInput) formulaInput.value = cell.t;
         if (editSnapshot && editSnapshot.rows[r].cells[c].t !== cell.t) {
             if (clip?.cut) clip = null;
@@ -505,7 +531,7 @@
         if (!editCtx) return;
         const { r, c, td } = editCtx;
         if (editSnapshot) S.rows[r].cells[c].t = editSnapshot.rows[r].cells[c].t;
-        td.textContent = cellDisplay(S.rows[r].cells[c].t);
+        td.innerHTML = cellDisplayHtml(S.rows[r].cells[c].t);
         if (formulaInput) formulaInput.value = S.rows[r].cells[c].t;
         editSnapshot = null;
         td.contentEditable = 'false';
@@ -547,21 +573,31 @@
     }
     function pxToWu(px) { return Math.max(1, Math.min(200, Math.round(((px - 5) / 7) * 2) / 2)); }
     function pxToHu(px) { return Math.max(6, Math.min(500, Math.round(px * 3 / 4))); }
-    function autoFitColumn(c) {
-        let maxLen = 6;
+    function calcAutoFitWidth(c) {
+        let maxLen = 8;
         for (let r = 0; r < R(); r++) {
             const cell = S.rows[r].cells[c];
             if (cell.cov || cell.cs > 1) continue;
             const text = cellDisplay(cell.t || '');
             text.split('\n').forEach(line => {
                 let weight = 0;
-                for (let i = 0; i < line.length; i++) weight += line.charCodeAt(i) > 255 ? 2 : 1.05;
-                if (weight + 2 > maxLen) maxLen = weight + 2;
+                for (let i = 0; i < line.length; i++) weight += line.charCodeAt(i) > 255 ? 2.1 : 1.1;
+                if (weight + 3 > maxLen) maxLen = weight + 3;
             });
         }
+        return Math.max(6, Math.min(80, Math.round(maxLen * 2) / 2));
+    }
+    function autoFitColumn(c) {
         pushHistory();
-        S.cols[c].wu = Math.max(4, Math.min(80, Math.round(maxLen * 2) / 2));
+        S.cols[c].wu = calcAutoFitWidth(c);
         render();
+    }
+    function autoFitAllColumns() {
+        if (!S || !C()) return;
+        pushHistory();
+        for (let c = 0; c < C(); c++) S.cols[c].wu = calcAutoFitWidth(c);
+        render();
+        toast('已按当前内容自动调整全部列宽（可按 Ctrl+Z 撤销）', 'success');
     }
 
     /* ==================== 鼠标/键盘/右键 ==================== */
@@ -703,7 +739,7 @@
             if (cell.cov) return;
             cell.t = formulaInput.value;
             const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
-            if (td) td.textContent = cellDisplay(cell.t);
+            if (td) td.innerHTML = cellDisplayHtml(cell.t);
         });
         formulaInput.addEventListener('blur', commitFormula);
         formulaInput.addEventListener('keydown', e => {
@@ -995,6 +1031,22 @@
     if (btnSetPA) btnSetPA.onclick = () => opRowCol('setPrintArea');
     const btnClearPA = document.getElementById('btnClearPrintArea');
     if (btnClearPA) btnClearPA.onclick = () => opRowCol('clearPrintArea');
+    const btnAutoFitAll = document.getElementById('btnAutoFitAll');
+    if (btnAutoFitAll) btnAutoFitAll.onclick = autoFitAllColumns;
+    const btnToggleSidebar = document.getElementById('btnToggleSidebar');
+    if (btnToggleSidebar) {
+        btnToggleSidebar.onclick = () => {
+            const sb = document.getElementById('fieldSidebar');
+            if (sb) sb.classList.toggle('collapsed');
+        };
+    }
+    const canvasZoomEl = document.getElementById('canvasZoom');
+    if (canvasZoomEl) {
+        canvasZoomEl.onchange = e => {
+            const wrap = document.getElementById('gridWrap');
+            if (wrap) wrap.style.zoom = e.target.value || '1';
+        };
+    }
     ['insRowU', 'insRowD', 'delRow', 'insColL', 'insColR', 'delCol', 'merge', 'unmerge'].forEach(op => {
         const id = { insRowU: 'btnInsRowU', insRowD: 'btnInsRowD', delRow: 'btnDelRow', insColL: 'btnInsColL', insColR: 'btnInsColR', delCol: 'btnDelCol', merge: 'btnMerge', unmerge: 'btnUnmerge' }[op];
         document.getElementById(id).onclick = () => opRowCol(op);
@@ -1091,7 +1143,7 @@
                 const row = document.createElement('div');
                 row.className = 'editor-field-group';
                 const label = document.createElement('strong');
-                label.className = 'small text-muted';
+                label.className = 'editor-field-group-title';
                 label.textContent = p.group;
                 row.appendChild(label);
                 const buttons = document.createElement('div');
@@ -1192,6 +1244,7 @@
             }
             activeIdx = 0;
             S = sheets[0].S;
+            selA = selF = { r: 0, c: 0 };
             Object.assign(pageCfg, S.page_setup || pageCfg);
             applyPageStyle();
             undoStack = sheets[0].undo; redoStack = sheets[0].redo;

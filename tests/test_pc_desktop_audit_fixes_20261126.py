@@ -220,7 +220,7 @@ def test_pc_p0_01_subcontract_fragments_escape_html():
 
 
 def test_pc_p0_03_rbac_finance_admin_print_and_ai_v2_tools():
-    """PC-P0-03: finance 禁止访问管理员系统状态与打印编辑器；非 admin 禁止读模板编辑；viewer 禁止调用 AI v2 工具。"""
+    """PC-P0-03: finance 禁止访问管理员系统状态；打印模板编辑对未登录拒绝、已登录用户开放（2026-12-07 拍板）；viewer 禁止调用 AI v2 工具。"""
     _reset()
     _seed_user("admin_rbac", "admin")
     finance = _seed_user("fin_rbac", "finance")
@@ -229,6 +229,15 @@ def test_pc_p0_03_rbac_finance_admin_print_and_ai_v2_tools():
     tpl = app_module.InOrderPrintTemplate(name="默认入库模板", template_type="html", is_default=True)
     db.session.add(tpl)
     db.session.commit()
+
+    anon = app_module.app.test_client()
+    for path in (
+        f"/in_order_print_template/{tpl.id}/edit",
+        f"/in_order_print_template/{tpl.id}/grid",
+        f"/in_order_print_template/{tpl.id}/preview_data",
+    ):
+        r_anon = anon.get(path, headers={"Accept": "application/json"})
+        assert r_anon.status_code in (301, 302, 401), f"anon unexpectedly allowed on {path}: {r_anon.status_code}"
 
     client = app_module.app.test_client()
 
@@ -239,16 +248,13 @@ def test_pc_p0_03_rbac_finance_admin_print_and_ai_v2_tools():
     r_sys_json = client.get("/system_status", headers={"Accept": "application/json"})
     assert r_sys_json.status_code == 403
 
-    # finance / warehouse 访问打印模板编辑器 read/grid/preview 应被拒绝
+    # 2026-12-07 用户拍板：所有已登录用户（含 finance / warehouse）均可访问 Excel 打印模板在线编辑器
     for user in (finance, wh_user):
         _login_web(client, user)
-        for path in (
-            f"/in_order_print_template/{tpl.id}/edit",
-            f"/in_order_print_template/{tpl.id}/grid",
-            f"/in_order_print_template/{tpl.id}/preview_data",
-        ):
-            resp = client.get(path, headers={"Accept": "application/json"})
-            assert resp.status_code in (302, 403), f"{user.role} unexpectedly allowed on {path}: {resp.status_code}"
+        assert client.get(f"/in_order_print_template/{tpl.id}/edit").status_code == 200
+        assert client.get(f"/in_order_print_template/{tpl.id}/preview_data", headers={"Accept": "application/json"}).status_code == 200
+        # 模板尚未关联 xlsx 时返回 404（不再因角色返回 403）
+        assert client.get(f"/in_order_print_template/{tpl.id}/grid", headers={"Accept": "application/json"}).status_code == 404
 
     # viewer 访问 /api/ai/v2/tools/* 应被 AI 角色门禁拒绝
     _login_web(client, viewer)
