@@ -186,6 +186,12 @@
             while (body.rows.length < savedRows.length && typeof createRow === 'function') {
                 createRow();
             }
+            // AUD-025：恢复草稿时清理多余尾行（避免原本 5 行删剩 2 行后刷新恢复时第 3-5 行复活）
+            while (body.rows.length > savedRows.length) {
+                const extraRow = body.rows[body.rows.length - 1];
+                if (!extraRow) break;
+                extraRow.remove();
+            }
             const currentRows = Array.from(body.rows || []);
             savedRows.forEach((rowObj, idx) => {
                 const tr = currentRows[idx];

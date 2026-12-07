@@ -245,7 +245,7 @@ def register_subcontract_routes(app):
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.operator),
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.items).joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
         ).get_or_404(id)
-        materials = Material.query.filter(material_selectable_filter()).options(joinedload(Material.unit)).all()
+        materials = Material.query.filter(material_selectable_filter()).options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
         suppliers = Supplier.query.order_by(Supplier.name.asc()).all()
         # BUG-2026-10-17-015-F07：委外详情页库存按委外单仓库口径展示。

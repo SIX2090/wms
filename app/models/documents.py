@@ -187,6 +187,12 @@ class InOrder(db.Model):
 
 class InOrderItem(db.Model):
     """Inbound order item."""
+    __table_args__ = (
+        db.Index('idx_in_order_item_order', 'in_order_id'),
+        db.Index('idx_in_order_item_material', 'material_id'),
+        db.Index('idx_in_order_item_src_po_item', 'source_purchase_order_item_id'),
+        db.Index('idx_in_order_item_src_so_item', 'source_sales_order_item_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     in_order_id = db.Column(db.Integer, db.ForeignKey('in_order.id'), nullable=False)  # Inbound order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -267,6 +273,12 @@ class OutOrder(db.Model):
 
 class OutOrderItem(db.Model):
     """Outbound order item."""
+    __table_args__ = (
+        db.Index('idx_out_order_item_order', 'out_order_id'),
+        db.Index('idx_out_order_item_material', 'material_id'),
+        db.Index('idx_out_order_item_src_so_item', 'source_sales_order_item_id'),
+        db.Index('idx_out_order_item_src_in_item', 'source_in_order_item_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     out_order_id = db.Column(db.Integer, db.ForeignKey('out_order.id'), nullable=False)  # Outbound order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -308,6 +320,10 @@ class InventoryCheck(db.Model):
 
 class InventoryCheckItem(db.Model):
     """Inventory check item."""
+    __table_args__ = (
+        db.Index('idx_inv_check_item_check', 'inventory_check_id'),
+        db.Index('idx_inv_check_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     inventory_check_id = db.Column(db.Integer, db.ForeignKey('inventory_check.id'), nullable=False)  # Inventory check ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -354,6 +370,10 @@ class InventoryCheckScan(db.Model):
 class InventoryCheckScanItem(db.Model):
     """Inventory check scan item."""
     __tablename__ = 'inventory_check_scan_item'
+    __table_args__ = (
+        db.Index('idx_inv_check_scan_item_scan', 'check_scan_id'),
+        db.Index('idx_inv_check_scan_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     check_scan_id = db.Column(db.Integer, db.ForeignKey('inventory_check_scan.id'))
@@ -416,6 +436,10 @@ class SubcontractIssue(db.Model):
 
 class SubcontractIssueItem(db.Model):
     """Subcontract issue item."""
+    __table_args__ = (
+        db.Index('idx_subcontract_issue_item_issue', 'issue_id'),
+        db.Index('idx_subcontract_issue_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     issue_id = db.Column(db.Integer, db.ForeignKey('subcontract_issue.id'), nullable=False)  # Issue order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -451,6 +475,10 @@ class SubcontractReceive(db.Model):
 
 class SubcontractReceiveItem(db.Model):
     """Subcontract receive item."""
+    __table_args__ = (
+        db.Index('idx_subcontract_receive_item_receive', 'receive_id'),
+        db.Index('idx_subcontract_receive_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     receive_id = db.Column(db.Integer, db.ForeignKey('subcontract_receive.id'), nullable=False)  # Receive order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -484,6 +512,10 @@ class SubcontractProgress(db.Model):
 
 class SubcontractItem(db.Model):
     """Subcontract material item."""
+    __table_args__ = (
+        db.Index('idx_subcontract_item_order', 'subcontract_order_id'),
+        db.Index('idx_subcontract_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     subcontract_order_id = db.Column(db.Integer, db.ForeignKey('subcontract_order.id'), nullable=False)  # Subcontract order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -518,6 +550,10 @@ class BOM(db.Model):
 
 class BOMItem(db.Model):
     """BOM"""
+    __table_args__ = (
+        db.Index('idx_bom_item_bom', 'bom_id'),
+        db.Index('idx_bom_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     bom_id = db.Column(db.Integer, db.ForeignKey('bom.id'), nullable=False)  # BOM ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -558,6 +594,10 @@ class ProductionRequisition(db.Model):
 
 class ProductionRequisitionItem(db.Model):
     """Production requisition item."""
+    __table_args__ = (
+        db.Index('idx_prod_req_item_req', 'requisition_id'),
+        db.Index('idx_prod_req_item_material', 'material_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     requisition_id = db.Column(db.Integer, db.ForeignKey('production_requisition.id'), nullable=False)  # Requisition ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
@@ -572,6 +612,11 @@ class ProductionRequisitionItem(db.Model):
 
 class OperationLog(db.Model):
     """Operation log."""
+    __table_args__ = (
+        db.Index('idx_op_log_user_created', 'user_id', 'created_at'),
+        db.Index('idx_op_log_created', 'created_at'),
+        db.Index('idx_op_log_target', 'target_type', 'target_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)  # Operator ID
     operation_type = db.Column(db.String(50), nullable=False)  # Operation type: in/out/modify/delete
@@ -642,6 +687,10 @@ class TransferOrder(db.Model):
 class TransferOrderItem(db.Model):
     """Inventory transfer item."""
     __tablename__ = 'transfer_order_item'
+    __table_args__ = (
+        db.Index('idx_transfer_item_order', 'transfer_order_id'),
+        db.Index('idx_transfer_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     transfer_order_id = db.Column(db.Integer, db.ForeignKey('transfer_order.id'), nullable=False)  # Transfer order ID
@@ -682,6 +731,10 @@ class AdjustmentOrder(db.Model):
 class AdjustmentOrderItem(db.Model):
     """Inventory adjustment item."""
     __tablename__ = 'adjustment_order_item'
+    __table_args__ = (
+        db.Index('idx_adjustment_item_order', 'adjustment_order_id'),
+        db.Index('idx_adjustment_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     adjustment_order_id = db.Column(db.Integer, db.ForeignKey('adjustment_order.id'), nullable=False)  # Adjustment order ID
@@ -730,6 +783,10 @@ class AfterSaleOutOrder(db.Model):
 class AfterSaleOutOrderItem(db.Model):
     """After-sales outbound order item."""
     __tablename__ = 'after_sale_out_order_item'
+    __table_args__ = (
+        db.Index('idx_after_sale_item_order', 'after_sale_out_order_id'),
+        db.Index('idx_after_sale_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     after_sale_out_order_id = db.Column(db.Integer, db.ForeignKey('after_sale_out_order.id'), nullable=False)  # After-sales outbound order ID
@@ -771,6 +828,10 @@ class PurchaseRequest(db.Model):
 class PurchaseRequestItem(db.Model):
     """Purchase request item."""
     __tablename__ = 'purchase_request_item'
+    __table_args__ = (
+        db.Index('idx_pr_item_req', 'purchase_request_id'),
+        db.Index('idx_pr_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     purchase_request_id = db.Column(db.Integer, db.ForeignKey('purchase_request.id'), nullable=False)  # Purchase request ID
@@ -828,6 +889,10 @@ class PurchaseOrder(db.Model):
 class PurchaseOrderItem(db.Model):
     """Purchase order detail row."""
     __tablename__ = 'purchase_order_item'
+    __table_args__ = (
+        db.Index('idx_po_item_order', 'purchase_order_id'),
+        db.Index('idx_po_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     purchase_order_id = db.Column(db.Integer, db.ForeignKey('purchase_order.id'), nullable=False)
@@ -898,6 +963,10 @@ class SalesOrder(db.Model):
 class SalesOrderItem(db.Model):
     """Sales order detail row."""
     __tablename__ = 'sales_order_item'
+    __table_args__ = (
+        db.Index('idx_so_item_order', 'sales_order_id'),
+        db.Index('idx_so_item_material', 'material_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     sales_order_id = db.Column(db.Integer, db.ForeignKey('sales_order.id'), nullable=False)

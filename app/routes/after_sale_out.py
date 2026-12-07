@@ -201,8 +201,7 @@ def register_after_sale_out_routes(app):
                          get_warehouse_stock_quantities, location_management_enabled,
                          serialize_customer, serialize_material_with_stock, serialize_unit)
         from sqlalchemy.orm import joinedload
-        materials = Material.query.options(joinedload(Material.unit)).all()
-        materials = [m for m in materials if m.status != 'inactive']
+        materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         order_no = generate_order_no('ASO')
@@ -239,7 +238,11 @@ def register_after_sale_out_routes(app):
         if order.status != 'pending':
             flash('只有待完成的售后出库单可以编辑。', 'warning')
             return redirect(url_for('after_sale_out_detail', id=id))
-        materials = Material.query.options(joinedload(Material.unit)).all()
+        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
+        _loaded_ids = {m.id for m in materials}
+        _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}
+        if _need_ids:
+            materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         # BUG-2026-10-17-015-F07：编辑页同样按单据仓库口径展示库存，

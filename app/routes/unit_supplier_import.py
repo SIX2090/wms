@@ -84,7 +84,7 @@ def register_unit_supplier_import_routes(app):
             return api_error(_size_msg)
         try:
             from openpyxl import load_workbook
-            wb = load_workbook(file)
+            wb = load_workbook(file, read_only=True, data_only=True)
             ws = wb.active
             count = 0
             skip = 0
@@ -189,7 +189,7 @@ def register_unit_supplier_import_routes(app):
             return redirect(url_for('supplier_list'))
         try:
             from openpyxl import load_workbook
-            wb = load_workbook(file)
+            wb = load_workbook(file, read_only=True, data_only=True)
             ws = wb.active
             count = 0
             skip = 0

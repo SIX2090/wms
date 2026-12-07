@@ -1401,26 +1401,29 @@ function setupDynamicDetailColumnControls(config) {
     setupResize();
     applyOrder();
 
-    // 监听动态新增的明细行，自动应用当前字段顺序
+    // 监听动态新增的明细行，自动应用当前字段顺序（AUD-034：关闭 subtree 并加重入锁防重排递归抖动）
     const tbody = table.querySelector('tbody');
     if (tbody && typeof MutationObserver === 'function') {
+        let _reordering = false;
         const observer = new MutationObserver(function(mutations) {
-            const currentOrder = readOrder();
-            mutations.forEach(function(mutation) {
-                if (mutation.type !== 'childList') return;
-                mutation.addedNodes.forEach(function(node) {
-                    if (node.nodeType !== Node.ELEMENT_NODE) return;
-                    if (node.matches && node.matches('tr')) {
-                        reorderRow(node, currentOrder);
-                    } else if (node.querySelectorAll) {
-                        node.querySelectorAll('tr').forEach(function(nr) {
-                            reorderRow(nr, currentOrder);
-                        });
-                    }
+            if (_reordering) return;
+            _reordering = true;
+            try {
+                const currentOrder = readOrder();
+                mutations.forEach(function(mutation) {
+                    if (mutation.type !== 'childList') return;
+                    mutation.addedNodes.forEach(function(node) {
+                        if (node.nodeType !== Node.ELEMENT_NODE) return;
+                        if (node.matches && node.matches('tr')) {
+                            reorderRow(node, currentOrder);
+                        }
+                    });
                 });
-            });
+            } finally {
+                _reordering = false;
+            }
         });
-        observer.observe(tbody, { childList: true, subtree: true });
+        observer.observe(tbody, { childList: true, subtree: false });
     }
 
     const controller = {

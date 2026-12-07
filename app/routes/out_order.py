@@ -783,9 +783,19 @@ def register_out_order_routes(app):
         production_draft_only = current_user.role == 'production'
         if production_draft_only and (order_type or order_id is not None):
             abort(403, '生产账号只能新增普通领料草稿')
-        materials = Material.query.options(joinedload(Material.unit)).all()
+        # AUD-026：单据录入页加安全预载上限（500条），大库搜索走 /api/material/search，防止 HTML 膨胀数十 MB
+        _mat_q = Material.query.options(joinedload(Material.unit))
         if not order_id:
-            materials = [m for m in materials if m.status != 'inactive']
+            _mat_q = _mat_q.filter(Material.status != 'inactive')
+        materials = _mat_q.order_by(Material.code.asc()).limit(500).all()
+        if order_id and prefill and prefill.get('items'):
+            _loaded_ids = {m.id for m in materials}
+            _need_codes = {it.get('code') for it in prefill['items'] if it.get('code')}
+            if _need_codes:
+                for _extra in Material.query.options(joinedload(Material.unit)).filter(Material.code.in_(_need_codes)).all():
+                    if _extra.id not in _loaded_ids:
+                        materials.append(_extra)
+                        _loaded_ids.add(_extra.id)
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()

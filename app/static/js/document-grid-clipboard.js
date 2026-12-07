@@ -1094,6 +1094,10 @@
         function markFormDirty() {
             const form = table.closest('form');
             if (form) form.dataset.modified = 'true';
+            // AUD-025：右键删行/粘贴/撤销等变更同步触发本地草稿自动保存，防止删行后刷新恢复草稿时旧行“复活”
+            if (window.WMS && window.WMS.activeDocumentDraft && typeof window.WMS.activeDocumentDraft.scheduleSave === 'function') {
+                window.WMS.activeDocumentDraft.scheduleSave();
+            }
         }
 
         function performUndo() {

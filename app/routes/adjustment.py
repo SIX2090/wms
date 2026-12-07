@@ -146,7 +146,7 @@ def register_adjustment_routes(app):
                          get_default_warehouse, location_management_enabled,
                          serialize_material_without_stock)
         adjustment_no = generate_order_no('ADJ')
-        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).all()
+        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         # BUG-2026-10-17-015-F07：新增调整单尚未选仓，按用户决定不展示库存。
         materials_json = [serialize_material_without_stock(m) for m in materials]
         units = Unit.query.order_by(Unit.name.asc()).all()
@@ -186,7 +186,7 @@ def register_adjustment_routes(app):
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.material).joinedload(Material.unit),
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.unit)
         ).filter(AdjustmentOrder.id == id, AdjustmentOrder.status.is_distinct_from('deleted')).first_or_404()
-        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).all()
+        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         # BUG-2026-10-17-015-F07：编辑页按调整单仓库口径展示库存。
         adj_warehouse, _wh_err = validate_inventory_warehouse(adjustment.warehouse or '')
         adj_stock_map = get_warehouse_stock_quantities(adj_warehouse) if adj_warehouse else {}

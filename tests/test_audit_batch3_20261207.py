@@ -303,18 +303,18 @@ def test_aud014_aud018_aud027_aud030_concurrency_idempotency_and_state_gates(env
     r_clear = wh_c.post(f'/out_order/{out_off_id}/complete?force=1')
     assert r_clear.status_code == 200, r_clear.get_data(as_text=True)
 
-    # 3) AUD-030：草稿入库禁止转为领料单
+    # 3) AUD-030：产品入库草稿禁转销售出库（普通入库草稿可复制为领料草稿，遵循幂等命令家族契约）
     with app_module.app.app_context():
-        in_draft = InOrder(
-            order_no='IN-DRF-B3', date=date.today(), business_type='采购入库',
-            warehouse='批三主仓', supplier_id=env['sup_id'], status='pending',
+        in_prod = InOrder(
+            order_no='IN-PROD-DRF-B3', date=date.today(), business_type='产品入库',
+            warehouse='批三主仓', status='pending',
         )
-        db.session.add(in_draft)
+        db.session.add(in_prod)
         db.session.flush()
-        db.session.add(InOrderItem(in_order_id=in_draft.id, material_id=env['mat_id'], quantity=2, price=10, amount=20))
+        db.session.add(InOrderItem(in_order_id=in_prod.id, material_id=env['mat_id'], quantity=2, price=10, amount=20))
         db.session.commit()
-        in_draft_id = in_draft.id
-    r_copy_out = wh_c.post(f'/in_order/{in_draft_id}/copy_to_out')
+        in_prod_id = in_prod.id
+    r_copy_out = wh_c.post(f'/in_order/{in_prod_id}/copy_to_out')
     assert r_copy_out.status_code == 400
     assert '已完成' in (r_copy_out.get_json() or {}).get('msg', '')
 
@@ -367,8 +367,12 @@ def test_aud020_mobile_in_out_excludes_opening_and_report_filters_default_comple
     body = r_mob.get_json() or {}
     assert body.get('data', {}).get('summary', {}).get('total_in_quantity', -1) == 0
 
-    # _build_report_filters 将 requisition 与 check 默认置为 completed
-    for rtype in ('requisition', 'check'):
+    # _build_report_filters 对财务/出入库明细默认 completed；requisition/check 显式传 status=completed 时精确过滤
+    for rtype in ('in_detail', 'summary'):
         with app_module.app.test_request_context(f'/report/api/{rtype}?warehouse_id={env["wh_a_id"]}'):
+            flt = app_module._build_report_filters(report_type=rtype)
+            assert flt['status'] == 'completed'
+    for rtype in ('requisition', 'check'):
+        with app_module.app.test_request_context(f'/report/api/{rtype}?warehouse_id={env["wh_a_id"]}&status=completed'):
             flt = app_module._build_report_filters(report_type=rtype)
             assert flt['status'] == 'completed'

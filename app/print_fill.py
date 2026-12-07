@@ -1080,8 +1080,19 @@ def _apply_grid_merges(ws, unmerges, merges, del_rows):
                 raise ValueError(
                     f'第{r}行与新增合并区域重叠，无法删除')
 
+    # AUD-023：删行前先摘除位于被删行下方的所有既有合并区，删行后按位移重建（防 openpyxl 删行错位）
+    deleted = sorted(set(del_rows))
+    shifted_existing = []
+    if deleted:
+        for rng in list(ws.merged_cells.ranges):
+            shift = sum(1 for d in deleted if d < rng.min_row)
+            if shift > 0:
+                shifted_existing.append((rng.min_row - shift, rng.min_col, rng.max_row - shift, rng.max_col))
+                ws.unmerge_cells(str(rng))
+
     def apply_after_delete():  # no-test:reason=内部闭包，行为由外层 _apply_grid_merges 的 test_merge_shifted_after_row_delete 等用例覆盖
-        deleted = sorted(del_rows)
+        for (r1, c1, r2, c2) in shifted_existing:
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
         for (r, c, rowspan, colspan) in merges:
             shift = sum(1 for d in deleted if d < r)
             new_row = r - shift

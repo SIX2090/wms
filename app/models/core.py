@@ -166,6 +166,10 @@ class User(UserMixin, db.Model):
 
 class LoginLog(db.Model):
     """Login audit log."""
+    __table_args__ = (
+        db.Index('idx_login_log_user_time', 'user_id', 'login_time'),
+        db.Index('idx_login_log_time', 'login_time'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'))
     username = db.Column(db.String(80))  # Username
@@ -179,6 +183,9 @@ class LoginLog(db.Model):
 class ApiToken(db.Model):
     """Bearer token for native app API access."""
     __tablename__ = 'api_token'
+    __table_args__ = (
+        db.Index('idx_api_token_user_revoked', 'user_id', 'revoked'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     token = db.Column(db.String(128), unique=True, nullable=False, index=True)
@@ -212,6 +219,11 @@ class MobileApiRequest(db.Model):
 
 class OperationAudit(db.Model):
     """Operation audit record."""
+    __table_args__ = (
+        db.Index('idx_op_audit_target', 'target_type', 'target_id'),
+        db.Index('idx_op_audit_time', 'operation_time'),
+        db.Index('idx_op_audit_user_time', 'user_id', 'operation_time'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'))
     username = db.Column(db.String(80))
@@ -230,6 +242,10 @@ class OperationAudit(db.Model):
 
 class Notification(db.Model):
     """系统通知记录"""
+    __table_args__ = (
+        db.Index('idx_notification_type_target', 'type', 'target_id'),
+        db.Index('idx_notification_read_created', 'is_read', 'created_at'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     type = db.Column(db.String(50), nullable=False)
     target_id = db.Column(db.Integer, nullable=False)

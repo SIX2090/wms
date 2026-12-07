@@ -287,7 +287,7 @@
                         </button>
                         {% endif %}
                         {% if can_manage_in_orders and item.in_order.status == 'pending' %}
-                        <a href="{{ detail_url }}" class="btn btn-sm btn-outline-secondary" title="编辑" target="_blank" rel="noopener">
+                        <a href="/in_order/add?order_id={{ item.in_order.id }}{% if request.args.get('embedded') == '1' %}&embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary" title="编辑明细" target="_blank" rel="noopener">
                             <i class="bi bi-pencil-square"></i>
                         </a>
                         {% endif %}

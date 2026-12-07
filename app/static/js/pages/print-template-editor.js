@@ -25,6 +25,7 @@
     let clipboardSequence = 0;
     let previewCtx = null;
     let saveInFlight = false;
+    let currentRevision = '';
     let painterStyle = null, painterSticky = false;
     let resizeState = null;
     const pageCfg = { size: 'A4', orient: 'portrait', w: 210, h: 297, mt: 12, mb: 12, ml: 12, mr: 12, scale: 100 };
@@ -1301,6 +1302,7 @@
     /* ==================== 加载 ==================== */
     function loadGrid() {
         WMS.api.get(BASE_URL).then(function(res) {
+            currentRevision = (res && res.revision) || '';
             sheets = (res.sheets || []).map(function(sh) {
                 const st = gridToState(sh);
                 return { name: sh.name, S: st, orig: structuredClone(st), undo: [], redo: [] };
@@ -1423,7 +1425,10 @@
         const saveButton = document.getElementById('btnSave');
         const wasDisabled = saveButton.disabled;
         saveButton.disabled = true;
-        return Promise.resolve().then(() => WMS.api.post(BASE_URL, { sheets: payload })).then(function(res) {
+        const postBody = { sheets: payload };
+        if (currentRevision) postBody.expected_revision = currentRevision;
+        return Promise.resolve().then(() => WMS.api.post(BASE_URL, postBody)).then(function(res) {
+            if (res && res.revision) currentRevision = res.revision;
             // Only the submitted snapshot reached the server. Later edits stay dirty.
             submitted.forEach(saved => { saved.sheet.orig = saved.state; });
             refreshDirty();

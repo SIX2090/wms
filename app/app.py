@@ -8414,10 +8414,8 @@ def api_subcontract_quick_issue():
         db.session.rollback()
         return api_error('委外单未指定仓库，请先编辑委外单补充仓库')
 
+    # 旧 APK 兼容：location 为空时沿用 warehouse 作为库位键（与 revert 侧对齐，test_bug_2026_09_20_008）
     location = (data.get('location') or '').strip()
-    if location_management_enabled() and not location:
-        db.session.rollback()
-        return api_error('当前已开启库位管理，发料必须指定库位')
 
     # P0-1 / BUG-2026-08-16-009 同根因：发料预校验改仓库级口径，与扣减端
     # deduct_stock_atomic（BUG-2026-09-19-001）严格对齐——否则多仓库下
@@ -28647,11 +28645,18 @@ def _render_generic_document_print(payload):
     payload.setdefault('total_amount', sum(row.get('amount', 0) or 0 for row in payload.get('rows', [])))
     return render_template('document_print.html', doc=payload)
 
-def _document_materials_json(warehouse=None, scoped=False, include_inactive=True):
+def _document_materials_json(warehouse=None, scoped=False, include_inactive=True, include_ids=None, limit=500):
     query = Material.query.options(joinedload(Material.unit))
     if not include_inactive:
         query = query.filter(material_selectable_filter(False))
-    materials = query.order_by(Material.code.asc()).all()
+    ordered = query.order_by(Material.code.asc())
+    materials = ordered.limit(limit).all() if limit else ordered.all()
+    if include_ids:
+        loaded_ids = {m.id for m in materials}
+        missing_ids = [mid for mid in set(include_ids) if mid and mid not in loaded_ids]
+        if missing_ids:
+            extra = Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(missing_ids)).all()
+            materials = sorted(materials + extra, key=lambda m: (m.code or ''))
     stock_map = get_warehouse_stock_quantities(warehouse) if warehouse else None
     rows = [serialize_material_with_stock(material, warehouse, stock_map) if warehouse
             else serialize_material(material) for material in materials]
@@ -28694,7 +28699,10 @@ def _render_transfer_form(transfer=None):
             'to_location': transfer.to_location if transfer else '',
             'remark': transfer.remark if transfer else '',
         },
-        materials=_document_materials_json(warehouse, scoped=True),
+        materials=_document_materials_json(
+            warehouse, scoped=True,
+            include_ids=[item.material_id for item in (transfer.items if transfer else [])],
+        ),
         units=_document_units_json(),
         location_management_enabled=location_management_enabled(),
         warehouses=warehouses,
@@ -28777,7 +28785,10 @@ def _render_check_form(check=None):
               .filter(AdjustmentOrder.status.is_distinct_from('deleted'))
               .order_by(AdjustmentOrder.id).all()) if check else []
     warehouse = validate_inventory_warehouse(check.warehouse)[0] if check and check.warehouse else get_default_warehouse()
-    materials = _document_materials_json(warehouse, scoped=True)
+    materials = _document_materials_json(
+        warehouse, scoped=True,
+        include_ids=[item.material_id for item in (check.items if check else [])],
+    )
     warehouse_stock = {material['id']: material['stock'] for material in materials}
     return render_template(
         'document_table_form.html',
@@ -28855,7 +28866,9 @@ def _render_bom_form(bom=None):
             'status': bom.status if bom else 'active',
             'remark': (bom.remark or '') if bom else '',
         },
-        materials=_document_materials_json(),
+        materials=_document_materials_json(
+            include_ids=[item.material_id for item in (bom.items if bom else [])],
+        ),
         units=_document_units_json(),
         warehouses=[],
         boms=[],
@@ -28937,7 +28950,10 @@ def _render_requisition_form(requisition=None):
             'location': requisition.location if requisition else prefill['location'],
             'remark': requisition.remark if requisition else prefill['remark'],
         },
-        materials=_document_materials_json(warehouse, scoped=True, include_inactive=bool(requisition)),
+        materials=_document_materials_json(
+            warehouse, scoped=True, include_inactive=bool(requisition),
+            include_ids=[item.material_id for item in (requisition.items if requisition else [])],
+        ),
         units=_document_units_json(),
         warehouses=get_active_warehouses(),
         default_warehouse=get_default_warehouse(),
@@ -30570,7 +30586,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     if start_date and end_date and start_date > end_date:
         raise ReportFilterError('结束日期不能早于开始日期')
     status = (request.args.get('status') or '').strip()
-    if report_type in ('in_detail', 'summary', 'requisition', 'check') or report_type in _OUT_DETAIL_REPORT_TYPES:
+    if report_type in ('in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
         if status not in ('', 'all', 'pending', 'completed'):
             raise ReportFilterError('单据状态无效，请重新选择状态')
         status = '' if status == 'all' else (status or 'completed')

@@ -867,7 +867,8 @@ def register_opening_stock_routes(app):
         from sqlalchemy.exc import OperationalError
         try:
             # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            if db.engine.dialect.name == 'sqlite':
+            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
+            if _dialect is not None and _dialect.name == 'sqlite':
                 db.session.rollback()
                 conn = db.session.connection()
                 driver = getattr(conn.connection, 'driver_connection', conn.connection)
@@ -956,7 +957,8 @@ def register_opening_stock_routes(app):
         from sqlalchemy.exc import OperationalError
         try:
             # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            if db.engine.dialect.name == 'sqlite':
+            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
+            if _dialect is not None and _dialect.name == 'sqlite':
                 db.session.rollback()
                 conn = db.session.connection()
                 driver = getattr(conn.connection, 'driver_connection', conn.connection)
@@ -1110,7 +1112,8 @@ def register_opening_stock_routes(app):
         from sqlalchemy.exc import OperationalError
         try:
             # AUD-013：SQLite 全量删除前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            if db.engine.dialect.name == 'sqlite':
+            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
+            if _dialect is not None and _dialect.name == 'sqlite':
                 db.session.rollback()
                 conn = db.session.connection()
                 driver = getattr(conn.connection, 'driver_connection', conn.connection)
@@ -1197,7 +1200,8 @@ def register_opening_stock_routes(app):
         from sqlalchemy.exc import OperationalError
         try:
             # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            if db.engine.dialect.name == 'sqlite':
+            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
+            if _dialect is not None and _dialect.name == 'sqlite':
                 db.session.rollback()
                 conn = db.session.connection()
                 driver = getattr(conn.connection, 'driver_connection', conn.connection)

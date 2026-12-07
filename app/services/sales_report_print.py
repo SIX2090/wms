@@ -463,7 +463,7 @@ def sales_outflow_context():
             if item.amount is not None:
                 line_amount_d = Decimal(str(item.amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
             else:
-                line_amount_d = (qty_d * price_d).quantize(_Q2, rounding=ROUND_HALF_UP)
+                line_amount_d = Decimal(str(round_money_product(item.quantity or 0, item.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
             # 优先查行级 source_sales_order_item_id（跨单合并唯一权威），再回退整单按 material_id 查
             sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
             if sales_item is None and sales_item_map:

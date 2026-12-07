@@ -450,8 +450,7 @@ def register_purchase_request_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Material, Supplier, Unit, generate_order_no, serialize_material_without_stock,
                          serialize_supplier, serialize_unit)
-        materials = Material.query.options(joinedload(Material.unit)).all()
-        materials = [m for m in materials if m.status != 'inactive']
+        materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
         suppliers = Supplier.query.all()
         request_no = generate_order_no('PR')
@@ -481,7 +480,11 @@ def register_purchase_request_routes(app):
         if request_order.status != 'pending':
             flash('只有待审批的采购申请单可以编辑。', 'warning')
             return redirect(url_for('purchase_request_detail', id=id))
-        materials = Material.query.options(joinedload(Material.unit)).all()
+        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
+        _loaded_ids = {m.id for m in materials}
+        _need_ids = {it.material_id for it in (req.items or []) if it.material_id and it.material_id not in _loaded_ids}
+        if _need_ids:
+            materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
         units = Unit.query.all()
         suppliers = Supplier.query.all()
         initial_items = []

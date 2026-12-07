@@ -313,6 +313,63 @@ class NotificationManager:
             except Exception as e:
                 logging.getLogger(__name__).error(f'check_inventory_ledgers 发送告警邮件失败: {e}', exc_info=True)
 
+    def check_operations_readiness(self, minimum_free_bytes=512 * 1024 * 1024):
+        """AUD-036：每日运维就绪度巡检（接入 services/operations_readiness.py），备份失败/超36h/低空间自动写管理员告警。"""
+        import os as _os
+        import shutil as _shutil
+        from app import Notification, db
+        from services.operations_readiness import MESSAGES, assess_readiness
+
+        backup_state = 'unknown'
+        try:
+            import backup_scheduler as _bs
+            status = _bs.get_backup_status() if hasattr(_bs, 'get_backup_status') else {}
+            if isinstance(status, dict):
+                last_ok = status.get('last_success_at') or status.get('last_backup_time')
+                last_status = str(status.get('status') or status.get('last_status') or '').lower()
+                if last_status in ('error', 'failed', 'failure'):
+                    backup_state = 'failure'
+                elif last_ok:
+                    try:
+                        ts = datetime.fromisoformat(str(last_ok).replace('Z', '+00:00')).replace(tzinfo=None)
+                        age_hours = (datetime.now() - ts).total_seconds() / 3600.0
+                        backup_state = 'stale' if age_hours > 36.0 else 'success'
+                    except Exception:
+                        backup_state = 'success' if last_status in ('ok', 'success') else 'unknown'
+                elif last_status in ('ok', 'success'):
+                    backup_state = 'success'
+        except Exception:
+            backup_state = 'unknown'
+
+        try:
+            free_bytes = int(_shutil.disk_usage(_os.getcwd()).free)
+        except Exception:
+            free_bytes = -1
+
+        report = assess_readiness('ok', backup_state, free_bytes, int(minimum_free_bytes))
+        issues = report.get('issues') or []
+        now = datetime.now()
+        key = {'type': 'operations_readiness', 'target_id': int(now.strftime('%Y%m%d'))}
+        has_issue = bool(issues)
+        title = '运维巡检告警：备份或磁盘状态异常' if has_issue else '每日运维就绪度巡检正常'
+        content = '；'.join(MESSAGES.get(code, code) for code in issues) if has_issue else '数据库、自动备份与磁盘空间状态正常'
+        try:
+            existing = Notification.query.filter_by(**key).update({
+                Notification.title: title,
+                Notification.content: content,
+                Notification.is_read: False if has_issue else True,
+                Notification.created_at: now,
+            }, synchronize_session=False)
+            if not existing:
+                db.session.add(Notification(
+                    **key, title=title, content=content, is_read=(not has_issue), created_at=now,
+                ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return report
+
 
 # 全局通知管理器实例
 notification_manager = NotificationManager()
@@ -339,6 +396,7 @@ def init_notification_scheduler(app, db, Material, User):
                 ('check_low_stock', lambda: notification_manager.check_low_stock(db, Material, User)),
                 ('check_expiring_materials', lambda: notification_manager.check_expiring_materials(db, Material, User)),
                 ('check_inventory_ledgers', lambda: notification_manager.check_inventory_ledgers()),
+                ('check_operations_readiness', lambda: notification_manager.check_operations_readiness()),
             ):
                 try:
                     step_fn()

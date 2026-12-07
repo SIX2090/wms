@@ -620,7 +620,7 @@ def register_sales_routes(app):
         from app import (Customer, Employee, Material, generate_sales_order_no,
                          get_active_warehouses, material_selectable_filter,
                          serialize_material_without_stock)
-        return render_template('sales_order_add.html', order_no=generate_sales_order_no(), order_date=date.today().isoformat(), customers=Customer.query.order_by(Customer.code.asc()).all(), warehouses=get_active_warehouses(), materials=[serialize_material_without_stock(material) for material in Material.query.options(joinedload(Material.unit)).filter(material_selectable_filter(False)).order_by(Material.code.asc()).all()], employees=Employee.query.order_by(Employee.id.asc()).all(), default_tax_rate=0.13)
+        return render_template('sales_order_add.html', order_no=generate_sales_order_no(), order_date=date.today().isoformat(), customers=Customer.query.order_by(Customer.code.asc()).all(), warehouses=get_active_warehouses(), materials=[serialize_material_without_stock(material) for material in Material.query.options(joinedload(Material.unit)).filter(material_selectable_filter(False)).order_by(Material.code.asc()).limit(500).all()], employees=Employee.query.order_by(Employee.id.asc()).all(), default_tax_rate=0.13)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/add', methods=['POST'])
@@ -858,7 +858,11 @@ def register_sales_routes(app):
         employees = Employee.query.order_by(Employee.id.asc()).all()
         warehouses = Warehouse.query.order_by(Warehouse.id.asc()).all()
         materials = Material.query.options(joinedload(Material.unit)).filter(
-            material_selectable_filter(False)).order_by(Material.code.asc()).all()
+            material_selectable_filter(False)).order_by(Material.code.asc()).limit(500).all()
+        _loaded_ids = {m.id for m in materials}
+        _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}
+        if _need_ids:
+            materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
         material_list = [serialize_material_without_stock(m) for m in materials]
         # 已有明细项转 JSON 供前端回填
         existing_items = [{'line_id': item.id, 'amount': item.amount, 'tax_included_amount': item.tax_included_amount, 'untaxed_amount': item.untaxed_amount, 'tax_amount': item.tax_amount, 'code': item.material.code if item.material else '', 'material': serialize_material_without_stock(item.material) if item.material else None, 'quantity': item.quantity, 'price': item.price, 'tax_rate': item.tax_rate, 'batch_no': item.batch_no or '', 'serial_no': item.serial_no or '', 'remark': item.remark or '', 'contract_id': item.contract_id, 'contract_no': item.contract_no or order.contract_no or '', 'project_name': item.project_name or order.project_name or ''} for item in order.items]

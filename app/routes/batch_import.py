@@ -147,7 +147,7 @@ def register_batch_import_routes(app):
             from openpyxl import load_workbook
             from openpyxl.utils.exceptions import InvalidFileException
             try:
-                wb = load_workbook(file)
+                wb = load_workbook(file, read_only=True, data_only=True)
             except (zipfile.BadZipFile, InvalidFileException):
                 err_msg = '文件格式不受支持（不支持旧版 .xls），请在 Excel 中另存为 .xlsx 后重新导入'
                 if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -156,6 +156,7 @@ def register_batch_import_routes(app):
                 return redirect(url_for('batch_import_page'))
             ws = wb.active
             if (ws.max_row or 1) - 1 > import_max_rows():
+                wb.close()
                 err_msg = f'导入行数超过系统上限（最多 {import_max_rows()} 行），请拆分后重新导入'
                 if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                     return api_error(err_msg)
@@ -188,9 +189,9 @@ def register_batch_import_routes(app):
                     col_map['contract_no'] = idx
                 elif '工程名称' in h:
                     col_map['project_name'] = idx
-                elif '物料编码' in h or '编码' in h:
+                elif '物料编码' in h or (h == '编码' and 'material_code' not in col_map) or ('编码' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map):
                     col_map['material_code'] = idx
-                elif '物料名称' in h or '名称' in h:
+                elif '物料名称' in h or (h == '名称' and 'material_name' not in col_map) or ('名称' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map):
                     col_map['material_name'] = idx
                 elif h == '规格' or '规格' in h:
                     col_map['spec'] = idx
@@ -527,7 +528,7 @@ def register_batch_import_routes(app):
             from openpyxl import load_workbook
             from openpyxl.utils.exceptions import InvalidFileException
             try:
-                wb = load_workbook(file)
+                wb = load_workbook(file, read_only=True, data_only=True)
             except (zipfile.BadZipFile, InvalidFileException):
                 err_msg = '文件格式不受支持（不支持旧版 .xls），请在 Excel 中另存为 .xlsx 后重新导入'
                 if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -536,6 +537,7 @@ def register_batch_import_routes(app):
                 return redirect(url_for('batch_import_page'))
             ws = wb.active
             if (ws.max_row or 1) - 1 > import_max_rows():
+                wb.close()
                 err_msg = f'导入行数超过系统上限（最多 {import_max_rows()} 行），请拆分后重新导入'
                 if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                     return api_error(err_msg)
@@ -566,9 +568,9 @@ def register_batch_import_routes(app):
                     col_map['customer'] = idx
                 elif '工程名称' in h:
                     col_map['project_name'] = idx
-                elif '物料编码' in h or '编码' in h:
+                elif '物料编码' in h or (h == '编码' and 'material_code' not in col_map) or ('编码' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map):
                     col_map['material_code'] = idx
-                elif '物料名称' in h or '名称' in h:
+                elif '物料名称' in h or (h == '名称' and 'material_name' not in col_map) or ('名称' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map):
                     col_map['material_name'] = idx
                 elif h == '规格' or '规格' in h:
                     col_map['spec'] = idx
@@ -1069,8 +1071,12 @@ def register_batch_import_routes(app):
 
         try:
             from openpyxl import load_workbook
-            wb = load_workbook(file, read_only=True)
+            from app import import_max_rows
+            wb = load_workbook(file, read_only=True, data_only=True)
             ws = wb.active
+            if (ws.max_row or 1) - 1 > import_max_rows():
+                wb.close()
+                return api_error(f'导入行数超过系统上限（最多 {import_max_rows()} 行），请拆分后重新导入')
             rows_iter = ws.iter_rows(values_only=True)
             header_row = [str(c).strip() if c is not None else '' for c in next(rows_iter, [])]
             col_map = {}

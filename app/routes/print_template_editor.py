@@ -232,8 +232,41 @@ class _GridSheetModel(BaseModel):
 
 
 class PrintTemplateGridRequest(BaseModel):
-    """保存模板网格请求体。"""
+    """保存模板网格请求体（AUD-023：支持 expected_revision 乐观锁防并发静默覆盖）。"""
     sheets: list[_GridSheetModel] = []
+    expected_revision: str | None = None
+
+
+import threading as _threading
+_TPL_LOCKS_GUARD = _threading.Lock()
+_TPL_EDIT_LOCKS: dict[tuple[str, int], _threading.Lock] = {}
+
+
+def _get_template_edit_lock(prefix: str, template_id: int) -> _threading.Lock:
+    key = (str(prefix), int(template_id))
+    with _TPL_LOCKS_GUARD:
+        lock = _TPL_EDIT_LOCKS.get(key)
+        if lock is None:
+            lock = _threading.Lock()
+            _TPL_EDIT_LOCKS[key] = lock
+        return lock
+
+
+def _compute_template_revision(template, file_path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    h.update(str(getattr(template, 'excel_template_path', '') or '').encode('utf-8'))
+    h.update(b'|')
+    try:
+        with open(file_path, 'rb') as fp:
+            while True:
+                chunk = fp.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+    except OSError:
+        pass
+    return h.hexdigest()[:16]
 
 
 # ==================== 内核实现 ====================
@@ -313,13 +346,16 @@ def _grid_read(prefix, template_id):
         grid = serialize_print_template_grid(template_path)
     except Exception as e:  # noqa: BLE001 开放异常：坏文件一律 400
         return api_error(f'模板解析失败：{e}', 400)
+    rev = _compute_template_revision(template, template_path)
     return jsonify({
         'status': 'success',
+        'revision': rev,
         'template': {
             'id': template.id,
             'name': template.name,
             'is_default': bool(template.is_default),
             'prefix': prefix,
+            'revision': rev,
         },
         'sheets': grid['sheets'],
     })
@@ -383,73 +419,87 @@ def _grid_write(prefix, template_id):
 
     # 若记录仍指向共享 builtin_* 内置文件，保存时自动转存为该记录专属副本：
     # 1) 不污染共享内置源文件；2) 存量库旧 builtin_*_default.xlsx 指针立刻转为自定义生效。
-    new_url_path = None
-    cur_url = (template.excel_template_path or '').strip()
-    if cur_url.startswith('/static/uploads/print_templates/builtin_') and static_root:
-        code = getattr(template, 'target_code', None) or prefix
-        safe_code = re.sub(r'[^a-zA-Z0-9_]', '_', str(code))[:40] or 'tpl'
-        filename = f'custom_{safe_code}_{template.id}_{datetime.now().strftime("%Y%m%d%H%M%S%f")}.xlsx'
-        rel_dir = os.path.join('uploads', 'print_templates')
-        os.makedirs(os.path.join(static_root, rel_dir), exist_ok=True)
-        template_path = os.path.join(static_root, rel_dir, filename)
-        new_url_path = f'/static/uploads/print_templates/{filename}'
-    else:
-        template_path = source_path
-
     sheets_data = [s.to_engine_payload() for s in req.sheets]
     if not sheets_data:
         return api_error('没有需要保存的内容', 400)
 
-    tmp_path = None
-    try:
-        fd, tmp_path = tempfile.mkstemp(
-            prefix='.tmpl_', suffix='.xlsx',
-            dir=os.path.dirname(template_path),
-        )
-        os.close(fd)
-        with open(tmp_path, 'wb') as f:
-            f.write(apply_print_template_grid(source_path, sheets_data).read())
-        # AI-WMS-REPLACE-RETRY：Windows 上替换模板文件会因目标仍被占用而抛
-        # WinError 5/13/32。持有者通常是还没被 GC 回收的 openpyxl workbook——
-        # 部分模板读取路径没有显式 close，句柄只能等回收才释放，于是首次
-        # replace 失败并不代表文件真的有问题。首次失败就回滚，用户看到的是
-        # 「保存失败，请稍后重试」。这里先主动 gc.collect() 释放句柄，再按
-        # 指数退避重试，只有持续被占用才当作真实错误抛出。
-        import gc as _gc
-        import time as _time
-        _replace_err = None
-        for _attempt in range(6):
-            try:
-                os.replace(tmp_path, template_path)
-                _replace_err = None
-                break
-            except OSError as _oe:
-                _replace_err = _oe
-                if getattr(_oe, 'winerror', None) not in (5, 13, 32):
-                    raise
-                if _attempt < 5:
-                    # 主动回收一次，释放未显式 close 的 workbook 句柄；
-                    # 这是本轮重试能成功的真正原因，不要删。
-                    _gc.collect()
-                    _time.sleep(0.05 * (2 ** _attempt))
-        if _replace_err is not None:
-            raise _replace_err
-        tmp_path = None
-    except ValueError as e:
-        return api_error(str(e), 400)
-    except Exception as e:  # noqa: BLE001 写盘失败统一 500
-        from app import app as _app
-        _app.logger.error(f'打印模板在线保存失败: {e}')
-        return api_error('保存失败，请稍后重试', 500)
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.remove(tmp_path)
+    edit_lock = _get_template_edit_lock(prefix, template.id)
+    with edit_lock:
+        db.session.refresh(template)
+        current_source = resolve_template_file_for_read(template, static_root)
+        if not current_source or not os.path.exists(current_source):
+            return api_error('打印模板文件不存在', 404)
+        current_rev = _compute_template_revision(template, current_source)
+        if req.expected_revision and req.expected_revision != current_rev:
+            return api_error('该模板已被其他用户更新，请刷新后重新编辑再保存', 409)
 
-    if new_url_path:
-        template.excel_template_path = new_url_path
-    template.updated_at = db.func.now()
-    db.session.commit()
-    return jsonify({'status': 'success', 'msg': '模板已更新'})
+        new_url_path = None
+        cur_url = (template.excel_template_path or '').strip()
+        if cur_url.startswith('/static/uploads/print_templates/builtin_') and static_root:
+            code = getattr(template, 'target_code', None) or prefix
+            safe_code = re.sub(r'[^a-zA-Z0-9_]', '_', str(code))[:40] or 'tpl'
+            filename = f'custom_{safe_code}_{template.id}_{datetime.now().strftime("%Y%m%d%H%M%S%f")}.xlsx'
+            rel_dir = os.path.join('uploads', 'print_templates')
+            os.makedirs(os.path.join(static_root, rel_dir), exist_ok=True)
+            template_path = os.path.join(static_root, rel_dir, filename)
+            new_url_path = f'/static/uploads/print_templates/{filename}'
+        else:
+            template_path = current_source
+
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(
+                prefix='.tmpl_', suffix='.xlsx',
+                dir=os.path.dirname(template_path),
+            )
+            os.close(fd)
+            with open(tmp_path, 'wb') as f:
+                f.write(apply_print_template_grid(current_source, sheets_data).read())
+            import gc as _gc
+            import time as _time
+            _replace_err = None
+            for _attempt in range(6):
+                try:
+                    os.replace(tmp_path, template_path)
+                    _replace_err = None
+                    break
+                except OSError as _oe:
+                    _replace_err = _oe
+                    if getattr(_oe, 'winerror', None) not in (5, 13, 32):
+                        raise
+                    if _attempt < 5:
+                        _gc.collect()
+                        _time.sleep(0.05 * (2 ** _attempt))
+            if _replace_err is not None:
+                raise _replace_err
+            tmp_path = None
+        except ValueError as e:
+            return api_error(str(e), 400)
+        except Exception as e:  # noqa: BLE001 写盘失败统一 500
+            from app import app as _app
+            _app.logger.error(f'打印模板在线保存失败: {e}')
+            return api_error('保存失败，请稍后重试', 500)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+        if new_url_path:
+            template.excel_template_path = new_url_path
+        template.updated_at = db.func.now()
+        db.session.commit()
+        new_rev = _compute_template_revision(template, template_path)
+        try:
+            from app import log_audit, log_operation
+            log_operation('编辑打印模板', f'在线编辑模板：{template.name}', f'{prefix}_print_template', template.id)
+            log_audit(
+                'edit_print_template', f'{prefix}_print_template', template.id,
+                target_name=template.name,
+                old_data={'revision': current_rev},
+                new_data={'revision': new_rev, 'path': template.excel_template_path},
+            )
+        except Exception:
+            pass
+        return jsonify({'status': 'success', 'msg': '模板已更新', 'revision': new_rev})
 
 
 def register_print_template_editor_routes(app):

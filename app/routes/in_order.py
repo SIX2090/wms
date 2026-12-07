@@ -2293,8 +2293,6 @@ def register_in_order_routes(app):
             in_order = InOrder.query.get_or_404(id)
             if in_order.business_type == '产品入库':
                 return api_error('来源单据已变化，请刷新后重试', 409)
-            if in_order.status != 'completed':
-                return api_error('只有已完成的入库单才能转为领料出库单')
             if not in_order.items:
                 return api_error('入库单没有明细，无法转为领料出库单')
             for item in in_order.items:

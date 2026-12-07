@@ -215,11 +215,11 @@ def test_complete_revert_metadata_recomplete_keep_money_and_stock_scope_and_repo
     _,rows,_=w._build_warehouse_monthly_report(dict(warehouse_id=c.wh1,warehouse=c.warehouse,
         start_month=date.today().strftime('%Y-%m'),end_month=date.today().strftime('%Y-%m'),material_code='B-M',hide_zero=False))
     assert len(rows)==1
-    # 月报既定口径按流水正负分入/出；两次完成及一次回冲分别入各方向。
-    assert rows[0]['out_quantity']==2.3
-    assert rows[0]['out_amount']==pytest.approx(8.04,rel=0,abs=1e-9)
-    assert rows[0]['in_quantity']==6.15
-    assert rows[0]['in_amount']==pytest.approx(6.52,rel=0,abs=1e-9)
+    # AUD-006（G01 补齐）：售后出库反提交同向冲减出库发生额，两次完成与一次反提交净发出 1.15、入库不被虚增。
+    assert rows[0]['out_quantity']==1.15
+    assert rows[0]['out_amount']==pytest.approx(4.02,rel=0,abs=1e-9)
+    assert rows[0]['in_quantity']==5.0
+    assert rows[0]['in_amount']==pytest.approx(2.5,rel=0,abs=1e-9)
     assert rows[0]['ending_quantity']==3.85
 
 

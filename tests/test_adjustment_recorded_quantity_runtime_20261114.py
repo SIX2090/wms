@@ -166,10 +166,14 @@ def test_actual_adjustment_reversal_preserves_each_signed_flow(source_scene, sig
     assert after[1] == reports[1]
     assert len(after[0][1]) == len(reports[0][1]) == 1
     old, new = reports[0][1][0], after[0][1][0]
-    for direction, factor in (('in', -1), ('out', 1)):
-        added = sum((Decimal(str(abs(q))) for q, _ in original if q*factor > 0), Decimal(0))
-        assert new[direction+'_quantity'] == pytest.approx(old[direction+'_quantity']+float(added), abs=1e-12)
-        assert new[direction+'_amount'] == pytest.approx(old[direction+'_amount']+float(added*Decimal('2.5')), abs=1e-12)
+    # AUD-006（G01 补齐）：调整单反提交同向冲减原方向发生额，不虚增反向收发量与金额。
+    from decimal import ROUND_HALF_UP
+    for direction, factor in (('in', 1), ('out', -1)):
+        reverted = sum((Decimal(str(abs(q))) for q, _ in original if q*factor > 0), Decimal(0))
+        expected_qty = Decimal(str(old[direction+'_quantity'])) - reverted
+        assert new[direction+'_quantity'] == pytest.approx(float(expected_qty), abs=1e-12)
+        expected_amt = (expected_qty * Decimal('2.5')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        assert new[direction+'_amount'] == pytest.approx(float(expected_amt), abs=0.01)
     assert new['transaction_count'] == old['transaction_count']+len(original)
     assert new['ending_quantity'] == pytest.approx(old['ending_quantity']-math.fsum(q for q, _ in original), abs=1e-12)
     snapshot = _state()

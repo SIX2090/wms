@@ -111,6 +111,20 @@ def get_runtime_status():
         'session_cookie_samesite': str(current_app.config.get('SESSION_COOKIE_SAMESITE') or ''),
         'startup_db_maintenance_disabled': os.environ.get('WMS_NO_DB_TOUCH', '').lower() in {'1', 'true', 'yes', 'on'},
     }
+    # AUD-035：将核心业务开关安全纳入 config_fingerprint，支持机器核验运行参数一致性
+    try:
+        import app as _app_mod
+        if hasattr(_app_mod, 'get_system_setting_bool'):
+            for _flag in (
+                'allow_negative_stock',
+                'location_management_enabled',
+                'batch_management_enabled',
+                'price_dimension_enabled',
+                'github_auto_update_enabled',
+            ):
+                safe[_flag] = bool(_app_mod.get_system_setting_bool(_flag, default=False))
+    except Exception:
+        pass
     fingerprint = hashlib.sha256(json.dumps(safe, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     result = {'registered': manifest is not None, 'artifact_id': None, 'source_sha': None,
               'ui_sha': None, 'file_count': 0, 'overlay_file_count': 0,

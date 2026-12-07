@@ -493,8 +493,7 @@ def register_purchase_order_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Material, Supplier, generate_order_no, serialize_material_without_stock,
                          serialize_supplier)
-        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc(), Material.id.asc()).all()
-        materials = [m for m in materials if m.status != 'inactive']
+        materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc(), Material.id.asc()).limit(500).all()
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         order_no = generate_order_no('PO')
         order_date = datetime.now().strftime('%Y-%m-%d')
@@ -525,7 +524,11 @@ def register_purchase_order_routes(app):
         if order.status != 'pending':
             flash('只有未入库的采购单可以编辑。', 'warning')
             return redirect(url_for('purchase_order_detail', id=id))
-        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc(), Material.id.asc()).all()
+        materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc(), Material.id.asc()).limit(500).all()
+        _loaded_ids = {m.id for m in materials}
+        _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}
+        if _need_ids:
+            materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         return render_template(
             'purchase_order_add.html',
