@@ -30735,7 +30735,14 @@ def _build_report_excel_download(report_type, filters):
     output.seek(0)
     filename = f'{report_type}_report.xlsx'
     if definition:
-        filename = f"{report_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        status_suffix = ''
+        if report_type in ('in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
+            status_val = filters.get('status')
+            if status_val == '':
+                status_suffix = '_含草稿'
+            elif status_val == 'pending':
+                status_suffix = '_仅草稿'
+        filename = f"{report_type}{status_suffix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return send_file(
         output,
         download_name=filename,
@@ -32186,7 +32193,7 @@ def _collect_ledger_rows(filters):
 
     # 先取全历史以建立期初。显示上限只作用于按业务日期和实际归属筛出的期间明细。
     from decimal import Decimal
-    from services.stock_report_flow import stock_report_flow
+    from services.stock_report_flow import is_opening_transaction, stock_report_flow
     rows = []
     opening_balances = {}
     period_opening = {}
@@ -32237,7 +32244,7 @@ def _collect_ledger_rows(filters):
             if transaction.reference_type == 'material_initial':
                 documents[('material_initial', material_id)] = material
             quantity = _safe_float(transaction.quantity)
-            is_opening = (transaction.transaction_type or '').lower() in {'opening', 'opening_stock'}
+            is_opening = is_opening_transaction(transaction)
             incoming, outgoing = stock_report_flow(transaction, original_document_known=transaction.id in dates)
             reference_no, reference_url = _report_reference_info(
                 transaction.reference_type, transaction.reference_id,

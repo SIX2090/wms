@@ -1,5 +1,12 @@
-"""库存账表按原业务方向核算可追溯的出入库更正。"""
+"""库存账表按原业务方向核算可追溯的出入库/领料更正，并统一期初流水判据。"""
 from decimal import Decimal
+
+OPENING_TRANSACTION_TYPES = frozenset({'opening', 'opening_stock'})
+
+
+def is_opening_transaction(transaction):
+    """判定流水是否属于期初建账或期初差额调整（三表共用唯一判据）。"""
+    return (getattr(transaction, 'transaction_type', None) or '').strip().lower() in OPENING_TRANSACTION_TYPES
 
 
 def stock_report_flow(transaction, *, original_document_known):
@@ -12,5 +19,7 @@ def stock_report_flow(transaction, *, original_document_known):
                 'revert_in', 'adjust_in_item', 'delete_in_item', 'add_in_item'):
             return quantity, zero
         if transaction.reference_type == 'out_order' and kind == 'revert_out':
+            return zero, -quantity
+        if transaction.reference_type == 'requisition' and kind == 'revert_requisition':
             return zero, -quantity
     return max(quantity, zero), max(-quantity, zero)

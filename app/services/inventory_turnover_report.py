@@ -43,7 +43,8 @@ def build_inventory_turnover_report(filters):
     prices = filters.get('include_prices', True)
     warehouse, materials, balances = warehouse_material_balances(
         dict(filters, start_date=start, end_date=end),
-        category_filter=report_category_clause(filters.get('category_id')), load_category=True)
+        category_filter=report_category_clause(filters.get('category_id')),
+        load_category=True, net_corrections=True)
     columns = [{'field': key, 'title': label} for key, label in (
         ('warehouse_code', '仓库编码'), ('warehouse', '仓库'), ('category', '物料分类'),
         ('material_code', '物料编码'), ('material_name', '物料名称'), ('spec', '规格型号'), ('unit', '单位'))]

@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import joinedload
 
-from services.stock_report_flow import stock_report_flow
+from services.stock_report_flow import is_opening_transaction, stock_report_flow
 FIELDS = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity')
 
 
@@ -83,7 +83,7 @@ def build_warehouse_monthly_report(filters):
             if day > cutoff:
                 continue
             qty = Decimal(str(txn.quantity or 0))
-            if day < start:
+            if day < start or is_opening_transaction(txn):
                 opening[txn.material_id] += qty
                 continue
             bucket = buckets[txn.material_id]
@@ -126,7 +126,7 @@ def build_warehouse_monthly_report(filters):
                    price=float(material.price or 0),
                    inventory_amount=round(float(balance * Decimal(str(material.price or 0))), 2),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
-                   remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。可追溯的出入库错单更正计入原业务期间及原方向。',
+                   remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。期间内期初建账/差额统一归入期初；可追溯的出入库及领料错单更正计入原业务期间及原方向。',
                    ledger_url='/report/view/ledger?' + urlencode(params))
         row.update({key: float(bucket[key]) for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
                                                      'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})

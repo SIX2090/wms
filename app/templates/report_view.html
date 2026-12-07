@@ -323,7 +323,7 @@
 {% endif %}
 {% if report_type in ('ledger', 'material_movement', 'warehouse_monthly') %}
 <div class="small text-muted mb-3" id="balanceRoundingFootnote">口径说明：期初+本期入库−本期出库 与期末可能存在 ≤0.01 的舍入尾差，属显示口径，非账务错误。</div>
-<div class="small text-muted mb-3" id="openingScopeComparisonNotice">期初建账口径对照：在所选期间内录入的期初建账（opening）流水，在「物料收发存」与「仓库月报」中计入本期/期间入库（正数）或出库（负数）；在「库存台账」中单列“期初数量”且不重复计入本期入库/出库，三者期末结存一致。</div>
+<div class="small text-muted mb-3" id="openingScopeComparisonNotice">期初建账口径对照：「物料收发存」、「仓库月报」与「库存台账」三表已统一口径：所选期间内录入的期初建账及期初差额（opening）统一归入“期初”列，不重复计入本期入库/出库；可追溯的出入库与领料反提交冲销按原业务方向抵销，三者期初、本期发生与期末结存严格一致。</div>
 {% endif %}
 {% if null_warehouse_txn_count|default(0) > 0 %}
 <div class="alert alert-warning py-2 px-3 mb-3 small" id="nullWarehouseTxnNotice" role="note">

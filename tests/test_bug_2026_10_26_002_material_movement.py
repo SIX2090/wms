@@ -59,7 +59,7 @@ def movement(request, monkeypatch, tmp_path):
         txn('A', -7, 1, reference_type='out_order', reference_id=out.id)
         txn('A', -4, 12, kind='transfer_out'); txn('A', 4, 12, wh=b, kind='transfer_in')
         txn('A', 3, 14, kind='adjustment_in'); txn('A', -2, 15, kind='after_sale_out')
-        txn('A', 5, 16, kind='opening')  # 本期内建账也是本期库存增加，不能丢失
+        txn('A', 5, 16, kind='opening')  # 批次二统一口径（G02）：期间内期初建账归入期初，与台账/月报一致且期末不丢失
         txn('A', 123, 1, reference_type='in_order', reference_id=docs[2].id)
         txn('CARRY', 10, 2, kind='opening'); txn('GONE', 5, 2); txn('GONE', -5, 13)
         txn('SHARED', 2, 11); txn('SHARED', 90, 11, wh=b)
@@ -119,7 +119,7 @@ def test_period_balances_use_business_date_and_all_stock_movements(movement):
     data = query(movement); rows = by_code(data)
     assert set(rows) == {'MV-A', 'MV-CARRY', 'MV-GONE', 'MV-SHARED', 'MV-LEGACY'}
     a = rows['MV-A']
-    assert [a[k] for k in ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity']] == [100, 28, 13, 115]
+    assert [a[k] for k in ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity']] == [105, 23, 13, 115]
     assert [rows['MV-CARRY'][k] for k in ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity']] == [10, 0, 0, 10]
     assert rows['MV-LEGACY']['opening_quantity'] == 3
     assert rows['MV-LEGACY']['in_quantity'] == 10
@@ -211,7 +211,7 @@ def test_invalid_warehouse_and_date_range_fail_closed(movement):
 
 def test_unbounded_dates_balance_from_start_of_history(movement):
     row = by_code(query(movement, start_date='', end_date=''))['MV-A']
-    assert [row[k] for k in ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity']] == [0, 251, 13, 238]
+    assert [row[k] for k in ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity']] == [5, 246, 13, 238]
 
 
 def test_report_query_does_not_write_inventory(movement):
