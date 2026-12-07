@@ -193,3 +193,7 @@ def test_wps_context_menu_and_redundant_action_column_removed():
         src = (ROOT / rel).read_text(encoding='utf-8')
         assert 'insertAbove:' in src and 'insertBelow:' in src and 'saveInline:' in src, f'{rel} 未接入 WPS 批量插行/保存动作'
         assert 'data-column-key="action"' not in src and 'data-column-key="actions"' not in src, f'{rel} 仍残留操作列'
+
+    # 页签嵌入模式下每张单据已有页签 × 关闭，隐藏卡片标题右侧孤立的取消/返回按钮（保留 DOM 供删除后跳转与独立页访问）
+    css_src = (ROOT / 'app/static/css/custom.css').read_text(encoding='utf-8')
+    assert 'body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-back]' in css_src

@@ -1369,7 +1369,8 @@ body.wms-doc-entry .embedded-content {
 }
 
 body.cb-form-actionbar .wms-entry-header.page-header > div:last-child:not(.wms-entry-secondary-actions),
-body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new]) {
+body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new]),
+body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-back] {
     display: none !important;
 }
 
