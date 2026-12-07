@@ -269,10 +269,27 @@ def test_aud010_and_aud032_domain_read_isolation_and_print_share_guards(env):
 
 
 def test_aud021_excel_template_security_permissions_and_audit(env, tmp_path):
-    """AUD-021：公式注入净化、宏/外链拒绝、路径越界返回 None、设默认/删除仅限 admin/warehouse 并写审计。"""
+    """AUD-021：公式注入净化与 quotePrefix 纯文本保护、宏/外链拒绝、路径越界返回 None、设默认/删除仅限 admin/warehouse 并写审计。"""
     assert sanitize_excel_text('=1+1') == "'=1+1"
-    assert _fmt('+SUM(A1:A2)') == "'+SUM(A1:A2)"
     assert _fmt(123.45) == 123.45
+
+    # 验证 _Filler 填充公式样业务文本时保持纯文本 data_type='s' 且设置 quotePrefix=True 禁止求值
+    from openpyxl import load_workbook
+    from types import SimpleNamespace
+    from print_fill import _Filler
+    wb_tpl = _make_xlsx_bytes()
+    wb = load_workbook(io.BytesIO(wb_tpl))
+    wb.active['A1'] = '{order.order_no}'
+    filler = _Filler(
+        SimpleNamespace(order_no='=CMD|1+1'),
+        [SimpleNamespace(material=SimpleNamespace(code='M1'), quantity=1)],
+        '2026-12-07',
+    )
+    filler.fill(wb.active)
+    c_val = wb.active['A1']
+    assert c_val.value == '=CMD|1+1'
+    assert c_val.data_type == 's'
+    assert c_val.quotePrefix is True
 
     macro_xlsx = _make_xlsx_bytes(extra_entries={'xl/vbaProject.bin': b'fake-vba'})
     assert '宏' in validate_template_file(macro_xlsx)

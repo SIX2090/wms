@@ -65,7 +65,11 @@ class User(UserMixin, db.Model):
 
     @property
     def is_active(self):
-        return self.status not in {'disabled', 'inactive'}
+        try:
+            status = self.status
+        except Exception:
+            status = self.__dict__.get('status')
+        return status not in {'disabled', 'inactive'}
 
     @property
     def is_locked(self):

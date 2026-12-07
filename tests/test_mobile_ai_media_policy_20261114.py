@@ -100,7 +100,14 @@ def _post(scene, kind, role='warehouse', channel='bearer', *, valid_csrf=True, b
         w.db.session.add(job)
         w.db.session.commit()
         endpoint = f'/ai/document_jobs/{job.id}/retry'
-    data = {key: (BytesIO(b'' if empty else b'RIFF-synthetic-upload'), name)}
+    # AUD-022：vision/ocr/excel 上传路径已强制校验真实图片魔数与可解码性，测试使用合法 1x1 PNG
+    _valid_png = (
+        b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+        b'\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01'
+        b'\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+    )
+    payload_bytes = b'' if empty else (_valid_png if kind in ('vision', 'ocr', 'excel') else b'RIFF-synthetic-upload')
+    data = {key: (BytesIO(payload_bytes), name)}
     return client.post(endpoint, data=data, headers=headers)
 
 

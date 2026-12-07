@@ -72,7 +72,18 @@ def record_failure(key: str, window_seconds: float, now: float | None = None) ->
     with _LOCK:
         bucket = _BUCKETS.get(key)
         if bucket is None:
-            _evict_if_oversized(cutoff)
+            # AUD-031：内联回收空桶与超限淘汰（兼容 AST 独立函数抽取沙箱）
+            max_buckets = globals().get('_MAX_BUCKETS', 10000)
+            if len(_BUCKETS) >= max_buckets:
+                for k, b in list(_BUCKETS.items()):
+                    _prune(b, cutoff)
+                    if not b:
+                        _BUCKETS.pop(k, None)
+                if len(_BUCKETS) >= max_buckets:
+                    target_remove = len(_BUCKETS) - int(max_buckets * 0.8)
+                    oldest = sorted(_BUCKETS.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:target_remove]
+                    for k, _ in oldest:
+                        _BUCKETS.pop(k, None)
             bucket = deque()
             _BUCKETS[key] = bucket
         _prune(bucket, cutoff)

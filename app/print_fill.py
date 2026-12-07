@@ -250,7 +250,7 @@ def _fmt(value):
         return value.strftime('%Y-%m-%d %H:%M')
     if hasattr(value, 'strftime'):
         return value.strftime('%Y-%m-%d')
-    return sanitize_excel_text(str(value))
+    return str(value)
 
 
 def _resolve_path(obj, parts):
@@ -332,6 +332,8 @@ class _Filler:
         # Keep formulas authored in the template; data supplied via placeholders stays literal text.
         if not orig.startswith('=') and isinstance(cell.value, str):
             cell.data_type = 's'
+            if cell.value and cell.value[0] in _FORMULA_TRIGGER_PREFIXES:
+                cell.quotePrefix = True
 
     # ---------- 填充 ----------
     def fill(self, ws):

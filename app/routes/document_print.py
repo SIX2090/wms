@@ -113,6 +113,8 @@ def register_document_print_routes(app):
             view = _make_document_print_view(app, code, preview, download)
             if code == 'purchase_order':
                 view = purchase_order_read_required(view)
+            elif code in ('in_order', 'out_order'):
+                view = require_role('warehouse', 'finance', 'purchase', 'production', 'sales')(view)
             else:
                 roles = DOC_PRINT_ROLE_MAP.get(code, ('warehouse', 'finance'))
                 view = require_role(*roles)(view)

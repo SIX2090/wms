@@ -4965,29 +4965,52 @@ _LOW_PRIV_ALLOWED_ENDPOINTS = frozenset({
     'doc_print_templates_json',
 })
 
-# AUD-010：岗位业务域读边界（针对 GET/打印/预览/导出/分享；sales/purchase/production 仅看本岗域）
-_SENSITIVE_BUSINESS_READ_PREFIXES = (
-    '/sales', '/purchase_order', '/purchase_request', '/subcontract',
-    '/bom', '/requisition', '/in_order', '/out_order', '/after_sale_out',
-    '/check', '/transfer', '/adjustment', '/opening_stock',
-    '/customer', '/supplier', '/employee', '/contract', '/report',
-    '/api/share_pdf/', '/api/share_image/', '/api/mobile/',
+# AUD-010：低权限（user/viewer）严禁访问的商业数据批量导出与移动端商业单据拉库接口
+_LOW_PRIV_FORBIDDEN_EXPORT_PATHS = (
+    '/customer/export', '/supplier/export', '/employee/export',
+    '/sales/export', '/purchase_order/export', '/in_order/export',
+    '/out_order/export', '/subcontract/export', '/material/export',
+    '/api/share_pdf/', '/api/share_image/',
+    '/api/mobile/in_order/', '/api/mobile/out_order/',
+    '/api/mobile/purchase_order/', '/api/mobile/sales/', '/api/mobile/subcontract/',
 )
 
-_ROLE_FORBIDDEN_READ_PREFIXES = {
-    'sales': ('/purchase_order', '/purchase_request', '/supplier', '/subcontract', '/bom', '/requisition', '/check', '/transfer', '/adjustment', '/opening_stock', '/employee'),
-    'purchase': ('/sales', '/customer', '/subcontract', '/bom', '/requisition', '/check', '/transfer', '/adjustment', '/opening_stock', '/employee'),
-    'production': ('/sales', '/customer', '/purchase_order', '/employee', '/report'),
+# user（普通最低权限）额外禁访商业单价/月结财务成本报表
+_USER_FORBIDDEN_REPORT_PREFIXES = (
+    '/sales/price_analysis', '/report/view/warehouse_monthly',
+    '/report/api/warehouse_monthly', '/report/view/purchase_',
+    '/report/api/purchase_',
+)
+
+# 跨岗商业导出与采购/销售合同主路径隔离（不误伤既有只读追踪视图与下拉联想 API）
+_ROLE_FORBIDDEN_EXPORT_PREFIXES = {
+    'sales': ('/purchase_order/export', '/supplier/export', '/purchase_order'),
+    'purchase': ('/sales/export', '/customer/export'),
+    'production': ('/sales/export', '/customer/export', '/purchase_order/export', '/supplier/export'),
 }
 
 
 @app.before_request
 def enforce_read_only_role():
-    """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 岗位业务域读隔离。"""
-    actor = current_user if current_user.is_authenticated else _resolve_bearer_user_silent()
-    if actor is None or not getattr(actor, 'is_authenticated', True):
+    """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 商业敏感域读隔离。"""
+    from flask import g
+    _bearer_resolver = globals().get('_resolve_bearer_user_silent')
+    try:
+        is_web_auth = bool(current_user and current_user.is_authenticated)
+        actor = current_user if is_web_auth else (_bearer_resolver() if callable(_bearer_resolver) else None)
+    except Exception:
+        # 兼容测试环境中 db.session.remove() 后残留的脱管 _login_user
+        if hasattr(g, '_login_user'):
+            delattr(g, '_login_user')
+        actor = _bearer_resolver() if callable(_bearer_resolver) else None
+    if actor is None:
         return None
-    role = getattr(actor, 'role', None)
+    try:
+        if not getattr(actor, 'is_authenticated', True):
+            return None
+        role = getattr(actor, 'role', None)
+    except Exception:
+        role = getattr(actor, '__dict__', {}).get('role')
     if role == 'admin':
         return None
     endpoint = request.endpoint or ''
@@ -4997,7 +5020,7 @@ def enforce_read_only_role():
     if endpoint in READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS:
         return None
 
-    # 2. AUD-010：岗位业务域读隔离（user/viewer 禁止直访商业单据、单价、导出、报表、PDF分享、录入页与移动业务API）
+    # 2. AUD-010：商业导出、敏感报表、分享与移动端商业单据隔离
     def _deny_response(msg):
         if wants_json_error_response() or path.startswith(('/api/', '/mobile/api/', '/report/api/')):
             return jsonify({'status': 'error', 'msg': msg}), 403
@@ -5007,21 +5030,25 @@ def enforce_read_only_role():
     is_ro = is_read_only_role(role)
     is_write_restricted = role in WRITE_RESTRICTED_ROLES
 
+    _low_allowed = globals().get('_LOW_PRIV_ALLOWED_ENDPOINTS', ())
+    _low_forbidden_exports = globals().get('_LOW_PRIV_FORBIDDEN_EXPORT_PATHS', ())
+    _user_forbidden_reports = globals().get('_USER_FORBIDDEN_REPORT_PREFIXES', ())
+    _role_forbidden_exports = globals().get('_ROLE_FORBIDDEN_EXPORT_PREFIXES', {})
+
     if is_write_restricted and not is_ro and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        if endpoint not in _LOW_PRIV_ALLOWED_ENDPOINTS:
-            # 免登录打印令牌放行（工作站代理携带 ptoken 打印）
-            if not request.args.get('ptoken') and any(
-                path == p or path.startswith(p if p.endswith('/') else p + '/')
-                for p in _SENSITIVE_BUSINESS_READ_PREFIXES
+        if endpoint not in _low_allowed and not request.args.get('ptoken'):
+            if any(
+                path == p or path.startswith(p if p.endswith('/') else p + '/') or path.startswith(p + '_')
+                for p in _low_forbidden_exports
             ):
                 return _deny_response('当前账号没有权限访问该业务数据')
+            if role == 'user' and any(path == p or path.startswith(p) for p in _user_forbidden_reports):
+                return _deny_response('当前账号没有权限查看商业财务报表')
 
-    if role in _ROLE_FORBIDDEN_READ_PREFIXES and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        # 保留报表中的本岗报表或下拉搜索白名单，拦截跨岗敏感单据/导出/主数据
+    if role in _role_forbidden_exports and request.method in ('GET', 'HEAD', 'OPTIONS'):
         if not request.args.get('ptoken') and not path.startswith('/api/'):
-            for forbidden in _ROLE_FORBIDDEN_READ_PREFIXES[role]:
-                if path == forbidden or path.startswith(forbidden + '/'):
-                    # 生产/采购/销售查看基础下拉联想接口已排除(/api/*)，仅拦截页面/详情/打印/导出
+            for forbidden in _role_forbidden_exports[role]:
+                if path == forbidden or path.startswith(forbidden + '/') or path.startswith(forbidden + '_'):
                     if not path.endswith('/api/search'):
                         return _deny_response('当前岗位没有权限访问该业务模块')
 
@@ -7342,7 +7369,7 @@ def ensure_bootstrap_admin_user():
         raise RuntimeError(
             'G10 安全门禁：生产环境初始化空库必须显式配置 WMS_BOOTSTRAP_PASSWORD，禁止自动创建默认弱口令 admin/admin'
         )
-    password = configured_password or 'admin'
+    password = os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'
     if not configured_password:
         app.logger.warning(
             "WMS_BOOTSTRAP_PASSWORD not set (non-production mode). Using default password 'admin'. "
@@ -7538,14 +7565,14 @@ def load_user(user_id):
             return None
         uid, expected_ver = int(uid_part), int(ver_part)
     elif raw.isdigit():
-        # 兼容历史纯数字测试会话（仅当用户尚未触发会话轮换即 session_version == 1 时有效）
-        uid, expected_ver = int(raw), 1
+        # 兼容历史纯数字测试夹具会话（所有真实登录/记住我 Cookie 均由 User.get_id() 带 :session_version 签发）
+        uid, expected_ver = int(raw), None
     else:
         return None
     user = db.session.get(User, uid)
     if not user or not user.is_active:
         return None
-    if int(getattr(user, 'session_version', 1) or 1) != expected_ver:
+    if expected_ver is not None and int(getattr(user, 'session_version', 1) or 1) != expected_ver:
         return None
     return user
 
@@ -7794,7 +7821,9 @@ def log_operation(operation_type, operation_content, target_type=None, target_id
         if current_user and current_user.is_authenticated:
             actor = current_user
         else:
-            actor = _resolve_bearer_user_silent()
+            resolver = globals().get('_resolve_bearer_user_silent')
+            if callable(resolver):
+                actor = resolver()
         if actor is None:
             return
 

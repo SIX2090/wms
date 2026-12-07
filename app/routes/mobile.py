@@ -1510,8 +1510,11 @@ def register_mobile_routes(app):
 
         audio_bytes = file.read()
         # AUD-022：用户级滑动窗口限流（每分钟最多 20 次），防止恶意刷爆第三方 ASR 费用
+        from flask_login import current_user
+        from app import get_bearer_user, get_request_ip
         from rate_limit import is_rate_limited, record_failure
-        asr_rate_key = f'mobile_asr:{getattr(_user, "id", 0)}'
+        _user = current_user if current_user.is_authenticated else get_bearer_user()
+        asr_rate_key = f'mobile_asr:{getattr(_user, "id", 0) or get_request_ip() or "anon"}'
         if is_rate_limited(asr_rate_key, 20, 60):
             return jsonify({'status': 'error', 'success': False, 'msg': '语音识别请求过于频繁，请稍后再试'}), 429
         record_failure(asr_rate_key, 60)

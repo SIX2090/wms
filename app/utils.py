@@ -784,10 +784,13 @@ def is_valid_image_bytes(data: bytes) -> bool:
     """校验上传字节流是否为真实可解码图片（魔数 + Pillow verify 双校验）。"""
     if not data or not _looks_like_image(data):
         return False
-    if Image is None:
+    try:
+        import io as _io
+        from PIL import Image as _PILImage
+    except ImportError:
         return True
     try:
-        with Image.open(BytesIO(data)) as img:
+        with _PILImage.open(_io.BytesIO(data)) as img:
             img.verify()
         return True
     except Exception:
