@@ -1004,7 +1004,7 @@ document.addEventListener('DOMContentLoaded', function() {
     new ExcelImportExport({
         tableId: 'productTable',
         fileName: '委外产品明细',
-        importUrl: '{{ url_for('import_subcontract_products', id=order.id) }}',
+        importUrl: {{ can_edit_products|tojson }} ? '{{ url_for('import_subcontract_products', id=order.id) }}' : null,
         columns: [
             {label: '产品编码', field: 'code', required: true, example: 'P001'},
             {label: '产品名称', field: 'name', required: true, example: '成品A'},

@@ -344,27 +344,6 @@
     </div>
     {% endif %}
 
-    <!-- 工具栏 -->
-    {% if editable_lines %}
-    <div class="order-toolbar">
-        <div class="btn-group">
-            <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
-                <i class="bi bi-plus-lg"></i> 添加物料
-            </button>
-            {% set batch_paste_source_restricted = order.business_type in ['销售出库', '采购退货出库'] %}
-            {% set batch_paste_role_allowed = current_user.role in ['admin', 'warehouse'] %}
-            <button class="toolbar-btn" type="button" onclick="showBatchPasteModal()"{% if batch_paste_source_restricted or not batch_paste_role_allowed %} disabled title="{% if batch_paste_source_restricted %}该单据须维护来源，请通过整单编辑添加物料{% else %}当前账号无批量添加权限{% endif %}"{% endif %}>
-                <i class="bi bi-clipboard"></i> 粘贴输入
-            </button>
-        </div>
-        <div class="btn-group">
-            <button class="toolbar-btn" id="batchDeleteBtn">
-                <i class="bi bi-trash"></i> 批量删除
-            </button>
-        </div>
-    </div>
-    {% endif %}
-
     <!-- 明细表格 -->
     <div class="order-table-container">
         <div class="order-toolbar">
@@ -372,6 +351,25 @@
                 <span><i class="bi bi-list-ul"></i> 出库明细</span>
                 <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
             </div>
+            {% if editable_lines %}
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
+                        <i class="bi bi-plus-lg"></i> 添加物料
+                    </button>
+                    {% set batch_paste_source_restricted = order.business_type in ['销售出库', '采购退货出库'] %}
+                    {% set batch_paste_role_allowed = current_user.role in ['admin', 'warehouse'] %}
+                    <button class="toolbar-btn" type="button" onclick="showBatchPasteModal()"{% if batch_paste_source_restricted or not batch_paste_role_allowed %} disabled title="{% if batch_paste_source_restricted %}该单据须维护来源，请通过整单编辑添加物料{% else %}当前账号无批量添加权限{% endif %}"{% endif %}>
+                        <i class="bi bi-clipboard"></i> 粘贴输入
+                    </button>
+                </div>
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" id="batchDeleteBtn">
+                        <i class="bi bi-trash"></i> 批量删除
+                    </button>
+                </div>
+            </div>
+            {% endif %}
         </div>
         <div class="table-responsive" data-quantity-summary="itemTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field">
             <table class="table order-table mb-0" id="itemTable" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}>

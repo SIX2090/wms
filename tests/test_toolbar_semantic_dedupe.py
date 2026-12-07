@@ -134,3 +134,49 @@ def test_editable_form_uses_own_save_and_column_settings_without_losing_other_ac
                              path='/sales/12/edit', isList=False, isForm=True)
     assert '保存' not in labels and '设置' not in labels
     assert '新增' in labels and '导出' in labels
+
+
+def test_detail_page_hides_unrelated_batch_import_and_dedupes_form_revert():
+    # 单据详情页顶栏不再显示无上下文的整单批量「导入」
+    labels = _render_toolbar([], path='/in_order/579', isList=False)
+    assert '导入' not in labels
+    # 已完成委外单使用 <form action=".../revert"> 反完结时，app.js 必须识别并移除顶栏「删除」
+    app_src = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    assert 'form[action*="/revert"]' in app_src
+    assert '/\\/(?:add|edit)(?:\\/)?$/' in app_src and '#editForm' in app_src
+    assert "document.querySelector('.other-order-navigation')" in app_src
+
+
+def test_all_documents_remove_duplicate_toolbars_buttons_and_headers():
+    # 1. 其他入库/其他出库禁用重复全局动作栏，且不重复渲染页头返回列表
+    in_add = (ROOT / 'app/templates/in_order_add.html').read_text(encoding='utf-8')
+    out_add = (ROOT / 'app/templates/out_order_add.html').read_text(encoding='utf-8')
+    assert 'if not can_create_in or is_other_in %} wms-no-global-actionbar' in in_add
+    assert 'if not can_create_out or is_other_out %} wms-no-global-actionbar' in out_add
+
+    # 2. 采购订单详情页去掉页头重复「生成采购入库单」，仅保留下推卡片唯一按钮
+    po_detail = (ROOT / 'app/templates/purchase_order_detail.html').read_text(encoding='utf-8')
+    assert po_detail.count('onclick="createInOrder(') == 1
+    assert 'data-wms-back href="/purchase_order"' in po_detail
+
+    # 3. 采购申请详情页与售后出库详情页去掉重复双层「物料明细」标题条，补齐 data-wms-back
+    pr_detail = (ROOT / 'app/templates/purchase_request_detail.html').read_text(encoding='utf-8')
+    as_detail = (ROOT / 'app/templates/after_sale_out_detail.html').read_text(encoding='utf-8')
+    assert 'data-wms-back href="/purchase_request"' in pr_detail
+    assert '<h5 class="mb-0">物料明细</h5>' not in pr_detail
+    assert '<h5 class="mb-0">物料明细</h5>' not in as_detail
+
+    # 4. 委外单详情页导入明细按 can_edit_products 门控
+    sc_detail = (ROOT / 'app/templates/subcontract_detail.html').read_text(encoding='utf-8')
+    assert "importUrl: {{ can_edit_products|tojson }} ?" in sc_detail
+
+    # 5. CSS 统一收口 doc-header / adjust-header 的保存按钮与全部详情页嵌入态返回按钮
+    css_src = (ROOT / 'app/static/css/custom.css').read_text(encoding='utf-8')
+    for sel in (
+        '.wms-entry-header.doc-header button[data-wms-save]',
+        '.wms-entry-header.adjust-header button[data-wms-save]',
+        'body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-save-new]',
+        'body.embedded-page .page-header [data-wms-back]',
+        'body.embedded-page .order-header [data-wms-back]',
+    ):
+        assert sel in css_src, f'custom.css 缺少去重规则 {sel}'

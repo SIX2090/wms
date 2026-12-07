@@ -37,7 +37,7 @@
             </div>
             {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
-                <a href="/purchase_order" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
+                <a data-wms-back href="/purchase_order" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
                 {{ document_print_menu('purchase_order', order.id) }}
                 {% if current_user.role in ['admin', 'purchase'] %}
                 <button class="btn btn-sm btn-outline-info" onclick="copyPurchaseOrder({{ order.id }})">
@@ -53,9 +53,6 @@
                 {% endif %}
                 {% endif %}
                 {% if order.status in ['pending', 'partial'] %}
-                <button class="btn btn-sm btn-primary" onclick="createInOrder({{ order.id }})">
-                    <i class="bi bi-box-arrow-in-down"></i> 生成采购入库单
-                </button>
                 {% if current_user.role in ['admin', 'purchase'] %}
                 <button class="btn btn-sm btn-outline-danger" onclick="closePurchaseOrder({{ order.id }})">
                     <i class="bi bi-stop-circle"></i> 关闭

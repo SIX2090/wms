@@ -13,16 +13,11 @@
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-cart-plus"></i> 采购申请单详情</h2>
     <div>
-        <a href="/purchase_request" class="btn btn-secondary">
+        <a data-wms-back href="/purchase_request" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
         {{ document_print_menu('purchase_request', order.id, small=false) }}
         {% if current_user.role in ['admin', 'purchase'] %}
-        {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-        <button class="btn btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }})">
-            <i class="bi bi-arrow-right-square"></i> 生成采购单
-        </button>
-        {% endif %}
         {% if order.status == 'pending' %}
         <a href="{{ url_for('purchase_request_edit_page', id=order.id) }}" class="btn btn-outline-secondary">
             <i class="bi bi-pencil-square"></i> 编辑
@@ -162,9 +157,6 @@
 </div>
 
 <div class="card">
-    <div class="card-header">
-        <h5 class="mb-0">物料明细</h5>
-    </div>
     <div class="card-body p-0">
         <div class="order-table-container">
             <div class="order-toolbar">
@@ -175,9 +167,19 @@
                 {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <span id="pushSelectionSummary" class="text-muted small">已选 0 行</span>
-                    <button type="button" class="btn btn-sm btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }}, true)">
-                        <i class="bi bi-arrow-right-square"></i> 选中下推采购单
-                    </button>
+                    <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }})">
+                            <i class="bi bi-arrow-right-square"></i> 生成采购单
+                        </button>
+                        <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="更多下推方式"></button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button type="button" class="dropdown-item" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }}, true)">
+                                    <i class="bi bi-check2-square"></i> 选中下推采购单
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
                 </div>
                 {% endif %}
             </div>

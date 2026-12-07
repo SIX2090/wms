@@ -1370,7 +1370,14 @@ body.wms-doc-entry .embedded-content {
 
 body.cb-form-actionbar .wms-entry-header.page-header > div:last-child:not(.wms-entry-secondary-actions),
 body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new]),
-body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-back] {
+body.cb-form-actionbar .wms-entry-header.doc-header button[data-wms-save],
+body.cb-form-actionbar .wms-entry-header.doc-header button[data-wms-save-complete],
+body.cb-form-actionbar .wms-entry-header.adjust-header button[data-wms-save],
+body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-back],
+body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-save-new],
+body.embedded-page .wms-entry-header [data-wms-back],
+body.embedded-page .page-header [data-wms-back],
+body.embedded-page .order-header [data-wms-back] {
     display: none !important;
 }
 

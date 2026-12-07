@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set can_create_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) or production_draft_only %}
-{% block body_class %}{{ super() }}{% if not can_create_out %} wms-no-global-actionbar{% elif production_draft_only %} wms-create-only-actionbar wms-no-export-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_create_out or is_other_out %} wms-no-global-actionbar{% elif production_draft_only %} wms-create-only-actionbar wms-no-export-actionbar{% endif %}{% endblock %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
@@ -452,11 +452,13 @@ textarea.form-control {
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-box-arrow-up"></i> {{ page_title or '新增领料单' }}</h2>
     {% if is_other_out %}
+    {% if not can_create_out %}
     <div class="d-flex gap-2">
         <a data-wms-back href="{{ return_list_url or '/other_out_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
     </div>
+    {% endif %}
     {% else %}
     <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
         {% if can_create_out %}

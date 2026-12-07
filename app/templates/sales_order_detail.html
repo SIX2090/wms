@@ -50,8 +50,15 @@
                 <button class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
                 {% elif order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
-                <button class="btn btn-sm btn-success" data-document-action="salesOrderDetail" onclick="createOutbound()"><i class="bi bi-box-arrow-up"></i> 生成销售出库草稿</button>
-                <button class="btn btn-sm btn-outline-success" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-check2-square"></i> 按选定数量下推</button>
+                <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-success" data-document-action="salesOrderDetail" onclick="createOutbound()"><i class="bi bi-box-arrow-up"></i> 生成销售出库草稿</button>
+                    <button type="button" class="btn btn-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="更多下推方式"></button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                            <button type="button" class="dropdown-item" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-check2-square"></i> 按选定数量下推</button>
+                        </li>
+                    </ul>
+                </div>
                 <button class="btn btn-sm btn-outline-secondary" data-document-action="salesOrderDetail" onclick="openCloseSalesOrderModal()"><i class="bi bi-lock"></i> 尾差结案</button>
                 {% if order.shipment_status == 'pending' %}
                 <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('cancel_sales_order', id=order.id) }}','取消销售订单？')">取消订单</button>

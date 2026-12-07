@@ -419,25 +419,6 @@
     </div>
 
     {% endif %}
-    <!-- 工具栏 -->
-    {% if editable_pending %}
-    <div class="order-toolbar">
-        <div class="btn-group">
-            <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
-                <i class="bi bi-plus-lg"></i> 添加物料
-            </button>
-            <button class="toolbar-btn" onclick="showBatchPasteModal()">
-                <i class="bi bi-clipboard"></i> 粘贴输入
-            </button>
-        </div>
-        <div class="btn-group">
-            <button class="toolbar-btn" id="batchDeleteBtn">
-                <i class="bi bi-trash"></i> 批量删除
-            </button>
-        </div>
-    </div>
-    {% endif %}
-
     <!-- 明细表格 -->
     {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
     <div class="order-table-container">
@@ -446,6 +427,23 @@
                 <span><i class="bi bi-list-ul"></i> 入库明细</span>
                 <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
             </div>
+            {% if editable_pending %}
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
+                        <i class="bi bi-plus-lg"></i> 添加物料
+                    </button>
+                    <button class="toolbar-btn" type="button" onclick="showBatchPasteModal()">
+                        <i class="bi bi-clipboard"></i> 粘贴输入
+                    </button>
+                </div>
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" id="batchDeleteBtn">
+                        <i class="bi bi-trash"></i> 批量删除
+                    </button>
+                </div>
+            </div>
+            {% endif %}
         </div>
         <div class="table-responsive" data-quantity-summary="itemTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field">
             <table class="table order-table mb-0" id="itemTable"{% if order.business_type != '产品入库' %} data-detail-sort{% endif %} data-business-type="{{ order.business_type }}"{% if order.business_type == '销售退货入库' %} data-field-settings-key="sales_return_detail_v1"{% endif %}{% if order.business_type == '产品入库' %} data-field-settings-key="product_in_order_detail_v1"{% endif %}>

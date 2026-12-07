@@ -2110,8 +2110,8 @@ function getCurrentRecordId() {
 }
 
 function isFormPage() {
-    return /\/add(?:\/)?$/.test(window.location.pathname) ||
-        !!document.querySelector('#addForm, #docForm') ||
+    return /\/(?:add|edit)(?:\/)?$/.test(window.location.pathname) ||
+        !!document.querySelector('#addForm, #docForm, #editForm') ||
         !!document.querySelector('[name="order_id"]');
 }
 
@@ -3010,16 +3010,17 @@ function createDocumentNavigationGroup(module, isListPage) {
     // 既不报错也不提示，直接把用户传送走并丢掉列表筛选条件——典型的静默陷阱。
     // 详情页/新增页行为保持不变。
     if (isListPage) return null;
+    var ownOtherNav = document.querySelector('.other-order-navigation');
     var group = document.createElement('div');
     group.className = 'cb-doc-nav';
     group.setAttribute('aria-label', '单据导航');
 
     var items = [
-        { icon: 'bi-search-heart', label: '查找单据', title: '查找单据', action: function() { showDocumentSearchModal(module); } },
-        { icon: 'bi-chevron-bar-left', label: '首张', title: '首张', action: function() { navigateDocument(module, 'first'); } },
-        { icon: 'bi-chevron-left', label: '上一张', title: '上一张', action: function() { navigateDocument(module, 'prev'); } },
-        { icon: 'bi-chevron-right', label: '下一张', title: '下一张', action: function() { navigateDocument(module, 'next'); } },
-        { icon: 'bi-chevron-bar-right', label: '末张', title: '末张', action: function() { navigateDocument(module, 'last'); } }
+        { key: 'search', icon: 'bi-search-heart', label: '查找单据', title: '查找单据', action: function() { showDocumentSearchModal(module); } },
+        { key: 'first', icon: 'bi-chevron-bar-left', label: '首张', title: '首张', action: function() { navigateDocument(module, 'first'); } },
+        { key: 'prev', icon: 'bi-chevron-left', label: '上一张', title: '上一张', action: function() { navigateDocument(module, 'prev'); } },
+        { key: 'next', icon: 'bi-chevron-right', label: '下一张', title: '下一张', action: function() { navigateDocument(module, 'next'); } },
+        { key: 'last', icon: 'bi-chevron-bar-right', label: '末张', title: '末张', action: function() { navigateDocument(module, 'last'); } }
     ];
 
     items.forEach(function(item) {
@@ -3028,9 +3029,27 @@ function createDocumentNavigationGroup(module, isListPage) {
         btn.className = 'btn btn-sm cb-doc-nav-btn';
         btn.title = item.title;
         btn.innerHTML = '<span class="cb-doc-nav-icon"><i class="bi ' + escapeHtml(item.icon) + '"></i></span><span class="cb-doc-nav-label">' + escapeHtml(item.label) + '</span>';
-        btn.addEventListener('click', item.action);
+        if (ownOtherNav && item.key !== 'search') {
+            var ownTarget = ownOtherNav.querySelector('[data-order-nav="' + item.key + '"]');
+            if (ownTarget) {
+                var ownHref = ownTarget.tagName === 'A' ? ownTarget.getAttribute('href') : '';
+                if (ownHref) {
+                    btn.addEventListener('click', function() {
+                        openUrl(typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(ownHref) : ownHref);
+                    });
+                } else {
+                    btn.disabled = true;
+                    if (ownTarget.getAttribute('title')) btn.title = ownTarget.getAttribute('title');
+                }
+            } else {
+                btn.addEventListener('click', item.action);
+            }
+        } else {
+            btn.addEventListener('click', item.action);
+        }
         group.appendChild(btn);
     });
+    if (ownOtherNav) ownOtherNav.style.display = 'none';
     return group;
 }
 
@@ -3858,7 +3877,7 @@ function insertGlobalActionBar() {
     if (/\/\d+\/?$/.test(window.location.pathname)) {
         // 行级删除走 class 委托（delProductBtn 等）不带 onclick，不会误判；
         // 侧边栏 /print_routing、/print_alerts 等导航链接不以 /print 结尾，也不会误判。
-        var pageHasOwnDelete = !!document.querySelector('[onclick*="delete"], [onclick*="revert"]');
+        var pageHasOwnDelete = !!document.querySelector('[onclick*="delete"], [onclick*="revert"], form[action*="/revert"], form[action*="/delete"]');
         var pageHasOwnPrint = !!document.querySelector('[onclick*="printOrder("], a[href$="/print"]') || !!document.querySelector('[data-wms-document-print]');
         if (pageHasOwnDelete || pageHasOwnPrint) {
             buttons = buttons.filter(function(item) {
@@ -3933,7 +3952,8 @@ function insertGlobalActionBar() {
             if (item.key === 'delete' && (/\/add\/?$/.test(window.location.pathname) || document.querySelector('form[data-wms-no-delete]'))) return false;
             if (item.key === 'add' && /\/\d+\/?$/.test(window.location.pathname) && pageHasOwnButton(['再建一张', '新增'], bar)) return false;
             if (/\/\d+\/?$/.test(window.location.pathname) && item.key === 'export' && pageHasOwnButton(['导出Excel', '导出 Excel', '导出'], bar)) return false;
-            if (/\/\d+\/?$/.test(window.location.pathname) && item.key === 'import' && pageHasOwnButton(['导入Excel', '导入 Excel', '导入明细'], bar)) return false;
+            // 单据详情页顶栏不放无上下文的整单批量「导入」，明细导入由当前单据自身的「导入明细」承载
+            if (/\/\d+\/?$/.test(window.location.pathname) && item.key === 'import') return false;
             if (item.key === 'settings' && !module.printTemplateUrl && pageHasOwnListAction('settings', bar)) return false;
             return true;
         }));
