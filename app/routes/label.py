@@ -63,21 +63,38 @@ def register_label_routes(app):
         # 避免 json.dumps + tojson 双重 JSON 化导致 MATERIALS 变成字符串，
         # 进而 MATERIALS.forEach 抛 TypeError，触发"加载失败/网络错误"。
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
-                               default_material_qr=True,
+                               show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
     @app.route('/label/excel_preview')
-    @login_required
+    @print_token_or_login_required(job_type='label')
     def label_excel_preview():
+        from datetime import datetime
         from sqlalchemy.orm import joinedload
         from app import ExcelPrintTemplate, Material
+        from doc_print_excel import _legacy_builtin_template, _template_path_or_builtin, resolve_excel_template
         from print_fill import template_file_abspath
         from services.label_excel_preview import build_excel_label_preview
-        template_id = request.args.get('template_id', type=int)
-        template = ExcelPrintTemplate.query.filter_by(
-            id=template_id, target_type='label', target_code='material_label').first()
-        if template is None:
-            return jsonify(status='error', msg='所选 Excel 标签模板不存在，请重新选择'), 404
+        raw_tid = (request.args.get('template_id') or '').strip()
+        template_name = '系统默认物料标签模板'
+        if raw_tid:
+            if not raw_tid.isdigit() or int(raw_tid) <= 0:
+                return jsonify(status='error', msg='所选 Excel 标签模板参数无效，请重新选择'), 400
+            template_id = int(raw_tid)
+            template = ExcelPrintTemplate.query.filter_by(
+                id=template_id, target_type='label', target_code='material_label').first()
+            if template is None:
+                return jsonify(status='error', msg='所选 Excel 标签模板不存在，请重新选择'), 404
+            template_name = template.name
+            if _legacy_builtin_template('material_label', template):
+                path = _template_path_or_builtin(template, app.static_folder, 'material_label')
+            else:
+                path = template_file_abspath(template.excel_template_path, app.static_folder)
+        else:
+            template = resolve_excel_template('label', 'material_label')
+            if template is not None:
+                template_name = template.name
+            path = _template_path_or_builtin(template, app.static_folder, 'material_label')
         ids = [int(value) for value in request.args.get('ids', '').split(',') if value.strip().isdigit()]
         if not ids or len(ids) > 500:
             return jsonify(status='error', msg='请选择1至500个物料后预览标签'), 400
@@ -85,34 +102,36 @@ def register_label_routes(app):
                                            joinedload(Material.supplier)).filter(Material.id.in_(ids)).all()
         if len(materials) != len(set(ids)):
             return jsonify(status='error', msg='部分所选物料不存在，请重新选择后打印'), 404
+        today = datetime.now().strftime('%Y-%m-%d')
         rows = [dict(code=m.code or '', barcode=m.code or '', brand=m.brand or '',
                      name=m.name or '', spec=m.spec or '',
                      storage_location=getattr(m, 'storage_location', None) or '',
                      unit_name=m.unit.name if m.unit else '',
                      category_name=m.category.name if m.category else '',
                      supplier_name=m.supplier.name if m.supplier else '',
+                     date=today,
                      price=str(m.price) if m.price is not None else '', stock=format_quantity(m.stock or 0))
                 for m in materials]
         try:
-            path = template_file_abspath(template.excel_template_path, app.static_folder)
             if not path:
                 raise ValueError('所选 Excel 模板文件不存在，请重新选择')
             labels = build_excel_label_preview(path, rows, request.args.get('qr_base_url'))
         except (ValueError, OSError) as error:
             return jsonify(status='error', msg=str(error)), 400
         except Exception:
-            app.logger.warning('Excel label preview failed for template %s', template_id)
+            app.logger.warning('Excel label preview failed for template %s', raw_tid or 'default')
             return jsonify(status='error', msg='Excel 标签模板无法预览，请检查模板文件和图片格式'), 400
-        return jsonify(status='success', template_name=template.name, labels=labels)
+        return jsonify(status='success', template_name=template_name, labels=labels)
 
     @app.route('/label/batch_print_excel')
     @print_token_or_login_required(job_type='label')  # 与 batch_print 同一 ptoken 绑定（BUG-2026-08-24-002）
     def batch_print_labels_excel():
         """按所选（或默认）Excel 标签模板生成标签 .xlsx 下载（PRINT-TEMPLATE-F04 A3）。
 
-        每物料一行，模板含 {img_barcode:item.barcode} 时嵌入 600DPI 条码图。
-        无模板时 render_label_excel_print 回退内置物料标签模板，正常必有结果。
+        支持多行卡片模板（每物料一张标签工作表，嵌入二维码/条码图）与单行清单模板。
+        无模板时 render_label_excel_print 回退内置 90×50mm 物料二维码标签模板。
         """
+        from datetime import datetime
         from flask import abort, send_file
         from sqlalchemy.orm import joinedload
         from app import Material
@@ -125,11 +144,13 @@ def register_label_routes(app):
             joinedload(Material.supplier)
         ).filter(Material.id.in_(ids)).all() if ids else []
 
+        today = datetime.now().strftime('%Y-%m-%d')
         rows = []
         for m in materials:
             rows.append({
                 'code': m.code or '',
                 'name': m.name or '',
+                'brand': m.brand or '',
                 'spec': m.spec or '',
                 'storage_location': getattr(m, 'storage_location', None) or '',
                 'unit_name': m.unit.name if m.unit else '',
@@ -138,11 +159,13 @@ def register_label_routes(app):
                 'stock': format_quantity(m.stock or 0),
                 'price': str(m.price) if m.price is not None else '',
                 'barcode': m.code or '',
+                'date': today,
             })
         result = render_label_excel_print(
             'material_label', rows,
             template_id=request.args.get('template_id', type=int),
             static_folder=app.static_folder,
+            qr_base_url=request.args.get('qr_base_url'),
         )
         if result is None:
             abort(404)

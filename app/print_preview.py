@@ -97,6 +97,10 @@ def build_field_catalog(target_type: str, target_code: str, *, report_columns=()
         item_fields.append((barcode_label + '文字', barcode_path))
         image_fields.append({'label': barcode_label + '图片', 'value': '{img_barcode:item.' + barcode_path + '}',
                              'group': group})
+        if spec.get('qrcode_column'):
+            qr_label, qr_path, _ = spec['qrcode_column']
+            image_fields.append({'label': qr_label + '图片', 'value': '{img_qrcode:item.' + qr_path + '}',
+                                 'group': group})
 
     catalog = [{'label': label, 'value': f'{{{scope}.{path}}}', 'group': section}
                for scope, section, fields in (('order', '单据', order_fields), ('item', group, item_fields))

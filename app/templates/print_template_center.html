@@ -10,8 +10,7 @@
     <div class="col-md-3"><a class="card text-decoration-none h-100" href="/print_templates?target_type=document&amp;target_code=purchase_request"><div class="card-body py-2"><i class="bi bi-cart-plus text-primary"></i> <strong>采购申请模板</strong><div class="text-muted small">材料申请单 · 合同编号、物料与手工备注</div></div></a></div>
     <div class="col-md-3"><a class="card text-decoration-none h-100" href="/in_order_print_template"><div class="card-body py-2"><i class="bi bi-box-arrow-in-down text-primary"></i> <strong>入库单模板</strong><div class="text-muted small">采购/产品/其他入库打印模板管理</div></div></a></div>
     <div class="col-md-3"><a class="card text-decoration-none h-100" href="/out_order_print_template"><div class="card-body py-2"><i class="bi bi-box-arrow-up text-warning"></i> <strong>出库单模板</strong><div class="text-muted small">领料/销售/其他出库打印模板管理</div></div></a></div>
-    <div class="col-md-3"><a class="card text-decoration-none h-100" href="/print_templates?target_type=label"><div class="card-body py-2"><i class="bi bi-upc-scan text-success"></i> <strong>标签 Excel 模板</strong><div class="text-muted small">物料标签（含条码图片）在线设计</div></div></a></div>
-    <div class="col-md-3"><a class="card text-decoration-none h-100" href="/label_template"><div class="card-body py-2"><i class="bi bi-grid-3x3-gap text-secondary"></i> <strong>标签网格设计器</strong><div class="text-muted small">毫米级标签版面设计器（旧版）</div></div></a></div>
+    <div class="col-md-3"><a class="card text-decoration-none h-100" href="/print_templates?target_type=label&amp;target_code=material_label"><div class="card-body py-2"><i class="bi bi-qr-code text-success"></i> <strong>物料标签 Excel 模板</strong><div class="text-muted small">90×50mm 物料二维码/条码标签在线设计</div></div></a></div>
   </div>
 
   <div class="card mb-3"><div class="card-body">
@@ -51,6 +50,20 @@
       <input type="hidden" name="name" value="材料申请单">
       <input type="hidden" name="target_type" value="document">
       <input type="hidden" name="target_code" value="purchase_request">
+      <button class="btn btn-sm btn-primary">新建并在线编辑</button>
+    </form>
+    {% endif %}
+  </td></tr>
+  {% endif %}
+  {% if show_material_label_builtin %}
+  <tr data-builtin-template="material_label"><td>物料标签 · 90×50mm 物料二维码标签</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end">
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='material_label') }}">下载内置模板</a>
+    {% if current_user.role == 'admin' %}
+    <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="name" value="90×50mm 物料二维码标签">
+      <input type="hidden" name="target_type" value="label">
+      <input type="hidden" name="target_code" value="material_label">
       <button class="btn btn-sm btn-primary">新建并在线编辑</button>
     </form>
     {% endif %}

@@ -19,7 +19,7 @@ def test_material_toolbar_selected_print_runtime(scenario):
     source = material_page_source()
     toolbar = source[source.index('var materialDeleteBusy = false;'):
                      source.index('function toolbarFindImage()')]
-    printing = source[source.index('function printLabels()'):source.index('function doPrint()')]
+    printing = source[source.index('function printLabels()'):source.index('// Explicit page actions')]
     printing = re.sub(r'\{\{.*?\}\}', '/label/batch_print', printing)
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     check_all = shared[shared.index('function initCheckAll('):shared.index('// 批量删除')]

@@ -454,23 +454,10 @@ def _build_label_tspl_payload(target_ids, dpi=203):
 def _job_tspl_view(job):
     """返回 {'print_method','payload'}，供 claim/next 响应附带。
 
-    label 任务且目标打印机支持 TSPL 时现场渲染指令（print_method='tspl'）；
-    其余情况 print_method='html'、payload=None，代理走既有浏览器打印。
-    R4 降级兜底：渲染/查询任何异常都静默回退 html，绝不阻断打印任务下发。
+    全站物料标签已统一收口至 Excel 打印模板中心（/label/batch_print + /label/excel_preview），
+    不再依赖旧版 LabelTemplate 渲染 TSPL，统一返回 html 由打印代理按 Excel 标签模板直接打印。
     """
-    view = {'print_method': 'html', 'payload': None}
-    if getattr(job, 'job_type', None) != 'label':
-        return view
-    try:
-        if not _printer_supports_tspl(getattr(job, 'printer', None)):
-            return view
-        payload = _build_label_tspl_payload(job.target_ids)
-        if payload:
-            view['print_method'] = 'tspl'
-            view['payload'] = payload
-    except Exception:
-        pass
-    return view
+    return {'print_method': 'html', 'payload': None}
 
 
 # 自动打印来源事件：enqueue_auto_print_job 各调用点使用的 source_event 取值

@@ -1004,13 +1004,13 @@ def register_batch_import_routes(app):
     @login_required
     @require_role('admin')
     def label_template_import_stub():
-        return redirect(url_for('batch_import_page', type='label_template'))
+        return redirect('/print_templates?target_type=label&target_code=material_label')
 
     @app.route('/label_template/export')
     @login_required
     @require_role('admin')
     def label_template_export_stub():
-        return redirect(url_for('batch_import_page', type='label_template'))
+        return redirect('/print_templates?target_type=label&target_code=material_label')
 
     # ARCH-OS-IMPORT：期初库存 Excel 批量导入（替代原"仅重定向到批量导入页"的空 stub）。
     # 解析 xlsx → 复用 batch_save 的同一校验/入账路径（_apply_opening_stock_balance），

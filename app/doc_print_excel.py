@@ -199,10 +199,12 @@ LABEL_EXCEL_PRINT_TYPES = {
     'material_label': {
         'label': '物料标签',
         'columns': [('物料编码', 'code', 14), ('物料名称', 'name', 22),
-                    ('规格型号', 'spec', 16), ('单位', 'unit_name', 8),
+                    ('品牌', 'brand', 14), ('规格型号', 'spec', 16),
+                    ('库位', 'storage_location', 12), ('单位', 'unit_name', 8),
                     ('分类', 'category_name', 12), ('供应商', 'supplier_name', 18),
                     ('单价', 'price', 10), ('当前库存', 'stock', 10)],
         'barcode_column': ('条码', 'barcode', 20),
+        'qrcode_column': ('二维码', 'code', 18),
     },
 }
 
@@ -389,7 +391,48 @@ def _write_sheet_layout(ws, title, header, columns, totals):
 
 
 def _write_label_sheet_layout(ws, spec):
-    """绘制内置标签模板版式：标题 + 字段表头 + 明细占位符行（含条码图片列）。"""
+    """绘制内置标签模板版式。
+
+    带 qrcode_column 的物料标签采用 90×50mm 二维码卡片版式：
+    左侧合并放物料名称与规格，右上放编码，右下合并放手机扫码二维码，
+    可在 Excel 打印模板中心直接在线网格编辑或下载 .xlsx 调整。
+    """
+    qrcode_col = spec.get('qrcode_column')
+    if qrcode_col:
+        ws.column_dimensions['A'].width = 27
+        ws.column_dimensions['B'].width = 18
+        ws.row_dimensions[1].height = 28
+        ws.row_dimensions[2].height = 54
+        ws.row_dimensions[3].height = 54
+
+        ws.merge_cells('A1:A2')
+        ws.merge_cells('B2:B3')
+
+        name_cell = ws.cell(1, 1, '{item.name}')
+        name_cell.font = Font(name='黑体', size=16, bold=True)
+        name_cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
+
+        spec_cell = ws.cell(3, 1, '{item.spec}')
+        spec_cell.font = Font(name='黑体', size=14, bold=True)
+        spec_cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
+
+        code_cell = ws.cell(1, 2, '{item.code}')
+        code_cell.font = Font(name='黑体', size=16, bold=True)
+        code_cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+        qr_cell = ws.cell(2, 2, '{img_qrcode:item.%s}' % qrcode_col[1])
+        qr_cell.font = _BODY_FONT
+        qr_cell.alignment = _CENTER
+
+        ws.print_area = 'A1:B3'
+        ws.page_setup.orientation = 'portrait'
+        ws.page_setup.paperWidth = '90mm'
+        ws.page_setup.paperHeight = '50mm'
+        ws.page_margins.left = ws.page_margins.right = 0
+        ws.page_margins.top = ws.page_margins.bottom = 0
+        ws.page_margins.header = ws.page_margins.footer = 0
+        return ws
+
     barcode_col = spec.get('barcode_column')
     columns = list(spec['columns']) + ([barcode_col] if barcode_col else [])
     ncols = len(columns)
@@ -498,6 +541,7 @@ _BUILTIN_LAYOUT_VERSIONS = {
     'subcontract_receive': 'fee_location_v3',
     'report_warehouse_monthly': 'fee_v2',
     'requisition': 'location_v2',
+    'material_label': 'qr90x50_v2',
 }
 
 
@@ -621,9 +665,13 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                 if not cur_path:
                     need_repoint = True
                 elif cur_path.startswith('/static/uploads/print_templates/builtin_'):
-                    # 内置副本丢失时回指重新生成的内置模板（用户自建模板不动）
+                    # 内置副本丢失或版本已升级时回指最新内置模板（用户自建模板不动）
                     existing = template_file_abspath(cur_path, static_folder)
-                    if not existing or not os.path.exists(existing):
+                    is_legacy_builtin = (
+                        code in _BUILTIN_LAYOUT_VERSIONS
+                        and cur_path == f'/static/uploads/print_templates/builtin_{code}_default.xlsx'
+                    )
+                    if is_legacy_builtin or not existing or not os.path.exists(existing):
                         need_repoint = True
                 if need_repoint:
                     cur.execute(
@@ -1117,12 +1165,72 @@ def render_report_excel_print(report_type, title, columns, rows,
     return output, filename, path
 
 
-def render_label_excel_print(target_code, rows, template_id=None,
-                             static_folder=None, date_str=None):
-    """按注册表填充标签 Excel 模板（每物料一行，含条码图片）。
+def _is_card_label_sheet(ws):
+    """含多行明细占位符的工作表按单张标签卡片（每物料一页）填充。"""
+    from print_fill import _has_item_placeholder
+    rows = set()
+    for row in ws.iter_rows():
+        for cell in row:
+            if _has_item_placeholder(cell.value):
+                rows.add(cell.row)
+                if len(rows) >= 2:
+                    return True
+    return False
 
-    rows: dict 或 SimpleNamespace 行（字段与 LABEL 注册表 columns 对齐：
-    code/name/spec/unit_name/category_name/supplier_name/stock/price/barcode）。
+
+def _fill_card_label_sheet(ws, order, item, date_str, qr_base_url=None):
+    """按单条物料填充多行标签卡片工作表（支持合并单元格与二维码/条码图）。"""
+    from print_fill import (
+        _Filler, _embed_placeholder_image, _fmt, _match_image_cell,
+        _resolve_path, _PLACEHOLDER_RE, _is_supported_placeholder, PrintFieldError,
+    )
+    filler = _Filler(order, [item] if item is not None else [], date_str)
+    projected_item = filler.items[0] if filler.items else None
+    for row in ws.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str):
+                for token in _PLACEHOLDER_RE.findall(cell.value):
+                    if not _is_supported_placeholder(
+                        token, order_fields=filler.order_fields, item_fields=filler.item_fields
+                    ):
+                        raise PrintFieldError('模板包含不支持的占位符 {%s}，请使用模板中心列出的展示字段' % token)
+    for row in ws.iter_rows():
+        for cell in row:
+            orig = cell.value
+            if not isinstance(orig, str):
+                continue
+            img = _match_image_cell(orig)
+            if img:
+                kind, scope, attr = img
+                if projected_item is None and scope == 'item':
+                    cell.value = ''
+                    continue
+                target = projected_item if scope == 'item' else filler.order
+                data = _resolve_path(target, attr.split('.'))
+                if kind == 'qrcode' and scope == 'item' and attr in ('code', 'barcode', 'qrcode') and data:
+                    qr_url = None
+                    if qr_base_url:
+                        from services.material_label import material_label_qr
+                        qr_url = material_label_qr(str(data), qr_base_url).get('qrcode')
+                    elif projected_item is not None:
+                        qr_url = _resolve_path(projected_item, ['qrcode'])
+                    if qr_url:
+                        data = qr_url
+                _embed_placeholder_image(ws, cell.row, cell.column, kind, data, _fmt(data))
+            elif _PLACEHOLDER_RE.search(orig):
+                if projected_item is None:
+                    filler._set_filled_cell(cell, orig, lambda t: '')
+                else:
+                    filler._set_filled_cell(cell, orig, lambda t: filler.item_value(t, projected_item))
+
+
+def render_label_excel_print(target_code, rows, template_id=None,
+                             static_folder=None, date_str=None, qr_base_url=None):
+    """按注册表填充标签 Excel 模板。
+
+    - 多行卡片模板（如内置 90×50mm 物料二维码标签）：每物料一张独立工作表，
+      保留合并单元格版式并嵌入对应二维码/条码图片；
+    - 单行清单模板（用户自建列表样式）：每物料一行逐行展开。
     返回 (BytesIO, 文件名)；未注册返回 None。
     """
     spec = LABEL_EXCEL_PRINT_TYPES.get(target_code)
@@ -1131,6 +1239,7 @@ def render_label_excel_print(target_code, rows, template_id=None,
     from datetime import datetime
     from openpyxl import load_workbook
     from print_fill import _Filler  # 复用引擎内核（同包私有工具）
+    from services.excel_print_layout import fit_print_rows
     path = _template_path_or_builtin(
         resolve_excel_template('label', target_code, template_id),
         static_folder, target_code)
@@ -1145,12 +1254,29 @@ def render_label_excel_print(target_code, rows, template_id=None,
     order = SimpleNamespace(
         title=spec['label'], operator=SimpleNamespace(username=''),
         total_amount=0)
+    fill_date = date_str or datetime.now().strftime('%Y-%m-%d')
     wb = load_workbook(path)
-    for ws in wb.worksheets:
-        _Filler(order, normalized,
-                date_str or datetime.now().strftime('%Y-%m-%d')).fill(ws)
-        from services.excel_print_layout import fit_print_rows
-        fit_print_rows(ws)
+    original_sheets = list(wb.worksheets)
+    for ws in original_sheets:
+        if _is_card_label_sheet(ws):
+            if not normalized:
+                _fill_card_label_sheet(ws, order, None, fill_date, qr_base_url=qr_base_url)
+                fit_print_rows(ws)
+            else:
+                base_title = (ws.title or spec['label'])[:24]
+                targets = [ws]
+                for idx in range(1, len(normalized)):
+                    copied = wb.copy_worksheet(ws)
+                    copied.title = f'{base_title}_{idx + 1}'[:31]
+                    if ws.print_area:
+                        copied.print_area = ws.print_area
+                    targets.append(copied)
+                for sheet, item in zip(targets, normalized):
+                    _fill_card_label_sheet(sheet, order, item, fill_date, qr_base_url=qr_base_url)
+                    fit_print_rows(sheet)
+        else:
+            _Filler(order, normalized, fill_date).fill(ws)
+            fit_print_rows(ws)
     output = io.BytesIO()
     wb.save(output)
     output.seek(0)

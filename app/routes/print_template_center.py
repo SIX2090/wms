@@ -187,6 +187,7 @@ def register_print_template_center_routes(app):
             target_types=visible_types, selected_type=target_type,
             selected_code=target_code,
             show_purchase_request_builtin=target_type in ('', 'document') and target_code in ('', 'purchase_request'),
+            show_material_label_builtin=target_type in ('', 'label') and target_code in ('', 'material_label'),
             code_options={key: value for key, value in _code_options().items() if key != 'list'})
 
     @app.route('/print_templates/builtin/<target_code>/download')

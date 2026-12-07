@@ -119,51 +119,35 @@ class TestLabelBarcodeRegister:
                 assert url_for("api_qrcode_image", data="xyz") == "/api/qrcode/xyz"
 
     def test_label_template_page(self):
-        """S6：标签模板列表页可渲染。"""
+        """S6：旧版标签模板列表页自动重定向至 Excel 打印模板中心（标签分类）。"""
         client = self._setup()
         _login(client)
-        resp = client.get("/label_template")
-        assert resp.status_code == 200
-        assert "标签模板" in resp.get_data(as_text=True)
+        for path in ("/label_template", "/label_template/1", "/label_template/1/preview"):
+            resp = client.get(path)
+            assert resp.status_code == 302, path
+            assert "/print_templates?target_type=label&target_code=material_label" in resp.location
+        # 带 ids 的旧打印入口直接重定向到批量打印页
+        resp_print = client.get("/label_template/1/print?ids=5,6")
+        assert resp_print.status_code == 302
+        assert "/label/batch_print?ids=5%2C6" in resp_print.location or "/label/batch_print?ids=5,6" in resp_print.location
 
     def test_label_template_crud(self):
-        """S4：新增/列表 API/详情 API/设默认/保存布局/删除。"""
+        """S4：旧版设计器写入口与旧 JSON API 统一收口返回 410 并指引至 Excel 打印模板中心。"""
         client = self._setup()
         _login(client)
-        # 新增
-        r = client.post("/label_template/add", data={
-            "name": "标准模板", "width": "100", "height": "60",
-            "cols": "4", "rows": "5", "is_default": "on",
-        })
-        assert r.get_json()["status"] == "success", r.get_json()
-        # 重复名称拒绝
-        r_dup = client.post("/label_template/add", data={"name": "标准模板"})
-        assert r_dup.status_code == 409, r_dup.status_code
-        # 列表 API
-        lst = client.get("/label_template/api/list")
-        assert lst.get_json()["status"] == "success"
-        assert len(lst.get_json()["templates"]) == 1
-        tid = lst.get_json()["templates"][0]["id"]
-        # 详情 API
-        det = client.get(f"/label_template/api/{tid}/detail")
-        assert det.get_json()["status"] == "success"
-        assert det.get_json()["template"]["name"] == "标准模板"
-        # 保存布局
-        lay = client.post(
-            f"/label_template/{tid}/save_layout",
-            headers={"Content-Type": "application/json"},
-            data='{"layout": [{"type": "text", "x": 1, "y": 1}]}',
-        )
-        assert lay.get_json()["status"] == "success", lay.get_json()
-        # 设默认
-        sd = client.post(f"/label_template/{tid}/set_default")
-        assert sd.get_json()["status"] == "success", sd.get_json()
-        # 删除
-        dl = client.post(f"/label_template/{tid}/delete")
-        assert dl.get_json()["status"] == "success", dl.get_json()
-        with app_module.app.app_context():
-            from app import LabelTemplate
-            assert LabelTemplate.query.get(tid) is None
+        for method, path in [
+            ("POST", "/label_template/add"),
+            ("GET", "/label_template/api/list"),
+            ("GET", "/label_template/api/1/detail"),
+            ("POST", "/label_template/1/save_layout"),
+            ("POST", "/label_template/1/set_default"),
+            ("POST", "/label_template/1/delete"),
+        ]:
+            resp = client.open(path, method=method, json={"layout": {}})
+            assert resp.status_code == 410, (method, path, resp.status_code)
+            body = resp.get_json()
+            assert body["status"] == "error"
+            assert "/print_templates?target_type=label&target_code=material_label" in body["redirect"]
 
     def test_barcode_qrcode(self):
         """S5：条码/二维码 PNG 生成；/barcode/generate 缺 code 返回 400。"""

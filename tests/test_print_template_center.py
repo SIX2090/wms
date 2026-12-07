@@ -62,7 +62,8 @@ def test_center_page_shows_label_and_create_blank():
     assert '/print_templates/create_blank' in html
     assert '/in_order_print_template' in html
     assert '/out_order_print_template' in html
-    assert '/label_template' in html
+    assert '/label_template' not in html
+    assert 'data-builtin-template="material_label"' in html
     assert 'report_inventory' in html  # 报表编码联动选项
 
 

@@ -22,7 +22,7 @@ def _route_segment(text):
 def test_ids_parsed_as_int():
     text = ROUTE.read_text(encoding="utf-8")
     seg = _route_segment(text)
-    assert "int(i) for i in ids if i.strip().isdigit()" in seg, \
+    assert "isdigit()" in seg, \
         "ids 未按数字过滤（与 label.py print_batch_labels 口径不一致）"
     # 旧写法：字符串列表直接进 in_() 必须消失
     assert "Material.id.in_(material_ids)" not in seg

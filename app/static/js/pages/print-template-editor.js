@@ -25,11 +25,15 @@
     let clipboardSequence = 0;
     let previewCtx = null;
     let saveInFlight = false;
+    let painterStyle = null, painterSticky = false;
+    let resizeState = null;
     const pageCfg = { size: 'A4', orient: 'portrait', w: 210, h: 297, mt: 12, mb: 12, ml: 12, mr: 12, scale: 100 };
     const PAPER = { A4: [210, 297], A5: [148, 210], B5: [182, 257] };
+    const LABEL_PRESETS = { label_90x50: [90, 50], label_60x40: [60, 40], label_100x50: [100, 50] };
 
     const gridTable = document.getElementById('gridTable');
     const keyTrap = document.getElementById('keyTrap');
+    const formulaInput = document.getElementById('formulaInput');
 
     const R = () => S.rows.length, C = () => S.cols.length;
     function eachCell(fn) { for (let r = 0; r < R(); r++) for (let c = 0; c < C(); c++) fn(S.rows[r].cells[c], r, c); }
@@ -140,11 +144,15 @@
         let html = '<colgroup><col style="width:42px">';
         S.cols.forEach((_, c) => { html += '<col style="width:' + wuToPx(columnWidth(S, c)) + 'px">'; });
         html += '</colgroup><thead><tr><th class="corner" title="全选"></th>';
-        S.cols.forEach((_, c) => { html += '<th class="colh" data-c="' + c + '" title="选中整列">' + colLetter(c) + '</th>'; });
+        S.cols.forEach((_, c) => {
+            html += '<th class="colh" data-c="' + c + '" title="点击选中整列，拖动右边界调列宽，双击自适应">' +
+                colLetter(c) + '<span class="col-resizer" data-resize-col="' + c + '"></span></th>';
+        });
         html += '</tr></thead><tbody>';
         S.rows.forEach((row, r) => {
             html += '<tr' + (row.hu ? ' style="height:' + huToPx(row.hu) + 'px"' : '') + '>';
-            html += '<th class="rowh" data-r="' + r + '" title="选中整行">' + (r + 1) + '</th>';
+            html += '<th class="rowh" data-r="' + r + '" title="点击选中整行，拖动下边界调行高">' +
+                (r + 1) + '<span class="row-resizer" data-resize-row="' + r + '"></span></th>';
             row.cells.forEach((cell, c) => {
                 if (cell.cov) return;
                 const span = (cell.rs > 1 ? ' rowspan="' + cell.rs + '"' : '') + (cell.cs > 1 ? ' colspan="' + cell.cs + '"' : '');
@@ -356,6 +364,22 @@
     function opRowCol(op) {
         exitEdit();
         const rect = normSel();
+        if (op === 'clearContent') {
+            const cells = selectedCells();
+            if (!cells.length) return toast('请先选中单元格', 'warning');
+            if (cells.some(cell => cell.t)) pushHistory();
+            cells.forEach(cell => cell.t = '');
+            render();
+            return;
+        }
+        if (op === 'clearFormat') {
+            const cells = selectedCells();
+            if (!cells.length) return toast('请先选中单元格', 'warning');
+            pushHistory();
+            cells.forEach(cell => { cell.s = {}; });
+            render();
+            return;
+        }
         if (!rect && op !== 'insRowD') return toast('请先选中单元格/行/列', 'warning');
         if (rect && op === 'delRow' && !confirm('确定删除第 ' + (rect.r1 + 1) + ' ~ ' + (rect.r2 + 1) + ' 行吗？')) return;
         if (rect && op === 'delCol' && !confirm('确定删除第 ' + colLetter(rect.c1) + ' ~ ' + colLetter(rect.c2) + ' 列吗？')) return;
@@ -386,11 +410,17 @@
         editCtx = { r, c, td };
         if (clear) cell.t = '';
         td.textContent = cell.t;
+        if (formulaInput) formulaInput.value = cell.t;
         td.contentEditable = 'true';
         td.focus();
         const range = document.createRange(); range.selectNodeContents(td); range.collapse(false);
         const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-        td.addEventListener('blur', () => { if (editCtx && editCtx.td === td) exitEdit(); }, { once: true });
+        const onInput = () => { if (formulaInput) formulaInput.value = td.innerText.replace(/\n+$/, ''); };
+        td.addEventListener('input', onInput);
+        td.addEventListener('blur', () => {
+            td.removeEventListener('input', onInput);
+            if (editCtx && editCtx.td === td) exitEdit();
+        }, { once: true });
     }
     function exitEdit() {
         if (!editCtx) return;
@@ -399,6 +429,7 @@
         const cell = S.rows[r].cells[c];
         cell.t = td.innerText.replace(/\n+$/, '');
         td.textContent = cellDisplay(cell.t);
+        if (formulaInput) formulaInput.value = cell.t;
         if (editSnapshot && editSnapshot.rows[r].cells[c].t !== cell.t) {
             if (clip?.cut) clip = null;
             undoStack.push(editSnapshot);
@@ -414,6 +445,7 @@
         const { r, c, td } = editCtx;
         if (editSnapshot) S.rows[r].cells[c].t = editSnapshot.rows[r].cells[c].t;
         td.textContent = cellDisplay(S.rows[r].cells[c].t);
+        if (formulaInput) formulaInput.value = S.rows[r].cells[c].t;
         editSnapshot = null;
         td.contentEditable = 'false';
         editCtx = null;
@@ -433,8 +465,64 @@
     keyTrap.addEventListener('input', e => { if (!e.isComposing) flushKeyTrap(); });
     keyTrap.addEventListener('compositionend', flushKeyTrap);
 
+    /* ==================== 格式刷与拖拽调列宽/行高 ==================== */
+    function stopPainter() {
+        painterStyle = null;
+        painterSticky = false;
+        gridTable.classList.remove('painter-mode');
+        const btn = document.getElementById('btnFormatPainter');
+        if (btn) btn.classList.remove('active');
+    }
+    function applyPainterToSelection() {
+        if (!painterStyle) return;
+        const cells = selectedCells();
+        if (!cells.length) return;
+        pushHistory();
+        cells.forEach(cell => { cell.s = structuredClone(painterStyle); });
+        render();
+        if (!painterSticky) stopPainter();
+    }
+    function pxToWu(px) { return Math.max(1, Math.min(200, Math.round(((px - 5) / 7) * 2) / 2)); }
+    function pxToHu(px) { return Math.max(6, Math.min(500, Math.round(px * 3 / 4))); }
+    function autoFitColumn(c) {
+        let maxLen = 6;
+        for (let r = 0; r < R(); r++) {
+            const cell = S.rows[r].cells[c];
+            if (cell.cov || cell.cs > 1) continue;
+            const text = cellDisplay(cell.t || '');
+            text.split('\n').forEach(line => {
+                let weight = 0;
+                for (let i = 0; i < line.length; i++) weight += line.charCodeAt(i) > 255 ? 2 : 1.05;
+                if (weight + 2 > maxLen) maxLen = weight + 2;
+            });
+        }
+        pushHistory();
+        S.cols[c].wu = Math.max(4, Math.min(80, Math.round(maxLen * 2) / 2));
+        render();
+    }
+
     /* ==================== 鼠标/键盘/右键 ==================== */
     gridTable.addEventListener('mousedown', e => {
+        const colResizer = e.target.closest('.col-resizer');
+        if (colResizer && e.button === 0) {
+            exitEdit();
+            const c = +colResizer.dataset.resizeCol;
+            const th = colResizer.closest('th');
+            resizeState = { type: 'col', idx: c, startX: e.clientX, startPx: wuToPx(columnWidth(S, c)), orig: structuredClone(S), th };
+            if (th) th.classList.add('resizing');
+            e.preventDefault();
+            return;
+        }
+        const rowResizer = e.target.closest('.row-resizer');
+        if (rowResizer && e.button === 0) {
+            exitEdit();
+            const r = +rowResizer.dataset.resizeRow;
+            const th = rowResizer.closest('th');
+            resizeState = { type: 'row', idx: r, startY: e.clientY, startPx: huToPx(S.rows[r].hu || S.defaultHeight), orig: structuredClone(S), th };
+            if (th) th.classList.add('resizing');
+            e.preventDefault();
+            return;
+        }
         const th = e.target.closest('th');
         if (th && e.button !== 2) {
             exitEdit();
@@ -442,6 +530,7 @@
             else if (th.classList.contains('colh')) { const c = +th.dataset.c; selA = { r: 0, c }; selF = { r: R() - 1, c }; }
             else if (th.classList.contains('rowh')) { const r = +th.dataset.r; selA = { r, c: 0 }; selF = { r, c: C() - 1 }; }
             renderSelection();
+            if (painterStyle) applyPainterToSelection();
             keyTrap.focus();
             e.preventDefault();
             return;
@@ -457,32 +546,168 @@
         keyTrap.focus();
         e.preventDefault();
     });
+    document.addEventListener('mousemove', e => {
+        if (!resizeState) return;
+        if (resizeState.type === 'col') {
+            const px = Math.max(24, resizeState.startPx + (e.clientX - resizeState.startX));
+            S.cols[resizeState.idx].wu = pxToWu(px);
+            const colEl = gridTable.querySelectorAll('colgroup col')[resizeState.idx + 1];
+            if (colEl) colEl.style.width = wuToPx(S.cols[resizeState.idx].wu) + 'px';
+            document.getElementById('statusInfo').textContent = '列 ' + colLetter(resizeState.idx) + ' 宽度：' + S.cols[resizeState.idx].wu;
+        } else {
+            const px = Math.max(16, resizeState.startPx + (e.clientY - resizeState.startY));
+            S.rows[resizeState.idx].hu = pxToHu(px);
+            const trEl = gridTable.querySelectorAll('tbody tr')[resizeState.idx];
+            if (trEl) trEl.style.height = huToPx(S.rows[resizeState.idx].hu) + 'px';
+            document.getElementById('statusInfo').textContent = '第 ' + (resizeState.idx + 1) + ' 行行高：' + S.rows[resizeState.idx].hu + ' 磅';
+        }
+    });
     gridTable.addEventListener('mouseover', e => {
         if (!selecting) return;
         const td = e.target.closest('td'); if (!td) return;
         selF = { r: +td.dataset.r, c: +td.dataset.c };
         renderSelection();
     });
-    document.addEventListener('mouseup', () => selecting = false);
+    document.addEventListener('mouseup', () => {
+        if (resizeState) {
+            if (resizeState.th) resizeState.th.classList.remove('resizing');
+            if (stableStringify(resizeState.orig) !== stableStringify(S)) {
+                undoStack.push(resizeState.orig);
+                if (undoStack.length > 100) undoStack.shift();
+                redoStack.length = 0;
+                refreshDirty();
+            }
+            resizeState = null;
+            renderSelection();
+        }
+        if (selecting) {
+            selecting = false;
+            if (painterStyle) applyPainterToSelection();
+        }
+    });
     gridTable.addEventListener('dblclick', e => {
+        const colResizer = e.target.closest('.col-resizer');
+        if (colResizer) { autoFitColumn(+colResizer.dataset.resizeCol); return; }
         const td = e.target.closest('td'); if (td) enterEdit(td, false);
     });
+    gridTable.addEventListener('dragover', e => {
+        const td = e.target.closest('td.cell');
+        if (!td || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('text/x-wms-placeholder')) return;
+        e.preventDefault();
+        gridTable.querySelectorAll('td.drop-target').forEach(node => node.classList.remove('drop-target'));
+        td.classList.add('drop-target');
+    });
+    gridTable.addEventListener('dragleave', e => {
+        const td = e.target.closest('td.cell');
+        if (td) td.classList.remove('drop-target');
+    });
+    gridTable.addEventListener('drop', e => {
+        gridTable.querySelectorAll('td.drop-target').forEach(node => node.classList.remove('drop-target'));
+        const td = e.target.closest('td.cell');
+        const token = e.dataTransfer && e.dataTransfer.getData('text/x-wms-placeholder');
+        if (!td || !token) return;
+        e.preventDefault();
+        exitEdit();
+        const r = +td.dataset.r, c = +td.dataset.c;
+        selA = selF = { r, c };
+        pushHistory();
+        const cell = S.rows[r].cells[c];
+        cell.t = cell.t ? cell.t + ' ' + token : token;
+        render();
+        keyTrap.focus();
+    });
+
+    /* ==================== 顶部公式/内容编辑栏 ==================== */
+    if (formulaInput) {
+        let formulaSnap = null;
+        formulaInput.addEventListener('focus', () => {
+            if (!selA || !S) return;
+            formulaSnap = structuredClone(S);
+        });
+        formulaInput.addEventListener('input', () => {
+            if (!selA || !S) return;
+            const cell = S.rows[selA.r].cells[selA.c];
+            if (cell.cov) return;
+            cell.t = formulaInput.value;
+            const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
+            if (td) td.textContent = cellDisplay(cell.t);
+        });
+        const commitFormula = () => {
+            if (!formulaSnap || !selA || !S) { formulaSnap = null; return; }
+            if (stableStringify(formulaSnap) !== stableStringify(S)) {
+                if (clip?.cut) clip = null;
+                undoStack.push(formulaSnap);
+                if (undoStack.length > 100) undoStack.shift();
+                redoStack.length = 0;
+                refreshDirty();
+            }
+            formulaSnap = null;
+        };
+        formulaInput.addEventListener('blur', commitFormula);
+        formulaInput.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                commitFormula();
+                if (selA) {
+                    const nr = Math.min(R() - 1, selA.r + (S.rows[selA.r].cells[selA.c].rs || 1));
+                    selA = selF = { r: nr, c: selA.c };
+                    renderSelection();
+                }
+                keyTrap.focus();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                if (formulaSnap && selA) {
+                    sheets[activeIdx].S = S = formulaSnap;
+                    formulaSnap = null;
+                    render();
+                }
+                keyTrap.focus();
+            }
+        });
+    }
 
     function isGridEvent(e) { return e.target === keyTrap || gridTable.contains(e.target); }
 
     document.addEventListener('keydown', e => {
-        if (e.defaultPrevented || e.isComposing || !isGridEvent(e)) return;
+        if (e.defaultPrevented || e.isComposing) return;
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+            e.preventDefault(); onSave(); return;
+        }
+        if (e.key === 'Escape' && painterStyle) { stopPainter(); e.preventDefault(); return; }
+        if (!isGridEvent(e)) return;
         if (editCtx) {
             if (e.key === 'Escape') { cancelEdit(); render(); keyTrap.focus(); e.preventDefault(); }
+            else if (e.key === 'Enter' && !e.altKey && !e.shiftKey) {
+                const { r, c } = editCtx;
+                exitEdit();
+                selA = selF = { r: Math.min(R() - 1, r + (S.rows[r].cells[c].rs || 1)), c };
+                renderSelection(); keyTrap.focus(); e.preventDefault();
+            }
             return;
         }
         if ((e.ctrlKey || e.metaKey) && !e.altKey) {
             const k = e.key.toLowerCase();
             if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
             if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
+            if (k === 'b') { e.preventDefault(); toggleStyleKey('bold'); return; }
+            if (k === 'i') { e.preventDefault(); toggleStyleKey('italic'); return; }
+            if (k === 'u') { e.preventDefault(); toggleStyleKey('underline'); return; }
         }
         const rect = normSel(); if (!rect) return;
         if (e.key === 'Escape') { clip = null; return; }
+        if (e.key === 'F2') {
+            const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
+            if (td) enterEdit(td, false);
+            e.preventDefault();
+            return;
+        }
+        if (e.key === 'Tab') {
+            const delta = e.shiftKey ? -1 : 1;
+            const nc = Math.max(0, Math.min(C() - 1, selA.c + delta));
+            selA = selF = { r: selA.r, c: nc };
+            renderSelection(); e.preventDefault();
+            return;
+        }
         if (e.key === 'Delete' || e.key === 'Backspace') {
             const cells = selectedCells();
             if (cells.some(cell => cell.t)) pushHistory();
@@ -490,9 +715,11 @@
             render(); e.preventDefault();
         } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
             const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-            const nr = Math.max(0, Math.min(R() - 1, selA.r + d[0]));
-            const nc = Math.max(0, Math.min(C() - 1, selA.c + d[1]));
-            selA = selF = { r: nr, c: nc };
+            const base = e.shiftKey ? selF : selA;
+            const nr = Math.max(0, Math.min(R() - 1, base.r + d[0]));
+            const nc = Math.max(0, Math.min(C() - 1, base.c + d[1]));
+            if (e.shiftKey) selF = { r: nr, c: nc };
+            else selA = selF = { r: nr, c: nc };
             renderSelection(); e.preventDefault();
         } else if (e.key === 'Enter') {
             const td = gridTable.querySelector('td[data-r="' + selA.r + '"][data-c="' + selA.c + '"]');
@@ -642,13 +869,21 @@
 
     /* ==================== 工具栏：样式 ==================== */
     function setStyleKey(k, v) {
-        const cells = selectedCells(); if (!cells.length) return;
+        const cells = selectedCells();
+        if (formulaInput && document.activeElement !== formulaInput) {
+            formulaInput.value = cells.length ? (cells[0].t || '') : '';
+        }
+        if (!cells.length) return;
         pushHistory();
         cells.forEach(cell => { if (v == null) delete cell.s[k]; else cell.s[k] = v; });
         render();
     }
     function toggleStyleKey(k) {
-        const cells = selectedCells(); if (!cells.length) return;
+        const cells = selectedCells();
+        if (formulaInput && document.activeElement !== formulaInput) {
+            formulaInput.value = cells.length ? (cells[0].t || '') : '';
+        }
+        if (!cells.length) return;
         pushHistory();
         const nv = !cells[0].s[k];
         cells.forEach(cell => { if (nv) cell.s[k] = true; else delete cell.s[k]; });
@@ -656,6 +891,30 @@
     }
     document.getElementById('btnUndo').onclick = undo;
     document.getElementById('btnRedo').onclick = redo;
+    const btnPainter = document.getElementById('btnFormatPainter');
+    if (btnPainter) {
+        btnPainter.onclick = () => {
+            if (painterStyle) { stopPainter(); return; }
+            const cells = selectedCells();
+            if (!cells.length) return toast('请先选中一个参考样式的单元格', 'warning');
+            painterStyle = structuredClone(cells[0].s || {});
+            painterSticky = false;
+            gridTable.classList.add('painter-mode');
+            btnPainter.classList.add('active');
+            toast('格式刷已开启：点击或拖选目标单元格即可刷入样式', 'info');
+        };
+        btnPainter.ondblclick = () => {
+            const cells = selectedCells();
+            if (!cells.length) return;
+            painterStyle = structuredClone(cells[0].s || {});
+            painterSticky = true;
+            gridTable.classList.add('painter-mode');
+            btnPainter.classList.add('active');
+            toast('格式刷已锁定连续模式（按 Esc 退出）', 'info');
+        };
+    }
+    const btnClearFmt = document.getElementById('btnClearFormat');
+    if (btnClearFmt) btnClearFmt.onclick = () => opRowCol('clearFormat');
     ['insRowU', 'insRowD', 'delRow', 'insColL', 'insColR', 'delCol', 'merge', 'unmerge'].forEach(op => {
         const id = { insRowU: 'btnInsRowU', insRowD: 'btnInsRowD', delRow: 'btnDelRow', insColL: 'btnInsColL', insColR: 'btnInsColR', delCol: 'btnDelCol', merge: 'btnMerge', unmerge: 'btnUnmerge' }[op];
         document.getElementById(id).onclick = () => opRowCol(op);
@@ -682,7 +941,10 @@
             if (r < rect.r1 || r > rect.r2 || c < rect.c1 || c > rect.c2) return;
             if (mode === 'all') cell.s.border = { top: 'thin', right: 'thin', bottom: 'thin', left: 'thin' };
             else if (mode === 'none') delete cell.s.border;
-            else if (mode === 'outline') {
+            else if (mode === 'bottom') {
+                cell.s.border = cell.s.border || {};
+                if (r === rect.r2) cell.s.border.bottom = 'thin';
+            } else if (mode === 'outline') {
                 cell.s.border = cell.s.border || {};
                 if (r === rect.r1) cell.s.border.top = 'thin';
                 if (r === rect.r2) cell.s.border.bottom = 'thin';
@@ -723,7 +985,11 @@
         }
         syncSizeInput('tbColWidth', rect ? S.cols.slice(rect.c1, rect.c2 + 1).map((_, i) => columnWidth(S, rect.c1 + i)) : []);
         syncSizeInput('tbRowHeight', rect ? S.rows.slice(rect.r1, rect.r2 + 1).map(row => row.hu || S.defaultHeight) : []);
-        const cells = selectedCells(); if (!cells.length) return;
+        const cells = selectedCells();
+        if (formulaInput && document.activeElement !== formulaInput) {
+            formulaInput.value = cells.length ? (cells[0].t || '') : '';
+        }
+        if (!cells.length) return;
         const s = cells[0].s || {};
         document.getElementById('tbBold').classList.toggle('active', !!s.bold);
         document.getElementById('tbItalic').classList.toggle('active', !!s.italic);
@@ -757,16 +1023,44 @@
             const chip = document.createElement('button');
             chip.type = 'button';
             chip.className = 'ph-chip';
+            chip.draggable = true;
             chip.textContent = p.label;
-            chip.title = p.value;
+            chip.title = p.value + '（点击插入或拖拽到单元格）';
+            chip.dataset.search = (p.label + ' ' + p.value + ' ' + p.group).toLowerCase();
             chip.onmousedown = function(e) { e.preventDefault(); };
+            chip.ondragstart = function(e) {
+                if (e.dataTransfer) {
+                    e.dataTransfer.setData('text/x-wms-placeholder', p.value);
+                    e.dataTransfer.setData('text/plain', p.value);
+                    e.dataTransfer.effectAllowed = 'copy';
+                }
+            };
             chip.onclick = function() { insertPlaceholder(p.value); };
             groups.get(p.group).appendChild(chip);
         });
         if (!groups.size) wrap.textContent = '这个模板没有可速插的字段。';
+        const searchInput = document.getElementById('phSearch');
+        if (searchInput && !searchInput._bound) {
+            searchInput._bound = true;
+            searchInput.addEventListener('input', () => {
+                const q = searchInput.value.trim().toLowerCase();
+                wrap.querySelectorAll('.ph-chip').forEach(btn => {
+                    btn.style.display = !q || btn.dataset.search.includes(q) ? '' : 'none';
+                });
+            });
+        }
     }
     function insertPlaceholder(p) {
-        if (editCtx) {
+        if (formulaInput && document.activeElement === formulaInput && selA) {
+            const start = formulaInput.selectionStart ?? formulaInput.value.length;
+            const end = formulaInput.selectionEnd ?? formulaInput.value.length;
+            pushHistory();
+            formulaInput.value = formulaInput.value.slice(0, start) + p + formulaInput.value.slice(end);
+            S.rows[selA.r].cells[selA.c].t = formulaInput.value;
+            render();
+            formulaInput.focus();
+            formulaInput.setSelectionRange(start + p.length, start + p.length);
+        } else if (editCtx) {
             editCtx.td.focus();
             document.execCommand('insertText', false, p);
         } else {
@@ -947,23 +1241,43 @@
     }
     const pageModal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('pageModal'));
     document.getElementById('btnPageSetup').onclick = () => {
-        document.getElementById('pgSize').value = pageCfg.size;
+        let presetKey = pageCfg.size;
+        if (pageCfg.size === 'custom') {
+            for (const [key, dims] of Object.entries(LABEL_PRESETS)) {
+                if (Math.abs(pageCfg.w - dims[0]) < 0.5 && Math.abs(pageCfg.h - dims[1]) < 0.5 && pageCfg.orient === 'portrait') {
+                    presetKey = key;
+                    break;
+                }
+            }
+        }
+        document.getElementById('pgSize').value = presetKey;
         document.getElementById('pgOrient').value = pageCfg.orient;
         document.getElementById('pgW').value = pageCfg.w; document.getElementById('pgH').value = pageCfg.h;
         document.getElementById('pgMt').value = pageCfg.mt; document.getElementById('pgMb').value = pageCfg.mb;
         document.getElementById('pgMl').value = pageCfg.ml; document.getElementById('pgMr').value = pageCfg.mr;
         document.getElementById('pgScale').value = pageCfg.scale;
-        document.getElementById('customSize').style.display = pageCfg.size === 'custom' ? 'flex' : 'none';
+        document.getElementById('customSize').style.display = presetKey === 'custom' ? 'flex' : 'none';
         pageModal().show();
     };
     document.getElementById('pgSize').onchange = e => {
-        document.getElementById('customSize').style.display = e.target.value === 'custom' ? 'flex' : 'none';
+        const val = e.target.value;
+        document.getElementById('customSize').style.display = val === 'custom' ? 'flex' : 'none';
+        if (LABEL_PRESETS[val]) {
+            const [lw, lh] = LABEL_PRESETS[val];
+            document.getElementById('pgOrient').value = 'portrait';
+            document.getElementById('pgW').value = lw;
+            document.getElementById('pgH').value = lh;
+            ['pgMt', 'pgMb', 'pgMl', 'pgMr'].forEach(id => { document.getElementById(id).value = 0; });
+            document.getElementById('pgScale').value = 100;
+        }
     };
     document.getElementById('btnPageOk').onclick = () => {
         if (!S) return toast('模板尚未加载完成', 'warning');
-        const size = document.getElementById('pgSize').value;
+        const rawSize = document.getElementById('pgSize').value;
+        const size = LABEL_PRESETS[rawSize] ? 'custom' : rawSize;
         const orient = document.getElementById('pgOrient').value;
-        const [w, h] = size === 'custom' ? ['pgW', 'pgH'].map(id => +document.getElementById(id).value) : PAPER[size];
+        const [w, h] = LABEL_PRESETS[rawSize] ? LABEL_PRESETS[rawSize]
+            : size === 'custom' ? ['pgW', 'pgH'].map(id => +document.getElementById(id).value) : PAPER[size];
         const [mt, mb, ml, mr] = ['pgMt', 'pgMb', 'pgMl', 'pgMr'].map(id => +document.getElementById(id).value);
         const scale = +document.getElementById('pgScale').value;
         if (![w, h].every(value => Number.isFinite(value) && value >= 20 && value <= 1200)) {
@@ -1027,13 +1341,21 @@
             const path = imgMatch[2];
             const scope = path.split('.')[0];
             const val = resolvePath(scope === 'item' ? (item || {}) : (ctx.order || {}), path.slice(scope.length + 1));
+            const rawVal = val == null ? '' : String(val).trim();
+            if (rawVal) {
+                const src = imgMatch[1] === 'barcode'
+                    ? '/api/barcode/' + encodeURIComponent(rawVal)
+                    : '/api/qrcode/' + encodeURIComponent(rawVal) + '?size=220';
+                return '<img src="' + src + '" alt="' + escapeHtml(rawVal) + '" style="max-width:100%;max-height:100%;object-fit:contain;image-rendering:pixelated;">';
+            }
             const label = imgMatch[1] === 'barcode' ? '条码' : '二维码';
-            return '<div class="img-ph">' + label + '<br>' + escapeHtml(val == null ? '' : String(val)) + '</div>';
+            return '<div class="img-ph">' + label + '<br>' + escapeHtml(rawVal) + '</div>';
         }
         return replaceTokensHtml(s, item, ctx);
     }
-    // 明细行扩展：镜像引擎 _Filler 规则——首个含 {item. 的行为模板行，
-    // 其下首个含 {total_/{order./{print_date}/{today} 的行为边界
+    // 明细行扩展：
+    // - 多行标签卡片（>=2 行含 {item.*}）：按首条示例物料填充整张卡片，保留跨行合并；
+    // - 单行明细清单：镜像引擎 _Filler 规则扩展。
     function expandSheetForPreview(sh, ctx) {
         const st = sh.S;
         const items = ctx.items || [];
@@ -1043,11 +1365,14 @@
             for (let c = 0; c < CC; c++) t += st.rows[r].cells[c].t;
             return t;
         };
+        const hasItem = text => text.indexOf('{item.') >= 0 || text.indexOf('{img_barcode:item.') >= 0 || text.indexOf('{img_qrcode:item.') >= 0;
+        const itemRows = [];
         let tplRow = -1, boundRow = -1; // 0 基
         for (let r = 0; r < RC; r++) {
             const text = rowText(r);
-            if (tplRow < 0 && (text.indexOf('{item.') >= 0 || text.indexOf('{img_barcode:item.') >= 0 || text.indexOf('{img_qrcode:item.') >= 0)) {
-                tplRow = r;
+            if (hasItem(text)) {
+                itemRows.push(r);
+                if (tplRow < 0) tplRow = r;
             } else if (tplRow >= 0 && boundRow < 0 && (
                     text.indexOf('{total_') >= 0 || text.indexOf('{order.') >= 0 ||
                     text.indexOf('{print_date}') >= 0 || text.indexOf('{today}') >= 0)) {
@@ -1055,8 +1380,9 @@
             }
         }
         const rows = [], merges = [], rowHeights = {};
-        if (tplRow < 0) {
-            for (let r = 0; r < RC; r++) rows.push({ row: r, srcRow: r, item: null });
+        if (tplRow < 0 || itemRows.length >= 2) {
+            const sampleItem = itemRows.length >= 2 ? (items[0] || null) : null;
+            for (let r = 0; r < RC; r++) rows.push({ row: r, srcRow: r, item: sampleItem });
             eachAnchor(st, (m, r, c) => merges.push({ row: r, col: c, rowspan: m.rs, colspan: m.cs }));
             st.rows.forEach((row, r) => { if (row.hu) rowHeights[r] = row.hu; });
             return { rows, merges, rowHeights };

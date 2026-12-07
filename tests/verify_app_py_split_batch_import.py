@@ -272,11 +272,13 @@ def test_stub_routes_redirect():
     for url in STUB_REDIRECT_GET:
         resp = client.get(url)
         assert resp.status_code in (301, 302, 303, 307, 308), f"{url} -> {resp.status_code}"
-        assert "/batch_import" in resp.headers.get("Location", ""), f"{url} -> {resp.headers.get('Location')}"
+        expected = "/print_templates" if "label_template" in url else "/batch_import"
+        assert expected in resp.headers.get("Location", ""), f"{url} -> {resp.headers.get('Location')}"
     for url in STUB_REDIRECT_POST:
         resp = client.post(url)
         assert resp.status_code in (301, 302, 303, 307, 308), f"{url} -> {resp.status_code}"
-        assert "/batch_import" in resp.headers.get("Location", ""), f"{url} -> {resp.headers.get('Location')}"
+        expected = "/print_templates" if "label_template" in url else "/batch_import"
+        assert expected in resp.headers.get("Location", ""), f"{url} -> {resp.headers.get('Location')}"
 
 
 def test_real_import_routes_report_error_instead_of_redirect():

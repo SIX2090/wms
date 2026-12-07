@@ -146,27 +146,26 @@ def test_unified_selector_switches_excel_and_back_and_blocks_stale_print(excel_l
     assert 'id="excelTemplateSelect"' in export
     branch = r'''
  if(p.action==='unified_excel'){
-  await finish(excel,{status:'success',templates:[{id:19,name:'Excel三行二维码',has_file:true}]});
-  await finish(list,{status:'success',templates:[]});
+  await finish(excel,{status:'success',templates:[{id:19,name:'Excel三行二维码',is_default:true,has_file:true,edit_url:'/global_print_template/19/edit'},{id:23,name:'Excel备用',has_file:true}]});
   assert(ids.templateSelect.textContent.includes('Excel三行二维码'));
-  ctx.loadExcelTemplates();await finish(excel,{status:'success',templates:[{id:19,name:'Excel三行二维码',has_file:true}]});
-  assert.equal(all(ids.templateSelect,'option').filter(node=>node.value==='excel:19').length,1,'refresh must not duplicate options');
-  select('excel:19');
+  assert.equal(ids.templateSelect.value,'excel:19');
   assert.equal(ids.selectedLabelTemplate.value,'excel:19','QR address update preserves selected template');
-  const preview=calls.find(call=>call.url.startsWith('/label/excel_preview?')).url;
-  assert(preview.includes('template_id=19') && preview.includes('ids=1%2C2'));
+  const preview19=calls.find(call=>call.url.startsWith('/label/excel_preview?')&&call.url.includes('template_id=19')).url;
+  assert(preview19.includes('ids=1%2C2'));
   assert.equal(ctx.printLabels(),false);
-  const data={status:'success',labels:[{width:90,height:50,scale:1,content_width:100,content_height:40,cells:[{text:'<b>real Excel name</b>',css:'font-weight:bold',left:0,top:0,width:100,height:40}],images:[]}]};
-  await finish(preview,data);
+  const data19={status:'success',template_name:'Excel三行二维码',labels:[{width:90,height:50,scale:1,content_width:100,content_height:40,cells:[{text:'<b>real Excel name</b>',css:'font-weight:bold',left:0,top:0,width:100,height:40}],images:[]}]};
+  await finish(preview19,data19);
   assert.equal(ids.labelsContainer.getAttribute('data-wms-print-state'),'ready');
   assert(ids.labelsContainer.textContent.includes('<b>real Excel name</b>'));
   assert.equal(ctx.printLabels(),true);assert.equal(printed,1);assert.equal(opened.length,0);
-  ctx.loadTemplates();await finish(list,{status:'success',templates:[]});await finish(preview,data);
+  ctx.loadExcelTemplates();
+  await finish(excel,{status:'success',templates:[{id:19,name:'Excel三行二维码',is_default:true,has_file:true},{id:23,name:'Excel备用',has_file:true}]});
+  assert.equal(all(ids.templateSelect,'option').filter(node=>node.value==='excel:19').length,1,'refresh must not duplicate options');
   assert.equal(ids.templateSelect.value,'excel:19','refresh keeps the selected Excel template');
-  select('');assert(ids.labelsContainer.textContent.includes('<b>名称甲</b>'));
-  select('excel:19');select('');await finish(preview,data);
-  assert(ids.labelsContainer.textContent.includes('<b>名称甲</b>'),'late Excel response cannot replace default');
-  select('excel:19');await finish(preview,{status:'error',msg:'模板文件损坏'},'business');
+  await finish(preview19,data19);
+  select('excel:23');
+  const preview23=calls.find(call=>call.url.startsWith('/label/excel_preview?')&&call.url.includes('template_id=23')).url;
+  await finish(preview23,{status:'error',msg:'模板文件损坏'},'business');
   assert.equal(ids.labelsContainer.getAttribute('data-wms-print-state'),'error');
   assert.equal(ctx.printLabels(),false);assert.equal(printed,1);assert.equal(opened.length,0);
   return;

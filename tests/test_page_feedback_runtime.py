@@ -41,8 +41,6 @@ CASES = [
     ('ai_business_quality', 'loadSnapshot'),
     ('ai_demand_forecast', 'generateForecast'),
     ('ai_location_recommendation', 'generateRecommendation'),
-    ('label_template', 'deleteTemplate'),
-    ('label_template', 'setDefault'),
 ] for mode in ['business', 'network']] + [
     ('wechat_share', name, 'network') for name in [
         'saveWechatShareConfig', 'runWechatShareNow',
@@ -104,7 +102,7 @@ if(p.page==='ai_demand_forecast'||p.page==='ai_location_recommendation'){
   };
   vm.runInContext(p.escape,ctx);
 }
-if(p.page==='ai_business_quality'||p.page==='label_template'||p.page==='approval'||p.page==='wechat_share'||p.page==='ai_demand_forecast'){
+if(p.page==='ai_business_quality'||p.page==='approval'||p.page==='wechat_share'||p.page==='ai_demand_forecast'){
   ctx.WMS={};doc.querySelector=()=>({content:'fixture-csrf'});
   if(p.page==='wechat_share')doc.querySelectorAll=()=>[];
   vm.runInContext(p.api,ctx);

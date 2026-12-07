@@ -205,9 +205,8 @@ def test_job_tspl_view_tspl(client):
         _seed_template()
         m = _seed_material()
         job = _seed_label_job(ws, printer, m)
-        view = _job_tspl_view(job)
-        assert view["print_method"] == "tspl"
-        assert view["payload"] and "SIZE" in view["payload"]
+        # 全站统一收口为 Excel 打印模板后，标签任务统一走 html 打印页渲染 Excel 模板
+        assert _job_tspl_view(job) == {"print_method": "html", "payload": None}
 
 
 def test_job_tspl_view_no_template_fallback(client):
@@ -237,9 +236,9 @@ def test_agent_claim_returns_tspl_payload(client):
     body = resp.get_json()
     assert body["status"] == "success"
     assert body["job"]["id"] == job_id
-    assert body["job"]["print_method"] == "tspl"
-    assert body["job"]["payload"].startswith("SIZE")
-    assert "BARCODE" in body["job"]["payload"]
+    # 全站统一收口为 Excel 打印模板：代理通过 html 模式直接打开 /label/batch_print 打印默认 Excel 模板
+    assert body["job"]["print_method"] == "html"
+    assert body["job"]["payload"] is None
 
 
 def test_agent_claim_html_when_not_tspl_printer(client):

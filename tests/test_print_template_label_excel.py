@@ -176,8 +176,11 @@ def test_builtin_material_label_template():
     ws = wb.active
     texts = [c.value for row in ws.iter_rows() for c in row
              if isinstance(c.value, str)]
-    assert any('{img_barcode:item.barcode}' in t for t in texts)
+    assert any('{img_qrcode:item.code}' in t for t in texts)
     assert any('{item.code}' in t for t in texts)
+    assert any('{item.name}' in t for t in texts)
+    assert any('{item.spec}' in t for t in texts)
+    assert ws.print_area
 
 
 # -------------------- T6：render_label_excel_print --------------------
@@ -199,13 +202,14 @@ def test_render_label_excel_print(tmp_path, monkeypatch):
     output, filename = result
     assert '物料标签' in filename and filename.endswith('.xlsx')
     wb = load_workbook(output)
-    ws = wb.active
-    assert len(ws._images) == 2
-    texts = [c.value for row in ws.iter_rows() for c in row
-             if c.value is not None]
-    assert 'M-001' in texts and '轴承' in texts and '鑫达' in texts
-    assert 'M-002' in texts and '螺母' in texts
+    assert len(wb.worksheets) == 2
+    assert sum(len(sheet._images) for sheet in wb.worksheets) == 2
+    texts = [c.value for sheet in wb.worksheets for row in sheet.iter_rows()
+             for c in row if c.value is not None]
+    assert 'M-001' in texts and '轴承' in texts and '6204' in texts
+    assert 'M-002' in texts and '螺母' in texts and 'M8' in texts
     assert not any(isinstance(t, str) and '{item.' in t for t in texts)
+    assert not any(isinstance(t, str) and '{img_' in t for t in texts)
 
 
 def test_render_label_excel_print_unknown_code(tmp_path):

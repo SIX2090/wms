@@ -4386,6 +4386,7 @@ def register_in_order_routes(app):
                 **material_label_qr(m.code),
                 'name': m.name or '',
                 'spec': m.spec or '',
+                'storage_location': getattr(m, 'storage_location', None) or '',
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
                 'stock': format_quantity(m.stock or 0),
@@ -4397,7 +4398,7 @@ def register_in_order_routes(app):
             for m in materials
         ]
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
-                               default_material_qr=True,
+                               show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
     @app.route('/in_order_print_template')

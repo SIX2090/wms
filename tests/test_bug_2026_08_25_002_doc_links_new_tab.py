@@ -36,7 +36,6 @@ EXCLUSIONS = {
     "base.html": "菜单/导航链接",
     "in_order_push.html": "下推页「返回单据」回退导航",
     "sales_order_edit.html": "编辑页「取消」返回详情，页面内回退导航",
-    "label_preview.html": "预览页「返回模板」回退导航",
     "purchase_order_detail.html": "详情页「编辑」为同记录模式切换",
     "sales_order_detail.html": "详情页「编辑」为同记录模式切换",
     "purchase_request_detail.html": "详情页「编辑」为同记录模式切换",
@@ -114,7 +113,6 @@ def test_t3_exclusions_remain_same_tab():
     checks = {
         "in_order_push.html": "in_order_detail",
         "sales_order_edit.html": "sales_order_detail",
-        "label_preview.html": "label_template_detail",
     }
     for fname, hint in checks.items():
         src = (TPL_DIR / fname).read_text(encoding="utf-8")

@@ -119,7 +119,7 @@ def test_excel_general_hides_binary_tails_without_changing_currency_or_formula_b
 @pytest.mark.parametrize('template,expression', [
     ('material.html','mat.stock'), ('material.html','mat.min_stock'),
     ('alert.html','material.stock'), ('alert.html','material.min_stock'),
-    ('alert.html','material.safety_stock'), ('print_label.html','material.stock'),
+    ('alert.html','material.safety_stock'),
     ('stock_query.html','material.min_stock'), ('ai_inventory_health.html','row.current_stock'),
     ('ai_replenishment.html','row.current_stock'), ('ai_replenishment_smart.html','row.current_stock'),
     ('print_in.html','item.quantity'), ('print_out.html','item.quantity'),

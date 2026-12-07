@@ -90,8 +90,18 @@ def _sheet_layout(sheet):
             image_height = ys[end.row + 1] - ys[row] + (end.rowOff - marker.rowOff) / 9525
         images.append(dict(left=xs[col] + marker.colOff / 9525, top=ys[row] + marker.rowOff / 9525,
                            width=image_width, height=image_height, src=_png_data(image)))
-    return dict(width=90, height=50, content_width=width, content_height=height,
-                scale=min(86 * 96 / 25.4 / width, 46 * 96 / 25.4 / height), cells=cells, images=images)
+    label_width, label_height = 90, 50
+    try:
+        from services.excel_print_layout import worksheet_print_paper
+        paper, _, paper_w, paper_h = worksheet_print_paper(sheet)
+        if paper == 'custom' and 20 <= paper_w <= 220 and 15 <= paper_h <= 220:
+            label_width, label_height = round(paper_w, 2), round(paper_h, 2)
+    except ValueError:
+        pass
+    pad_w = max(1, label_width - 4)
+    pad_h = max(1, label_height - 4)
+    return dict(width=label_width, height=label_height, content_width=width, content_height=height,
+                scale=min(pad_w * 96 / 25.4 / width, pad_h * 96 / 25.4 / height), cells=cells, images=images)
 
 
 def build_excel_label_preview(template_path, materials, qr_base_url=None):

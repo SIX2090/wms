@@ -37,27 +37,20 @@ def callback(page, marker, start_at=0):
     raise AssertionError('Unclosed callback')
 
 
-@pytest.mark.parametrize('action', ['material', 'unit', 'label_add', 'label_delete', 'label_default', 'layout'])
+@pytest.mark.parametrize('action', ['material', 'unit'])
 @pytest.mark.parametrize('scenario', ['success', 'business', 'http', 'html', 'expired401', 'expired419', 'network'])
 def test_page_actions_preserve_payload_and_retry_after_failures(action, scenario):
     dependencies = ''
-    if action in ('material', 'unit'):
-        form = 'addMaterialForm' if action == 'material' else 'addUnitForm'
-        source = (ROOT / 'app/static/js/pages/material-add.js').read_text(encoding='utf-8')
-        offset = source.index(f"getElementById('{form}').addEventListener('submit'")
-        # Select the real listener, excluding unrelated page initialization.
-        handler = callback('material_add', 'function(e)', offset)
-        dependencies = callback('material_add', 'function withPendingForm(')
-        if action == 'material':
-            dependencies += '\n' + callback('material_add', 'function resolveMaterialRelation(')
-        else:
-            dependencies += '\n' + callback('material_add', 'function closeUnitModal(')
-    elif action == 'label_add':
-        handler = callback('label_template', 'function(e)')
-    elif action in ('label_delete', 'label_default'):
-        handler = callback('label_template', 'function deleteTemplate(id)' if action == 'label_delete' else 'function setDefault(id)')
+    form = 'addMaterialForm' if action == 'material' else 'addUnitForm'
+    source = (ROOT / 'app/static/js/pages/material-add.js').read_text(encoding='utf-8')
+    offset = source.index(f"getElementById('{form}').addEventListener('submit'")
+    # Select the real listener, excluding unrelated page initialization.
+    handler = callback('material_add', 'function(e)', offset)
+    dependencies = callback('material_add', 'function withPendingForm(')
+    if action == 'material':
+        dependencies += '\n' + callback('material_add', 'function resolveMaterialRelation(')
     else:
-        handler = callback('label_template_detail', 'async function saveLayout()')
+        dependencies += '\n' + callback('material_add', 'function closeUnitModal(')
     program = r'''
 const vm=require('node:vm'), assert=require('node:assert/strict'), p=JSON.parse(process.argv[1]);
 let requests=[],messages=[],reloads=0,removed=0,confirmed=0;let responseScenario=p.scenario;

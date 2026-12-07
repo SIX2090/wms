@@ -159,9 +159,8 @@ def test_p1_7_p1_9_p1_11_p2_1_templates_and_options_contracts():
     assert 'data-ks="material" data-ks-include-inactive=' in mat_html
     assert "per_page=per_page, sort=sort_by, order=sort_order" in mat_html
     assert "data-ks-include-inactive" in QUICK_SELECT_JS.read_text(encoding="utf-8")
-    assert "cell_data.field == 'brand'" in (ROOT / "app/templates/print_label.html").read_text(encoding="utf-8")
-    assert 'data-field="brand" data-label="品牌"' in mat_html
-    assert '<option value="brand">品牌</option>' in mat_html
+    assert 'id="labelTemplateModal"' not in mat_html
+    assert "/print_templates?target_type=label&amp;target_code=material_label" in mat_html
     assert "{% if not material_code_editable %}readonly{% endif %}" in mat_html
     for num_id in ("add_price", "add_min_stock", "add_max_stock", "add_reorder_point", "edit_price", "edit_min_stock", "edit_max_stock", "edit_reorder_point"):
         assert re.search(rf'id="{num_id}"[^>]*min="0"', mat_html), f"{num_id} missing min=0"
@@ -175,12 +174,7 @@ def test_p1_7_p1_9_p1_11_p2_1_templates_and_options_contracts():
     for field_name in ('name="purpose"', 'name="max_stock"', 'name="expiry_date"', 'name="alert_days"', 'name="image"', 'name="stock"'):
         assert field_name in add_html, f"material_add.html missing {field_name}"
 
-    lt_html = LABEL_TPL_HTML.read_text(encoding="utf-8")
-    assert "/batch_import?type=label_template" not in lt_html
-    assert 'name="cell_width"' not in lt_html and 'name="cell_height"' not in lt_html
-
-    save_layout_src = _extract_func_source(LABEL_ROUTE, "save_label_template_layout")
-    assert "payload.get('name')" in save_layout_src and "template.name = new_name" in save_layout_src
+    assert not LABEL_TPL_HTML.exists()
 
 
 def test_p1_8_p1_7_p2_3_js_runtime_guards():
@@ -214,12 +208,6 @@ def test_p1_8_p1_7_p2_3_js_runtime_guards():
         raise AssertionError(marker)
 
     payload = {
-        "reindex": take_fn(js_src, "function reindexLabelCells("),
-        "applyColspan": take_fn(js_src, "function applyCellColspanChange("),
-        "deleteCol": take_fn(js_src, "function deleteCol("),
-        "updateExisting": take_fn(js_src, "function updateExistingTemplate("),
-        "doPrint": take_fn(js_src, "function doPrint("),
-        "sampleBlock": js_src[js_src.index("var labelSampleData = {") : js_src.index("var previewUseSample")],
         "qsRender": take_fn(qs_src, "function renderMaterialItem("),
         "qsEsc": take_fn(qs_src, "function esc("),
         "qsHighlight": take_fn(qs_src, "function highlight("),
@@ -229,116 +217,7 @@ def test_p1_8_p1_7_p2_3_js_runtime_guards():
 const vm = require('node:vm'), assert = require('node:assert/strict');
 const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 
-function makeTable(rowSpecs) {
-  const table = { rows: [] };
-  function makeCell(row, colSpan = 1, text = '') {
-    const cell = {
-      colSpan, dataset: {}, style: {}, className: 'label-cell',
-      classList: { contains: c => c === 'label-cell' },
-      parentElement: row,
-      text,
-      get cellIndex() { return row.cells.indexOf(cell); },
-      get nextElementSibling() {
-        const idx = row.cells.indexOf(cell);
-        return idx >= 0 && idx + 1 < row.cells.length ? row.cells[idx + 1] : null;
-      },
-    };
-    return cell;
-  }
-  rowSpecs.forEach(spec => {
-    const row = {
-      cells: [],
-      deleteCell(i) { this.cells.splice(i, 1); },
-      removeChild(node) { const i = this.cells.indexOf(node); if (i >= 0) this.cells.splice(i, 1); },
-      insertCell(i) {
-        const c = makeCell(this, 1, '');
-        if (i < 0 || i >= this.cells.length) this.cells.push(c);
-        else this.cells.splice(i, 0, c);
-        return c;
-      },
-    };
-    spec.forEach(s => row.cells.push(makeCell(row, s.colSpan || 1, s.text || '')));
-    table.rows.push(row);
-  });
-  return table;
-}
-
-// 1) deleteCol: row0 has 1 merged cell (colSpan=2), row1 has 2 cells, select row1 col1 (cellIndex=1)
-(function testDeleteCol() {
-  const table = makeTable([
-    [{ colSpan: 2, text: 'HEADER' }],
-    [{ colSpan: 1, text: 'A' }, { colSpan: 1, text: 'B' }],
-  ]);
-  const props = { style: {} }, noSel = { style: {} };
-  const ctx = {
-    document: { getElementById: id => id === 'labelTable' ? table : id === 'cellProperties' ? props : id === 'noSelection' ? noSel : null },
-    currentTemplate: { rows: 2, cols: 2 },
-    selectedCell: table.rows[1].cells[1],
-    selectedCells: [table.rows[1].cells[1]],
-    __notify() {},
-    saveTemplateToStorage() {},
-    Math,
-  };
-  vm.createContext(ctx);
-  vm.runInContext(p.reindex + '\n' + p.deleteCol, ctx);
-  ctx.deleteCol();
-  assert.equal(table.rows[0].cells.length, 1, 'merged cell in row0 must NOT be deleted when shrinking from colSpan 2 to 1');
-  assert.equal(table.rows[0].cells[0].colSpan, 1, 'merged cell colSpan must shrink to 1');
-  assert.equal(table.rows[1].cells.length, 1, 'selected column in row1 must be deleted');
-  assert.equal(table.rows[1].cells[0].text, 'A');
-  assert.equal(ctx.currentTemplate.cols, 1);
-})();
-
-// 2) applyCellColspanChange: expand 1->2 absorbs sibling; shrink 2->1 inserts sibling
-(function testCellColspan() {
-  const table = makeTable([[{ colSpan: 1, text: 'L' }, { colSpan: 1, text: 'R' }]]);
-  const ctx = {
-    document: { getElementById: id => id === 'labelTable' ? table : null },
-    initTemplateDragDrop() {},
-    Math, parseInt,
-  };
-  vm.createContext(ctx);
-  vm.runInContext(p.reindex + '\n' + p.applyColspan, ctx);
-  const first = table.rows[0].cells[0];
-  const applied = ctx.applyCellColspanChange(first, 2);
-  assert.equal(applied, 2);
-  assert.equal(table.rows[0].cells.length, 1, 'expanding to colSpan=2 must absorb right sibling');
-  assert.equal(first.colSpan, 2);
-  const shrunk = ctx.applyCellColspanChange(first, 1);
-  assert.equal(shrunk, 1);
-  assert.equal(table.rows[0].cells.length, 2, 'shrinking to colSpan=1 must restore sibling cell');
-  assert.equal(first.colSpan, 1);
-})();
-
-// 3) updateExistingTemplate sends renamed template name + labelSampleData includes brand + doPrint guards blocked popup
-(async function testSaveRenameAndPrintGuard() {
-  const posts = [], notices = [];
-  const ctx = {
-    currentTemplateId: 42,
-    currentTemplate: { labelWidth: 90, labelHeight: 50, cols: 2, rows: 3 },
-    document: { getElementById: id => id === 'templateNameInput' ? { value: '  新标签名  ' } : null },
-    __runLabelTemplateWrite: fn => Promise.resolve().then(fn),
-    __collectTemplateData: () => ({ cells: [] }),
-    __requireTemplateSuccess: r => r,
-    __buildLabelModel: () => ({ rows: 1, cols: 1, labelWidth: 60, labelHeight: 40, cells: [], rowHeights: [30] }),
-    __notify: (m, t) => notices.push({ m, t }),
-    loadTemplateList: () => Promise.resolve(),
-    localStorage: { removeItem() {} },
-    window: { open: () => null },
-    WMS: { api: { postRaw: (url, body) => { posts.push({ url, body }); return Promise.resolve({ status: 'success' }); } } },
-  };
-  vm.createContext(ctx);
-  vm.runInContext(p.sampleBlock + '\n' + p.updateExisting + '\n' + p.doPrint, ctx);
-  assert(ctx.labelSampleData.brand, 'labelSampleData must include brand');
-  await ctx.updateExistingTemplate();
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].url, '/label_template/42/save_layout');
-  assert.equal(posts[0].body.name, '新标签名', 'updateExistingTemplate must submit template name');
-  ctx.doPrint();
-  assert(notices.some(n => n.m.includes('拦截')), 'doPrint must warn when window.open returns null');
-})();
-
-// 4) quick-select renderMaterialItem displays storage_location and inactive badge
+// quick-select renderMaterialItem displays storage_location and inactive badge
 (function testQuickSelectRender() {
   const ctx = { String, RegExp };
   vm.createContext(ctx);
@@ -514,24 +393,13 @@ def test_p1_7_options_material_all_includes_inactive_and_location_http(isolated_
     assert by_code["OPT-INACT"]["storage_location"] == "L-02"
 
 
-def test_p1_8_save_label_template_layout_updates_name_and_checks_conflict_http(isolated_roles_app):
-    """P1-8: /label_template/<id>/save_layout persists renamed template name and rejects conflicts."""
+def test_p1_8_retired_label_designer_layout_route_returns_410_http(isolated_roles_app):
+    """P1-8: retired /label_template/<id>/save_layout returns 410 pointing to Excel print templates."""
     wms, client_as = isolated_roles_app
-    with wms.app.app_context():
-        t1 = wms.LabelTemplate(name="模板甲", width=90, height=50, cols=2, rows=3, layout="{}")
-        t2 = wms.LabelTemplate(name="模板乙", width=90, height=50, cols=2, rows=3, layout="{}")
-        wms.db.session.add_all([t1, t2])
-        wms.db.session.commit()
-        id1 = t1.id
-
     wh = client_as("warehouse")
-    r_dup = wh.post(f"/label_template/{id1}/save_layout", json={"layout": {"cells": []}, "name": "模板乙"})
-    assert r_dup.status_code == 409
-
-    r_ok = wh.post(f"/label_template/{id1}/save_layout", json={"layout": {"cells": []}, "name": "模板甲-改名"})
-    assert r_ok.status_code == 200
-    with wms.app.app_context():
-        assert wms.db.session.get(wms.LabelTemplate, id1).name == "模板甲-改名"
+    resp = wh.post("/label_template/1/save_layout", json={"layout": {"cells": []}, "name": "模板甲-改名"})
+    assert resp.status_code == 410
+    assert "/print_templates?target_type=label&target_code=material_label" in resp.get_json()["redirect"]
 
 
 def test_p2_3_both_material_template_endpoints_identical_http(isolated_roles_app):

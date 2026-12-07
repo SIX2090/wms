@@ -168,7 +168,7 @@ def test_bad_qr_address_has_a_visible_client_error(material_fixture, base):
     assert client.get('/label/batch_print', query_string={'ids': mid, 'qr_base_url': base}).status_code == 400
 
 
-def test_official_renderer_uses_new_label_even_when_legacy_template_is_default():
+def test_official_renderer_uses_excel_label_template_only():
     from jinja2 import Environment, FileSystemLoader
     from tests.test_batch_label_template_loading_runtime import Nodes, PROGRAM
     root = Path(__file__).resolve().parents[1]
@@ -176,29 +176,23 @@ def test_official_renderer_uses_new_label_even_when_legacy_template_is_default()
     material = dict(id=7, code='C/&', brand='品牌甲', name='<img src=x onerror=bad()>fixture material',
                     spec='型号/规格', qrcode_png='fixture-png', qrcode='https://wms.example/mobile/material?code=C%2F%26')
     html = env.get_template('print_batch_labels.html').render(
-        materials=[material], materials_data=[material], default_material_qr=True,
+        materials=[material], materials_data=[material], show_qr_base_controls=True,
         qr_public_base='https://wms.example', request=NS(args={}),
         current_user=NS(is_authenticated=True), config={}, url_for=lambda *a, **kw: '/fixture')
     branch = r'''
  if(p.action==='builtin_qr'){
-  await finish(excel,{status:'success',templates:[]});
-  await finish(list,{status:'success',templates:[{id:'A',name:'old default',width:90,height:50,is_default:true}]});
-  assert.equal(ids.templateSelect.value,'');
-  assert(!calls.some(c=>c.url===detail('A')),'official label must not silently load the old layout');
+  assert(!calls.some(c=>c.url.startsWith('/label_template/')),'legacy designer API must not be requested');
+  await finish(excel,{status:'success',templates:[{id:5,name:'系统默认物料标签模板',is_default:true,has_file:true,edit_url:'/global_print_template/5/edit'}]});
+  assert.equal(ids.templateSelect.value,'excel:5');
+  const req=calls.find(c=>c.url.startsWith('/label/excel_preview?')).url;
+  assert(req.includes('template_id=5') && req.includes('qr_base_url=https%3A%2F%2Fwms.example'));
+  await finish(req,{status:'success',template_name:'系统默认物料标签模板',labels:[{width:90,height:50,scale:1,content_width:200,content_height:100,cells:[{text:'C/&',css:'font-weight:bold',left:120,top:0,width:80,height:25},{text:'<img src=x onerror=bad()>fixture material',css:'font-weight:bold',left:0,top:0,width:120,height:60},{text:'型号/规格',css:'font-weight:bold',left:0,top:60,width:120,height:40},{text:'',css:'',left:120,top:25,width:80,height:75,image:'data:image/png;base64,fixture-png'}],images:[]}]});
   const card=ids.labelsContainer.children[0];
   assert.equal(card.style.width,'90mm');assert.equal(card.style.height,'50mm');
-  const inner=card.children[0],code=inner.children[0],left=inner.children[1];
-  assert.equal(code.textContent,'C/&');
-  assert(code.className.includes('label-material-code'));
-  assert.equal(left.children.length,2);
-  assert.equal(left.children[0].textContent,'<img src=x onerror=bad()>fixture material');
-  assert.equal(left.children[1].textContent,'型号/规格');
-  assert(!all(card,'div').some(node=>node.className.includes('label-material-brand')));
+  assert(card.textContent.includes('C/&'));
+  assert(card.textContent.includes('<img src=x onerror=bad()>fixture material'));
+  assert(card.textContent.includes('型号/规格'));
   const images=all(card,'img');assert.equal(images.length,1);assert.equal(images[0].src,'data:image/png;base64,fixture-png');
-  select('A');await finish(detail('A'),{status:'success',template:template('A')});
-  assert.equal(ids.labelsContainer.children[0].style.width,'40mm','custom template remains selectable');
-  select('');assert.equal(ids.labelsContainer.children[0].style.width,'90mm');
-  assert.equal(all(ids.labelsContainer,'img')[0].src,'data:image/png;base64,fixture-png');
   return;
  }
 '''
@@ -227,41 +221,28 @@ def test_inbound_item_print_uses_material_identity_and_the_same_label(material_f
     rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', response.text)[1])
     assert rows[0]['id'] == mid and rows[0]['brand'] == '品牌甲'
     assert material_scan_code(rows[0]['qrcode']) == 'QR / A&B+01'
-    assert 'var builtinMaterialQrMode = true' in response.text
+    assert '/doc_print_templates/material_label.json' in response.text
     assert f'name="ids" value="{mid}"' in response.text
 
 
 @pytest.mark.parametrize('value', ['', None, 'missing', '内容<&>'])
-def test_builtin_label_empty_fields_are_blank_in_real_renderer(value):
-    from jinja2 import Environment, FileSystemLoader
-    from tests.test_batch_label_template_loading_runtime import Nodes, PROGRAM
-    root = Path(__file__).resolve().parents[1]
-    material = dict(id=7, qrcode_png='fixture-png')
-    if value != 'missing':
-        material.update({key: value for key in ('code', 'brand', 'name', 'spec')})
-    env = Environment(loader=FileSystemLoader(root / 'app/templates'), autoescape=True)
-    html = env.get_template('print_batch_labels.html').render(
-        materials=[material], materials_data=[material], default_material_qr=True,
-        qr_public_base='', request=NS(args={}), current_user=NS(is_authenticated=True),
-        config={}, url_for=lambda *a, **kw: '/fixture')
-    expected = value if value == '内容<&>' else ''
-    branch = r'''
- if(p.action==='empty_label'){
-  await finish(excel,{status:'success',templates:[]});
-  await finish(list,{status:'success',templates:[]});
-  const card=ids.labelsContainer.children[0],inner=card.children[0],left=inner.children[1];
-  assert.equal(card.style.width,'90mm');assert.equal(card.style.height,'50mm');
-  const fields=[inner.children[0],...left.children];
-  assert.equal(fields.length,3);
-  for(const field of fields)assert.equal(field.textContent,p.expected);
-  assert.equal(all(card,'img')[0].src,'data:image/png;base64,fixture-png');
-  return;
- }
-'''
-    program = PROGRAM.replace(" if(p.action==='token')", branch + " if(p.action==='token')")
-    payload = dict(action='empty_label', expected=expected, nodes=Nodes(html).nodes,
-                   scripts=[body for attrs, body in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs],
-                   api=(root / 'app/static/js/api.js').read_text(encoding='utf-8'))
-    result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(payload),
-                            capture_output=True, text=True, encoding='utf-8', timeout=20)
-    assert result.returncode == 0, result.stderr
+def test_builtin_excel_label_empty_fields_are_blank(tmp_path, value):
+    import doc_print_excel as dpe
+    from services.label_excel_preview import build_excel_label_preview
+    template_path = dpe._builtin_template_abspath(str(tmp_path), 'material_label')
+    material = dict(code='M-EMPTY', barcode='M-EMPTY', brand='', name='', spec='',
+                    storage_location='', unit_name='', category_name='', supplier_name='',
+                    price='', stock='0', date='2026-12-07')
+    if value == '内容<&>':
+        material.update(name=value, spec=value)
+    elif value is None:
+        material.update(name=None, spec=None)
+    labels = build_excel_label_preview(template_path, [material], 'https://wms.example')
+    assert len(labels) == 1
+    assert (labels[0]['width'], labels[0]['height']) == (90, 50)
+    expected = '内容<&>' if value == '内容<&>' else ''
+    texts = [cell['text'] for cell in labels[0]['cells'] if not cell.get('image')]
+    assert 'M-EMPTY' in texts
+    assert texts.count(expected) >= 2
+    images = [cell['image'] for cell in labels[0]['cells'] if cell.get('image')]
+    assert len(images) == 1 and images[0].startswith('data:image/png;base64,')

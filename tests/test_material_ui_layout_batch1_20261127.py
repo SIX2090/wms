@@ -100,7 +100,7 @@ def test_static_template_css_and_csp_contracts():
         "url_for('export_material'",
         "url_for('download_material_template')",
         'id="toolbarLabelMenuBtn"',
-        'data-material-action="openLabelTemplate"',
+        '/print_templates?target_type=label&amp;target_code=material_label',
         "url_for('print_batch_labels')",
         'href="/alert"',
         'id="toolbarColumnBtn"',
