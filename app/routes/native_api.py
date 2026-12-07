@@ -2321,7 +2321,7 @@ def register_native_api_routes(app):
         issue_and_reversals = issue_types + tuple(f'revert_{kind}' for kind in issue_types)
         # 调拨反提交会以同一来源单号交换调入、调出方向。两张独立调拨按各自净额判断。
         # 调拨和普通出库分别归集，防止历史无来源号的调入抵消同仓实际领用。
-        for kinds in (issue_and_reversals, ('transfer_out', 'transfer_in')):
+        for kinds in (issue_and_reversals, ('transfer_out', 'transfer_in', 'revert_transfer_out', 'revert_transfer_in')):
             by_document = _warehouse_ledger_quantities(warehouse, transaction_types=kinds, by_source=True)
             member_ids.update(mid for (mid, _, _), net in by_document.items() if normalize_stock_quantity(net) < 0)
         # 已建账的零期初也有明确仓库，但可能没有任何库存变动流水。
@@ -3220,7 +3220,10 @@ def register_native_api_routes(app):
                 batch, loc_names, wid, verify_transfer_scope=verify_scope, end_date=end_date,
             )
             dates = _ledger_document_date_map(batch)
+            from services.stock_report_flow import is_opening_transaction
             for t in batch:
+                if is_opening_transaction(t):
+                    continue
                 txn_date = dates.get(t.id) or (t.created_at or _dt.min).date()
                 if txn_date < start_date or txn_date > end_date:
                     continue
@@ -3431,10 +3434,13 @@ def register_native_api_routes(app):
             in_qty = 0.0 if is_opening else float(row.get('in_quantity') or 0.0)
             out_qty = 0.0 if is_opening else float(row.get('out_quantity') or 0.0)
             signed_qty = 0.0 if is_opening else float(row.get('quantity') or 0.0)
+            opening_qty = float(row.get('opening_quantity') or 0.0) if is_opening else 0.0
             items.append({
                 'date': row.get('date') or '',
                 'reference_type': row.get('reference_type') or '',
                 'reference_no': row.get('reference_no') or '',
+                'is_opening': is_opening,
+                'opening_quantity': round(opening_qty, 4),
                 'in_quantity': round(in_qty, 4),
                 'out_quantity': round(out_qty, 4),
                 'quantity': round(signed_qty, 4),

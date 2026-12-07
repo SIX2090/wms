@@ -573,12 +573,15 @@ def register_check_routes(app):
             old_snapshot = None
             if changing_warehouse:
                 if refreeze and previous_warehouse is None:
+                    db.session.rollback()
                     return api_error('原盘点仓库无法唯一确认，请先核实历史归属')
                 if refreeze and _clean_int(header.get('warehouse_change_from_id')) != previous_warehouse.id:
+                    db.session.rollback()
                     return api_error('盘点单仓库已变化或换仓未经确认，请刷新后重新选择并确认', 409)
                 scans = InventoryCheckScan.query.filter_by(check_id=check.id)
                 if scans.filter(db.or_(InventoryCheckScan.status.is_(None),
                                        InventoryCheckScan.status != 'void')).first():
+                    db.session.rollback()
                     return api_error('盘点单有有效的扫码盘点记录，请先在原仓处理这些记录，再更换仓库')
                 if AdjustmentOrder.query.filter(
                     db.or_(db.and_(AdjustmentOrder.source_type == 'check', AdjustmentOrder.source_id == check.id),
@@ -586,8 +589,10 @@ def register_check_routes(app):
                                    AdjustmentOrder.source_id.in_(scans.with_entities(InventoryCheckScan.id)))),
                     db.or_(AdjustmentOrder.status.is_(None), AdjustmentOrder.status.notin_(('cancelled', 'deleted'))),
                 ).first():
+                    db.session.rollback()
                     return api_error('盘点单有关联调整单尚未撤回，请先处理调整单再更换仓库')
                 if StockTransaction.query.filter_by(reference_type='check', reference_id=check.id).first():
+                    db.session.rollback()
                     return api_error('这张历史盘点单有直接库存流水，不能更换仓库')
                 old_snapshot = _check_warehouse_snapshot(check, check.items)
 

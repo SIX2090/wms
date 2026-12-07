@@ -518,8 +518,16 @@ def register_transfer_routes(app):
             if not wh_ok:
                 db.session.rollback()
                 return api_error(f'调入{wh_err}')
-            if transfer.from_warehouse == transfer.to_warehouse and (
-                    not location_management_enabled() or transfer.from_location == transfer.to_location):
+            # AUD-027：同仓校验优先比对解析后的仓库 ID（避免名称/编码不同写法绕过同仓校验）
+            from services.warehouse_identity import resolve_warehouse_text
+            _from_wh_chk = resolve_warehouse_text(from_warehouse, strict=True)
+            _to_wh_chk = resolve_warehouse_text(to_warehouse, strict=True)
+            _same_wh = (
+                (_from_wh_chk is not None and _to_wh_chk is not None and _from_wh_chk.id == _to_wh_chk.id)
+                or from_warehouse == to_warehouse
+            )
+            if _same_wh and (
+                    not location_management_enabled() or (transfer.from_location or '').strip() == (transfer.to_location or '').strip()):
                 db.session.rollback()
                 return api_error('调出和调入仓库、库位不能相同')
             history_ok, history_error = _check_recorded_transfer_completion(transfer)
@@ -654,6 +662,8 @@ def register_transfer_routes(app):
                             reference_id=transfer.id,
                             out_remark=f'反提交调拨 {transfer.transfer_no}',
                             in_remark=f'反提交调拨 {transfer.transfer_no}',
+                            out_transaction_type='revert_transfer_in',
+                            in_transaction_type='revert_transfer_out',
                         )
                         if not ok:
                             db.session.rollback()

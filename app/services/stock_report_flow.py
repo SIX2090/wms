@@ -10,16 +10,33 @@ def is_opening_transaction(transaction):
 
 
 def stock_report_flow(transaction, *, original_document_known):
-    """返回带符号的入库、出库发生额，二者之差等于库存变动。"""
+    """返回带符号的入库、出库发生额，二者之差等于库存变动。
+
+    AUD-006：补齐售后出库、委外发料、库存调整、调拨单反提交的同向负数冲减；
+    保留 2026-11-18 现场确认的委外收货冲回独立估值口径（subcontract_receive 不改）。
+    """
     quantity = Decimal(str(transaction.quantity or 0))
     zero = Decimal(0)
     if original_document_known:
         kind = transaction.transaction_type
-        if transaction.reference_type == 'in_order' and kind in (
+        ref = transaction.reference_type
+        if ref == 'in_order' and kind in (
                 'revert_in', 'adjust_in_item', 'delete_in_item', 'add_in_item'):
             return quantity, zero
-        if transaction.reference_type == 'out_order' and kind == 'revert_out':
+        if ref == 'out_order' and kind == 'revert_out':
             return zero, -quantity
-        if transaction.reference_type == 'requisition' and kind == 'revert_requisition':
+        if ref == 'requisition' and kind == 'revert_requisition':
+            return zero, -quantity
+        if ref == 'after_sale_out_order' and kind == 'revert_after_sale_out':
+            return zero, -quantity
+        if ref == 'subcontract_issue' and kind == 'revert_subcontract_issue':
+            return zero, -quantity
+        if ref == 'adjustment' and kind == 'revert_adjustment_in':
+            return quantity, zero
+        if ref == 'adjustment' and kind == 'revert_adjustment_out':
+            return zero, -quantity
+        if ref == 'transfer' and kind == 'revert_transfer_in':
+            return quantity, zero
+        if ref == 'transfer' and kind == 'revert_transfer_out':
             return zero, -quantity
     return max(quantity, zero), max(-quantity, zero)

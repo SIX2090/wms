@@ -624,6 +624,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract/<int:id>/issue', methods=['POST'])
     @require_role('production')
     @login_required
+    @web_document_command_idempotent
     def quick_issue_subcontract(id):
         from flask_login import current_user
         from app import (Material, SubcontractIssue, SubcontractIssueItem,
@@ -720,9 +721,11 @@ def register_subcontract_routes(app):
                 issue, deleting=False, operation='complete_subcontract_issue', checkpoint=audit_checkpoint,
                 target_name=issue.issue_no, reason='快速委外发料',
             )
+            payload = {'status': 'success', 'msg': '发料成功', 'issue_id': issue.id, 'issue_no': issue_no}
+            stage_document_response(payload)
             db.session.commit()
             log_operation('委外发料', f'委外发料单：{issue_no}', 'subcontract_issue', issue.id)
-            return jsonify({'status': 'success', 'msg': '发料成功'})
+            return jsonify(payload)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'委外快速发料失败: {e}')
@@ -732,6 +735,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract/<int:id>/receive', methods=['POST'])
     @require_role('production')
     @login_required
+    @web_document_command_idempotent
     def quick_receive_subcontract(id):
         from flask_login import current_user
         from app import (Material, SubcontractOrder, SubcontractReceive,
@@ -828,9 +832,11 @@ def register_subcontract_routes(app):
                 receive, deleting=False, operation='complete_subcontract_receive', checkpoint=audit_checkpoint,
                 target_name=receive.receive_no, reason='快速委外收货',
             )
+            payload = {'status': 'success', 'msg': '收货成功', 'receive_id': receive.id, 'receive_no': receive_no}
+            stage_document_response(payload)
             db.session.commit()
             log_operation('委外收货', f'委外收货单：{receive_no}', 'subcontract_receive', receive.id)
-            return jsonify({'status': 'success', 'msg': '收货成功'})
+            return jsonify(payload)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'委外快速收货失败: {e}')
@@ -1405,7 +1411,18 @@ def register_subcontract_routes(app):
         try:
             order, ok = _acquire_order_write_lock(SubcontractOrder, id, order.status)
             if not ok:
+                db.session.rollback()
                 return api_error('该委外单状态已变更，请刷新后重试', 409)
+            # AUD-030：存在待处理的委外发料单或收货单草稿时禁止直接完结主单
+            from app import SubcontractIssue, SubcontractReceive
+            pending_issue = SubcontractIssue.query.filter_by(subcontract_order_id=order.id, status='pending').first()
+            if pending_issue:
+                db.session.rollback()
+                return api_error(f'存在待处理的委外发料单 {pending_issue.issue_no}，请先完成或删除后再完结委外单')
+            pending_receive = SubcontractReceive.query.filter_by(subcontract_order_id=order.id, status='pending').first()
+            if pending_receive:
+                db.session.rollback()
+                return api_error(f'存在待处理的委外收货单 {pending_receive.receive_no}，请先完成或删除后再完结委外单')
             order.status = 'completed'
             db.session.commit()
             

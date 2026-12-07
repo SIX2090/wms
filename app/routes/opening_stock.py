@@ -508,10 +508,16 @@ def register_opening_stock_routes(app):
                 header_wh = data.get('warehouse_id')
                 if header_wh not in (None, ''):
                     try:
-                        doc.warehouse_id = int(header_wh)
+                        header_wh_id = int(header_wh)
                     except (TypeError, ValueError):
                         db.session.rollback()
                         return jsonify({'status': 'error', 'msg': '单据仓库格式错误'}), 400
+                    # AUD-027：校验目标仓库存在且处于启用状态
+                    target_wh = db.session.get(Warehouse, header_wh_id)
+                    if not target_wh or (target_wh.status or 'active') != 'active':
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'msg': '目标仓库不存在或已停用，不能保存期初库存'}), 400
+                    doc.warehouse_id = target_wh.id
                 if 'remark' in data:
                     doc.remark = ((data.get('remark') or '').strip() or None)
 
@@ -858,8 +864,21 @@ def register_opening_stock_routes(app):
             jsonify,
             log_operation,
         )
-        doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        from sqlalchemy.exc import OperationalError
+        try:
+            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
+            if db.engine.dialect.name == 'sqlite':
+                db.session.rollback()
+                conn = db.session.connection()
+                driver = getattr(conn.connection, 'driver_connection', conn.connection)
+                if not getattr(driver, 'in_transaction', False):
+                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        except OperationalError:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '系统正忙，请稍后重试'}), 503
         if not doc:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': '期初库存单据不存在'}), 404
 
         try:
@@ -934,8 +953,21 @@ def register_opening_stock_routes(app):
             """批量删行入参：至少 1 个明细行 id。"""
             line_ids: list[int] = Field(min_length=1)
 
-        doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        from sqlalchemy.exc import OperationalError
+        try:
+            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
+            if db.engine.dialect.name == 'sqlite':
+                db.session.rollback()
+                conn = db.session.connection()
+                driver = getattr(conn.connection, 'driver_connection', conn.connection)
+                if not getattr(driver, 'in_transaction', False):
+                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        except OperationalError:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '系统正忙，请稍后重试'}), 503
         if not doc:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': '期初库存单据不存在'}), 404
 
         try:
@@ -1075,7 +1107,15 @@ def register_opening_stock_routes(app):
                 'msg': f'请输入确认短语「{OPENING_STOCK_PURGE_PHRASE}」后再执行',
             }), 400
 
+        from sqlalchemy.exc import OperationalError
         try:
+            # AUD-013：SQLite 全量删除前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
+            if db.engine.dialect.name == 'sqlite':
+                db.session.rollback()
+                conn = db.session.connection()
+                driver = getattr(conn.connection, 'driver_connection', conn.connection)
+                if not getattr(driver, 'in_transaction', False):
+                    conn.exec_driver_sql('BEGIN IMMEDIATE')
             lines = OpeningStock.query.order_by(OpeningStock.id).with_for_update().all()
             audit_before = _opening_stock_deleted_lines_audit(lines)
             reversed_count = 0
@@ -1154,8 +1194,21 @@ def register_opening_stock_routes(app):
             """改建账日期入参。"""
             date: str
 
-        doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        from sqlalchemy.exc import OperationalError
+        try:
+            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
+            if db.engine.dialect.name == 'sqlite':
+                db.session.rollback()
+                conn = db.session.connection()
+                driver = getattr(conn.connection, 'driver_connection', conn.connection)
+                if not getattr(driver, 'in_transaction', False):
+                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
+        except OperationalError:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '系统正忙，请稍后重试'}), 503
         if not doc:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': '期初库存单据不存在'}), 404
 
         try:

@@ -102,7 +102,8 @@
         /^\/in_order\/[1-9]\d*\/(?:copy|copy_to_out)$/,
         /^\/purchase_order\/[1-9]\d*\/create_in_order$/,
         /^\/purchase_order\/create_in_order_from_selection$/,
-        /^\/bom\/[1-9]\d*\/create_requisition$/
+        /^\/bom\/[1-9]\d*\/create_requisition$/,
+        /^\/subcontract\/[1-9]\d*\/(?:issue|receive)$/
     ];
     var pendingDocumentKeys = {};
     function pendingRequestKey(intent) {

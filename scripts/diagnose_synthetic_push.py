@@ -132,7 +132,7 @@ def diagnose(rows):
                             follow_redirects=False)
         _check(login.status_code in (200, 302), '合成账号登录失败')
         with client.session_transaction() as session:
-            _check(str(session.get('_user_id', '')) == str(user.id), '合成登录身份未生效')
+            _check(str(session.get('_user_id', '')).split(':', 1)[0] == str(user.id), '合成登录身份未生效')
         created = request('save_inbound', 'post', '/in_order/add', json={
             'business_type': '采购入库', 'supplier_id': supplier_id,
             'warehouse': warehouse_name, 'auto_push_requisition': False,

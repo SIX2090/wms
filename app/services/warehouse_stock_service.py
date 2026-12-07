@@ -828,7 +828,10 @@ def _recorded_transfer_phases(rows, location_on):
     for offset in range(0, len(rows), 2):
         outgoing, incoming = rows[offset:offset + 2]
         quantity = -float(outgoing.quantity)
-        if (outgoing.transaction_type != 'transfer_out' or incoming.transaction_type != 'transfer_in'
+        if ((outgoing.transaction_type, incoming.transaction_type) not in (
+                ('transfer_out', 'transfer_in'),
+                ('revert_transfer_in', 'revert_transfer_out'),
+            )
                 or outgoing.material_id != incoming.material_id or quantity <= 0
                 or not _recorded_quantity_matches(quantity, float(incoming.quantity))):
             return None, '历史调拨逐对流水不一致，无法安全回冲'
@@ -952,10 +955,10 @@ def _reverse_recorded_transfer_stock(transfer):
         expected.setdefault(item.material_id, []).append(float(item.quantity))
         normalized.setdefault(item.material_id, []).append(normalize_stock_quantity(float(item.quantity)))
     for row in active:
-        if row.transaction_type == 'transfer_out':
+        if row.transaction_type in ('transfer_out', 'revert_transfer_in'):
             actual.setdefault(row.material_id, []).append(-float(row.quantity))
         if location_on:
-            position = source_bin if row.transaction_type == 'transfer_out' else target_bin
+            position = source_bin if row.transaction_type in ('transfer_out', 'revert_transfer_in') else target_bin
             if not position or (row.location or '').strip() != position:
                 return False, '历史调拨当前原库位与单据不一致，请先人工核对'
     normalized_path = True
@@ -1055,7 +1058,9 @@ def _reverse_recorded_transfer_stock(transfer):
 def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse=None,
                         from_location=None, to_location=None,
                         reference_type='transfer', reference_id=None,
-                        out_remark='', in_remark=''):
+                        out_remark='', in_remark='',
+                        out_transaction_type='transfer_out',
+                        in_transaction_type='transfer_in'):
     """调拨专用库存入口：写**双向流水** + **库位账**，①总账**不动**。
 
     为什么单列一个入口而不复用 apply_stock_delta
@@ -1115,7 +1120,7 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
 
     # ③流水账：一对异号流水，净增 0；①总账完全不动
     add_stock_transaction(
-        material, -qty, 'transfer_out',
+        material, -qty, out_transaction_type or 'transfer_out',
         reference_type=reference_type,
         reference_id=reference_id,
         location=from_location,
@@ -1123,7 +1128,7 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
         remark=out_remark or '',
     )
     add_stock_transaction(
-        material, qty, 'transfer_in',
+        material, qty, in_transaction_type or 'transfer_in',
         reference_type=reference_type,
         reference_id=reference_id,
         location=to_location,

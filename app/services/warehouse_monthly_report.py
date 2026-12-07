@@ -1,7 +1,7 @@
 """只读仓库月报：按所选完整自然月期间、每种物料汇总库存事实。"""
 from collections import defaultdict
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlencode
 
 from sqlalchemy.orm import joinedload
@@ -124,19 +124,20 @@ def build_warehouse_monthly_report(filters):
                    material_name=material.name or '', spec=material.spec or '', unit=unit,
                    beginning_quantity=float(beginning), ending_quantity=float(balance),
                    price=float(material.price or 0),
-                   inventory_amount=round(float(balance * Decimal(str(material.price or 0))), 2),
+                   inventory_amount=float((balance * Decimal(str(material.price or 0))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
                    remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。期间内期初建账/差额统一归入期初；可追溯的出入库错单更正计入原业务期间及原方向（含领料反提交）。',
                    ledger_url='/report/view/ledger?' + urlencode(params))
-        row.update({key: float(bucket[key]) for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
-                                                     'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})
+        row.update({key: float(bucket[key].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if 'amount' in key else float(bucket[key])
+                    for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
+                                'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})
         pending_labels = []
         for direction, label in (('in', '入库'), ('out', '出库')):
             pending = bucket[f'{direction}_without_price'].values()
             estimate = None
             if any(pending):
                 row[f'{direction}_amount'] = None
-                estimate = float(sum(pending) * Decimal(str(material.price or 0)))
+                estimate = float((sum(pending) * Decimal(str(material.price or 0))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
                 pending_labels.append(f'{label}原价待核')
             row[f'{direction}_reference_amount'] = estimate
         row['price_status'] = '、'.join(pending_labels)
@@ -148,5 +149,5 @@ def build_warehouse_monthly_report(filters):
     summary.update(count=len(rows), material_count=len(rows),
                    unit_totals=[dict(unit=unit, **{k:float(v) for k,v in values.items()}) for unit,values in sorted(totals.items())],
                    quantity=float(sum(v['ending_quantity'] for v in totals.values())) if len(totals) <= 1 else None,
-                   amount=sum(r['inventory_amount'] for r in rows))
+                   amount=float(sum((Decimal(str(r['inventory_amount'])) for r in rows), Decimal(0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)))
     return columns, rows, summary

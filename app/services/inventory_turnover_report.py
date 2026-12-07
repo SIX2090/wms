@@ -1,7 +1,7 @@
 """库存周转率按单仓、物料和完整自然月计算，发出量与收发存共用同一归集。"""
 from calendar import monthrange
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import re
 
 from services.material_movement_report import warehouse_material_balances
@@ -71,12 +71,12 @@ def build_inventory_turnover_report(filters):
                    material_code=material.code, material_name=material.name, spec=material.spec or '',
                    unit=material.unit.name if material.unit else '', opening_quantity=float(opening),
                    closing_quantity=float(closing), average_quantity=float(average), out_quantity=float(outgoing),
-                   turnover_rate=float(round(rate, 4)) if rate is not None else None,
-                   turnover_days=float(round(actual, 2)) if actual is not None else None,
+                   turnover_rate=float(rate.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)) if rate is not None else None,
+                   turnover_days=float(actual.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if actual is not None else None,
                    standard_days=float(standard) if standard is not None else None,
-                   difference_days=float(round(actual - standard, 2)) if actual is not None and standard is not None else None)
+                   difference_days=float((actual - standard).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if actual is not None and standard is not None else None)
         if prices:
-            row['inventory_amount'] = float(round(closing * Decimal(str(material.price or 0)), 2))
+            row['inventory_amount'] = float((closing * Decimal(str(material.price or 0))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
         rows.append(row)
     rows.sort(key=lambda row: (row['category'], row['material_code']))
     issued = sum(row['out_quantity'] > 0 for row in rows)

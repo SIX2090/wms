@@ -1790,12 +1790,18 @@ def register_in_order_routes(app):
                     return fail(message)
             if source_purchase_order_ids and len(source_purchase_order_ids) == 1:
                 order.source_purchase_order_id = next(iter(source_purchase_order_ids))
+            elif not source_purchase_order_ids:
+                # AUD-030：编辑移除全部采购来源行时同步清空单头来源指针
+                order.source_purchase_order_id = None
             # P1-5 销售退货入库：单头聚合来源销售订单 + 冗余单号（原单变更后历史单据不变）
             if source_sales_order_ids and len(source_sales_order_ids) == 1:
                 source_so = db.session.get(SalesOrder, next(iter(source_sales_order_ids)))
                 if source_so:
                     order.source_sales_order_id = source_so.id
                     order.source_sales_order_no = source_so.order_no
+            elif not source_sales_order_ids:
+                order.source_sales_order_id = None
+                order.source_sales_order_no = None
             affected_orders = set()
             for source_item, quantity in source_item_updates:
                 if source_item.purchase_order:
@@ -2287,6 +2293,8 @@ def register_in_order_routes(app):
             in_order = InOrder.query.get_or_404(id)
             if in_order.business_type == '产品入库':
                 return api_error('来源单据已变化，请刷新后重试', 409)
+            if in_order.status != 'completed':
+                return api_error('只有已完成的入库单才能转为领料出库单')
             if not in_order.items:
                 return api_error('入库单没有明细，无法转为领料出库单')
             for item in in_order.items:
@@ -2357,6 +2365,10 @@ def register_in_order_routes(app):
         ).get_or_404(id)
         if not source.items:
             return api_error('原入库单没有明细，不能复制')
+        # AUD-018：停用物料禁止复制生成新入库草稿
+        for _src_item in source.items:
+            if _src_item.material and (getattr(_src_item.material, 'status', 'active') or 'active') != 'active':
+                return api_error(f'物料 {_src_item.material.code} 已停用，不能复制入库单')
 
         business_type = source.business_type or '采购入库'
         if (source.source_sales_order_id
@@ -2552,6 +2564,10 @@ def register_in_order_routes(app):
             return jsonify({'status': 'error', 'msg': '入库日期不能晚于今天，请先修改单据日期'}), 400
         if not order.items:
             return api_error('请至少添加一条入库明细')
+        # AUD-018：停用物料禁止完成入库单（按使用人确认口径，出库/盘点/调整历史草稿可完成清仓核销）
+        for _in_item in order.items:
+            if _in_item.material and (getattr(_in_item.material, 'status', 'active') or 'active') != 'active':
+                return api_error(f'物料 {_in_item.material.code} 已停用，禁止完成入库')
         # BUG-2026-08-02-009 修复：仓库是入库单必填字段，与库位管理是否启用无关。
         # 锁前只做 fast-path 读校验（不修改 order 对象），实际赋值放到加锁后完成。
         # 因为 _acquire_order_write_lock 在 SQLite 分支会 db.session.rollback()，
@@ -3337,6 +3353,7 @@ def register_in_order_routes(app):
                                 if is_stock_sufficient(global_stock, quantity):
                                     unattributed = StockTransaction.query.filter(
                                         StockTransaction.material_id == material_id,
+                                        StockTransaction.warehouse_id.is_(None),
                                         db.or_(StockTransaction.location.is_(None), StockTransaction.location == ''),
                                     ).count()
                                     if unattributed > 0:
@@ -3580,6 +3597,11 @@ def register_in_order_routes(app):
                     db.session.rollback()
                     continue
                 order = locked
+                # AUD-012：锁内再次复核下游单据引用，彻底消除 TOCTOU 越闸
+                if _source_has_active_push(order_id):
+                    db.session.rollback()
+                    skipped.append(f'{order_no}(存在下游单据)')
+                    continue
                 from services.document_stock_audit import stage_stock_document_snapshot
                 stage_stock_document_snapshot(order, deleting=True)
                 # 先整单核对，缺证时不写任何来源；仍保持原来的逐单部分成功语义。
@@ -3991,6 +4013,11 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 continue
             order = locked
+            # AUD-012：锁内再次复核下游单据引用，彻底消除 TOCTOU 越闸
+            if _source_has_active_push(order_id):
+                db.session.rollback()
+                skipped.append(f'{order.order_no}(存在下游单据)')
+                continue
             from services.document_return_guard import purchase_inbound_revert_check
             valid, message = purchase_inbound_revert_check(order)
             if not valid:
@@ -4038,6 +4065,7 @@ def register_in_order_routes(app):
                             if is_stock_sufficient(global_stock, quantity):
                                 unattributed = StockTransaction.query.filter(
                                     StockTransaction.material_id == material_id,
+                                    StockTransaction.warehouse_id.is_(None),
                                     db.or_(StockTransaction.location.is_(None), StockTransaction.location == ''),
                                 ).count()
                                 if unattributed > 0:

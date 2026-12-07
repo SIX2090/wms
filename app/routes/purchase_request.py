@@ -950,7 +950,7 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def batch_delete_purchase_request():
-        from app import PurchaseRequest, PurchaseRequestItem, api_error, log_operation
+        from app import PurchaseRequest, PurchaseRequestItem, _acquire_order_write_lock, api_error, log_operation
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
@@ -962,12 +962,28 @@ def register_purchase_request_routes(app):
         if blocked:
             return api_error('只能删除待审批或已驳回的采购申请：' + '、'.join(blocked))
 
+        deleted = 0
+        skipped = []
         try:
-            PurchaseRequestItem.query.filter(PurchaseRequestItem.purchase_request_id.in_(ids)).delete(synchronize_session=False)
-            deleted = PurchaseRequest.query.filter(PurchaseRequest.id.in_(ids)).delete(synchronize_session=False)
-            db.session.commit()
-            log_operation('批量删除采购申请单', f'共删除 {deleted} 张采购申请单', 'purchase_request')
-            return jsonify({'status': 'success', 'msg': f'删除成功，共删除 {deleted} 张采购申请单'})
+            # AUD-012：逐条加写锁并复核待审批/已驳回状态，防与审批并发冲突
+            for req_id in sorted(set(ids)):
+                locked, ok = _acquire_order_write_lock(PurchaseRequest, req_id, ('pending', 'rejected'))
+                if not ok or locked is None:
+                    db.session.rollback()
+                    existing = db.session.get(PurchaseRequest, req_id)
+                    if existing:
+                        skipped.append(existing.request_no)
+                    continue
+                PurchaseRequestItem.query.filter_by(purchase_request_id=locked.id).delete(synchronize_session=False)
+                db.session.delete(locked)
+                db.session.commit()
+                deleted += 1
+            if deleted > 0:
+                log_operation('批量删除采购申请单', f'共删除 {deleted} 张采购申请单', 'purchase_request')
+            msg = f'删除成功，共删除 {deleted} 张采购申请单'
+            if skipped:
+                msg += f'，跳过状态已变更 {len(skipped)} 张'
+            return jsonify({'status': 'success', 'msg': msg, 'deleted': deleted, 'skipped': skipped})
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'批量删除采购申请单失败: {e}')

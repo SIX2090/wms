@@ -206,9 +206,8 @@ def validate_purchase_return_order(out_order, *, check_requires_order=False):
             continue
         ii = in_items.get(sid)
         if not ii:
-            if check_requires_order:
-                return False, '来源采购入库明细不存在，请重新关联来源'
-            continue
+            # AUD-030：明细行显式携带的来源采购入库行不存在时必须拦截，不再静默放行
+            return False, '来源采购入库明细不存在，请重新关联来源'
         if (not ii.in_order or ii.in_order.business_type != '采购入库'
                 or ii.in_order.status != 'completed'):
             return False, '采购退货来源必须是已完成的采购入库单，请先核对或恢复来源单据'

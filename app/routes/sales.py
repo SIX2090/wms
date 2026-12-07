@@ -526,17 +526,24 @@ def register_sales_routes(app):
         for item in source_items:
             order = item.sales_order
             if not order or order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
+                db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '只能选择已确认且仍有待发货数量的销售订单明细'}), 400
+            if item.material and (getattr(item.material, 'status', 'active') or 'active') != 'active':
+                db.session.rollback()
+                return jsonify({'status': 'error', 'msg': f'物料 {item.material.code} 已停用，禁止下推销售出库'}), 400
             warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
             if warehouse_error:
+                db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} {warehouse_error}'}), 400
             order.warehouse = warehouse.name
             order.warehouse_id = warehouse.id
             quantity = selected_qty_by_item_id[item.id]
             remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
             if quantity - remaining > STOCK_COMPARE_EPSILON:
+                db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 的下推数量不能超过未发货数量'}), 400
             if order.id not in order_ids and find_pending_sales_outbound_by_source_line(order):
+                db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 已存在待处理销售出库草稿，请先处理'}), 400
             order_ids.add(order.id)
             customer_ids.add(order.customer_id)
@@ -545,8 +552,10 @@ def register_sales_routes(app):
             conversions.append((item, order, quantity))
 
         if len(customer_ids) != 1:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': '一张销售出库单只能选择同一客户的销售订单明细'}), 400
         if len(warehouses) != 1 or len(warehouse_ids) != 1:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': '一张销售出库单只能选择同一发货仓库的销售订单明细'}), 400
 
         # STOCK-TRUTH-P16：下推硬校验——聚合本次下推量与仓库级可用量比对
@@ -559,6 +568,7 @@ def register_sales_routes(app):
         push_shortages = _sales_push_shortages(
             warehouse, push_qty_by_material, exclude_order_ids=source_order_ids)
         if push_shortages:
+            db.session.rollback()
             _sname, _spush, _savail, _sgap = push_shortages[0]
             return jsonify({'status': 'error', 'msg': (
                 f'物料 {_sname} 在 {warehouse.name} 可用量 {_savail}，'
@@ -1057,12 +1067,22 @@ def register_sales_routes(app):
     @require_role('warehouse', 'purchase', 'sales')
     @login_required
     def confirm_sales_order(id):
-        from app import SalesOrder, log_operation, validate_sales_warehouse
+        from sqlalchemy.orm import selectinload
+        from app import SalesOrder, _acquire_order_write_lock, log_operation, validate_sales_warehouse
         order = SalesOrder.query.get_or_404(id)
         if order.status != 'draft' or not order.items:
             return jsonify({'status': 'error', 'msg': '只有有明细的草稿订单可以确认'}), 400
+        locked, lock_ok = _acquire_order_write_lock(SalesOrder, id, 'draft', selectinload(SalesOrder.items))
+        if not lock_ok or locked is None:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '销售订单状态已变更，请刷新后重试'}), 409
+        order = locked
+        if not order.items:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '只有有明细的草稿订单可以确认'}), 400
         warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
         if warehouse_error:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': warehouse_error}), 400
         order.warehouse = warehouse.name
         order.warehouse_id = warehouse.id
@@ -1156,32 +1176,42 @@ def register_sales_routes(app):
     @require_role('warehouse', 'purchase', 'sales')
     @login_required
     def batch_confirm_sales_orders():
-        from app import SalesOrder, log_operation, validate_sales_warehouse
+        from sqlalchemy.orm import selectinload
+        from app import SalesOrder, _acquire_order_write_lock, log_operation, validate_sales_warehouse
         payload = request.get_json(silent=True) or {}
         raw_ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(value) for value in raw_ids if str(value).isdigit()]
         if not ids:
             return jsonify({'status': 'error', 'msg': '请先选择销售订单'}), 400
-        orders = SalesOrder.query.filter(SalesOrder.id.in_(ids)).all()
         confirmed = 0
+        confirmed_orders = []
         skipped = []
-        for order in orders:
-            if order.status != 'draft' or not order.items:
-                skipped.append(order.order_no)
+        for oid in sorted(set(ids)):
+            locked, lock_ok = _acquire_order_write_lock(SalesOrder, oid, 'draft', selectinload(SalesOrder.items))
+            if not lock_ok or locked is None:
+                db.session.rollback()
+                existing = db.session.get(SalesOrder, oid)
+                if existing:
+                    skipped.append(existing.order_no)
                 continue
-            warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
+            if not locked.items:
+                db.session.rollback()
+                skipped.append(locked.order_no)
+                continue
+            warehouse, warehouse_error = validate_sales_warehouse(locked.warehouse, locked.warehouse_id)
             if warehouse_error:
-                skipped.append(f'{order.order_no}(仓库无效)')
+                db.session.rollback()
+                skipped.append(f'{locked.order_no}(仓库无效)')
                 continue
-            order.warehouse = warehouse.name
-            order.warehouse_id = warehouse.id
-            order.status = 'confirmed'
-            order.shipment_status = 'pending'
+            locked.warehouse = warehouse.name
+            locked.warehouse_id = warehouse.id
+            locked.status = 'confirmed'
+            locked.shipment_status = 'pending'
+            db.session.commit()
             confirmed += 1
-        db.session.commit()
-        for order in orders:
-            if order.status == 'confirmed' and order.order_no not in skipped:
-                log_operation('批量确认销售订单', f'销售订单：{order.order_no}', 'sales_order', order.id)
+            confirmed_orders.append((locked.id, locked.order_no))
+        for oid, order_no in confirmed_orders:
+            log_operation('批量确认销售订单', f'销售订单：{order_no}', 'sales_order', oid)
         return jsonify({'status': 'success', 'msg': f'已确认 {confirmed} 张销售订单，跳过 {len(skipped)} 张', 'confirmed': confirmed, 'skipped': skipped})
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 import math
 
 
@@ -26,7 +26,7 @@ def _to_dec(value) -> Decimal:
 
 
 def _round2(value: Decimal) -> float:
-    return float(value.quantize(Decimal('0.01')))
+    return float(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
 def calculate_bom_kitting(bom, warehouse, sets=1.0):

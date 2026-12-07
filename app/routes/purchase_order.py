@@ -997,8 +997,13 @@ def register_purchase_order_routes(app):
         if not selected_qty_by_item_id:
             return api_error('请选择大于 0 的转换数量')
 
+        from sqlalchemy.exc import OperationalError
         from app import _locked_purchase_push_items
-        source_items = _locked_purchase_push_items(PurchaseOrderItem.id.in_(selected_qty_by_item_id.keys()))
+        try:
+            source_items = _locked_purchase_push_items(PurchaseOrderItem.id.in_(selected_qty_by_item_id.keys()))
+        except OperationalError:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '系统正忙，请稍后重试'}), 503
         if len(source_items) != len(selected_qty_by_item_id):
             db.session.rollback()
             return api_error('部分采购单明细不存在，请刷新后重试')

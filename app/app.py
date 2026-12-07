@@ -8401,18 +8401,23 @@ def api_subcontract_quick_issue():
     if not order:
         return api_error('委外单不存在，请刷新后重试')
 
-    # BUG-2026-10-17-013-F02：加写锁后复核状态，并把"同一委外单+同一明细 10 秒内"
-    # 的重复提交视为重放（返回已创建发料单），避免网络重试重复扣料（审计 §5.4）。
+    # BUG-2026-10-17-013-F02 / AUD-014：主单锁收窄为未完结态，所有错误出口显式 rollback，开启库位时强校验库位。
     locked, lock_ok = _acquire_order_write_lock(
-        SubcontractOrder, order_id, ('pending', 'processing', 'completed'))
+        SubcontractOrder, order_id, ('pending', 'processing'))
     if not lock_ok or locked is None:
-        return api_error('委外单状态已变化或已被删除，请刷新后重试')
+        db.session.rollback()
+        return api_error('只有待发料或进行中的委外单允许快速发料，请刷新后重试')
     order = locked
     # P0-BUGFIX: 仓库必填，从父委外单继承（AGENTS.md 规则一）
     warehouse = getattr(order, 'warehouse', '') or ''
     if not warehouse:
         db.session.rollback()
         return api_error('委外单未指定仓库，请先编辑委外单补充仓库')
+
+    location = (data.get('location') or '').strip()
+    if location_management_enabled() and not location:
+        db.session.rollback()
+        return api_error('当前已开启库位管理，发料必须指定库位')
 
     # P0-1 / BUG-2026-08-16-009 同根因：发料预校验改仓库级口径，与扣减端
     # deduct_stock_atomic（BUG-2026-09-19-001）严格对齐——否则多仓库下
@@ -8424,28 +8429,32 @@ def api_subcontract_quick_issue():
     warehouse_stock = get_warehouse_stock_quantities(wh_obj)
 
     validated_items = []
+    required_by_mat = {}
     for item in items:
         material_id = item.get('material_id')
-        quantity = item.get('quantity', 0)
-        if not material_id or quantity <= 0:
+        quantity = parse_float_value(item.get('quantity', 0), None)
+        if not material_id:
             continue
+        if quantity is None or quantity <= 0:
+            db.session.rollback()
+            return api_error('发料数量必须是大于 0 的有限数字')
 
         material = db.session.get(Material, material_id)
         if not material:
+            db.session.rollback()
             return jsonify({'status': 'error', 'msg': f'物料 ID {material_id} 不存在，请刷新后重试'}), 404
 
         quantity = normalize_stock_quantity(quantity)
+        required_by_mat[material.id] = normalize_stock_quantity(required_by_mat.get(material.id, 0) + quantity)
         current_stock = normalize_stock_quantity(warehouse_stock.get(material.id, 0))
-        # 与 deduct_stock_atomic 兜底对齐（BUG-2026-09-19-001）：该物料库存
-        # 全部为历史未归属流水（warehouse_id/location 全空）时回退全局口径，
-        # 避免"有库存却拒绝发料"；存在任何可归属流水则保持仓库级严格校验。
-        if not is_stock_sufficient(current_stock, quantity) and _material_stock_unattributed(material.id):
+        if not is_stock_sufficient(current_stock, required_by_mat[material.id]) and _material_stock_unattributed(material.id):
             # stock-truth:reason=与 deduct_stock_atomic BUG-2026-09-19-001 同一兜底：库存全部未归属仓库的历史遗留流水时回退全局总账
             current_stock = normalize_stock_quantity(material.stock or 0)
-        if not allow_negative_stock() and not is_stock_sufficient(current_stock, quantity):
+        if not allow_negative_stock() and not is_stock_sufficient(current_stock, required_by_mat[material.id]):
+            db.session.rollback()
             return jsonify({
                 'status': 'error',
-                'msg': f'物料 {material.code} 在仓库 {wh_obj.name} 库存不足，当前库存 {current_stock:.2f}，发料数量 {quantity:.2f}'
+                'msg': f'物料 {material.code} 在仓库 {wh_obj.name} 库存不足，当前库存 {current_stock:.2f}，累计发料数量 {required_by_mat[material.id]:.2f}'
             }), 400
 
         validated_items.append((material, quantity))
@@ -8465,6 +8474,7 @@ def api_subcontract_quick_issue():
         rows = SubcontractIssueItem.query.filter_by(issue_id=existing_issue.id).all()
         row_signature = tuple(sorted((row.material_id, round(row.quantity or 0, 4)) for row in rows))
         if row_signature == signature:
+            db.session.rollback()
             return jsonify({'status': 'success',
                             'msg': '重复提交已忽略，返回已创建的发料单',
                             'issue_id': existing_issue.id,
@@ -8479,6 +8489,7 @@ def api_subcontract_quick_issue():
         subcontract_order_id=order_id,
         supplier_id=order.supplier_id,
         warehouse=warehouse,
+        location=location or None,
         status='completed',
         operator_id=current_user.id
     )
@@ -12398,13 +12409,23 @@ def _ai_purchase_order_from_context_or_message(message, context=None):
     return None
 
 def _locked_purchase_push_items(condition):
-    """在读取待占用余量前锁定来源行，锁随本次下推事务释放。"""
+    """在读取待占用余量前锁定来源行，锁随本次下推事务释放（AUD-013：SQLite 避免 DEFERRED 读升级死锁）。"""
+    from flask import g, has_request_context
     from sqlalchemy.orm import selectinload
     query = PurchaseOrderItem.query.filter(condition)
     if db.engine.dialect.name == 'sqlite':
-        # SQLite 的 SELECT FOR UPDATE 无效。保持原值的 UPDATE 取得写锁，也保留已写入的幂等凭据。
-        query.update({PurchaseOrderItem.received_quantity: PurchaseOrderItem.received_quantity},
-                     synchronize_session=False)
+        has_receipt = has_request_context() and getattr(g, 'web_document_receipt', None) is not None
+        if not has_receipt:
+            # 若尚无写事务/幂等凭据，先清理可能打开的 DEFERRED 读事务再 BEGIN IMMEDIATE，防止并发升级死锁 500
+            db.session.rollback()
+            conn = db.session.connection()
+            driver = getattr(conn.connection, 'driver_connection', conn.connection)
+            if not getattr(driver, 'in_transaction', False):
+                conn.exec_driver_sql('BEGIN IMMEDIATE')
+        else:
+            # 保留已写入的幂等凭据：用原值 UPDATE 获取写锁
+            query.update({PurchaseOrderItem.received_quantity: PurchaseOrderItem.received_quantity},
+                         synchronize_session=False)
     return (query.options(selectinload(PurchaseOrderItem.purchase_order).selectinload(PurchaseOrder.supplier),
                           selectinload(PurchaseOrderItem.material))
             .order_by(PurchaseOrderItem.id).populate_existing().with_for_update().all())
@@ -30186,6 +30207,8 @@ TRANSACTION_TYPE_LABELS = {
     'out': '出库',
     'transfer_in': '调拨入库',
     'transfer_out': '调拨出库',
+    'revert_transfer_in': '调拨入库冲回',
+    'revert_transfer_out': '调拨出库冲回',
     'adjustment_in': '库存调整入库',
     'adjustment_out': '库存调整出库',
     'revert_adjustment_in': '库存调整入库冲回',
@@ -30547,7 +30570,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     if start_date and end_date and start_date > end_date:
         raise ReportFilterError('结束日期不能早于开始日期')
     status = (request.args.get('status') or '').strip()
-    if report_type in ('in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
+    if report_type in ('in_detail', 'summary', 'requisition', 'check') or report_type in _OUT_DETAIL_REPORT_TYPES:
         if status not in ('', 'all', 'pending', 'completed'):
             raise ReportFilterError('单据状态无效，请重新选择状态')
         status = '' if status == 'all' else (status or 'completed')
@@ -32670,7 +32693,8 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
         ).where(
             InOrder.status == 'completed', InOrder.source_purchase_order_id.isnot(None),
-            InOrderItem.source_purchase_order_item_id.is_(None), legacy_net > 0,
+            InOrderItem.source_purchase_order_item_id.is_(None),
+            db.or_(legacy_net > 0, legacy_ret > 0),
         )
     else:
         legacy_query = select(
@@ -32694,13 +32718,27 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
     lower = case((ranges.c.start_qty > legacy_start, ranges.c.start_qty), else_=legacy_start)
     upper = case((ranges.c.reverse_row == 1, legacy_ranges.c.end_qty),
                  (ranges.c.end_qty < legacy_ranges.c.end_qty, ranges.c.end_qty), else_=legacy_ranges.c.end_qty)
+    # AUD-020：历史单头关联采购退货按分配比例准确投影，不再硬编码 0.0
+    allocated_qty = case((upper > lower, upper - lower), else_=0.0)
+    allocated_ret = case(
+        (db.and_(legacy_ranges.c.quantity > 0, upper > lower),
+         allocated_qty * legacy_ranges.c.returned_quantity / legacy_ranges.c.quantity),
+        (db.and_(legacy_ranges.c.quantity <= 0, legacy_ranges.c.returned_quantity > 0, ranges.c.reverse_row == 1),
+         legacy_ranges.c.returned_quantity),
+        else_=0.0,
+    )
     allocated = select(
         ranges.c.item_id, legacy_ranges.c.warehouse,
-        func.sum(upper - lower).label('received_quantity'),
-        literal(0.0).label('returned_quantity'),
+        func.sum(allocated_qty).label('received_quantity'),
+        func.sum(allocated_ret).label('returned_quantity'),
     ).select_from(ranges.join(legacy_ranges, db.and_(
         ranges.c.order_id == legacy_ranges.c.order_id, ranges.c.material_id == legacy_ranges.c.material_id,
-    ))).where(upper > lower).group_by(ranges.c.item_id, legacy_ranges.c.warehouse)
+    ))).where(
+        db.or_(
+            upper > lower,
+            db.and_(legacy_ranges.c.quantity <= 0, legacy_ranges.c.returned_quantity > 0, ranges.c.reverse_row == 1),
+        )
+    ).group_by(ranges.c.item_id, legacy_ranges.c.warehouse)
     receipts = union_all(
         select(linked.c.item_id, linked.c.warehouse, linked.c.received_quantity, linked.c.returned_quantity),
         allocated,
@@ -37956,7 +37994,7 @@ def sync_sales_order_shipment(outbound, quantity_sign=1):
     # 防止 cancelled/closed 订单通过完成出库草稿被静默复活或绕过结案继续发货。
     if order and order.status == 'cancelled':
         return None
-    if order and quantity_sign > 0 and (order.status == 'closed' or order.shipment_status == 'closed'):
+    if order and quantity_sign > 0 and (order.status == 'closed' or getattr(order, 'shipment_status', None) == 'closed'):
         return None
     items_by_material = {}
     if order:
@@ -37981,7 +38019,7 @@ def sync_sales_order_shipment(outbound, quantity_sign=1):
         if sales_item.sales_order and sales_item.sales_order.status == 'cancelled':
             continue
         if (sales_item.sales_order and quantity_sign > 0
-                and (sales_item.sales_order.status == 'closed' or sales_item.sales_order.shipment_status == 'closed')):
+                and (sales_item.sales_order.status == 'closed' or getattr(sales_item.sales_order, 'shipment_status', None) == 'closed')):
             continue
         # SALES-AUDIT-004 / PC-P1-03（2026-11-26 拍板）：全方言（含 SQLite）统一使用可移植
         # CASE + COALESCE 原子回写 shipped_quantity，防止历史 NULL 传播或方言差异。
@@ -38639,6 +38677,14 @@ def _sales_report_orders():
     if not required_wh:
         return []
     query = SalesOrder.query.filter(SalesOrder.status != 'cancelled')
+    # AUD-007：销售执行与价格分析默认排除草稿订单（显式 status=all 或 status=draft 才包含草稿）
+    status_filter = (request.args.get('status') or '').strip().lower()
+    if status_filter == 'draft':
+        query = query.filter(SalesOrder.status == 'draft')
+    elif status_filter and status_filter != 'all':
+        query = query.filter(SalesOrder.status == status_filter)
+    elif status_filter != 'all':
+        query = query.filter(SalesOrder.status != 'draft')
     date_start = request.args.get('date_start') or ''
     date_end = request.args.get('date_end') or ''
     customer_id = request.args.get('customer_id', type=int)
