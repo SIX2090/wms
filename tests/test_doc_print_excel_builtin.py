@@ -54,7 +54,12 @@ def test_generate_builtin_template(target_code):
                  if isinstance(c.value, str)]
         assert any('{item.' in t for t in texts), \
             f'{target_code}/{ws.title} 缺少明细占位符行'
-        # 明细行下方禁止合并单元格（openpyxl insert_rows 不移动合并区）
+        # 多行卡片式标签模板按每物料一页独立工作表填充，不走 insert_rows；
+        # 其余明细表模板在明细行下方禁止合并单元格（openpyxl insert_rows 不移动合并区）。
+        if target_code in dpe.LABEL_EXCEL_PRINT_TYPES and dpe._is_card_label_sheet(ws):
+            assert ws.print_area, f'{target_code}/{ws.title} 卡片标签模板缺少打印区域'
+            assert any('{img_qrcode:item.' in t or '{img_barcode:item.' in t for t in texts)
+            continue
         item_row = next(
             r for r in range(1, (ws.max_row or 1) + 1)
             if any(isinstance(ws.cell(r, c).value, str)

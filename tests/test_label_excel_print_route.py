@@ -76,14 +76,15 @@ def test_batch_print_excel_e2e():
     assert resp.headers['Content-Type'].startswith(
         'application/vnd.openxmlformats-officedocument')
     wb = load_workbook(io.BytesIO(resp.data))
-    ws = wb.active
-    texts = [c.value for row in ws.iter_rows() for c in row
+    assert len(wb.worksheets) == 2
+    texts = [c.value for ws in wb.worksheets for row in ws.iter_rows() for c in row
              if c.value is not None]
     assert 'M-001' in texts and '轴承' in texts
     assert 'M-002' in texts and '螺母' in texts
-    # 每个物料一张条码图（内置模板 {img_barcode:item.barcode} 列）
-    assert len(ws._images) == 2
+    # 内置 90×50mm 物料二维码标签每物料一张工作表且嵌入二维码图片
+    assert sum(len(ws._images) for ws in wb.worksheets) == 2
     assert not any(isinstance(t, str) and '{item.' in t for t in texts)
+    assert not any(isinstance(t, str) and '{img_' in t for t in texts)
 
 
 def test_batch_print_excel_unknown_ids_no_500():

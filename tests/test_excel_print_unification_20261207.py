@@ -182,7 +182,7 @@ def test_excel_editor_formula_bar_painter_resizer_and_presets_contract():
 
 def test_label_excel_preview_supports_default_and_ptoken_http(tmp_path, monkeypatch):
     from app import app, db, Material, PrintJob, PrintWorkstation, User, Warehouse
-    from routes.print_queue import _make_print_token
+    from utils import generate_print_token
 
     monkeypatch.setitem(app.config, 'TESTING', True)
     monkeypatch.setitem(app.config, 'WTF_CSRF_ENABLED', False)
@@ -205,7 +205,7 @@ def test_label_excel_preview_supports_default_and_ptoken_http(tmp_path, monkeypa
                        created_by=user.id, workstation_id=ws.id, source_event='manual')
         db.session.add(job)
         db.session.commit()
-        ptoken = _make_print_token(job)
+        ptoken = generate_print_token(job.id, job.workstation_id)
         uid, mid = user.id, mat.id
 
     # 1) 匿名 + 合法 ptoken 直接预览默认内置 90×50mm Excel 物料二维码标签

@@ -418,7 +418,7 @@
         const onInput = () => { if (formulaInput) formulaInput.value = td.innerText.replace(/\n+$/, ''); };
         td.addEventListener('input', onInput);
         td.addEventListener('blur', () => {
-            td.removeEventListener('input', onInput);
+            if (td.removeEventListener) td.removeEventListener('input', onInput);
             if (editCtx && editCtx.td === td) exitEdit();
         }, { once: true });
     }
