@@ -255,10 +255,10 @@ class TestOpeningStockDeleteRowStatic:
         assert "库存" in body, "确认文案应说明会回冲库存"
 
     def test_t7_delete_icon_tooltip_distinguishes_state(self):
-        """删除图标 tooltip 应区分"已建账会回冲"与"尚未保存"。"""
+        """行状态提示应区分"已建账会回冲"与"尚未保存"（操作列移除后挂在行级 title 与 data-saved-state）。"""
         src = _template_src()
-        m = re.search(r'onclick="deleteRow\(\$\{index\}\)"[^>]*title="([^"]*)"', src)
-        assert m, "未找到删除图标的 title 定义"
+        m = re.search(r'<tr\s+data-index="\$\{index\}"[^>]*title="([^"]*)"', src)
+        assert m, "未找到行级状态 title 定义"
         title = m.group(1)
         assert "line_id" in title, "tooltip 应按 row.line_id 区分状态"
         assert "已建账" in title and "尚未保存" in title, (

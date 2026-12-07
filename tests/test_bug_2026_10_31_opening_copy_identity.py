@@ -18,7 +18,7 @@ def test_copied_saved_row_has_no_persisted_identity_and_original_survives(operat
  const copied=vm.runInContext('rows[1]',ctx), original=vm.runInContext('rows[0]',ctx);
  assert.equal(copied.line_id??null,null,'copy is unsaved, never a reference to source row');
  assert.equal(original.line_id,73);assert.equal(copied.quantity,2);assert.equal(copied.price,0);assert.equal(copied.warehouse_id,1);assert.equal(copied.remark,'');
- assert(el('openingGridBody').innerHTML.includes('删除本行（尚未保存）'));
+ assert(el('openingGridBody').innerHTML.includes('data-saved-state="unsaved"') && el('openingGridBody').innerHTML.includes('尚未保存'));
  const draft=vm.runInContext('collectDraftRows()',ctx);assert.equal(draft[0].line_id,73);assert.equal(draft[1].line_id??null,null);
  if(p.scenario==='single')ctx.deleteRow(1);
  else {vm.runInContext(p.scenario==='mixed'?'selectedFlags=[true,true]':'selectedFlags=[false,true]',ctx);ctx.batchDeleteSelectedRows();}

@@ -91,6 +91,6 @@ def test_T5_in_order_detail_empty_state_colspan_covers_conditional_columns() -> 
     assert m, "未找到空态行"
     line = src[src.rfind("<td", 0, m.start()):m.end()]
     assert "其他入库" in line, "空态 colspan 未计入「其他入库」客供条件列"
-    assert "23" in line and "21" in line, (
-        "空态 colspan 基准值应为 pending=23 / 非 pending=21（seq+chk+action+20 基列）"
+    assert "22" in line and "21" in line, (
+        "空态 colspan 基准值应为 pending=22 / 非 pending=21（移除操作列后为 seq+chk+20 基列）"
     )

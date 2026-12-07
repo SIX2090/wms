@@ -36,7 +36,7 @@ def test_issue_detail_shows_edit_columns_only_for_editable_drafts(status, source
     table = render('out_order', '领料单', status, push_source=source)
     keys = [cell['attrs']['data-column-key'] for cell in table.headers]
     assert ('selection' in keys) == editable
-    assert ('actions' in keys) == editable
+    assert 'actions' not in keys
 
 
 @pytest.mark.parametrize('page,business', [('out_order','领料单'),('out_order','销售出库'),

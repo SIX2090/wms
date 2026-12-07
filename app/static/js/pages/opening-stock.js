@@ -63,7 +63,7 @@ function renderRows() {
         return;
     }
     gridBody.innerHTML = rows.map((row, index) => `
-        <tr data-index="${index}">
+        <tr data-index="${index}" data-saved-state="${row.line_id ? 'saved' : 'unsaved'}" title="${row.line_id ? '已建账（右键「删除行」将立即回冲库存）' : '尚未保存'}">
             <td class="text-center" data-column-key="select"><input type="checkbox" class="opening-row-check" data-index="${index}"${selectedFlags[index] ? ' checked' : ''} onchange="onRowCheckToggle(${index}, this.checked)" aria-label="勾选第 ${index + 1} 行"></td>
             <td class="row-no" data-column-key="row_no">${index + 1}</td>
             <td data-column-key="warehouse"><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
@@ -477,7 +477,9 @@ function insertRowsAt(atIndex, count) {
 }
 
 function insertRowAfter(index) {
-    return insertRowsAt(index + 1, 1);
+    const created = insertRowsAt(index + 1, 1);
+    scheduleDraftSave();
+    return created;
 }
 
 // 行内删除图标：删除单行。
