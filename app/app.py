@@ -8372,6 +8372,11 @@ def api_subcontract_quick_issue():
     log_operation('委外发料', f'委外发料单：{issue_no}', 'subcontract_issue', issue.id)
     return jsonify({'status': 'success', 'msg': '发料成功'})
 
+from services.web_document_idempotency import (
+    web_document_command_idempotent,
+    stage_document_response,
+)
+
 @app.route('/api/subcontract/quick_receive', methods=['POST'])
 @require_role('production')
 @login_required
@@ -8384,20 +8389,23 @@ def api_subcontract_quick_receive():
     data = request.get_json(silent=True) or {}
     order_id = data.get('order_id')
     material_id = data.get('material_id')
-    raw_qty = parse_float_value(data.get('quantity'), 0)
-    raw_scrap = parse_float_value(data.get('scrap_qty', data.get('scrap_quantity', 0)), 0)
-    raw_price = parse_float_value(data.get('price'), 0)
+    raw_qty_in = data.get('quantity')
+    raw_scrap_in = data.get('scrap_qty', data.get('scrap_quantity', 0))
+    raw_price_in = data.get('price', 0)
 
     if not order_id:
         return api_error('缺少委外单 ID')
     if not material_id:
         return api_error('缺少成品物料 ID')
-    if not math.isfinite(raw_qty) or raw_qty <= 0:
-        return api_error('收货数量必须大于 0')
-    if not math.isfinite(raw_scrap) or raw_scrap < 0:
-        return api_error('报废数量不能为负数')
-    if not math.isfinite(raw_price) or raw_price < 0:
-        return api_error('加工费单价不能为负数')
+    raw_qty = parse_float_value(raw_qty_in, None)
+    if raw_qty is None or raw_qty <= 0:
+        return api_error('收货数量必须是大于 0 的有限数字')
+    raw_scrap = 0.0 if raw_scrap_in in (None, '') else parse_float_value(raw_scrap_in, None)
+    if raw_scrap is None or raw_scrap < 0:
+        return api_error('报废数量不能为负数或非法数字')
+    raw_price = 0.0 if raw_price_in in (None, '') else parse_float_value(raw_price_in, None)
+    if raw_price is None or raw_price < 0:
+        return api_error('加工费单价不能为负数或非法数字')
 
     quantity = normalize_stock_quantity(raw_qty)
     scrap_qty = normalize_stock_quantity(raw_scrap)
@@ -8482,7 +8490,7 @@ def api_subcontract_quick_receive():
             receive, deleting=False, operation='complete_subcontract_receive', checkpoint=audit_checkpoint,
             target_name=receive.receive_no, reason='快速委外收货API',
         )
-        stage_document_response(payload, 200)
+        stage_document_response(payload)
         db.session.commit()
     except Exception as e:
         db.session.rollback()
@@ -10062,6 +10070,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
             if dup is not None:
                 # AUD-001：保持 4 位十进制精度，防止截断历史 4 位期初量导致后续回冲校验失败；
                 # 并在删除源期初行前将对应 opening_stock 流水 reference_id 原子改指到目标行 dup.id。
+                from decimal import Decimal, ROUND_HALF_UP
                 new_qty = float((
                     Decimal(str(dup.quantity or 0)) + Decimal(str(row.quantity or 0))
                 ).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))

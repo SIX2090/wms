@@ -744,13 +744,15 @@ def register_subcontract_routes(app):
         from services.warehouse_stock_service import apply_stock_delta
         order = SubcontractOrder.query.get_or_404(id)
         material_code = (request.form.get('material_code') or '').strip()
-        raw_qty = parse_float_value(request.form.get('quantity'), 0)
-        raw_price = parse_float_value(request.form.get('price'), 0)
+        raw_qty_in = request.form.get('quantity')
+        raw_price_in = request.form.get('price')
         if not material_code:
             return api_error('请输入产品编码')
-        if not math.isfinite(raw_qty) or raw_qty <= 0:
+        raw_qty = parse_float_value(raw_qty_in, None)
+        if raw_qty is None or raw_qty <= 0:
             return api_error('收货数量必须大于 0')
-        if not math.isfinite(raw_price) or raw_price < 0:
+        raw_price = 0.0 if raw_price_in in (None, '') else parse_float_value(raw_price_in, None)
+        if raw_price is None or raw_price < 0:
             return api_error('加工费单价不能为负数')
         quantity = round_to_2_decimals(raw_qty)
         price = round_to_2_decimals(raw_price)
@@ -2313,19 +2315,24 @@ def register_subcontract_routes(app):
             total_quantity = 0
             total_scrap = 0
             for idx, material_id in enumerate(material_ids):
-                raw_qty = parse_float_value(quantities[idx] if idx < len(quantities) else None, 0)
-                raw_scrap = parse_float_value(scrap_quantities[idx] if idx < len(scrap_quantities) else None, 0)
-                raw_price = parse_float_value(prices[idx] if idx < len(prices) else None, 0)
+                raw_qty_in = quantities[idx] if idx < len(quantities) else None
+                raw_scrap_in = scrap_quantities[idx] if idx < len(scrap_quantities) else None
+                raw_price_in = prices[idx] if idx < len(prices) else None
                 material_code = (material_codes[idx] if idx < len(material_codes) else '').strip()
-                if (not material_id and not material_code) or (math.isfinite(raw_qty) and raw_qty <= 0):
+                if not material_id and not material_code:
                     continue
-                if not math.isfinite(raw_qty) or raw_qty <= 0:
+                raw_qty = parse_float_value(raw_qty_in, None)
+                if raw_qty is None:
                     db.session.rollback()
-                    return api_error('收货数量必须大于 0')
-                if not math.isfinite(raw_scrap) or raw_scrap < 0:
+                    return api_error('收货数量必须是大于 0 的有限数字')
+                if raw_qty <= 0:
+                    continue
+                raw_scrap = 0.0 if raw_scrap_in in (None, '') else parse_float_value(raw_scrap_in, None)
+                if raw_scrap is None or raw_scrap < 0:
                     db.session.rollback()
                     return api_error('报废数量不能为负数')
-                if not math.isfinite(raw_price) or raw_price < 0:
+                raw_price = 0.0 if raw_price_in in (None, '') else parse_float_value(raw_price_in, None)
+                if raw_price is None or raw_price < 0:
                     db.session.rollback()
                     return api_error('加工费单价不能为负数')
                 quantity = round_to_2_decimals(raw_qty)
@@ -2485,17 +2492,20 @@ def register_subcontract_routes(app):
         
         try:
             material_code = (request.form.get('material_code') or '').strip()
-            raw_qty = parse_float_value(request.form.get('quantity'), 0)
-            raw_scrap = parse_float_value(request.form.get('scrap_quantity'), 0)
-            raw_price = parse_float_value(request.form.get('price'), 0)
+            raw_qty_in = request.form.get('quantity')
+            raw_scrap_in = request.form.get('scrap_quantity')
+            raw_price_in = request.form.get('price')
 
             if not material_code:
                 return api_error('请选择物料')
-            if not math.isfinite(raw_qty) or raw_qty <= 0:
+            raw_qty = parse_float_value(raw_qty_in, None)
+            if raw_qty is None or raw_qty <= 0:
                 return api_error('收货数量必须大于0')
-            if not math.isfinite(raw_scrap) or raw_scrap < 0:
+            raw_scrap = 0.0 if raw_scrap_in in (None, '') else parse_float_value(raw_scrap_in, None)
+            if raw_scrap is None or raw_scrap < 0:
                 return api_error('报废数量不能为负数')
-            if not math.isfinite(raw_price) or raw_price < 0:
+            raw_price = 0.0 if raw_price_in in (None, '') else parse_float_value(raw_price_in, None)
+            if raw_price is None or raw_price < 0:
                 return api_error('加工费单价不能为负数')
             quantity = round_to_2_decimals(raw_qty)
             scrap_quantity = round_to_2_decimals(raw_scrap)

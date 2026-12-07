@@ -21,6 +21,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from werkzeug.security import generate_password_hash
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = ROOT / 'app'
@@ -64,31 +65,35 @@ from models import (
     Warehouse,
 )
 from notifications import NotificationManager, init_notification_scheduler
+from services.document_edit_guard import HEADER as EDIT_REV_HEADER, document_row_revision
 from services.production_reconciliation import build_subcontract_reconciliation
-from startup_check import _schema_check_disabled
+from services.warehouse_stock_service import apply_stock_delta
+from startup_check import _SCHEMA_CHECK_OFF, verify_schema_or_raise
 
 
 @pytest.fixture()
-def env(tmp_path, monkeypatch):
-    db_file = tmp_path / 'audit_batch1.db'
+def env(monkeypatch):
     monkeypatch.setenv('WMS_ALLOW_SYNTHETIC_TEST_DB', '1')
     app_module.app.config.update(
         TESTING=True,
-        SQLALCHEMY_DATABASE_URI=f'sqlite:///{db_file}',
+        SQLALCHEMY_DATABASE_URI='sqlite:///:memory:',
         WTF_CSRF_ENABLED=False,
     )
     with app_module.app.app_context():
         db.session.remove()
-        db.engine.dispose()
         db.drop_all()
         db.create_all()
 
-        admin = User(username='b1_admin', role='admin', status='active')
-        admin.set_password('AdminPass!2026')
-        admin.email = 'admin@example.com'
+        admin = User(
+            username='b1_admin',
+            password_hash=generate_password_hash('AdminPass!2026'),
+            role='admin',
+            status='normal',
+            email='admin@example.com',
+        )
         db.session.add(admin)
 
-        unit = Unit(name='个')
+        unit = Unit(code='PCS', name='个')
         wh = Warehouse(code='WH-B1', name='批一主仓', status='active', is_default=True)
         wh2 = Warehouse(code='WH-B2', name='批一分仓', status='active', is_default=False)
         wh_off = Warehouse(code='WH-OFF', name='批一停用仓', status='inactive', is_default=False)
@@ -120,19 +125,23 @@ def env(tmp_path, monkeypatch):
             'm2': m2,
         }
         db.session.remove()
-        db.engine.dispose()
+        db.drop_all()
 
 
 def test_aud011_schema_check_truthiness_and_print_routing_pause(env, monkeypatch):
     """AUD-011：WMS_SCHEMA_CHECK=1/true 不跳过校验；暂停态拦截 /print_routing/ 写操作并禁用页面按钮。"""
+    assert _SCHEMA_CHECK_OFF == ('0', 'false', 'no', 'off')
     for val in ('1', 'true', 'yes', 'on', ''):
         monkeypatch.setenv('WMS_SCHEMA_CHECK', val)
-        assert _schema_check_disabled() is False, f'WMS_SCHEMA_CHECK={val!r} 不应跳过校验'
+        res = verify_schema_or_raise(app_module.app, db)
+        assert 'schema-check: ok' in res, f'WMS_SCHEMA_CHECK={val!r} 不应跳过校验: {res}'
     for val in ('0', 'false', 'no', 'off', 'FALSE', 'Off'):
         monkeypatch.setenv('WMS_SCHEMA_CHECK', val)
-        assert _schema_check_disabled() is True, f'WMS_SCHEMA_CHECK={val!r} 应跳过校验'
+        res = verify_schema_or_raise(app_module.app, db)
+        assert 'skipped' in res, f'WMS_SCHEMA_CHECK={val!r} 应跳过校验: {res}'
 
-    monkeypatch.setenv('WMS_EXTERNAL_PAUSED', '1')
+    rt_state = app_module.app.extensions['wms_runtime_status']
+    monkeypatch.setitem(rt_state, 'paused', True)
     client = env['client']
     resp = client.post('/print_routing/workstations', json={'code': 'WS-PAUSE', 'name': '暂停测试站'})
     assert resp.status_code == 503
@@ -172,12 +181,9 @@ def test_aud001_material_merge_migrates_opening_txn_and_preserves_4dp(env):
     db.session.add_all([t1, t2])
     db.session.commit()
 
-    resp = client.post('/material/merge', json={
-        'target_id': m1.id,
-        'source_ids': [m2.id],
-    })
-    assert resp.status_code == 200, resp.get_data(as_text=True)
-    assert resp.get_json().get('status') == 'success'
+    summary = app_module.merge_material_duplicates(m1.id, m2.id, identity_confirmed=True)
+    db.session.commit()
+    assert isinstance(summary, dict)
 
     db.session.expire_all()
     kept = OpeningStock.query.filter_by(doc_id=doc.id, material_id=m1.id, warehouse_id=wh.id).one()
@@ -228,15 +234,15 @@ def test_aud003_closed_sales_order_blocks_new_and_complete_outbound(env):
     wh, cust, m1 = env['wh'], env['cust'], env['m1']
 
     # 先入库保证库存充足
-    ok, err = app_module.apply_stock_delta(
+    ok, err = apply_stock_delta(
         m1, 50, transaction_type='opening', reference_type='opening_stock',
-        reference_id=1, warehouse=wh.name, location=wh.name,
+        reference_id=1, warehouse=wh.name, location=wh.name, operator_id=env['admin'].id,
     )
     assert ok, err
 
     so = SalesOrder(
         order_no='SO-B1-CLOSED', customer_id=cust.id, warehouse_id=wh.id,
-        order_date=date.today(), status='closed', shipment_status='closed',
+        date=date.today(), status='closed', shipment_status='closed',
         total_amount=100,
     )
     db.session.add(so)
@@ -284,7 +290,7 @@ def test_aud004_update_completed_in_order_four_guards(env):
     client = env['client']
     wh, wh_off, sup, m1, m2 = env['wh'], env['wh_off'], env['sup'], env['m1'], env['m2']
 
-    po = PurchaseOrder(order_no='PO-B1-CLOSED', supplier_id=sup.id, status='closed', order_date=date.today())
+    po = PurchaseOrder(order_no='PO-B1-CLOSED', supplier_id=sup.id, status='closed', date=date.today())
     db.session.add(po)
     db.session.flush()
     po_item = PurchaseOrderItem(purchase_order_id=po.id, material_id=m1.id, quantity=10, received_quantity=10, price=10)
@@ -298,19 +304,20 @@ def test_aud004_update_completed_in_order_four_guards(env):
     in_item = InOrderItem(in_order_id=ino.id, material_id=m1.id, quantity=10, price=10, amount=100,
                           source_purchase_order_item_id=po_item.id)
     db.session.add(in_item)
-    ok, err = app_module.apply_stock_delta(
+    ok, err = apply_stock_delta(
         m1, 10, transaction_type='in', reference_type='in_order',
-        reference_id=ino.id, warehouse=wh.name, location=wh.name,
+        reference_id=ino.id, warehouse=wh.name, location=wh.name, operator_id=env['admin'].id,
     )
     assert ok, err
     db.session.commit()
 
     # 1. 已关闭采购单禁止改量
+    rev1 = document_row_revision('in_order', ino, user_id=env['admin'].id)
     r_po_edit = client.post(f'/in_order/{ino.id}/update_completed', json={
         'reason': '测试改量',
         'items': [{'id': in_item.id, 'quantity': 8, 'price': 10}],
         'deleted_items': [],
-    })
+    }, headers={EDIT_REV_HEADER: rev1})
     assert r_po_edit.status_code == 400
     assert '来源采购单已关闭或取消' in (r_po_edit.get_json() or {}).get('msg', '')
 
@@ -321,39 +328,44 @@ def test_aud004_update_completed_in_order_four_guards(env):
     db.session.flush()
     in_item2 = InOrderItem(in_order_id=ino2.id, material_id=m1.id, quantity=5, price=10, amount=50)
     db.session.add(in_item2)
-    ok, err = app_module.apply_stock_delta(
+    ok, err = apply_stock_delta(
         m1, 5, transaction_type='in', reference_type='in_order',
-        reference_id=ino2.id, warehouse=wh.name, location=wh.name,
+        reference_id=ino2.id, warehouse=wh.name, location=wh.name, operator_id=env['admin'].id,
     )
     assert ok, err
     db.session.commit()
 
+    rev2 = document_row_revision('in_order', ino2, user_id=env['admin'].id)
     r_empty = client.post(f'/in_order/{ino2.id}/update_completed', json={
         'reason': '尝试删空',
         'items': [],
         'deleted_items': [in_item2.id],
-    })
+    }, headers={EDIT_REV_HEADER: rev2})
     assert r_empty.status_code == 400
     assert '至少保留一条明细' in (r_empty.get_json() or {}).get('msg', '')
 
     # 3. 非成品入库单存在有效下推时禁止减量低于已下推数量
     push = DocumentPushLine(
-        source_document_type='in_order',
+        source_document_type='other_in_order',
         source_document_id=ino2.id,
+        source_document_no=ino2.order_no,
         source_item_id=in_item2.id,
         target_document_type='out_order',
         target_document_id=999,
-        material_id=m1.id,
+        target_document_no='OUT-999',
         pushed_quantity=4,
         status='active',
+        request_id='req-b1-push-1',
+        created_by=env['admin'].id,
     )
     db.session.add(push)
     db.session.commit()
+    rev2b = document_row_revision('in_order', ino2, user_id=env['admin'].id)
     r_push = client.post(f'/in_order/{ino2.id}/update_completed', json={
         'reason': '尝试超减',
         'items': [{'id': in_item2.id, 'quantity': 2, 'price': 10}],
         'deleted_items': [],
-    })
+    }, headers={EDIT_REV_HEADER: rev2b})
     assert r_push.status_code == 409
     assert '小于已下推数量' in (r_push.get_json() or {}).get('msg', '')
 
@@ -366,11 +378,12 @@ def test_aud004_update_completed_in_order_four_guards(env):
     db.session.add(in_item3)
     db.session.commit()
 
+    rev3 = document_row_revision('in_order', ino3, user_id=env['admin'].id)
     r_off = client.post(f'/in_order/{ino3.id}/update_completed', json={
         'reason': '停用仓加量',
         'items': [{'id': in_item3.id, 'quantity': 8, 'price': 10}],
         'deleted_items': [],
-    })
+    }, headers={EDIT_REV_HEADER: rev3})
     assert r_off.status_code == 400
     assert '停用' in (r_off.get_json() or {}).get('msg', '')
 
@@ -408,14 +421,30 @@ def test_aud005_subcontract_terminal_gates_and_non_negative_inputs(env):
     db.session.add(recv)
     db.session.commit()
 
-    r_bad_scrap = client.post(f'/subcontract/receive/{recv.id}/item/add', data={
-        'material_code': m1.code, 'quantity': '5', 'scrap_quantity': '-2', 'price': '10',
+    r_bad_scrap = client.post('/subcontract/receive/add', data={
+        'subcontract_order_id': sc_open.id,
+        'warehouse': wh.name,
+        'material_id': str(m1.id),
+        'material_code': m1.code,
+        'quantity': '5',
+        'scrap_quantity': '-2',
+        'price': '10',
     })
     assert r_bad_scrap.status_code == 400
-    r_bad_price = client.post(f'/subcontract/receive/{recv.id}/item/add', data={
-        'material_code': m1.code, 'quantity': '5', 'scrap_quantity': '0', 'price': '-5',
+    r_bad_price = client.post('/subcontract/receive/add', data={
+        'subcontract_order_id': sc_open.id,
+        'warehouse': wh.name,
+        'material_id': str(m1.id),
+        'material_code': m1.code,
+        'quantity': '5',
+        'scrap_quantity': '0',
+        'price': '-5',
     })
     assert r_bad_price.status_code == 400
+    r_quick_neg = client.post(f'/subcontract/{sc_open.id}/receive', data={
+        'material_code': m1.code, 'quantity': '5', 'price': '-1',
+    })
+    assert r_quick_neg.status_code == 400
 
 
 def test_aud015_add_material_rejects_orphan_initial_stock_without_default_warehouse(env):
@@ -479,10 +508,10 @@ def test_aud017_return_cumulative_limit_and_exact_prefix_isolation(env):
     db.session.add(ProductionRequisitionItem(requisition_id=req.id, material_id=m1.id, quantity=10, issued_quantity=10))
     db.session.commit()
 
-    r1 = client.post(f'/requisition/{req.id}/return_draft', json={'items': [{'material_id': m1.id, 'quantity': 7}]})
+    r1 = client.post(f'/requisition/{req.id}/create_return_draft', json={'items': [{'material_id': m1.id, 'quantity': 7}]})
     assert r1.status_code == 200, r1.get_data(as_text=True)
     # 再次退 4 超过剩余 3（即便第一张还是草稿）
-    r2 = client.post(f'/requisition/{req.id}/return_draft', json={'items': [{'material_id': m1.id, 'quantity': 4}]})
+    r2 = client.post(f'/requisition/{req.id}/create_return_draft', json={'items': [{'material_id': m1.id, 'quantity': 4}]})
     assert r2.status_code == 400
     assert '超过剩余可退数量' in (r2.get_json() or {}).get('msg', '')
 
@@ -508,9 +537,9 @@ def test_aud017_return_cumulative_limit_and_exact_prefix_isolation(env):
     assert float(mat_row['returned_qty']) == 0.0, 'SC-10 退回单绝不能串算到 SC-1'
 
     # 对 SC-1 退回 8 后，再退 5 应被拦截
-    rs1 = client.post(f'/subcontract/{sc1.id}/return_draft', json={'items': [{'material_id': m1.id, 'quantity': 8}]})
+    rs1 = client.post(f'/subcontract/{sc1.id}/create_return_draft', json={'items': [{'material_id': m1.id, 'quantity': 8}]})
     assert rs1.status_code == 200
-    rs2 = client.post(f'/subcontract/{sc1.id}/return_draft', json={'items': [{'material_id': m1.id, 'quantity': 5}]})
+    rs2 = client.post(f'/subcontract/{sc1.id}/create_return_draft', json={'items': [{'material_id': m1.id, 'quantity': 5}]})
     assert rs2.status_code == 400
 
 
@@ -521,14 +550,14 @@ def test_aud019_future_date_and_invalid_opening_date_rejected(env):
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
 
     # 1. 期初建账非法日期 & 未来日期
-    r_op_bad = client.post('/opening_stock/save_doc', json={
+    r_op_bad = client.post('/opening_stock/save', json={
         'date': '2026-13-99',
         'warehouse_id': wh.id,
         'items': [{'material_id': m1.id, 'warehouse_id': wh.id, 'quantity': 5, 'price': 10}],
     })
     assert r_op_bad.status_code == 400
 
-    r_op_future = client.post('/opening_stock/save_doc', json={
+    r_op_future = client.post('/opening_stock/save', json={
         'date': tomorrow,
         'warehouse_id': wh.id,
         'items': [{'material_id': m1.id, 'warehouse_id': wh.id, 'quantity': 5, 'price': 10}],

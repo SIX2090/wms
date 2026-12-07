@@ -336,6 +336,7 @@ def build_subcontract_reconciliation(order):
                 row['theoretical_consumed_qty'] += consumed_sets * _to_dec(bitem.quantity)
 
     # 3. 追溯关联的「委外余料退回」其他入库单（精确匹配或分隔符前缀匹配，防 SC-1 误吞 SC-10）
+    from sqlalchemy import or_ as sa_or
     return_prefix = f'委外余料退回：原委外单 {order.order_no}'
     escaped_prefix = return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
     related_return_orders = (
@@ -343,7 +344,7 @@ def build_subcontract_reconciliation(order):
         .options(selectinload(InOrder.items).joinedload(InOrderItem.material))
         .filter(
             InOrder.business_type == '其他入库',
-            db.or_(
+            sa_or(
                 InOrder.purpose == return_prefix,
                 InOrder.purpose.like(f'{escaped_prefix} /%', escape='\\'),
                 InOrder.purpose.like(f'{escaped_prefix} %', escape='\\'),

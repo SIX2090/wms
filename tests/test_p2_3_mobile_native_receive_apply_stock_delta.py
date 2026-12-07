@@ -230,21 +230,24 @@ def test_quick_receive_api_syncs_location_inventory_when_enabled(client):
             "②库位账未同步（BUG-2026-09-20-008 同型：收货方向漏写是历史缺口）"
 
 
-def test_quick_receive_api_location_key_is_warehouse(client):
-    """库位键回退仓库名，与网页版 batch 4 的 `location or warehouse` 逐字一致。"""
+def test_quick_receive_api_requires_location_when_enabled(client):
+    """AUD-002：开启库位管理时未传 location 返回 400；显式传入 location 精确落库位账。"""
     _stock_in(0)
     _enable(True)
     oid = _create_receive_order()
     mid = _material_id()
+    r_missing = client.post("/api/subcontract/quick_receive",
+                            json={"order_id": oid, "material_id": mid, "quantity": 4})
+    assert r_missing.status_code == 400 and r_missing.get_json().get("status") == "error"
     assert client.post("/api/subcontract/quick_receive",
                        json={"order_id": oid, "material_id": mid,
-                             "quantity": 4}).get_json().get("status") == "success"
+                             "quantity": 4, "location": WAREHOUSE}).get_json().get("status") == "success"
     with app_module.app.app_context():
         wh = Warehouse.query.filter_by(name=WAREHOUSE).one()
         rows = LocationInventory.query.filter_by(
             material_id=mid, warehouse_id=wh.id).all()
         keys = sorted(r.location for r in rows)
-        assert WAREHOUSE in keys, f"库位键应为仓库名回退，实际 {keys}"
+        assert WAREHOUSE in keys, f"库位键应精确落入传入库位，实际 {keys}"
         assert sum(r.quantity or 0 for r in rows) == 4, "库位账合计应为 4"
 
 
@@ -271,7 +274,7 @@ def test_quick_receive_api_ledger_identity(client):
     mid = _material_id()
     assert client.post("/api/subcontract/quick_receive",
                        json={"order_id": oid, "material_id": mid,
-                             "quantity": 5}).get_json().get("status") == "success"
+                             "quantity": 5, "location": WAREHOUSE}).get_json().get("status") == "success"
     with app_module.app.app_context():
         stock, loc = _stock(), _loc_qty(WAREHOUSE)
         txn = _ledger_net(["subcontract_receive"])
