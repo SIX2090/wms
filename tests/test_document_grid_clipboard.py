@@ -153,3 +153,43 @@ def test_material_api_by_codes_case_insensitive_lookup(bom_case):
     # 超 100 字符编码仍按规范返回 400
     resp_long = client.get('/material/api/by_codes?code=' + ('X' * 101))
     assert resp_long.status_code == 400
+
+
+def test_wps_context_menu_and_redundant_action_column_removed():
+    """全站单据右键菜单升级为 WPS 风格（支持一次上方/下方插入 N 行）并移除明细表冗余操作列。"""
+    grid_src = (ROOT / 'app/static/js/document-grid-clipboard.js').read_text(encoding='utf-8')
+    app_src = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    for marker in ('在上方插入行', '在下方插入行', 'doc-grid-context-count-input', 'internalClipboardText', 'insertRowsRelative'):
+        assert marker in grid_src, f'document-grid-clipboard.js 缺少 {marker}'
+    for marker in ('在上方插入行', '在下方插入行', 'wms-row-context-count-input', '保存当前新增行'):
+        assert marker in app_src, f'app.js 缺少 {marker}'
+
+    # 12 类可编辑单据模板 + 2 个独立 JS 均已移除明细表操作列
+    for rel in (
+        'app/templates/in_order_add.html',
+        'app/static/js/pages/in-order-add.js',
+        'app/templates/out_order_add.html',
+        'app/templates/document_table_form.html',
+        'app/templates/adjustment_add.html',
+        'app/templates/after_sale_out_add.html',
+        'app/templates/opening_stock.html',
+        'app/static/js/pages/opening-stock.js',
+        'app/templates/purchase_request_add.html',
+        'app/templates/purchase_order_add.html',
+        'app/templates/sales_order_add.html',
+        'app/templates/sales_order_edit.html',
+        'app/templates/subcontract_issue.html',
+        'app/templates/subcontract_receive.html',
+    ):
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        assert 'data-column-key="actions"' not in src, f'{rel} 仍残留明细表操作列 data-column-key="actions"'
+
+    # 3 类草稿可编辑详情页已移除冗余操作列并接入 insertAbove/insertBelow/saveInline
+    for rel in (
+        'app/templates/in_order_detail.html',
+        'app/templates/out_order_detail.html',
+        'app/templates/subcontract_detail.html',
+    ):
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        assert 'insertAbove:' in src and 'insertBelow:' in src and 'saveInline:' in src, f'{rel} 未接入 WPS 批量插行/保存动作'
+        assert 'data-column-key="action"' not in src and 'data-column-key="actions"' not in src, f'{rel} 仍残留操作列'

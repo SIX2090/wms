@@ -730,7 +730,6 @@ textarea.form-control {
                             <th data-column-key="contract_no" style="width: 140px;">合同编号<span class="col-resize"></span></th>
                             <th data-column-key="project_name" style="width: 180px;">工程名称<span class="col-resize"></span></th>
                             <th data-column-key="remark" style="width: 140px;">备注<span class="col-resize"></span></th>
-                            <th data-column-key="actions" class="action-col">操作<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody">
@@ -750,7 +749,6 @@ textarea.form-control {
                             <td data-column-key="contract_no"></td>
                             <td data-column-key="project_name"></td>
                             <td data-column-key="remark"></td>
-                            <td data-column-key="actions"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -934,10 +932,6 @@ function _initOutOrderRow(row, rowIndex) {
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50"></td>
         <td data-column-key="project_name"><input type="text" class="form-control line-project-name" maxlength="200"></td>
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
-        <td data-column-key="actions" class="action-col">
-            <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="insertRowBefore(this)" title="插入行"><i class="bi bi-plus-circle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)" title="删除行"><i class="bi bi-trash"></i></button>
-        </td>
     `;
     // P1-7：行级来源采购入库明细（隐藏字段），供保存时回传与编辑草稿时回填。
     if (isPurchaseReturn) {
@@ -1678,8 +1672,24 @@ document.addEventListener('DOMContentLoaded', function() {
             createRow: addNewRow,
             renumberRows,
             rowActions: {
-                add: function() { addRowAfterCurrent(); },
-                insert: function(row) { insertRowBefore(row); },
+                add: function(row) {
+                    const next = row && row.nextElementSibling ? row.nextElementSibling : null;
+                    return next ? insertRowBefore(next) : addNewRow();
+                },
+                insert: function(row) { return insertRowBefore(row); },
+                insertAbove: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const created = [];
+                    for (let i = 0; i < n; i++) created.push(insertRowBefore(row));
+                    return created;
+                },
+                insertBelow: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const next = row && row.nextElementSibling ? row.nextElementSibling : null;
+                    const created = [];
+                    for (let i = 0; i < n; i++) created.push(next ? insertRowBefore(next) : addNewRow());
+                    return created;
+                },
                 copy: function(row) { copyRowAfter(row); },
                 remove: function(row) { deleteRow(row); }
             },

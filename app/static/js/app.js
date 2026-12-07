@@ -3034,33 +3034,72 @@ function createDocumentNavigationGroup(module, isListPage) {
     return group;
 }
 
-// 单据明细表行操作菜单：增行、插行、复制行、删除行。
+// 单据明细表行操作菜单（详情页草稿态统一 WPS 风格：上方/下方一次插入 N 行、保存新增行、复制行、删除行）。
 window.WmsDetailRowActions = (function() {
     var configs = [];
     var activeContext = null;
     var menu = null;
-    var actions = [
-        { key: 'add', label: '增行', shortcut: 'Alt+1' },
-        { key: 'insert', label: '插行', shortcut: 'Alt+2' },
-        { key: 'copy', label: '复制行', shortcut: 'Alt+3' },
-        { key: 'remove', label: '删除行', shortcut: 'Alt+4' }
-    ];
+    var MAX_DETAIL_INSERT = 50;
+
+    function clampCount(raw) {
+        var n = parseInt(String(raw == null ? '1' : raw).trim(), 10);
+        if (!isFinite(n) || n < 1) return 1;
+        return Math.min(MAX_DETAIL_INSERT, n);
+    }
 
     function getMenu() {
         if (menu) return menu;
         menu = document.createElement('div');
         menu.className = 'wms-row-context-menu';
         menu.setAttribute('role', 'menu');
-        menu.innerHTML = actions.map(function(action) {
-            return '<button type="button" data-action="' + action.key + '">' +
-                '<span>' + action.label + '</span>' +
-                '<kbd>' + action.shortcut + '</kbd>' +
-                '</button>';
-        }).join('');
+        menu.style.minWidth = '226px';
+        menu.style.maxHeight = 'calc(100vh - 16px)';
+        menu.style.overflowY = 'auto';
+        menu.innerHTML =
+            '<button type="button" data-action="saveInline" class="doc-grid-context-success" style="display:none;"><span>保存当前新增行</span><kbd>Enter</kbd></button>' +
+            '<div class="doc-grid-context-sep" data-sep="saveInline" style="display:none;"></div>' +
+            '<div class="wms-row-context-count-row" data-count-action="insertAbove">' +
+                '<button type="button" class="wms-row-context-count-label" data-action="insertAbove">在上方插入行</button>' +
+                '<span class="wms-row-context-count-ctrl">' +
+                    '<input type="number" min="1" max="50" step="1" value="1" class="wms-row-context-count-input" title="输入插入行数（1-50），回车确认">' +
+                    '<button type="button" class="wms-row-context-count-confirm" data-action="insertAbove" title="确认在上方插入">✓</button>' +
+                '</span>' +
+            '</div>' +
+            '<div class="wms-row-context-count-row" data-count-action="insertBelow">' +
+                '<button type="button" class="wms-row-context-count-label" data-action="insertBelow">在下方插入行</button>' +
+                '<span class="wms-row-context-count-ctrl">' +
+                    '<input type="number" min="1" max="50" step="1" value="1" class="wms-row-context-count-input" title="输入插入行数（1-50），回车确认">' +
+                    '<button type="button" class="wms-row-context-count-confirm" data-action="insertBelow" title="确认在下方插入">✓</button>' +
+                '</span>' +
+            '</div>' +
+            '<div class="doc-grid-context-sep"></div>' +
+            '<button type="button" data-action="copy"><span>复制行</span><kbd>Alt+3</kbd></button>' +
+            '<button type="button" data-action="remove" class="doc-grid-context-danger"><span>删除行</span><kbd>Alt+4</kbd></button>';
         menu.addEventListener('click', function(event) {
+            if (event.target.closest('.wms-row-context-count-input')) {
+                event.stopPropagation();
+                return;
+            }
             var button = event.target.closest('button[data-action]');
             if (!button || button.disabled) return;
-            runAction(button.dataset.action);
+            var actionKey = button.dataset.action;
+            var countRow = button.closest('.wms-row-context-count-row');
+            var count = countRow ? clampCount(countRow.querySelector('.wms-row-context-count-input')?.value) : 1;
+            runAction(actionKey, count);
+        });
+        menu.querySelectorAll('.wms-row-context-count-input').forEach(function(inp) {
+            inp.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
+            inp.addEventListener('keydown', function(e) {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    var rowEl = inp.closest('.wms-row-context-count-row');
+                    runAction(rowEl ? rowEl.dataset.countAction : 'insertBelow', clampCount(inp.value));
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    hideMenu();
+                }
+            });
         });
         document.body.appendChild(menu);
         return menu;
@@ -3111,9 +3150,16 @@ window.WmsDetailRowActions = (function() {
 
     function actionEnabled(config, row, actionKey) {
         if (!isEditable(config)) return false;
-        if (actionKey === 'add') return typeof config.add === 'function';
+        if (actionKey === 'saveInline') {
+            return !!(row && row.classList && row.classList.contains('new-item-row') && typeof config.saveInline === 'function');
+        }
+        if (actionKey === 'add' || actionKey === 'insertBelow') {
+            return typeof config.insertBelow === 'function' || typeof config.add === 'function' || typeof config.insert === 'function';
+        }
+        if (actionKey === 'insert' || actionKey === 'insertAbove') {
+            return typeof config.insertAbove === 'function' || typeof config.insert === 'function' || typeof config.add === 'function';
+        }
         if (!row || rowIsEmpty(row)) return false;
-        if (actionKey === 'insert') return typeof config.insert === 'function';
         if (actionKey === 'copy') return typeof config.copy === 'function';
         if (actionKey === 'remove') return typeof config.remove === 'function';
         return false;
@@ -3123,19 +3169,27 @@ window.WmsDetailRowActions = (function() {
         if (!isEditable(config)) return;
         setActive(config, row);
         var menuEl = getMenu();
-        actions.forEach(function(action) {
-            var button = menuEl.querySelector('[data-action="' + action.key + '"]');
-            if (button) button.disabled = !actionEnabled(config, row, action.key);
+        var canSaveInline = actionEnabled(config, row, 'saveInline');
+        var saveBtn = menuEl.querySelector('[data-action="saveInline"]');
+        var saveSep = menuEl.querySelector('[data-sep="saveInline"]');
+        if (saveBtn) saveBtn.style.display = canSaveInline ? '' : 'none';
+        if (saveSep) saveSep.style.display = canSaveInline ? '' : 'none';
+        menuEl.querySelectorAll('.wms-row-context-count-input').forEach(function(inp) { inp.value = '1'; });
+        ['copy', 'remove'].forEach(function(key) {
+            var button = menuEl.querySelector('button[data-action="' + key + '"]');
+            if (button) button.disabled = !actionEnabled(config, row, key);
         });
         menuEl.style.left = x + 'px';
         menuEl.style.top = y + 'px';
         menuEl.classList.add('show');
 
         var rect = menuEl.getBoundingClientRect();
-        var nextLeft = Math.min(x, window.innerWidth - rect.width - 8);
-        var nextTop = Math.min(y, window.innerHeight - rect.height - 8);
-        menuEl.style.left = Math.max(8, nextLeft) + 'px';
-        menuEl.style.top = Math.max(8, nextTop) + 'px';
+        var nextLeft = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+        var nextTop = y;
+        if (nextTop + rect.height > window.innerHeight - 8) nextTop = Math.max(8, y - rect.height);
+        if (nextTop + rect.height > window.innerHeight - 8) nextTop = Math.max(8, window.innerHeight - rect.height - 8);
+        menuEl.style.left = nextLeft + 'px';
+        menuEl.style.top = nextTop + 'px';
     }
 
     function rowFromFocus(config) {
@@ -3163,17 +3217,40 @@ window.WmsDetailRowActions = (function() {
         return null;
     }
 
-    function runAction(actionKey) {
+    function runAction(actionKey, rawCount) {
         var context = currentContext();
         if (!context || !actionEnabled(context.config, context.row, actionKey)) {
             hideMenu();
             return;
         }
         hideMenu();
-        if (actionKey === 'add') context.config.add(context.row);
-        if (actionKey === 'insert') context.config.insert(context.row);
-        if (actionKey === 'copy') context.config.copy(context.row);
-        if (actionKey === 'remove') context.config.remove(context.row);
+        var count = clampCount(rawCount);
+        var cfg = context.config;
+        var row = context.row;
+        if (actionKey === 'saveInline' && typeof cfg.saveInline === 'function') {
+            cfg.saveInline(row);
+            return;
+        }
+        if (actionKey === 'insertAbove' || actionKey === 'insert') {
+            if (typeof cfg.insertAbove === 'function') cfg.insertAbove(row, count);
+            else if (typeof cfg.insert === 'function') { for (var i = 0; i < count; i++) cfg.insert(row); }
+            else if (typeof cfg.add === 'function') { for (var j = 0; j < count; j++) cfg.add(row); }
+            return;
+        }
+        if (actionKey === 'insertBelow' || actionKey === 'add') {
+            if (typeof cfg.insertBelow === 'function') cfg.insertBelow(row, count);
+            else {
+                var nextSibling = row ? row.nextElementSibling : null;
+                if (nextSibling && typeof cfg.insert === 'function') {
+                    for (var k = 0; k < count; k++) cfg.insert(nextSibling);
+                } else if (typeof cfg.add === 'function') {
+                    for (var m = 0; m < count; m++) cfg.add(row);
+                }
+            }
+            return;
+        }
+        if (actionKey === 'copy') cfg.copy(row);
+        if (actionKey === 'remove') cfg.remove(row);
     }
 
     function register(config) {

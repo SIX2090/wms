@@ -192,9 +192,6 @@
                         <th class="text-end">数量</th>
                         <th class="text-end">单价</th>
                         <th class="text-end">金额</th>
-                        {% if can_edit_products %}
-                        <th class="text-center" width="80">操作</th>
-                        {% endif %}
                     </tr>
                 </thead>
                 <tbody id="productTableBody">
@@ -207,17 +204,10 @@
                         <td class="text-end fw-medium product-qty-cell">{{ "%.2f"|format(item.quantity) }}</td>
                         <td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>
                         <td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>
-                        {% if can_edit_products %}
-                        <td class="text-center">
-                            <button class="btn btn-sm btn-outline-danger delProductBtn" data-id="{{ item.id }}" title="删除">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                        </td>
-                        {% endif %}
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ 8 if can_edit_products else 7 }}" class="empty-state">
+                        <td colspan="7" class="empty-state">
                             <i class="bi bi-inbox"></i>
                             <p>暂无委外产品</p>
                         </td>
@@ -231,9 +221,6 @@
                         <td class="text-end">合计：</td>
                         <td></td>
                         <td class="text-end fs-6">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
-                        {% if can_edit_products %}
-                        <td></td>
-                        {% endif %}
                     </tr>
                 </tfoot>
                 {% endif %}
@@ -873,6 +860,7 @@ function addInlineProductRow(beforeRow, data) {
     clearProductEmptyRow();
     const body = document.getElementById('productTableBody');
     const row = document.createElement('tr');
+    row.className = 'new-item-row';
     row.dataset.new = 'true';
     row.innerHTML =
         '<td class="text-center"><span class="row-num"></span></td>' +
@@ -881,11 +869,7 @@ function addInlineProductRow(beforeRow, data) {
         '<td><input class="form-control form-control-sm text-center inline-product-unit" readonly value="' + escapeHtml(data && data.unit) + '"></td>' +
         '<td><input type="number" class="form-control form-control-sm text-end inline-product-qty" min="0" step="0.01" value="' + escapeHtml(data && data.quantity || 1) + '"></td>' +
         '<td><input type="number" class="form-control form-control-sm text-end inline-product-price" readonly title="单价按物料档案带出" min="0" step="0.01" value=""></td>' +
-        '<td><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>' +
-        '<td class="text-center">' +
-            '<button type="button" class="btn btn-sm btn-outline-success saveInlineProductBtn" title="保存"><i class="bi bi-check2"></i></button> ' +
-            '<button type="button" class="btn btn-sm btn-outline-danger cancelInlineProductBtn" title="删除"><i class="bi bi-trash"></i></button>' +
-        '</td>';
+        '<td><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>';
     if (beforeRow) {
         body.insertBefore(row, beforeRow);
     } else {
@@ -923,14 +907,22 @@ function bindInlineProductRow(row) {
         }
     });
     qty.addEventListener('input', function() { calcInlineProductAmount(row); });
+    qty.addEventListener('keydown', function(event) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            saveInlineProductRow(row);
+        }
+    });
     price.addEventListener('input', function() { calcInlineProductAmount(row); });
-    row.querySelector('.saveInlineProductBtn').addEventListener('click', function() {
-        saveInlineProductRow(row);
-    });
-    row.querySelector('.cancelInlineProductBtn').addEventListener('click', function() {
-        row.remove();
-        renumberProductRows();
-    });
+    const saveBtn = row.querySelector('.saveInlineProductBtn');
+    if (saveBtn) saveBtn.addEventListener('click', function() { saveInlineProductRow(row); });
+    const cancelBtn = row.querySelector('.cancelInlineProductBtn');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', function() {
+            row.remove();
+            renumberProductRows();
+        });
+    }
 }
 
 function saveInlineProductRow(row) {
@@ -981,15 +973,30 @@ function readProductRowData(row) {
     };
 }
 
+function deleteSubcontractProductById(itemId) {
+    if (!itemId) return;
+    showConfirm('确定要删除该产品明细吗？', {title: '删除委外产品'}).then(function(confirmed) {
+        if (!confirmed) return;
+        WMS.api.postRaw('/subcontract/{{ order.id }}/item/' + itemId + '/delete')
+        .then(res => {
+            if (res.status === 'success') {
+                showToast('删除成功', 'success');
+                setTimeout(() => location.reload(), 600);
+            } else {
+                showToast(res.msg || '删除失败', 'danger');
+            }
+        }).catch(function(err) { showToast('删除失败：' + err.message, 'danger'); });
+    });
+}
+
 function deleteProductRow(row) {
     if (!row) return;
-    const inlineDelete = row.querySelector('.cancelInlineProductBtn');
-    if (inlineDelete) {
-        inlineDelete.click();
+    if (row.dataset.new === 'true' || row.classList.contains('new-item-row')) {
+        row.remove();
+        renumberProductRows();
         return;
     }
-    const button = row.querySelector('.delProductBtn');
-    if (button) button.click();
+    deleteSubcontractProductById(row.dataset.itemId);
 }
 
 // 初始化Excel导入导出
@@ -1011,8 +1018,18 @@ document.addEventListener('DOMContentLoaded', function() {
         tableSelector: '#productTable',
         rowSelector: '#productTableBody tr',
         editable: function() { return {{ can_edit_products|tojson }}; },
-        add: function() { addInlineProductRow(); },
+        add: function(row) { addInlineProductRow(row ? row.nextElementSibling : null); },
         insert: function(row) { addInlineProductRow(row); },
+        insertAbove: function(row, count) {
+            const n = Math.max(1, parseInt(count, 10) || 1);
+            for (let i = 0; i < n; i++) addInlineProductRow(row);
+        },
+        insertBelow: function(row, count) {
+            const n = Math.max(1, parseInt(count, 10) || 1);
+            const next = row ? row.nextElementSibling : null;
+            for (let i = 0; i < n; i++) addInlineProductRow(next);
+        },
+        saveInline: function(row) { saveInlineProductRow(row); },
         copy: function(row) { addInlineProductRow(row ? row.nextElementSibling : null, readProductRowData(row)); },
         remove: function(row) { deleteProductRow(row); }
     });
@@ -1045,19 +1062,7 @@ function addProductItem() {
 
 document.querySelectorAll('.delProductBtn').forEach(function(btn) {
     btn.addEventListener('click', function() {
-        const itemId = this.dataset.id;
-        showConfirm('确定要删除该产品明细吗？', {title: '删除委外产品'}).then(function(confirmed) {
-            if (!confirmed) return;
-            WMS.api.postRaw('/subcontract/{{ order.id }}/item/' + itemId + '/delete')
-            .then(res => {
-                if (res.status === 'success') {
-                    showToast('删除成功', 'success');
-                    setTimeout(() => location.reload(), 600);
-                } else {
-                    showToast(res.msg || '删除失败', 'danger');
-                }
-            }).catch(function(err) { showToast('删除失败：' + err.message, 'danger'); });
-        });
+        deleteSubcontractProductById(this.dataset.id);
     });
 });
 

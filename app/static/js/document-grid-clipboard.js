@@ -642,6 +642,8 @@
         const errorHighlightTimers = new Set();
         let statusBarEl = null;
         let contextMenuEl = null;
+        let internalClipboardText = '';
+        const MAX_INSERT_ROWS = 100;
         let fillHandleEl = null;
         let lastDragRectKey = '';
 
@@ -1581,6 +1583,7 @@
         async function copySelectionToClipboard() {
             const tsv = getSelectedTsv();
             if (!tsv) return false;
+            internalClipboardText = tsv;
             let ok = false;
             try {
                 if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
@@ -1589,9 +1592,9 @@
                 }
             } catch (_e) { ok = false; }
             if (!ok) ok = writeClipboardFallback(tsv);
-            if (ok) notify('已复制选中区域（可直接粘贴到 Excel 或其他单据）', 'success');
-            else notify('复制失败，请按 Ctrl+C 重试', 'warning');
-            return ok;
+            if (ok) notify('已复制选中区域（可直接右键粘贴，或粘贴到 Excel/其他单据）', 'success');
+            else notify('已暂存至表格剪贴板（可直接右键粘贴或按 Ctrl+C 复制到外部）', 'info');
+            return true;
         }
 
         function focusCell(rowIdx, colIdx, selectAll) {
@@ -1622,58 +1625,178 @@
             return -1;
         }
 
-        // -------------------- 5. 行级操作（右键菜单） --------------------
+        // -------------------- 5. 行级操作（WPS 风格批量插行 / 批量复制 / 兜底删除） --------------------
 
-        function insertRowRelative(refRow, offset) {
-            if (!isEnabled() || typeof config.createRow !== 'function') return;
+        function clampInsertCount(rawCount) {
+            const n = parseInt(String(rawCount == null ? '1' : rawCount).trim(), 10);
+            if (!Number.isFinite(n) || n < 1) return 1;
+            return Math.min(MAX_INSERT_ROWS, n);
+        }
+
+        function focusFirstEditableInRow(row) {
+            if (!row) return;
+            const target = row.querySelector('.material-code, .material-input, input:not([type="hidden"]):not([readonly]):not([disabled]), select:not([disabled])');
+            if (target && typeof target.focus === 'function') target.focus();
+        }
+
+        function insertRowRelative(refRow, offset, count) {
+            return insertRowsRelative(refRow, offset, count);
+        }
+
+        function insertRowsRelative(refRow, offset, rawCount) {
+            if (!isEnabled()) return [];
+            const count = clampInsertCount(rawCount);
+            const rowActions = config.rowActions || {};
+            const customBatch = offset === 0 ? rowActions.insertAbove : rowActions.insertBelow;
             const snapshot = captureSnapshot();
-            const newRow = config.createRow();
-            if (newRow && refRow) {
-                const target = offset === 0 ? refRow : refRow.nextElementSibling;
-                if (target && body.contains(target)) body.insertBefore(newRow, target);
+            let inserted = [];
+
+            if (typeof customBatch === 'function') {
+                const res = customBatch(refRow, count);
+                if (Array.isArray(res)) inserted = res;
+                else if (res) inserted = [res];
+                markFormDirty();
+                pushUndo(snapshot);
+                bumpRevision();
+                if (inserted[0]) focusFirstEditableInRow(inserted[0]);
+                notify((offset === 0 ? '已在上方插入 ' : '已在下方插入 ') + count + ' 行（可按 Ctrl+Z 撤销）', 'success');
+                return inserted;
             }
-            if (typeof config.renumberRows === 'function') config.renumberRows();
+
+            if (typeof config.createRow !== 'function') {
+                // 回退至老式单行 rowActions 回调循环（兼容仅传 rowActions 未传 createRow 的页面）
+                const fallbackFn = offset === 0 ? rowActions.insert : rowActions.add;
+                if (typeof fallbackFn !== 'function') return [];
+                for (let i = 0; i < count; i++) {
+                    const r = fallbackFn(refRow);
+                    if (r) inserted.push(r);
+                }
+                markFormDirty();
+                pushUndo(snapshot);
+                bumpRevision();
+                notify((offset === 0 ? '已在上方插入 ' : '已在下方插入 ') + count + ' 行（可按 Ctrl+Z 撤销）', 'success');
+                return inserted;
+            }
+
+            const anchorNode = refRow
+                ? (offset === 0 ? refRow : refRow.nextElementSibling)
+                : null;
+            table.dataset.detailSortSuspend = '1';
+            try {
+                for (let i = 0; i < count; i++) {
+                    const newRow = config.createRow();
+                    if (!newRow) break;
+                    if (anchorNode && body.contains(anchorNode)) {
+                        body.insertBefore(newRow, anchorNode);
+                    }
+                    inserted.push(newRow);
+                }
+                if (typeof config.renumberRows === 'function') config.renumberRows();
+            } finally {
+                delete table.dataset.detailSortSuspend;
+            }
+            if (!inserted.length) return [];
             markFormDirty();
             pushUndo(snapshot);
             bumpRevision();
+            focusFirstEditableInRow(inserted[0]);
+            notify((offset === 0 ? '已在上方插入 ' : '已在下方插入 ') + inserted.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
+            return inserted;
         }
 
         function duplicateRow(refRow) {
-            if (!isEnabled() || !refRow || typeof config.createRow !== 'function') return;
+            return duplicateRows(refRow ? [refRow] : []);
+        }
+
+        function duplicateRows(sourceRows) {
+            if (!isEnabled() || !Array.isArray(sourceRows) || !sourceRows.length) return [];
+            const rowActions = config.rowActions || {};
             const snapshot = captureSnapshot();
-            const newRow = config.createRow();
-            if (!newRow) return;
-            if (refRow.nextElementSibling) body.insertBefore(newRow, refRow.nextElementSibling);
-            const cols = getVisibleColumns(refRow);
-            const codeVal = readCellValue(refRow, { key: 'material_code' });
-            if (codeVal && typeof config.restoreMaterialCode === 'function') {
-                config.restoreMaterialCode(newRow, codeVal, { materialId: refRow.dataset ? refRow.dataset.materialId : '' });
+            const created = [];
+
+            if (sourceRows.length === 1 && typeof rowActions.copy === 'function') {
+                const res = rowActions.copy(sourceRows[0]);
+                if (res) created.push(res);
+                markFormDirty();
+                pushUndo(snapshot);
+                bumpRevision();
+                notify('已复制 1 行（可按 Ctrl+Z 撤销）', 'success');
+                return created;
             }
-            cols.forEach(col => {
-                if (col.readonly || col.key === 'material_code') return;
-                const refCell = getCell(refRow, col.key);
-                const refCtrl = getControl(refCell, col);
-                const cell = getCell(newRow, col.key);
-                const ctrl = getControl(cell, col);
-                if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
-                if (ctrl.tagName === 'SELECT' && refCtrl && refCtrl.tagName === 'SELECT') {
-                    ctrl.value = refCtrl.value;
-                    ctrl.dispatchEvent(new Event('change', { bubbles: true }));
-                } else if (ctrl.type === 'checkbox') {
-                    ctrl.checked = refCtrl ? !!refCtrl.checked : (readCellValue(refRow, col) === '是');
-                    ctrl.dispatchEvent(new Event('change', { bubbles: true }));
-                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
-                } else {
-                    ctrl.value = readCellValue(refRow, col);
-                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+
+            if (typeof config.createRow !== 'function') {
+                if (typeof rowActions.copy !== 'function') return [];
+                for (let i = sourceRows.length - 1; i >= 0; i--) {
+                    const res = rowActions.copy(sourceRows[i]);
+                    if (res) created.push(res);
                 }
-            });
-            if (typeof config.recalcRow === 'function') config.recalcRow(newRow);
-            if (typeof config.renumberRows === 'function') config.renumberRows();
-            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+                markFormDirty();
+                pushUndo(snapshot);
+                bumpRevision();
+                notify('已复制 ' + sourceRows.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
+                return created;
+            }
+
+            const lastSource = sourceRows[sourceRows.length - 1];
+            const insertAnchor = lastSource ? lastSource.nextElementSibling : null;
+            table.dataset.detailSortSuspend = '1';
+            try {
+                sourceRows.forEach(refRow => {
+                    const newRow = config.createRow();
+                    if (!newRow) return;
+                    if (insertAnchor && body.contains(insertAnchor)) {
+                        body.insertBefore(newRow, insertAnchor);
+                    }
+                    const cols = getVisibleColumns(refRow);
+                    const codeVal = readCellValue(refRow, { key: 'material_code' });
+                    if (codeVal && typeof config.restoreMaterialCode === 'function') {
+                        config.restoreMaterialCode(newRow, codeVal, { materialId: refRow.dataset ? refRow.dataset.materialId : '' });
+                    }
+                    cols.forEach(col => {
+                        if (col.readonly || col.key === 'material_code') return;
+                        const refCell = getCell(refRow, col.key);
+                        const refCtrl = getControl(refCell, col);
+                        const cell = getCell(newRow, col.key);
+                        const ctrl = getControl(cell, col);
+                        if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
+                        if (ctrl.tagName === 'SELECT' && refCtrl && refCtrl.tagName === 'SELECT') {
+                            ctrl.value = refCtrl.value;
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                        } else if (ctrl.type === 'checkbox') {
+                            ctrl.checked = refCtrl ? !!refCtrl.checked : (readCellValue(refRow, col) === '是');
+                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        } else {
+                            ctrl.value = readCellValue(refRow, col);
+                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    });
+                    if (typeof config.captureRowMeta === 'function' && typeof config.restoreRowMeta === 'function') {
+                        config.restoreRowMeta(newRow, config.captureRowMeta(refRow));
+                    }
+                    if (typeof config.recalcRow === 'function') config.recalcRow(newRow);
+                    created.push(newRow);
+                });
+                if (typeof config.renumberRows === 'function') config.renumberRows();
+                if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            } finally {
+                delete table.dataset.detailSortSuspend;
+            }
+            if (!created.length) return [];
             markFormDirty();
             pushUndo(snapshot);
             bumpRevision();
+            notify('已复制 ' + created.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
+            return created;
+        }
+
+        function ensureMinRowsAfterRemove() {
+            const minRows = Math.max(1, config.minRows || 1);
+            if (getRows().length < minRows && typeof config.createRow === 'function') {
+                while (getRows().length < minRows) config.createRow();
+                if (typeof config.renumberRows === 'function') config.renumberRows();
+                if (typeof config.recalcTotal === 'function') config.recalcTotal();
+            }
         }
 
         function deleteSelectedRows() {
@@ -1684,7 +1807,7 @@
             if (typeof config.canDeleteRow === 'function') {
                 const blocked = toDelete.find(r => !config.canDeleteRow(r));
                 if (blocked) {
-                    notify(config.blockedDeleteMessage || '选中行包含已建账或受保护记录，请使用行内或工具栏删除按钮按确认流程操作', 'warning');
+                    notify(config.blockedDeleteMessage || '选中行包含已建账或受保护记录，请单行右键「删除行」按确认流程操作', 'warning');
                     return;
                 }
             }
@@ -1692,6 +1815,7 @@
                 const snapshot = captureSnapshot();
                 const ok = config.deleteRows(toDelete, selectionRect);
                 if (ok !== false) {
+                    ensureMinRowsAfterRemove();
                     markFormDirty();
                     pushUndo(snapshot);
                     bumpRevision();
@@ -1702,10 +1826,7 @@
             }
             const snapshot = captureSnapshot();
             toDelete.forEach(r => r.remove());
-            const minRows = Math.max(1, config.minRows || 1);
-            while (getRows().length < minRows && typeof config.createRow === 'function') {
-                config.createRow();
-            }
+            ensureMinRowsAfterRemove();
             if (typeof config.renumberRows === 'function') config.renumberRows();
             if (typeof config.recalcTotal === 'function') config.recalcTotal();
             markFormDirty();
@@ -1713,6 +1834,23 @@
             bumpRevision();
             clearSelection();
             notify('已删除 ' + toDelete.length + ' 行（可按 Ctrl+Z 撤销）', 'info');
+        }
+
+        function fillDownFromCurrentRow() {
+            if (!selectionRect) return false;
+            if (selectionRect.rows >= 2) return fillSelection('down', false);
+            const rows = getRows();
+            if (rows.length <= selectionRect.r1 + 1) {
+                notify('当前已是最后一行，无需向下填充', 'info');
+                return false;
+            }
+            let targetEnd = selectionRect.r1;
+            for (let r = selectionRect.r1 + 1; r < rows.length; r++) {
+                if (isRowUsed(rows[r])) targetEnd = r;
+            }
+            if (targetEnd <= selectionRect.r1) targetEnd = rows.length - 1;
+            applyRectSelection(selectionRect.r1, selectionRect.c1, targetEnd, selectionRect.c2);
+            return fillSelection('down', false);
         }
 
         function showContextMenu(x, y, targetCell) {
@@ -1723,9 +1861,15 @@
             }
             const menu = doc.createElement('div');
             menu.className = 'doc-grid-context-menu';
+            const rows = getRows();
             const row = targetCell.closest('tr');
             const rowActions = config.rowActions || {};
             const selectedRowCount = selectionRect ? (selectionRect.r2 - selectionRect.r1 + 1) : 1;
+            const firstSelectedRow = selectionRect && rows[selectionRect.r1] ? rows[selectionRect.r1] : row;
+            const lastSelectedRow = selectionRect && rows[selectionRect.r2] ? rows[selectionRect.r2] : row;
+            const selectedRowList = selectionRect ? rows.slice(selectionRect.r1, selectionRect.r2 + 1) : (row ? [row] : []);
+            const canFillDownSingle = !!(selectionRect && rows.length > selectionRect.r1 + 1);
+
             const items = [
                 { label: '复制选区', shortcut: 'Ctrl+C', action: () => copySelectionToClipboard() },
                 {
@@ -1735,52 +1879,39 @@
                 {
                     label: '粘贴', shortcut: 'Ctrl+V',
                     action: async () => {
+                        let text = '';
                         try {
-                            if (!root.navigator?.clipboard?.readText) throw new Error('no-api');
-                            const text = await root.navigator.clipboard.readText();
+                            if (root.navigator?.clipboard?.readText) {
+                                text = await root.navigator.clipboard.readText();
+                            }
+                        } catch (_e) { text = ''; }
+                        if (!text && internalClipboardText) text = internalClipboardText;
+                        if (text) {
                             await executePaste(text, targetCell);
-                        } catch (_e) {
-                            notify('请直接按 Ctrl+V 粘贴（浏览器限制右键读取剪贴板）', 'info');
+                        } else {
+                            notify('请直接按 Ctrl+V 粘贴外部剪贴板内容（系统内复制后可直接右键粘贴）', 'info');
                         }
                     }
                 },
                 { sep: true },
-                { label: '向下填充', shortcut: 'Ctrl+D', disabled: !selectionRect || selectionRect.rows < 2, action: () => fillSelection('down', false) },
-                { label: '向右填充', shortcut: 'Ctrl+R', disabled: !selectionRect || selectionRect.cols < 2, action: () => fillSelection('right', false) },
-                { label: '清空选中单元格', shortcut: 'Delete', action: () => clearSelectedCells() },
-                { sep: true },
                 {
-                    label: '新增行', shortcut: 'Alt+1',
-                    action: () => {
-                        if (typeof rowActions.add === 'function') {
-                            const snapshot = captureSnapshot();
-                            rowActions.add(row);
-                            pushUndo(snapshot);
-                            bumpRevision();
-                        } else insertRowRelative(row, 1);
-                    }
+                    type: 'count',
+                    actionKey: 'insertAbove',
+                    label: '在上方插入行',
+                    defaultCount: selectedRowCount,
+                    action: (count) => insertRowsRelative(firstSelectedRow, 0, count)
                 },
                 {
-                    label: '插入行', shortcut: 'Alt+2',
-                    action: () => {
-                        if (typeof rowActions.insert === 'function') {
-                            const snapshot = captureSnapshot();
-                            rowActions.insert(row);
-                            pushUndo(snapshot);
-                            bumpRevision();
-                        } else insertRowRelative(row, 0);
-                    }
+                    type: 'count',
+                    actionKey: 'insertBelow',
+                    label: '在下方插入行',
+                    defaultCount: selectedRowCount,
+                    action: (count) => insertRowsRelative(lastSelectedRow, 1, count)
                 },
                 {
-                    label: '复制行', shortcut: 'Alt+3',
-                    action: () => {
-                        if (typeof rowActions.copy === 'function') {
-                            const snapshot = captureSnapshot();
-                            rowActions.copy(row);
-                            pushUndo(snapshot);
-                            bumpRevision();
-                        } else duplicateRow(row);
-                    }
+                    label: selectedRowCount > 1 ? ('复制选中 ' + selectedRowCount + ' 行') : '复制行',
+                    shortcut: selectedRowCount > 1 ? '' : 'Alt+3',
+                    action: () => duplicateRows(selectedRowList)
                 },
                 {
                     label: selectedRowCount > 1 ? ('删除选中 ' + selectedRowCount + ' 行') : '删除行',
@@ -1792,6 +1923,7 @@
                             const snapshot = canTrackUndo ? captureSnapshot() : null;
                             const beforeCount = getRows().length;
                             rowActions.remove(row);
+                            if (canTrackUndo) ensureMinRowsAfterRemove();
                             if (snapshot && getRows().length !== beforeCount) {
                                 pushUndo(snapshot);
                                 bumpRevision();
@@ -1802,6 +1934,14 @@
                     }
                 },
                 { sep: true },
+                {
+                    label: '向下填充', shortcut: 'Ctrl+D',
+                    disabled: !selectionRect || (selectionRect.rows < 2 && !canFillDownSingle),
+                    action: () => fillDownFromCurrentRow()
+                },
+                { label: '向右填充', shortcut: 'Ctrl+R', disabled: !selectionRect || selectionRect.cols < 2, action: () => fillSelection('right', false) },
+                { label: '清空选中单元格', shortcut: 'Delete', action: () => clearSelectedCells() },
+                { sep: true },
                 { label: '撤销', shortcut: 'Ctrl+Z', disabled: !undoStack.length, action: () => performUndo() },
                 { label: '重做', shortcut: 'Ctrl+Y', disabled: !redoStack.length, action: () => performRedo() }
             ];
@@ -1810,6 +1950,50 @@
                     const sep = doc.createElement('div');
                     sep.className = 'doc-grid-context-sep';
                     menu.appendChild(sep);
+                    return;
+                }
+                if (item.type === 'count') {
+                    const wrap = doc.createElement('div');
+                    wrap.className = 'doc-grid-context-count-row';
+                    wrap.dataset.action = item.actionKey;
+                    const labelBtn = doc.createElement('button');
+                    labelBtn.type = 'button';
+                    labelBtn.className = 'doc-grid-context-count-label';
+                    labelBtn.textContent = item.label;
+                    const ctrl = doc.createElement('span');
+                    ctrl.className = 'doc-grid-context-count-ctrl';
+                    const numInput = doc.createElement('input');
+                    numInput.type = 'number';
+                    numInput.min = '1';
+                    numInput.max = String(MAX_INSERT_ROWS);
+                    numInput.step = '1';
+                    numInput.value = String(clampInsertCount(item.defaultCount));
+                    numInput.className = 'doc-grid-context-count-input';
+                    numInput.title = '输入要插入的行数（1-' + MAX_INSERT_ROWS + '），回车确认';
+                    const okBtn = doc.createElement('button');
+                    okBtn.type = 'button';
+                    okBtn.className = 'doc-grid-context-count-confirm';
+                    okBtn.textContent = '✓';
+                    okBtn.title = '确认' + item.label;
+                    const runInsert = () => {
+                        const cnt = clampInsertCount(numInput.value);
+                        hideContextMenu();
+                        item.action(cnt);
+                    };
+                    labelBtn.addEventListener('click', runInsert);
+                    okBtn.addEventListener('click', runInsert);
+                    numInput.addEventListener('pointerdown', e => e.stopPropagation());
+                    numInput.addEventListener('click', e => e.stopPropagation());
+                    numInput.addEventListener('keydown', e => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') { e.preventDefault(); runInsert(); }
+                        else if (e.key === 'Escape') { e.preventDefault(); hideContextMenu(); }
+                    });
+                    ctrl.appendChild(numInput);
+                    ctrl.appendChild(okBtn);
+                    wrap.appendChild(labelBtn);
+                    wrap.appendChild(ctrl);
+                    menu.appendChild(wrap);
                     return;
                 }
                 const btn = doc.createElement('button');
@@ -1833,10 +2017,16 @@
             });
             doc.body.appendChild(menu);
             const rect = menu.getBoundingClientRect();
-            const left = Math.min(x, root.innerWidth - rect.width - 8);
-            const top = Math.min(y, root.innerHeight - rect.height - 8);
-            menu.style.left = Math.max(8, left) + 'px';
-            menu.style.top = Math.max(8, top) + 'px';
+            const vw = root.innerWidth || 1024;
+            const vh = root.innerHeight || 768;
+            const mw = rect.width || 236;
+            const mh = rect.height || 380;
+            const left = Math.max(8, Math.min(x, vw - mw - 8));
+            let top = y;
+            if (top + mh > vh - 8) top = Math.max(8, y - mh);
+            if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
             contextMenuEl = menu;
         }
 

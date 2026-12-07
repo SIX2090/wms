@@ -485,7 +485,6 @@ textarea.form-control {
                             <th style="width: 150px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
                             <th style="width: 180px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
                             <th style="width: 200px;" data-column-key="remark">备注<span class="col-resize"></span></th>
-                            <th class="action-col" data-column-key="actions">操作<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody">
@@ -494,7 +493,7 @@ textarea.form-control {
                         <tr class="total-row">
                             <td colspan="8" class="text-end"><strong>合计：</strong></td>
                             <td class="amount-col" data-column-key="estimated_amount"><strong id="totalAmount" class="total-amount">¥0.00</strong></td>
-                            <td colspan="5"></td>
+                            <td colspan="4"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -629,10 +628,6 @@ function addNewRow(insertBeforeRow = null, data = {}) {
         <td data-column-key="contract_no"><input type="text" class="form-control contract-no line-contract-no" maxlength="50" aria-label="合同编号" title="输入合同编号或工程名称搜索合同档案" autocomplete="off"></td>
         <td data-column-key="project_name"><input type="text" class="form-control project-name line-project-name" maxlength="200" aria-label="工程名称" readonly></td>
         <td data-column-key="remark"><input type="text" class="form-control line-remark" maxlength="200" aria-label="明细备注"></td>
-        <td class="action-col" data-column-key="actions">
-            <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="insertRowBefore(this)" title="插入行"><i class="bi bi-plus-circle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)" title="删除行"><i class="bi bi-trash"></i></button>
-        </td>
     `;
 
     if (insertBeforeRow) {
@@ -998,6 +993,9 @@ function selectSupplier(row, supplier) {
 
 function deleteRow(btn) {
     btn.closest('tr').remove();
+    if (!document.querySelectorAll('#materialTableBody tr').length) {
+        addNewRow();
+    }
     updateTotals();
     renumberRows();
 }
@@ -1338,11 +1336,26 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (supplierIdInput) supplierIdInput.value = meta.supplierId || '';
             },
             rowActions: {
-                add: function() {
-                    const row = addNewRow();
-                    row.querySelector('.material-code').focus();
+                add: function(row) {
+                    const next = row && row.nextElementSibling ? row.nextElementSibling : null;
+                    const created = addNewRow(next);
+                    created.querySelector('.material-code').focus();
+                    return created;
                 },
-                insert: function(row) { insertRowBefore(row); },
+                insert: function(row) { return insertRowBefore(row); },
+                insertAbove: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const created = [];
+                    for (let i = 0; i < n; i++) created.push(addNewRow(row));
+                    return created;
+                },
+                insertBelow: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const next = row && row.nextElementSibling ? row.nextElementSibling : null;
+                    const created = [];
+                    for (let i = 0; i < n; i++) created.push(addNewRow(next));
+                    return created;
+                },
                 copy: function(row) { copyRowAfter(row); },
                 remove: function(row) { deleteRow(row); }
             }

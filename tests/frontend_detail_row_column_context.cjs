@@ -116,6 +116,13 @@ function aligned(row) {
 }
 actions.add(); let added = tbody.children[0]; aligned(added);
 actions.insert(original); let inserted = tbody.children[tbody.children.indexOf(original) - 1]; aligned(inserted);
+const countBeforeBatch = tbody.children.length;
+actions.insertAbove(original, 2);
+assert.equal(tbody.children.length, countBeforeBatch + 2, 'WPS insertAbove inserts N rows');
+aligned(tbody.children[tbody.children.indexOf(original) - 1]);
+actions.insertBelow(original, 2);
+assert.equal(tbody.children.length, countBeforeBatch + 4, 'WPS insertBelow inserts N rows');
+aligned(original.nextElementSibling);
 if (p.customer) {
     const count = tbody.children.length; actions.copy(original);
     assert.equal(tbody.children.length, count, 'customer supplied line must not become ordinary inventory');
@@ -132,7 +139,7 @@ if (p.customer) {
     }
     actions.copy(copied); const second = copied.nextElementSibling; aligned(second);
     for (const [k, value] of Object.entries(fields)) assert.equal(second.querySelector('.material-' + k + '-field').value, value);
-    const button = second.querySelector('button'); ctx.saveInlineMaterialRow(button);
+    actions.saveInline(second);
     assert.equal(sent.length, 1); const body = sent[0].fields;
     assert.equal(body.material_code, 'M-01'); assert.equal(body.quantity, '2'); assert.equal(body.price, '0'); assert.equal(body.remark, '说明 & 中');
     assert.equal(body.contract_no, 'HT-01'); assert.equal(body.project_name, '工程一');

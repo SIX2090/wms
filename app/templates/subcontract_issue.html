@@ -217,7 +217,6 @@
                                     <th data-column-key="quantity">数量</th>
                                     <th data-column-key="unit">单位</th>
                                     <th data-column-key="remark">备注</th>
-                                    <th data-column-key="actions">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="itemTableBody">
@@ -236,7 +235,6 @@
                                         </select>
                                     </td>
                                     <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
-                                    <td data-column-key="actions"><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -311,7 +309,6 @@ function addItemRow() {
             </select>
         </td>
         <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
-        <td data-column-key="actions"><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeItemRow(this)">删除</button></td>
     </tr>`;
     $('#itemTableBody').append(row);
     bindMaterialInput($('#itemTableBody tr:last'));

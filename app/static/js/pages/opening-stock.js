@@ -76,7 +76,6 @@ function renderRows() {
             <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(amountOf(row), false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="${escapeHtml(row.remark || '')}" oninput="updateField(${index}, 'remark', this.value);"></td>
-            <td data-column-key="actions"><div class="action-cell"><button class="icon-btn" type="button" onclick="insertRowAfter(${index})" title="插入行"><i class="bi bi-plus-circle"></i></button><button class="icon-btn danger" type="button" onclick="deleteRow(${index})" title="${row.line_id ? '删除本行（已建账，将立即回冲库存）' : '删除本行（尚未保存）'}"><i class="bi bi-trash"></i></button></div></td>
         </tr>
     `).join('');
     syncCheckAllState();
@@ -457,14 +456,28 @@ function addRow() {
     scheduleDraftSave();
 }
 
-function insertRowAfter(index) {
-    rows.splice(index + 1, 0, emptyRow());
+function insertRowsAt(atIndex, count) {
+    const n = Math.max(1, Math.min(100, parseInt(count, 10) || 1));
+    const safeIdx = Math.max(0, Math.min(rows.length, Number.isInteger(atIndex) ? atIndex : rows.length));
+    const newRows = [];
+    const newFlags = [];
+    for (let i = 0; i < n; i++) {
+        newRows.push(emptyRow());
+        newFlags.push(false);
+    }
+    rows.splice(safeIdx, 0, ...newRows);
     // 勾选态按下标对齐：插入点之后的勾选要跟着行往后挪，否则会误勾到相邻行
-    selectedFlags.splice(index + 1, 0, false);
+    selectedFlags.splice(safeIdx, 0, ...newFlags);
     syncSelectedFlags(rows.length);
     renderRows();
     // P1-D：插行是用户意图 → 落草稿
     scheduleDraftSave();
+    const domRows = Array.from(document.querySelectorAll('#gridBody tr'));
+    return domRows.slice(safeIdx, safeIdx + n);
+}
+
+function insertRowAfter(index) {
+    return insertRowsAt(index + 1, 1);
 }
 
 // 行内删除图标：删除单行。
@@ -1326,7 +1339,6 @@ function appendOpeningRowInPlace() {
             <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(0, false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="" oninput="updateField(${index}, 'remark', this.value);"></td>
-            <td data-column-key="actions"><div class="action-cell"><button class="icon-btn" type="button" onclick="insertRowAfter(${index})" title="插入行"><i class="bi bi-plus-circle"></i></button><button class="icon-btn danger" type="button" onclick="deleteRow(${index})" title="删除本行（尚未保存）"><i class="bi bi-trash"></i></button></div></td>
         </tr>`;
     gridBody.insertAdjacentHTML('beforeend', html);
     syncCheckAllState();
@@ -1523,7 +1535,7 @@ function initOpeningStockDocumentGrid() {
             if (!Number.isInteger(idx) || !rows[idx] || !rows[idx].line_id) return false;
             return colDef.key === 'material_code' || colDef.key === 'warehouse';
         },
-        blockedDeleteMessage: '选中行包含已建账记录，请勾选后点击「删除选中行」或行内删除按钮按库存回冲确认流程操作',
+        blockedDeleteMessage: '选中行包含已建账记录，请单行右键「删除行」或勾选后点击「删除选中行」按库存回冲确认流程操作',
         deleteRows: function(trs) {
             const idxs = trs.map(tr => Number(tr.dataset.index)).filter(i => Number.isInteger(i) && i >= 0 && i < rows.length);
             if (!idxs.length) return false;
@@ -1532,11 +1544,23 @@ function initOpeningStockDocumentGrid() {
             return true;
         },
         rowActions: {
-            add: function() { addRow(); },
+            add: function(tr) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                if (Number.isInteger(idx) && idx >= 0) return insertRowsAt(idx + 1, 1);
+                return insertRowsAt(rows.length, 1);
+            },
             insert: function(tr) {
                 const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
-                if (Number.isInteger(idx) && idx >= 0) insertRowAfter(idx);
-                else addRow();
+                if (Number.isInteger(idx) && idx >= 0) return insertRowsAt(idx, 1);
+                return insertRowsAt(rows.length, 1);
+            },
+            insertAbove: function(tr, count) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                return insertRowsAt(Number.isInteger(idx) && idx >= 0 ? idx : 0, count);
+            },
+            insertBelow: function(tr, count) {
+                const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);
+                return insertRowsAt(Number.isInteger(idx) && idx >= 0 ? idx + 1 : rows.length, count);
             },
             copy: function(tr) {
                 const idx = Number(tr && tr.dataset ? tr.dataset.index : -1);

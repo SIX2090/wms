@@ -592,7 +592,6 @@ textarea.form-control {
                             <th data-column-key="contract_no" style="width: 140px;">合同编号<span class="col-resize"></span></th>
                             <th data-column-key="project_name" style="width: 180px;">工程名称<span class="col-resize"></span></th>
                             <th data-column-key="remark" style="width: 180px;">备注<span class="col-resize"></span></th>
-                            <th data-column-key="actions" class="action-col">操作<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody"></tbody>
@@ -614,7 +613,6 @@ textarea.form-control {
                             <td data-column-key="contract_no"></td>
                             <td data-column-key="project_name"></td>
                             <td data-column-key="remark"></td>
-                            <td data-column-key="actions"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -857,8 +855,7 @@ textarea.form-control {
             '<td data-column-key="serial_no"><input class="form-control serial-no" value="' + escAttr(existing.serial_no || '') + '"></td>' +
             '<td data-column-key="contract_no"><input class="form-control line-contract-no" maxlength="50" value="' + escAttr(existing.contract_no || '') + '"></td>' +
             '<td data-column-key="project_name"><input class="form-control line-project-name" maxlength="200" value="' + escAttr(existing.project_name || '') + '"></td>' +
-            '<td data-column-key="remark"><input class="form-control line-remark" value="' + escAttr(existing.remark || '') + '"></td>' +
-            '<td data-column-key="actions" class="action-col"><button type="button" class="btn btn-sm btn-outline-danger remove" title="删除"><i class="bi bi-trash"></i></button></td>';
+            '<td data-column-key="remark"><input class="form-control line-remark" value="' + escAttr(existing.remark || '') + '"></td>';
         body.appendChild(row);
 
         var codeInput = row.querySelector('.material-code');
@@ -874,7 +871,8 @@ textarea.form-control {
         });
         codeInput.addEventListener('keydown', function(event) { handleKeydown(event, row); });
         row.querySelectorAll('input').forEach(function(input) { input.addEventListener('input', recalc); });
-        row.querySelector('.remove').addEventListener('click', function() { row.remove(); renumber(); recalc(); });
+        var removeBtn = row.querySelector('.remove');
+        if (removeBtn) removeBtn.addEventListener('click', function() { row.remove(); renumber(); recalc(); });
 
         if (window.WMS && window.WMS.ContractAutocomplete) {
             window.WMS.ContractAutocomplete.bindRow(row);

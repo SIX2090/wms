@@ -339,7 +339,6 @@
                             <th style="width: 100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width: 100px;" class="amount-col" data-column-key="amount">金额<span class="col-resize"></span></th>
                             <th style="width: 140px;" data-column-key="remark">备注<span class="col-resize"></span></th>
-                            <th class="action-col" data-column-key="actions">操作<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody"></tbody>
@@ -347,7 +346,6 @@
                         <tr>
                             <td colspan="9" class="text-end"><strong>合计：</strong></td>
                             <td class="amount-col" data-column-key="amount"><strong id="totalAmount">¥0.00</strong></td>
-                            <td></td>
                             <td></td>
                         </tr>
                     </tfoot>
@@ -449,10 +447,6 @@ function addNewRow(insertBeforeRow = null, data = {}) {
         <td data-column-key="price"><input type="number" class="form-control material-price num-col" min="0" step="0.01"></td>
         <td class="amount-col" data-column-key="amount"><input type="text" class="form-control material-amount" readonly></td>
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
-        <td class="action-col" data-column-key="actions">
-            <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="insertRowBefore(this)" title="插入行"><i class="bi bi-plus-circle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)" title="删除行"><i class="bi bi-trash"></i></button>
-        </td>
     `;
     if (insertBeforeRow) {
         tbody.insertBefore(row, insertBeforeRow);

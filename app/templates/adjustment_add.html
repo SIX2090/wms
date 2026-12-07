@@ -349,9 +349,6 @@
                             <th style="width: 100px;" data-column-key="adjust_qty">调整数量<span class="col-resize"></span></th>
                             <th style="width: 120px;" data-column-key="location">库位<span class="col-resize"></span></th>
                             <th style="width: 220px;" data-column-key="reason">调整原因<span class="col-resize"></span></th>
-                            {% if not readonly %}
-                            <th class="action-col" data-column-key="actions">操作<span class="col-resize"></span></th>
-                            {% endif %}
                         </tr>
                     </thead>
                     <tbody id="adjustmentTableBody"></tbody>
@@ -359,7 +356,7 @@
                         <tr>
                             <td colspan="6" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="adjust_qty">0.00</td>
-                            <td colspan="{{ 3 if not readonly else 2 }}"></td>
+                            <td colspan="2"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -476,10 +473,6 @@ function createRow(item) {
         <td class="num-col" data-column-key="adjust_qty"><input type="number" class="adjust-qty" min="0" step="0.01" ${readonly ? 'readonly' : ''}></td>
         <td data-column-key="location"><input type="text" class="adjust-location" ${readonly ? 'readonly' : ''} {% if location_management_enabled %}required{% endif %}></td>
         <td data-column-key="reason"><input type="text" class="adjust-reason" ${readonly ? 'readonly' : ''}></td>
-        ${readonly ? '' : `<td class="action-col" data-column-key="actions">
-            <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="insertRowBefore(this)" title="插入行"><i class="bi bi-plus-circle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)" title="删除行"><i class="bi bi-trash"></i></button>
-        </td>`}
     `;
 
     if (item) {

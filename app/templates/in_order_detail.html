@@ -482,9 +482,6 @@
                         <th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colAmount" data-column-key="colAmount">金额</th>
                         <th class="resizable-th" data-col="colRemark" data-column-key="colRemark">备注</th>
                         <th class="text-center" width="80" data-col="label" data-column-key="label">标签</th>
-                        {% if editable_pending %}
-                        <th class="text-center" width="120" data-col="action" data-column-key="action">操作</th>
-                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -554,17 +551,10 @@
                                 <i class="bi bi-upc-scan"></i>
                             </button>
                         </td>
-                        {% if editable_pending %}
-                        <td class="text-center" data-column-key="action">
-                            <button class="toolbar-btn toolbar-btn-icon toolbar-btn-danger" data-id="{{ item.id }}" title="删除">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                        </td>
-                        {% endif %}
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ (23 if editable_pending else 21) + (1 if order.business_type == '其他入库' else 0) - (4 if order.business_type in ['产品入库', '销售退货入库'] else 0) }}" class="empty-state">
+                        <td colspan="{{ (22 if editable_pending else 21) + (1 if order.business_type == '其他入库' else 0) - (4 if order.business_type in ['产品入库', '销售退货入库'] else 0) }}" class="empty-state">
                             <i class="bi bi-inbox"></i>
                             <p>暂无明细{% if editable_pending %}，请添加物料{% endif %}</p>
                         </td>
@@ -600,9 +590,6 @@
                         <td class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount" data-total="amount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>
                         <td data-column-key="colRemark"></td>
                         <td data-column-key="label"></td>
-                        {% if editable_pending %}
-                        <td data-column-key="action"></td>
-                        {% endif %}
                     </tr>
                 </tfoot>
             </table>
@@ -1118,8 +1105,8 @@ function deleteDetailMaterialRow(row) {
 }
 
 function saveInlineMaterialRow(btn) {
-    const row = btn.closest('tr');
-    if (!row) return;
+    const row = btn && btn.tagName === 'TR' ? btn : (btn && btn.closest ? btn.closest('tr') : null);
+    if (!row || row.dataset.saving === '1') return;
     const code = (row.querySelector('.material-code-field')?.value || '').trim();
     const qty = parseFloat(row.querySelector('.material-qty-field')?.value);
     const price = parseFloat(row.querySelector('.material-price-field')?.value) || 0;
@@ -1132,7 +1119,8 @@ function saveInlineMaterialRow(btn) {
         showToast('请输入有效的数量', 'warning');
         return;
     }
-    btn.disabled = true;
+    row.dataset.saving = '1';
+    if (btn && btn.tagName === 'BUTTON') btn.disabled = true;
     const itemData = new FormData();
     itemData.append('box_no', row.querySelector('.material-box-no-field')?.value || '');
     itemData.append('material_code', code);
@@ -1150,12 +1138,14 @@ function saveInlineMaterialRow(btn) {
             showToast('添加成功', 'success');
             setTimeout(() => location.reload(), 500);
         } else {
-            btn.disabled = false;
+            delete row.dataset.saving;
+            if (btn && btn.tagName === 'BUTTON') btn.disabled = false;
             showToast(res.msg || '添加失败', 'danger');
         }
     })
     .catch(err => {
-        btn.disabled = false;
+        delete row.dataset.saving;
+        if (btn && btn.tagName === 'BUTTON') btn.disabled = false;
         showToast('添加失败：' + err.message, 'danger');
     });
 }
@@ -1209,14 +1199,6 @@ function addInlineMaterialRow(beforeRow) {
         <td data-column-key="colAmount"><input class="form-control material-amount-field text-end fw-bold text-danger" readonly></td>
         <td data-column-key="colRemark"><input class="form-control material-remark-field" type="text" maxlength="500"></td>
         <td data-column-key="label" class="text-center text-muted">-</td>
-        <td data-column-key="action" class="text-center">
-            <button type="button" class="toolbar-btn toolbar-btn-icon toolbar-btn-success" onclick="saveInlineMaterialRow(this)" title="保存">
-                <i class="bi bi-check-lg"></i>
-            </button>
-            <button type="button" class="toolbar-btn toolbar-btn-icon toolbar-btn-danger" onclick="removeInlineMaterialRow(this)" title="取消">
-                <i class="bi bi-x-lg"></i>
-            </button>
-        </td>
     `;
     // Column preferences can move and hide headers before a row is inserted.
     const cellsByKey = new Map(Array.from(row.children).map(function(cell) {
@@ -1241,6 +1223,17 @@ function addInlineMaterialRow(beforeRow) {
     bindMaterialQuickInput(codeInput);
     row.querySelector('.material-qty-field').addEventListener('input', function() { calcInlineRowAmount(row); });
     row.querySelector('.material-price-field').addEventListener('input', function() { calcInlineRowAmount(row); });
+    ['.material-qty-field', '.material-price-field', '.material-remark-field'].forEach(function(sel) {
+        const el = row.querySelector(sel);
+        if (el) {
+            el.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    saveInlineMaterialRow(row);
+                }
+            });
+        }
+    });
     renumberDetailRows();
     row.scrollIntoView({block: 'center', behavior: 'smooth'});
     codeInput.focus();
@@ -1646,8 +1639,18 @@ document.addEventListener('DOMContentLoaded', function() {
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
         editable: function() { return {{ (order.status == 'pending' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; },
-        add: function() { addInlineMaterialRow(); },
+        add: function(row) { addInlineMaterialRow(row ? row.nextElementSibling : undefined); },
         insert: function(row) { addInlineMaterialRow(row); },
+        insertAbove: function(row, count) {
+            const n = Math.max(1, parseInt(count, 10) || 1);
+            for (let i = 0; i < n; i++) addInlineMaterialRow(row);
+        },
+        insertBelow: function(row, count) {
+            const n = Math.max(1, parseInt(count, 10) || 1);
+            const next = row ? row.nextElementSibling : null;
+            for (let i = 0; i < n; i++) addInlineMaterialRow(next);
+        },
+        saveInline: function(row) { saveInlineMaterialRow(row); },
         copy: function(row) { copyDetailMaterialRow(row); },
         remove: function(row) { deleteDetailMaterialRow(row); }
     });

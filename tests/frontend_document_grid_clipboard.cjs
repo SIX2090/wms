@@ -543,7 +543,7 @@ async function runDomRuntimeTests() {
     assert.equal(instance.undo(), true);
     assert.equal(tbody.rows[0].querySelector('.material-qty').value, '12');
 
-    // G. 右键菜单防双弹冒泡 + 委托调用原单据新增行/插入行/复制行/删除行回调
+    // G. WPS 风格右键菜单：防双弹冒泡 + 上/下方一次插 N 行（一步 Ctrl+Z 撤销）+ 批量复制 + 最小行保底 + 内部剪贴板兜底 + 单行向下填充
     const rowActionCalls = [];
     const ctxInstance = grid.attach({
         document: doc,
@@ -553,9 +553,29 @@ async function runDomRuntimeTests() {
             { key: 'material_code', selector: '.material-code', label: '物料编码' },
             { key: 'quantity', selector: '.material-qty', label: '数量' }
         ],
+        createRow,
         rowActions: {
-            add: () => rowActionCalls.push('add'),
-            insert: () => rowActionCalls.push('insert'),
+            insertAbove: (row, count) => {
+                rowActionCalls.push('insertAbove:' + count);
+                const created = [];
+                for (let i = 0; i < count; i++) {
+                    const nr = createRow();
+                    tbody.insertBefore(nr, row);
+                    created.push(nr);
+                }
+                return created;
+            },
+            insertBelow: (row, count) => {
+                rowActionCalls.push('insertBelow:' + count);
+                const next = row && row.nextElementSibling ? row.nextElementSibling : null;
+                const created = [];
+                for (let i = 0; i < count; i++) {
+                    const nr = createRow();
+                    if (next) tbody.insertBefore(nr, next);
+                    created.push(nr);
+                }
+                return created;
+            },
             copy: () => rowActionCalls.push('copy'),
             remove: () => rowActionCalls.push('remove')
         }
@@ -567,20 +587,53 @@ async function runDomRuntimeTests() {
     assert.equal(ctxEv.defaultPrevented, true);
     assert.equal(ctxEv._stopped, true);
     assert.equal(docContextReceived, false);
-    const menuBtns = doc.body.querySelectorAll('.doc-grid-context-item');
-    const clickLabel = label => {
-        const btn = menuBtns.find(b => b.innerHTML.includes(label));
-        assert.ok(btn, '右键菜单应保留：' + label);
-        btn.dispatchEvent(makeEvent('click'));
-    };
-    clickLabel('新增行');
+    // G1a. 在上方插入 3 行并一步 Ctrl+Z 撤销恢复原行数
+    const beforeInsertCount = tbody.rows.length;
+    const aboveRow = doc.body.querySelectorAll('.doc-grid-context-count-row').find(el => el.dataset.action === 'insertAbove');
+    assert.ok(aboveRow, '右键菜单应包含「在上方插入行」微调控件');
+    const aboveInput = aboveRow.querySelector('.doc-grid-context-count-input');
+    aboveInput.value = '3';
+    aboveRow.querySelector('.doc-grid-context-count-confirm').dispatchEvent(makeEvent('click'));
+    assert.equal(tbody.rows.length, beforeInsertCount + 3);
+    assert.equal(ctxInstance.undo(), true);
+    assert.equal(tbody.rows.length, beforeInsertCount);
+    // G1b. 在下方插入 2 行（回车确认）
     tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
-    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('插入行')).dispatchEvent(makeEvent('click'));
+    const belowRow = doc.body.querySelectorAll('.doc-grid-context-count-row').find(el => el.dataset.action === 'insertBelow');
+    assert.ok(belowRow, '右键菜单应包含「在下方插入行」微调控件');
+    const belowInput = belowRow.querySelector('.doc-grid-context-count-input');
+    belowInput.value = '2';
+    belowInput.dispatchEvent(makeEvent('keydown', { key: 'Enter' }));
+    assert.equal(tbody.rows.length, beforeInsertCount + 2);
+    assert.equal(ctxInstance.undo(), true);
+    assert.equal(tbody.rows.length, beforeInsertCount);
+    // G1c. 复制行与删除行回调
     tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
     doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('复制行')).dispatchEvent(makeEvent('click'));
     tbody.rows[0].querySelector('td[data-column-key="material_code"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
     doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('删除行')).dispatchEvent(makeEvent('click'));
-    assert.deepEqual(rowActionCalls, ['add', 'insert', 'copy', 'remove']);
+    assert.deepEqual(rowActionCalls, ['insertAbove:3', 'insertBelow:2', 'copy', 'remove']);
+    // G1d. 系统剪贴板不可读时，右键「复制选区」→「粘贴」自动走应用内剪贴板兜底生效
+    const prevQtyRow1 = tbody.rows[1].querySelector('.material-qty').value;
+    tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('复制选区')).dispatchEvent(makeEvent('click'));
+    await new Promise(r => setTimeout(r, 10));
+    tbody.rows[1].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    tbody.rows[1].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('粘贴')).dispatchEvent(makeEvent('click'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(tbody.rows[1].querySelector('.material-qty').value, tbody.rows[0].querySelector('.material-qty').value);
+    tbody.rows[1].querySelector('.material-qty').value = prevQtyRow1;
+    // G1e. 单行选区右键菜单中「向下填充」处于可用状态，点击后填充到下方行
+    tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+    tbody.rows[0].querySelector('td[data-column-key="quantity"]').dispatchEvent(makeEvent('contextmenu', { clientX: 20, clientY: 20 }));
+    const fillDownBtn = doc.body.querySelectorAll('.doc-grid-context-item').find(b => b.innerHTML.includes('向下填充'));
+    assert.ok(fillDownBtn && !fillDownBtn.disabled, '单行选区非末行时「向下填充」应可用');
+    fillDownBtn.dispatchEvent(makeEvent('click'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(tbody.rows[1].querySelector('.material-qty').value, tbody.rows[0].querySelector('.material-qty').value);
+    assert.equal(ctxInstance.undo(), true);
     ctxInstance.destroy();
 
     // G2. 受保护行（如期初库存已建账行）严禁通过右键多行删除绕过确认流程

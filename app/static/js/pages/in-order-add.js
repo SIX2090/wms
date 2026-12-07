@@ -148,10 +148,6 @@ function populateMaterialRow(row, rowIndex) {
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50" autocomplete="off" placeholder=""></td>
         <td data-column-key="project_name"><input type="text" class="form-control line-project-name" maxlength="200" autocomplete="off" placeholder=""></td>
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
-        <td data-column-key="actions" class="action-col">
-            <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="insertRowBefore(this)" title="插入行"><i class="bi bi-plus-circle"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)" title="删除行"><i class="bi bi-trash"></i></button>
-        </td>
     `;
 
     row.querySelector('.material-code').addEventListener('input', function() {
@@ -473,7 +469,10 @@ function calcTotal() {
 }
 
 function deleteRow(btn) {
-    btn.closest('tr').remove();
+    const tr = btn && typeof btn.closest === 'function' ? btn.closest('tr') : btn;
+    if (tr) tr.remove();
+    const tbody = document.getElementById('materialTableBody');
+    if (tbody && tbody.rows.length < 1) addNewRow();
     renumberRows();
     calcTotal();
 }
@@ -1068,8 +1067,27 @@ document.addEventListener('DOMContentLoaded', function() {
             createRow: addNewRow,
             renumberRows,
             rowActions: {
-                add: function() { addRowAfterCurrent(); },
-                insert: function(row) { insertRowBefore(row); },
+                add: function(row) {
+                    const nextRow = row ? row.nextElementSibling : null;
+                    return nextRow ? insertRowBefore(nextRow) : addNewRow();
+                },
+                insert: function(row) { return insertRowBefore(row); },
+                insertAbove: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const created = [];
+                    for (let i = 0; i < n; i++) created.push(insertRowBefore(row));
+                    return created;
+                },
+                insertBelow: function(row, count) {
+                    const n = Math.max(1, parseInt(count, 10) || 1);
+                    const created = [];
+                    const anchor = row ? row.nextElementSibling : null;
+                    for (let i = 0; i < n; i++) {
+                        created.push(anchor ? insertRowBefore(anchor) : addNewRow());
+                    }
+                    renumberRows();
+                    return created;
+                },
                 copy: function(row) { copyRowAfter(row); },
                 remove: function(row) { deleteRow(row); }
             },
