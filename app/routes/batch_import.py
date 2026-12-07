@@ -189,9 +189,9 @@ def register_batch_import_routes(app):
                     col_map['contract_no'] = idx
                 elif '工程名称' in h:
                     col_map['project_name'] = idx
-                elif '物料编码' in h or (h == '编码' and 'material_code' not in col_map) or ('编码' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map):
+                elif ('物料编码' in h or '编码' in h) and ('物料编码' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map)):
                     col_map['material_code'] = idx
-                elif '物料名称' in h or (h == '名称' and 'material_name' not in col_map) or ('名称' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map):
+                elif ('物料名称' in h or '名称' in h) and ('物料名称' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map)):
                     col_map['material_name'] = idx
                 elif h == '规格' or '规格' in h:
                     col_map['spec'] = idx
@@ -568,9 +568,9 @@ def register_batch_import_routes(app):
                     col_map['customer'] = idx
                 elif '工程名称' in h:
                     col_map['project_name'] = idx
-                elif '物料编码' in h or (h == '编码' and 'material_code' not in col_map) or ('编码' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map):
+                elif ('物料编码' in h or '编码' in h) and ('物料编码' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '合同' not in h and 'material_code' not in col_map)):
                     col_map['material_code'] = idx
-                elif '物料名称' in h or (h == '名称' and 'material_name' not in col_map) or ('名称' in h and '仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map):
+                elif ('物料名称' in h or '名称' in h) and ('物料名称' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map)):
                     col_map['material_name'] = idx
                 elif h == '规格' or '规格' in h:
                     col_map['spec'] = idx

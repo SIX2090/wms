@@ -71,11 +71,13 @@
             <a href="{{ manager_path }}/{{ template.id }}/edit" class="btn btn-sm btn-outline-primary">在线编辑</a>
             <a href="{{ template.excel_template_path }}" class="btn btn-sm btn-outline-secondary" download>下载</a>
             {% endif %}
+            {% if current_user.is_authenticated and current_user.role in ('admin', 'warehouse') %}
             {% if not template.is_default %}
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>
             {% endif %}
             {% if not template.is_default or allow_delete_default %}
             <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteTemplate({{ template.id }})">删除</button>
+            {% endif %}
             {% endif %}
         </div>
     </article>
@@ -94,12 +96,14 @@
                 <label class="form-label" for="templateName">模板名称</label>
                 <input type="text" class="form-control" name="name" id="templateName" required>
             </div>
+            {% if current_user.is_authenticated and current_user.role in ('admin', 'warehouse') %}
             <div class="col-sm-4">
                 <div class="form-check mb-2">
                     <input type="checkbox" class="form-check-input" name="is_default" id="isDefault">
                     <label class="form-check-label" for="isDefault">设为默认模板</label>
                 </div>
             </div>
+            {% endif %}
         </div>
         <button type="button" class="upload-area" id="dropZone" onclick="document.getElementById('excelFile').click()"
                 ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)">

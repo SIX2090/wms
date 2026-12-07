@@ -38692,15 +38692,15 @@ def _sales_report_orders():
     required_wh, _ = _require_report_warehouse()
     if not required_wh:
         return []
-    query = SalesOrder.query.filter(SalesOrder.status != 'cancelled')
-    # AUD-007：销售执行与价格分析默认排除草稿订单（显式 status=all 或 status=draft 才包含草稿）
+    query = SalesOrder.query.filter(SalesOrder.status.is_distinct_from('cancelled'))
+    # AUD-007：销售执行与价格分析默认排除草稿订单（显式 status=all 或 status=draft 才包含草稿；兼容历史 NULL 状态）
     status_filter = (request.args.get('status') or '').strip().lower()
     if status_filter == 'draft':
         query = query.filter(SalesOrder.status == 'draft')
     elif status_filter and status_filter != 'all':
         query = query.filter(SalesOrder.status == status_filter)
     elif status_filter != 'all':
-        query = query.filter(SalesOrder.status != 'draft')
+        query = query.filter(SalesOrder.status.is_distinct_from('draft'))
     date_start = request.args.get('date_start') or ''
     date_end = request.args.get('date_end') or ''
     customer_id = request.args.get('customer_id', type=int)

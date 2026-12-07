@@ -482,7 +482,7 @@ def register_purchase_request_routes(app):
             return redirect(url_for('purchase_request_detail', id=id))
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         _loaded_ids = {m.id for m in materials}
-        _need_ids = {it.material_id for it in (req.items or []) if it.material_id and it.material_id not in _loaded_ids}
+        _need_ids = {it.material_id for it in (request_order.items or []) if it.material_id and it.material_id not in _loaded_ids}
         if _need_ids:
             materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
         units = Unit.query.all()

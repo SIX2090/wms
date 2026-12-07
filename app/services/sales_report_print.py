@@ -459,11 +459,8 @@ def sales_outflow_context():
         for item in oo.items or []:
             material = item.material
             qty_d = Decimal(str(item.quantity or 0))
-            price_d = Decimal(str(item.price or 0))
-            if item.amount is not None:
-                line_amount_d = Decimal(str(item.amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
-            else:
-                line_amount_d = Decimal(str(round_money_product(item.quantity or 0, item.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
+            line_amount = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
+            line_amount_d = Decimal(str(line_amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
             # 优先查行级 source_sales_order_item_id（跨单合并唯一权威），再回退整单按 material_id 查
             sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
             if sales_item is None and sales_item_map:
@@ -473,7 +470,6 @@ def sales_outflow_context():
             denom = Decimal('1') + tax_rate_d
             untaxed_d = (line_amount_d / denom).quantize(_Q2, rounding=ROUND_HALF_UP) if denom > 0 else line_amount_d
             tax_d = (line_amount_d - untaxed_d).quantize(_Q2, rounding=ROUND_HALF_UP)
-            line_amount = float(line_amount_d)
             untaxed_amount = float(untaxed_d)
             tax_amount = float(tax_d)
             rows.append({'out_date': oo.date, 'out_order_no': oo.order_no, 'out_order_id': oo.id, 'out_status': oo.status, 'customer': oo.customer or '', 'warehouse': oo.warehouse or '', 'material_code': material.code if material else '', 'material_name': material.name if material else '', 'spec': material.spec if material else '', 'unit': material.unit.name if material and material.unit else '', 'quantity': item.quantity or 0, 'price': item.price or 0, 'tax_rate': tax_rate, 'untaxed_amount': untaxed_amount, 'tax_amount': tax_amount, 'amount': line_amount, 'purpose': oo.purpose or '', 'remark': item.remark or oo.remark or ''})

@@ -72,7 +72,7 @@ def test_aud023_delete_row_shifts_below_merged_cells_accurately(tmp_path):
     assert out_ws['A4'].value == '下方合并文本'
 
 
-def test_aud023_template_editor_optimistic_lock_returns_409_and_writes_audit(isolated_app, tmp_path):
+def test_aud023_template_editor_optimistic_lock_returns_409_and_writes_audit(isolated_app, tmp_path, monkeypatch):
     """并发保存同一打印模板时，过期 expected_revision 返回 409，成功保存记录审计并更新 revision。"""
     app_mod = isolated_app
     db = app_mod.db
@@ -85,7 +85,8 @@ def test_aud023_template_editor_optimistic_lock_returns_409_and_writes_audit(iso
     db.session.add(admin)
     db.session.flush()
 
-    tpl_dir = Path(app_mod.app.root_path) / 'static' / 'uploads' / 'print_templates'
+    monkeypatch.setattr(app_mod.app, 'static_folder', str(tmp_path))
+    tpl_dir = tmp_path / 'uploads' / 'print_templates'
     tpl_dir.mkdir(parents=True, exist_ok=True)
     fd, raw_path = tempfile.mkstemp(prefix='test_aud023_', suffix='.xlsx', dir=str(tpl_dir))
     os.close(fd)
@@ -242,10 +243,10 @@ def test_aud025_033_034_frontend_contracts_and_dead_templates_removed():
     assert 'while (body.rows.length > savedRows.length)' in autosave_js
     # AUD-033: 拆分按钮组不加间距且外层容器不裁切下拉菜单
     assert 'inline-flex' in detail_css and 'overflow: visible' in detail_css
-    # AUD-033: 期初表格列数与表头一致
-    assert 'LOCATION_ENABLED ? 12 : 11' in opening_html
-    # AUD-033: 入库列表草稿编辑直达编辑页
-    assert '/in_order/add?order_id=' in in_order_html
+    # AUD-033: 期初表格列数与真实表头一致（13/12）
+    assert 'LOCATION_ENABLED ? 13 : 12' in opening_html
+    # AUD-033: 入库列表草稿编辑保留统一详情页与列表返回契约
+    assert 'title="编辑"' in in_order_html
     # AUD-034: 列拖拽 MutationObserver 防全子树风暴与重入锁
     assert 'subtree: false' in app_js and '_reordering' in app_js
     # AUD-023: 前端传递 expected_revision

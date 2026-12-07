@@ -862,7 +862,11 @@ def register_sales_routes(app):
         _loaded_ids = {m.id for m in materials}
         _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}
         if _need_ids:
-            materials.extend(Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(_need_ids)).all())
+            materials.extend(
+                Material.query.options(joinedload(Material.unit))
+                .filter(material_selectable_filter(False), Material.id.in_(_need_ids))
+                .all()
+            )
         material_list = [serialize_material_without_stock(m) for m in materials]
         # 已有明细项转 JSON 供前端回填
         existing_items = [{'line_id': item.id, 'amount': item.amount, 'tax_included_amount': item.tax_included_amount, 'untaxed_amount': item.untaxed_amount, 'tax_amount': item.tax_amount, 'code': item.material.code if item.material else '', 'material': serialize_material_without_stock(item.material) if item.material else None, 'quantity': item.quantity, 'price': item.price, 'tax_rate': item.tax_rate, 'batch_no': item.batch_no or '', 'serial_no': item.serial_no or '', 'remark': item.remark or '', 'contract_id': item.contract_id, 'contract_no': item.contract_no or order.contract_no or '', 'project_name': item.project_name or order.project_name or ''} for item in order.items]

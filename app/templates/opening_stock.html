@@ -296,7 +296,7 @@ const warehouseOptions = [
 // BUG-2026-09-16-011：库位管理开关（AGENTS.md 规则二）——开启时网格显示
 // 库位列且保存前必填校验；空态 colspan 随之 +1，避免列数对不上表头。
 const LOCATION_ENABLED = {{ 'true' if location_management_enabled else 'false' }};
-const GRID_COLSPAN = LOCATION_ENABLED ? 12 : 11;
+const GRID_COLSPAN = LOCATION_ENABLED ? 13 : 12;
 const existingRows = [
 {% if editing_doc %}
 {% for row in edit_rows %}

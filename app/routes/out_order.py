@@ -788,14 +788,6 @@ def register_out_order_routes(app):
         if not order_id:
             _mat_q = _mat_q.filter(Material.status != 'inactive')
         materials = _mat_q.order_by(Material.code.asc()).limit(500).all()
-        if order_id and prefill and prefill.get('items'):
-            _loaded_ids = {m.id for m in materials}
-            _need_codes = {it.get('code') for it in prefill['items'] if it.get('code')}
-            if _need_codes:
-                for _extra in Material.query.options(joinedload(Material.unit)).filter(Material.code.in_(_need_codes)).all():
-                    if _extra.id not in _loaded_ids:
-                        materials.append(_extra)
-                        _loaded_ids.add(_extra.id)
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
@@ -809,6 +801,11 @@ def register_out_order_routes(app):
                 abort(409, '只有反提交后的草稿领料单可以编辑')
             if _active_outbound_allocations(order).first():
                 return redirect(url_for('out_order_detail', id=order.id))
+            _loaded_ids = {m.id for m in materials}
+            for _it in (order.items or []):
+                if _it.material and _it.material.id not in _loaded_ids:
+                    materials.append(_it.material)
+                    _loaded_ids.add(_it.material.id)
         is_sale_order = order.business_type == '销售出库' if order else order_type in ('sale', 'sales')
         is_other_out = order.business_type == '其他出库' if order else order_type in ('other', 'other_out')
         # P1-7 / D-05 采购退货出库：type=purchase_return 进入；使用供应商选择器并关联来源采购入库单。
