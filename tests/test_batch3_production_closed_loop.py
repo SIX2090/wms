@@ -28,11 +28,13 @@ def test_calculate_bom_kitting(bom_case):
     from services.production_reconciliation import calculate_bom_kitting
 
     wh = Warehouse(code='W-KIT', name='齐套测试仓', status='active', is_default=True)
+    wh_other = Warehouse(code='W-KIT-2', name='齐套隔离副仓', status='active')
     cust = Customer(code='C-KIT', name='齐套占用客户')
-    db.session.add_all([wh, cust])
+    db.session.add_all([wh, wh_other, cust])
     db.session.flush()
 
     mat_a = db.session.get(Material, ids['material'])
+    mat_a.stock = 25.0
     mat_b = Material(code='B-M2', name='测试子件B', spec='S2', unit_id=ids['unit'], price=8, stock=20)
     db.session.add(mat_b)
     db.session.flush()
