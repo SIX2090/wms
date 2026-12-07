@@ -1711,9 +1711,9 @@
     function enterPreview() {
         exitEdit();
         const done = () => {
-            renderPreview();
             document.getElementById('editorArea').style.display = 'none';
             document.getElementById('previewArea').style.display = 'block';
+            renderPreview();
         };
         if (previewCtx) { done(); return; }
         WMS.api.get(PREVIEW_URL).then(function(res) {
@@ -1723,6 +1723,10 @@
             toast(escapeHtml(err.message || '预览数据加载失败'), 'error');
         });
     }
+    window.addEventListener('resize', () => {
+        const pa = document.getElementById('previewArea');
+        if (previewCtx && pa && pa.style.display === 'block') renderPreview();
+    });
     document.getElementById('btnPreview').onclick = enterPreview;
     document.getElementById('btnExitPreview').onclick = () => {
         document.getElementById('previewArea').style.display = 'none';
