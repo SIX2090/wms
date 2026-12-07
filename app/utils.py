@@ -769,6 +769,8 @@ def _looks_like_image(data: bytes) -> bool:
     """检查字节流首部是否匹配已知图片格式 magic bytes。"""
     if not data:
         return False
+    if data.startswith(b'BM') and len(data) >= 14:
+        return True
     for prefix in _IMAGE_MAGIC_PREFIXES:
         if data.startswith(prefix):
             # WEBP 需进一步确认 'WEBP' 标识在偏移 8 处
@@ -776,6 +778,20 @@ def _looks_like_image(data: bytes) -> bool:
                 return data[8:12] == b'WEBP'
             return True
     return False
+
+
+def is_valid_image_bytes(data: bytes) -> bool:
+    """校验上传字节流是否为真实可解码图片（魔数 + Pillow verify 双校验）。"""
+    if not data or not _looks_like_image(data):
+        return False
+    if Image is None:
+        return True
+    try:
+        with Image.open(BytesIO(data)) as img:
+            img.verify()
+        return True
+    except Exception:
+        return False
 
 
 # ==================== 权限装饰器 ====================
@@ -859,17 +875,14 @@ READ_ONLY_DENIED_PREFIXES = (
 READ_ONLY_DENY_MSG = '当前账号为只读权限，不能新增、修改或删除数据'
 
 # 这些端点在只读角色被拒时要放行，否则登录后连退出、刷新 CSRF 或改自己的密码都做不到。
-# 2026-12-07 用户拍板：允许系统内所有已登录用户在线编辑与管理 Excel 打印模板，
-# 故同步放行打印模板中心与在线编辑器相关端点；业务单据/库存/用户/系统设置写限制不变。
+# 2026-12-07 用户拍板（AUD-021）：保留系统内所有已登录用户在线编辑与新建/上传 Excel 打印模板；
+# 「设为默认模板」与「删除模板」收归 admin / warehouse，已从此白名单移除。
 READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS = frozenset({
     'static', 'login', 'logout', 'change_own_password', 'api_csrf_refresh', 'index', 'favicon',
     'print_templates', 'download_builtin_print_template', 'create_blank_print_template',
-    'upload_print_template', 'set_print_template_default', 'download_print_template',
-    'delete_print_template_center',
+    'upload_print_template', 'download_print_template',
     'in_order_print_template_list', 'add_in_order_print_template',
-    'set_default_in_order_print_template', 'delete_in_order_print_template',
     'out_order_print_template_list', 'add_out_order_print_template',
-    'set_default_out_order_print_template', 'delete_out_order_print_template',
     'global_print_template_editor_page', 'global_print_template_grid_read',
     'global_print_template_grid_write', 'global_print_template_preview_data',
     'in_order_print_template_editor_page', 'in_order_print_template_grid_read',

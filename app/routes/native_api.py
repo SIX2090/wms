@@ -4485,8 +4485,19 @@ def register_native_api_routes(app):
             return api_json_error('请求参数不合法', 400)
         text = req.text.strip()
 
+        # AUD-037：高危业务指令前置拦截（不耗 LLM、不回退本地执行）
+        from app import _ai_call_llm_intent, _ai_global_enabled, _ai_high_risk_denied_response
+        denied_resp = _ai_high_risk_denied_response(text)
+        if denied_resp is not None:
+            denied_body = denied_resp.get_json(silent=True) or {}
+            return api_json_success({
+                'action': 'reply',
+                'intent': 'high_risk_blocked',
+                'speak': str(denied_body.get('reply') or '该操作属于高危业务动作，请人工在单据页面核对执行。'),
+                'cards': [],
+            }, '高危指令已拦截')
+
         # LLM 不可用（未配置/总开关关闭）→ 明确告知 App 走本地兜底，不猜
-        from app import _ai_call_llm_intent, _ai_global_enabled
         if not _ai_global_enabled():
             return api_json_success({
                 'action': 'fallback_local',
@@ -4551,12 +4562,24 @@ def register_native_api_routes(app):
                 'speak': speak,
             }, speak or '导航指令')
 
-        # 无页面映射的 intent：执行后端意图拿 reply 文本（PC 同款），App 朗读/展示
-        # 注意 _ai_execute_intent 内部校验 Flask-Login current_user，需先绑定当前 Bearer 用户。
-        from flask_login import login_user
-        from app import _ai_execute_intent
+        # AUD-009 & AUD-037：无页面映射的 intent 执行前先拦截高危指令词；
+        # 仅在当前请求上下文绑定 g._login_user，绝不调 login_user(user) 签发全站 Web Session Cookie。
+        from flask import g
+        from app import _ai_execute_intent, _ai_high_risk_denied_response
+        denied_resp = _ai_high_risk_denied_response(text)
+        if denied_resp is not None:
+            denied_body = denied_resp.get_json(silent=True) or {}
+            return api_json_success({
+                'action': 'reply',
+                'intent': intent,
+                'speak': str(denied_body.get('reply') or '该操作属于高危业务动作，请人工在单据页面核对执行。'),
+                'cards': [],
+            }, '高危指令已拦截')
+        had_prev_login = hasattr(g, '_login_user')
+        prev_login_user = getattr(g, '_login_user', None)
         try:
-            login_user(user)
+            g._login_user = user
+            g._wms_bearer_user = user
             resp = _ai_execute_intent(text, intent_payload, context={
                 'page_url': '/mobile/voice', 'page_title': '语音助手',
             })
@@ -4579,6 +4602,11 @@ def register_native_api_routes(app):
                 }, '语音回复')
         except Exception:  # noqa: BLE001
             app.logger.exception('voice_intent execute failed')
+        finally:
+            if had_prev_login:
+                g._login_user = prev_login_user
+            elif hasattr(g, '_login_user'):
+                delattr(g, '_login_user')
 
         # 意图明确但执行失败/空回复：让 App 走本地兜底（例如建单动词命中）
         return api_json_success({
@@ -4644,13 +4672,11 @@ def register_native_api_routes(app):
         if not _mobile_capability_allowed(user, 'knowledge_base'):
             return api_json_error('当前账号没有权限使用 AI 助手', 403)
 
-        # PC 共用处理链依赖 flask-login 的 current_user（user_id 取历史归属、
-        # 部分意图按登录态取数据范围）。App 走 Bearer token 时 flask-login 不会
-        # 自动加载用户（login_manager 只配了 session user_loader），这里手动把
-        # Bearer 用户灌进本次请求上下文，保证与 PC web 行为一致。
-        from flask_login import login_user
-        login_user(user)
+        # AUD-009：仅在当前请求上下文绑定 g._login_user 供共用 AI 逻辑读取 current_user，
+        # 绝不调用 login_user(user) 向无状态 Bearer 响应注入 Web Session Cookie。
         from flask import g
+        g._login_user = user
+        g._wms_bearer_user = user
         g.ai_history_channel = 'mobile'
         g.ai_bound_conversation_id = None
         g.ai_requested_conversation_id = int(req.conversation_id) if req.conversation_id else None

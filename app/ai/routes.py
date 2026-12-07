@@ -379,6 +379,7 @@ def feedback_list():
 
 @ai_bp.post('/confirmations')
 @login_required
+@require_ai_role
 def confirmation_create():
     """创建高风险操作确认令牌。"""
     user_id = current_user.id if current_user.is_authenticated else 0
@@ -417,6 +418,7 @@ def confirmation_create():
 
 @ai_bp.get('/confirmations/<token>')
 @login_required
+@require_ai_role
 def confirmation_detail(token):
     """获取确认令牌的详细信息。"""
     user_id = current_user.id if current_user.is_authenticated else 0
@@ -444,6 +446,7 @@ def confirmation_detail(token):
 
 @ai_bp.post('/confirmations/<token>/confirm')
 @login_required
+@require_ai_role
 def confirmation_confirm(token):
     """确认令牌并标记为已使用。"""
     user_id = current_user.id if current_user.is_authenticated else 0
@@ -457,6 +460,7 @@ def confirmation_confirm(token):
 
 @ai_bp.post('/confirmations/<token>/revoke')
 @login_required
+@require_ai_role
 def confirmation_revoke(token):
     """撤销确认令牌。"""
     user_id = current_user.id if current_user.is_authenticated else 0

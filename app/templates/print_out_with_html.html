@@ -61,7 +61,7 @@
     </div>
 
     {% if rendered_content %}
-        {{ rendered_content|safe }}
+        {{ rendered_content }}
     {% else %}
         {% include 'print_out.html' %}
     {% endif %}

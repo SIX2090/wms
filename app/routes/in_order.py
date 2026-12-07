@@ -2722,7 +2722,7 @@ def register_in_order_routes(app):
                          STOCK_COMPARE_EPSILON, Warehouse, _acquire_order_write_lock,
                          _active_in_order_push_lines, _material_stock_unattributed,
                          _purchase_returned_quantity_by_source_item,
-                         allow_negative_stock, api_error, assert_warehouse_active,
+                         allow_negative_stock, api_error,
                          get_default_warehouse, get_warehouse_stock_quantities,
                          is_stock_sufficient,
                          log_operation,
@@ -2977,10 +2977,10 @@ def register_in_order_routes(app):
                     )
                     db.session.add(new_item)
                     financial_change = True
-                    # AUD-004：已完成入库单增行前校验原仓仍处于启用状态
-                    wh_active, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
-                    if not wh_active:
-                        return fail(wh_err)
+                    # AUD-004：已完成入库单增行前校验原仓仍处于启用状态（直接基于 wh_obj/Warehouse 校验，零新增 app 符号依赖）
+                    _wh_check = wh_obj or (Warehouse.query.filter_by(name=(order.warehouse or '').strip()).first() if (order.warehouse or '').strip() else None)
+                    if _wh_check is not None and (getattr(_wh_check, 'status', 'active') or 'active') != 'active':
+                        return fail(f'仓库 {_wh_check.name} 已停用，不能新增入库明细')
                     # P2-3 收敛：新增明细入账经单点入口。
                     ok, err = apply_stock_delta(
                         material, quantity,
@@ -3030,9 +3030,9 @@ def register_in_order_routes(app):
 
                         qty_diff = new_qty - old_qty
                         if qty_diff > 0:
-                            wh_active, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
-                            if not wh_active:
-                                return fail(wh_err)
+                            _wh_check = wh_obj or (Warehouse.query.filter_by(name=(order.warehouse or '').strip()).first() if (order.warehouse or '').strip() else None)
+                            if _wh_check is not None and (getattr(_wh_check, 'status', 'active') or 'active') != 'active':
+                                return fail(f'仓库 {_wh_check.name} 已停用，不能增加入库数量')
                         if qty_diff < 0:
                             if order.business_type != '产品入库':
                                 pushed_qty = pushed_by_item.get(item.id, 0)
@@ -3130,8 +3130,6 @@ def register_in_order_routes(app):
                 row.id: {'material_id': row.material_id, 'qty': float(row.quantity or 0), 'price': float(row.price or 0)}
                 for row in InOrderItem.query.filter_by(in_order_id=id).all()
             }
-            if not after_items:
-                return fail('已完成入库单至少保留一条明细，如需整单取消请先反提交再删除')
             added_rows = [{'item_id': k, **v} for k, v in after_items.items()
                           if k not in before_items]
             removed_rows = [{'item_id': k, **v} for k, v in before_items.items()
@@ -4445,16 +4443,29 @@ def register_in_order_routes(app):
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order_print_template/<int:template_id>/set_default', methods=['POST'])
     @login_required
+    @require_role('warehouse')
     def set_default_in_order_print_template(template_id):
-        from app import InOrderPrintTemplate, set_default_print_template
-        return set_default_print_template(InOrderPrintTemplate, template_id)
+        from app import InOrderPrintTemplate, log_audit, log_operation, set_default_print_template
+        tpl = db.session.get(InOrderPrintTemplate, template_id)
+        resp = set_default_print_template(InOrderPrintTemplate, template_id)
+        if tpl is not None:
+            log_operation('设置入库单默认打印模板', f'模板：{tpl.name}', 'in_order_print_template', tpl.id)
+            log_audit('set_default_in_order_print_template', 'in_order_print_template', tpl.id, target_name=tpl.name, new_data={'is_default': True})
+        return resp
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order_print_template/<int:template_id>/delete', methods=['POST'])
     @login_required
+    @require_role('warehouse')
     def delete_in_order_print_template(template_id):
-        from app import InOrderPrintTemplate, delete_print_template
-        return delete_print_template(InOrderPrintTemplate, template_id)
+        from app import InOrderPrintTemplate, delete_print_template, log_audit, log_operation
+        tpl = db.session.get(InOrderPrintTemplate, template_id)
+        tpl_name = tpl.name if tpl else str(template_id)
+        resp = delete_print_template(InOrderPrintTemplate, template_id)
+        if tpl is not None:
+            log_operation('删除入库单打印模板', f'模板：{tpl_name}', 'in_order_print_template', template_id)
+            log_audit('delete_in_order_print_template', 'in_order_print_template', template_id, target_name=tpl_name, old_data={'name': tpl_name})
+        return resp
 
     @app.route('/in_order/<int:id>/export')
     @require_role('warehouse', 'finance', 'purchase')

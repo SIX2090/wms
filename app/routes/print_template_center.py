@@ -236,6 +236,11 @@ def register_print_template_center_routes(app):
                 is_default=False)
             db.session.add(template)
             db.session.commit()
+            from app import log_audit, log_operation
+            log_operation('新建打印模板', f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
+            log_audit('create_print_template', 'print_template', template.id,
+                      target_name=template.name,
+                      new_data={'target_type': template.target_type, 'target_code': template.target_code, 'is_default': False})
             return redirect(f'/global_print_template/{template.id}/edit')
         except Exception:
             db.session.rollback()
@@ -266,16 +271,23 @@ def register_print_template_center_routes(app):
         if error:
             return jsonify({'status': 'error', 'msg': error}), 400
         upload.stream.seek(0)
-        from app import save_print_template_file
+        from app import save_print_template_file, log_audit, log_operation
+        from flask_login import current_user
         path = ''
         try:
             path = save_print_template_file(upload, 'global', app.static_folder)
-            is_default = request.form.get('is_default') == '1'
+            # AUD-021：仅 admin/warehouse 允许上传时直接设为默认模板
+            can_manage_default = getattr(current_user, 'role', None) in ('admin', 'warehouse')
+            is_default = (request.form.get('is_default') == '1') and can_manage_default
             if is_default:
                 model.query.filter_by(target_type=target_type, target_code=target_code, is_default=True).update({'is_default': False})
             template = model(name=name, target_type=target_type, target_code=target_code, template_type='excel', excel_template_path=path, is_default=is_default)
             db.session.add(template)
             db.session.commit()
+            log_operation('上传打印模板', f'{target_type}/{target_code}: {name} (默认={is_default})', 'print_template', template.id)
+            log_audit('upload_print_template', 'print_template', template.id,
+                      target_name=name,
+                      new_data={'target_type': target_type, 'target_code': target_code, 'is_default': is_default})
             return redirect(url_for('print_templates'))
         except Exception:
             db.session.rollback()
@@ -286,13 +298,26 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates/<int:template_id>/set_default', methods=['POST'])
     @login_required
     def set_print_template_default(template_id):
+        from flask_login import current_user
+        from app import log_audit, log_operation
+        if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
+            return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可设置默认打印模板'}), 403
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
+        old_default = model.query.filter_by(
+            target_type=template.target_type, target_code=template.target_code, is_default=True
+        ).first()
+        old_default_id = old_default.id if old_default else None
         model.query.filter_by(target_type=template.target_type, target_code=template.target_code, is_default=True).update({'is_default': False})
         template.is_default = True
         db.session.commit()
+        log_operation('设置默认打印模板', f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
+        log_audit('set_default_print_template', 'print_template', template.id,
+                  target_name=template.name,
+                  old_data={'default_template_id': old_default_id},
+                  new_data={'default_template_id': template.id, 'target_type': template.target_type, 'target_code': template.target_code})
         return jsonify({'status': 'success'})
 
     @app.route('/print_templates/<int:template_id>/download')
@@ -311,11 +336,20 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates/<int:template_id>/delete', methods=['POST'])
     @login_required
     def delete_print_template_center(template_id):
+        from flask_login import current_user
+        from app import log_audit, log_operation
+        if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
+            return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可删除打印模板'}), 403
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
         path = template.excel_template_path
+        tpl_meta = {
+            'id': template.id, 'name': template.name,
+            'target_type': template.target_type, 'target_code': template.target_code,
+            'is_default': bool(template.is_default),
+        }
         try:
             db.session.delete(template)
             db.session.commit()
@@ -324,4 +358,7 @@ def register_print_template_center_routes(app):
             app.logger.exception('打印模板删除失败')
             return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
         _discard_unreferenced_template_file(path, app.static_folder)
+        log_operation('删除打印模板', f'{tpl_meta["target_type"]}/{tpl_meta["target_code"]}: {tpl_meta["name"]}', 'print_template', tpl_meta['id'])
+        log_audit('delete_print_template', 'print_template', tpl_meta['id'],
+                  target_name=tpl_meta['name'], old_data=tpl_meta, new_data=None)
         return jsonify({'status': 'success'})

@@ -2369,16 +2369,29 @@ def register_out_order_routes(app):
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order_print_template/<int:template_id>/set_default', methods=['POST'])
     @login_required
+    @require_role('warehouse')
     def set_default_out_order_print_template(template_id):
-        from app import OutOrderPrintTemplate, set_default_print_template
-        return set_default_print_template(OutOrderPrintTemplate, template_id)
+        from app import OutOrderPrintTemplate, log_audit, log_operation, set_default_print_template
+        tpl = db.session.get(OutOrderPrintTemplate, template_id)
+        resp = set_default_print_template(OutOrderPrintTemplate, template_id)
+        if tpl is not None:
+            log_operation('设置出库单默认打印模板', f'模板：{tpl.name}', 'out_order_print_template', tpl.id)
+            log_audit('set_default_out_order_print_template', 'out_order_print_template', tpl.id, target_name=tpl.name, new_data={'is_default': True})
+        return resp
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order_print_template/<int:template_id>/delete', methods=['POST'])
     @login_required
+    @require_role('warehouse')
     def delete_out_order_print_template(template_id):
-        from app import OutOrderPrintTemplate, delete_print_template
-        return delete_print_template(OutOrderPrintTemplate, template_id)
+        from app import OutOrderPrintTemplate, delete_print_template, log_audit, log_operation
+        tpl = db.session.get(OutOrderPrintTemplate, template_id)
+        tpl_name = tpl.name if tpl else str(template_id)
+        resp = delete_print_template(OutOrderPrintTemplate, template_id)
+        if tpl is not None:
+            log_operation('删除出库单打印模板', f'模板：{tpl_name}', 'out_order_print_template', template_id)
+            log_audit('delete_out_order_print_template', 'out_order_print_template', template_id, target_name=tpl_name, old_data={'name': tpl_name})
+        return resp
 
     @app.route('/out_order/export')
     @require_role('warehouse', 'finance', 'sales', 'purchase')

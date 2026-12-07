@@ -133,24 +133,59 @@ def _embed_placeholder_image(ws, row, col, kind, data, fallback_text):
         ws.row_dimensions[row].height = 40 if kind == 'barcode' else 58
 
 
+_MAX_UPLOAD_RAW_BYTES = 10 * 1024 * 1024
+_MAX_ZIP_ENTRIES = 500
+_FORMULA_TRIGGER_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def sanitize_excel_text(value: str) -> str:
+    """AUD-021：防止业务数据以 =/+/-/@/Tab/CR 开头导出到 Excel 触发公式注入。"""
+    if not isinstance(value, str) or not value:
+        return value
+    if value[0] in _FORMULA_TRIGGER_PREFIXES:
+        return "'" + value
+    return value
+
+
 def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -> str:
     """校验上传的打印模板原始字节，返回错误信息；合法则返回空串。
 
-    覆盖三类问题：
+    覆盖五类问题（含 AUD-021 安全加固）：
     - 损坏/非 xlsx（openpyxl 打开失败或解压非法）→ 明确报错而非运行时失败
-    - 超大文件 / zip 解压炸弹（解压后体积超限）→ 拒绝
+    - 原始文件 > 10MB / ZIP 条目 > 500 / 流式真实解压字节超 50MB（防伪造 file_size 的 ZIP 炸弹）→ 拒绝
+    - 包含宏（vbaProject）或外部链接（externalLinks/）→ 拒绝
     - 模板里含引擎不支持的 {占位符} → 拒绝，避免打印时静默输出原文
     """
     if not raw:
         return '打印模板文件为空'
+    if len(raw) > _MAX_UPLOAD_RAW_BYTES:
+        return '打印模板文件不能超过 10MB'
     try:
-        zf = zipfile.ZipFile(io.BytesIO(raw))
-        total = sum(i.file_size for i in zf.infolist())
-        zf.close()
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                return '打印模板结构过于复杂，请精简后重新上传'
+            declared_total = 0
+            actual_total = 0
+            for info in infos:
+                lower_name = (info.filename or '').replace('\\', '/').lower()
+                if 'vbaproject' in lower_name or lower_name.endswith('.bin') and 'vba' in lower_name:
+                    return '安全限制：打印模板禁止包含 VBA 宏（请另存为无宏 .xlsx）'
+                if 'externallinks/' in lower_name or 'externallink' in lower_name:
+                    return '安全限制：打印模板禁止包含外部工作簿链接'
+                declared_total += info.file_size
+                if declared_total > _MAX_UNCOMPRESSED_BYTES:
+                    return '打印模板文件解压后过大，请压缩后重新上传'
+                with zf.open(info, 'r') as entry:
+                    while True:
+                        chunk = entry.read(65536)
+                        if not chunk:
+                            break
+                        actual_total += len(chunk)
+                        if actual_total > _MAX_UNCOMPRESSED_BYTES:
+                            return '打印模板文件解压后过大，请压缩后重新上传'
     except zipfile.BadZipFile:
         return '不是有效的 Excel 文件（仅支持 .xlsx）'
-    if total > _MAX_UNCOMPRESSED_BYTES:
-        return '打印模板文件解压后过大，请压缩后重新上传'
     try:
         workbook = load_workbook(io.BytesIO(raw), read_only=False)
     except zipfile.BadZipFile:
@@ -175,10 +210,10 @@ def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -
 
 
 def template_file_abspath(excel_template_path, static_folder):
-    """把模板记录的 excel_template_path（静态 URL）解析为绝对文件路径。"""
-    if not excel_template_path:
+    """把模板记录的 excel_template_path（静态 URL）解析为绝对文件路径（AUD-021 路径越界防护）。"""
+    if not excel_template_path or not static_folder:
         return None
-    p = excel_template_path.replace('\\', '/')
+    p = str(excel_template_path).replace('\\', '/')
     if p.startswith('/static/'):
         rel = p[len('/static/'):]
     elif p.startswith('uploads/'):
@@ -186,7 +221,14 @@ def template_file_abspath(excel_template_path, static_folder):
     else:
         # 历史/兜底：仅保留文件名放入 uploads/print_templates
         rel = os.path.join('uploads', 'print_templates', os.path.basename(p))
-    return os.path.join(static_folder, rel)
+    base_real = os.path.realpath(static_folder)
+    candidate_real = os.path.realpath(os.path.join(base_real, rel))
+    try:
+        if os.path.commonpath([base_real, candidate_real]) != base_real:
+            return None
+    except ValueError:
+        return None
+    return candidate_real
 
 
 def _num(value):
@@ -201,16 +243,14 @@ def _fmt(value):
         return ''
     if isinstance(value, bool):
         return '是' if value else '否'
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (int, float)):
         # 保留数值，供 Excel 计算与对齐
         return value
     if isinstance(value, datetime):
         return value.strftime('%Y-%m-%d %H:%M')
     if hasattr(value, 'strftime'):
         return value.strftime('%Y-%m-%d')
-    return str(value)
+    return sanitize_excel_text(str(value))
 
 
 def _resolve_path(obj, parts):

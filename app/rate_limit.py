@@ -16,6 +16,7 @@ from collections import deque
 
 _LOCK = threading.Lock()
 _BUCKETS: "dict[str, deque]" = {}
+_MAX_BUCKETS = 10000
 
 CRASH_REPORT_WINDOW_SECONDS = 60
 _CRASH_REPORT_IP_LIMIT = 10
@@ -29,6 +30,25 @@ def _prune(bucket: deque, cutoff: float) -> None:
         bucket.popleft()
 
 
+def _evict_if_oversized(cutoff: float) -> None:
+    """AUD-031：回收空桶与过期桶，并在键数超上限时淘汰最老键，防止内存无限增长。"""
+    if len(_BUCKETS) <= _MAX_BUCKETS:
+        return
+    expired_keys = []
+    for k, b in list(_BUCKETS.items()):
+        _prune(b, cutoff)
+        if not b:
+            expired_keys.append(k)
+    for k in expired_keys:
+        _BUCKETS.pop(k, None)
+    if len(_BUCKETS) > _MAX_BUCKETS:
+        # 按最新时间戳升序淘汰最旧桶，回落至上限 80%
+        target_remove = len(_BUCKETS) - int(_MAX_BUCKETS * 0.8)
+        oldest = sorted(_BUCKETS.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:target_remove]
+        for k, _ in oldest:
+            _BUCKETS.pop(k, None)
+
+
 def is_rate_limited(key: str, limit: int, window_seconds: float, now: float | None = None) -> bool:
     """当前窗口内该 key 的事件数是否已达上限（只读，不记录）。"""
     if limit <= 0:
@@ -39,15 +59,23 @@ def is_rate_limited(key: str, limit: int, window_seconds: float, now: float | No
         if not bucket:
             return False
         _prune(bucket, ts - window_seconds)
+        if not bucket:
+            _BUCKETS.pop(key, None)
+            return False
         return len(bucket) >= limit
 
 
 def record_failure(key: str, window_seconds: float, now: float | None = None) -> int:
     """记录一次事件，返回窗口内累计事件数。"""
     ts = time.monotonic() if now is None else now
+    cutoff = ts - window_seconds
     with _LOCK:
-        bucket = _BUCKETS.setdefault(key, deque())
-        _prune(bucket, ts - window_seconds)
+        bucket = _BUCKETS.get(key)
+        if bucket is None:
+            _evict_if_oversized(cutoff)
+            bucket = deque()
+            _BUCKETS[key] = bucket
+        _prune(bucket, cutoff)
         bucket.append(ts)
         return len(bucket)
 

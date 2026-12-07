@@ -48,6 +48,7 @@ def _reset_db():
 
 
 def _seed_admin():
+    from models import Warehouse
     user = User(
         username="admin",
         password_hash=generate_password_hash("admin"),
@@ -55,6 +56,8 @@ def _seed_admin():
         must_change_password=False,
     )
     db.session.add(user)
+    if not Warehouse.query.filter_by(is_default=True).first():
+        db.session.add(Warehouse(code="WH-DEF", name="主仓", status="active", is_default=True))
     db.session.commit()
 
 

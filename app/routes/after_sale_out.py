@@ -311,8 +311,7 @@ def register_after_sale_out_routes(app):
             order_date = parse_date_value(data.get('date'), date.today())
             if not order_date:
                 return api_error('日期格式不正确，请重新选择日期')
-            from app import is_future_date
-            if is_future_date(order_date):
+            if order_date > date.today():
                 return api_error('出库日期不能晚于今天')
             customer = (data.get('customer') or '').strip()
             contact = (data.get('contact') or '').strip()
@@ -527,8 +526,8 @@ def register_after_sale_out_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该售后出库单状态已变化，不能重复完成'}), 409
             order = locked
-            from app import is_future_date
-            if is_future_date(order.date):
+            from datetime import date as _today_date
+            if order.date and order.date > _today_date.today():
                 db.session.rollback()
                 return api_error('出库日期不能晚于今天')
 

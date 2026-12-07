@@ -30,6 +30,25 @@ from doc_print_excel import (
     render_doc_excel_print,
 )
 from routes.purchase_order import purchase_order_read_required
+from utils import require_role
+
+# AUD-010：单据动态 Excel 打印与预览统一按业务域分配最小读角色映射
+DOC_PRINT_ROLE_MAP = {
+    'bom': ('production', 'warehouse', 'finance'),
+    'opening_stock': ('warehouse', 'finance'),
+    'purchase_request': ('purchase', 'warehouse', 'finance'),
+    'check': ('warehouse', 'finance'),
+    'transfer': ('warehouse', 'finance'),
+    'requisition': ('production', 'warehouse', 'finance'),
+    'sales_order': ('sales', 'warehouse', 'finance'),
+    'adjustment': ('warehouse', 'finance'),
+    'subcontract': ('production', 'warehouse', 'finance'),
+    'subcontract_issue': ('production', 'warehouse', 'finance'),
+    'subcontract_receive': ('production', 'warehouse', 'finance'),
+    'after_sale_out': ('sales', 'warehouse', 'finance'),
+    'in_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
+    'out_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
+}
 
 # target_code → (URL 前缀, app 模块中的模型名)
 _DOC_ROUTE_MODELS = {
@@ -90,10 +109,13 @@ def register_doc_print_excel_routes(app):
     from routes.document_print import register_document_print_routes
     register_document_print_routes(app)
     for target_code, (prefix, model_name) in _DOC_ROUTE_MODELS.items():
-        view = login_required(_make_doc_print_excel_view(
-            app, target_code, model_name))
+        view = _make_doc_print_excel_view(app, target_code, model_name)
         if target_code == 'purchase_order':
             view = purchase_order_read_required(view)
+        else:
+            roles = DOC_PRINT_ROLE_MAP.get(target_code, ('warehouse', 'finance'))
+            view = require_role(*roles)(view)
+        view = login_required(view)
         app.add_url_rule(
             f'/{prefix}/<int:id>/print_excel',
             endpoint=f'doc_print_excel_{target_code}',

@@ -212,9 +212,8 @@ def register_requisition_routes(app):
                     db.session.add(requisition)
 
             requisition.req_no = req_no
-            from app import is_future_date
             parsed_req_date = _parse_form_date(data.get('date'), requisition.date if order_id else date.today())
-            if is_future_date(parsed_req_date):
+            if parsed_req_date and parsed_req_date > date.today():
                 db.session.rollback()
                 return api_error('领料日期不能晚于今天')
             requisition.date = parsed_req_date
@@ -661,8 +660,8 @@ def register_requisition_routes(app):
             if not ok:
                 return api_error('当前工单领料单状态不可完结')
             requisition = locked
-            from app import is_future_date
-            if is_future_date(requisition.date):
+            from datetime import date as _today_date
+            if requisition.date and requisition.date > _today_date.today():
                 db.session.rollback()
                 return api_error('领料日期不能晚于今天')
             # BUG-2026-08-05-008：加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃
@@ -1249,7 +1248,7 @@ def register_requisition_routes(app):
                     code = mat.code if mat else str(mid)
                     already = returned_total_by_mat.get(mid, 0.0)
                     return api_error(
-                        f'物料 {code} 退料数量 {qty:.2f} 超过剩余可退数量 {max_returnable:.2f}（原领料 {issued_by_mat[mid]:.2f}，已退含草稿 {already:.2f}）'
+                        f'物料 {code} 退料数量 {qty:.2f} 超过原领料数量/剩余可退数量 {max_returnable:.2f}（原领料 {issued_by_mat[mid]:.2f}，已退含草稿 {already:.2f}）'
                     )
                 draft_lines.append((mid, qty))
         else:

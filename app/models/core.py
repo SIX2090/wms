@@ -42,6 +42,8 @@ class User(UserMixin, db.Model):
     last_login_at = db.Column(db.DateTime)  # Last login time
     last_login_ip = db.Column(db.String(50))  # Last login IP
     must_change_password = db.Column(db.Boolean, default=False, nullable=False)
+    # AUD-008：会话版本号，改密/重置密码/禁用/改角色时递增，使既有 Web Session 与记住我立即失效
+    session_version = db.Column(db.Integer, default=1, server_default='1', nullable=False)
     login_lock_ip = db.Column(db.String(50))
     login_ip_failed_count = db.Column(db.Integer, default=0)
     login_ip_locked_until = db.Column(db.DateTime)
@@ -53,6 +55,14 @@ class User(UserMixin, db.Model):
     bio = db.Column(db.String(500))
 
     # Flask-Login integration
+    def get_id(self):
+        return f'{self.id}:{int(self.session_version or 1)}'
+
+    def bump_session_version(self):
+        """递增会话版本号，使该用户所有历史 Web Session 与记住我 Cookie 失效。"""
+        self.session_version = int(self.session_version or 1) + 1
+        return self.session_version
+
     @property
     def is_active(self):
         return self.status not in {'disabled', 'inactive'}

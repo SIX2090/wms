@@ -313,9 +313,15 @@ def v2_feedback():
     if rating not in ('thumbs_up', 'thumbs_down'):
         return jsonify({'status': 'error', 'msg': 'rating must be thumbs_up or thumbs_down'}), 400
 
-    from app import db, AIFeedback
+    from app import db, AIFeedback, AIRun
     raw_run_id = payload.get('ai_run_id')
     ai_run_id = _safe_int(raw_run_id, 0, minimum=0) or None if raw_run_id not in (None, '') else None
+    if ai_run_id is not None:
+        run_obj = db.session.get(AIRun, ai_run_id)
+        if not run_obj:
+            return jsonify({'status': 'error', 'msg': '关联的 AI 执行记录不存在'}), 404
+        if getattr(current_user, 'role', None) != 'admin' and run_obj.user_id != current_user.id:
+            return jsonify({'status': 'error', 'msg': '无权对其他用户的 AI 记录提交反馈'}), 403
     note_text = str(payload.get('note') or payload.get('reason') or '')[:500]
     error_type = str(payload.get('error_type') or '')[:50] or None
     feedback = AIFeedback(
@@ -379,8 +385,9 @@ def v2_save_conversation():
     role = payload.get('role', 'user')
     content = str(payload.get('content') or '')
 
-    if role not in ('user', 'assistant', 'system'):
-        return jsonify({'status': 'error', 'msg': 'role must be user/assistant/system'}), 400
+    # AUD-022：禁止前端写入 role='system' 防止系统提示词污染/注入
+    if role not in ('user', 'assistant'):
+        return jsonify({'status': 'error', 'msg': 'role must be user or assistant'}), 400
     if not content:
         return jsonify({'status': 'error', 'msg': 'content is required'}), 400
 

@@ -88,6 +88,7 @@ def register_transfer_routes(app):
 
     @app.route('/transfer/add', methods=['GET'])
     @login_required
+    @require_role('warehouse')
     def transfer_add_page():
         from app import (_render_transfer_form)
         return _render_transfer_form()
@@ -178,9 +179,8 @@ def register_transfer_routes(app):
                     db.session.add(transfer)
 
             transfer.transfer_no = transfer_no
-            from app import is_future_date
             parsed_transfer_date = _parse_form_date(data.get('date'), transfer.date if order_id else date.today())
-            if is_future_date(parsed_transfer_date):
+            if parsed_transfer_date and parsed_transfer_date > date.today():
                 db.session.rollback()
                 return api_error('调拨日期不能晚于今天')
             transfer.date = parsed_transfer_date
@@ -494,8 +494,8 @@ def register_transfer_routes(app):
             if not ok:
                 return api_error('该调拨单已提交，不能重复操作')
             transfer = locked
-            from app import is_future_date
-            if is_future_date(transfer.date):
+            from datetime import date as _today_date
+            if transfer.date and transfer.date > _today_date.today():
                 db.session.rollback()
                 return api_error('调拨日期不能晚于今天')
             if not transfer.items:

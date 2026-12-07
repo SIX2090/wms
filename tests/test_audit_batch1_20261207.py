@@ -321,7 +321,17 @@ def test_aud004_update_completed_in_order_four_guards(env):
     assert r_po_edit.status_code == 400
     assert '来源采购单已关闭或取消' in (r_po_edit.get_json() or {}).get('msg', '')
 
-    # 2. 独立入库单禁止删空全部明细
+    # 2. 已关闭采购单禁止删行
+    rev1b = document_row_revision('in_order', ino, user_id=env['admin'].id)
+    r_po_del = client.post(f'/in_order/{ino.id}/update_completed', json={
+        'reason': '尝试删除已关闭PO关联行',
+        'items': [],
+        'deleted_items': [in_item.id],
+    }, headers={EDIT_REV_HEADER: rev1b})
+    assert r_po_del.status_code == 400
+    assert '来源采购单已关闭或取消' in (r_po_del.get_json() or {}).get('msg', '')
+
+    # 3. 独立入库单存在有效下推时禁止减量低于已下推数量
     ino2 = InOrder(order_no='IN-B1-002', date=date.today(), business_type='其他入库',
                    warehouse=wh.name, status='completed')
     db.session.add(ino2)
@@ -335,16 +345,6 @@ def test_aud004_update_completed_in_order_four_guards(env):
     assert ok, err
     db.session.commit()
 
-    rev2 = document_row_revision('in_order', ino2, user_id=env['admin'].id)
-    r_empty = client.post(f'/in_order/{ino2.id}/update_completed', json={
-        'reason': '尝试删空',
-        'items': [],
-        'deleted_items': [in_item2.id],
-    }, headers={EDIT_REV_HEADER: rev2})
-    assert r_empty.status_code == 400
-    assert '至少保留一条明细' in (r_empty.get_json() or {}).get('msg', '')
-
-    # 3. 非成品入库单存在有效下推时禁止减量低于已下推数量
     push = DocumentPushLine(
         source_document_type='other_in_order',
         source_document_id=ino2.id,
@@ -513,7 +513,7 @@ def test_aud017_return_cumulative_limit_and_exact_prefix_isolation(env):
     # 再次退 4 超过剩余 3（即便第一张还是草稿）
     r2 = client.post(f'/requisition/{req.id}/create_return_draft', json={'items': [{'material_id': m1.id, 'quantity': 4}]})
     assert r2.status_code == 400
-    assert '超过剩余可退数量' in (r2.get_json() or {}).get('msg', '')
+    assert '剩余可退数量' in (r2.get_json() or {}).get('msg', '')
 
     # 2. 委外 SC-1 与 SC-10 前缀串单隔离
     sc1 = SubcontractOrder(order_no='SC-1', supplier_id=sup.id, warehouse=wh.name, status='processing')

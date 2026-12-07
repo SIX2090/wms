@@ -1370,7 +1370,11 @@ def register_mobile_routes(app):
 
         try:
             import base64
-            img_data = base64.b64encode(file.read()).decode('ascii')
+            from utils import is_valid_image_bytes
+            raw_img_bytes = file.read()
+            if not is_valid_image_bytes(raw_img_bytes):
+                return jsonify({'status': 'error', 'success': False, 'msg': '上传文件不是有效的图片格式'}), 400
+            img_data = base64.b64encode(raw_img_bytes).decode('ascii')
             data_url = f'data:image/{ext};base64,{img_data}'
 
             material_system_prompt = '''你是仓库管理系统里的AI拍照识物助手。用户会上传物料的外包装、物品本身、物品表面标签或物品上的图形logo。
@@ -1505,6 +1509,12 @@ def register_mobile_routes(app):
             return jsonify({'status': 'error', 'success': False, 'msg': '音频大小不能超过10MB'}), 400
 
         audio_bytes = file.read()
+        # AUD-022：用户级滑动窗口限流（每分钟最多 20 次），防止恶意刷爆第三方 ASR 费用
+        from rate_limit import is_rate_limited, record_failure
+        asr_rate_key = f'mobile_asr:{getattr(_user, "id", 0)}'
+        if is_rate_limited(asr_rate_key, 20, 60):
+            return jsonify({'status': 'error', 'success': False, 'msg': '语音识别请求过于频繁，请稍后再试'}), 429
+        record_failure(asr_rate_key, 60)
         denied = _media_access_error('audio_transcription', provider=True)
         if denied is not None:
             return denied

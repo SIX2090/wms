@@ -120,10 +120,24 @@ class OpenAICompatibleConfig:
 
     @property
     def safe_endpoint(self) -> bool:
+        import ipaddress
         parsed = urlparse(self.endpoint)
-        if parsed.scheme == 'https':
-            return True
-        return parsed.scheme == 'http' and parsed.hostname in {'127.0.0.1', 'localhost', '::1'}
+        host = (parsed.hostname or '').strip().lower()
+        if not host:
+            return False
+        # AUD-037：拒绝云元数据段 169.254.0.0/16、链路本地与未指定地址，防止 SSRF
+        try:
+            ip_obj = ipaddress.ip_address(host)
+            if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+                return False
+            if ip_obj.is_loopback:
+                return parsed.scheme in {'http', 'https'}
+            return parsed.scheme == 'https'
+        except ValueError:
+            pass
+        if host == 'localhost':
+            return parsed.scheme in {'http', 'https'}
+        return parsed.scheme == 'https'
 
     def headers(self) -> dict[str, str]:
         return {

@@ -111,12 +111,17 @@ def register_user_auth_routes(app):
         if not valid:
             return jsonify({'status': 'error', 'msg': message}), 400
         try:
+            from flask_login import login_user
             current_user.password_hash = generate_password_hash(new_password)
             current_user.must_change_password = False
+            # AUD-008：递增会话版本号并吊销全部移动令牌，使其他设备会话及记住我立即失效
+            current_user.bump_session_version()
             # AI-LOGIN-F01-FIX-TOKEN-REVOCATION-20261107-001: same password-event transaction.
             ApiToken.query.filter_by(user_id=current_user.id, revoked=False).update(
                 {'revoked': True}, synchronize_session='fetch')
             db.session.commit()
+            # 仅续签当前主动改密的浏览器会话（不续签记住我持久票据）
+            login_user(current_user, remember=False)
         except Exception as e:
             db.session.rollback()
             app.logger.error('用户修改密码失败: %s', e)
@@ -151,32 +156,7 @@ def register_user_auth_routes(app):
             return redirect(resolve_redirect_target(next_page))
 
         if request.method != 'POST':
-            # BUG-2026-07-29-010: GET /login 显式探测 admin 用户锁定状态，
-            # 把倒计时秒数传给模板（lockHint + JS 倒计时），避免锁定后用户看不到提示
-            try:
-                from datetime import datetime as _dt
-                locked_admin = User.query.filter_by(username='admin').first()
-                if locked_admin and locked_admin.locked_until and locked_admin.locked_until > _dt.now():
-                    remaining = int((locked_admin.locked_until - _dt.now()).total_seconds())
-                    if remaining > 0:
-                        login_ctx.update({
-                            'locked': True,
-                            'lock_remaining_minutes': remaining // 60,
-                            'lock_remaining_seconds': remaining,
-                            'username': 'admin',
-                        })
-                elif locked_admin and locked_admin.login_ip_locked_until and locked_admin.login_ip_locked_until > _dt.now():
-                    # IP 维度锁定
-                    remaining = int((locked_admin.login_ip_locked_until - _dt.now()).total_seconds())
-                    if remaining > 0:
-                        login_ctx.update({
-                            'locked': True,
-                            'lock_remaining_minutes': remaining // 60,
-                            'lock_remaining_seconds': remaining,
-                            'username': 'admin',
-                        })
-            except Exception as _e:
-                app.logger.warning('探测 admin 锁定状态失败: %s', _e)
+            # AUD-031：禁止未认证 GET /login 探测 admin 锁定状态与剩余秒数，防账号状态泄露
             return render_template('login.html', **login_ctx)
 
         # F2.2 / S3：单 IP 全局失败限流（跨账号），防单 IP 扫号。
@@ -221,6 +201,7 @@ def register_user_auth_routes(app):
             return render_template('login.html', **login_ctx), 401
 
         if not user.is_active:
+            record_failure(rate_key, 60)  # AUD-031：禁用账号尝试同样计入 IP 限流防枚举
             add_login_log(status='failed', username=username, user=user, fail_reason='failed')
             try:
                 db.session.commit()
@@ -231,6 +212,7 @@ def register_user_auth_routes(app):
             return render_template('login.html', **login_ctx), 403
 
         if login_mode == 'admin' and user.role != 'admin':
+            record_failure(rate_key, 60)  # AUD-031：管理员模式角色探测同样计入 IP 限流
             add_login_log(status='failed', username=username, user=user, fail_reason='admin_mode_role_mismatch')
             db.session.commit()
             flash('管理员模式仅允许管理员账号登录', 'danger')
@@ -699,6 +681,12 @@ def register_user_auth_routes(app):
         before = f'用户名={target.username}，角色={target.role}，状态={_normalize_user_status(target.status)}'
         old_username, old_role, old_status = target.username, target.role, _normalize_user_status(target.status)
         target.username, target.role, target.status = username, role, status
+        # AUD-008：角色变更或账号禁用时同步递增 session_version 并吊销全部移动令牌
+        if role != old_role or status in DISABLED_USER_STATUSES:
+            from app import ApiToken
+            target.bump_session_version()
+            ApiToken.query.filter_by(user_id=target.id, revoked=False).update(
+                {'revoked': True}, synchronize_session='fetch')
         try:
             db.session.commit()
         except Exception as exc:
@@ -796,6 +784,12 @@ def register_user_auth_routes(app):
         if new_status == 'normal':
             user.login_failed_count = 0
             user.locked_until = None
+        elif new_status in DISABLED_USER_STATUSES:
+            # AUD-008：禁用账号立即递增 session_version 并级联吊销移动端 ApiToken，防止启用后旧令牌复活
+            from app import ApiToken
+            user.bump_session_version()
+            ApiToken.query.filter_by(user_id=user.id, revoked=False).update(
+                {'revoked': True}, synchronize_session='fetch')
 
         try:
             db.session.commit()
@@ -922,17 +916,20 @@ def register_user_auth_routes(app):
             return api_error('禁止自助重置当前登录账号的密码，请联系其他管理员')
         # 重置 admin 目标账号必须提供 WMS_BOOTSTRAP_PASSWORD 二次确认
         if user.role == 'admin' or user.username == 'admin':
+            import secrets
             bootstrap_pwd = (request.form.get('bootstrap_pwd') or '').strip()
             # BUG-2026-08-30-007：未配置 WMS_BOOTSTRAP_PASSWORD 时禁止重置管理员
             # 密码——此前回退公开默认值 'admin'，二次确认形同虚设。
             expected = os.environ.get('WMS_BOOTSTRAP_PASSWORD', '').strip()
             if not expected:
                 return api_error('服务器未配置 WMS_BOOTSTRAP_PASSWORD，禁止重置管理员账号')
-            if not bootstrap_pwd or bootstrap_pwd != expected:
+            if not bootstrap_pwd or not secrets.compare_digest(bootstrap_pwd, expected):
                 return api_error('重置管理员账号需要输入 WMS_BOOTSTRAP_PASSWORD 二次确认')
         user.password_hash = generate_password_hash(new_password)
         # 强制被重置用户下次登录必须改密
         user.must_change_password = True
+        # AUD-008：重置密码同步递增 session_version，使旧 Web 会话与 365 天记住我立即失效
+        user.bump_session_version()
         try:
             ApiToken.query.filter_by(user_id=user.id, revoked=False).update(
                 {'revoked': True}, synchronize_session='fetch')

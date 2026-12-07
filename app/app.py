@@ -4893,16 +4893,10 @@ def refresh_session_lifetime():
 
 @app.before_request
 def enforce_initial_password_change():
-    # BUG-2026-07-29-008: 打印/导出路由纳入白名单，避免初始密码未改时被强制重定向到 change_password
-    # 导致 admin 无法查看单据（影响 /in_order/<id>/print 等）
+    # AUD-022：收窄强制改密豁免名单，移除 17 个业务打印路由，
+    # 仅保留登录/退出/改密/CSRF 刷新/静态资源，避免未改初始弱口令时泄露单据与单价。
     EXEMPT_ENDPOINTS = {
-        'static', 'login', 'change_own_password', 'logout',
-        'print_in_order', 'print_in_order_direct', 'print_in_order_with_template',
-        'print_out_order', 'print_after_sale_out', 'print_purchase_request',
-        'print_purchase_order', 'print_adjustment', 'print_check',
-        'print_requisition', 'print_transfer', 'print_sales',
-        'print_bom', 'print_subcontract', 'print_subcontract_issue',
-        'print_subcontract_receive', 'print_labels', 'print_in_order_labels',
+        'static', 'login', 'change_own_password', 'logout', 'api_csrf_refresh',
     }
     if request.endpoint in EXEMPT_ENDPOINTS:
         return None
@@ -4924,38 +4918,120 @@ def limit_query_string_length():
     return None
 
 
+def _resolve_bearer_user_silent():
+    """AUD-022 / AUD-037：无副作用解析 Bearer Token 对应活跃用户，供只读总闸与操作日志复用。"""
+    cached = getattr(g, '_wms_bearer_user', None)
+    if cached is not None:
+        return cached
+    auth_header = (request.headers.get('Authorization') or '').strip()
+    if not auth_header.lower().startswith('bearer '):
+        return None
+    raw_token = auth_header[7:].strip()
+    if not raw_token:
+        return None
+    try:
+        token_hash = hash_access_token(raw_token)
+        record = ApiToken.query.filter(
+            ApiToken.revoked.is_(False),
+            db.or_(ApiToken.token == token_hash, ApiToken.token == raw_token),
+        ).first()
+        if not record:
+            return None
+        if record.expires_at and record.expires_at <= datetime.now():
+            return None
+        user = db.session.get(User, record.user_id)
+        if not user or not user.is_active:
+            return None
+        g._wms_bearer_user = user
+        return user
+    except Exception:
+        return None
+
+
+# AUD-010：低权限（user/viewer）允许访问的公共/非商业只读路径前缀与端点（其余商业单据/报表/导出/打印/录入页统一拒绝）
+_LOW_PRIV_ALLOWED_ENDPOINTS = frozenset({
+    'static', 'login', 'logout', 'change_own_password', 'edit_my_profile',
+    'api_csrf_refresh', 'index', 'favicon', 'health', 'health_check',
+    'print_templates', 'download_builtin_print_template', 'create_blank_print_template',
+    'upload_print_template', 'download_print_template',
+    'in_order_print_template_list', 'add_in_order_print_template',
+    'out_order_print_template_list', 'add_out_order_print_template',
+    'global_print_template_editor_page', 'global_print_template_grid_read',
+    'global_print_template_grid_write', 'global_print_template_preview_data',
+    'in_order_print_template_editor_page', 'in_order_print_template_grid_read',
+    'in_order_print_template_grid_write', 'in_order_print_template_preview_data',
+    'out_order_print_template_editor_page', 'out_order_print_template_grid_read',
+    'out_order_print_template_grid_write', 'out_order_print_template_preview_data',
+    'doc_print_templates_json',
+})
+
+# AUD-010：岗位业务域读边界（针对 GET/打印/预览/导出/分享；sales/purchase/production 仅看本岗域）
+_SENSITIVE_BUSINESS_READ_PREFIXES = (
+    '/sales', '/purchase_order', '/purchase_request', '/subcontract',
+    '/bom', '/requisition', '/in_order', '/out_order', '/after_sale_out',
+    '/check', '/transfer', '/adjustment', '/opening_stock',
+    '/customer', '/supplier', '/employee', '/contract', '/report',
+    '/api/share_pdf/', '/api/share_image/', '/api/mobile/',
+)
+
+_ROLE_FORBIDDEN_READ_PREFIXES = {
+    'sales': ('/purchase_order', '/purchase_request', '/supplier', '/subcontract', '/bom', '/requisition', '/check', '/transfer', '/adjustment', '/opening_stock', '/employee'),
+    'purchase': ('/sales', '/customer', '/subcontract', '/bom', '/requisition', '/check', '/transfer', '/adjustment', '/opening_stock', '/employee'),
+    'production': ('/sales', '/customer', '/purchase_order', '/employee', '/report'),
+}
+
+
 @app.before_request
 def enforce_read_only_role():
-    """AI-WMS-FINANCE-ROLE：只读角色（财务）的写操作总闸。
-
-    为什么需要这一层：require_role 只能管到挂了它的路由，而系统里有一批写路由
-    只挂了 @login_required、完全没有角色校验（例如 /opening_stock/import 能直接
-    改库存）。逐个补装饰器既容易漏，也会让"新增写路由"这件事永远依赖开发者记得
-    加权限。这里改成按"只读角色 + 非安全方法"统一拦截：财务账号做任何
-    POST/PUT/PATCH/DELETE 都会被挡下，新增写路由自动受保护。
-
-    财务真正需要的能力不受影响：GET 浏览（报表、单据、库存）走 require_role 放行，
-    查询/导出这类不落库的 POST 走 READ_ONLY_ALLOWED_POST_ENDPOINTS 白名单。
-    """
-    if not current_user.is_authenticated:
+    """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 岗位业务域读隔离。"""
+    actor = current_user if current_user.is_authenticated else _resolve_bearer_user_silent()
+    if actor is None or not getattr(actor, 'is_authenticated', True):
         return None
-    role = getattr(current_user, 'role', None)
-    is_ro = is_read_only_role(role)
-    is_write_restricted = role in WRITE_RESTRICTED_ROLES
-    if not is_ro and not is_write_restricted:
+    role = getattr(actor, 'role', None)
+    if role == 'admin':
         return None
     endpoint = request.endpoint or ''
-    # 登录/退出/改自己的密码/静态资源永远放行
+    path = request.path or ''
+
+    # 1. 登录/退出/改密/模板在线编辑等公共端点放行（注意：模板设默认与删除已移出此白名单）
     if endpoint in READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS:
         return None
-    # 财务只读角色的管理类页面拒绝（viewer/user 的 GET 权限继续由各路由 @require_role 严格收口）
-    if is_ro and read_only_path_denied():
-        msg = '当前账号没有权限访问该页面'
-        if wants_json_error_response():
+
+    # 2. AUD-010：岗位业务域读隔离（user/viewer 禁止直访商业单据、单价、导出、报表、PDF分享、录入页与移动业务API）
+    def _deny_response(msg):
+        if wants_json_error_response() or path.startswith(('/api/', '/mobile/api/', '/report/api/')):
             return jsonify({'status': 'error', 'msg': msg}), 403
         flash(msg, 'danger')
         return redirect(url_for('index'))
-    # GET/HEAD/OPTIONS 不改数据，放行；页面可见性由 require_role 负责
+
+    is_ro = is_read_only_role(role)
+    is_write_restricted = role in WRITE_RESTRICTED_ROLES
+
+    if is_write_restricted and not is_ro and request.method in ('GET', 'HEAD', 'OPTIONS'):
+        if endpoint not in _LOW_PRIV_ALLOWED_ENDPOINTS:
+            # 免登录打印令牌放行（工作站代理携带 ptoken 打印）
+            if not request.args.get('ptoken') and any(
+                path == p or path.startswith(p if p.endswith('/') else p + '/')
+                for p in _SENSITIVE_BUSINESS_READ_PREFIXES
+            ):
+                return _deny_response('当前账号没有权限访问该业务数据')
+
+    if role in _ROLE_FORBIDDEN_READ_PREFIXES and request.method in ('GET', 'HEAD', 'OPTIONS'):
+        # 保留报表中的本岗报表或下拉搜索白名单，拦截跨岗敏感单据/导出/主数据
+        if not request.args.get('ptoken') and not path.startswith('/api/'):
+            for forbidden in _ROLE_FORBIDDEN_READ_PREFIXES[role]:
+                if path == forbidden or path.startswith(forbidden + '/'):
+                    # 生产/采购/销售查看基础下拉联想接口已排除(/api/*)，仅拦截页面/详情/打印/导出
+                    if not path.endswith('/api/search'):
+                        return _deny_response('当前岗位没有权限访问该业务模块')
+
+    if not is_ro and not is_write_restricted:
+        return None
+
+    # 财务只读角色的管理类页面拒绝
+    if is_ro and read_only_path_denied():
+        return _deny_response('当前账号没有权限访问该页面')
+    # GET/HEAD/OPTIONS 不改数据，放行
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return None
     # 改自己的密码、退出登录，以及"查询/导出"这类不落库的 POST 仍然放通
@@ -7255,11 +7331,21 @@ def ensure_bootstrap_admin_user():
         return None
 
     username = (os.environ.get('WMS_BOOTSTRAP_USERNAME') or 'admin').strip() or 'admin'
-    # 禁止系统生成随机密码（AGENTS.md 规则）：未设置环境变量时使用固定默认 'admin' 并警告弱密码
-    password = os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'
-    if not os.environ.get('WMS_BOOTSTRAP_PASSWORD'):
+    configured_password = (os.environ.get('WMS_BOOTSTRAP_PASSWORD') or '').strip()
+    is_non_prod = bool(
+        app.config.get('TESTING')
+        or app.debug
+        or os.environ.get('FLASK_ENV', '').strip().lower() in ('testing', 'development')
+        or os.environ.get('WMS_ALLOW_SYNTHETIC_TEST_DB') == '1'
+    )
+    if not configured_password and not is_non_prod:
+        raise RuntimeError(
+            'G10 安全门禁：生产环境初始化空库必须显式配置 WMS_BOOTSTRAP_PASSWORD，禁止自动创建默认弱口令 admin/admin'
+        )
+    password = configured_password or 'admin'
+    if not configured_password:
         app.logger.warning(
-            "WMS_BOOTSTRAP_PASSWORD not set. Using default password 'admin'. "
+            "WMS_BOOTSTRAP_PASSWORD not set (non-production mode). Using default password 'admin'. "
             "Please set WMS_BOOTSTRAP_PASSWORD environment variable for a secure password."
         )
     user = User(
@@ -7319,10 +7405,25 @@ def ensure_admin_user_exists():
             )
         return user
 
-    bootstrap_password = os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'
-    if not os.environ.get('WMS_BOOTSTRAP_PASSWORD'):
+    # AUD-022 / G10：库内已有其他活跃管理员时不再强行重建 admin，避免管理员更名/替换后复活默认账号
+    if User.query.filter(User.role == 'admin', ~User.status.in_(DISABLED_USER_STATUSES)).first():
+        return None
+
+    configured_bootstrap = (os.environ.get('WMS_BOOTSTRAP_PASSWORD') or '').strip()
+    is_non_prod = bool(
+        app.config.get('TESTING')
+        or app.debug
+        or os.environ.get('FLASK_ENV', '').strip().lower() in ('testing', 'development')
+        or os.environ.get('WMS_ALLOW_SYNTHETIC_TEST_DB') == '1'
+    )
+    if not configured_bootstrap and not is_non_prod:
+        raise RuntimeError(
+            'G10 安全门禁：生产环境初始化管理员必须显式配置 WMS_BOOTSTRAP_PASSWORD，禁止自动创建默认弱口令 admin/admin'
+        )
+    bootstrap_password = configured_bootstrap or 'admin'
+    if not configured_bootstrap:
         app.logger.warning(
-            "WMS_BOOTSTRAP_PASSWORD not set. Using default password 'admin'. "
+            "WMS_BOOTSTRAP_PASSWORD not set (non-production mode). Using default password 'admin'. "
             "Please set WMS_BOOTSTRAP_PASSWORD environment variable for a secure password."
         )
     user = User(
@@ -7427,7 +7528,26 @@ def initialize_database():
 
 @login_manager.user_loader
 def load_user(user_id):
-    return db.session.get(User, int(user_id))
+    """AUD-008：校验 user_id 与 session_version，改密/重置/禁用/降权后旧 Session 与记住我立即失效。"""
+    raw = str(user_id or '').strip()
+    if not raw:
+        return None
+    if ':' in raw:
+        uid_part, ver_part = raw.split(':', 1)
+        if not uid_part.isdigit() or not ver_part.isdigit():
+            return None
+        uid, expected_ver = int(uid_part), int(ver_part)
+    elif raw.isdigit():
+        # 兼容历史纯数字测试会话（仅当用户尚未触发会话轮换即 session_version == 1 时有效）
+        uid, expected_ver = int(raw), 1
+    else:
+        return None
+    user = db.session.get(User, uid)
+    if not user or not user.is_active:
+        return None
+    if int(getattr(user, 'session_version', 1) or 1) != expected_ver:
+        return None
+    return user
 
 def get_request_ip():
     """Resolve XFF from the trusted peer toward the first untrusted hop."""
@@ -7668,13 +7788,18 @@ register_native_api_routes(app)
 
 # ==================== Operation ====================
 def log_operation(operation_type, operation_content, target_type=None, target_id=None, *, occurred_at=None):
-    """Write an operation log record."""
+    """Write an operation log record (AUD-037: supports Bearer token actor fallback)."""
     try:
-        if not current_user or not current_user.is_authenticated:
+        actor = None
+        if current_user and current_user.is_authenticated:
+            actor = current_user
+        else:
+            actor = _resolve_bearer_user_silent()
+        if actor is None:
             return
 
         log = OperationLog(
-            user_id=current_user.id,
+            user_id=actor.id,
             operation_type=operation_type or '其他操作',
             operation_content=operation_content or '',
             target_type=target_type,
@@ -27024,6 +27149,7 @@ def _build_order_share_pdf(order, module_key):
 
 @app.route('/api/share_pdf/<module_key>/<int:id>')
 @login_required
+@require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
 def share_order_pdf(module_key, id):
     if module_key == 'in_order':
         order = InOrder.query.options(
@@ -27284,6 +27410,7 @@ def _build_order_share_image(order, module_key):
 
 @app.route('/api/share_image/<module_key>/<int:id>')
 @login_required
+@require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
 def share_order_image(module_key, id):
     if module_key not in {'in_order', 'out_order'}:
         return jsonify({'status': 'error', 'msg': '当前单据暂未支持图片分享'}), 404
@@ -38234,6 +38361,7 @@ def api_sales_order_selectable():
 @app.route('/api/ai/sales_order/<int:id>/anomaly_analysis')
 # AI_TASK: AI-SALES-F01-FIX-03
 @login_required
+@require_role('sales', 'warehouse', 'finance')
 def api_ai_sales_order_anomaly_analysis(id):
     """Read-only AI sales order anomaly analysis; never mutates any document.
 

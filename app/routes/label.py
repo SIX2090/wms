@@ -22,7 +22,7 @@ from utils import format_quantity, print_token_or_login_required
 # no-test:reason=路由注册辅助函数，能力由 print_batch_labels 路由测试覆盖
 def register_label_routes(app):
     @app.route('/label/batch_print')
-    @print_token_or_login_required(job_type='label')  # PRINT-ROUTING-F01-P3 + BUG-2026-08-24-002：ptoken 绑定目标物料集合
+    @print_token_or_login_required(job_type='label', roles=('warehouse', 'purchase', 'sales', 'production', 'finance'))  # PRINT-ROUTING-F01-P3 + AUD-032
     def print_batch_labels():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
@@ -67,7 +67,7 @@ def register_label_routes(app):
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
     @app.route('/label/excel_preview')
-    @print_token_or_login_required(job_type='label')
+    @print_token_or_login_required(job_type='label', roles=('warehouse', 'purchase', 'sales', 'production', 'finance'))
     def label_excel_preview():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
@@ -129,7 +129,7 @@ def register_label_routes(app):
         return jsonify(status='success', template_name=template_name, labels=labels)
 
     @app.route('/label/batch_print_excel')
-    @print_token_or_login_required(job_type='label')  # 与 batch_print 同一 ptoken 绑定（BUG-2026-08-24-002）
+    @print_token_or_login_required(job_type='label', roles=('warehouse', 'purchase', 'sales', 'production', 'finance'))  # 与 batch_print 同一 ptoken 绑定（BUG-2026-08-24-002 + AUD-032）
     def batch_print_labels_excel():
         """按所选（或默认）Excel 标签模板生成标签 .xlsx 下载（PRINT-TEMPLATE-F04 A3）。
 

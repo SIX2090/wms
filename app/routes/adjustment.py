@@ -137,6 +137,7 @@ def register_adjustment_routes(app):
 
     @app.route('/adjustment/add', methods=['GET'])
     @login_required
+    @require_role('warehouse')
     def adjustment_add_page():
         """库存调整表格编辑页面"""
         from datetime import date
@@ -424,13 +425,12 @@ def register_adjustment_routes(app):
 
             parsed_date = None
             if date_str:
-                from app import is_future_date
                 try:
                     parsed_date = datetime.strptime(date_str, '%Y-%m-%d').date()
                 except ValueError:
                     db.session.rollback()
                     return api_error('日期格式不正确')
-                if is_future_date(parsed_date):
+                if parsed_date > date.today():
                     db.session.rollback()
                     return api_error('调整日期不能晚于今天')
 
@@ -632,8 +632,8 @@ def register_adjustment_routes(app):
             if not ok:
                 return api_error('该调整单已提交，不能重复操作')
             adjustment = locked
-            from app import is_future_date
-            if is_future_date(adjustment.date):
+            from datetime import date as _today_date
+            if adjustment.date and adjustment.date > _today_date.today():
                 db.session.rollback()
                 return api_error('调整日期不能晚于今天')
             audit_checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')

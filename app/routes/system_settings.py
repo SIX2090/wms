@@ -157,6 +157,18 @@ def register_system_settings_routes(app):
             overrides['ai_llm_api_key'] = api_key
         if not _ai_llm_configured(overrides):
             return jsonify({'status': 'error', 'msg': '请先启用大模型并保存 API Key'}), 400
+        # AUD-037：前置 SSRF 校验，拒绝 169.254.0.0/16 云元数据与非法协议地址
+        from ai.providers import OpenAICompatibleConfig
+        _test_cfg = OpenAICompatibleConfig(
+            enabled=True,
+            endpoint=_ai_llm_endpoint(overrides),
+            model=_ai_llm_model(overrides),
+            api_key='configured',
+            timeout_seconds=10,
+            max_tokens=256,
+        )
+        if not _test_cfg.safe_endpoint:
+            return jsonify({'status': 'error', 'msg': '大模型接口地址不安全（仅支持 HTTPS 或本机回环地址，禁止链路本地/元数据网段）'}), 400
 
         try:
             test_type = (request.form.get('test_type') or 'text').strip()
