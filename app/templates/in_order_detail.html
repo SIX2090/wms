@@ -419,6 +419,7 @@
     </div>
 
     {% endif %}
+    <!-- 工具栏 -->
     <!-- 明细表格 -->
     {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
     <div class="order-table-container">
