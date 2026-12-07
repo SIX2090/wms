@@ -126,7 +126,7 @@ def build_warehouse_monthly_report(filters):
                    price=float(material.price or 0),
                    inventory_amount=round(float(balance * Decimal(str(material.price or 0))), 2),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
-                   remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。期间内期初建账/差额统一归入期初；可追溯的出入库及领料错单更正计入原业务期间及原方向。',
+                   remark='出入库金额按来源单据实际单价，原价缺失时标为待核并另列参考估值。委外收货及其冲回按物料当前参考价估值，加工费单列在收货单。按参考价计价的业务及期末库存沿用参考估值。期间内期初建账/差额统一归入期初；可追溯的出入库错单更正计入原业务期间及原方向（含领料反提交）。',
                    ledger_url='/report/view/ledger?' + urlencode(params))
         row.update({key: float(bucket[key]) for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
                                                      'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})

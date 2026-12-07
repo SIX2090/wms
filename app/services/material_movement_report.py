@@ -11,7 +11,7 @@ from services.stock_report_flow import is_opening_transaction, stock_report_flow
 QUANTITY_FIELDS = ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity')
 DEFINITION = {
     'title': '物料收发存汇总表',
-    'description': '按物料查看期初、本期入库、本期出库及期末结存，可联查库存台账。期间内期初建账/差额统一归入期初；可追溯的出入库及领料错单更正计入原业务期间及原方向。',
+    'description': '按物料查看期初、本期入库、本期出库及期末结存，可联查库存台账。期间内期初建账/差额统一归入期初；可追溯的出入库错单更正计入原业务期间及原方向（含领料反提交）。',
     'icon': 'bi-clipboard-data', 'accent': 'warning',
     'summary_labels': {'count': '物料数', 'opening_quantity': '期初数量',
                        'in_quantity': '本期入库', 'out_quantity': '本期出库',
