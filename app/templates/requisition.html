@@ -187,11 +187,18 @@
                                     <button class="btn btn-outline-danger delete-btn" data-id="{{ requisition.id }}" title="删除">
                                         <i class="bi bi-trash"></i><span class="d-none d-xl-inline">删除</span>
                                     </button>
-                                    {% elif can_manage_requisition and requisition.status == 'completed' %}
+                                    {% elif requisition.status == 'completed' %}
+                                    {% if can_manage_requisition or current_user.role == 'warehouse' %}
+                                    <button class="btn btn-outline-info return-draft-btn" data-id="{{ requisition.id }}" data-req-no="{{ requisition.req_no }}" title="生成生产退料入库草稿">
+                                        <i class="bi bi-box-arrow-in-left"></i><span class="d-none d-xl-inline">退料草稿</span>
+                                    </button>
+                                    {% endif %}
+                                    {% if can_manage_requisition %}
                                     {% from '_issue_revert.html' import summary %}
                                     <button data-summary="{{ summary(requisition.req_no, requisition.warehouse, requisition.items) }}" class="btn btn-outline-warning revert-btn" data-id="{{ requisition.id }}" title="撤销领料">
                                         <i class="bi bi-arrow-counterclockwise"></i><span class="d-none d-xl-inline">撤销领料</span>
                                     </button>
+                                    {% endif %}
                                     {% endif %}
                                 </div>
                             </td>
@@ -290,6 +297,7 @@ const requisitionUrls = {
     complete: "{{ url_for('complete_requisition', id=0) }}",
     revert: "{{ url_for('revert_requisition', id=0) }}",
     delete: "{{ url_for('delete_requisition', id=0) }}",
+    returnDraft: "{{ url_for('create_requisition_return_draft', id=0) }}",
     batchDelete: "{{ url_for('batch_delete_requisition') }}"
 };
 
@@ -439,6 +447,30 @@ document.querySelectorAll('.delete-btn').forEach(function(button) {
                 }
             })
             .catch(error => showToast('删除失败：' + error.message, 'danger'));
+        });
+    });
+});
+
+document.querySelectorAll('.return-draft-btn').forEach(function(button) {
+    button.addEventListener('click', function() {
+        const id = this.dataset.id;
+        const reqNo = this.dataset.reqNo || '';
+        showConfirm('将根据领料单 ' + reqNo + ' 生成一张「生产退料」其他入库草稿（不直接改库存），请在入库单核对实退数量后人工完成。', {
+            title: '生成生产退料入库草稿', okText: '生成退料草稿'
+        }).then(function(confirmed) {
+            if (!confirmed) return;
+            button.disabled = true;
+            WMS.api.post(urlWithId(requisitionUrls.returnDraft, id), {})
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '已生成生产退料入库草稿', 'success');
+                    setTimeout(() => { window.location.href = data.redirect_url || ('/in_order/' + data.id); }, 400);
+                } else {
+                    showToast(data.msg || '生成退料草稿失败', 'danger');
+                    button.disabled = false;
+                }
+            })
+            .catch(error => { showToast('生成失败：' + error.message, 'danger'); button.disabled = false; });
         });
     });
 });

@@ -22,12 +22,27 @@
                         {% endfor %}
                     </select>
                 </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-5">
+                        <label for="bomRequisitionSets" class="form-label">目标生产套数 <span class="text-danger">*</span></label>
+                        <input id="bomRequisitionSets" type="number" class="form-control" value="1" min="0.01" max="100000" step="any" required>
+                    </div>
+                    <div class="col-md-7">
+                        <label for="bomRequisitionOrder" class="form-label">生产工单号（选填）</label>
+                        <input id="bomRequisitionOrder" type="text" class="form-control" maxlength="50" placeholder="可同步带入领料草稿">
+                    </div>
+                </div>
                 {% if location_management_enabled %}
                 <div class="mb-3">
                     <label for="bomRequisitionLocation" class="form-label">库位 <span class="text-danger">*</span></label>
                     <input id="bomRequisitionLocation" class="form-control" maxlength="100" required>
                 </div>
                 {% endif %}
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted">可先试算选定仓库的可用库存与最大可产套数</span>
+                    <button type="button" id="bomRequisitionKittingBtn" class="btn btn-outline-info btn-sm"><i class="bi bi-calculator"></i> 试算齐套</button>
+                </div>
+                <div id="bomRequisitionKittingResult" class="small border rounded p-2 bg-light d-none"></div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>

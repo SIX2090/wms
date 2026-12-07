@@ -22,11 +22,23 @@ from __future__ import annotations
 from collections import Counter
 from flask import jsonify, render_template, request, send_file
 from flask_login import login_required
+from pydantic import BaseModel, Field
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
-from services.web_document_idempotency import web_document_idempotent, stage_document_response
+from services.web_document_idempotency import (web_document_idempotent,
+                                               web_document_command_idempotent, stage_document_response)
 from utils import require_role
+
+
+class RequisitionReturnDraftItem(BaseModel):
+    material_id: int = Field(gt=0)
+    quantity: float = Field(gt=0, allow_inf_nan=False)
+
+
+class RequisitionReturnDraftRequest(BaseModel):
+    remark: str = ''
+    items: list[RequisitionReturnDraftItem] = Field(default_factory=list)
 
 
 # no-test:reason=路由注册辅助函数，能力由 requisition_* 各路由测试覆盖
@@ -1136,3 +1148,125 @@ def register_requisition_routes(app):
             joinedload(ProductionRequisition.bom)
         ).get_or_404(id)
         return render_template('requisition_print.html', requisition=requisition)
+
+    @app.route('/requisition/<int:id>/create_return_draft', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    @web_document_command_idempotent
+    def create_requisition_return_draft(id):
+        """从已完成工单领料单生成「生产退料」其他入库草稿（零 DDL，需人工核对数量后完成入账）。"""
+        from datetime import date as _date
+        from flask_login import current_user
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import (InOrder, InOrderItem, Material, ProductionRequisition,
+                         ProductionRequisitionItem, api_error, generate_order_no,
+                         log_operation, round_to_2_decimals, validate_inventory_warehouse)
+        from services.document_stock_audit import stage_order_audit
+
+        try:
+            body = request.get_json(silent=True) or {}
+            req_payload = RequisitionReturnDraftRequest(**(body if isinstance(body, dict) else {}))
+        except ValidationError as exc:
+            return api_error(f'退料参数无效：{exc}')
+
+        order = ProductionRequisition.query.options(
+            joinedload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material)
+        ).get_or_404(id)
+        if order.status != 'completed':
+            return api_error('只有已完成的工单领料单才能生成生产退料入库草稿')
+        if not order.items:
+            return api_error('原工单领料单没有明细，无法生成退料草稿')
+
+        warehouse, wh_err = validate_inventory_warehouse(order.warehouse or '')
+        if wh_err or warehouse is None:
+            return api_error(wh_err or '原领料单仓库无效或已停用，无法生成退料草稿')
+
+        issued_by_mat = {}
+        mat_obj_map = {}
+        for item in order.items:
+            qty = float(item.issued_quantity or item.quantity or 0)
+            if qty <= 0 or not item.material_id:
+                continue
+            issued_by_mat[item.material_id] = round_to_2_decimals(issued_by_mat.get(item.material_id, 0.0) + qty)
+            if item.material:
+                mat_obj_map[item.material_id] = item.material
+        if not issued_by_mat:
+            return api_error('原工单领料单无可退物料数量')
+
+        draft_lines = []
+        if req_payload.items:
+            requested_sum = {}
+            for row in req_payload.items:
+                if row.material_id not in issued_by_mat:
+                    return api_error('退料明细包含不在原领料单中的物料')
+                requested_sum[row.material_id] = round_to_2_decimals(
+                    requested_sum.get(row.material_id, 0.0) + float(row.quantity)
+                )
+            for mid, qty in requested_sum.items():
+                if qty > issued_by_mat[mid] + 1e-6:
+                    mat = mat_obj_map.get(mid) or db.session.get(Material, mid)
+                    code = mat.code if mat else str(mid)
+                    return api_error(f'物料 {code} 退料数量 {qty:.2f} 超过原领料数量 {issued_by_mat[mid]:.2f}')
+                draft_lines.append((mid, qty))
+        else:
+            draft_lines = list(issued_by_mat.items())
+
+        order_no = generate_order_no('OI')
+        purpose_parts = [f'生产退料：原领料单 {order.req_no}']
+        if (order.production_order or '').strip():
+            purpose_parts.append(f'工单 {order.production_order.strip()}')
+        purpose_text = ' / '.join(purpose_parts)[:200]
+        remark_text = (req_payload.remark or '').strip() or f'来源工单领料单 {order.req_no}，请核对实退数量后完成入库'
+
+        in_order = InOrder(
+            order_no=order_no,
+            date=_date.today(),
+            business_type='其他入库',
+            warehouse=warehouse.name,
+            location=(order.location or '').strip(),
+            purpose=purpose_text,
+            remark=remark_text[:200],
+            status='pending',
+            operator_id=current_user.id,
+            total_amount=0.0,
+        )
+        try:
+            db.session.add(in_order)
+            db.session.flush()
+            total_amount = 0.0
+            for mid, qty in draft_lines:
+                mat = mat_obj_map.get(mid) or db.session.get(Material, mid)
+                price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
+                amount = round_to_2_decimals(qty * price)
+                total_amount = round_to_2_decimals(total_amount + amount)
+                db.session.add(InOrderItem(
+                    in_order_id=in_order.id,
+                    material_id=mid,
+                    quantity=qty,
+                    price=price,
+                    amount=amount,
+                    remark=f'生产退料（原领料单 {order.req_no}）',
+                ))
+            in_order.total_amount = total_amount
+            stage_order_audit(
+                'create_requisition_return_draft',
+                in_order,
+                new={'source_requisition_id': order.id, 'source_req_no': order.req_no, 'line_count': len(draft_lines)},
+                reason=purpose_text,
+            )
+            payload = {
+                'status': 'success',
+                'msg': f'已生成生产退料入库草稿 {in_order.order_no}，请核对实退数量后人工完成入库',
+                'id': in_order.id,
+                'order_no': in_order.order_no,
+                'redirect_url': f'/in_order/add?order_id={in_order.id}&type=other_in',
+            }
+            stage_document_response(payload)
+            db.session.commit()
+            log_operation('生成生产退料草稿', f'原领料单：{order.req_no} → 其他入库单：{in_order.order_no}', 'in_order', in_order.id)
+            return jsonify(payload)
+        except Exception as exc:
+            db.session.rollback()
+            app.logger.error(f'生成生产退料草稿失败: {exc}', exc_info=True)
+            return jsonify({'status': 'error', 'msg': '生成生产退料草稿失败，请稍后重试'}), 500

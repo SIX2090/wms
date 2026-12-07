@@ -51,6 +51,10 @@ class BomDraftRequest(BaseModel):
     warehouse_id: PositiveInt | None = None
     warehouse: str = ''
     location: str = ''
+    sets: float = 1.0
+    production_order: str = ''
+    purpose: str = ''
+    picker: str = ''
 
 
 class BomHeaderRequest(BaseModel):
@@ -173,11 +177,67 @@ def register_bom_routes(app):
     @app.route('/bom')
     @login_required
     def bom_list():
-        from app import Unit, _bom_query_from_args, serialize_bom
+        from app import (Unit, _bom_query_from_args, get_active_warehouses,
+                         get_default_warehouse, location_management_enabled, serialize_bom)
         query, filters, sort_by, sort_order = _bom_query_from_args()
         boms = query.all()
         units = Unit.query.all()
-        return render_template('bom.html', boms=[serialize_bom(bom) for bom in boms], units=units, filters=filters, sort_by=sort_by, sort_order=sort_order)
+        return render_template(
+            'bom.html',
+            boms=[serialize_bom(bom) for bom in boms],
+            units=units,
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            warehouses=get_active_warehouses(),
+            default_warehouse=get_default_warehouse(),
+            location_management_enabled=location_management_enabled(),
+        )
+
+    @app.route('/api/bom/<int:bom_id>/kitting', methods=['GET'])
+    @login_required
+    def api_bom_kitting(bom_id):
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import BOM, BOMItem, Material, api_error, resolve_request_warehouse
+        from services.production_reconciliation import calculate_bom_kitting
+        bom = BOM.query.options(
+            selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+            selectinload(BOM.items).joinedload(BOMItem.unit),
+        ).get_or_404(bom_id)
+        if not bom.items:
+            return api_error('BOM没有明细，无法试算齐套')
+        raw_sets = (request.args.get('sets') or '1').strip()
+        try:
+            sets_val = float(raw_sets)
+            if not math.isfinite(sets_val) or sets_val <= 0 or sets_val > 100000:
+                raise ValueError('range')
+        except (TypeError, ValueError):
+            return api_error('生产套数必须为大于 0 且不超过 100000 的数字')
+        warehouse, err = resolve_request_warehouse(request.args)
+        if err or warehouse is None:
+            return api_error(err or '请选择领料仓库')
+        try:
+            payload = calculate_bom_kitting(bom, warehouse, sets=sets_val)
+        except ValueError as exc:
+            return api_error(str(exc))
+        return jsonify({'status': 'success', **payload})
+
+    @app.route('/api/bom/where_used', methods=['GET'])
+    @login_required
+    def api_bom_where_used():
+        from app import api_error
+        from services.production_reconciliation import find_boms_using_material
+        raw_mid = (request.args.get('material_id') or '').strip()
+        keyword = (request.args.get('keyword') or '').strip()
+        material_id = None
+        if raw_mid:
+            if not raw_mid.isdigit() or int(raw_mid) <= 0:
+                return api_error('物料参数无效')
+            material_id = int(raw_mid)
+        if not material_id and not keyword:
+            return api_error('请输入物料编码/名称或选择物料后再反查')
+        rows = find_boms_using_material(material_id=material_id, keyword=keyword)
+        return jsonify({'status': 'success', 'total': len(rows), 'items': rows})
 
     @app.route('/bom/<int:id>')
     @login_required
@@ -902,6 +962,9 @@ def register_bom_routes(app):
             return api_error('停用BOM不能生成领料草稿')
         if not bom.items:
             return api_error('BOM没有明细，请先录入并保存')
+        sets_val = data.get('sets', 1.0)
+        if isinstance(sets_val, bool) or not (sets_val == sets_val) or sets_val <= 0 or sets_val > 100000:
+            return api_error('生产套数必须为大于 0 且不超过 100000 的数字')
         warehouse, error = resolve_request_warehouse(data)
         if error:
             return api_error(error if data['warehouse_id'] or data['warehouse'] else '请先配置并启用默认仓库，或在新建工单领料单时选择仓库')
@@ -923,7 +986,10 @@ def register_bom_routes(app):
             bom_id=bom_id,
             warehouse=warehouse.name,
             location=location,
-            production_order='', purpose='', picker='', remark='',
+            production_order=str(data.get('production_order') or '').strip()[:50],
+            purpose=str(data.get('purpose') or '').strip()[:200],
+            picker=str(data.get('picker') or '').strip()[:50],
+            remark=(f'按BOM {bom.bom_no} × {sets_val:g} 套生成' if sets_val != 1.0 else ''),
             status='pending',
             operator_id=current_user.id
         )
@@ -931,9 +997,10 @@ def register_bom_routes(app):
             db.session.add(requisition)
             db.session.flush()
             for item in prepared:
+                qty = item['quantity'] if sets_val == 1.0 else round(item['quantity'] * sets_val, 4)
                 db.session.add(ProductionRequisitionItem(
                     requisition_id=requisition.id, material_id=item['material'].id,
-                    quantity=item['quantity'], unit_id=item['unit_id']))
+                    quantity=qty, unit_id=item['unit_id']))
             response_payload = {'status': 'success', 'id': requisition.id}
             stage_document_response(response_payload)
             db.session.commit()

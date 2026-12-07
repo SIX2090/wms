@@ -15,11 +15,25 @@ async function submitBomRequisition(event) {
         return;
     }
     const location = document.getElementById('bomRequisitionLocation');
+    const setsInput = document.getElementById('bomRequisitionSets');
+    const orderInput = document.getElementById('bomRequisitionOrder');
+    const payload = {
+        warehouse_id: warehouseId, location: location ? location.value.trim() : ''
+    };
+    if (setsInput) {
+        const setsVal = Number(setsInput.value);
+        if (!Number.isFinite(setsVal) || setsVal <= 0) {
+            showToast('请输入大于 0 的生产套数', 'warning');
+            return;
+        }
+        if (setsVal !== 1) payload.sets = setsVal;
+    }
+    if (orderInput && orderInput.value.trim()) {
+        payload.production_order = orderInput.value.trim();
+    }
     button.disabled = true;
     try {
-        const result = await WMS.api.post('/bom/' + bomId + '/create_requisition', {
-            warehouse_id: warehouseId, location: location ? location.value.trim() : ''
-        });
+        const result = await WMS.api.post('/bom/' + bomId + '/create_requisition', payload);
         if (!result.id) throw new Error('未返回领料草稿编号，请刷新列表确认');
         window.location.href = '/requisition/' + encodeURIComponent(result.id) +
             (new URLSearchParams(window.location.search).get('embedded') === '1' ? '?embedded=1' : '');
@@ -43,5 +57,51 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('bomRequisitionModal').addEventListener('show.bs.modal', function() {
         form.reset();
         document.getElementById('bomRequisitionId').value = '';
+        const box = document.getElementById('bomRequisitionKittingResult');
+        if (box) { box.classList.add('d-none'); box.textContent = ''; }
     });
+    const kittingBtn = document.getElementById('bomRequisitionKittingBtn');
+    if (kittingBtn) {
+        kittingBtn.addEventListener('click', async function() {
+            const bomId = document.getElementById('bomRequisitionId').value;
+            const warehouseId = Number(document.getElementById('bomRequisitionWarehouse').value);
+            const setsEl = document.getElementById('bomRequisitionSets');
+            const setsVal = setsEl ? Number(setsEl.value || 1) : 1;
+            if (!/^[1-9]\d*$/.test(bomId)) { showToast('请先从候选列表选择BOM', 'warning'); return; }
+            if (!Number.isInteger(warehouseId) || warehouseId <= 0) { showToast('请先选择领料仓库', 'warning'); return; }
+            if (!Number.isFinite(setsVal) || setsVal <= 0) { showToast('请输入大于 0 的生产套数', 'warning'); return; }
+            const box = document.getElementById('bomRequisitionKittingResult');
+            if (!box) return;
+            kittingBtn.disabled = true;
+            try {
+                const qs = new URLSearchParams({warehouse_id: String(warehouseId), sets: String(setsVal)});
+                const res = await WMS.api.get('/api/bom/' + encodeURIComponent(bomId) + '/kitting?' + qs.toString());
+                box.classList.remove('d-none');
+                box.replaceChildren();
+                const head = document.createElement('div');
+                head.className = res.is_kitted ? 'text-success fw-semibold' : 'text-danger fw-semibold';
+                head.textContent = '最大可产齐套数：' + res.max_producible_sets + ' 套（目标 ' + res.sets + ' 套）— ' +
+                    (res.is_kitted ? '全部子件齐套' : ('缺料 ' + res.shortage_count + ' 项'));
+                box.appendChild(head);
+                const shortages = (res.items || []).filter(item => !item.kitted);
+                if (shortages.length) {
+                    const ul = document.createElement('ul');
+                    ul.className = 'mb-0 mt-1 ps-3';
+                    shortages.slice(0, 8).forEach(item => {
+                        const li = document.createElement('li');
+                        li.textContent = item.material_code + ' ' + item.material_name +
+                            '：需 ' + Number(item.required_qty).toFixed(2) +
+                            '，可用 ' + Number(item.available_stock).toFixed(2) +
+                            '，缺 ' + Number(item.shortage_qty).toFixed(2) + (item.unit || '');
+                        ul.appendChild(li);
+                    });
+                    box.appendChild(ul);
+                }
+            } catch (error) {
+                showToast(error.message || '齐套试算失败', 'danger');
+            } finally {
+                kittingBtn.disabled = false;
+            }
+        });
+    }
 });

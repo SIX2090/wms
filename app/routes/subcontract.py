@@ -42,6 +42,16 @@ class SubcontractProductImportRow(BaseModel):
     unit: str = ''
 
 
+class SubcontractReturnDraftItem(BaseModel):
+    material_id: int = Field(gt=0)
+    quantity: float = Field(gt=0, allow_inf_nan=False)
+
+
+class SubcontractReturnDraftRequest(BaseModel):
+    remark: str = ''
+    items: list[SubcontractReturnDraftItem] = Field(default_factory=list)
+
+
 def resolve_subcontract_import_warehouse(value, parent=None):
     """Resolve file warehouse without silently routing explicit errors to a default."""
     from app import get_default_warehouse, validate_inventory_warehouse, assert_warehouse_active
@@ -240,6 +250,8 @@ def register_subcontract_routes(app):
         sub_warehouse, _wh_err = validate_inventory_warehouse(order.warehouse or '')
         sub_stock_map = get_warehouse_stock_quantities(sub_warehouse) if sub_warehouse else {}
         materials=[serialize_material_with_stock(material, sub_warehouse, sub_stock_map) for material in materials]
+        from services.production_reconciliation import build_subcontract_reconciliation
+        reconciliation = build_subcontract_reconciliation(order)
         return render_template(
             'subcontract_detail.html',
             order=order,
@@ -247,8 +259,132 @@ def register_subcontract_routes(app):
             units=units,
             suppliers=suppliers,
             warehouses=get_active_warehouses(),
+            reconciliation=reconciliation,
             operation_logs=get_recent_operation_logs('subcontract', id, document_created_at=order.created_at),
         )
+
+    @app.route('/subcontract/<int:id>/create_return_draft', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    @web_document_command_idempotent
+    def create_subcontract_return_draft(id):
+        """从委外订单一键生成「委外余料退回」其他入库草稿（零 DDL，人工核对数量后入库）。"""
+        from datetime import date as _date
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import (InOrder, InOrderItem, Material, SubcontractIssue,
+                         SubcontractIssueItem, SubcontractItem, SubcontractOrder,
+                         SubcontractReceive, SubcontractReceiveItem, api_error,
+                         generate_order_no, log_operation, round_to_2_decimals,
+                         validate_inventory_warehouse)
+        from services.production_reconciliation import build_subcontract_reconciliation
+
+        try:
+            body = request.get_json(silent=True) or {}
+            req_payload = SubcontractReturnDraftRequest(**(body if isinstance(body, dict) else {}))
+        except ValidationError as exc:
+            return api_error(f'退料参数无效：{exc}')
+
+        order = SubcontractOrder.query.options(
+            selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
+            selectinload(SubcontractOrder.issue_orders).selectinload(SubcontractIssue.items).joinedload(SubcontractIssueItem.material).joinedload(Material.unit),
+            selectinload(SubcontractOrder.receive_orders).selectinload(SubcontractReceive.items).joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
+        ).get_or_404(id)
+        warehouse, wh_err = validate_inventory_warehouse(order.warehouse or '')
+        if wh_err or warehouse is None:
+            return api_error(wh_err or '委外单仓库无效或已停用，无法生成余料退回草稿')
+
+        reconciliation = build_subcontract_reconciliation(order)
+        issued_by_mat = {
+            row['material_id']: float(row['issued_qty'])
+            for row in reconciliation['materials']
+            if float(row['issued_qty']) > 0
+        }
+        if not issued_by_mat:
+            return api_error('该委外单尚无已完成的发料记录，无法生成余料退回草稿')
+
+        draft_lines = []
+        if req_payload.items:
+            requested_sum = {}
+            for row in req_payload.items:
+                if row.material_id not in issued_by_mat:
+                    return api_error('退料明细包含不在该委外单已发料中的物料')
+                requested_sum[row.material_id] = round_to_2_decimals(
+                    requested_sum.get(row.material_id, 0.0) + float(row.quantity)
+                )
+            for mid, qty in requested_sum.items():
+                if qty > issued_by_mat[mid] + 1e-6:
+                    mat = db.session.get(Material, mid)
+                    code = mat.code if mat else str(mid)
+                    return api_error(f'物料 {code} 退回数量 {qty:.2f} 超过累计已发料数量 {issued_by_mat[mid]:.2f}')
+                draft_lines.append((mid, qty))
+        else:
+            # 优先按计算出的外协在手余料（>0）带出；若无正余料则退回按已发料明细带出供手工调整
+            for row in reconciliation['materials']:
+                if float(row['issued_qty']) <= 0:
+                    continue
+                rem = float(row['vendor_remaining_qty'])
+                if rem > 1e-6:
+                    draft_lines.append((row['material_id'], round_to_2_decimals(rem)))
+            if not draft_lines:
+                draft_lines = [(mid, round_to_2_decimals(qty)) for mid, qty in issued_by_mat.items()]
+
+        order_no = generate_order_no('OI')
+        purpose_text = f'委外余料退回：原委外单 {order.order_no}'[:200]
+        remark_text = (req_payload.remark or '').strip() or f'来源委外单 {order.order_no}，请核对实退数量后完成入库'
+
+        in_order = InOrder(
+            order_no=order_no,
+            date=_date.today(),
+            business_type='其他入库',
+            supplier_id=order.supplier_id,
+            warehouse=warehouse.name,
+            location='',
+            purpose=purpose_text,
+            remark=remark_text[:200],
+            status='pending',
+            operator_id=current_user.id,
+            total_amount=0.0,
+        )
+        try:
+            db.session.add(in_order)
+            db.session.flush()
+            total_amount = 0.0
+            for mid, qty in draft_lines:
+                mat = db.session.get(Material, mid)
+                price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
+                amount = round_to_2_decimals(qty * price)
+                total_amount = round_to_2_decimals(total_amount + amount)
+                db.session.add(InOrderItem(
+                    in_order_id=in_order.id,
+                    material_id=mid,
+                    quantity=qty,
+                    price=price,
+                    amount=amount,
+                    remark=f'委外余料退回（原委外单 {order.order_no}）',
+                ))
+            in_order.total_amount = total_amount
+            stage_order_audit(
+                'create_subcontract_return_draft',
+                in_order,
+                new={'source_subcontract_id': order.id, 'source_order_no': order.order_no, 'line_count': len(draft_lines)},
+                reason=purpose_text,
+            )
+            payload = {
+                'status': 'success',
+                'msg': f'已生成委外余料退回入库草稿 {in_order.order_no}，请核对实退数量后人工完成入库',
+                'id': in_order.id,
+                'order_no': in_order.order_no,
+                'redirect_url': f'/in_order/add?order_id={in_order.id}&type=other_in',
+            }
+            stage_document_response(payload)
+            db.session.commit()
+            log_operation('生成委外余料退回草稿', f'原委外单：{order.order_no} → 其他入库单：{in_order.order_no}', 'in_order', in_order.id)
+            return jsonify(payload)
+        except Exception as exc:
+            db.session.rollback()
+            app.logger.error(f'生成委外余料退回草稿失败: {exc}', exc_info=True)
+            return jsonify({'status': 'error', 'msg': '生成委外余料退回草稿失败，请稍后重试'}), 500
 
     @app.route('/subcontract/<int:id>/print')
     @login_required

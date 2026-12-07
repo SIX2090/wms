@@ -12,6 +12,7 @@
     <button type="button" id="batchDeleteBtn" class="btn btn-outline-danger btn-sm">删除已选</button>
     <a href="/batch_import?type=bom" class="btn btn-outline-primary btn-sm">批量导入</a>
     {% endif %}
+    <button type="button" id="openWhereUsedBtn" class="btn btn-outline-info btn-sm" data-bs-toggle="modal" data-bs-target="#bomWhereUsedModal"><i class="bi bi-search"></i> 物料反查BOM</button>
     <a href="{{ url_for('export_bom', search=filters.search, status=filters.status, sort=sort_by, order=sort_order) }}" class="btn btn-outline-success btn-sm">导出</a>
     <a href="/export/template/bom" class="btn btn-outline-secondary btn-sm">下载模板</a>
     <button type="button" id="columnSettingsBtn" class="btn btn-outline-secondary btn-sm">栏目设置</button>
@@ -47,6 +48,7 @@
   <td><span class="badge {{ 'bg-success' if bom.status == 'active' else 'bg-secondary' }}">{{ '启用' if bom.status == 'active' else '停用' }}</span></td>
   <td>{{ bom.materials|length }}</td><td>{{ '%.2f'|format(bom.total_cost or 0) }}</td><td>{{ bom.created_at }}</td>
   <td class="text-nowrap"><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">{{ '编辑' if can_edit else '查看' }}</a>
+  {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-info bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
   {% if can_edit %}
   <button type="button" class="btn btn-sm btn-outline-secondary" data-bom-action="calculate_cost" data-id="{{ bom.id }}">重算成本</button>
   {% if bom.status == 'active' and bom.materials %}<button type="button" class="btn btn-sm btn-outline-success" data-bom-action="create_requisition" data-id="{{ bom.id }}">生成领料草稿</button>{% endif %}
@@ -55,6 +57,101 @@
 </tr>
 {% else %}<tr><td colspan="{{ 11 if can_edit else 10 }}" class="text-center text-muted py-4">当前条件下没有BOM{% if can_edit %}，点击“新增BOM”开始录入{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
+
+<!-- BOM 齐套试算与按套数下推领料弹窗 -->
+<div class="modal fade" id="bomKittingModal" tabindex="-1" aria-labelledby="bomKittingTitle" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header">
+      <h5 class="modal-title" id="bomKittingTitle"><i class="bi bi-calculator"></i> BOM 齐套试算与按套数领料</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+    </div>
+    <div class="modal-body">
+      <div class="small text-muted mb-2" id="bomKittingSubtitle"></div>
+      <div class="row g-2 align-items-end mb-3">
+        <div class="col-md-3">
+          <label for="bomKittingWarehouse" class="form-label small mb-1">领料仓库 <span class="text-danger">*</span></label>
+          <select id="bomKittingWarehouse" class="form-select form-select-sm">
+            <option value="">请选择仓库</option>
+            {% for wh in (warehouses or []) %}
+            <option value="{{ wh.id }}" {% if default_warehouse and default_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label for="bomKittingSets" class="form-label small mb-1">目标生产套数 <span class="text-danger">*</span></label>
+          <input type="number" id="bomKittingSets" class="form-control form-control-sm" value="1" min="0.01" max="100000" step="any">
+        </div>
+        {% if location_management_enabled %}
+        <div class="col-md-2">
+          <label for="bomKittingLocation" class="form-label small mb-1">库位 <span class="text-danger">*</span></label>
+          <input type="text" id="bomKittingLocation" class="form-control form-control-sm" maxlength="100" placeholder="填写库位">
+        </div>
+        {% endif %}
+        <div class="col-md-2">
+          <label for="bomKittingOrder" class="form-label small mb-1">生产工单号（选填）</label>
+          <input type="text" id="bomKittingOrder" class="form-control form-control-sm" maxlength="50" placeholder="如 MO20261201">
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+          <button type="button" id="bomKittingCalcBtn" class="btn btn-primary btn-sm"><i class="bi bi-arrow-repeat"></i> 试算齐套</button>
+          {% if can_edit %}
+          <button type="button" id="bomKittingPushBtn" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-plus"></i> 按套数生成领料草稿</button>
+          {% endif %}
+        </div>
+      </div>
+      <div id="bomKittingSummary" class="alert alert-light border py-2 px-3 small mb-2 d-none"></div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0" id="bomKittingTable">
+          <thead class="table-light">
+            <tr>
+              <th>物料编码</th><th>物料名称</th><th>规格型号</th><th class="text-center">单位</th>
+              <th class="text-end">单套用量</th><th class="text-end">需求总量</th>
+              <th class="text-end">仓内库存</th><th class="text-end">销售占用</th>
+              <th class="text-end">可用库存</th><th class="text-end">缺料数量</th>
+              <th class="text-end">可产套数</th><th class="text-center">齐套状态</th>
+            </tr>
+          </thead>
+          <tbody id="bomKittingBody">
+            <tr><td colspan="12" class="text-center text-muted py-3">请选择仓库和套数后点击「试算齐套」</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div></div>
+</div>
+
+<!-- 物料反查 BOM（Where-Used）弹窗 -->
+<div class="modal fade" id="bomWhereUsedModal" tabindex="-1" aria-labelledby="bomWhereUsedTitle" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header">
+      <h5 class="modal-title" id="bomWhereUsedTitle"><i class="bi bi-search"></i> 物料反查 BOM（Where-Used）</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+    </div>
+    <div class="modal-body">
+      <form id="bomWhereUsedForm" class="row g-2 align-items-end mb-3">
+        <div class="col-md-9">
+          <label for="bomWhereUsedKeyword" class="form-label small mb-1">物料编码 / 名称 / 规格关键词</label>
+          <input type="text" id="bomWhereUsedKeyword" class="form-control form-control-sm" placeholder="输入子件编码、名称或规格，查询哪些 BOM 引用了该物料" required>
+        </div>
+        <div class="col-md-3">
+          <button type="submit" id="bomWhereUsedSubmit" class="btn btn-primary btn-sm w-100"><i class="bi bi-search"></i> 反查引用</button>
+        </div>
+      </form>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>BOM编号</th><th>产品编码 / 名称</th><th class="text-center">状态</th>
+              <th>子件编码 / 名称</th><th class="text-end">单套用量</th><th>用途</th><th class="text-center">操作</th>
+            </tr>
+          </thead>
+          <tbody id="bomWhereUsedBody">
+            <tr><td colspan="7" class="text-center text-muted py-3">输入物料关键词点击「反查引用」</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div></div>
+</div>
 {% endblock %}
 {% block extra_js %}
 <script>
@@ -83,5 +180,188 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
   catch (error) { showToast(error.message || '删除失败，请稍后重试', 'danger'); }
   finally { batchDeleteBtn.disabled = false; }
 });
+
+(function initBomKittingAndWhereUsed() {
+  const kittingModalEl = document.getElementById('bomKittingModal');
+  const kittingModal = (kittingModalEl && window.bootstrap) ? new bootstrap.Modal(kittingModalEl) : null;
+  let currentKittingBom = null;
+
+  function makeCell(text, cls) {
+    const td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    return td;
+  }
+
+  async function runKittingCalc() {
+    if (!currentKittingBom) return;
+    const whId = document.getElementById('bomKittingWarehouse')?.value || '';
+    const sets = document.getElementById('bomKittingSets')?.value || '1';
+    if (!whId) { showToast('请选择领料仓库', 'warning'); return; }
+    const tbody = document.getElementById('bomKittingBody');
+    const summaryEl = document.getElementById('bomKittingSummary');
+    tbody.replaceChildren();
+    const loadingTr = document.createElement('tr');
+    const loadingTd = makeCell('正在试算齐套…', 'text-center text-muted py-3');
+    loadingTd.colSpan = 12;
+    loadingTr.appendChild(loadingTd);
+    tbody.appendChild(loadingTr);
+    try {
+      const qs = new URLSearchParams({warehouse_id: whId, sets: sets});
+      const res = await WMS.api.get('/api/bom/' + encodeURIComponent(currentKittingBom.id) + '/kitting?' + qs.toString());
+      if (summaryEl) {
+        summaryEl.classList.remove('d-none', 'alert-success', 'alert-warning', 'alert-light');
+        summaryEl.classList.add(res.is_kitted ? 'alert-success' : 'alert-warning');
+        summaryEl.textContent = '仓库：' + res.warehouse_name + ' ｜ 目标套数：' + res.sets +
+          ' ｜ 最大可产齐套数：' + res.max_producible_sets + ' 套 ｜ ' +
+          (res.is_kitted ? '全部子件齐套，可直接领料' : ('存在 ' + res.shortage_count + ' 项缺料子件'));
+      }
+      tbody.replaceChildren();
+      if (!res.items || !res.items.length) {
+        const tr = document.createElement('tr');
+        const td = makeCell('该 BOM 暂无有效子件明细', 'text-center text-muted py-3');
+        td.colSpan = 12;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      res.items.forEach(item => {
+        const tr = document.createElement('tr');
+        if (!item.kitted) tr.className = 'table-danger';
+        tr.appendChild(makeCell(item.material_code || '', 'fw-medium'));
+        tr.appendChild(makeCell(item.material_name || ''));
+        tr.appendChild(makeCell(item.spec || ''));
+        tr.appendChild(makeCell(item.unit || '-', 'text-center'));
+        tr.appendChild(makeCell(Number(item.per_set_qty).toFixed(2), 'text-end'));
+        tr.appendChild(makeCell(Number(item.required_qty).toFixed(2), 'text-end fw-semibold'));
+        tr.appendChild(makeCell(Number(item.warehouse_stock).toFixed(2), 'text-end'));
+        tr.appendChild(makeCell(Number(item.committed_qty).toFixed(2), 'text-end text-muted'));
+        tr.appendChild(makeCell(Number(item.available_stock).toFixed(2), 'text-end text-primary'));
+        tr.appendChild(makeCell(Number(item.shortage_qty).toFixed(2), item.shortage_qty > 0 ? 'text-end text-danger fw-bold' : 'text-end text-muted'));
+        tr.appendChild(makeCell(String(item.max_sets), 'text-end'));
+        const badgeTd = document.createElement('td');
+        badgeTd.className = 'text-center';
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (item.kitted ? 'bg-success' : 'bg-danger');
+        badge.textContent = item.kitted ? '齐套' : '缺料';
+        badgeTd.appendChild(badge);
+        tr.appendChild(badgeTd);
+        tbody.appendChild(tr);
+      });
+    } catch (error) {
+      tbody.replaceChildren();
+      const tr = document.createElement('tr');
+      const td = makeCell(error.message || '齐套试算失败', 'text-center text-danger py-3');
+      td.colSpan = 12;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+  }
+
+  document.querySelectorAll('.bom-kitting-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      currentKittingBom = {
+        id: btn.dataset.id,
+        bomNo: btn.dataset.bomNo || '',
+        product: btn.dataset.product || '',
+        active: btn.dataset.active === '1'
+      };
+      const sub = document.getElementById('bomKittingSubtitle');
+      if (sub) sub.textContent = 'BOM：' + currentKittingBom.bomNo + '（' + currentKittingBom.product + '）';
+      const pushBtn = document.getElementById('bomKittingPushBtn');
+      if (pushBtn) pushBtn.disabled = !currentKittingBom.active;
+      const setsEl = document.getElementById('bomKittingSets');
+      if (setsEl) setsEl.value = '1';
+      if (kittingModal) kittingModal.show();
+      if (document.getElementById('bomKittingWarehouse')?.value) runKittingCalc();
+    });
+  });
+
+  document.getElementById('bomKittingCalcBtn')?.addEventListener('click', runKittingCalc);
+  document.getElementById('bomKittingWarehouse')?.addEventListener('change', runKittingCalc);
+
+  const pushBtn = document.getElementById('bomKittingPushBtn');
+  if (pushBtn) {
+    pushBtn.addEventListener('click', async () => {
+      if (!currentKittingBom || !currentKittingBom.active) return;
+      const whId = Number(document.getElementById('bomKittingWarehouse')?.value || 0);
+      const sets = Number(document.getElementById('bomKittingSets')?.value || 1);
+      if (!whId) { showToast('请选择领料仓库', 'warning'); return; }
+      if (!Number.isFinite(sets) || sets <= 0) { showToast('请输入大于 0 的生产套数', 'warning'); return; }
+      const locEl = document.getElementById('bomKittingLocation');
+      const orderEl = document.getElementById('bomKittingOrder');
+      pushBtn.disabled = true;
+      try {
+        const payload = {
+          warehouse_id: whId,
+          sets: sets,
+          location: locEl ? locEl.value.trim() : '',
+          production_order: orderEl ? orderEl.value.trim() : ''
+        };
+        const res = await WMS.api.post('/bom/' + encodeURIComponent(currentKittingBom.id) + '/create_requisition', payload);
+        if (!res.id) throw new Error('未返回领料草稿编号');
+        window.location.href = '/requisition/' + encodeURIComponent(res.id);
+      } catch (error) {
+        showToast(error.message || '生成领料草稿失败', 'danger');
+      } finally {
+        pushBtn.disabled = false;
+      }
+    });
+  }
+
+  const whereForm = document.getElementById('bomWhereUsedForm');
+  if (whereForm) {
+    whereForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const kw = (document.getElementById('bomWhereUsedKeyword')?.value || '').trim();
+      if (!kw) return;
+      const tbody = document.getElementById('bomWhereUsedBody');
+      tbody.replaceChildren();
+      try {
+        const res = await WMS.api.get('/api/bom/where_used?' + new URLSearchParams({keyword: kw}).toString());
+        if (!res.items || !res.items.length) {
+          const tr = document.createElement('tr');
+          const td = makeCell('未找到引用该物料的 BOM', 'text-center text-muted py-3');
+          td.colSpan = 7;
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+        res.items.forEach(row => {
+          const tr = document.createElement('tr');
+          tr.appendChild(makeCell(row.bom_no || '', 'fw-medium'));
+          tr.appendChild(makeCell((row.product_code || '') + ' ' + (row.product_name || '')));
+          const stTd = document.createElement('td');
+          stTd.className = 'text-center';
+          const badge = document.createElement('span');
+          badge.className = 'badge ' + (row.bom_status === 'active' ? 'bg-success' : 'bg-secondary');
+          badge.textContent = row.bom_status === 'active' ? '启用' : '停用';
+          stTd.appendChild(badge);
+          tr.appendChild(stTd);
+          tr.appendChild(makeCell((row.material_code || '') + ' ' + (row.material_name || '')));
+          tr.appendChild(makeCell(Number(row.quantity).toFixed(2) + (row.unit ? (' ' + row.unit) : ''), 'text-end'));
+          tr.appendChild(makeCell(row.usage || '-'));
+          const actTd = document.createElement('td');
+          actTd.className = 'text-center';
+          const link = document.createElement('a');
+          link.className = 'btn btn-sm btn-outline-primary';
+          link.href = row.detail_url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = '查看BOM';
+          actTd.appendChild(link);
+          tr.appendChild(actTd);
+          tbody.appendChild(tr);
+        });
+      } catch (error) {
+        const tr = document.createElement('tr');
+        const td = makeCell(error.message || '反查失败', 'text-center text-danger py-3');
+        td.colSpan = 7;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    });
+  }
+})();
 </script>
 {% endblock %}

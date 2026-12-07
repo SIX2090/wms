@@ -242,6 +242,132 @@
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="productTable" data-quantity-selector=".inline-product-qty, .product-qty-cell" data-material-selector=".inline-product-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
     </div>
 
+    {% if reconciliation is defined and reconciliation %}
+    <!-- 委外核销汇总（产品收货/报废/加工费 + 原材料实发/BOM理论耗料/外协余料） -->
+    <div class="order-table-container" id="subcontractReconciliationCard">
+        <div class="order-toolbar">
+            <div class="table-header-custom">
+                <span><i class="bi bi-clipboard2-data"></i> 委外核销汇总</span>
+                <span class="badge bg-primary">计划 {{ "%.2f"|format(reconciliation.summary.planned_total) }}</span>
+                <span class="badge bg-success">已收 {{ "%.2f"|format(reconciliation.summary.received_total) }}</span>
+                <span class="badge bg-warning text-dark">待收 {{ "%.2f"|format(reconciliation.summary.remaining_total) }}</span>
+                {% if reconciliation.summary.scrap_total > 0 %}
+                <span class="badge bg-danger">报废 {{ "%.2f"|format(reconciliation.summary.scrap_total) }}</span>
+                {% endif %}
+                {% if price_dimension_enabled %}
+                <span class="badge bg-secondary">已收加工费 ¥{{ "%.2f"|format(reconciliation.summary.processing_amount_total) }}</span>
+                {% endif %}
+            </div>
+            {% if (can_manage_subcontract or current_user.role == 'warehouse') and reconciliation.summary.can_create_return_draft %}
+            <div class="btn-group">
+                <button type="button" class="btn-order btn-order-info btn-order-sm" id="createSubcontractReturnDraftBtn" onclick="createSubcontractReturnDraft({{ order.id }})">
+                    <i class="bi bi-box-arrow-in-left"></i> 生成余料退回入库草稿
+                </button>
+            </div>
+            {% endif %}
+        </div>
+        <div class="px-3 pt-2 pb-1">
+            <div class="small fw-semibold text-muted mb-1">一、委外产品收货与加工费进度</div>
+            <div class="table-responsive mb-3">
+                <table class="table table-sm order-table mb-0">
+                    <thead>
+                        <tr>
+                            <th>产品编码</th>
+                            <th>产品名称</th>
+                            <th class="text-center">单位</th>
+                            <th class="text-end">计划委外</th>
+                            <th class="text-end">已完成收货</th>
+                            <th class="text-end">草稿待入</th>
+                            <th class="text-end">待收余量</th>
+                            <th class="text-end">累计报废</th>
+                            {% if price_dimension_enabled %}
+                            <th class="text-end">已收加工费</th>
+                            {% endif %}
+                            <th class="text-center">关联启用BOM</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in reconciliation.products %}
+                        <tr>
+                            <td class="fw-medium">{{ p.code }}</td>
+                            <td>{{ p.name }}</td>
+                            <td class="text-center">{{ p.unit or '-' }}</td>
+                            <td class="text-end">{{ "%.2f"|format(p.planned_qty) }}</td>
+                            <td class="text-end text-success fw-medium">{{ "%.2f"|format(p.received_qty) }}</td>
+                            <td class="text-end text-muted">{{ "%.2f"|format(p.pending_receive_qty) }}</td>
+                            <td class="text-end {% if p.remaining_qty > 0 %}text-warning fw-semibold{% else %}text-muted{% endif %}">{{ "%.2f"|format(p.remaining_qty) }}</td>
+                            <td class="text-end {% if p.scrap_qty > 0 %}text-danger{% else %}text-muted{% endif %}">{{ "%.2f"|format(p.scrap_qty) }}</td>
+                            {% if price_dimension_enabled %}
+                            <td class="text-end">¥{{ "%.2f"|format(p.processing_amount) }}</td>
+                            {% endif %}
+                            <td class="text-center">
+                                {% if p.bom_id %}
+                                <a href="/bom/{{ p.bom_id }}" target="_blank" rel="noopener">{{ p.bom_no }}</a>
+                                {% else %}
+                                <span class="text-muted">未配置</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="{{ 10 if price_dimension_enabled else 9 }}" class="text-center text-muted py-2">暂无委外产品</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                <span class="small fw-semibold text-muted">二、原材料实发、理论耗料与外协在手余料</span>
+                {% if not reconciliation.summary.bom_complete %}
+                <span class="small text-muted">说明：部分或全部委外产品未配置启用BOM，未配置产品仅列实发与已退，不推算理论耗料。</span>
+                {% else %}
+                <span class="small text-muted">说明：理论耗料 = (已完成收货 + 累计报废) × 启用BOM用量；外协余料 = 累计实发 − 理论耗料 − 已退余料。</span>
+                {% endif %}
+            </div>
+            <div class="table-responsive mb-2">
+                <table class="table table-sm order-table mb-0">
+                    <thead>
+                        <tr>
+                            <th>原材料编码</th>
+                            <th>原材料名称</th>
+                            <th class="text-center">单位</th>
+                            <th class="text-end">累计已发料</th>
+                            <th class="text-end">草稿待发</th>
+                            <th class="text-end">BOM理论耗料</th>
+                            <th class="text-end">已退余料</th>
+                            <th class="text-end">外协在手余料</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in reconciliation.materials %}
+                        <tr>
+                            <td class="fw-medium">{{ m.code }}</td>
+                            <td>{{ m.name }}</td>
+                            <td class="text-center">{{ m.unit or '-' }}</td>
+                            <td class="text-end text-primary fw-medium">{{ "%.2f"|format(m.issued_qty) }}</td>
+                            <td class="text-end text-muted">{{ "%.2f"|format(m.pending_issued_qty) }}</td>
+                            <td class="text-end">{% if m.theoretical_consumed_qty is not none %}{{ "%.2f"|format(m.theoretical_consumed_qty) }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                            <td class="text-end text-info">{{ "%.2f"|format(m.returned_qty) }}</td>
+                            <td class="text-end fw-semibold {% if m.vendor_remaining_qty > 0 %}text-success{% elif m.vendor_remaining_qty < 0 %}text-danger{% else %}text-muted{% endif %}">{{ "%.2f"|format(m.vendor_remaining_qty) }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="8" class="text-center text-muted py-2">暂无发料或耗料核销记录</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if reconciliation.related_return_orders %}
+            <div class="small text-muted pb-2">
+                关联余料退回入库单：
+                {% for ret in reconciliation.related_return_orders %}
+                <a href="{{ url_for('in_order_detail', id=ret.id) }}" target="_blank" rel="noopener" class="me-2">{{ ret.order_no }}（{{ '已完成' if ret.status == 'completed' else '草稿' }}）</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
     <!-- 发料明细 -->
     <div class="order-table-container">
         <div class="table-header-custom">
@@ -1082,6 +1208,30 @@ function revertToPending(id) {
                 showToast(res.msg || '反提交失败', 'danger');
             }
         }).catch(function(err) { showToast('反提交失败：' + err.message, 'danger'); });
+    });
+}
+
+// 委外余料退回入库草稿
+function createSubcontractReturnDraft(id) {
+    showConfirm('将根据当前委外单的外协余料（或已发料明细）生成一张「委外余料退回」其他入库草稿，不直接改库存，请在入库单核对实退数量后人工完成。', {
+        title: '生成委外余料退回入库草稿', okText: '生成退回草稿'
+    }).then(function(confirmed) {
+        if (!confirmed) return;
+        const btn = document.getElementById('createSubcontractReturnDraftBtn');
+        if (btn) btn.disabled = true;
+        WMS.api.post('/subcontract/' + encodeURIComponent(id) + '/create_return_draft', {})
+        .then(res => {
+            if (res.status === 'success') {
+                showToast(res.msg || '已生成委外余料退回入库草稿', 'success');
+                setTimeout(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
+            } else {
+                showToast(res.msg || '生成退回草稿失败', 'danger');
+                if (btn) btn.disabled = false;
+            }
+        }).catch(function(err) {
+            showToast('生成失败：' + err.message, 'danger');
+            if (btn) btn.disabled = false;
+        });
     });
 }
 

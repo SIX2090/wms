@@ -75,6 +75,9 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             <button type="button" class="btn btn-success btn-sm" onclick="completeDocument()"><i class="bi bi-check-circle"></i> {{ complete_label }}</button>
             {% endif %}
             {% endif %}
+            {% if doc_type == 'requisition' and order_id and status == 'completed' and current_user.role in ['admin', 'production', 'warehouse'] %}
+            <button type="button" class="btn btn-outline-info btn-sm" id="createRequisitionReturnDraftBtn" onclick="createRequisitionReturnDraft()"><i class="bi bi-box-arrow-in-left"></i> 生产退料草稿</button>
+            {% endif %}
             {% if can_revert %}
             {% if doc_type == 'requisition' %}
             {% from '_issue_revert.html' import summary %}
@@ -1139,6 +1142,31 @@ function completeDocument() {
     if (!confirm(message)) return;
     submitForm(true);
 }
+function createRequisitionReturnDraft() {
+    if (docType !== 'requisition' || !orderId) return;
+    showConfirm('将根据当前领料单生成一张「生产退料」其他入库草稿（不直接改库存），请在入库单核对实退数量后人工完成。', {
+        title: '生成生产退料入库草稿', okText: '生成退料草稿'
+    }).then(function(confirmed) {
+        if (!confirmed) return;
+        const btn = document.getElementById('createRequisitionReturnDraftBtn');
+        if (btn) btn.disabled = true;
+        WMS.api.post('/requisition/' + encodeURIComponent(orderId) + '/create_return_draft', {})
+            .then(function(res) {
+                if (res && res.status === 'success') {
+                    showToast(res.msg || '已生成生产退料入库草稿', 'success');
+                    setTimeout(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
+                } else {
+                    showToast((res && res.msg) || '生成退料草稿失败', 'danger', 4200);
+                    if (btn) btn.disabled = false;
+                }
+            })
+            .catch(function(err) {
+                showToast('生成失败：' + (err.message || '请稍后重试'), 'danger', 4200);
+                if (btn) btn.disabled = false;
+            });
+    });
+}
+
 function revertDocument() {
     if (!documentRoleAllowed || !revertUrl || submitForm.pending || submitForm.completed) return;
     if (!beginDocumentAction()) return;
