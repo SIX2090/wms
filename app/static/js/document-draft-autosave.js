@@ -95,7 +95,9 @@
         let saveTimer = null;
         let restoring = false;
         let clearedAfterSubmit = false;
+        let userTouched = false;
         let bannerEl = null;
+        let rowObserver = null;
         const listeners = [];
 
         function on(target, type, fn, opts) {
@@ -276,6 +278,7 @@
                 if (typeof root.showToast === 'function') {
                     root.showToast('已恢复 ' + (draft.rows ? draft.rows.length : 0) + ' 行未保存草稿，请核对后保存', 'success', 4000);
                 }
+                userTouched = true;
                 return true;
             } finally {
                 restoring = false;
@@ -338,12 +341,25 @@
 
         on(form, 'input', () => {
             clearedAfterSubmit = false;
+            userTouched = true;
             scheduleSave();
         });
         on(form, 'change', () => {
             clearedAfterSubmit = false;
+            userTouched = true;
             scheduleSave();
         });
+        if (typeof root.MutationObserver === 'function') {
+            rowObserver = new root.MutationObserver(() => {
+                if (restoring || clearedAfterSubmit || !userTouched || bannerEl) return;
+                scheduleSave();
+            });
+            try {
+                rowObserver.observe(body, { childList: true });
+            } catch (_e) {
+                rowObserver = null;
+            }
+        }
         const flushOnUnload = () => {
             if (saveTimer) {
                 clearTimeout(saveTimer);
@@ -365,6 +381,10 @@
                 if (saveTimer) {
                     clearTimeout(saveTimer);
                     saveTimer = null;
+                }
+                if (rowObserver) {
+                    rowObserver.disconnect();
+                    rowObserver = null;
                 }
                 listeners.forEach(({ target, type, fn, opts }) => target.removeEventListener(type, fn, opts));
                 listeners.length = 0;

@@ -1606,7 +1606,7 @@ function initOpeningStockDocumentGrid() {
         window.WMS = window.WMS || {};
         window.WMS.activeDocumentDraft = {
             scheduleSave: scheduleDraftSave,
-            persistNow: saveDraftNow,
+            persistNow: persistDraftNow,
             clear: clearDraft
         };
     }

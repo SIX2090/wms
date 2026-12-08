@@ -475,6 +475,9 @@ function deleteRow(btn) {
     if (tbody && tbody.rows.length < 1) addNewRow();
     renumberRows();
     calcTotal();
+    if (typeof window !== 'undefined' && window.WMS && window.WMS.activeDocumentDraft && typeof window.WMS.activeDocumentDraft.scheduleSave === 'function') {
+        window.WMS.activeDocumentDraft.scheduleSave();
+    }
 }
 
 let currentMaterialRow = null;

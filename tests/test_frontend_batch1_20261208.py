@@ -47,15 +47,18 @@ def test_in_order_and_opening_stock_draft_integration():
     in_add_html = (APP_DIR / 'templates' / 'in_order_add.html').read_text(encoding='utf-8')
     opening_js = (APP_DIR / 'static' / 'js' / 'pages' / 'opening-stock.js').read_text(encoding='utf-8')
 
-    # in_order_add 保留既有 WmsDraft/clearDraft 兼容，同时接入全站 DocumentDraft 恢复横幅
+    # in_order_add 保留既有 WmsDraft/clearDraft 兼容，同时加载并接入全站 DocumentDraft 恢复横幅
+    assert "filename='js/document-draft-autosave.js'" in in_add_html
     assert 'window.WMS.DocumentDraft.attach' in in_add_html
     assert 'window.WMS.activeDocumentDraft.clear()' in in_add_html
     assert 'window.clearDraft = clearDraft;' in in_add_html
     assert 'beforeunload' in in_add_html
 
-    # opening-stock 桥接 activeDocumentDraft 协议，确保与 DocumentGrid 粘贴/删行协同
+    # opening-stock 桥接 activeDocumentDraft 协议，且引用的函数均真实定义
     assert 'window.WMS.activeDocumentDraft =' in opening_js
     assert 'scheduleSave: scheduleDraftSave' in opening_js
+    assert 'persistNow: persistDraftNow' in opening_js
+    assert 'function persistDraftNow(' in opening_js
     assert 'clear: clearDraft' in opening_js
 
 
