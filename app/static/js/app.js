@@ -709,15 +709,18 @@ window.WmsTabs = (function() {
         activate(key);
     }
 
+    function clearDirty(targetWindow) {
+        tabs.forEach(function(tab) {
+            if (!targetWindow || (tab.frame && tab.frame.contentWindow === targetWindow)) {
+                tab.dirty = false;
+            }
+        });
+    }
+
     function restore() {
         if (!document.getElementById('tabBar')) return;
         const currentUrl = window.location.pathname + window.location.search + window.location.hash;
         const currentTitle = (window.location.pathname === '/' ? '首页' : document.title) || '页面';
-        if (window.location.pathname === '/') {
-            localStorage.removeItem('wms_open_tabs');
-            open(currentUrl, currentTitle);
-            return;
-        }
         let restored = null;
         try {
             restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null');
@@ -725,6 +728,10 @@ window.WmsTabs = (function() {
             restored = null;
         }
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
+        if (window.location.pathname === '/' && !savedTabs.length) {
+            open(currentUrl, currentTitle);
+            return;
+        }
         savedTabs.slice(0, MAX_TABS).forEach(function(tab) {
             if (tab.url && tab.title) open(tab.url, tab.title);
         });
@@ -811,9 +818,42 @@ window.WmsTabs = (function() {
         closeAll: closeAll,
         activate: activate,
         restore: restore,
+        clearDirty: clearDirty,
         getActiveContext: getActiveContext,
         updateActiveMenu: updateActiveMenu,
         MAX: MAX_TABS
+    };
+})();
+
+// 通用异步写操作防连点锁（供列表与详情按钮复用）
+(function() {
+    if (typeof window === 'undefined') return;
+    window.WMS = window.WMS || {};
+    var _locks = Object.create(null);
+    window.WMS.withActionLock = async function(key, btn, fn) {
+        var lockKey = String(key || 'default');
+        if (_locks[lockKey]) return;
+        _locks[lockKey] = true;
+        var origHtml = btn ? btn.innerHTML : '';
+        var origDisabled = btn ? btn.disabled : false;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>处理中';
+        }
+        var keepLocked = false;
+        try {
+            var res = await fn();
+            if (res === true || (res && res.__keepLocked)) keepLocked = true;
+            return res;
+        } finally {
+            if (!keepLocked) {
+                delete _locks[lockKey];
+                if (btn) {
+                    btn.disabled = origDisabled;
+                    btn.innerHTML = origHtml;
+                }
+            }
+        }
     };
 })();
 

@@ -30,6 +30,20 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!saved) save.disabled = false;
         }
     });
+    var editForm = document.getElementById('editForm');
+    if (editForm) {
+        editForm.addEventListener('submit', function(event) {
+            event.preventDefault();
+            submitEdit();
+        });
+    }
+    var importForm = document.getElementById('importForm');
+    if (importForm) {
+        importForm.addEventListener('submit', function(event) {
+            event.preventDefault();
+            submitImport();
+        });
+    }
 });
 
 function showAddModal() {
@@ -45,61 +59,70 @@ function editEmployee(id) {
         form.querySelector('[name="position"]').value = e.position;
         form.querySelector('[name="phone"]').value = e.phone;
         form.querySelector('[name="department_id"]').value = e.department_id || '';
-        new bootstrap.Modal(document.getElementById('editModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
     });
 }
 
-function submitEdit() {
+function submitEdit(btn) {
     if (isWmsMasterEditPending()) return;
     var form = document.getElementById('editForm');
-    var formData = new FormData(form);
-    var id = formData.get('id');
-    WMS.api.postRaw('/employee/' + id + '/edit', formData)
-    .then(function(data) {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('employee_updated');
-            showToast('编辑成功', 'success');
-            setTimeout(function(){ location.reload(); }, 800);
-        } else {
-            showToast(data.msg || '编辑失败', 'danger', 3600);
-        }
-    })
-    .catch(function(err){ showToast('编辑失败：' + err.message, 'danger', 3600); });
+    if (!form) return;
+    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    var submitBtn = btn || document.querySelector('#editModal .modal-footer .btn-primary');
+    return WMS.withActionLock('employeeEdit', submitBtn, function() {
+        var formData = new FormData(form);
+        var id = formData.get('id');
+        return WMS.api.postRaw('/employee/' + id + '/edit', formData)
+        .then(function(data) {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('employee_updated');
+                showToast('编辑成功', 'success');
+                setTimeout(function(){ location.reload(); }, 800);
+            } else {
+                showToast(data.msg || '编辑失败', 'danger', 3600);
+            }
+        })
+        .catch(function(err){ showToast('编辑失败：' + err.message, 'danger', 3600); });
+    });
 }
 
-async function deleteEmployee(id) {
+async function deleteEmployee(id, btn) {
     if (!(await showConfirm('确定要删除这个员工吗？'))) return;
-    WMS.api.postRaw('/employee/delete', {ids: [id]}, {headers: {'Content-Type': 'application/json'}})
-    .then(function(data) {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('employee_updated');
-            showToast('删除成功', 'success');
-            setTimeout(function(){ location.reload(); }, 800);
-        } else {
-            showToast(data.msg || '删除失败', 'danger', 3600);
-        }
-    })
-    .catch(function(err){ showToast('删除失败：' + err.message, 'danger', 3600); });
+    return WMS.withActionLock('employeeDelete:' + id, btn, function() {
+        return WMS.api.postRaw('/employee/delete', {ids: [id]}, {headers: {'Content-Type': 'application/json'}})
+        .then(function(data) {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('employee_updated');
+                showToast('删除成功', 'success');
+                setTimeout(function(){ location.reload(); }, 800);
+            } else {
+                showToast(data.msg || '删除失败', 'danger', 3600);
+            }
+        })
+        .catch(function(err){ showToast('删除失败：' + err.message, 'danger', 3600); });
+    });
 }
 
-async function batchDelete() {
+async function batchDelete(btn) {
     var ids = Array.from(document.querySelectorAll('.check-item:checked')).map(function(el){ return el.value; });
     if (!ids.length) {
         showToast('请先勾选要删除的员工', 'warning', 2400);
         return;
     }
     if (!(await showConfirm('确定要删除选中的 ' + ids.length + ' 条员工吗？'))) return;
-    WMS.api.postRaw('/employee/delete', {ids: ids}, {headers: {'Content-Type': 'application/json'}})
-    .then(function(data) {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('employee_updated');
-            showToast('删除成功', 'success');
-            setTimeout(function(){ location.reload(); }, 800);
-        } else {
-            showToast(data.msg || '删除失败', 'danger', 3600);
-        }
-    })
-    .catch(function(err){ showToast('删除失败：' + err.message, 'danger', 3600); });
+    return WMS.withActionLock('employeeBatchDelete', btn, function() {
+        return WMS.api.postRaw('/employee/delete', {ids: ids}, {headers: {'Content-Type': 'application/json'}})
+        .then(function(data) {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('employee_updated');
+                showToast('删除成功', 'success');
+                setTimeout(function(){ location.reload(); }, 800);
+            } else {
+                showToast(data.msg || '删除失败', 'danger', 3600);
+            }
+        })
+        .catch(function(err){ showToast('删除失败：' + err.message, 'danger', 3600); });
+    });
 }
 
 function showImportModal() {
@@ -107,25 +130,30 @@ function showImportModal() {
     if (form) form.reset();
     var result = document.querySelector('#importModal .import-result');
     if (result) result.innerHTML = '';
-    new bootstrap.Modal(document.getElementById('importModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('importModal')).show();
 }
 
-function submitImport() {
+function submitImport(btn) {
     var form = document.getElementById('importForm');
-    var formData = new FormData(form);
-    var result = document.querySelector('#importModal .import-result');
-    result.innerHTML = '<span class="text-muted">导入中...</span>';
-    WMS.api.postRaw('/employee/import', formData, {headers: { 'X-Requested-With': 'XMLHttpRequest' }})
-    .then(function(data) {
-        if (data.status === 'success') {
-            result.innerHTML = '<div class="alert alert-success py-1 mb-0"><i class="bi bi-check-circle"></i> ' + escapeHtml(data.msg) + '</div>';
-            setTimeout(function(){ location.reload(); }, 1200);
-        } else {
-            result.innerHTML = '<div class="alert alert-danger py-1 mb-0"><i class="bi bi-x-circle"></i> ' + escapeHtml(data.msg || '导入失败') + '</div>';
-        }
-    })
-    .catch(function(err){
-        result.innerHTML = '<div class="alert alert-danger py-1 mb-0"><i class="bi bi-x-circle"></i> 请求失败：' + escapeHtml(err.message) + '</div>';
+    if (!form) return;
+    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    var submitBtn = btn || document.querySelector('#importModal .modal-footer .btn-primary');
+    return WMS.withActionLock('employeeImport', submitBtn, function() {
+        var formData = new FormData(form);
+        var result = document.querySelector('#importModal .import-result');
+        if (result) result.innerHTML = '<span class="text-muted">导入中...</span>';
+        return WMS.api.postRaw('/employee/import', formData, {headers: { 'X-Requested-With': 'XMLHttpRequest' }})
+        .then(function(data) {
+            if (data.status === 'success') {
+                if (result) result.innerHTML = '<div class="alert alert-success py-1 mb-0"><i class="bi bi-check-circle"></i> ' + escapeHtml(data.msg) + '</div>';
+                setTimeout(function(){ location.reload(); }, 1200);
+            } else {
+                if (result) result.innerHTML = '<div class="alert alert-danger py-1 mb-0"><i class="bi bi-x-circle"></i> ' + escapeHtml(data.msg || '导入失败') + '</div>';
+            }
+        })
+        .catch(function(err){
+            if (result) result.innerHTML = '<div class="alert alert-danger py-1 mb-0"><i class="bi bi-x-circle"></i> 请求失败：' + escapeHtml(err.message) + '</div>';
+        });
     });
 }
 

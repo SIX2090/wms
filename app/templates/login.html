@@ -26,7 +26,8 @@
         body {
             font-family: "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
             color: var(--login-ink);
-            overflow: hidden;
+            overflow-x: hidden;
+            overflow-y: auto;
         }
         /* 科技粒子背景 - Canvas */
         #particles-canvas {
@@ -738,10 +739,19 @@
 
         // BUG-2026-07-31-001 修复：usage_consent 不再阻断登录，提交时只做提示不阻止
         document.getElementById('loginForm').addEventListener('submit', function (event) {
+            const loginBtn = document.getElementById('loginBtn');
+            const loginBtnText = document.getElementById('loginBtnText');
+            if (this.dataset.submitting === '1') {
+                event.preventDefault();
+                return;
+            }
             const consent = this.querySelector('input[name="usage_consent"]');
             if (consent && !consent.checked) {
                 loginModeHint.textContent = '提示：未勾选「阅读并同意使用本系统」仍可登录，但建议阅读后勾选。';
             }
+            this.dataset.submitting = '1';
+            if (loginBtn) loginBtn.disabled = true;
+            if (loginBtnText) loginBtnText.textContent = '登录中...';
         });
 
         // BUG-2026-07-28-011 修复：登录锁定倒计时
@@ -839,21 +849,21 @@
             }
             
             update() {
-                // 鼠标交互
-                let dx = mouse.x - this.x;
-                let dy = mouse.y - this.y;
-                let distance = Math.sqrt(dx * dx + dy * dy);
-                
-                if (distance < mouse.radius) {
-                    let forceDirectionX = dx / distance;
-                    let forceDirectionY = dy / distance;
-                    let maxDistance = mouse.radius;
-                    let force = (maxDistance - distance) / maxDistance;
-                    let directionX = forceDirectionX * force * this.density;
-                    let directionY = forceDirectionY * force * this.density;
-                    
-                    this.x -= directionX;
-                    this.y -= directionY;
+                // 鼠标交互（仅在光标已移入且距离 > 0 时排斥，避免 null/0 产生 NaN）
+                if (mouse.x !== null && mouse.y !== null) {
+                    let dx = mouse.x - this.x;
+                    let dy = mouse.y - this.y;
+                    let distance = Math.sqrt(dx * dx + dy * dy);
+                    if (distance > 0 && distance < mouse.radius) {
+                        let forceDirectionX = dx / distance;
+                        let forceDirectionY = dy / distance;
+                        let maxDistance = mouse.radius;
+                        let force = (maxDistance - distance) / maxDistance;
+                        let directionX = forceDirectionX * force * this.density;
+                        let directionY = forceDirectionY * force * this.density;
+                        this.x -= directionX;
+                        this.y -= directionY;
+                    }
                 }
                 
                 // 自动移动

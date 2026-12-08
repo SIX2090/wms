@@ -8,16 +8,21 @@ document.addEventListener('DOMContentLoaded', function() {
     if (addForm) {
         addForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            var formData = new FormData(this);
-            WMS.api.postRaw(categoryPageData.add, formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('category_updated');
-                    location.reload();
-                }
-                else showToast(res.msg, 'danger');
-            })
-            .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#addModal .btn-primary');
+            WMS.withActionLock('categoryAdd', btn, function() {
+                var formData = new FormData(form);
+                return WMS.api.postRaw(categoryPageData.add, formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('category_updated');
+                        location.reload();
+                    }
+                    else showToast(res.msg, 'danger');
+                })
+                .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
+            });
         });
     }
 
@@ -32,8 +37,7 @@ document.addEventListener('DOMContentLoaded', function() {
             Array.from(parentSelect.options).forEach(function(option) {
                 option.disabled = option.value === String(cat.id);
             });
-            var editModal = new bootstrap.Modal(document.getElementById('editModal'));
-            editModal.show();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
         });
     };
 
@@ -42,17 +46,22 @@ document.addEventListener('DOMContentLoaded', function() {
         editForm.addEventListener('submit', function(e) {
             e.preventDefault();
             if (isWmsMasterEditPending()) return;
-            var id = document.getElementById('editId').value;
-            var formData = new FormData(this);
-            WMS.api.postRaw('/category/edit/' + id, formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('category_updated');
-                    location.reload();
-                }
-                else showToast(res.msg, 'danger');
-            })
-            .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#editModal .btn-primary');
+            WMS.withActionLock('categoryEdit', btn, function() {
+                var id = document.getElementById('editId').value;
+                var formData = new FormData(form);
+                return WMS.api.postRaw('/category/edit/' + id, formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('category_updated');
+                        location.reload();
+                    }
+                    else showToast(res.msg, 'danger');
+                })
+                .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
+            });
         });
     }
 
@@ -61,18 +70,23 @@ document.addEventListener('DOMContentLoaded', function() {
     if (importForm) {
         importForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            var formData = new FormData(this);
-            WMS.api.postRaw(categoryPageData.import, formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('category_updated');
-                    showToast(res.msg || '导入成功', 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
-                } else {
-                    showToast(res.msg, 'danger');
-                }
-            })
-            .catch(function(err){ showToast('导入失败: ' + err.message, 'danger'); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#importModal .btn-primary');
+            WMS.withActionLock('categoryImport', btn, function() {
+                var formData = new FormData(form);
+                return WMS.api.postRaw(categoryPageData.import, formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('category_updated');
+                        showToast(res.msg || '导入成功', 'success');
+                        setTimeout(function(){ location.reload(); }, 650);
+                    } else {
+                        showToast(res.msg, 'danger');
+                    }
+                })
+                .catch(function(err){ showToast('导入失败: ' + err.message, 'danger'); });
+            });
         });
     }
 });

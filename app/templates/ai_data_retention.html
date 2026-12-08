@@ -153,27 +153,31 @@ document.addEventListener('DOMContentLoaded', function() {
                 
                 const tbody = document.getElementById('previewTableBody');
                 tbody.innerHTML = '';
-                preview.items.forEach(function(item) {
-                    const tr = document.createElement('tr');
-                    const actionBadge = {
-                        'delete': 'bg-danger',
-                        'keep': 'bg-secondary',
-                        'protected': 'bg-warning',
-                        'exempt': 'bg-info'
-                    }[item.action] || 'bg-secondary';
-                    
-                    tr.innerHTML = `
-                        <td><span class="badge ${actionBadge}">${escapeHtml(item.action)}</span></td>
-                        <td>${escapeHtml(item.category)}</td>
-                        <td>${escapeHtml(item.record_id)}</td>
-                        <td>${escapeHtml(item.created_at || '-')}</td>
-                        <td class="text-truncate" style="max-width: 300px;">${escapeHtml(item.reason || '-')}</td>
-                    `;
-                    tbody.appendChild(tr);
-                });
-                
+                if (!preview.items || !preview.items.length) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">当前规则下暂无符合清理条件的记录</td></tr>';
+                } else {
+                    preview.items.forEach(function(item) {
+                        const tr = document.createElement('tr');
+                        const actionBadge = {
+                            'delete': 'bg-danger',
+                            'keep': 'bg-secondary',
+                            'protected': 'bg-warning text-dark',
+                            'exempt': 'bg-info text-dark'
+                        }[item.action] || 'bg-secondary';
+
+                        tr.innerHTML = `
+                            <td><span class="badge ${actionBadge}">${escapeHtml(item.action)}</span></td>
+                            <td>${escapeHtml(item.category)}</td>
+                            <td>${escapeHtml(item.record_id)}</td>
+                            <td>${escapeHtml(item.created_at || '-')}</td>
+                            <td class="text-truncate" style="max-width: 300px;">${escapeHtml(item.reason || '-')}</td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+                }
+
                 previewResult.classList.remove('d-none');
-                executeBtn.disabled = false;
+                executeBtn.disabled = !(preview.delete_count > 0);
             } else {
                 showToast('预览失败：' + (result.msg || '未知错误'), 'danger');
             }
@@ -193,12 +197,14 @@ document.addEventListener('DOMContentLoaded', function() {
         
         executeBtn.disabled = true;
         executeBtn.textContent = '执行中...';
-        
+        let executedOk = false;
+
         try {
             const result = await WMS.api.postRaw('/api/ai/data_cleanup_execute', { dry_run: false });
-            
+
             if (result && result.status === 'success') {
                 const exec = result.execution;
+                executedOk = true;
                 showToast(`清理完成\n删除：${exec.deleted_count}\n保护：${exec.protected_count}\n豁免：${exec.exempt_count}\n保留：${exec.kept_count}\n失败：${exec.failed_count}`, 'success');
                 previewResult.classList.add('d-none');
                 executeBtn.disabled = true;
@@ -209,7 +215,9 @@ document.addEventListener('DOMContentLoaded', function() {
         } catch (err) {
             showToast('请求失败：' + err.message, 'danger');
         } finally {
-            executeBtn.disabled = false;
+            if (!executedOk) {
+                executeBtn.disabled = false;
+            }
             executeBtn.textContent = '执行清理（需二次确认）';
         }
     });
@@ -222,7 +230,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (result.status === 'success') {
                 const tbody = document.getElementById('logsTableBody');
                 tbody.innerHTML = '';
-                result.logs.forEach(function(log) {
+                if (!result.logs || !result.logs.length) {
+                    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">暂无清理执行记录</td></tr>';
+                }
+                (result.logs || []).forEach(function(log) {
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td>${escapeHtml(log.executed_at || '-')}</td>

@@ -46,6 +46,9 @@ function openSalesBatchDialog(body, recalc) {
         if (!inputs.length) return;
         inputs.forEach(input => { input.value = String(newValue()); });
         recalc();
+        if (window.activeDocumentDraft && typeof window.activeDocumentDraft.scheduleSave === 'function') {
+            window.activeDocumentDraft.scheduleSave();
+        }
         document.getElementById('entryStatus').textContent = '已修改 ' + inputs.length + ' 行，请核对后保存。';
         dialog.close();
     };

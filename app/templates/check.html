@@ -446,24 +446,27 @@ document.addEventListener('DOMContentLoaded', function() {
     if (editForm) {
         editForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            let id = document.getElementById('editId').value;
-            let remark = document.getElementById('editRemark').value;
-            
-            const formData = new FormData();
-            formData.append('remark', remark);
-            WMS.api.postRaw('/check/'+id+'/update', formData)
-            .then(res => {
-                if(res.status == 'success'){
-                    const editModal = bootstrap.Modal.getInstance(document.getElementById('editModal'));
-                    editModal.hide();
-                    showToast('盘点单已更新，正在刷新列表…', 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
-                } else {
-                    showToast(res.msg || '修改失败', 'danger', 3600);
-                }
-            })
-            .catch(error => {
-                showToast('修改失败：' + error.message, 'danger', 3600);
+            const submitBtn = editForm.querySelector('[type="submit"]') || document.querySelector('#editModal .btn-primary');
+            WMS.withActionLock('checkEditRemark', submitBtn, function() {
+                let id = document.getElementById('editId').value;
+                let remark = document.getElementById('editRemark').value;
+                
+                const formData = new FormData();
+                formData.append('remark', remark);
+                return WMS.api.postRaw('/check/'+id+'/update', formData)
+                .then(res => {
+                    if(res.status == 'success'){
+                        const editModal = bootstrap.Modal.getInstance(document.getElementById('editModal'));
+                        if (editModal) editModal.hide();
+                        showToast('盘点单已更新，正在刷新列表…', 'success');
+                        setTimeout(function(){ location.reload(); }, 650);
+                    } else {
+                        showToast(res.msg || '修改失败', 'danger', 3600);
+                    }
+                })
+                .catch(error => {
+                    showToast('修改失败：' + error.message, 'danger', 3600);
+                });
             });
         });
     }
@@ -501,6 +504,27 @@ async function submitDocumentImport(formId, fileId) {
             }
         });
     } catch (error) {
+        if (typeof WMS !== 'undefined' && typeof WMS.handleImportUnknownMaterialsConfirm === 'function'
+            && error && error.data && error.data.requires_confirm) {
+            try {
+                const confirmedData = await WMS.handleImportUnknownMaterialsConfirm(error, {
+                    url: form.action,
+                    form: form,
+                    file: selectedFile
+                });
+                if (confirmedData && confirmedData.cancelled) return;
+                if (confirmedData && confirmedData.status === 'success') {
+                    refreshing = true;
+                    showToast(confirmedData.msg || '导入成功', 'success', 3600);
+                    setTimeout(function(){ location.reload(); }, 900);
+                } else {
+                    showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
+                }
+            } catch (confirmError) {
+                showToast('导入失败：' + ((confirmError && confirmError.message) || '请求失败，请稍后重试'), 'danger', 5000);
+            }
+            return;
+        }
         showToast('导入失败：' + ((error && error.message) || '请求失败，请稍后重试'), 'danger', 5000);
     } finally {
         if (fileInput.files[0] === selectedFile) fileInput.value = '';

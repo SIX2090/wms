@@ -277,6 +277,7 @@
                 'running': '处理中'
             };
 
+            const pct = Math.max(0, Math.min(100, Number(status.progress) || 0));
             card.innerHTML = `
                 <div class="ai-tool-status-header">
                     ${icons[status.state] || icons['running']}
@@ -284,7 +285,7 @@
                     ${status.tool_name ? `<span class="ai-tool-name">${escapeHtml(status.tool_name)}</span>` : ''}
                 </div>
                 ${status.message ? `<div class="ai-tool-status-message">${escapeHtml(status.message)}</div>` : ''}
-                ${status.progress ? `<div class="ai-tool-progress"><div class="progress-bar" style="width: ${status.progress}%"></div></div>` : ''}
+                ${pct > 0 ? `<div class="ai-tool-progress"><div class="progress-bar" style="width: ${pct}%"></div></div>` : ''}
             `;
 
             return card;
@@ -318,19 +319,20 @@
 
         // 渲染反馈按钮
         function renderFeedbackButtons(messageId) {
+            const safeMsgId = escapeHtml(messageId == null ? '' : String(messageId));
             const container = document.createElement('div');
             container.className = 'ai-feedback-buttons';
             container.innerHTML = `
-                <button type="button" class="ai-feedback-btn" data-feedback="helpful" data-message-id="${messageId}" title="有帮助">
+                <button type="button" class="ai-feedback-btn" data-feedback="helpful" data-message-id="${safeMsgId}" title="有帮助">
                     <i class="bi bi-hand-thumbs-up"></i>
                 </button>
-                <button type="button" class="ai-feedback-btn" data-feedback="recognition_error" data-message-id="${messageId}" title="识别错误">
+                <button type="button" class="ai-feedback-btn" data-feedback="recognition_error" data-message-id="${safeMsgId}" title="识别错误">
                     <i class="bi bi-eye-slash"></i>
                 </button>
-                <button type="button" class="ai-feedback-btn" data-feedback="match_error" data-message-id="${messageId}" title="匹配错误">
+                <button type="button" class="ai-feedback-btn" data-feedback="match_error" data-message-id="${safeMsgId}" title="匹配错误">
                     <i class="bi bi-link-45deg"></i>
                 </button>
-                <button type="button" class="ai-feedback-btn" data-feedback="permission_error" data-message-id="${messageId}" title="权限错误">
+                <button type="button" class="ai-feedback-btn" data-feedback="permission_error" data-message-id="${safeMsgId}" title="权限错误">
                     <i class="bi bi-shield-x"></i>
                 </button>
             `;
@@ -401,26 +403,28 @@
                     'failed': '识别失败'
                 };
 
+                const safeStatus = Object.prototype.hasOwnProperty.call(statusLabels, task.status) ? task.status : 'pending';
+                const safeTaskId = escapeHtml(task.id == null ? '' : String(task.id));
                 tasksHtml += `
-                    <div class="ai-task-item ai-task-${task.status}">
+                    <div class="ai-task-item ai-task-${safeStatus}">
                         <div class="ai-task-header">
-                            ${statusIcons[task.status] || statusIcons['pending']}
+                            ${statusIcons[safeStatus] || statusIcons['pending']}
                             <span class="ai-task-title">${escapeHtml(task.title || '文档识别')}</span>
-                            <span class="ai-task-status">${statusLabels[task.status] || '未知'}</span>
+                            <span class="ai-task-status">${statusLabels[safeStatus] || '未知'}</span>
                         </div>
                         <div class="ai-task-meta">
-                            <span class="ai-task-time">${new Date(task.created_at).toLocaleString('zh-CN')}</span>
+                            <span class="ai-task-time">${escapeHtml(new Date(task.created_at).toLocaleString('zh-CN'))}</span>
                             ${task.file_name ? `<span class="ai-task-file">${escapeHtml(task.file_name)}</span>` : ''}
                         </div>
-                        ${task.status === 'completed' ? `
+                        ${safeStatus === 'completed' ? `
                             <div class="ai-task-actions">
-                                <button type="button" class="btn btn-sm btn-outline-primary" data-task-id="${task.id}" data-action="view">查看结果</button>
-                                <button type="button" class="btn btn-sm btn-primary" data-task-id="${task.id}" data-action="create-draft">生成草稿</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" data-task-id="${safeTaskId}" data-action="view">查看结果</button>
+                                <button type="button" class="btn btn-sm btn-primary" data-task-id="${safeTaskId}" data-action="create-draft">生成草稿</button>
                             </div>
                         ` : ''}
-                        ${task.status === 'failed' ? `
+                        ${safeStatus === 'failed' ? `
                             <div class="ai-task-actions">
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-task-id="${task.id}" data-action="retry">重试</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-task-id="${safeTaskId}" data-action="retry">重试</button>
                             </div>
                         ` : ''}
                     </div>
@@ -615,10 +619,24 @@
 
         function openUrl(url, label) {
             if (!url) return;
-            if (window.WmsTabs) {
-                window.WmsTabs.open(url, label || 'AI助手');
+            const text = String(url).trim();
+            if (!text) return;
+            let safeHref = '';
+            if (text.startsWith('/') && !text.startsWith('//')) {
+                safeHref = text;
             } else {
-                window.location.href = url;
+                try {
+                    const parsed = new URL(text, window.location.origin);
+                    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === window.location.origin) {
+                        safeHref = parsed.pathname + parsed.search + parsed.hash;
+                    }
+                } catch (_e) {}
+            }
+            if (!safeHref) return;
+            if (window.WmsTabs) {
+                window.WmsTabs.open(safeHref, label || 'AI助手');
+            } else {
+                window.location.href = safeHref;
             }
         }
 

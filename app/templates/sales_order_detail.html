@@ -47,8 +47,8 @@
                 </button>
                 {% if order.status=='draft' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_edit_page', id=order.id, from_list=sales_return_url if has_from_list else none) }}"><i class="bi bi-pencil-square"></i> 修改订单</a>
-                <button class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
-                <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
+                <button type="button" class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
                 {% elif order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                 <div class="btn-group btn-group-sm">
                     <button type="button" class="btn btn-success" data-document-action="salesOrderDetail" onclick="createOutbound()"><i class="bi bi-box-arrow-up"></i> 生成销售出库草稿</button>
@@ -59,12 +59,12 @@
                         </li>
                     </ul>
                 </div>
-                <button class="btn btn-sm btn-outline-secondary" data-document-action="salesOrderDetail" onclick="openCloseSalesOrderModal()"><i class="bi bi-lock"></i> 尾差结案</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-document-action="salesOrderDetail" onclick="openCloseSalesOrderModal()"><i class="bi bi-lock"></i> 尾差结案</button>
                 {% if order.shipment_status == 'pending' %}
-                <button class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('cancel_sales_order', id=order.id) }}','取消销售订单？')">取消订单</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('cancel_sales_order', id=order.id) }}','取消销售订单？')">取消订单</button>
                 {% endif %}
                 {% elif order.status=='closed' and order.shipment_status == 'closed' %}
-                <button class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="reopenSalesOrder()"><i class="bi bi-unlock"></i> 重新打开</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="reopenSalesOrder()"><i class="bi bi-unlock"></i> 重新打开</button>
                 {% endif %}
                 {% endif %}
             </div>
@@ -200,7 +200,7 @@
             <th class="resizable-th" data-col="colContractNo">合同编号<div class="resize-handle"></div></th>
             <th class="resizable-th" data-col="colProjectName">工程名称<div class="resize-handle"></div></th>
             <th class="resizable-th" data-col="colRemark">备注<div class="resize-handle"></div></th>
-            {% if order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
+            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -225,7 +225,7 @@
             <td>{{ item.contract_no or order.contract_no or '-' }}</td>
             <td>{{ item.project_name or order.project_name or '-' }}</td>
             <td>{{ item.remark or '' }}</td>
-            {% if order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
             {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) %}
             {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(2) %}
             {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(2) %}
@@ -240,7 +240,7 @@
             <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.tax_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
-            <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
+            <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if can_manage_sales and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
           </tr>
         </tfoot>
       </table>
@@ -410,7 +410,7 @@ function openCloseSalesOrderModal() {
   const reasonEl = document.getElementById('closeSalesReasonInput');
   if (reasonEl) reasonEl.value = '';
   const modalEl = document.getElementById('closeSalesOrderModal');
-  if (modalEl) new bootstrap.Modal(modalEl).show();
+  if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
 function submitCloseSalesOrder() {
   const reason = (document.getElementById('closeSalesReasonInput')?.value || '').trim();
@@ -432,23 +432,43 @@ function reopenSalesOrder() {
 }
 function createSelectedOutbound() {
   return runSalesDetailAction(function() {
-    const items = Array.from(document.querySelectorAll('.selected-outbound-quantity')).map(function(input) {
-      return {sales_order_item_id: Number(input.dataset.itemId), quantity: Number(input.value || 0)};
-    }).filter(function(row) { return row.quantity > 0; });
+    const inputs = Array.from(document.querySelectorAll('.selected-outbound-quantity'));
+    const items = [];
+    for (const input of inputs) {
+      const raw = String(input.value || '').trim();
+      if (!raw) continue;
+      const qty = Number(raw);
+      const creatable = Number(input.dataset.creatable !== undefined ? input.dataset.creatable : input.max);
+      if (!Number.isFinite(qty) || qty < 0) {
+        showToast('本次出库数量必须为非负数字', 'warning', 3000);
+        input.focus();
+        return;
+      }
+      if (qty === 0) continue;
+      if (Number.isFinite(creatable) && qty > creatable + 1e-6) {
+        showToast('本次出库数量不能超过可新建数量（' + creatable + '）', 'warning', 3600);
+        input.focus();
+        return;
+      }
+      items.push({sales_order_item_id: Number(input.dataset.itemId), quantity: qty});
+    }
     if (!items.length) { showToast('请先填写至少一条本次出库数量', 'warning', 3000); return; }
     return showConfirm('按选定数量生成销售出库草稿？生成后仍需仓库人工完成出库。', { title: '生成出库草稿' }).then(function(confirmed) {
       if (!confirmed) return;
       return WMS.api.postRaw('{{ url_for('create_sales_outbound_draft', id=order.id) }}', {items: items}).then(function(result) {
         if (result && result.status === 'success') {
           showToast(result.msg || '生成成功', 'success');
-          return waitForSalesDetailNavigation(function() { window.location.href = result.url; });
+          return waitForSalesDetailNavigation(function() {
+            if (result.url) window.location.href = result.url;
+            else location.reload();
+          });
         } else { showToast((result && result.msg) || '操作失败', 'danger', 4000); }
       }).catch(function(err) { showToast('生成失败：' + (err.message || '请稍后重试'), 'danger', 4000); });
     });
   });
 }
 function showAiAnomalyAnalysis() {
-  const modal = new bootstrap.Modal(document.getElementById('aiAnomalyModal'));
+  const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('aiAnomalyModal'));
   const body = document.getElementById('aiAnomalyBody');
   body.innerHTML = '<div class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm"></div> AI 正在分析销售订单异常...</div>';
   modal.show();

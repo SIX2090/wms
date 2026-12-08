@@ -88,7 +88,9 @@
                     <th data-sortable="customer" class="sortable-header">客户 {% if sort_by=='customer' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th>联系人</th>
                     <th data-sortable="reason" class="sortable-header">售后原因 {% if sort_by=='reason' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    {% if price_dimension_enabled is not defined or price_dimension_enabled %}
                     <th data-sortable="total_amount" class="sortable-header">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    {% endif %}
                     <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th width="90">操作</th>
                 </tr>
@@ -103,10 +105,12 @@
                     <td>{{ order.customer or '-' }}</td>
                     <td>{{ order.contact or '-' }}</td>
                     <td>{{ order.reason or '-' }}</td>
+                    {% if price_dimension_enabled is not defined or price_dimension_enabled %}
                     <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
+                    {% endif %}
                     <td>
                         {% if order.status == 'pending' %}
-                        <span class="badge bg-warning">待完成</span>
+                        <span class="badge bg-warning text-dark">待完成</span>
                         {% elif order.status == 'completed' %}
                         <span class="badge bg-success">已完成</span>
                         {% else %}

@@ -220,7 +220,9 @@
                     <th data-column-key="storage_location" data-sortable="storage_location" class="sortable-header"{% if sort_by=='storage_location' %} data-sort-active="1"{% endif %}>库位 {% if sort_by=='storage_location' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}<span class="col-resize"></span></th>
                     <th data-column-key="stock" data-sortable="stock" class="sortable-header"{% if sort_by=='stock' %} data-sort-active="1"{% endif %}>库存 {% if sort_by=='stock' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}<span class="col-resize"></span></th>
                     <th data-column-key="unit">单位<span class="col-resize"></span></th>
+                    {% if price_dimension_enabled is not defined or price_dimension_enabled %}
                     <th data-column-key="price" data-sortable="price" class="sortable-header"{% if sort_by=='price' %} data-sort-active="1"{% endif %}>单价 {% if sort_by=='price' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}<span class="col-resize"></span></th>
+                    {% endif %}
                     <th data-column-key="status">状态<span class="col-resize"></span></th>
                     <th data-column-key="actions" class="material-actions-col">操作</th>
                     <th data-column-key="category" data-sortable="category_id" class="sortable-header"{% if sort_by=='category_id' %} data-sort-active="1"{% endif %}>分类 {% if sort_by=='category_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}<span class="col-resize"></span></th>
@@ -252,7 +254,9 @@
                     <td data-column-key="storage_location" title="{{ mat.storage_location or '' }}">{{ mat.storage_location or '-' }}</td>
                     <td data-column-key="stock" class="{{ 'text-danger fw-bold' if is_low else ('text-warning fw-bold' if is_danger else '') }}">{{ (mat.stock)|quantity }}</td>
                     <td data-column-key="unit" title="{{ mat.unit.name if mat.unit else '' }}">{{ mat.unit.name if mat.unit else '-' }}</td>
-                    <td data-column-key="price">¥{{ mat.price }}</td>
+                    {% if price_dimension_enabled is not defined or price_dimension_enabled %}
+                    <td data-column-key="price">¥{{ '%.2f'|format(mat.price or 0) }}</td>
+                    {% endif %}
                     <td data-column-key="status">
                         {% if (mat.status or 'active') == 'inactive' %}
                         <span class="badge bg-secondary">停用</span>

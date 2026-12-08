@@ -84,7 +84,7 @@
         if (global.__wmsSessionExpiredShown) return;
         global.__wmsSessionExpiredShown = true;
         if (global.confirm('登录已过期或会话失效，请重新登录。点击确定跳转到登录页面。')) {
-            global.location.href = '/login';
+            try { (global.top || global).location.href = '/login'; } catch (_e) { global.location.href = '/login'; }
         } else {
             setTimeout(function() { global.__wmsSessionExpiredShown = false; }, 5000);
         }
@@ -285,7 +285,44 @@
         getCsrfToken: getCsrfToken
     };
 
+    // ==================== 通用写操作防连点锁 ====================
+    var pendingActionLocks = Object.create(null);
+    function withActionLock(key, btn, fn) {
+        if (typeof btn === 'function' && fn === undefined) {
+            fn = btn;
+            btn = null;
+        }
+        var lockKey = String(key || 'default');
+        if (pendingActionLocks[lockKey]) return Promise.resolve();
+        pendingActionLocks[lockKey] = true;
+        var isButton = !!(btn && typeof btn === 'object' && String(btn.tagName || '').toUpperCase() === 'BUTTON');
+        var prevDisabled = isButton ? !!btn.disabled : false;
+        if (isButton) btn.disabled = true;
+        var release = function() {
+            delete pendingActionLocks[lockKey];
+            if (isButton) btn.disabled = prevDisabled;
+        };
+        try {
+            var res = fn();
+            if (res && typeof res.then === 'function') {
+                return res.then(function(val) {
+                    release();
+                    return val;
+                }, function(err) {
+                    release();
+                    throw err;
+                });
+            }
+            release();
+            return res;
+        } catch (err) {
+            release();
+            throw err;
+        }
+    }
+
     // 挂载到全局
     global.WMS = global.WMS || {};
     global.WMS.api = api;
+    global.WMS.withActionLock = withActionLock;
 })(window);

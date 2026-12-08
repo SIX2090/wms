@@ -1357,65 +1357,71 @@ function forceCompleteOrder() {
 }
 
 // ==================== 反提交 ====================
-function revertOrder(id) {
-    const summary = document.getElementById('issueRevert')?.dataset?.summary;
-    _showConfirm(summary || '反提交后，已出库数量退回原仓，本单转为草稿。{% if push_source %}本草稿仍占用来源入库单的下推数量，删除草稿才会释放。{% endif %}', {title: summary ? '撤销领料' : '反提交{{ out_document_label }}', okText: summary ? '撤销领料' : '确认'}).then(function(confirmed) {
-        if (!confirmed) return;
-        return WMS.api.postRaw('/out_order/' + id + '/revert')
-        .then(function(res) {
-            if (res.status === 'success') {
-                _showToast(res.msg || '反提交成功', 'success');
-                setTimeout(function() { location.reload(); }, 600);
-            } else {
-                _showToast(res.msg || '操作失败', 'danger');
-            }
-        });
-    }).catch(function(err) { _showToast('操作失败：' + err.message, 'danger'); });
+function revertOrder(id, btn) {
+    return WMS.withActionLock('outOrderRevert:' + id, btn, function() {
+        const summary = document.getElementById('issueRevert')?.dataset?.summary;
+        return _showConfirm(summary || '反提交后，已出库数量退回原仓，本单转为草稿。{% if push_source %}本草稿仍占用来源入库单的下推数量，删除草稿才会释放。{% endif %}', {title: summary ? '撤销领料' : '反提交{{ out_document_label }}', okText: summary ? '撤销领料' : '确认'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/out_order/' + id + '/revert')
+            .then(function(res) {
+                if (res.status === 'success') {
+                    _showToast(res.msg || '反提交成功', 'success');
+                    setTimeout(function() { location.reload(); }, 600);
+                } else {
+                    _showToast(res.msg || '操作失败', 'danger');
+                }
+            });
+        }).catch(function(err) { _showToast('操作失败：' + err.message, 'danger'); });
+    });
 }
 
 // ==================== 删除单据 ====================
-function deleteOrder(id) {
-    _showConfirm('确定要删除该{{ out_document_label }}吗？此操作不可恢复。', {title: '删除{{ out_document_label }}'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/out_order/' + id + '/delete')
-        .then(function(res) {
-            if (res.status === 'success') {
-                _showToast('删除成功', 'success');
-                setTimeout(function() {
-                    location.href = preserveEmbeddedUrl(document.querySelector('a[data-wms-back]').getAttribute('href'));
-                }, 600);
-            } else {
-                _showToast(res.msg || '删除失败', 'danger');
-            }
-        })
-        .catch(function(err) {
-            _showToast('删除失败：' + err.message, 'danger');
+function deleteOrder(id, btn) {
+    return WMS.withActionLock('outOrderDelete:' + id, btn, function() {
+        return _showConfirm('确定要删除该{{ out_document_label }}吗？此操作不可恢复。', {title: '删除{{ out_document_label }}'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/out_order/' + id + '/delete')
+            .then(function(res) {
+                if (res.status === 'success') {
+                    _showToast('删除成功', 'success');
+                    setTimeout(function() {
+                        location.href = preserveEmbeddedUrl(document.querySelector('a[data-wms-back]').getAttribute('href'));
+                    }, 600);
+                } else {
+                    _showToast(res.msg || '删除失败', 'danger');
+                }
+            })
+            .catch(function(err) {
+                _showToast('删除失败：' + err.message, 'danger');
+            });
         });
     });
 }
 
 // ==================== 复制单据 ====================
-function copyOrder(id) {
-    _showConfirm('确定复制该出库/{{ out_document_label }}吗？系统会生成一张新的草稿，不会直接扣减库存。', {title: '复制出库单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/out_order/' + id + '/copy', {})
-        .then(function(res) {
-            if (res.status === 'success') {
-                _showToast(res.msg || '复制成功', 'success');
-                setTimeout(function() {
-                    var url = res.redirect_url || ('/out_order/' + res.id);
-                    if (window.parent && window.parent.WmsTabs) {
-                        window.parent.WmsTabs.open(url, '出库草稿 ' + (res.order_no || ''));
-                    } else {
-                        location.href = url;
-                    }
-                }, 500);
-            } else {
-                _showToast(res.msg || '复制失败', 'danger');
-            }
-        })
-        .catch(function(err) {
-            _showToast('复制失败：' + err.message, 'danger');
+function copyOrder(id, btn) {
+    return WMS.withActionLock('outOrderCopy:' + id, btn, function() {
+        return _showConfirm('确定复制该出库/{{ out_document_label }}吗？系统会生成一张新的草稿，不会直接扣减库存。', {title: '复制出库单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/out_order/' + id + '/copy', {})
+            .then(function(res) {
+                if (res.status === 'success') {
+                    _showToast(res.msg || '复制成功', 'success');
+                    setTimeout(function() {
+                        var url = res.redirect_url || ('/out_order/' + res.id);
+                        if (window.parent && window.parent.WmsTabs) {
+                            window.parent.WmsTabs.open(url, '出库草稿 ' + (res.order_no || ''));
+                        } else {
+                            location.href = url;
+                        }
+                    }, 500);
+                } else {
+                    _showToast(res.msg || '复制失败', 'danger');
+                }
+            })
+            .catch(function(err) {
+                _showToast('复制失败：' + err.message, 'danger');
+            });
         });
     });
 }

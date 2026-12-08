@@ -244,10 +244,10 @@
                 {% if pagination.pages > 1 %}
                 <nav aria-label="采购单分页导航">
                     <ul class="pagination pagination-sm mb-0 flex-wrap">
-                        {% set _po_q = {'view': 'list', 'sort': sort_by, 'order': sort_order, 'per_page': per_page, 'status': filters.status, 'supplier_id': filters.supplier_id, 'search': filters.search, 'date_start': filters.date_start, 'date_end': filters.date_end, 'contract_no': filters.contract_no or '', 'project_name': filters.project_name or '', 'embedded': request.args.get('embedded')} %}
+                        {% set _page_query = {'view': 'list', 'sort': sort_by, 'order': sort_order, 'per_page': per_page, 'status': filters.status, 'supplier_id': filters.supplier_id, 'search': filters.search, 'date_start': filters.date_start, 'date_end': filters.date_end, 'contract_no': filters.contract_no or '', 'project_name': filters.project_name or '', 'embedded': request.args.get('embedded')} %}
                         <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}">
                             {% if pagination.has_prev %}
-                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.prev_num, **_po_q) }}">上一页</a>
+                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.prev_num, **_page_query) }}">上一页</a>
                             {% else %}
                             <span class="page-link">上一页</span>
                             {% endif %}
@@ -258,7 +258,7 @@
                                 {% if page_num == pagination.page %}
                                 <span class="page-link">{{ page_num }}</span>
                                 {% else %}
-                                <a class="page-link" href="{{ url_for('purchase_order_list', page=page_num, **_po_q) }}">{{ page_num }}</a>
+                                <a class="page-link" href="{{ url_for('purchase_order_list', page=page_num, **_page_query) }}">{{ page_num }}</a>
                                 {% endif %}
                             </li>
                             {% else %}
@@ -267,7 +267,7 @@
                         {% endfor %}
                         <li class="page-item {% if not pagination.has_next %}disabled{% endif %}">
                             {% if pagination.has_next %}
-                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.next_num, **_po_q) }}">下一页</a>
+                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.next_num, **_page_query) }}">下一页</a>
                             {% else %}
                             <span class="page-link">下一页</span>
                             {% endif %}

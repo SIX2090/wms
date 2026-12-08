@@ -156,99 +156,68 @@
             background: rgba(79, 140, 255, 0.1);
             border-left-color: rgba(79, 140, 255, 0.6);
         }
-        /* PRINT-ROUTING-F01-P7：打印告警铃铛（紧凑浮动在 AI 助手按钮上方，避免遮挡操作按钮与合计） */
+        /* PRINT-ROUTING-F01-P7：打印告警铃铛（浮动在 AI 助手按钮上方） */
         .print-alert-bell {
             position: fixed;
-            right: 16px;
-            bottom: 76px;
+            right: 28px;
+            bottom: 96px;
             z-index: 2199;
-            width: 38px;
-            height: 38px;
+            width: 48px;
+            height: 48px;
             border-radius: 50%;
-            background: rgba(255, 255, 255, 0.92);
+            background: #fff;
             color: #6c757d;
-            border: 1px solid rgba(0, 0, 0, 0.1);
-            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+            border: 1px solid rgba(0, 0, 0, 0.08);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 18px;
+            font-size: 22px;
             text-decoration: none;
-            opacity: 0.72;
             transition: all 0.2s ease;
         }
         .print-alert-bell:hover {
             color: #c0392b;
-            opacity: 1;
             transform: translateY(-2px);
         }
         .print-alert-bell.has-unread {
             color: #c0392b;
-            opacity: 1;
             border-color: rgba(192, 57, 43, 0.35);
         }
         .print-alert-bell .print-alert-badge {
             position: absolute;
             top: -4px;
             right: -4px;
-            min-width: 18px;
-            height: 18px;
-            padding: 0 4px;
-            border-radius: 9px;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 5px;
+            border-radius: 10px;
             background: #c0392b;
             color: #fff;
-            font-size: 11px;
-            line-height: 18px;
+            font-size: 12px;
+            line-height: 20px;
             text-align: center;
             font-weight: 600;
         }
         .ai-assistant-button {
             position: fixed;
-            right: 14px;
-            bottom: 18px;
+            right: 22px;
+            bottom: 22px;
             z-index: 2200;
-            width: 48px;
-            height: 48px;
+            width: 60px;
+            height: 60px;
             border: 0;
             border-radius: 50%;
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: #fff;
-            box-shadow: 0 6px 18px rgba(102, 126, 234, 0.36);
+            box-shadow: 0 8px 24px rgba(102, 126, 234, 0.4), 0 0 0 0 rgba(102, 126, 234, 0.7);
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 21px;
+            font-size: 26px;
             cursor: pointer;
-            transition: all 0.25s ease;
-        }
-        /* 单据录单页吸底栏上方安全避让；手机专属扫码页隐藏桌面悬浮球防遮挡确认按钮 */
-        body.wms-document-form-page .ai-assistant-button,
-        body.tplus-page .ai-assistant-button {
-            bottom: 58px;
-        }
-        body.wms-document-form-page .print-alert-bell,
-        body.tplus-page .print-alert-bell {
-            bottom: 114px;
-        }
-        body.mobile-app-page .print-alert-bell,
-        body.mobile-app-page .ai-assistant-button {
-            display: none;
-        }
-        @media (max-width: 768px) {
-            .ai-assistant-button {
-                right: 12px;
-                bottom: 76px;
-                width: 42px;
-                height: 42px;
-                font-size: 18px;
-            }
-            .print-alert-bell {
-                right: 14px;
-                bottom: 126px;
-                width: 36px;
-                height: 36px;
-                font-size: 16px;
-            }
+            transition: all 0.3s ease;
+            animation: ai-pulse 2s infinite;
         }
         .ai-assistant-button:hover {
             transform: scale(1.1);

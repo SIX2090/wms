@@ -163,6 +163,9 @@ function safeUrl(url) {
     if (/^javascript:/i.test(trimmed) || /^data:/i.test(trimmed) || /^vbscript:/i.test(trimmed)) {
         return '';
     }
+    if (/^\/\//.test(trimmed)) {
+        return '';
+    }
     if (/^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(trimmed)) {
         return trimmed;
     }

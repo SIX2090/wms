@@ -42,10 +42,9 @@ def test_badge_contrast_and_bs5_migration():
 def test_floating_buttons_fixed_and_select_no_double_arrow():
     ai_js = (APP_DIR / 'static/js/pages/ai-assistant.js').read_text(encoding='utf-8')
     assert "button.style.position = 'relative'" not in ai_js
-    shell_css = (APP_DIR / 'static/css/shell.css').read_text(encoding='utf-8')
-    assert 'body.mobile-app-page .print-alert-bell' in shell_css
-    assert 'body.tplus-page .print-alert-bell' in shell_css
     custom_css = (APP_DIR / 'static/css/custom.css').read_text(encoding='utf-8')
+    assert 'body.mobile-app-page .print-alert-bell' in custom_css
+    assert 'body.tplus-page .print-alert-bell' in custom_css
     assert 'appearance: none;' in custom_css
 
 

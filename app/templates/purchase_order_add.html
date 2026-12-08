@@ -719,7 +719,7 @@ function clearPurchaseValidation() {
     if (panel) panel.classList.remove('show');
     if (list) list.innerHTML = '';
     document.querySelectorAll('#materialTableBody tr').forEach(row => row.classList.remove('wms-row-error'));
-    document.querySelectorAll('#materialTable .wms-cell-error').forEach(el => el.classList.remove('wms-cell-error'));
+    document.querySelectorAll('.wms-cell-error').forEach(el => el.classList.remove('wms-cell-error'));
 }
 
 function collectPurchaseValidationErrors(payload) {

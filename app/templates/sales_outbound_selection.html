@@ -256,9 +256,12 @@
 let selectable = new Map();
 let selectableQueryVersion = 0;
 function esc(value) {
-    const el = document.createElement('span');
-    el.textContent = value == null ? '' : String(value);
-    return el.innerHTML;
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 function fmt(value) {
     const n = Number(value || 0);
@@ -303,9 +306,12 @@ function loadSelectable() {
             }));
             body.innerHTML = data.items && data.items.length
                 ? data.items.map(function(item) {
+                    var safeItemId = Number(item.sales_order_item_id) || 0;
+                    var safeOrderId = Number(item.sales_order_id) || 0;
+                    var safeMaxQty = Number(item.remaining_quantity) || 0;
                     return '<tr data-order="' + esc(item.sales_order_no) + '" data-customer="' + esc(item.customer_id) + '" data-warehouse="' + esc(item.warehouse) + '">' +
-                        '<td><input type="checkbox" class="select-row" data-id="' + item.sales_order_item_id + '" onchange="updateSummary()"></td>' +
-                        '<td><a href="/sales/' + item.sales_order_id + '">' + esc(item.sales_order_no) + '</a></td>' +
+                        '<td><input type="checkbox" class="select-row" data-id="' + safeItemId + '" onchange="updateSummary()"></td>' +
+                        '<td><a href="/sales/' + safeOrderId + '" target="_blank" rel="noopener">' + esc(item.sales_order_no) + '</a></td>' +
                         '<td>' + esc(item.customer_name) + '</td>' +
                         '<td>' + esc(item.warehouse || '-') + '</td>' +
                         '<td class="' + (item.is_overdue ? 'text-overdue' : '') + '">' + esc(item.delivery_date || '-') + '</td>' +
@@ -314,7 +320,7 @@ function loadSelectable() {
                         '<td class="text-end">' + fmt(item.quantity) + '</td>' +
                         '<td class="text-end">' + fmt(item.shipped_quantity) + '</td>' +
                         '<td class="text-end text-warning">' + fmt(item.remaining_quantity) + '</td>' +
-                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" min="0.01" step="0.01" max="' + item.remaining_quantity + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + item.sales_order_item_id + '" oninput="updateSummary()"></td>' +
+                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
                         '<td class="text-end">¥' + fmt(item.price) + '</td>' +
                         '</tr>';
                 }).join('')

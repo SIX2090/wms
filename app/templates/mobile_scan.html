@@ -136,7 +136,7 @@
                     <dt>供应商</dt>
                     <dd id="materialSupplier">-</dd>
                 </div>
-                <div>
+                <div{% if not price_dimension_enabled %} hidden{% endif %}>
                     <dt>单价</dt>
                     <dd id="materialPrice">0.00</dd>
                 </div>

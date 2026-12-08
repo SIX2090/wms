@@ -1068,11 +1068,15 @@ document.querySelectorAll('.delProductBtn').forEach(function(btn) {
 
 // 发料
 function issueMaterial() {
-    new bootstrap.Modal(document.getElementById('issueModal')).show();
+    ['issueCode', 'issueQty', 'issueLocation'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('issueModal')).show();
 }
 
 // 确认发料
-function confirmIssue() {
+function confirmIssue(btn) {
     const code = document.getElementById('issueCode').value.trim();
     const qty = parseFloat(document.getElementById('issueQty').value);
     const locationInput = document.getElementById('issueLocation');
@@ -1091,28 +1095,35 @@ function confirmIssue() {
         return;
     }
 
-    const formData = new FormData();
-    formData.append('material_code', code);
-    formData.append('quantity', qty);
-    formData.append('location', locationValue);
-    WMS.api.postRaw('/subcontract/{{ order.id }}/issue', formData)
-    .then(res => {
-        if (res.status === 'success') {
-            showToast('发料成功', 'success');
-            setTimeout(() => location.reload(), 600);
-        } else {
-            showToast(res.msg || '发料失败', 'danger');
-        }
-    }).catch(function(error) { showToast('发料失败：' + error.message, 'danger'); });
+    const submitBtn = btn || document.querySelector('#issueModal .modal-footer .btn-primary');
+    return WMS.withActionLock('subcontractIssue:{{ order.id }}', submitBtn, function() {
+        const formData = new FormData();
+        formData.append('material_code', code);
+        formData.append('quantity', qty);
+        formData.append('location', locationValue);
+        return WMS.api.postRaw('/subcontract/{{ order.id }}/issue', formData)
+        .then(res => {
+            if (res.status === 'success') {
+                showToast('发料成功', 'success');
+                setTimeout(() => location.reload(), 600);
+            } else {
+                showToast(res.msg || '发料失败', 'danger');
+            }
+        }).catch(function(error) { showToast('发料失败：' + error.message, 'danger'); });
+    });
 }
 
 // 收货
 function receiveProduct() {
-    new bootstrap.Modal(document.getElementById('receiveModal')).show();
+    ['receiveCode', 'receiveQty', 'receivePrice', 'receiveLocation'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('receiveModal')).show();
 }
 
 // 确认收货
-function confirmReceive() {
+function confirmReceive(btn) {
     const code = document.getElementById('receiveCode').value.trim();
     const qty = parseFloat(document.getElementById('receiveQty').value);
     const price = parseFloat(document.getElementById('receivePrice').value) || 0;
@@ -1132,87 +1143,98 @@ function confirmReceive() {
         return;
     }
 
-    const formData = new FormData();
-    formData.append('material_code', code);
-    formData.append('quantity', qty);
-    formData.append('price', price);
-    formData.append('location', locationValue);
-    WMS.api.postRaw('/subcontract/{{ order.id }}/receive', formData)
-    .then(res => {
-        if (res.status === 'success') {
-            showToast('收货成功', 'success');
-            setTimeout(() => location.reload(), 600);
-        } else {
-            showToast(res.msg || '收货失败', 'danger');
-        }
-    }).catch(function(error) { showToast('收货失败：' + error.message, 'danger'); });
+    const submitBtn = btn || document.querySelector('#receiveModal .modal-footer .btn-primary');
+    return WMS.withActionLock('subcontractReceive:{{ order.id }}', submitBtn, function() {
+        const formData = new FormData();
+        formData.append('material_code', code);
+        formData.append('quantity', qty);
+        formData.append('price', price);
+        formData.append('location', locationValue);
+        return WMS.api.postRaw('/subcontract/{{ order.id }}/receive', formData)
+        .then(res => {
+            if (res.status === 'success') {
+                showToast('收货成功', 'success');
+                setTimeout(() => location.reload(), 600);
+            } else {
+                showToast(res.msg || '收货失败', 'danger');
+            }
+        }).catch(function(error) { showToast('收货失败：' + error.message, 'danger'); });
+    });
 }
 
 // 删除单据
-function deleteOrder(id) {
-    showConfirm('确定要删除该委外单吗？此操作不可恢复。', {title: '删除委外单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/subcontract/' + id + '/delete')
-        .then(res => {
-            if (res.status === 'success') {
-                showToast('删除成功', 'success');
-                setTimeout(() => location.href = '/subcontract', 600);
-            } else {
-                showToast(res.msg || '删除失败', 'danger');
-            }
-        }).catch(function(err) { showToast('删除失败：' + err.message, 'danger'); });
+function deleteOrder(id, btn) {
+    return WMS.withActionLock('subcontractDelete:' + id, btn, function() {
+        return showConfirm('确定要删除该委外单吗？此操作不可恢复。', {title: '删除委外单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/subcontract/' + id + '/delete')
+            .then(res => {
+                if (res.status === 'success') {
+                    showToast('删除成功', 'success');
+                    setTimeout(() => location.href = '/subcontract', 600);
+                } else {
+                    showToast(res.msg || '删除失败', 'danger');
+                }
+            }).catch(function(err) { showToast('删除失败：' + err.message, 'danger'); });
+        });
     });
 }
 
 // 复制单据
-function copyOrder(id) {
-    showConfirm('确定要复制该委外单吗？系统会生成一张新的委外单草稿。', {title: '复制委外单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/subcontract/' + id + '/copy')
-        .then(res => {
-            if (res.status === 'success') {
-                showToast(res.msg || '复制成功', 'success');
-                if (res.redirect_url) {
-                    setTimeout(function() { location.href = res.redirect_url; }, 600);
+function copyOrder(id, btn) {
+    return WMS.withActionLock('subcontractCopy:' + id, btn, function() {
+        return showConfirm('确定要复制该委外单吗？系统会生成一张新的委外单草稿。', {title: '复制委外单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/subcontract/' + id + '/copy')
+            .then(res => {
+                if (res.status === 'success') {
+                    showToast(res.msg || '复制成功', 'success');
+                    if (res.redirect_url) {
+                        setTimeout(function() { location.href = res.redirect_url; }, 600);
+                    } else {
+                        setTimeout(function() { location.reload(); }, 600);
+                    }
                 } else {
-                    setTimeout(function() { location.reload(); }, 600);
+                    showToast(res.msg || '复制失败', 'danger');
                 }
-            } else {
-                showToast(res.msg || '复制失败', 'danger');
-            }
-        }).catch(function(err) { showToast('复制失败：' + err.message, 'danger'); });
+            }).catch(function(err) { showToast('复制失败：' + err.message, 'danger'); });
+        });
     });
 }
 
 // 提交单据
-function submitOrder(id) {
-    showConfirm('确认提交该委外单？提交后单据将进入加工中。', {title: '提交委外单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/subcontract/' + id + '/submit')
-        .then(res => {
-            if (res.status === 'success') {
-                showToast(res.msg || '提交成功', 'success');
-                setTimeout(function() { location.reload(); }, 600);
-            } else {
-                showToast(res.msg || '提交失败', 'danger');
-            }
-        }).catch(function(err) { showToast('提交失败：' + err.message, 'danger'); });
+function submitOrder(id, btn) {
+    return WMS.withActionLock('subcontractSubmit:' + id, btn, function() {
+        return showConfirm('确认提交该委外单？提交后单据将进入加工中。', {title: '提交委外单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/subcontract/' + id + '/submit')
+            .then(res => {
+                if (res.status === 'success') {
+                    showToast(res.msg || '提交成功', 'success');
+                    setTimeout(function() { location.reload(); }, 600);
+                } else {
+                    showToast(res.msg || '提交失败', 'danger');
+                }
+            }).catch(function(err) { showToast('提交失败：' + err.message, 'danger'); });
+        });
     });
 }
 
 // 反提交（processing -> pending）
-function revertToPending(id) {
-    showConfirm('确认反提交该委外单？反提交后单据将回到待处理状态。', {title: '反提交委外单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/subcontract/' + id + '/revert_to_pending')
-        .then(res => {
-            if (res.status === 'success') {
-                showToast(res.msg || '反提交成功', 'success');
-                setTimeout(function() { location.reload(); }, 600);
-            } else {
-                showToast(res.msg || '反提交失败', 'danger');
-            }
-        }).catch(function(err) { showToast('反提交失败：' + err.message, 'danger'); });
+function revertToPending(id, btn) {
+    return WMS.withActionLock('subcontractRevert:' + id, btn, function() {
+        return showConfirm('确认反提交该委外单？反提交后单据将回到待处理状态。', {title: '反提交委外单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/subcontract/' + id + '/revert_to_pending')
+            .then(res => {
+                if (res.status === 'success') {
+                    showToast(res.msg || '反提交成功', 'success');
+                    setTimeout(function() { location.reload(); }, 600);
+                } else {
+                    showToast(res.msg || '反提交失败', 'danger');
+                }
+            }).catch(function(err) { showToast('反提交失败：' + err.message, 'danger'); });
+        });
     });
 }
 
@@ -1241,27 +1263,30 @@ function createSubcontractReturnDraft(id) {
 }
 
 // 保存基础信息编辑
-function saveHeaderEdit(id) {
-    const payload = {
-        date: document.getElementById('editDate').value,
-        deadline: document.getElementById('editDeadline').value,
-        supplier_id: document.getElementById('editSupplier').value,
-        warehouse_id: document.getElementById('editWarehouse')?.value,
-        contact: document.getElementById('editContact').value,
-        phone: document.getElementById('editPhone').value,
-        remark: document.getElementById('editRemark').value,
-    };
-    WMS.api.postRaw('/subcontract/' + id + '/edit', payload)
-    .then(res => {
-        if (res.status === 'success') {
-            showToast(res.msg || '保存成功', 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('editHeaderModal'));
-            if (modal) modal.hide();
-            setTimeout(function() { location.reload(); }, 600);
-        } else {
-            showToast(res.msg || '保存失败', 'danger');
-        }
-    }).catch(function(err) { showToast('保存失败：' + err.message, 'danger'); });
+function saveHeaderEdit(id, btn) {
+    const submitBtn = btn || document.querySelector('#editHeaderModal .modal-footer .btn-primary');
+    return WMS.withActionLock('subcontractHeaderEdit:' + id, submitBtn, function() {
+        const payload = {
+            date: document.getElementById('editDate').value,
+            deadline: document.getElementById('editDeadline').value,
+            supplier_id: document.getElementById('editSupplier').value,
+            warehouse_id: document.getElementById('editWarehouse')?.value,
+            contact: document.getElementById('editContact').value,
+            phone: document.getElementById('editPhone').value,
+            remark: document.getElementById('editRemark').value,
+        };
+        return WMS.api.postRaw('/subcontract/' + id + '/edit', payload)
+        .then(res => {
+            if (res.status === 'success') {
+                showToast(res.msg || '保存成功', 'success');
+                const modal = bootstrap.Modal.getInstance(document.getElementById('editHeaderModal'));
+                if (modal) modal.hide();
+                setTimeout(function() { location.reload(); }, 600);
+            } else {
+                showToast(res.msg || '保存失败', 'danger');
+            }
+        }).catch(function(err) { showToast('保存失败：' + err.message, 'danger'); });
+    });
 }
 
 </script>

@@ -372,7 +372,7 @@ revertButtons.forEach(function(button) {
 });
 
 // 批量操作（开始/完成/取消）
-function batchAction(action) {
+function batchAction(action, btn) {
     var checkedItems = document.querySelectorAll('.itemCheck:checked');
     if (checkedItems.length === 0) {
         showToast('请选择要操作的记录', 'danger');
@@ -381,38 +381,40 @@ function batchAction(action) {
 
     var actionText = action === 'processing' ? '开始加工' : action === 'completed' ? '完成' : '取消';
     var msg = '确定要批量' + actionText + '选中的 ' + checkedItems.length + ' 条记录吗？';
-    var doBatch = function(confirmed) {
-        if (!confirmed) return;
-        var ids = [];
-        checkedItems.forEach(function(item) {
-            ids.push(item.value);
-        });
+    return WMS.withActionLock('subcontractBatch:' + action, btn, function() {
+        var doBatch = function(confirmed) {
+            if (!confirmed) return;
+            var ids = [];
+            checkedItems.forEach(function(item) {
+                ids.push(item.value);
+            });
 
-        var formData = new FormData();
-        ids.forEach(function(id) {
-            formData.append('ids', id);
-        });
-        formData.append('action', action);
+            var formData = new FormData();
+            ids.forEach(function(id) {
+                formData.append('ids', id);
+            });
+            formData.append('action', action);
 
-        return WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
-        .then(data => {
-            if (data.status === 'success') {
-                var okMsg = '操作成功，共处理 ' + data.count + ' 条记录';
-                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
-                    WMS.alert(okMsg, { title: '批量操作成功' }).then(function() { location.reload(); });
+            return WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
+            .then(data => {
+                if (data.status === 'success') {
+                    var okMsg = '操作成功，共处理 ' + data.count + ' 条记录';
+                    if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                        return WMS.alert(okMsg, { title: '批量操作成功' }).then(function() { location.reload(); });
+                    } else {
+                        alert(okMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                        location.reload();
+                    }
                 } else {
-                    alert(okMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                    location.reload();
+                    showToast('操作失败: ' + data.msg, 'danger');
                 }
-            } else {
-                showToast('操作失败: ' + data.msg, 'danger');
-            }
-        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-    };
-    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
-        return WMS.confirm(msg, { title: '批量' + actionText }).then(doBatch);
-    }
-    return doBatch(confirm(msg));
+            }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+        };
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            return WMS.confirm(msg, { title: '批量' + actionText }).then(doBatch);
+        }
+        return doBatch(confirm(msg));
+    });
 }
 
 async function submitDocumentImport(formId, fileId) {
@@ -447,6 +449,27 @@ async function submitDocumentImport(formId, fileId) {
             }
         });
     } catch (error) {
+        if (typeof WMS !== 'undefined' && typeof WMS.handleImportUnknownMaterialsConfirm === 'function'
+            && error && error.data && error.data.requires_confirm) {
+            try {
+                const confirmedData = await WMS.handleImportUnknownMaterialsConfirm(error, {
+                    url: form.action,
+                    form: form,
+                    file: selectedFile
+                });
+                if (confirmedData && confirmedData.cancelled) return;
+                if (confirmedData && confirmedData.status === 'success') {
+                    refreshing = true;
+                    showToast(confirmedData.msg || '导入成功', 'success', 3600);
+                    setTimeout(function(){ location.reload(); }, 900);
+                } else {
+                    showToast('导入失败: ' + ((confirmedData && confirmedData.msg) || '未知错误'), 'danger');
+                }
+            } catch (confirmError) {
+                showToast('导入失败: ' + ((confirmError && confirmError.message) || '请求失败，请稍后重试'), 'danger');
+            }
+            return;
+        }
         showToast('导入失败: ' + ((error && error.message) || '请求失败，请稍后重试'), 'danger');
     } finally {
         if (fileInput.files[0] === selectedFile) fileInput.value = '';

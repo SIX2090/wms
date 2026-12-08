@@ -65,7 +65,7 @@
                         <th style="width:120px;">日期</th>
                         <th>仓库</th>
                         <th class="text-end" style="width:96px;">明细行数</th>
-                        <th class="text-end" style="width:120px;">合计金额</th>
+                        {% if price_dimension_enabled %}<th class="text-end" style="width:120px;">合计金额</th>{% endif %}
                         <th>备注</th>
                         <th style="width:150px;">更新时间</th>
                         <th style="width:150px;">操作</th>
@@ -80,7 +80,7 @@
                         <td>{{ d.date.strftime('%Y-%m-%d') if d.date else '' }}</td>
                         <td>{{ d.warehouse_display }}</td>
                         <td class="text-end">{{ d.line_count }}</td>
-                        <td class="text-end">{{ '%.2f'|format(d.total_amount or 0) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end">{{ '%.2f'|format(d.total_amount or 0) }}</td>{% endif %}
                         <td>{{ d.remark }}</td>
                         <td>{{ d.updated_at.strftime('%Y-%m-%d %H:%M') if d.updated_at else '' }}</td>
                         <td>
@@ -91,7 +91,7 @@
                     </tr>
                     {% endfor %}
                 {% else %}
-                    <tr><td colspan="9" class="text-center text-muted py-4">暂无期初库存单据，点击"新增单据"开始建账</td></tr>
+                    <tr><td colspan="{{ 9 if price_dimension_enabled else 8 }}" class="text-center text-muted py-4">暂无期初库存单据，点击"新增单据"开始建账</td></tr>
                 {% endif %}
                 </tbody>
             </table>

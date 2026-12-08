@@ -8,17 +8,22 @@ document.addEventListener('DOMContentLoaded', function() {
     if (addForm) {
         addForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            var formData = new FormData(this);
-            WMS.api.postRaw(unitPageData.add, formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('unit_updated');
-                    showToast('单位已创建，正在刷新列表…', 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
-                }
-                else showToast(res.msg || '保存失败', 'danger', 3600);
-            })
-            .catch(function(err){ showToast('保存失败: ' + err.message, 'danger', 3600); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#addModal .btn-primary');
+            WMS.withActionLock('unitAdd', btn, function() {
+                var formData = new FormData(form);
+                return WMS.api.postRaw(unitPageData.add, formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('unit_updated');
+                        showToast('单位已创建，正在刷新列表…', 'success');
+                        setTimeout(function(){ location.reload(); }, 650);
+                    }
+                    else showToast(res.msg || '保存失败', 'danger', 3600);
+                })
+                .catch(function(err){ showToast('保存失败: ' + err.message, 'danger', 3600); });
+            });
         });
     }
 
@@ -27,18 +32,23 @@ document.addEventListener('DOMContentLoaded', function() {
     if (importForm) {
         importForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            var formData = new FormData(this);
-            WMS.api.postRaw(unitPageData.import, formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('unit_updated');
-                    showToast(res.msg || '导入成功', 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
-                } else {
-                    showToast(res.msg, 'danger');
-                }
-            })
-            .catch(function(err){ showToast('导入失败: ' + err.message, 'danger'); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#importModal .btn-primary');
+            WMS.withActionLock('unitImport', btn, function() {
+                var formData = new FormData(form);
+                return WMS.api.postRaw(unitPageData.import, formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('unit_updated');
+                        showToast(res.msg || '导入成功', 'success');
+                        setTimeout(function(){ location.reload(); }, 650);
+                    } else {
+                        showToast(res.msg, 'danger');
+                    }
+                })
+                .catch(function(err){ showToast('导入失败: ' + err.message, 'danger'); });
+            });
         });
     }
 
@@ -48,19 +58,24 @@ document.addEventListener('DOMContentLoaded', function() {
         editForm.addEventListener('submit', function(e) {
             e.preventDefault();
             if (isWmsMasterEditPending()) return;
-            var id = this.querySelector('[name="id"]').value;
-            var formData = new FormData(this);
-            WMS.api.postRaw('/unit/' + id + '/edit', formData)
-            .then(function(res) {
-                if (res.status === 'success') {
-                    notifyMasterDataChanged('unit_updated');
-                    showToast('编辑成功', 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
-                } else {
-                    showToast(res.msg || '编辑失败', 'danger', 3600);
-                }
-            })
-            .catch(function(err){ showToast('编辑失败: ' + err.message, 'danger', 3600); });
+            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            var form = this;
+            var btn = form.querySelector('[type="submit"]') || document.querySelector('#editModal .btn-primary');
+            WMS.withActionLock('unitEdit', btn, function() {
+                var id = form.querySelector('[name="id"]').value;
+                var formData = new FormData(form);
+                return WMS.api.postRaw('/unit/' + id + '/edit', formData)
+                .then(function(res) {
+                    if (res.status === 'success') {
+                        notifyMasterDataChanged('unit_updated');
+                        showToast('编辑成功', 'success');
+                        setTimeout(function(){ location.reload(); }, 650);
+                    } else {
+                        showToast(res.msg || '编辑失败', 'danger', 3600);
+                    }
+                })
+                .catch(function(err){ showToast('编辑失败: ' + err.message, 'danger', 3600); });
+            });
         });
     }
 });
@@ -72,7 +87,7 @@ function editUnit(id) {
         form.querySelector('[name="id"]').value = u.id;
         form.querySelector('[name="code"]').value = u.code;
         form.querySelector('[name="name"]').value = u.name;
-        new bootstrap.Modal(document.getElementById('editModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
     });
 }
 

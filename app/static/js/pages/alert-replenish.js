@@ -109,7 +109,8 @@
 
                 var hasLow = activeRows.some(function (r) { return r.status === 'low'; });
                 if (urgencyEl) urgencyEl.value = hasLow ? 'urgent' : 'normal';
-                if (reasonEl && !reasonEl.value.trim()) {
+                if (expectedDateEl) expectedDateEl.value = '';
+                if (reasonEl) {
                     var whName = (modalEl.dataset.warehouseName || '').trim();
                     reasonEl.value = whName ? ('库存预警一键补货（' + whName + '）') : '库存预警一键补货';
                 }
@@ -166,6 +167,7 @@
                 }
 
                 prSubmitting = true;
+                var navigated = false;
                 var origHtml = confirmPrBtn.innerHTML;
                 confirmPrBtn.disabled = true;
                 confirmPrBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>生成中';
@@ -180,6 +182,7 @@
                         headers: { 'X-Idempotency-Key': createIdempotencyKey() }
                     });
                     if (res && res.status === 'success') {
+                        navigated = true;
                         if (bsModal) bsModal.hide();
                         notify(res.msg || '已生成采购申请单', 'success', 4000);
                         var targetUrl = res.edit_url || res.redirect_url || '/purchase_request';
@@ -192,9 +195,11 @@
                 } catch (err) {
                     notify('生成采购申请单失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4200);
                 } finally {
-                    prSubmitting = false;
-                    confirmPrBtn.disabled = false;
-                    confirmPrBtn.innerHTML = origHtml;
+                    if (!navigated) {
+                        prSubmitting = false;
+                        confirmPrBtn.disabled = false;
+                        confirmPrBtn.innerHTML = origHtml;
+                    }
                 }
             });
         }
@@ -205,12 +210,14 @@
             manualDigestBtn.addEventListener('click', async function () {
                 if (digestBusy) return;
                 digestBusy = true;
+                var reloading = false;
                 var origHtml = manualDigestBtn.innerHTML;
                 manualDigestBtn.disabled = true;
                 manualDigestBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>检测中';
                 try {
                     var res = await window.WMS.api.postRaw('/alert/send_low_stock_digest', {});
                     if (res && res.status === 'success') {
+                        reloading = true;
                         notify(res.msg || '已完成缺货提醒检测', 'success', 4200);
                         setTimeout(function () { window.location.reload(); }, 900);
                         return;
@@ -219,9 +226,11 @@
                 } catch (err) {
                     notify('发送提醒失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4200);
                 } finally {
-                    digestBusy = false;
-                    manualDigestBtn.disabled = false;
-                    manualDigestBtn.innerHTML = origHtml;
+                    if (!reloading) {
+                        digestBusy = false;
+                        manualDigestBtn.disabled = false;
+                        manualDigestBtn.innerHTML = origHtml;
+                    }
                 }
             });
         }

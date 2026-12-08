@@ -47,6 +47,13 @@
 .wms-validation-list li:hover {
     text-decoration: underline;
 }
+{% if not price_dimension_enabled %}
+#materialTable [data-column-key="price"],
+#materialTable [data-column-key="amount"],
+#materialTable tfoot {
+    display: none;
+}
+{% endif %}
 </style>
 {% endblock %}
 

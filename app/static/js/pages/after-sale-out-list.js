@@ -24,34 +24,38 @@ function completeOrder(id, revision) {
     });
 }
 
-function revertOrder(id) {
-    showConfirm('确认反提交该售后出库单？反提交后库存将恢复。').then(function(ok) {
-        if (!ok) return;
-        return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
-        .then(data => {
-            if (data.status === 'success') {
-                showToast(data.msg || '反提交成功', 'success');
-                location.reload();
-            } else {
-                showToast('反提交失败：' + (data.msg || '未知错误'), 'danger');
-            }
-        });
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+function revertOrder(id, btn) {
+    return WMS.withActionLock('afterSaleRevert:' + id, btn, function() {
+        return showConfirm('确认反提交该售后出库单？反提交后库存将恢复。').then(function(ok) {
+            if (!ok) return;
+            return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '反提交成功', 'success');
+                    location.reload();
+                } else {
+                    showToast('反提交失败：' + (data.msg || '未知错误'), 'danger');
+                }
+            });
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    });
 }
 
-function deleteOrder(id) {
-    showConfirm('确认删除此售后出库单？').then(function(ok) {
-        if (!ok) return;
-        return WMS.api.postRaw(`/after_sale_out/${id}/delete`)
-        .then(data => {
-            if (data.status === 'success') {
-                showToast('删除成功', 'success');
-                location.reload();
-            } else {
-                showToast('删除失败：' + (data.msg || '未知错误'), 'danger');
-            }
-        });
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+function deleteOrder(id, btn) {
+    return WMS.withActionLock('afterSaleDelete:' + id, btn, function() {
+        return showConfirm('确认删除此售后出库单？').then(function(ok) {
+            if (!ok) return;
+            return WMS.api.postRaw(`/after_sale_out/${id}/delete`)
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast('删除成功', 'success');
+                    location.reload();
+                } else {
+                    showToast('删除失败：' + (data.msg || '未知错误'), 'danger');
+                }
+            });
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    });
 }
 
 function printAfterSaleOutList() {
@@ -96,6 +100,27 @@ async function submitDocumentImport(formId, fileId) {
             }
         });
     } catch (error) {
+        if (typeof WMS !== 'undefined' && typeof WMS.handleImportUnknownMaterialsConfirm === 'function'
+            && error && error.data && error.data.requires_confirm) {
+            try {
+                const confirmedData = await WMS.handleImportUnknownMaterialsConfirm(error, {
+                    url: form.action,
+                    form: form,
+                    file: selectedFile
+                });
+                if (confirmedData && confirmedData.cancelled) return;
+                if (confirmedData && confirmedData.status === 'success') {
+                    refreshing = true;
+                    showToast(confirmedData.msg || '导入成功', 'success', 3600);
+                    setTimeout(function(){ location.reload(); }, 900);
+                } else {
+                    showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
+                }
+            } catch (confirmError) {
+                showToast('导入失败：' + ((confirmError && confirmError.message) || '请求失败，请稍后重试'), 'danger', 5000);
+            }
+            return;
+        }
         showToast('导入失败：' + ((error && error.message) || '请求失败，请稍后重试'), 'danger', 5000);
     } finally {
         if (fileInput.files[0] === selectedFile) fileInput.value = '';

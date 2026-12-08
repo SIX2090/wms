@@ -503,7 +503,41 @@
         }
     }
     document.getElementById('addRowBtn').addEventListener('click', function() { addRow(); });
-    document.getElementById('copyRowBtn').addEventListener('click', function() { var last = body.querySelector('tr:last-child'); addRow(last); });
+    document.getElementById('copyRowBtn').addEventListener('click', function() {
+        var rows = Array.from(body.querySelectorAll('tr'));
+        var lastFilled = null;
+        for (var i = rows.length - 1; i >= 0; i--) {
+            var codeEl = rows[i].querySelector('.material-code');
+            if (codeEl && String(codeEl.value || '').trim()) {
+                lastFilled = rows[i];
+                break;
+            }
+        }
+        if (!lastFilled) {
+            if (typeof showToast === 'function') showToast('请先在上方填写一行物料后再复制', 'info');
+            return;
+        }
+        var blankTarget = rows.find(function(r) {
+            var c = r.querySelector('.material-code');
+            return c && !String(c.value || '').trim();
+        });
+        if (blankTarget) {
+            blankTarget.querySelector('.material-code').value = lastFilled.querySelector('.material-code').value;
+            blankTarget.querySelector('.qty').value = lastFilled.querySelector('.qty').value;
+            blankTarget.querySelector('.price').value = lastFilled.querySelector('.price').value;
+            blankTarget.querySelector('.tax-rate').value = lastFilled.querySelector('.tax-rate').value;
+            blankTarget.querySelector('.batch-no').value = lastFilled.querySelector('.batch-no').value;
+            blankTarget.querySelector('.serial-no').value = lastFilled.querySelector('.serial-no').value;
+            blankTarget.querySelector('.line-remark').value = lastFilled.querySelector('.line-remark').value;
+            fillRow(blankTarget, findMaterial(lastFilled.querySelector('.material-code').value));
+            recalc();
+        } else {
+            addRow(lastFilled);
+        }
+        if (window.activeDocumentDraft && typeof window.activeDocumentDraft.scheduleSave === 'function') {
+            window.activeDocumentDraft.scheduleSave();
+        }
+    });
     document.getElementById('pasteBtn').addEventListener('click', function() {
         var importText = function(text) {
             var rows = String(text || '').trim().split(/\r?\n/).filter(Boolean);
@@ -523,6 +557,9 @@
             });
             renumber();
             recalc();
+            if (window.activeDocumentDraft && typeof window.activeDocumentDraft.scheduleSave === 'function') {
+                window.activeDocumentDraft.scheduleSave();
+            }
             document.getElementById('entryStatus').textContent = '已导入 ' + rows.length + ' 行明细，请核对后保存';
         };
         if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(importText).catch(function() { document.getElementById('entryStatus').textContent = '无法读取剪贴板，请确认浏览器权限'; });

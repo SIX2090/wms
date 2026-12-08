@@ -27,21 +27,21 @@
         </a>
         {{ document_print_menu('after_sale_out', order.id) }}
         {% if can_manage_after_sale %}
-        <button class="btn btn-outline-info" onclick="copyOrder({{ order.id }})">
+        <button type="button" class="btn btn-outline-info" onclick="copyOrder({{ order.id }}, this)">
             <i class="bi bi-files"></i> 复制单据
         </button>
         {% if order.status == 'pending' %}
         <a href="{{ url_for('after_sale_out_edit_page', id=order.id, from_list=filtered_list_return('/after_sale_out') if request.args.get('from_list') else none) }}" class="btn btn-outline-secondary">
             <i class="bi bi-pencil-square"></i> 编辑
         </a>
-        <button data-document-action="completeOrder" class="btn btn-success" onclick="completeOrder({{ order.id }})">
+        <button type="button" data-document-action="completeOrder" class="btn btn-success" onclick="completeOrder({{ order.id }})">
             <i class="bi bi-check"></i> 完成出库
         </button>
-        <button class="btn btn-outline-danger" onclick="deleteOrder({{ order.id }})">
+        <button type="button" class="btn btn-outline-danger" onclick="deleteOrder({{ order.id }}, this)">
             <i class="bi bi-trash"></i> 删除
         </button>
         {% elif order.status == 'completed' %}
-        <button class="btn btn-warning" onclick="revertOrder({{ order.id }})">
+        <button type="button" class="btn btn-warning" onclick="revertOrder({{ order.id }}, this)">
             <i class="bi bi-arrow-counterclockwise"></i> 反提交
         </button>
         {% endif %}
@@ -121,8 +121,10 @@
                             <th data-column-key="unit">单位</th>
                             <th data-column-key="stock" class="text-end">当前库存</th>
                             <th data-column-key="quantity">数量</th>
+                            {% if price_dimension_enabled %}
                             <th data-column-key="price">单价</th>
                             <th data-column-key="amount">金额</th>
+                            {% endif %}
                             <th data-column-key="remark">备注</th>
                         </tr>
                     </thead>
@@ -137,12 +139,14 @@
                             <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                             <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if item.material and warehouse_stock is not none else '-' }}</td>
                             <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>
+                            {% if price_dimension_enabled %}
                             <td data-column-key="price">¥{{ "%.2f"|format(item.price or 0) }}</td>
                             <td data-column-key="amount">¥{{ "%.2f"|format(item.amount or 0) }}</td>
+                            {% endif %}
                             <td data-column-key="remark">{{ item.remark or '' }}</td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="11" class="text-center text-muted">暂无明细</td></tr>
+                        <tr><td colspan="{{ 11 if price_dimension_enabled else 9 }}" class="text-center text-muted">暂无明细</td></tr>
                         {% endfor %}
                     </tbody>
                     <tfoot>
@@ -155,8 +159,10 @@
                             <td data-column-key="unit"></td>
                             <td data-column-key="stock"></td>
                             <td data-column-key="quantity">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
+                            {% if price_dimension_enabled %}
                             <td data-column-key="price"></td>
                             <td data-column-key="amount"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
+                            {% endif %}
                             <td data-column-key="remark"></td>
                         </tr>
                     </tfoot>
@@ -182,9 +188,9 @@ document.addEventListener('DOMContentLoaded', function() {
             {label: '规格', field: 'spec', required: false, example: 'M6*20'},
             {label: '单位', field: 'unit', required: false, example: '个'},
             {label: '当前库存', field: 'stock', required: false, example: '100'},
-            {label: '数量', field: 'quantity', required: true, example: '100'},
+            {label: '数量', field: 'quantity', required: true, example: '100'}{% if price_dimension_enabled %},
             {label: '单价', field: 'price', required: false, example: '0.5'},
-            {label: '金额', field: 'amount', required: false, example: '50.00'}
+            {label: '金额', field: 'amount', required: false, example: '50.00'}{% endif %}
         ]
     });
 });
@@ -206,57 +212,63 @@ function completeOrder(id) {
     });
 }
 
-function revertOrder(id) {
-    showConfirm('确认反提交该售后出库单？反提交后库存将恢复。').then(function(ok) {
-        if (!ok) return;
-        return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
-        .then(data => {
-            if (data.status === 'success') {
-                showToast(data.msg || '反提交成功', 'success');
-                location.reload();
-            } else {
-                showToast('反提交失败：' + (data.msg || '未知错误'), 'danger');
-            }
-        });
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+function revertOrder(id, btn) {
+    return WMS.withActionLock('afterSaleRevert:' + id, btn, function() {
+        return showConfirm('确认反提交该售后出库单？反提交后库存将恢复。').then(function(ok) {
+            if (!ok) return;
+            return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '反提交成功', 'success');
+                    location.reload();
+                } else {
+                    showToast('反提交失败：' + (data.msg || '未知错误'), 'danger');
+                }
+            });
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    });
 }
 
 // 复制单据
-function copyOrder(id) {
-    showConfirm('确定要复制该售后出库单吗？系统会生成一张新的售后出库草稿。', {title: '复制售后出库单'}).then(function(ok) {
-        if (!ok) return;
-        WMS.api.postRaw(`/after_sale_out/${id}/copy`)
-        .then(data => {
-            if (data.status === 'success') {
-                showToast(data.msg || '复制成功', 'success');
-                if (data.redirect_url) {
-                    setTimeout(function() { location.href = data.redirect_url; }, 600);
+function copyOrder(id, btn) {
+    return WMS.withActionLock('afterSaleCopy:' + id, btn, function() {
+        return showConfirm('确定要复制该售后出库单吗？系统会生成一张新的售后出库草稿。', {title: '复制售后出库单'}).then(function(ok) {
+            if (!ok) return;
+            return WMS.api.postRaw(`/after_sale_out/${id}/copy`)
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '复制成功', 'success');
+                    if (data.redirect_url) {
+                        setTimeout(function() { location.href = data.redirect_url; }, 600);
+                    } else {
+                        setTimeout(function() { location.reload(); }, 600);
+                    }
                 } else {
-                    setTimeout(function() { location.reload(); }, 600);
+                    showToast('复制失败：' + (data.msg || '未知错误'), 'danger');
                 }
-            } else {
-                showToast('复制失败：' + (data.msg || '未知错误'), 'danger');
-            }
-        }).catch(function(err) {
-            showToast('复制失败：' + err.message, 'danger');
+            }).catch(function(err) {
+                showToast('复制失败：' + err.message, 'danger');
+            });
         });
     });
 }
 
 // 删除单据
-function deleteOrder(id) {
-    showConfirm('确定要删除该售后出库单吗？此操作不可恢复。', {title: '删除售后出库单'}).then(function(ok) {
-        if (!ok) return;
-        WMS.api.postRaw(`/after_sale_out/${id}/delete`)
-        .then(data => {
-            if (data.status === 'success') {
-                showToast(data.msg || '删除成功', 'success');
-                setTimeout(function() { location.href = '/after_sale_out'; }, 600);
-            } else {
-                showToast('删除失败：' + (data.msg || '未知错误'), 'danger');
-            }
-        }).catch(function(err) {
-            showToast('删除失败：' + err.message, 'danger');
+function deleteOrder(id, btn) {
+    return WMS.withActionLock('afterSaleDelete:' + id, btn, function() {
+        return showConfirm('确定要删除该售后出库单吗？此操作不可恢复。', {title: '删除售后出库单'}).then(function(ok) {
+            if (!ok) return;
+            return WMS.api.postRaw(`/after_sale_out/${id}/delete`)
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '删除成功', 'success');
+                    setTimeout(function() { location.href = '/after_sale_out'; }, 600);
+                } else {
+                    showToast('删除失败：' + (data.msg || '未知错误'), 'danger');
+                }
+            }).catch(function(err) {
+                showToast('删除失败：' + err.message, 'danger');
+            });
         });
     });
 }

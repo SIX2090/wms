@@ -6,7 +6,20 @@ const config = JSON.parse(document.getElementById('material-add-data').textConte
 const units = config.units;
 const suppliers = config.suppliers;
 
-document.getElementById('addMaterialForm').addEventListener('submit', function(e) {
+const addMaterialForm = document.getElementById('addMaterialForm');
+let materialAddDirty = false;
+let materialAddSaved = false;
+if (addMaterialForm) {
+    addMaterialForm.addEventListener('input', function() { materialAddDirty = true; });
+    addMaterialForm.addEventListener('change', function() { materialAddDirty = true; });
+    window.addEventListener('beforeunload', function(event) {
+        if (!materialAddDirty || materialAddSaved) return;
+        event.preventDefault();
+        event.returnValue = '';
+    });
+}
+
+addMaterialForm.addEventListener('submit', function(e) {
     e.preventDefault();
     try {
         resolveMaterialRelation(unitSearch, unitIdHidden, units, '单位');
@@ -18,6 +31,10 @@ document.getElementById('addMaterialForm').addEventListener('submit', function(e
     const formData = new FormData(this);
     return withPendingForm(this, () => WMS.api.postRaw('/material/add', formData).then(res => {
         if (res.status === 'success') {
+            materialAddSaved = true;
+            if (window.WmsTabs && typeof window.WmsTabs.clearDirty === 'function') {
+                window.WmsTabs.clearDirty(window);
+            }
             if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
                 showToast('物料添加成功！', 'success');
                 window.location.href = '/material';

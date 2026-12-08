@@ -56,9 +56,9 @@ const SECTION_COLORS = {
 
 // XSS 防护：后端返回的 title/subtitle/detail/jump_url 等字段必须转义或校验后才能拼入 innerHTML
 function safeJumpUrl(url) {
-    const u = String(url || '');
-    if (u.startsWith('/') || u.startsWith('http://') || u.startsWith('https://')) return escapeHtml(u);
-    return '#';
+    const u = String(url || '').trim();
+    if ((u.startsWith('/') && !u.startsWith('//')) || u.startsWith('http://') || u.startsWith('https://')) return escapeHtml(u);
+    return '';
 }
 
 async function loadWorkbench() {

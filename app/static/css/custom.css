@@ -3339,3 +3339,47 @@ body .quantity-summary.wms-sticky-summary {
         width: 14px;
     }
 }
+
+/* 前端全景体检 批 1：悬浮球尺寸收拢与避让吸底栏/手机端隐藏（替代改动已锁定的 shell.css，零 !important） */
+body .print-alert-bell {
+    right: 16px;
+    bottom: 18px;
+    width: 44px;
+    height: 44px;
+    font-size: 1.05rem;
+}
+body .ai-assistant-button {
+    right: 16px;
+    bottom: 72px;
+    padding: 0 14px;
+    height: 40px;
+    font-size: 0.875rem;
+}
+body.tplus-page .print-alert-bell,
+body:has(.quantity-summary) .print-alert-bell {
+    bottom: 62px;
+}
+body.tplus-page .ai-assistant-button,
+body:has(.quantity-summary) .ai-assistant-button {
+    bottom: 116px;
+}
+body.mobile-app-page .print-alert-bell,
+body.mobile-app-page .ai-assistant-button {
+    display: none;
+}
+@media (max-width: 767.98px) {
+    body .print-alert-bell {
+        right: 12px;
+        bottom: 14px;
+        width: 40px;
+        height: 40px;
+        font-size: 0.95rem;
+    }
+    body .ai-assistant-button {
+        right: 12px;
+        bottom: 64px;
+        height: 36px;
+        padding: 0 12px;
+        font-size: 0.82rem;
+    }
+}

@@ -127,12 +127,16 @@
                         <input type="text" class="form-control" name="purpose" maxlength="200" placeholder="选填" id="material-add-purpose">
                     </div>
                 </div>
+                {% if price_dimension_enabled %}
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label class="form-label" for="material-add-price-10">参考单价</label>
                         <input type="number" class="form-control" name="price" value="0" min="0" step="0.01" id="material-add-price-10">
                     </div>
                 </div>
+                {% else %}
+                <input type="hidden" name="price" value="0" id="material-add-price-10">
+                {% endif %}
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label class="form-label" for="material-add-expiry_date">有效期至</label>

@@ -187,68 +187,69 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
         showToast('单次批量操作不能超过 100 条，请分批处理', 'warning', 5000);
         return;
     }
-    showConfirm(confirmMessage, {title: '批量处理入库单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        if (url === '/in_order/batch_export') {
-            const payload = {ids: ids};
-            const amountOrder = document.getElementById('inOrderTable').dataset.amountOrder;
-            if (amountOrder) payload.amount_order = amountOrder;
-            WMS.api.postResponse(url, payload)
-            .then(function(response) {
-                const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
-                if (!contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') &&
-                        !contentType.includes('application/octet-stream')) {
-                    return response.json().catch(function() { return {}; }).then(function(data) {
-                        throw new Error((data && data.msg) || '导出失败：服务器未返回Excel文件');
+    return WMS.withActionLock('batchInOrder:' + url, null, function() {
+        return showConfirm(confirmMessage, {title: '批量处理入库单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            if (url === '/in_order/batch_export') {
+                const payload = {ids: ids};
+                const amountOrder = document.getElementById('inOrderTable').dataset.amountOrder;
+                if (amountOrder) payload.amount_order = amountOrder;
+                return WMS.api.postResponse(url, payload)
+                .then(function(response) {
+                    const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+                    if (!contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') &&
+                            !contentType.includes('application/octet-stream')) {
+                        return response.json().catch(function() { return {}; }).then(function(data) {
+                            throw new Error((data && data.msg) || '导出失败：服务器未返回Excel文件');
+                        });
+                    }
+                    const filename = filenameFromDisposition(response.headers.get('Content-Disposition'), '入库单批量导出.xlsx');
+                    return response.blob().then(function(blob) {
+                        downloadBlob(blob, filename, contentType);
+                        showToast('导出成功', 'success');
                     });
-                }
-                const filename = filenameFromDisposition(response.headers.get('Content-Disposition'), '入库单批量导出.xlsx');
-                return response.blob().then(function(blob) {
-                    downloadBlob(blob, filename, contentType);
-                    showToast('导出成功', 'success');
-                });
-            })
-            .catch(function(error) { showToast('导出失败：' + error.message, 'danger', 5000); });
-            return;
-        }
-        var bodyPayload = {ids: ids};
-        if (url === '/in_order/batch_complete') {
-            var revisions = {};
-            var hasRevision = false;
-            document.querySelectorAll('#inOrderTable .check-item:checked').forEach(function(cb) {
-                var rev = (cb.dataset && cb.dataset.documentRevision) || (typeof cb.getAttribute === 'function' ? cb.getAttribute('data-document-revision') : '') || '';
-                if (rev && cb.value && !revisions[cb.value]) {
-                    revisions[cb.value] = rev;
-                    hasRevision = true;
-                }
-            });
-            if (hasRevision) bodyPayload.revisions = revisions;
-        }
-        WMS.api.postRaw(url, bodyPayload)
-        .then(function(data) {
-            if (data.status === 'success') {
-                if (isPrint) {
-                    if (data.redirect) window.location.href = data.redirect.replace(/\/print$/, '/print_options');
-                    else showToast('打印失败：服务器未返回打印地址', 'danger', 5000);
-                    return;
-                }
-                var isZeroEffect = (typeof data.reverted === 'number' && data.reverted === 0)
-                    || (typeof data.deleted === 'number' && data.deleted === 0)
-                    || (typeof data.completed === 'number' && data.completed === 0);
-                if (isZeroEffect) {
-                    showToast(data.msg || '未处理任何入库单', 'danger', 5000);
-                    return;
-                }
-                var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
-                var hasSkipped = Array.isArray(data.skipped) && data.skipped.length > 0;
-                var isPartial = hasConflicts || hasSkipped;
-                showToast(data.msg || '操作成功', isPartial ? 'warning' : 'success', isPartial ? 5000 : undefined);
-                setTimeout(function(){ location.reload(); }, isPartial ? 2200 : 650);
-            } else {
-                showToast(data.msg || '操作失败', 'danger', 5000);
+                })
+                .catch(function(error) { showToast('导出失败：' + error.message, 'danger', 5000); });
             }
-        })
-        .catch(function(error) { showToast('操作失败：' + error.message, 'danger', 5000); });
+            var bodyPayload = {ids: ids};
+            if (url === '/in_order/batch_complete') {
+                var revisions = {};
+                var hasRevision = false;
+                document.querySelectorAll('#inOrderTable .check-item:checked').forEach(function(cb) {
+                    var rev = (cb.dataset && cb.dataset.documentRevision) || (typeof cb.getAttribute === 'function' ? cb.getAttribute('data-document-revision') : '') || '';
+                    if (rev && cb.value && !revisions[cb.value]) {
+                        revisions[cb.value] = rev;
+                        hasRevision = true;
+                    }
+                });
+                if (hasRevision) bodyPayload.revisions = revisions;
+            }
+            return WMS.api.postRaw(url, bodyPayload)
+            .then(function(data) {
+                if (data.status === 'success') {
+                    if (isPrint) {
+                        if (data.redirect) window.location.href = data.redirect.replace(/\/print$/, '/print_options');
+                        else showToast('打印失败：服务器未返回打印地址', 'danger', 5000);
+                        return;
+                    }
+                    var isZeroEffect = (typeof data.reverted === 'number' && data.reverted === 0)
+                        || (typeof data.deleted === 'number' && data.deleted === 0)
+                        || (typeof data.completed === 'number' && data.completed === 0);
+                    if (isZeroEffect) {
+                        showToast(data.msg || '未处理任何入库单', 'danger', 5000);
+                        return;
+                    }
+                    var hasConflicts = Array.isArray(data.conflicts) && data.conflicts.length > 0;
+                    var hasSkipped = Array.isArray(data.skipped) && data.skipped.length > 0;
+                    var isPartial = hasConflicts || hasSkipped;
+                    showToast(data.msg || '操作成功', isPartial ? 'warning' : 'success', isPartial ? 5000 : undefined);
+                    setTimeout(function(){ location.reload(); }, isPartial ? 2200 : 650);
+                } else {
+                    showToast(data.msg || '操作失败', 'danger', 5000);
+                }
+            })
+            .catch(function(error) { showToast('操作失败：' + error.message, 'danger', 5000); });
+        });
     });
 }
 
@@ -311,22 +312,24 @@ async function submitDocumentImport(formId, fileId) {
     }
 }
 
-function copyInOrder(id) {
-    showConfirm('确定复制该入库单吗？系统会生成一张新的入库草稿，不会直接增加库存。', {title: '复制入库单'}).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw('/in_order/' + id + '/copy', {})
-        .then(function(data) {
-            if (data.status === 'success') {
-                showToast(data.msg || '复制成功', 'success');
-                setTimeout(function() {
-                    window.location.href = data.redirect_url || ('/in_order/' + data.id);
-                }, 500);
-            } else {
-                showToast(data.msg || '复制失败', 'danger', 5000);
-            }
-        })
-        .catch(function(error) {
-            showToast('复制失败：' + error.message, 'danger', 5000);
+function copyInOrder(id, btn) {
+    return WMS.withActionLock('inOrderCopy:' + id, btn, function() {
+        return showConfirm('确定复制该入库单吗？系统会生成一张新的入库草稿，不会直接增加库存。', {title: '复制入库单'}).then(function(confirmed) {
+            if (!confirmed) return;
+            return WMS.api.postRaw('/in_order/' + id + '/copy', {})
+            .then(function(data) {
+                if (data.status === 'success') {
+                    showToast(data.msg || '复制成功', 'success');
+                    setTimeout(function() {
+                        window.location.href = data.redirect_url || ('/in_order/' + data.id);
+                    }, 500);
+                } else {
+                    showToast(data.msg || '复制失败', 'danger', 5000);
+                }
+            })
+            .catch(function(error) {
+                showToast('复制失败：' + error.message, 'danger', 5000);
+            });
         });
     });
 }

@@ -272,6 +272,14 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       if (pushBtn) pushBtn.disabled = !currentKittingBom.active;
       const setsEl = document.getElementById('bomKittingSets');
       if (setsEl) setsEl.value = '1';
+      const locEl = document.getElementById('bomKittingLocation');
+      if (locEl) locEl.value = '';
+      const orderEl = document.getElementById('bomKittingOrder');
+      if (orderEl) orderEl.value = '';
+      const summaryEl = document.getElementById('bomKittingSummary');
+      if (summaryEl) summaryEl.textContent = '';
+      const tbodyEl = document.getElementById('bomKittingBody');
+      if (tbodyEl) tbodyEl.replaceChildren();
       if (kittingModal) kittingModal.show();
       if (document.getElementById('bomKittingWarehouse')?.value) runKittingCalc();
     });
@@ -283,7 +291,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
   const pushBtn = document.getElementById('bomKittingPushBtn');
   if (pushBtn) {
     pushBtn.addEventListener('click', async () => {
-      if (!currentKittingBom || !currentKittingBom.active) return;
+      if (!currentKittingBom || !currentKittingBom.active || pushBtn.disabled) return;
       const whId = Number(document.getElementById('bomKittingWarehouse')?.value || 0);
       const sets = Number(document.getElementById('bomKittingSets')?.value || 1);
       if (!whId) { showToast('请选择领料仓库', 'warning'); return; }
@@ -291,6 +299,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       const locEl = document.getElementById('bomKittingLocation');
       const orderEl = document.getElementById('bomKittingOrder');
       pushBtn.disabled = true;
+      let redirected = false;
       try {
         const payload = {
           warehouse_id: whId,
@@ -300,11 +309,12 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
         };
         const res = await WMS.api.post('/bom/' + encodeURIComponent(currentKittingBom.id) + '/create_requisition', payload);
         if (!res.id) throw new Error('未返回领料草稿编号');
+        redirected = true;
         window.location.href = '/requisition/' + encodeURIComponent(res.id);
       } catch (error) {
         showToast(error.message || '生成领料草稿失败', 'danger');
       } finally {
-        pushBtn.disabled = false;
+        if (!redirected) pushBtn.disabled = !currentKittingBom || !currentKittingBom.active;
       }
     });
   }
