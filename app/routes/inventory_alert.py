@@ -17,13 +17,29 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
+from datetime import datetime
+import time
+
 from flask import current_app, flash, json, jsonify, redirect, render_template, request, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from db import db
+from services.inventory_replenishment import (
+    create_purchase_request_from_alert,
+    get_low_stock_digest_config,
+    get_low_stock_digest_status,
+    get_material_in_transit_quantities,
+    run_low_stock_digest,
+)
+from services.web_document_idempotency import (
+    stage_document_response,
+    web_document_idempotent,
+)
 from utils import inventory_alert_status_label, require_role, round_to_2_decimals
+
+_MANUAL_DIGEST_LAST_TS = 0.0
 
 
 def _parse_alert_threshold_value(payload, key, label):
@@ -139,6 +155,7 @@ def register_inventory_alert_routes(app):
 
         search = (request.args.get('search') or '').strip()
         status_filter = (request.args.get('status') or '').strip()
+        only_net_shortage = (request.args.get('only_net_shortage') or '').strip() in ('1', 'true', 'on')
         category_id = request.args.get('category_id', type=int) or 0
         supplier_id = request.args.get('supplier_id', type=int) or 0
         # BUG-2026-09-18-004：新增可选仓库维度，对齐手机端仓库级口径。
@@ -153,20 +170,25 @@ def register_inventory_alert_routes(app):
         # 排序键：注意 'safety_stock' 是 _material_alert_status_values() 算出的
         # **计算值**（max(reorder_point, min_stock)），不是数据库列——所以下面
         # 统一对 display_item 字典排序（而非对 Material 模型属性排序），两者键名一致。
-        if sort_by not in {'code', 'name', 'spec', 'category', 'supplier', 'stock', 'min_stock', 'safety_stock', 'status'}:
+        if sort_by not in {
+            'code', 'name', 'spec', 'category', 'supplier', 'stock',
+            'min_stock', 'safety_stock', 'in_transit_total', 'suggested_qty', 'status',
+        }:
             sort_by = 'code'
         if sort_order not in ('asc', 'desc'):
             sort_order = 'asc'
 
         material_query = Material.query.options(
             joinedload(Material.category),
-            joinedload(Material.supplier)
+            joinedload(Material.supplier),
+            joinedload(Material.unit),
         )
         if category_id:
             material_query = material_query.filter(Material.category_id == category_id)
         if supplier_id:
             material_query = material_query.filter(Material.supplier_id == supplier_id)
         materials = material_query.order_by(Material.code.asc(), Material.id.asc()).all()
+        in_transit_map = get_material_in_transit_quantities([m.id for m in materials])
 
         # BUG-2026-09-18-004：选定仓库时按该仓仓库级库存判定；无效仓库 id 回退全局。
         warehouse_quantities = get_warehouse_stock_quantities(warehouse) if warehouse else None
@@ -201,6 +223,7 @@ def register_inventory_alert_routes(app):
             if warehouse_quantities is not None else None)
 
         disabled_stock_count = 0
+        net_shortage_count = 0
         for material in materials:
             if warehouse_quantities is not None:
                 if scoped_material_ids is not None and material.id not in scoped_material_ids:
@@ -213,16 +236,46 @@ def register_inventory_alert_routes(app):
                 # 全部仓库（全局）：保持原总览口径，由函数回退全局 Material.stock。
                 stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material)
 
+            is_inactive = getattr(material, 'status', None) == 'inactive'
+            transit = in_transit_map.get(material.id) or {}
+            in_transit_po_qty = round_to_2_decimals(transit.get('po_qty', 0))
+            pending_pr_qty = round_to_2_decimals(transit.get('pr_qty', 0))
+            in_transit_total = round_to_2_decimals(in_transit_po_qty + pending_pr_qty)
+            target_stock = round_to_2_decimals(max(safety_stock or 0, min_stock or 0))
+            if is_inactive or target_stock <= 0:
+                suggested_qty = 0.0
+            else:
+                raw_gap = target_stock - (stock or 0) - in_transit_total
+                suggested_qty = round_to_2_decimals(raw_gap) if raw_gap > 0 else 0.0
+            covered_by_in_transit = (
+                alert_status in ('low', 'danger')
+                and not is_inactive
+                and suggested_qty <= 0
+                and in_transit_total > 0
+            )
+            if alert_status in ('low', 'danger') and not is_inactive and suggested_qty > 0:
+                net_shortage_count += 1
+
             display_item = {
                 'id': material.id,
                 'code': material.code,
                 'name': material.name,
                 'spec': material.spec,
                 'category': material.category.name if material.category else '',
+                'supplier_id': material.supplier_id,
                 'supplier': material.supplier.name if material.supplier else '',
+                'unit_name': material.unit.name if material.unit else '',
+                'price': round_to_2_decimals(material.price or 0),
                 'stock': stock,
                 'min_stock': min_stock,
                 'safety_stock': safety_stock,
+                'target_stock': target_stock,
+                'in_transit_po_qty': in_transit_po_qty,
+                'pending_pr_qty': pending_pr_qty,
+                'in_transit_total': in_transit_total,
+                'suggested_qty': suggested_qty,
+                'covered_by_in_transit': covered_by_in_transit,
+                'is_inactive': is_inactive,
                 'status': alert_status,
                 'status_label': inventory_alert_status_label(alert_status, stock, min_stock, safety_stock),
             }
@@ -239,6 +292,8 @@ def register_inventory_alert_routes(app):
             include_item = alert_status in ('low', 'danger')
             if status_filter:
                 include_item = alert_status == status_filter
+            if only_net_shortage:
+                include_item = include_item and (not is_inactive) and (suggested_qty > 0)
             if search:
                 haystack = ' '.join([
                     str(material.code or ''),
@@ -262,7 +317,8 @@ def register_inventory_alert_routes(app):
 
         # PC-P1-07：disabled_stock_count 已按仓库范围在循环内精确统计，不再把非本仓跳过物料混入未配置数
         filters = {'search': search, 'status': status_filter, 'category_id': category_id,
-                   'supplier_id': supplier_id, 'warehouse_id': warehouse_id}
+                   'supplier_id': supplier_id, 'warehouse_id': warehouse_id,
+                   'only_net_shortage': only_net_shortage}
         categories = MaterialCategory.query.order_by(MaterialCategory.code.asc(), MaterialCategory.id.asc()).all()
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         return render_template('alert.html',
@@ -271,6 +327,9 @@ def register_inventory_alert_routes(app):
                              danger_stock_count=len(danger_stock),
                              normal_stock_count=len(normal_stock),
                              disabled_stock_count=disabled_stock_count,
+                             net_shortage_count=net_shortage_count,
+                             digest_status=get_low_stock_digest_status(),
+                             digest_config=get_low_stock_digest_config(),
                              categories=categories,
                              suppliers=suppliers,
                              warehouses=get_active_warehouses(),
@@ -369,4 +428,99 @@ def register_inventory_alert_routes(app):
             'msg': f'已取消 {len(materials)} 个物料的库存预警' if disable_alert else f'已更新 {len(materials)} 个物料的预警值',
             'updated': len(materials),
             'codes': updated_codes[:20],
+        })
+
+    # pydantic:reason=在 services.inventory_replenishment 中统一强校验明细与日期并执行幂等防重
+    @app.route('/alert/create_purchase_request', methods=['POST'])
+    @require_role('purchase')
+    @login_required
+    @web_document_idempotent
+    def create_purchase_request_from_alert_route():
+        from app import inventory_alert_enabled, log_operation
+
+        if not inventory_alert_enabled():
+            return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+
+        items = payload.get('items')
+        applicant = (payload.get('applicant') or getattr(current_user, 'real_name', None)
+                     or getattr(current_user, 'username', '') or '').strip()
+        department = (payload.get('department') or '').strip()
+        urgency = (payload.get('urgency') or 'normal').strip()
+        expected_date = (payload.get('expected_date') or '').strip()
+        reason = (payload.get('reason') or '').strip()
+        warehouse_name = (payload.get('warehouse_name') or '').strip()
+        try:
+            order = create_purchase_request_from_alert(
+                items_payload=items,
+                operator_id=current_user.id,
+                applicant=applicant,
+                department=department,
+                urgency=urgency,
+                expected_date_raw=expected_date,
+                reason=reason,
+                warehouse_name=warehouse_name,
+                commit=False,
+            )
+            response_payload = {
+                'status': 'success',
+                'msg': f'已生成待审批采购申请单 {order.request_no}（共 {len(items)} 项物料）',
+                'id': order.id,
+                'request_no': order.request_no,
+                'item_count': len(items),
+                'redirect_url': url_for('purchase_request_detail', id=order.id),
+                'edit_url': url_for('purchase_request_edit_page', id=order.id),
+            }
+            stage_document_response(response_payload)
+            db.session.commit()
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 400
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.error(f'库存预警一键转采购申请失败: {exc}', exc_info=True)
+            return jsonify({'status': 'error', 'msg': '生成采购申请单失败，请稍后重试'}), 500
+
+        log_operation(
+            '库存预警一键转采购申请',
+            f'生成待审采购申请单 {order.request_no}，共 {len(items)} 项物料',
+            'purchase_request',
+            order.id,
+        )
+        return jsonify(response_payload)
+
+    # pydantic:reason=无复杂入参的手工触发端点，由角色门禁与速率冷却保护
+    @app.route('/alert/send_low_stock_digest', methods=['POST'])
+    @require_role('warehouse')
+    @login_required
+    def send_low_stock_digest_now():
+        global _MANUAL_DIGEST_LAST_TS
+        from app import inventory_alert_enabled, log_operation
+
+        if not inventory_alert_enabled():
+            return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
+        now_mono = time.monotonic()
+        if not current_app.config.get('TESTING') and (now_mono - _MANUAL_DIGEST_LAST_TS) < 15.0:
+            return jsonify({'status': 'error', 'msg': '操作过于频繁，请 15 秒后再试'}), 429
+        _MANUAL_DIGEST_LAST_TS = now_mono
+
+        try:
+            result = run_low_stock_digest(force=True, trigger_source='manual')
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.error(f'手动触发缺货汇总提醒失败: {exc}', exc_info=True)
+            return jsonify({'status': 'error', 'msg': '发送缺货汇总提醒失败，请稍后重试'}), 500
+
+        log_operation(
+            '手动触发缺货汇总提醒',
+            f'状态={result.get("status")}，缺口={result.get("shortage_count", 0)}，企微={result.get("wecom_status")}',
+            'notification',
+            result.get('notification_id') or 0,
+        )
+        return jsonify({
+            'status': 'success',
+            'msg': result.get('msg') or '已完成缺货检测与提醒',
+            'data': result,
         })

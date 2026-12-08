@@ -5,8 +5,29 @@
 
 {% block content %}
 {% if g and g.inventory_alert_scope_error %}<div class="alert alert-warning" role="alert">{{ g.inventory_alert_scope_error }}</div>{% endif %}
-<div class="page-header">
-    <h2><i class="bi bi-exclamation-triangle"></i> 库存预警</h2>
+<div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <h2 class="mb-0"><i class="bi bi-exclamation-triangle"></i> 库存预警</h2>
+    {% if digest_config is defined %}
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <span class="badge bg-light text-dark border small py-2 px-2">
+            <i class="bi bi-bell text-primary"></i>
+            每日提醒：{% if digest_config.enabled %}{{ digest_config.time }}{% else %}已关闭{% endif %}
+            {% if digest_status is defined and digest_status.run_at %}
+            · 最近：{{ digest_status.run_at }}（{{ digest_status.shortage_count or 0 }}项{% if digest_status.wecom_status == 'sent' %}·企微已发{% endif %}）
+            {% endif %}
+        </span>
+        {% if current_user.role in ['admin', 'warehouse'] %}
+        <button type="button" class="btn btn-outline-primary btn-sm" id="manualSendDigestBtn">
+            <i class="bi bi-send-check"></i> 立即检测并试发提醒
+        </button>
+        {% endif %}
+        {% if current_user.role == 'admin' %}
+        <a href="/system_settings#lowStockDigestCard" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-gear"></i> 提醒设置
+        </a>
+        {% endif %}
+    </div>
+    {% endif %}
 </div>
 
 <div class="row mb-4">
@@ -96,9 +117,17 @@
             </div>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill">筛选</button>
-                {% if filters.search or filters.status or filters.category_id or filters.supplier_id or filters.warehouse_id %}
+                {% if filters.search or filters.status or filters.category_id or filters.supplier_id or filters.warehouse_id or (filters.only_net_shortage is defined and filters.only_net_shortage) %}
                 <a href="/alert{% if request.args.get('embedded') == '1' %}?embedded=1{% endif %}" class="btn btn-outline-secondary btn-sm">清除</a>
                 {% endif %}
+            </div>
+            <div class="col-12 d-flex align-items-center justify-content-between flex-wrap gap-2 pt-1">
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="onlyNetShortageFilter" name="only_net_shortage" value="1" {% if filters.only_net_shortage is defined and filters.only_net_shortage %}checked{% endif %}>
+                    <label class="form-check-label small text-muted" for="onlyNetShortageFilter">
+                        仅看仍有净缺口物料（自动扣除在途采购与已请购量{% if net_shortage_count is defined %}，当前 {{ net_shortage_count }} 项{% endif %}）
+                    </label>
+                </div>
             </div>
         </form>
     </div>
@@ -132,6 +161,14 @@
             </div>
             {% endif %}
             <div class="col-md-5 d-flex gap-2 flex-wrap">
+                {% if current_user.role in ['admin', 'purchase'] %}
+                <button type="button" class="btn btn-success btn-sm" id="openCreatePrModalBtn">
+                    <i class="bi bi-cart-plus"></i> 一键转采购申请
+                </button>
+                {% endif %}
+                <button type="button" class="btn btn-outline-primary btn-sm" id="selectNetShortageBtn">
+                    <i class="bi bi-check2-square"></i> 全选净缺口
+                </button>
                 {% if current_user.role in ['admin', 'warehouse'] %}
                 <button type="button" class="btn btn-warning btn-sm" id="batchUpdateAlertBtn">
                     <i class="bi bi-sliders"></i> 批量设置预警值
@@ -159,12 +196,26 @@
                         {{ sort_th('当前库存', 'stock', sort_by, sort_order) }}
                         {{ sort_th('最低库存', 'min_stock', sort_by, sort_order) }}
                         {{ sort_th('安全库存', 'safety_stock', sort_by, sort_order) }}
+                        {{ sort_th('在途/已请购', 'in_transit_total', sort_by, sort_order) }}
+                        {{ sort_th('建议补货量', 'suggested_qty', sort_by, sort_order) }}
                         {{ sort_th('预警状态', 'status', sort_by, sort_order) }}
                     </tr>
                 </thead>
                 <tbody>
                     {% for material in alert_materials %}
-                    <tr>
+                    <tr data-material-id="{{ material.id }}"
+                        data-code="{{ material.code }}"
+                        data-name="{{ material.name }}"
+                        data-spec="{{ material.spec or '' }}"
+                        data-unit="{{ material.unit_name if material.unit_name is defined else '' }}"
+                        data-supplier-id="{{ material.supplier_id if material.supplier_id is defined and material.supplier_id else '' }}"
+                        data-supplier="{{ material.supplier or '' }}"
+                        data-price="{{ material.price if material.price is defined else 0 }}"
+                        data-stock="{{ material.stock }}"
+                        data-in-transit="{{ material.in_transit_total if material.in_transit_total is defined else 0 }}"
+                        data-suggested-qty="{{ material.suggested_qty if material.suggested_qty is defined else 0 }}"
+                        data-status="{{ material.status }}"
+                        data-inactive="{{ '1' if (material.is_inactive is defined and material.is_inactive) else '0' }}">
                         <td><input type="checkbox" class="check-item alert-check" value="{{ material.id }}"></td>
                         <td>{{ loop.index }}</td>
                         <td>{{ material.code }}</td>
@@ -175,6 +226,26 @@
                         <td>{{ (material.stock)|quantity }}</td>
                         <td>{{ (material.min_stock)|quantity }}</td>
                         <td>{{ (material.safety_stock)|quantity }}</td>
+                        <td>
+                            {% set in_transit_val = material.in_transit_total if material.in_transit_total is defined else 0 %}
+                            {% if in_transit_val > 0 %}
+                            <span title="在途采购 {{ (material.in_transit_po_qty if material.in_transit_po_qty is defined else 0)|quantity }} + 待下单请购 {{ (material.pending_pr_qty if material.pending_pr_qty is defined else 0)|quantity }}">
+                                {{ in_transit_val|quantity }}
+                            </span>
+                            {% else %}
+                            <span class="text-muted">0</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% set sug_val = material.suggested_qty if material.suggested_qty is defined else 0 %}
+                            {% if sug_val > 0 %}
+                            <strong class="text-danger">{{ sug_val|quantity }}</strong>
+                            {% elif material.covered_by_in_transit is defined and material.covered_by_in_transit %}
+                            <span class="badge bg-info text-dark">在途已覆盖</span>
+                            {% else %}
+                            <span class="text-muted">0</span>
+                            {% endif %}
+                        </td>
                         <td>
                             {% if material.status == 'low' %}
                             <span class="badge bg-danger">{{ material.status_label }}</span>
@@ -188,13 +259,71 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="11" class="text-center text-muted">暂无预警物料</td></tr>
+                    <tr><td colspan="13" class="text-center text-muted">暂无预警物料</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
 </div>
+
+{% if current_user.role in ['admin', 'purchase'] %}
+<div class="modal fade" id="alertCreatePrModal" tabindex="-1" aria-hidden="true" data-warehouse-name="{{ current_warehouse.name if current_warehouse else '' }}">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title"><i class="bi bi-cart-plus text-success"></i> 一键生成采购申请单（待审批草稿）</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-3">
+                        <label class="form-label small mb-1">紧急程度</label>
+                        <select class="form-select form-select-sm" id="alertPrUrgency">
+                            <option value="normal">普通</option>
+                            <option value="urgent">紧急</option>
+                            <option value="emergency">特急</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small mb-1">期望交期（选填）</label>
+                        <input type="date" class="form-control form-control-sm" id="alertPrExpectedDate">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small mb-1">申请事由</label>
+                        <input type="text" class="form-control form-control-sm" id="alertPrReason" maxlength="200" placeholder="默认：库存预警一键补货">
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>物料编码</th>
+                                <th>物料名称 / 规格</th>
+                                <th>默认供应商</th>
+                                <th class="text-end">现存</th>
+                                <th class="text-end">在途/已请购</th>
+                                <th class="text-end" style="width: 130px;">本次申请数量</th>
+                                <th style="width: 160px;">行备注</th>
+                            </tr>
+                        </thead>
+                        <tbody id="alertCreatePrBody"></tbody>
+                    </table>
+                </div>
+                <div class="small text-muted mt-2">
+                    说明：提交后将生成<strong>待审批（pending）</strong>状态的采购申请单，不会自动审批或下单；可前往详情页/编辑页复核后再审批下推。
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-success btn-sm" id="confirmAlertCreatePrBtn">
+                    <i class="bi bi-check-lg"></i> 确认生成采购申请单
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
@@ -319,4 +448,5 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+<script src="{{ url_for('static', filename='js/pages/alert-replenish.js') }}?v={{ static_asset_version('js/pages/alert-replenish.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

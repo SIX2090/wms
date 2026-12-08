@@ -147,6 +147,11 @@ class NotificationManager:
             db.session.rollback()
             logging.getLogger(__name__).error(f'check_low_stock 提交通知失败: {e}', exc_info=True)
         return notifications
+
+    def check_low_stock_digest(self, force=False, trigger_source='scheduler'):
+        """执行每日缺货汇总站内通知与可选企业微信机器人播报。"""
+        from services.inventory_replenishment import run_low_stock_digest
+        return run_low_stock_digest(force=force, trigger_source=trigger_source)
     
     def send_low_stock_email(self, to_email, material):
         """发送低库存预警邮件"""
@@ -267,6 +272,11 @@ class NotificationManager:
             logging.getLogger(__name__).error(f'check_expiring_materials 提交通知失败: {e}', exc_info=True)
         return notifications
 
+    def check_low_stock_digest(self, force=False, trigger_source='scheduler'):
+        """执行每日缺货汇总站内通知与可选企业微信机器人播报。"""
+        from services.inventory_replenishment import run_low_stock_digest
+        return run_low_stock_digest(force=force, trigger_source=trigger_source)
+
 
     def check_inventory_ledgers(self):
         """记录当日全仓账簿核对结果。同日重跑更新同一条站内通知；差异触发高优未读及管理员邮件。"""
@@ -373,10 +383,37 @@ class NotificationManager:
 
 # 全局通知管理器实例
 notification_manager = NotificationManager()
+_active_scheduler = None
+
+
+def reschedule_low_stock_digest_job(hour=None, minute=None):
+    """按最新配置动态调整每日缺货汇总提醒定时任务的时间（免重启生效）。"""
+    global _active_scheduler
+    if _active_scheduler is None:
+        return False
+    try:
+        if hour is None or minute is None:
+            from services.inventory_replenishment import get_low_stock_digest_config
+            cfg = get_low_stock_digest_config()
+            hour, minute = int(cfg['hour']), int(cfg['minute'])
+        job = _active_scheduler.get_job('daily_low_stock_digest')
+        if job is None:
+            return False
+        _active_scheduler.reschedule_job(
+            'daily_low_stock_digest',
+            trigger='cron',
+            hour=int(hour),
+            minute=int(minute),
+        )
+        return True
+    except Exception as exc:
+        logging.getLogger(__name__).warning('动态更新每日缺货提醒定时时间失败: %s', exc)
+        return False
 
 
 def init_notification_scheduler(app, db, Material, User):
     """初始化定时通知任务"""
+    global _active_scheduler
     from apscheduler.schedulers.background import BackgroundScheduler
 
     scheduler = BackgroundScheduler()
@@ -548,5 +585,34 @@ def init_notification_scheduler(app, db, Material, User):
         max_instances=1,
     )
 
+    def _daily_low_stock_digest():
+        logger = logging.getLogger(__name__)
+        with app.app_context():
+            try:
+                notification_manager.check_low_stock_digest(force=False, trigger_source='scheduler')
+            except Exception as exc:
+                db.session.rollback()
+                logger.error(f'daily_low_stock_digest 执行失败: {exc}', exc_info=True)
+
+    digest_hour, digest_minute = 9, 0
+    try:
+        with app.app_context():
+            from services.inventory_replenishment import get_low_stock_digest_config
+            cfg = get_low_stock_digest_config()
+            digest_hour, digest_minute = int(cfg['hour']), int(cfg['minute'])
+    except Exception:
+        digest_hour, digest_minute = 9, 0
+
+    scheduler.add_job(
+        _daily_low_stock_digest,
+        'cron',
+        hour=digest_hour,
+        minute=digest_minute,
+        id='daily_low_stock_digest',
+        replace_existing=True,
+        max_instances=1,
+    )
+
     scheduler.start()
+    _active_scheduler = scheduler
     return scheduler

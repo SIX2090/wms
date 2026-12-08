@@ -195,6 +195,82 @@
     </div>
     {% endfor %}
 
+    {% if low_stock_digest_config is defined %}
+    <input type="hidden" name="low_stock_digest_form_present" value="1">
+    <div class="card settings-card" id="lowStockDigestCard">
+        <div class="card-header py-2">
+            <div>
+                <div class="settings-title"><i class="bi bi-bell-fill text-warning"></i> 定时缺货提醒与企业微信推送</div>
+                <div class="settings-desc mt-1">每天定时汇总需补货物料生成站内摘要并可选推送企业微信群；受“启用库存预警”总开关控制。</div>
+            </div>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="settingsTestDigestBtn">
+                <i class="bi bi-send-check"></i> 立即检测并试发提醒
+            </button>
+        </div>
+        <div class="card-body py-1">
+            {% if low_stock_digest_status is defined and low_stock_digest_status.run_at %}
+            <div class="alert alert-light border small py-2 my-2 mb-1">
+                <strong>最近提醒：</strong>{{ low_stock_digest_status.run_at }}
+                · 触发={{ '手动试发' if low_stock_digest_status.trigger == 'manual' else '定时任务' }}
+                · 待补货={{ low_stock_digest_status.shortage_count or 0 }} 项（红警 {{ low_stock_digest_status.low_count or 0 }} / 预警 {{ low_stock_digest_status.danger_count or 0 }}）
+                · {{ low_stock_digest_status.msg or '' }}
+            </div>
+            {% endif %}
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">启用每日定时缺货汇总提醒</div>
+                    <div class="setting-help">开启后每天按设定时间生成 1 条缺货汇总站内通知（当日去重，避免刷屏），配置企微机器人时同步推送群消息。</div>
+                </div>
+                <div class="setting-control">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="low_stock_digest_enabled" name="low_stock_digest_enabled" value="1" {% if low_stock_digest_config.enabled %}checked{% endif %}>
+                    </div>
+                </div>
+            </div>
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">每日提醒时间</div>
+                    <div class="setting-help">采用 24 小时制（HH:MM），保存后立即生效，无需重启服务。</div>
+                </div>
+                <div class="setting-control">
+                    <input type="time" class="form-control form-control-sm" id="low_stock_digest_time" name="low_stock_digest_time" value="{{ low_stock_digest_config.time }}" style="max-width: 140px;">
+                </div>
+            </div>
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">自动扣除在途采购与已请购量</div>
+                    <div class="setting-help">开启后仅对扣除未收货采购单和待下单采购申请后仍有净缺口的物料发出提醒，避免重复请购。</div>
+                </div>
+                <div class="setting-control">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="low_stock_digest_exclude_in_transit" name="low_stock_digest_exclude_in_transit" value="1" {% if low_stock_digest_config.exclude_in_transit %}checked{% endif %}>
+                    </div>
+                </div>
+            </div>
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">复用微信分享企业微信机器人</div>
+                    <div class="setting-help">未单独填写下方 Webhook 时，自动复用「微信分享配置」中已保存的企业微信群机器人（当前：{% if low_stock_digest_config.share_wecom_configured %}已配置{% else %}未配置{% endif %}）。</div>
+                </div>
+                <div class="setting-control">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="low_stock_reuse_share_wecom" name="low_stock_reuse_share_wecom" value="1" {% if low_stock_digest_config.reuse_share_wecom %}checked{% endif %}>
+                    </div>
+                </div>
+            </div>
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">独立缺货提醒企业微信机器人 Webhook（选填）</div>
+                    <div class="setting-help">仅允许官方 <code>https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...</code> 地址；留空则按上方复用开关决定。</div>
+                </div>
+                <div class="setting-control wide">
+                    <input type="text" class="form-control form-control-sm" id="low_stock_wecom_webhook" name="low_stock_wecom_webhook" value="{{ low_stock_digest_config.wecom_webhook }}" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
     <div class="settings-actions">
         <button type="button" class="btn btn-outline-secondary" onclick="location.reload()">
             <i class="bi bi-arrow-counterclockwise"></i> 还原
@@ -518,4 +594,7 @@ if (confirmBtn) {
     });
 }
 </script>
+{% if low_stock_digest_config is defined %}
+<script src="{{ url_for('static', filename='js/pages/system-settings-alert.js') }}?v={{ static_asset_version('js/pages/system-settings-alert.js') if static_asset_version is defined else '1' }}"></script>
+{% endif %}
 {% endblock %}

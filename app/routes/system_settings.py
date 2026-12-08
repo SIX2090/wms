@@ -45,8 +45,14 @@ def register_system_settings_routes(app):
     def system_settings_page():
         from app import get_grouped_system_settings
         from services.business_initialization import initialization_enabled
+        from services.inventory_replenishment import (
+            get_low_stock_digest_config,
+            get_low_stock_digest_status,
+        )
         return render_template('system_settings.html', setting_groups=get_grouped_system_settings(),
-                               init_enabled=initialization_enabled())
+                               init_enabled=initialization_enabled(),
+                               low_stock_digest_config=get_low_stock_digest_config(),
+                               low_stock_digest_status=get_low_stock_digest_status())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/system_settings/save', methods=['POST'])
@@ -123,7 +129,20 @@ def register_system_settings_routes(app):
                 setting = set_system_setting(key, value)
                 setting.remark = definition.get('remark', '')
 
+            digest_updated = False
+            if request.form.get('low_stock_digest_form_present') == '1':
+                from services.inventory_replenishment import save_low_stock_digest_config
+                try:
+                    changed.extend(save_low_stock_digest_config(request.form))
+                    digest_updated = True
+                except ValueError as exc:
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'msg': str(exc)}), 400
+
             db.session.commit()
+            if digest_updated:
+                from notifications import reschedule_low_stock_digest_job
+                reschedule_low_stock_digest_job()
             content = '更新参数：' + ('、'.join(changed) if changed else '无变化')
             log_operation('保存系统设置', content, 'system_settings', 0)
             return jsonify({'status': 'success', 'msg': '系统参数已保存'})
