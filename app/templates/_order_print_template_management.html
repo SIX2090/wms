@@ -1,5 +1,6 @@
 {% set embedded = request.args.get('embedded') == '1' %}
 {% set has_filters = filters.type or filters.status or filters.search %}
+{% set can_manage_template_admin = (current_user is not defined) or (current_user.is_authenticated and current_user.role in ('admin', 'warehouse')) %}
 <header class="template-page-header">
     <h1 class="h4 mb-0">{{ document_label }}打印模板</h1>
     <a href="{{ document_list }}{% if embedded %}?embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
@@ -71,7 +72,7 @@
             <a href="{{ manager_path }}/{{ template.id }}/edit" class="btn btn-sm btn-outline-primary">在线编辑</a>
             <a href="{{ template.excel_template_path }}" class="btn btn-sm btn-outline-secondary" download>下载</a>
             {% endif %}
-            {% if current_user.is_authenticated and current_user.role in ('admin', 'warehouse') %}
+            {% if can_manage_template_admin %}
             {% if not template.is_default %}
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>
             {% endif %}
@@ -96,7 +97,7 @@
                 <label class="form-label" for="templateName">模板名称</label>
                 <input type="text" class="form-control" name="name" id="templateName" required>
             </div>
-            {% if current_user.is_authenticated and current_user.role in ('admin', 'warehouse') %}
+            {% if can_manage_template_admin %}
             <div class="col-sm-4">
                 <div class="form-check mb-2">
                     <input type="checkbox" class="form-check-input" name="is_default" id="isDefault">

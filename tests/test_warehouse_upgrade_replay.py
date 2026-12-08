@@ -176,7 +176,7 @@ def test_warehouse_id_or_legacy_text():
                                        ('3', one.name, two.id)]:
                 db.session.execute(SalesOrder.__table__.insert().values(
                     order_no='SYN-CHECK-'+number, warehouse=alias,
-                    warehouse_id=wid, customer_id=buyer.id))
+                    warehouse_id=wid, customer_id=buyer.id, status='confirmed'))
             db.session.flush()
             def found(wh):
                 with app.test_request_context('/sales/execution_report', query_string={'warehouse_id': wh.id}):
