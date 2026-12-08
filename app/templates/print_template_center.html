@@ -105,7 +105,10 @@ async function setDefault(id) {
 }
 
 async function removeTemplate(id) {
-    if (!(await showConfirm('确定删除该模板？', { title: '删除打印模板', okText: '确认删除' }))) return;
+    const confirmed = (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function')
+        ? await WMS.confirm('确定删除该模板？', { title: '删除打印模板', okText: '确认删除' })
+        : confirm('确定删除该模板？');
+    if (!confirmed) return;
     try {
         const result = await WMS.api.postRaw('/print_templates/' + id + '/delete');
         if (result && result.status === 'success') {

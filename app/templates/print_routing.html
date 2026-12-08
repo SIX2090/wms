@@ -412,9 +412,14 @@ function addWs() {
         if (!res.token) { location.reload(); return; }
         return copyRoutingText(res.token).then(function(copied) {
             var message = copied ? '工作站令牌已生成并复制（请粘贴到打印代理 agent_config.json）：' : '工作站已创建，令牌复制失败，请手动复制以下令牌（无需重复创建工作站）：';
-            return showAlert(message + '\n\n' + res.token, { title: '工作站令牌（请妥善保存）' }).then(function() {
-                location.reload();
-            });
+            var fullMsg = message + '\n\n' + res.token;
+            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                return WMS.alert(fullMsg, { title: '工作站令牌（请妥善保存）' }).then(function() {
+                    location.reload();
+                });
+            }
+            alert(fullMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+            location.reload();
         });
     }).catch(function (e) {
         if (typeof showToast === 'function') { showToast(e.message || '新增失败', 'danger'); }
@@ -443,26 +448,45 @@ function saveWs() {
         .catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '保存失败', 'danger'); } });
 }
 
-async function resetToken(wsId) {
+function resetToken(wsId) {
     resetToken.pending = resetToken.pending || Object.create(null);
     if (resetToken.pending[wsId]) return;
-    if (!(await showConfirm('重置令牌后，该工作站正在使用的打印代理将立即失联，需要更新代理配置。确定重置？', { title: '重置工作站令牌', okText: '确认重置' }))) return;
-    resetToken.pending[wsId] = true;
-    return WMS.api.post('/print_routing/workstations/' + wsId + '/reset_token', {}).then(function (res) {
-        return showAlert('新令牌（请更新打印代理配置）：\n\n' + res.token, { title: '工作站新令牌' }).then(function() {
+    var msg = '重置令牌后，该工作站正在使用的打印代理将立即失联，需要更新代理配置。确定重置？';
+    var proceed = function(ok) {
+        if (!ok) return;
+        resetToken.pending[wsId] = true;
+        return WMS.api.post('/print_routing/workstations/' + wsId + '/reset_token', {}).then(function (res) {
+            var tokenMsg = '新令牌（请更新打印代理配置）：\n\n' + res.token;
+            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                return WMS.alert(tokenMsg, { title: '工作站新令牌' }).then(function() {
+                    location.reload();
+                });
+            }
+            alert(tokenMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
             location.reload();
+        }).catch(function (e) {
+            delete resetToken.pending[wsId];
+            if (typeof showToast === 'function') { showToast(e.message || '重置失败', 'danger'); }
         });
-    }).catch(function (e) {
-        delete resetToken.pending[wsId];
-        if (typeof showToast === 'function') { showToast(e.message || '重置失败', 'danger'); }
-    });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '重置工作站令牌', okText: '确认重置' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 
-async function deleteWs(wsId, code) {
-    if (!(await showConfirm('确定删除工作站 ' + code + '？（存在打印任务或路由规则时将被拒绝）', { title: '删除工作站', okText: '确认删除' }))) return;
-    WMS.api.post('/print_routing/workstations/' + wsId + '/delete', {}).then(function (res) {
-        if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
-    }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+function deleteWs(wsId, code) {
+    var msg = '确定删除工作站 ' + code + '？（存在打印任务或路由规则时将被拒绝）';
+    var proceed = function(ok) {
+        if (!ok) return;
+        return WMS.api.post('/print_routing/workstations/' + wsId + '/delete', {}).then(function (res) {
+            if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
+        }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除工作站', okText: '确认删除' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 
 function editPrinter(wsId, id, systemName, name, type, enabled) {
@@ -487,11 +511,18 @@ function savePrinter() {
         .catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '保存失败', 'danger'); } });
 }
 
-async function deletePrinter(id, name) {
-    if (!(await showConfirm('确定删除打印机「' + name + '」？（被路由规则引用时将被拒绝）', { title: '删除打印机', okText: '确认删除' }))) return;
-    WMS.api.post('/print_routing/printers/' + id + '/delete', {}).then(function (res) {
-        if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
-    }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+function deletePrinter(id, name) {
+    var msg = '确定删除打印机「' + name + '」？（被路由规则引用时将被拒绝）';
+    var proceed = function(ok) {
+        if (!ok) return;
+        return WMS.api.post('/print_routing/printers/' + id + '/delete', {}).then(function (res) {
+            if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
+        }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除打印机', okText: '确认删除' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 
 function loadKnownPrinters(wsId) {
@@ -609,11 +640,18 @@ function saveRule() {
     }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '保存失败', 'danger'); } });
 }
 
-async function deleteRule(id, name) {
-    if (!(await showConfirm('确定删除路由规则「' + name + '」？', { title: '删除路由规则', okText: '确认删除' }))) return;
-    WMS.api.post('/print_routing/rules/' + id + '/delete', {}).then(function (res) {
-        if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
-    }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+function deleteRule(id, name) {
+    var msg = '确定删除路由规则「' + name + '」？';
+    var proceed = function(ok) {
+        if (!ok) return;
+        return WMS.api.post('/print_routing/rules/' + id + '/delete', {}).then(function (res) {
+            if (typeof showToast === 'function') { showToast(res.msg); } location.reload();
+        }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '删除失败', 'danger'); } });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除路由规则', okText: '确认删除' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 </script>
 {% endblock %}

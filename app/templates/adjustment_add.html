@@ -786,7 +786,11 @@ function adjustmentConfirmation(undo) {
 function completeAdjustment() {
     if (submitForm.savedId) return Promise.resolve();
     return WMS.runDocumentAction('completeAdjustment', async function() {
-        if (!(await showConfirm('确认按以下明细调整库存？\n' + adjustmentConfirmation(false), { title: '完成库存调整', okText: '确认调整' }))) return;
+        const msg = '确认按以下明细调整库存？\n' + adjustmentConfirmation(false);
+        const confirmed = (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function')
+            ? await WMS.confirm(msg, { title: '完成库存调整', okText: '确认调整' })
+            : confirm(msg);
+        if (!confirmed) return;
         if (readonly) {
             const detailUrl = '/adjustment/' + document.querySelector('[name="order_id"]').value;
             return WMS.api.postRaw(detailUrl + '/complete', {}).then(function(res) {

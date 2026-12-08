@@ -456,22 +456,27 @@ document.addEventListener('DOMContentLoaded', function() {
     updateReceiveSelectionSummary();
 });
 
-async function closePurchaseOrder(id) {
-    const reason = await showPrompt('请输入关闭原因（可选）：', { title: '关闭采购单', okText: '下一步' });
-    if (reason === null) return;
-    showConfirm('确认关闭此采购单？关闭后不能继续入库。', { title: '关闭采购单', okText: '确认关闭' }).then(function(confirmed) {
-        if (!confirmed) return;
-        WMS.api.postRaw(`/purchase_order/${id}/close`, { reason: reason })
-        .then(data => {
-            if (data && data.status === 'success') {
-                showToast(data.msg || '采购单已关闭', 'success');
-                setTimeout(function() { location.reload(); }, 500);
-            } else {
-                showToast('关闭失败：' + ((data && data.msg) || '未知错误'), 'danger', 6000);
-            }
-        })
-        .catch(err => showToast('关闭失败：' + err.message, 'danger', 6000));
-    });
+function closePurchaseOrder(id) {
+    const proceed = function(reason) {
+        if (reason === null) return;
+        showConfirm('确认关闭此采购单？关闭后不能继续入库。', { title: '关闭采购单', okText: '确认关闭' }).then(function(confirmed) {
+            if (!confirmed) return;
+            WMS.api.postRaw(`/purchase_order/${id}/close`, { reason: reason })
+            .then(data => {
+                if (data && data.status === 'success') {
+                    showToast(data.msg || '采购单已关闭', 'success');
+                    setTimeout(function() { location.reload(); }, 500);
+                } else {
+                    showToast('关闭失败：' + ((data && data.msg) || '未知错误'), 'danger', 6000);
+                }
+            })
+            .catch(err => showToast('关闭失败：' + err.message, 'danger', 6000));
+        });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.prompt === 'function') {
+        return WMS.prompt('请输入关闭原因（可选）：', { title: '关闭采购单', okText: '下一步' }).then(proceed);
+    }
+    return proceed(prompt('请输入关闭原因（可选）：'));
 }
 
 function reopenPurchaseOrder(id) {

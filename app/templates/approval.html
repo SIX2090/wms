@@ -169,29 +169,38 @@
 
 {% block extra_js %}
 <script>
-async function approveItem(id) {
-    if (!(await showConfirm('确认通过该申请？', { title: '审批通过' }))) return;
-    return WMS.api.postRaw(`/approval/${id}/approve`).then(res => {
-        if (res && res.status === 'success') {
-            showToast('审批已通过', 'success');
-            setTimeout(() => location.reload(), 650);
-        } else {
-            showToast((res && res.msg) || '操作失败', 'danger');
-        }
-    }).catch(error => showToast('操作失败：' + error.message, 'danger'));
+function approveItem(id) {
+    const run = ok => {
+        if (!ok) return;
+        return WMS.api.postRaw(`/approval/${id}/approve`).then(res => {
+            if (res && res.status === 'success') {
+                location.reload();
+            } else {
+                showToast((res && res.msg) || '操作失败', 'danger');
+            }
+        }).catch(error => showToast('操作失败：' + error.message, 'danger'));
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm('确认通过该申请？', { title: '审批通过' }).then(run);
+    }
+    return run(confirm('确认通过该申请？'));
 }
 
-async function rejectItem(id) {
-    const reason = await showPrompt('请输入驳回原因：', { title: '驳回申请', okText: '确认驳回' });
-    if (!reason || !String(reason).trim()) return;
-    return WMS.api.postRaw(`/approval/${id}/reject`, {remark: String(reason).trim()}).then(res => {
-        if (res && res.status === 'success') {
-            showToast('已驳回', 'success');
-            setTimeout(() => location.reload(), 650);
-        } else {
-            showToast((res && res.msg) || '操作失败', 'danger');
-        }
-    }).catch(error => showToast('操作失败：' + error.message, 'danger'));
+function rejectItem(id) {
+    const run = reason => {
+        if (!reason) return;
+        return WMS.api.postRaw(`/approval/${id}/reject`, {remark: reason}).then(res => {
+            if (res && res.status === 'success') {
+                location.reload();
+            } else {
+                showToast((res && res.msg) || '操作失败', 'danger');
+            }
+        }).catch(error => showToast('操作失败：' + error.message, 'danger'));
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.prompt === 'function') {
+        return WMS.prompt('请输入驳回原因：', { title: '驳回申请', okText: '确认驳回' }).then(run);
+    }
+    return run(prompt('请输入驳回原因：'));
 }
 </script>
 {% endblock %}

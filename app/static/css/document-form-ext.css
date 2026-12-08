@@ -1,0 +1,68 @@
+/* 公共单据下拉搜索组件扩展样式（供销售/采购/出库/售后单据复用，零 !important） */
+.material-input-wrap,
+.supplier-input-wrap,
+.picker-input {
+    position: relative;
+}
+.picker-input input,
+.material-input-wrap input,
+.supplier-input-wrap input {
+    border: 1px solid #D9D9D9;
+    border-radius: 2px;
+    padding: 3px 8px;
+    font-size: 12px;
+    height: 28px;
+}
+.picker-input input:focus,
+.material-input-wrap input:focus,
+.supplier-input-wrap input:focus {
+    border-color: #1890FF;
+    box-shadow: 0 0 0 2px rgba(24, 144, 255, 0.1);
+    outline: none;
+}
+.supplier-dropdown,
+.picker-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: #fff;
+    border: 1px solid #D9D9D9;
+    border-radius: 3px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+    max-height: 260px;
+    overflow-y: auto;
+    z-index: 1050;
+    display: none;
+}
+.supplier-dropdown.show,
+.picker-dropdown.show {
+    display: block;
+}
+.supplier-dropdown-item,
+.picker-dropdown-item {
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    border-bottom: 1px solid #F0F0F0;
+}
+.supplier-dropdown-item:last-child,
+.picker-dropdown-item:last-child {
+    border-bottom: none;
+}
+.supplier-dropdown-item:hover,
+.supplier-dropdown-item.active,
+.picker-dropdown-item:hover,
+.picker-dropdown-item.active {
+    background-color: #E6F7FF;
+}
+.material-dropdown-item .code {
+    font-weight: 600;
+    color: #1890FF;
+}
+.material-dropdown-item .meta,
+.material-dropdown-item .dropdown-spec,
+.material-dropdown-item .dropdown-unit {
+    font-size: 11px;
+    color: #6B7280;
+}

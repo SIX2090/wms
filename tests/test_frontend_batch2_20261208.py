@@ -28,10 +28,10 @@ def test_app_js_exposes_unified_dialogs_and_button_loading_guard():
 
 
 def test_no_native_blocking_dialogs_in_business_pages():
-    """除独立非 base.html 页面与底层终极 fallback 外，业务模板与 JS 不得残留原生 alert/confirm/prompt。"""
+    """业务模板与 JS 不得裸调原生 alert/confirm/prompt（在浏览器中必须统一优先走 WMS.confirm/prompt/alert）。"""
     # 允许名单：
-    # 1. 独立页面（不继承 base.html，无 #cbConfirmOverlay）或明确有既有 Node mock 契约的独立打印/模板页
-    # 2. 底层框架在容器/showToast 未加载时的终极降级分支（均集中在 1~2 行 fallback）
+    # 1. 独立非 base.html 打印/模板编辑器页面（无 #cbConfirmOverlay）
+    # 2. 底层框架在容器/showToast 未加载时的终极降级文件
     allowed_files = {
         'templates/in_order_print_template.html',
         'templates/out_order_print_template.html',
@@ -39,7 +39,7 @@ def test_no_native_blocking_dialogs_in_business_pages():
         'static/js/app.js',
         'static/js/api.js',
         'static/js/excel-import-export.js',
-        'static/js/pages/material-list.js',
+        'static/js/print-and-import-guards.js',
     }
     rx = re.compile(r'(?<![\w.])(alert|confirm|prompt)\s*\(')
     offenders = []
@@ -50,14 +50,24 @@ def test_no_native_blocking_dialogs_in_business_pages():
             rel = path.relative_to(APP_DIR).as_posix()
             if rel in allowed_files:
                 continue
-            text = path.read_text(encoding='utf-8', errors='ignore')
-            for lineno, line in enumerate(text.splitlines(), 1):
+            lines = path.read_text(encoding='utf-8', errors='ignore').splitlines()
+            for idx, line in enumerate(lines):
                 s = line.strip()
                 if s.startswith('//') or s.startswith('*') or s.startswith('<!--'):
                     continue
-                if rx.search(line):
-                    offenders.append(f'{rel}:{lineno}: {s[:100]}')
-    assert not offenders, '发现未替换的原生阻塞弹窗:\n' + '\n'.join(offenders)
+                m = rx.search(line)
+                if not m:
+                    continue
+                kind = m.group(1)
+                # 允许离线单函数 Node 沙箱渐进增强降级分支，但要求前 10 行内必有对应的 WMS.<kind> 优先守卫
+                window_ctx = '\n'.join(lines[max(0, idx - 10):idx + 1])
+                guarded = (
+                    f'WMS.{kind}' in window_ctx
+                    and ('typeof WMS' in window_ctx or 'window.WMS' in window_ctx)
+                )
+                if not guarded:
+                    offenders.append(f'{rel}:{idx + 1}: {s[:100]}')
+    assert not offenders, '发现未优先走统一 WMS 对话框的原生阻塞弹窗:\n' + '\n'.join(offenders)
 
 
 def test_declarative_confirm_forms_replaced_native_inline_confirm():

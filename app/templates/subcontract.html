@@ -256,7 +256,8 @@ batchDeleteBtn.addEventListener('click', function() {
         return;
     }
 
-    showConfirm('确定要删除选中的 ' + checkedItems.length + ' 个委外加工单吗？', { title: '批量删除确认', okText: '确认删除' }).then(function(confirmed) {
+    const msg = '确定要删除选中的 ' + checkedItems.length + ' 个委外加工单吗？';
+    const doBatchDelete = function(confirmed) {
         if (!confirmed) return;
         var ids = [];
         checkedItems.forEach(function(item) {
@@ -266,13 +267,22 @@ batchDeleteBtn.addEventListener('click', function() {
         WMS.api.postRaw('{{ url_for('batch_delete_subcontract') }}', {ids: ids})
         .then(data => {
             if (data.status === 'success') {
-                showToast('删除成功', 'success');
-                setTimeout(function() { location.reload(); }, 650);
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert('删除成功', { title: '操作成功' }).then(function() { location.reload(); });
+                } else {
+                    alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    location.reload();
+                }
             } else {
                 showToast('删除失败: ' + data.msg, 'danger');
             }
         }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-    });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        WMS.confirm(msg, { title: '批量删除确认', okText: '确认删除' }).then(doBatchDelete);
+    } else {
+        doBatchDelete(confirm(msg));
+    }
 });
 }
 
@@ -282,17 +292,26 @@ document.getElementById('submitAdd').addEventListener('click', function() {
     var form = document.getElementById('addForm');
     var formData = new FormData(form);
 
-    WMS.withButtonLoading(btn, function() {
+    var runAdd = function() {
         return WMS.api.postRaw('{{ url_for('add_subcontract') }}', formData)
         .then(data => {
             if (data.status === 'success') {
-                showToast('新增成功', 'success');
-                setTimeout(function() { location.reload(); }, 650);
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert('新增成功', { title: '操作成功' }).then(function() { location.reload(); });
+                } else {
+                    alert('新增成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    location.reload();
+                }
             } else {
                 showToast('新增失败: ' + data.msg, 'danger');
             }
         }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-    }, '保存中...');
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.withButtonLoading === 'function') {
+        WMS.withButtonLoading(btn, runAdd, '保存中...');
+    } else {
+        runAdd();
+    }
 });
 
 // 删除委外加工单
@@ -300,18 +319,27 @@ var deleteButtons = document.querySelectorAll('.delete-btn');
 deleteButtons.forEach(function(button) {
     button.addEventListener('click', function() {
         var id = this.getAttribute('data-id');
-        showConfirm('确定要删除该委外加工单吗？', { title: '删除委外加工单', okText: '确认删除' }).then(function(confirmed) {
+        var doDel = function(confirmed) {
             if (!confirmed) return;
             WMS.api.postRaw('{{ url_for('delete_subcontract', id=0) }}'.replace('0', id))
             .then(data => {
                 if (data.status === 'success') {
-                    showToast('删除成功', 'success');
-                    setTimeout(function() { location.reload(); }, 650);
+                    if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                        WMS.alert('删除成功', { title: '操作成功' }).then(function() { location.reload(); });
+                    } else {
+                        alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                        location.reload();
+                    }
                 } else {
                     showToast('删除失败: ' + data.msg, 'danger');
                 }
             }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-        });
+        };
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            WMS.confirm('确定要删除该委外加工单吗？', { title: '删除委外加工单', okText: '确认删除' }).then(doDel);
+        } else {
+            doDel(confirm('确定要删除该委外加工单吗？'));
+        }
     });
 });
 
@@ -319,23 +347,32 @@ var revertButtons = document.querySelectorAll('.revert-btn');
 revertButtons.forEach(function(button) {
     button.addEventListener('click', function() {
         var id = this.getAttribute('data-id');
-        showConfirm('确认反提交该委外加工单？', { title: '反提交委外加工单' }).then(function(confirmed) {
+        var doRevert = function(confirmed) {
             if (!confirmed) return;
             WMS.api.postRaw('/subcontract/' + id + '/revert')
             .then(data => {
                 if (data.status === 'success') {
-                    showToast(data.msg || '反提交成功', 'success');
-                    setTimeout(function() { location.reload(); }, 650);
+                    if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                        WMS.alert(data.msg || '反提交成功', { title: '操作成功' }).then(function() { location.reload(); });
+                    } else {
+                        alert(data.msg || '反提交成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                        location.reload();
+                    }
                 } else {
                     showToast('反提交失败: ' + data.msg, 'danger');
                 }
             }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-        });
+        };
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            WMS.confirm('确认反提交该委外加工单？', { title: '反提交委外加工单' }).then(doRevert);
+        } else {
+            doRevert(confirm('确认反提交该委外加工单？'));
+        }
     });
 });
 
 // 批量操作（开始/完成/取消）
-async function batchAction(action) {
+function batchAction(action) {
     var checkedItems = document.querySelectorAll('.itemCheck:checked');
     if (checkedItems.length === 0) {
         showToast('请选择要操作的记录', 'danger');
@@ -343,30 +380,39 @@ async function batchAction(action) {
     }
 
     var actionText = action === 'processing' ? '开始加工' : action === 'completed' ? '完成' : '取消';
-    if (!(await showConfirm('确定要批量' + actionText + '选中的 ' + checkedItems.length + ' 条记录吗？', { title: '批量' + actionText }))) {
-        return;
+    var msg = '确定要批量' + actionText + '选中的 ' + checkedItems.length + ' 条记录吗？';
+    var doBatch = function(confirmed) {
+        if (!confirmed) return;
+        var ids = [];
+        checkedItems.forEach(function(item) {
+            ids.push(item.value);
+        });
+
+        var formData = new FormData();
+        ids.forEach(function(id) {
+            formData.append('ids', id);
+        });
+        formData.append('action', action);
+
+        return WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
+        .then(data => {
+            if (data.status === 'success') {
+                var okMsg = '操作成功，共处理 ' + data.count + ' 条记录';
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert(okMsg, { title: '批量操作成功' }).then(function() { location.reload(); });
+                } else {
+                    alert(okMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    location.reload();
+                }
+            } else {
+                showToast('操作失败: ' + data.msg, 'danger');
+            }
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '批量' + actionText }).then(doBatch);
     }
-
-    var ids = [];
-    checkedItems.forEach(function(item) {
-        ids.push(item.value);
-    });
-
-    var formData = new FormData();
-    ids.forEach(function(id) {
-        formData.append('ids', id);
-    });
-    formData.append('action', action);
-
-    WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
-    .then(data => {
-        if (data.status === 'success') {
-            showToast('操作成功，共处理 ' + data.count + ' 条记录', 'success');
-            setTimeout(function() { location.reload(); }, 650);
-        } else {
-            showToast('操作失败: ' + data.msg, 'danger');
-        }
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    return doBatch(confirm(msg));
 }
 
 async function submitDocumentImport(formId, fileId) {
@@ -389,8 +435,13 @@ async function submitDocumentImport(formId, fileId) {
         .then(function(data) {
             if (data.status === 'success') {
                 refreshing = true;
-                showToast(data.msg || '导入成功', 'success');
-                setTimeout(function(){ location.reload(); }, 900);
+                var importMsg = data.msg || '导入成功';
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert(importMsg, { title: '导入完成' }).then(function(){ location.reload(); });
+                } else {
+                    alert(importMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    setTimeout(function(){ location.reload(); }, 900);
+                }
             } else {
                 showToast('导入失败: ' + (data.msg || '未知错误'), 'danger');
             }

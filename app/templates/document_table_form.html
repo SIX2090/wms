@@ -957,7 +957,7 @@ function endDocumentAction() {
     (beginDocumentAction.buttons || []).forEach(entry => { entry.button.disabled = entry.disabled; });
     beginDocumentAction.buttons = [];
 }
-async function submitForm(completeAfterSave) {
+function submitForm(completeAfterSave) {
     if (readonly || !documentRoleAllowed || submitForm.pending || submitForm.completed) return;
     if (requisitionLocationRequired && !document.querySelector('[name="location"]')?.value.trim()) {
         showToast('库位管理已启用，请填写库位', 'warning');
@@ -984,19 +984,7 @@ async function submitForm(completeAfterSave) {
             return;
         }
     }
-    if (docType === 'check' && data.order_id) {
-        const warehouseField = document.querySelector('[name="warehouse_id"]');
-        const savedWarehouseId = warehouseField?.dataset?.savedWarehouseId;
-        if (savedWarehouseId && data.header.warehouse_id && savedWarehouseId !== data.header.warehouse_id) {
-            if (completeAfterSave) {
-                showToast('请先保存换仓草稿，核对新仓账面和差异后再完成盘点', 'warning');
-                return;
-            }
-            const target = warehouseField.selectedOptions?.[0]?.textContent.trim() || '所选仓库';
-            if (!(await showConfirm('更换盘点仓库为「' + target + '」？保存会按新仓当前库存重新冻结账面。请确认实盘数量属于新仓，已核对盘点后的出入库及库位/区域。', { title: '更换盘点仓库确认' }))) return;
-            data.header.warehouse_change_from_id = savedWarehouseId;
-        }
-    }
+    const proceedSave = function() {
     if (!beginDocumentAction()) return;
     return WMS.api.postRaw(saveUrl, data)
         .then(res => {
@@ -1032,6 +1020,29 @@ async function submitForm(completeAfterSave) {
         })
         .catch(err => showToast((err && err.message) || '保存失败', 'danger', 3600))
         .finally(endDocumentAction);
+    };
+    if (docType === 'check' && data.order_id) {
+        const warehouseField = document.querySelector('[name="warehouse_id"]');
+        const savedWarehouseId = warehouseField?.dataset?.savedWarehouseId;
+        if (savedWarehouseId && data.header.warehouse_id && savedWarehouseId !== data.header.warehouse_id) {
+            if (completeAfterSave) {
+                showToast('请先保存换仓草稿，核对新仓账面和差异后再完成盘点', 'warning');
+                return;
+            }
+            const target = warehouseField.selectedOptions?.[0]?.textContent.trim() || '所选仓库';
+            const changeMsg = '更换盘点仓库为「' + target + '」？保存会按新仓当前库存重新冻结账面。请确认实盘数量属于新仓，已核对盘点后的出入库及库位/区域。';
+            const applyWarehouseChange = function(ok) {
+                if (!ok) return;
+                data.header.warehouse_change_from_id = savedWarehouseId;
+                return proceedSave();
+            };
+            if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+                return WMS.confirm(changeMsg, { title: '更换盘点仓库确认' }).then(applyWarehouseChange);
+            }
+            return applyWarehouseChange(confirm(changeMsg));
+        }
+    }
+    return proceedSave();
 }
 function escapeHtmlText(s){
     return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(c){
@@ -1127,13 +1138,19 @@ function showCompleteConfirm(payload, actionUrl, orderId) {
         runComplete(actionUrl, true, orderId, confirmationToken);
     };
 }
-async function completeDocument() {
+function completeDocument() {
     if (readonly || !documentRoleAllowed || submitForm.pending || submitForm.completed) return;
     const message = docType === 'check'
         ? '确认保存实盘数量并完成本次盘点？有差异时会生成库存调整草稿，完成调整单后才会更新库存。'
         : '确认完成该单据？';
-    if (!(await showConfirm(message, { title: '完成单据确认' }))) return;
-    submitForm(true);
+    const proceed = function(ok) {
+        if (!ok) return;
+        return submitForm(true);
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(message, { title: '完成单据确认' }).then(proceed);
+    }
+    return proceed(confirm(message));
 }
 function createRequisitionReturnDraft() {
     if (docType !== 'requisition' || !orderId) return;
@@ -1183,7 +1200,10 @@ function revertDocument() {
         return showConfirm(summary, {title: '撤销领料', okText: '撤销领料'}).then(applyDecision);
     }
     const defaultRevertMsg = summary || (docType === 'check' ? '撤销盘点完成并重新开放录入？关联调整草稿会撤回，过账历史保留。已入账的调整须先撤销库存调整。' : '确认反提交该单据？反提交后库存将恢复。');
-    return showConfirm(defaultRevertMsg, {title: '反提交确认'}).then(applyDecision);
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(defaultRevertMsg, {title: '反提交确认'}).then(applyDecision);
+    }
+    return applyDecision(confirm(defaultRevertMsg));
 }
 function showPasteModal() {
     if (document.getElementById('pasteModal')) return;

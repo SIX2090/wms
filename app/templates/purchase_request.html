@@ -334,19 +334,24 @@ async function approveOrder(id) {
     .catch(err => showToast('操作失败：' + err.message, 'danger', 3600));
 }
 
-async function rejectOrder(id) {
-    const remark = await showPrompt('请输入驳回原因：', { title: '驳回采购申请', okText: '确认驳回' });
-    if (remark === null) return;
-    WMS.api.postRaw(`/purchase_request/${id}/reject`, { remark: remark })
-    .then(data => {
-        if (data.status === 'success') {
-            showToast('采购申请已驳回，正在刷新列表…', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
-        } else {
-            showToast('操作失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
-        }
-    })
-    .catch(err => showToast('操作失败：' + err.message, 'danger', 3600));
+function rejectOrder(id) {
+    const proceed = function(remark) {
+        if (remark === null) return;
+        return WMS.api.postRaw(`/purchase_request/${id}/reject`, { remark: remark })
+        .then(data => {
+            if (data.status === 'success') {
+                showToast('采购申请已驳回，正在刷新列表…', 'success');
+                setTimeout(function(){ location.reload(); }, 650);
+            } else {
+                showToast('操作失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
+            }
+        })
+        .catch(err => showToast('操作失败：' + err.message, 'danger', 3600));
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.prompt === 'function') {
+        return WMS.prompt('请输入驳回原因：', { title: '驳回采购申请', okText: '确认驳回' }).then(proceed);
+    }
+    return proceed(prompt('请输入驳回原因：'));
 }
 
 async function revertOrder(id) {

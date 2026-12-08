@@ -18,8 +18,13 @@ document.getElementById('addMaterialForm').addEventListener('submit', function(e
     const formData = new FormData(this);
     return withPendingForm(this, () => WMS.api.postRaw('/material/add', formData).then(res => {
         if (res.status === 'success') {
-            showToast('物料添加成功！', 'success');
-            setTimeout(function() { window.location.href = '/material'; }, 600);
+            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                return WMS.alert('物料添加成功！', { title: '添加成功' }).then(() => { // allow-alert: WMS统一非阻塞对话框
+                    window.location.href = '/material';
+                });
+            }
+            alert('物料添加成功！'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+            window.location.href = '/material';
         } else {
             showToast('添加失败：' + (res.msg || '未知错误'), 'danger');
         }

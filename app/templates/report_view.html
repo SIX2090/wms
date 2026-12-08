@@ -876,7 +876,7 @@ function renderTable(columns, rows) {
             const key = column.field;
             const value = row[column.field];
             if (column.type === 'status' && STATUS_LABELS[value]) {
-                return `<td data-column-key="${escapeHtml(key)}"><span class="badge ${STATUS_BADGES[value]}">${STATUS_LABELS[value]}</span></td>`;
+                return `<td data-column-key="${escapeHtml(key)}"><span class="badge ${escapeHtml(STATUS_BADGES[value])}">${escapeHtml(STATUS_LABELS[value])}</span></td>`;
             }
             const displayValue = formatValue(value, column.type);
             const link = column.link_field ? row[column.link_field] : '';

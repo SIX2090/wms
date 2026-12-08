@@ -516,8 +516,12 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
     onResult: function(data) {
         if (data && data.status === 'success') {
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
-            showToast('新增成功', 'success');
-            setTimeout(function() { location.reload(); }, 650);
+            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                WMS.alert('新增成功', { title: '操作成功' }).then(function() { location.reload(); });
+            } else {
+                alert('新增成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                location.reload();
+            }
         } else {
             showToast('新增失败: ' + ((data && data.msg) || '未知错误'), 'danger');
         }
@@ -567,29 +571,51 @@ function completeIssue(id, button) {
     });
 }
 
-async function revertIssue(id) {
-    if (!(await showConfirm('确认反提交该委外发料单？反提交后库存将恢复。', { title: '反提交委外发料单' }))) return;
-    WMS.api.postRaw('/subcontract/issue/' + id + '/revert').then(function(data) {
-        if (data && data.status === 'success') {
-            showToast(data.msg || '反提交成功', 'success');
-            setTimeout(function() { location.reload(); }, 650);
-        } else {
-            showToast('反提交失败: ' + ((data && data.msg) || '未知错误'), 'danger');
-        }
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+function revertIssue(id) {
+    var msg = '确认反提交该委外发料单？反提交后库存将恢复。';
+    var proceed = function(ok) {
+        if (!ok) return;
+        return WMS.api.postRaw('/subcontract/issue/' + id + '/revert').then(function(data) {
+            if (data && data.status === 'success') {
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert(data.msg || '反提交成功', { title: '操作成功' }).then(function() { location.reload(); });
+                } else {
+                    alert(data.msg || '反提交成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    location.reload();
+                }
+            } else {
+                showToast('反提交失败: ' + ((data && data.msg) || '未知错误'), 'danger');
+            }
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '反提交委外发料单' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 
 // 删除发料单
-async function deleteIssue(id) {
-    if (!(await showConfirm('确定要删除此发料单吗？库存将恢复。', { title: '删除委外发料单', okText: '确认删除' }))) return;
-    WMS.api.postRaw('/subcontract/issue/delete/' + id).then(function(data) {
-        if (data && data.status === 'success') {
-            showToast('删除成功', 'success');
-            setTimeout(function() { location.reload(); }, 650);
-        } else {
-            showToast('删除失败: ' + ((data && data.msg) || '未知错误'), 'danger');
-        }
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+function deleteIssue(id) {
+    var msg = '确定要删除此发料单吗？库存将恢复。';
+    var proceed = function(ok) {
+        if (!ok) return;
+        return WMS.api.postRaw('/subcontract/issue/delete/' + id).then(function(data) {
+            if (data && data.status === 'success') {
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert('删除成功', { title: '操作成功' }).then(function() { location.reload(); });
+                } else {
+                    alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    location.reload();
+                }
+            } else {
+                showToast('删除失败: ' + ((data && data.msg) || '未知错误'), 'danger');
+            }
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除委外发料单', okText: '确认删除' }).then(proceed);
+    }
+    return proceed(confirm(msg));
 }
 
 
@@ -613,8 +639,13 @@ async function submitDocumentImport(formId, fileId) {
         .then(function(data) {
             if (data && data.status === 'success') {
                 refreshing = true;
-                showToast(data.msg || '导入成功', 'success');
-                setTimeout(function(){ location.reload(); }, 900);
+                var importMsg = data.msg || '导入成功';
+                if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                    WMS.alert(importMsg, { title: '导入完成' }).then(function(){ location.reload(); });
+                } else {
+                    alert(importMsg); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                    setTimeout(function(){ location.reload(); }, 900);
+                }
             } else {
                 showToast('导入失败: ' + ((data && data.msg) || '未知错误'), 'danger');
             }

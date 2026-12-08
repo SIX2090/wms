@@ -498,10 +498,8 @@ function deleteRow(index) {
     const label = row.material_name || row.material_code || `第 ${index + 1} 行`;
 
     if (isSaved && OPENING_DOC) {
-        showConfirm(
-            `确定删除「${label}」吗？\n该行已建账，将立即从库存中扣回，此操作不可恢复。`,
-            { title: '删除已建账明细行', okText: '确认删除' }
-        ).then(function(confirmed) {
+        const msg = `确定删除「${label}」吗？\n该行已建账，将立即从库存中扣回，此操作不可恢复。`;
+        const doDelete = function(confirmed) {
             if (!confirmed) return;
             WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/lines/delete', {
                 line_ids: [row.line_id],
@@ -525,7 +523,12 @@ function deleteRow(index) {
                         'danger', 4200
                     );
                 });
-        });
+        };
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            WMS.confirm(msg, { title: '删除已建账明细行', okText: '确认删除' }).then(doDelete);
+        } else {
+            doDelete(confirm(msg));
+        }
         return;
     }
 
@@ -540,19 +543,26 @@ function deleteRow(index) {
 }
 
 // 顶部工具栏「删除」：清空当前录入的全部明细行（仅未保存内容；已建账记录不受影响）。
-async function clearEntryRows() {
+function clearEntryRows() {
     if (!rows.length) {
         showToast('当前没有可清空的明细行', 'info');
         return;
     }
-    if (!(await showConfirm('确定清空当前录入的全部明细行吗？（未保存的内容将丢失，已建账记录不受影响）', { title: '清空明细行', okText: '确认清空' }))) return;
-    rows = [];
-    selectedFlags = [];
-    renderRows();
-    // P1-D：这是用户明确的"不要了"，草稿要跟着一起清——否则下次进来
-    // 提示"有草稿"再恢复出来，就变成了"清空没生效"。
-    clearDraft();
-    hideDraftBanner();
+    const msg = '确定清空当前录入的全部明细行吗？（未保存的内容将丢失，已建账记录不受影响）';
+    const doClear = function(confirmed) {
+        if (!confirmed) return;
+        rows = [];
+        selectedFlags = [];
+        renderRows();
+        // P1-D：这是用户明确的"不要了"，草稿要跟着一起清——否则下次进来
+        // 提示"有草稿"再恢复出来，就变成了"清空没生效"。
+        clearDraft();
+        hideDraftBanner();
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '清空明细行', okText: '确认清空' }).then(doClear);
+    }
+    return doClear(confirm(msg));
 }
 
 function copyPreviousRow() {
@@ -625,24 +635,31 @@ function goToNewDoc() {
 }
 
 // 删除当前单据（物理删除 + 库存回冲，后端负责）
-async function deleteCurrentDoc() {
+function deleteCurrentDoc() {
     if (!OPENING_DOC) {
         showToast('当前是新建单据，无需删除', 'info');
         return;
     }
-    if (!(await showConfirm('确定删除单据 ' + (OPENING_DOC.doc_no || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。', { title: '删除期初单据', okText: '确认删除' }))) return;
-    WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/delete')
-        .then(function(data) {
-            if (data && data.status === 'success') {
-                showToast(data.msg || '单据已删除', 'success');
-                setTimeout(function() { window.location.href = '/opening_stock'; }, 800);
-            } else {
-                showToast((data && data.msg) || '删除失败', 'danger', 4200);
-            }
-        })
-        .catch(function(error) {
-            showToast('删除失败：' + (error && error.message ? error.message : '未知错误'), 'danger', 4200);
-        });
+    const msg = '确定删除单据 ' + (OPENING_DOC.doc_no || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。';
+    const doDelete = function(confirmed) {
+        if (!confirmed) return;
+        return WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/delete')
+            .then(function(data) {
+                if (data && data.status === 'success') {
+                    showToast(data.msg || '单据已删除', 'success');
+                    setTimeout(function() { window.location.href = '/opening_stock'; }, 800);
+                } else {
+                    showToast((data && data.msg) || '删除失败', 'danger', 4200);
+                }
+            })
+            .catch(function(error) {
+                showToast('删除失败：' + (error && error.message ? error.message : '未知错误'), 'danger', 4200);
+            });
+    };
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除期初单据', okText: '确认删除' }).then(doDelete);
+    }
+    return doDelete(confirm(msg));
 }
 
 // BUG-2026-09-16-012：联想改服务端搜索——防抖 200ms + 序号防竞态

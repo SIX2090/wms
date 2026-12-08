@@ -605,12 +605,17 @@ function handleOtherOrderToolbar(action, ev) {
             deleteOrderFromPage();
             return;
         }
-        showConfirm('确定删除当前单据吗？', { title: '删除入库单', okText: '确认删除' }).then(function(confirmed) {
+        const doDelete = function(confirmed) {
             if (!confirmed) return;
             WMS.api.post('/in_order/' + orderId + '/delete', {})
                 .then(function() { location.href = receiptPage.returnListUrl; })
                 .catch(function(err) { showToast('删除失败：' + ((err && err.msg) || '未知错误'), 'danger'); });
-        });
+        };
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            WMS.confirm('确定删除当前单据吗？', { title: '删除入库单', okText: '确认删除' }).then(doDelete);
+        } else {
+            doDelete(confirm('确定删除当前单据吗？'));
+        }
         return;
     }
     if (action === 'print') {
@@ -740,7 +745,7 @@ function markRowError(row, selector) {
     }
 }
 
-async function submitForm(saveAndNew = false, completeAfterSave = false) {
+function submitForm(saveAndNew = false, completeAfterSave = false) {
     if (inOrderSubmitting) return;
     const rows = Array.from(document.querySelectorAll('#materialTableBody tr'));
     clearInOrderValidation();
@@ -859,10 +864,7 @@ async function submitForm(saveAndNew = false, completeAfterSave = false) {
         return;
     }
 
-    if (largeQtyCount > 0 && !(await showConfirm('有 ' + largeQtyCount + ' 行物料数量超过 10000，是否确认提交？', { title: '大数量确认' }))) {
-        return;
-    }
-
+    const proceedSubmit = function() {
     const data = {
         order_id: document.querySelector('[name="order_id"]').value,
         order_no: document.querySelector('[name="order_no"]').value,
@@ -954,6 +956,15 @@ async function submitForm(saveAndNew = false, completeAfterSave = false) {
             submitButtons.forEach((button, index) => { button.disabled = disabledStates[index]; });
         }
     });
+    };
+    if (largeQtyCount > 0) {
+        const msg = '有 ' + largeQtyCount + ' 行物料数量超过 10000，是否确认提交？';
+        if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+            return WMS.confirm(msg, { title: '大数量确认' }).then(ok => { if (ok) return proceedSubmit(); });
+        }
+        if (!confirm(msg)) return;
+    }
+    return proceedSubmit();
 }
 
 document.addEventListener('click', function(e) {

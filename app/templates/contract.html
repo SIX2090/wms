@@ -424,39 +424,53 @@ function submitEdit() {
     .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
 }
 
-async function deleteContract(id) {
-    if (!(await showConfirm('确定要删除这个合同吗？若已被业务单据引用将无法删除。', { title: '删除合同', okText: '确认删除' }))) return;
-    WMS.api.postRaw('/contract/' + id + '/delete')
-    .then(data => {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('contract_updated');
-            showToast('删除成功', 'success');
-            setTimeout(() => location.reload(), 800);
-        } else {
-            showToast(data.msg || '删除失败', 'danger', 3600);
-        }
-    })
-    .catch(err => showToast('删除失败：' + err.message, 'danger', 3600));
+function deleteContract(id) {
+    const run = ok => {
+        if (!ok) return;
+        return WMS.api.postRaw('/contract/' + id + '/delete')
+        .then(data => {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('contract_updated');
+                showToast('删除成功', 'success');
+                setTimeout(() => location.reload(), 800);
+            } else {
+                showToast(data.msg || '删除失败', 'danger', 3600);
+            }
+        })
+        .catch(err => showToast('删除失败：' + err.message, 'danger', 3600));
+    };
+    const msg = '确定要删除这个合同吗？若已被业务单据引用将无法删除。';
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '删除合同', okText: '确认删除' }).then(run);
+    }
+    return run(confirm(msg));
 }
 
-async function deleteSelectedContracts() {
+function deleteSelectedContracts() {
     const ids = Array.from(document.querySelectorAll('.check-item:checked')).map(cb => parseInt(cb.value));
     if (!ids.length) {
         showToast('请先勾选要删除的合同', 'warning', 3000);
         return;
     }
-    if (!(await showConfirm('确定要删除选中的 ' + ids.length + ' 个合同吗？', { title: '批量删除合同', okText: '确认删除' }))) return;
-    WMS.api.postRaw('/contract/delete', {ids: ids})
-    .then(data => {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('contract_updated');
-            showToast(data.msg || '批量删除成功', 'success');
-            setTimeout(() => location.reload(), 1000);
-        } else {
-            showToast(data.msg || '批量删除失败', 'danger', 4000);
-        }
-    })
-    .catch(err => showToast('批量删除失败：' + err.message, 'danger', 3600));
+    const run = ok => {
+        if (!ok) return;
+        return WMS.api.postRaw('/contract/delete', {ids: ids})
+        .then(data => {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('contract_updated');
+                showToast(data.msg || '批量删除成功', 'success');
+                setTimeout(() => location.reload(), 1000);
+            } else {
+                showToast(data.msg || '批量删除失败', 'danger', 4000);
+            }
+        })
+        .catch(err => showToast('批量删除失败：' + err.message, 'danger', 3600));
+    };
+    const msg = '确定要删除选中的 ' + ids.length + ' 个合同吗？';
+    if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
+        return WMS.confirm(msg, { title: '批量删除合同', okText: '确认删除' }).then(run);
+    }
+    return run(confirm(msg));
 }
 
 function notifyMasterDataChanged(type) {

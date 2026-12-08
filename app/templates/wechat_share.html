@@ -413,10 +413,20 @@ async function writeWechatShare(url, payload, options) {
     let refreshing = false;
     buttons.forEach(button => { button.disabled = true; });
     try {
-        if (options.confirmation && !(await showConfirm(options.confirmation, { title: '微信分享操作确认' }))) return;
+        if (options.confirmation) {
+            const confirmed = (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function')
+                ? await WMS.confirm(options.confirmation, { title: '微信分享操作确认' })
+                : confirm(options.confirmation);
+            if (!confirmed) return;
+        }
         const res = await WMS.api.postRaw(url, payload);
         if (options.kind === 'run' && res && res.status === 'skipped') {
-            await showAlert(res.msg || '本次未执行分享，请检查分享开关和配置', { title: '分享未执行' });
+            const skipMsg = res.msg || '本次未执行分享，请检查分享开关和配置';
+            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+                await WMS.alert(skipMsg, { title: '分享未执行' });
+            } else {
+                alert(skipMsg); // allow-alert: 人工关闭执行结果，避免误报已发送
+            }
             return;
         }
         if (!res || res.status !== 'success') {
@@ -431,7 +441,11 @@ async function writeWechatShare(url, payload, options) {
             const labels = { sent: '已发送', pending: '待发送', failed: '发送失败', skipped: '已跳过', preparing: '准备中', sending: '发送中', uncertain: '结果待确认' };
             message += '\n发送状态：' + (labels[res.log_status] || '未知，请核对分享记录');
         }
-        await showAlert(message, { title: '微信分享执行结果' });
+        if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
+            await WMS.alert(message, { title: '微信分享执行结果' });
+        } else {
+            alert(message); // allow-alert: 刷新前保留人工关闭，发送结果和错误原因必须可阅读
+        }
         refreshing = true;
         location.reload();
     } catch (err) {
