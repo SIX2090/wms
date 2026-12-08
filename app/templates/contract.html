@@ -357,7 +357,8 @@ document.addEventListener('DOMContentLoaded', function() {
 function showAddModal() {
     const form = document.getElementById('addForm');
     if (form) form.reset();
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('addModal')).show();
+    const el = document.getElementById('addModal');
+    (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show();
 }
 
 function showImportModal() {
@@ -365,15 +366,16 @@ function showImportModal() {
     if (form) form.reset();
     var result = document.querySelector('#importModal .import-result');
     if (result) result.innerHTML = '';
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('importModal')).show();
+    var el = document.getElementById('importModal');
+    (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show();
 }
 
 function submitImport(btn) {
     var form = document.getElementById('importForm');
     if (!form) return;
-    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    if (typeof form.reportValidity === 'function' && form.reportValidity() === false) return;
     var submitBtn = btn || document.querySelector('#importModal .modal-footer .btn-primary');
-    return WMS.withActionLock('contractImport', submitBtn, function() {
+    var exec = function() {
         var formData = new FormData(form);
         var result = document.querySelector('#importModal .import-result');
         if (result) result.innerHTML = '<span class="text-muted">导入中...</span>';
@@ -390,15 +392,17 @@ function submitImport(btn) {
         .catch(err => {
             if (result) result.innerHTML = '<div class="alert alert-danger py-1 mb-0"><i class="bi bi-x-circle"></i> 请求失败：' + escapeHtml(err.message) + '</div>';
         });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('contractImport', submitBtn, exec) : exec();
 }
 
 function submitAdd(btn) {
     const form = document.getElementById('addForm');
     if (!form) return;
-    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    if (typeof form.reportValidity === 'function' && form.reportValidity() === false) return;
     const submitBtn = btn || document.querySelector('#addModal .modal-footer .btn-primary');
-    return WMS.withActionLock('contractAdd', submitBtn, function() {
+    const exec = function() {
         const formData = new FormData(form);
         return WMS.api.postRaw('/contract/add', formData)
         .then(data => {
@@ -411,7 +415,9 @@ function submitAdd(btn) {
             }
         })
         .catch(err => showToast('新增失败：' + err.message, 'danger', 3600));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('contractAdd', submitBtn, exec) : exec();
 }
 
 function editContract(id) {
@@ -422,17 +428,18 @@ function editContract(id) {
         form.querySelector('[name="project_name"]').value = c.project_name;
         form.querySelector('[name="status"]').value = c.status;
         form.querySelector('[name="remark"]').value = c.remark || '';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
+        const el = document.getElementById('editModal');
+        (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show();
     });
 }
 
-function submitEdit(btn) {
+function submitEdit() {
     if (isWmsMasterEditPending()) return;
     const form = document.getElementById('editForm');
     if (!form) return;
-    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
-    const submitBtn = btn || document.querySelector('#editModal .modal-footer .btn-primary');
-    return WMS.withActionLock('contractEdit', submitBtn, function() {
+    if (typeof form.reportValidity === 'function' && form.reportValidity() === false) return;
+    const submitBtn = document.querySelector('#editModal .modal-footer .btn-primary');
+    const exec = function() {
         const formData = new FormData(form);
         const id = formData.get('id');
         return WMS.api.postRaw('/contract/' + id + '/edit', formData)
@@ -446,11 +453,13 @@ function submitEdit(btn) {
             }
         })
         .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('contractEdit', submitBtn, exec) : exec();
 }
 
 function deleteContract(id, btn) {
-    return WMS.withActionLock('contractDelete:' + id, btn, function() {
+    const exec = function() {
         const run = ok => {
             if (!ok) return;
             return WMS.api.postRaw('/contract/' + id + '/delete')
@@ -470,7 +479,9 @@ function deleteContract(id, btn) {
             return WMS.confirm(msg, { title: '删除合同', okText: '确认删除' }).then(run);
         }
         return run(confirm(msg));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('contractDelete:' + id, btn, exec) : exec();
 }
 
 function deleteSelectedContracts(btn) {
@@ -479,7 +490,7 @@ function deleteSelectedContracts(btn) {
         showToast('请先勾选要删除的合同', 'warning', 3000);
         return;
     }
-    return WMS.withActionLock('contractBatchDelete', btn, function() {
+    const exec = function() {
         const run = ok => {
             if (!ok) return;
             return WMS.api.postRaw('/contract/delete', {ids: ids})
@@ -499,7 +510,9 @@ function deleteSelectedContracts(btn) {
             return WMS.confirm(msg, { title: '批量删除合同', okText: '确认删除' }).then(run);
         }
         return run(confirm(msg));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('contractBatchDelete', btn, exec) : exec();
 }
 
 function notifyMasterDataChanged(type) {

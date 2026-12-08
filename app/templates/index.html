@@ -408,12 +408,12 @@
             <span class="todo-count" title="待完成单据、待审批申请、待入库采购单及库存预警">{{ visible_stock_tasks + pending_purchase }}</span>
         </div>
         <div class="section-body todo-grid">
-            {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成入库单</h4>
                     <a href="/in_order?status=pending" class="todo-count text-decoration-none">{{ pending_in }}</a>
                 </div>
+                {% if can_view_stock_orders %}
                 <div class="todo-list">
                     {% for order in in_progress_orders %}
                     <a href="{{ url_for('in_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
@@ -427,8 +427,8 @@
                     <div class="todo-empty">当前没有待完成入库单。</div>
                     {% endfor %}
                 </div>
+                {% endif %}
             </div>
-            {% endif %}
             {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">

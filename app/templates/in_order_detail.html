@@ -1429,7 +1429,7 @@ function forceCompleteOrder() {
 
 // ==================== 反提交 ====================
 function revertOrder(id, btn) {
-    return WMS.withActionLock('inOrderRevert:' + id, btn, function() {
+    const exec = function() {
         return showConfirm({{ ('反提交会回退本单入库库存，单据转为草稿。关联采购数量仍由这张草稿占用，删除草稿才会释放。' if has_purchase_reservation else '反提交会回退本单入库库存，单据转为草稿。')|tojson }}, {title: '反提交入库单'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/in_order/' + id + '/revert')
@@ -1443,14 +1443,16 @@ function revertOrder(id, btn) {
             })
             .catch(function(err) { showToast('操作失败：' + err.message, 'danger'); });
         });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('inOrderRevert:' + id, btn, exec) : exec();
 }
 
 // ==================== 删除单据 ====================
 function deleteOrder(id, btn) {
     var showConfirmFn = window.showConfirm || (window.parent && window.parent.showConfirm) || null;
     var showToastFn = window.showToast || (window.parent && window.parent.showToast) || null;
-    return WMS.withActionLock('inOrderDelete:' + id, btn, function() {
+    const exec = function() {
         if (showConfirmFn) {
             return showConfirmFn('确定要删除该入库单吗？此操作不可恢复。', {title: '删除入库单'}).then(function(confirmed) {
                 if (!confirmed) return;
@@ -1459,12 +1461,14 @@ function deleteOrder(id, btn) {
         } else if (window.confirm('确定要删除该入库单吗？此操作不可恢复。')) {
             return doDeleteIn(id, showToastFn);
         }
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('inOrderDelete:' + id, btn, exec) : exec();
 }
 
 // ==================== 复制单据 ====================
 function copyOrder(id, btn) {
-    return WMS.withActionLock('inOrderCopy:' + id, btn, function() {
+    const exec = function() {
         return showConfirm('确定复制该入库单吗？系统会生成一张新的入库草稿，不会直接增加库存。', {title: '复制入库单'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/in_order/' + id + '/copy', {})
@@ -1482,7 +1486,9 @@ function copyOrder(id, btn) {
                 showToast('复制失败：' + err.message, 'danger', 5000);
             });
         });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('inOrderCopy:' + id, btn, exec) : exec();
 }
 
 function doDeleteIn(id, showToastFn) {

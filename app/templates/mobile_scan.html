@@ -8,16 +8,16 @@
 <div class="mobile-scan-shell" data-mode="{{ mode }}" data-can-write="{{ '1' if can_write else '0' }}" data-location-enabled="{{ '1' if location_management_enabled else '0' }}">
     <nav class="mobile-scan-tabs" aria-label="扫码功能">
         {% if can_write %}
-        <a class="mobile-scan-tab {% if mode == 'in' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='in') }}">
+        <a class="mobile-scan-tab mobile-scan-tab-nav-dup {% if mode == 'in' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='in') }}">
             <i class="bi bi-box-arrow-in-down"></i>
             <span>入库</span>
         </a>
-        <a class="mobile-scan-tab {% if mode == 'out' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='out') }}">
+        <a class="mobile-scan-tab mobile-scan-tab-nav-dup {% if mode == 'out' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='out') }}">
             <i class="bi bi-box-arrow-up"></i>
             <span>出库</span>
         </a>
         {% endif %}
-        <a class="mobile-scan-tab {% if mode == 'query' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='query') }}">
+        <a class="mobile-scan-tab {% if can_write %}mobile-scan-tab-nav-dup {% endif %}{% if mode == 'query' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='query') }}">
             <i class="bi bi-search"></i>
             <span>查库存</span>
         </a>
@@ -159,12 +159,12 @@
 
             <div class="mobile-scan-field">
                 <label class="mobile-scan-label" for="warehouseInput">仓库</label>
-                <input id="warehouseInput" class="form-control" list="warehouseOptions" autocomplete="off" placeholder="选择仓库" required value="{{ default_warehouse.name if default_warehouse else '' }}">
-                <datalist id="warehouseOptions">
+                <select id="warehouseInput" class="form-select" required value="{{ default_warehouse.name if default_warehouse else '' }}">
+                    <option value="">请选择仓库</option>
                     {% for warehouse in warehouses %}
                     <option value="{{ warehouse.name }}" {% if default_warehouse and warehouse.id == default_warehouse.id %}selected{% endif %}>{{ warehouse.code }} {{ warehouse.name }}</option>
                     {% endfor %}
-                </datalist>
+                </select>
             </div>
             {% if location_management_enabled %}
             <div class="mobile-scan-field {% if mode not in ['in', 'out'] %}d-none{% endif %}">
@@ -498,6 +498,11 @@
             setStatus('摄像头扫码需要安全连接，请使用 HTTPS 地址；也可手工输入编码', 'error');
             return;
         }
+        if (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+            && (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')) {
+            setStatus('当前浏览器不支持摄像头扫码，请使用「拍照识物」或手工输入编码', 'error');
+            return;
+        }
 
         // Check if ZXing library is available
         if (typeof ZXing === 'undefined' || !ZXing.BrowserMultiFormatReader) {
@@ -514,6 +519,8 @@
             if (document.body.classList) document.body.classList.add('mobile-barcode-open');
         }
         barcodeScanner.hidden = false;
+        var _barcodeHintEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('barcodeHint') : null;
+        if (_barcodeHintEl) _barcodeHintEl.textContent = '正在打开摄像头并请求权限，请稍候...';
         setStatus('正在打开摄像头...', '');
 
         // Create ZXing reader with multiple format support
@@ -713,7 +720,7 @@
             : '';
         if (batchSubmitBtn) batchSubmitBtn.disabled = !hasLines || batchSubmitting || !canWrite;
         if (batchMode) batchMode.disabled = hasLines;
-        if (warehouseInput) warehouseInput.readOnly = hasLines;
+        if (warehouseInput) warehouseInput.disabled = hasLines;
         if (locationInput) locationInput.readOnly = hasLines;
         submitBtn.disabled = batchSubmitting || !canWrite;
         batchList.innerHTML = '';
@@ -784,7 +791,7 @@
         quantityInput.value = '1';
         // FEATURE-2026-09-05-004：差异原因随每笔扫码清空（原因只属于当次差异）
         if (scanReasonInput) scanReasonInput.value = '';
-        scanCode.focus();
+        if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) scanCode.focus();
         if (material && material.code) {
             setStatus('可继续扫描下一件', 'success');
         }
@@ -1204,8 +1211,22 @@
         });
     }
 
+    window.addEventListener('offline', function() {
+        setStatus('当前网络已断开，无法查库存或提交单据，请检查网络连接', 'error');
+    });
+    window.addEventListener('online', function() {
+        setStatus('网络已恢复，可继续扫码操作', 'success');
+    });
+
     window.setTimeout(function() {
-        scanCode.focus();
+        var isCoarsePointer = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        if (window.location.hash === '#cameraBtn' && cameraBtn) {
+            cameraBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setStatus('请点击上方相机图标拍照识物', 'success');
+            if (!isCoarsePointer) cameraBtn.focus();
+        } else if (!isCoarsePointer) {
+            scanCode.focus();
+        }
         if ((scanCode.value || '').trim()) lookupMaterial();
     }, 200);
 })();

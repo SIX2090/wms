@@ -50,6 +50,7 @@
         </ul>
         {% endif %}
         {% if snapshot['items'] %}
+        <div class="table-responsive">
         <table class="table table-sm mb-2">
             <caption class="caption-top pt-0">单据明细</caption>
             <thead><tr><th>物料</th>
@@ -81,6 +82,7 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% if snapshot.counts.items_truncated %}
         <p class="text-muted mb-2">另有 {{ snapshot.counts.items_truncated }} 行仅计入总数。</p>
         {% endif %}
@@ -104,6 +106,7 @@
         </ul>
         {% endif %}
         {% if snapshot.movements %}
+        <div class="table-responsive">
         <table class="table table-sm mb-0">
             <caption class="caption-top pt-0">{{ '变更前保存的库存流水' if snapshot.label == '变更前' else '本次库存流水' }}</caption>
             <thead><tr><th>物料</th><th>流水仓库</th><th>位置记录</th><th class="text-end">库存增减</th></tr></thead>
@@ -119,6 +122,7 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% endif %}
     </section>
 {% else %}

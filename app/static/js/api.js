@@ -325,4 +325,19 @@
     global.WMS = global.WMS || {};
     global.WMS.api = api;
     global.WMS.withActionLock = withActionLock;
+
+    // 弹窗内无 action 的老式按钮保存表单回车防刷新拦截（保留原页面 JS 资产快照）
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('submit', function(event) {
+            var form = event && event.target;
+            if (!form || !form.closest || event.defaultPrevented) return;
+            var modal = form.closest('.modal');
+            if (!modal || form.getAttribute('action')) return;
+            var footerBtn = modal.querySelector('.modal-footer button[type="button"].btn-primary[onclick]');
+            if (!footerBtn) return;
+            event.preventDefault();
+            if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+            if (!footerBtn.disabled) footerBtn.click();
+        }, false);
+    }
 })(window);

@@ -26,7 +26,7 @@
     {% endif %}{% endfor %}
   </div>
   <section class="card"><div class="card-body">
-    <dl class="row mb-0" style="overflow-wrap:anywhere;white-space:pre-wrap">
+    <dl class="row mb-0" style="overflow-wrap:anywhere">
       {% set detail_fields = [
         ('物料编码', material.code), ('品牌', material.brand), ('物料名称', material.name),
         ('规格', material.spec), ('库位', material.storage_location), ('单位', material.unit.name if material.unit else ''),
@@ -39,7 +39,7 @@
         ('安全库存', material.reorder_point|quantity), ('有效期', material.expiry_date), ('预警天数', material.alert_days),
         ('状态', '启用' if material.status == 'active' else '停用'), ('备注', material.remark), ('创建时间', material.created_at)
       ] %}
-      {% for label, value in detail_fields %}<dt class="col-4 mb-2 text-muted">{{ label }}</dt><dd class="col-8 mb-2">{{ value if value is not none and value != '' else '—' }}</dd>{% endfor %}
+      {% for label, value in detail_fields %}<dt class="col-4 mb-2 text-muted">{{ label }}</dt><dd class="col-8 mb-2"{% if label == '备注' %} style="white-space:pre-wrap"{% endif %}>{{ value if value is not none and value != '' else '—' }}</dd>{% endfor %}
     </dl>
     {% set primary_rel = material.image.removeprefix('/static/') if material.image else '' %}
     {% if primary_rel %}<img src="{{ url_for('static', filename=primary_rel) }}" alt="物料主图" class="img-fluid rounded my-2" style="max-height:240px">{% endif %}

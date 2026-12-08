@@ -339,6 +339,7 @@
         });
     }
     window.addEventListener('beforeunload', e => {
+        if (typeof commitFormula === 'function') commitFormula();
         if (editCtx) exitEdit();
         if (anyDirty()) { e.preventDefault(); e.returnValue = ''; }
     });

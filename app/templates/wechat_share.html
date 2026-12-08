@@ -5,6 +5,7 @@
 <style>
     .wechat-log-table {
         table-layout: fixed;
+        min-width: 960px;
     }
     .wechat-log-table th,
     .wechat-log-table td {
@@ -574,5 +575,15 @@ function confirmWechatShareCleanup() {
             + '\n待发送、发送中和结果待确认的记录保留。不影响入库单、库存，也不会撤回微信消息。'
     });
 }
+(function() {
+    var cb = document.getElementById('masterEnabled');
+    var badge = document.getElementById('masterEnabledBadge');
+    if (cb && badge) {
+        cb.addEventListener('change', function() {
+            badge.textContent = cb.checked ? '已启用' : '已停用';
+            badge.className = 'badge ' + (cb.checked ? 'text-bg-success' : 'text-bg-danger');
+        });
+    }
+})();
 </script>
 {% endblock %}

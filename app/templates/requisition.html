@@ -139,7 +139,7 @@
                             <td class="text-center">
                                 <input type="checkbox" class="itemCheck check-item" value="{{ requisition.id }}" {% if requisition.status != 'pending' %}disabled title="已完成单据请先撤销领料"{% endif %}>
                             </td>
-                            <td class="text-center">{{ loop.index }}</td>
+                            <td class="text-center">{{ loop.index + ((pagination.page - 1) * pagination.per_page) }}</td>
                             <td>
                                 <a class="order-no" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" target="_blank" rel="noopener">{{ requisition.req_no }}</a>
                             </td>

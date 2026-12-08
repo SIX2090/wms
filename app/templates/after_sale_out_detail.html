@@ -10,6 +10,9 @@
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
 <link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
+{% if price_dimension_enabled is defined and not price_dimension_enabled %}
+<style>#itemTable [data-column-key="price"], #itemTable [data-column-key="amount"] { display: none; }</style>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -121,10 +124,8 @@
                             <th data-column-key="unit">单位</th>
                             <th data-column-key="stock" class="text-end">当前库存</th>
                             <th data-column-key="quantity">数量</th>
-                            {% if price_dimension_enabled %}
                             <th data-column-key="price">单价</th>
                             <th data-column-key="amount">金额</th>
-                            {% endif %}
                             <th data-column-key="remark">备注</th>
                         </tr>
                     </thead>
@@ -139,14 +140,12 @@
                             <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                             <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if item.material and warehouse_stock is not none else '-' }}</td>
                             <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>
-                            {% if price_dimension_enabled %}
                             <td data-column-key="price">¥{{ "%.2f"|format(item.price or 0) }}</td>
                             <td data-column-key="amount">¥{{ "%.2f"|format(item.amount or 0) }}</td>
-                            {% endif %}
                             <td data-column-key="remark">{{ item.remark or '' }}</td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="{{ 11 if price_dimension_enabled else 9 }}" class="text-center text-muted">暂无明细</td></tr>
+                        <tr><td colspan="11" class="text-center text-muted">暂无明细</td></tr>
                         {% endfor %}
                     </tbody>
                     <tfoot>
@@ -159,10 +158,8 @@
                             <td data-column-key="unit"></td>
                             <td data-column-key="stock"></td>
                             <td data-column-key="quantity">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
-                            {% if price_dimension_enabled %}
                             <td data-column-key="price"></td>
                             <td data-column-key="amount"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
-                            {% endif %}
                             <td data-column-key="remark"></td>
                         </tr>
                     </tfoot>

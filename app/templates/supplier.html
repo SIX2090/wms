@@ -72,6 +72,7 @@
                 {% endif %}
             </div>
         </form>
+        <div class="table-responsive">
         <table class="table table-bordered table-hover" id="supplierTable">
             <thead>
                 <tr>
@@ -94,7 +95,7 @@
                     <td>{{ sup.contact or '-' }}</td>
                     <td>{{ sup.phone or '-' }}</td>
                     <td>{{ sup.address or '-' }}</td>
-                    <td>{{ sup.created_at.strftime('%Y-%m-%d') }}</td>
+                    <td>{{ sup.created_at.strftime('%Y-%m-%d') if sup.created_at else '-' }}</td>
                     <td>
                         {% if can_maintain %}<button class="btn btn-sm btn-outline-primary me-1" onclick="editSupplier({{ sup.id }})" title="编辑">
                             <i class="bi bi-pencil"></i>
@@ -109,6 +110,7 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 

@@ -363,7 +363,7 @@ document.querySelectorAll('.import-form').forEach(function(form) {
         if (form.id === 'materialLocationImportForm' && !hasCurrentMaterialLocationPrecheck()) {
             return;
         }
-        var btn = form.querySelector('button[type="submit"]');
+        var btn = form.querySelector('button[type="submit"]:not(.d-none)') || form.querySelector('button[type="submit"]');
         var resultDiv = form.parentElement.querySelector('.import-result');
         var url = form.dataset.url;
         btn.disabled = true;

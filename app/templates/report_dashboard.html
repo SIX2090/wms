@@ -283,14 +283,16 @@ new Chart(document.getElementById('categoryChart'), {
     },
 });
 
+const topStockUnitEl = document.getElementById('topStockUnit');
+const initialTopSeries = (topStockUnitEl && topStockData.by_unit && topStockData.by_unit[topStockUnitEl.value]) || topStockData;
 const topStockChart = new Chart(document.getElementById('topStockChart'), {
     type: 'bar',
     data: {
-        labels: topStockData.labels,
+        labels: initialTopSeries.labels || [],
         datasets: [
             {
                 label: '库存数量',
-                data: topStockData.values,
+                data: initialTopSeries.values || [],
                 backgroundColor: palette.orange,
                 borderRadius: 6,
             },
@@ -306,8 +308,9 @@ const topStockChart = new Chart(document.getElementById('topStockChart'), {
     },
 });
 
-document.getElementById('topStockUnit')?.addEventListener('change', event => {
-    const series = topStockData.by_unit[event.target.value];
+topStockUnitEl?.addEventListener('change', event => {
+    const series = topStockData.by_unit && topStockData.by_unit[event.target.value];
+    if (!series) return;
     topStockChart.data.labels = series.labels;
     topStockChart.data.datasets[0].data = series.values;
     topStockChart.update();

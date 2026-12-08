@@ -123,7 +123,7 @@
                     if ((resp.status === 401 || resp.status === 419) && !window.__wmsSessionExpiredShown) {
                         window.__wmsSessionExpiredShown = true;
                         if (window.confirm('登录已过期或会话失效，请重新登录。点击确定跳转到登录页面。')) {
-                            try { (window.top || window).location.href = '/login'; } catch (_e) { window.location.href = '/login'; }
+                            window.location.href = '/login';
                         } else {
                             // Allow showing the prompt again on the next request
                             setTimeout(function() { window.__wmsSessionExpiredShown = false; }, 5000);

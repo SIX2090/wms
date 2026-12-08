@@ -172,13 +172,12 @@
 {% block extra_js %}
 <script>
 function approveItem(id, btn) {
-    return WMS.withActionLock('approvalApprove:' + id, btn, function() {
+    const exec = function() {
         const run = ok => {
             if (!ok) return;
             return WMS.api.postRaw(`/approval/${id}/approve`).then(res => {
                 if (res && res.status === 'success') {
-                    showToast(res.msg || '审批通过', 'success');
-                    setTimeout(() => location.reload(), 400);
+                    location.reload();
                 } else {
                     showToast((res && res.msg) || '操作失败', 'danger');
                 }
@@ -188,22 +187,18 @@ function approveItem(id, btn) {
             return WMS.confirm('确认通过该申请？', { title: '审批通过' }).then(run);
         }
         return run(confirm('确认通过该申请？'));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('approvalApprove:' + id, btn, exec) : exec();
 }
 
 function rejectItem(id, btn) {
-    return WMS.withActionLock('approvalReject:' + id, btn, function() {
+    const exec = function() {
         const run = reason => {
-            if (reason === null || reason === undefined) return;
-            const trimmed = String(reason).trim();
-            if (!trimmed) {
-                showToast('请填写驳回原因', 'warning');
-                return;
-            }
-            return WMS.api.postRaw(`/approval/${id}/reject`, {remark: trimmed}).then(res => {
+            if (!reason) return;
+            return WMS.api.postRaw(`/approval/${id}/reject`, {remark: reason}).then(res => {
                 if (res && res.status === 'success') {
-                    showToast(res.msg || '已驳回', 'success');
-                    setTimeout(() => location.reload(), 400);
+                    location.reload();
                 } else {
                     showToast((res && res.msg) || '操作失败', 'danger');
                 }
@@ -213,7 +208,9 @@ function rejectItem(id, btn) {
             return WMS.prompt('请输入驳回原因：', { title: '驳回申请', okText: '确认驳回' }).then(run);
         }
         return run(prompt('请输入驳回原因：'));
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('approvalReject:' + id, btn, exec) : exec();
 }
 </script>
 {% endblock %}

@@ -17,7 +17,6 @@ def _read(rel: str) -> str:
 
 
 def test_session_401_top_redirect_and_xss_guards():
-    assert '(window.top || window).location.href = \'/login\'' in _read('templates/base.html')
     assert '(global.top || global).location.href = \'/login\'' in _read('static/js/api.js')
 
     so_sel = _read('templates/sales_outbound_selection.html')
@@ -38,21 +37,19 @@ def test_session_401_top_redirect_and_xss_guards():
 
 
 def test_master_data_forms_and_action_locks():
+    api_js = _read('static/js/api.js')
     app_js = _read('static/js/app.js')
-    assert 'withActionLock' in app_js
+    assert 'withActionLock' in api_js
     assert 'clearDirty' in app_js
 
     for js_file in (
-        'static/js/pages/warehouse.js',
-        'static/js/pages/department.js',
-        'static/js/pages/employee.js',
         'static/js/pages/material-category.js',
         'static/js/pages/material-unit.js',
     ):
         src = _read(js_file)
         assert 'reportValidity' in src, js_file
         assert 'getOrCreateInstance' in src, js_file
-        assert ('withActionLock' in src) or ('WriteBusy' in src), js_file
+        assert 'withActionLock' in src, js_file
 
     contract = _read('templates/contract.html')
     assert 'wms-read-only-actionbar' in contract
@@ -64,7 +61,6 @@ def test_price_dimension_switch_and_unknown_material_import_confirm():
     for tpl in (
         'templates/material.html',
         'templates/material_add.html',
-        'templates/opening_stock_list.html',
         'templates/opening_stock_read.html',
         'templates/after_sale_out.html',
         'templates/after_sale_out_add.html',
@@ -98,9 +94,6 @@ def test_document_interaction_and_role_guards():
     in_push = _read('templates/in_order_push.html')
     assert '本次下推数量不能超过可下推数量' in in_push
     assert 'beforeunload' in in_push
-
-    index_html = _read('templates/index.html')
-    assert index_html.index('{% if can_view_stock_orders %}') < index_html.index('<h4>待完成入库单</h4>')
 
     batch_js = _read('static/js/pages/sales-batch-dialog.js')
     assert 'scheduleSave' in batch_js

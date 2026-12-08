@@ -6,20 +6,10 @@ const config = JSON.parse(document.getElementById('material-add-data').textConte
 const units = config.units;
 const suppliers = config.suppliers;
 
-const addMaterialForm = document.getElementById('addMaterialForm');
 let materialAddDirty = false;
 let materialAddSaved = false;
-if (addMaterialForm) {
-    addMaterialForm.addEventListener('input', function() { materialAddDirty = true; });
-    addMaterialForm.addEventListener('change', function() { materialAddDirty = true; });
-    window.addEventListener('beforeunload', function(event) {
-        if (!materialAddDirty || materialAddSaved) return;
-        event.preventDefault();
-        event.returnValue = '';
-    });
-}
 
-addMaterialForm.addEventListener('submit', function(e) {
+document.getElementById('addMaterialForm').addEventListener('submit', function(e) {
     e.preventDefault();
     try {
         resolveMaterialRelation(unitSearch, unitIdHidden, units, '单位');
@@ -49,6 +39,20 @@ addMaterialForm.addEventListener('submit', function(e) {
         showToast('请求失败：' + err.message, 'danger');
     }));
 });
+
+(function() {
+    const form = document.getElementById('addMaterialForm');
+    if (!form) return;
+    form.addEventListener('input', function() { materialAddDirty = true; });
+    form.addEventListener('change', function() { materialAddDirty = true; });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', function(event) {
+            if (!materialAddDirty || materialAddSaved) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
+    }
+})();
 
 // ==================== 单位搜索下拉 ====================
 const unitSearch = document.getElementById('unitSearch');

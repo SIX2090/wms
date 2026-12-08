@@ -1,21 +1,6 @@
 document.addEventListener('DOMContentLoaded', function() {
     initCheckAll('departmentTable');
 
-    var addForm = document.getElementById('addForm');
-    if (addForm) {
-        addForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            submitAdd();
-        });
-    }
-    var editForm = document.getElementById('editForm');
-    if (editForm) {
-        editForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            submitEdit();
-        });
-    }
-
     // 导入部门
     var importForm = document.getElementById('importForm');
     if (importForm) {
@@ -47,38 +32,21 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-var _departmentWriteBusy = false;
-
 function submitAdd() {
-    if (_departmentWriteBusy) return;
     const form = document.getElementById('addForm');
-    if (!form) return;
-    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
     const formData = new FormData(form);
-    _departmentWriteBusy = true;
-    const btn = document.querySelector('#addModal .btn-primary');
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中'; }
 
-    let succeeded = false;
     WMS.api.postRaw('/department/add', formData)
     .then(data => {
-        if (data && data.status === 'success') {
-            succeeded = true;
+        if (data.status === 'success') {
             notifyMasterDataChanged('department_updated');
             showToast('新增成功', 'success');
             setTimeout(() => location.reload(), 800);
         } else {
-            showToast((data && data.msg) || '新增失败', 'danger', 3600);
+            showToast(data.msg || '新增失败', 'danger', 3600);
         }
     })
-    .catch(err => showToast('新增失败：' + err.message, 'danger', 3600))
-    .finally(() => {
-        if (!succeeded) {
-            _departmentWriteBusy = false;
-            if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
-        }
-    });
+    .catch(err => showToast('新增失败：' + err.message, 'danger', 3600));
 }
 
 function editDepartment(id) {
@@ -89,61 +57,43 @@ function editDepartment(id) {
         form.querySelector('[name="name"]').value = d.name;
         form.querySelector('[name="status"]').value = d.status;
         form.querySelector('[name="remark"]').value = d.remark || '';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
+        new bootstrap.Modal(document.getElementById('editModal')).show();
     });
 }
 
 function submitEdit() {
-    if (_departmentWriteBusy || isWmsMasterEditPending()) return;
+    if (isWmsMasterEditPending()) return;
     const form = document.getElementById('editForm');
-    if (!form) return;
-    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
     const formData = new FormData(form);
     const id = formData.get('id');
-    _departmentWriteBusy = true;
-    const btn = document.querySelector('#editModal .btn-primary');
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中'; }
 
-    let succeeded = false;
     WMS.api.postRaw('/department/' + id + '/edit', formData)
     .then(data => {
-        if (data && data.status === 'success') {
-            succeeded = true;
+        if (data.status === 'success') {
             notifyMasterDataChanged('department_updated');
             showToast('编辑成功', 'success');
             setTimeout(() => location.reload(), 800);
         } else {
-            showToast((data && data.msg) || '编辑失败', 'danger', 3600);
+            showToast(data.msg || '编辑失败', 'danger', 3600);
         }
     })
-    .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600))
-    .finally(() => {
-        if (!succeeded) {
-            _departmentWriteBusy = false;
-            if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
-        }
-    });
+    .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
 }
 
 async function deleteDepartment(id) {
-    if (_departmentWriteBusy) return;
     if (!(await showConfirm('确定要删除这个部门吗？'))) return;
-    _departmentWriteBusy = true;
-    let succeeded = false;
+
     WMS.api.postRaw('/department/' + id + '/delete')
     .then(data => {
-        if (data && data.status === 'success') {
-            succeeded = true;
+        if (data.status === 'success') {
             notifyMasterDataChanged('department_updated');
             showToast('删除成功', 'success');
             setTimeout(() => location.reload(), 800);
         } else {
-            showToast((data && data.msg) || '删除失败', 'danger', 3600);
+            showToast(data.msg || '删除失败', 'danger', 3600);
         }
     })
-    .catch(err => showToast('删除失败：' + err.message, 'danger', 3600))
-    .finally(() => { if (!succeeded) _departmentWriteBusy = false; });
+    .catch(err => showToast('删除失败：' + err.message, 'danger', 3600));
 }
 
 function notifyMasterDataChanged(type) {

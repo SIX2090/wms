@@ -65,7 +65,7 @@
                                 <div>{{ material.code if material else '未知物料' }}：实收 {{ received|float|round(2) }} / 计划 {{ planned|float|round(2) }}</div>
                                 {% endfor %}
                             </td>
-                            <td>{{ item.order.total_amount or 0 }}</td>
+                            <td class="text-end">¥{{ '%.2f'|format(item.order.total_amount or 0) }}</td>
                             <td>
                                 <a href="{{ url_for('subcontract_detail', id=item.order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
                                 {% if item.order.status == 'pending' %}
@@ -75,6 +75,8 @@
                                 {% endif %}
                             </td>
                         </tr>
+                        {% else %}
+                        <tr><td colspan="10" class="text-center text-muted py-4">暂无委外加工进度记录</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

@@ -65,6 +65,7 @@
                             <i class="bi bi-plus-lg"></i> 新增打印机
                         </button>
                     </div>
+                    <div class="table-responsive">
                     <table class="table table-sm table-bordered mb-2">
                         <thead>
                             <tr class="small">
@@ -94,6 +95,7 @@
                             {% endfor %}
                         </tbody>
                     </table>
+                    </div>
                 </div>
                 <div class="card-footer text-end py-1">
                     <button class="btn btn-outline-primary btn-sm" onclick='editWs({{ ws.id }}, {{ ws.name | tojson }}, {{ ws.warehouse_id | tojson }}, {{ ws.enabled | tojson }})'{% if runtime_external_paused %} disabled{% endif %}>编辑</button>
@@ -112,6 +114,7 @@
     <div class="card">
         <div class="card-header"><i class="bi bi-diagram-3"></i> 路由规则（数字越小优先级越高；仓库留空 = 匹配所有仓库）</div>
         <div class="card-body">
+            <div class="table-responsive">
             <table class="table table-striped table-hover">
                 <thead>
                     <tr>
@@ -140,6 +143,7 @@
                     {% endfor %}
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
 </div>
@@ -574,15 +578,16 @@ function addPrinter() {
     }).catch(function (e) { if (typeof showToast === 'function') { showToast(e.message || '新增失败', 'danger'); } });
 }
 
-function onRuleWorkstationChange() {
+function onRuleWorkstationChange(selectedPrinterId) {
     var wsId = document.getElementById('ruleWorkstation').value;
     var sel = document.getElementById('rulePrinter');
     sel.innerHTML = '<option value="">-- 选择打印机 --</option>';
     (WS_PRINTERS[wsId] || []).forEach(function (p) {
-        if (!p.enabled) return;
+        var keepDisabled = (selectedPrinterId != null && String(p.id) === String(selectedPrinterId));
+        if (!p.enabled && !keepDisabled) return;
         var opt = document.createElement('option');
         opt.value = p.id;
-        opt.textContent = p.name;
+        opt.textContent = p.enabled ? p.name : (p.name + '（已停用）');
         sel.appendChild(opt);
     });
 }
@@ -607,11 +612,11 @@ function editRule(id, name, event, warehouseId, wsId, printerId, priority, enabl
     document.getElementById('ruleEvent').value = event;
     document.getElementById('ruleWarehouse').value = warehouseId || '';
     document.getElementById('ruleWorkstation').value = wsId;
-    onRuleWorkstationChange();
+    onRuleWorkstationChange(printerId);
     document.getElementById('rulePrinter').value = printerId;
     document.getElementById('rulePriority').value = priority;
     document.getElementById('ruleEnabled').checked = !!enabled;
-    new bootstrap.Modal(document.getElementById('ruleAddModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('ruleAddModal')).show();
 }
 
 function saveRule() {

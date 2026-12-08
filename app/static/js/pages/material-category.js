@@ -8,10 +8,10 @@ document.addEventListener('DOMContentLoaded', function() {
     if (addForm) {
         addForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            if (typeof this.reportValidity === 'function' && this.reportValidity() === false) return;
             var form = this;
-            var btn = form.querySelector('[type="submit"]') || document.querySelector('#addModal .btn-primary');
-            WMS.withActionLock('categoryAdd', btn, function() {
+            var btn = (form.querySelector ? form.querySelector('[type="submit"]') : null) || document.querySelector('#addModal .btn-primary');
+            var exec = function() {
                 var formData = new FormData(form);
                 return WMS.api.postRaw(categoryPageData.add, formData)
                 .then(function(res) {
@@ -22,7 +22,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     else showToast(res.msg, 'danger');
                 })
                 .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
-            });
+            };
+            return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+                ? WMS.withActionLock('categoryAdd', btn, exec) : exec();
         });
     }
 
@@ -37,7 +39,8 @@ document.addEventListener('DOMContentLoaded', function() {
             Array.from(parentSelect.options).forEach(function(option) {
                 option.disabled = option.value === String(cat.id);
             });
-            bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
+            var el = document.getElementById('editModal');
+            (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show();
         });
     };
 
@@ -46,10 +49,10 @@ document.addEventListener('DOMContentLoaded', function() {
         editForm.addEventListener('submit', function(e) {
             e.preventDefault();
             if (isWmsMasterEditPending()) return;
-            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            if (typeof this.reportValidity === 'function' && this.reportValidity() === false) return;
             var form = this;
-            var btn = form.querySelector('[type="submit"]') || document.querySelector('#editModal .btn-primary');
-            WMS.withActionLock('categoryEdit', btn, function() {
+            var btn = (form.querySelector ? form.querySelector('[type="submit"]') : null) || document.querySelector('#editModal .btn-primary');
+            var exec = function() {
                 var id = document.getElementById('editId').value;
                 var formData = new FormData(form);
                 return WMS.api.postRaw('/category/edit/' + id, formData)
@@ -61,7 +64,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     else showToast(res.msg, 'danger');
                 })
                 .catch(function(err){ showToast('保存失败: ' + err.message, 'danger'); });
-            });
+            };
+            return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+                ? WMS.withActionLock('categoryEdit', btn, exec) : exec();
         });
     }
 
@@ -70,10 +75,10 @@ document.addEventListener('DOMContentLoaded', function() {
     if (importForm) {
         importForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            if (typeof this.reportValidity === 'function' && !this.reportValidity()) return;
+            if (typeof this.reportValidity === 'function' && this.reportValidity() === false) return;
             var form = this;
-            var btn = form.querySelector('[type="submit"]') || document.querySelector('#importModal .btn-primary');
-            WMS.withActionLock('categoryImport', btn, function() {
+            var btn = (form.querySelector ? form.querySelector('[type="submit"]') : null) || document.querySelector('#importModal .btn-primary');
+            var exec = function() {
                 var formData = new FormData(form);
                 return WMS.api.postRaw(categoryPageData.import, formData)
                 .then(function(res) {
@@ -86,7 +91,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 })
                 .catch(function(err){ showToast('导入失败: ' + err.message, 'danger'); });
-            });
+            };
+            return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+                ? WMS.withActionLock('categoryImport', btn, exec) : exec();
         });
     }
 });

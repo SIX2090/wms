@@ -243,7 +243,12 @@ function exportEvalData() {
         return;
     }
     
-    // 构建CSV数据
+    // 构建CSV数据（转义逗号/引号并防公式注入）
+    function csvCell(v) {
+        var s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
     var csv = '供应商编码,供应商名称,联系人,交货次数,月均交货,物料种类,采购金额,价格稳定性,变异系数\n';
     currentEvalData.forEach(function(e) {
         csv += [
@@ -256,7 +261,7 @@ function exportEvalData() {
             e.total_amount,
             e.price_stability,
             (e.avg_price_cv * 100).toFixed(1) + '%'
-        ].join(',') + '\n';
+        ].map(csvCell).join(',') + '\n';
     });
     
     // 下载CSV

@@ -102,7 +102,7 @@
                         {% for issue in issues %}
                         <tr>
                             <td><input type="checkbox" class="itemCheck check-item" value="{{ issue.id }}"></td>
-                            <td>{{ loop.index }}</td>
+                            <td>{{ loop.index + ((pagination.page - 1) * pagination.per_page) if pagination is defined and pagination else loop.index }}</td>
                             <td>{{ issue.issue_no }}</td>
                             <td>{{ issue.date }}</td>
                             <td>{{ issue.subcontract_order.order_no if issue.subcontract_order else '-' }}</td>

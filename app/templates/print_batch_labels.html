@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>批量打印物料标签</title>
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='cdn/bootstrap-icons.css') }}" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: "Microsoft YaHei", "微软雅黑", SimSun, "宋体", serif; background: #f5f5f5; }
@@ -221,6 +222,11 @@
         })) {
             setLoadingStatus('templateStatus', '标签图片尚未加载完成，请稍后重试。', true);
             return false;
+        }
+        if (document.getElementById('qrLoopbackWarning')) {
+            if (typeof window.confirm === 'function' && !window.confirm('当前二维码网址指向本机地址（127.0.0.1 / localhost），手机扫码将无法打开。\n\n确认仍要打印吗？')) {
+                return false;
+            }
         }
         window.print();
         return true;

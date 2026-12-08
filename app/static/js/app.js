@@ -710,37 +710,19 @@ window.WmsTabs = (function() {
     }
 
     function clearDirty(targetWindow) {
-        tabs.forEach(function(tab) {
-            if (!targetWindow || (tab.frame && tab.frame.contentWindow === targetWindow)) {
-                tab.dirty = false;
-            }
-        });
+        tabs.forEach(function(tab) { if (!targetWindow || (tab.frame && tab.frame.contentWindow === targetWindow)) tab.dirty = false; });
     }
-
     function restore() {
         if (!document.getElementById('tabBar')) return;
         const currentUrl = window.location.pathname + window.location.search + window.location.hash;
         const currentTitle = (window.location.pathname === '/' ? '首页' : document.title) || '页面';
         let restored = null;
-        try {
-            restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null');
-        } catch (error) {
-            restored = null;
-        }
+        try { restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null'); } catch (error) { restored = null; }
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
-        if (window.location.pathname === '/' && !savedTabs.length) {
-            open(currentUrl, currentTitle);
-            return;
-        }
-        savedTabs.slice(0, MAX_TABS).forEach(function(tab) {
-            if (tab.url && tab.title) open(tab.url, tab.title);
-        });
+        if (window.location.pathname === '/' && !savedTabs.length) { open(currentUrl, currentTitle); return; }
+        savedTabs.slice(0, MAX_TABS).forEach(function(tab) { if (tab.url && tab.title) open(tab.url, tab.title); });
         const currentKey = makeKey(currentUrl);
-        if (tabs.has(currentKey)) {
-            activate(currentKey);
-        } else {
-            open(currentUrl, currentTitle);
-        }
+        if (tabs.has(currentKey)) activate(currentKey); else open(currentUrl, currentTitle);
     }
 
     // BUG-2026-07-28-015 修复：关闭其他/全部关闭
@@ -822,38 +804,6 @@ window.WmsTabs = (function() {
         getActiveContext: getActiveContext,
         updateActiveMenu: updateActiveMenu,
         MAX: MAX_TABS
-    };
-})();
-
-// 通用异步写操作防连点锁（供列表与详情按钮复用）
-(function() {
-    if (typeof window === 'undefined') return;
-    window.WMS = window.WMS || {};
-    var _locks = Object.create(null);
-    window.WMS.withActionLock = async function(key, btn, fn) {
-        var lockKey = String(key || 'default');
-        if (_locks[lockKey]) return;
-        _locks[lockKey] = true;
-        var origHtml = btn ? btn.innerHTML : '';
-        var origDisabled = btn ? btn.disabled : false;
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>处理中';
-        }
-        var keepLocked = false;
-        try {
-            var res = await fn();
-            if (res === true || (res && res.__keepLocked)) keepLocked = true;
-            return res;
-        } finally {
-            if (!keepLocked) {
-                delete _locks[lockKey];
-                if (btn) {
-                    btn.disabled = origDisabled;
-                    btn.innerHTML = origHtml;
-                }
-            }
-        }
     };
 })();
 
@@ -3991,6 +3941,7 @@ function initMobileListCards() {
         var labels = headerLabelsForTable(table);
         var cards = document.createElement('div');
         cards.className = 'wms-mobile-card-list';
+        var syncCheckCallbacks = [];
 
         rows.forEach(function(row) {
             var cells = Array.from(row.children).filter(function(cell) { return cell.tagName === 'TD' || cell.tagName === 'TH'; });
@@ -4025,7 +3976,7 @@ function initMobileListCards() {
                     }
                     syncCheck();
                 });
-                table.addEventListener('change', syncCheck);
+                syncCheckCallbacks.push(syncCheck);
                 header.appendChild(cardCheck);
             }
             if (titleLink) {
@@ -4058,14 +4009,16 @@ function initMobileListCards() {
             var body = document.createElement('div');
             body.className = 'wms-mobile-list-card-body';
             cells.forEach(function(cell, index) {
-                var label = labels[index] || '';
+                var label = (labels[index] || '').trim();
                 var value = textFromCell(cell);
                 if (cell === titleCell || cell === statusCell || shouldSkipMobileField(label, value)) return;
-                if (/^(操作|动作)$/i.test(label)) return;
+                if (!label && (cell.querySelector('input[type="checkbox"]') || /^\d+$/.test(value))) return;
+                if (/^(操作|动作|选择|序号)$/i.test(label)) return;
+                if (!label) return;
                 var item = document.createElement('div');
                 item.className = 'wms-mobile-field';
                 item.innerHTML = '<span class="wms-mobile-field-label"></span><span class="wms-mobile-field-value"></span>';
-                item.querySelector('.wms-mobile-field-label').textContent = label || '字段';
+                item.querySelector('.wms-mobile-field-label').textContent = label;
                 var valueNode = item.querySelector('.wms-mobile-field-value');
                 if (cell.querySelector('img') || /图片|图像|照片/i.test(label)) {
                     copyMobileCardCellContent(cell, valueNode);
@@ -4095,6 +4048,12 @@ function initMobileListCards() {
 
             cards.appendChild(card);
         });
+
+        if (syncCheckCallbacks.length) {
+            table.addEventListener('change', function() {
+                syncCheckCallbacks.forEach(function(fn) { fn(); });
+            });
+        }
 
         var wrapper = table.closest('.wms-mobile-table-scroll, .table-responsive, .table-responsive-wrapper');
         if (wrapper) {

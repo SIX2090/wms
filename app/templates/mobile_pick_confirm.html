@@ -2,10 +2,10 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
     <title>{{ page_title or '出库扫码确认' }} - 仓库管理系统</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile_pick_confirm.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile_pick_confirm.css') }}?v={{ static_asset_version('css/mobile_pick_confirm.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 </head>
 <body>
     <main class="confirm-container">
@@ -120,6 +120,6 @@
         {% endif %}
         {% endif %}
     </main>
-    <script src="{{ url_for('static', filename='js/mobile_pick_confirm.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/mobile_pick_confirm.js') }}?v={{ static_asset_version('js/mobile_pick_confirm.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" defer></script>
 </body>
 </html>

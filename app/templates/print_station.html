@@ -128,15 +128,32 @@
             }
         });
 
+        var MAX_LOG_LINES = 300;
         function log(msg, level) {
             level = level || 'info';
+            var allowedLevels = { info: 1, success: 1, warn: 1, error: 1 };
+            var safeLevel = allowedLevels[level] ? level : 'info';
             var t = new Date();
             var ts = t.toLocaleTimeString('zh-CN', { hour12: false });
-            var line = '<div class="log-line"><span class="log-time">[' + ts + ']</span> ' +
-                       '<span class="log-' + level + '">' + msg + '</span></div>';
-            $('#logArea').append(line);
-            var $a = $('#logArea');
-            $a.scrollTop($a[0].scrollHeight);
+            var row = document.createElement('div');
+            row.className = 'log-line';
+            var timeSpan = document.createElement('span');
+            timeSpan.className = 'log-time';
+            timeSpan.textContent = '[' + ts + ']';
+            var msgSpan = document.createElement('span');
+            msgSpan.className = 'log-' + safeLevel;
+            msgSpan.textContent = String(msg == null ? '' : msg);
+            row.appendChild(timeSpan);
+            row.appendChild(document.createTextNode(' '));
+            row.appendChild(msgSpan);
+            var area = document.getElementById('logArea');
+            if (area) {
+                area.appendChild(row);
+                while (area.childNodes.length > MAX_LOG_LINES) {
+                    area.removeChild(area.firstChild);
+                }
+                area.scrollTop = area.scrollHeight;
+            }
         }
 
         window.log = log;
@@ -180,11 +197,17 @@
                     handleJob(res.job);
                 }
                 refreshStats();
-            }).catch(function() {
+            }).catch(function(err) {
                 setConn(false);
+                if (err && (err.status === 401 || err.status === 419 || err.code === 'SESSION_EXPIRED')) {
+                    polling = false;
+                    $('#btnToggle').html('<i class="bi bi-play"></i> 开始轮询');
+                    log('登录状态已过期，已自动暂停轮询，请重新登录后刷新本页', 'error');
+                    return;
+                }
                 log('轮询失败，请检查连接或刷新页面', 'error');
             }).finally(function() {
-                scheduleNext(POLL_INTERVAL);
+                if (polling) scheduleNext(POLL_INTERVAL);
             });
         }
 
@@ -204,15 +227,39 @@
             var url = job.print_url;
             var copies = job.copies || 1;
             var $frame = $('#printFrame');
+            var loadHandled = false;
+            var loadTimeout = setTimeout(function() {
+                if (loadHandled) return;
+                loadHandled = true;
+                $frame.off('load.print');
+                log('任务 #' + job.id + ' 打印页加载超时（15s），已取消打印', 'error');
+                showPrintResult(job, copies, 0, '打印页面加载超时，已中止调起打印，请检查网络或服务状态。', false);
+                settlePrintResult(false, '打印页面加载超时');
+            }, 15000);
             // 先解绑旧事件，避免重复触发
             $frame.off('load.print');
 
             $frame.on('load.print', function() {
-                var doc = this.contentWindow && this.contentWindow.document;
-                if (!doc) {
-                    log('任务 #' + job.id + ' iframe 加载失败', 'error');
-                    showPrintResult(job, copies, 0, '打印模板加载失败，请检查后重新发起打印。', false);
-                    settlePrintResult(false, '打印模板加载失败');
+                if (loadHandled) return;
+                loadHandled = true;
+                clearTimeout(loadTimeout);
+                var doc = null;
+                var framePath = '';
+                try {
+                    doc = this.contentWindow && this.contentWindow.document;
+                    framePath = (this.contentWindow && this.contentWindow.location && this.contentWindow.location.pathname) || '';
+                } catch (e) {
+                    doc = null;
+                }
+                var bodyText = doc && doc.body ? String(doc.body.textContent || '').trim() : '';
+                var docTitle = doc ? String(doc.title || '') : '';
+                var looksLikeErrorPage = !doc || !bodyText
+                    || framePath.indexOf('/login') === 0
+                    || /登录|500|404|Internal Server Error|Not Found|Bad Gateway/i.test(docTitle);
+                if (looksLikeErrorPage) {
+                    log('任务 #' + job.id + ' 加载到异常页面（' + (docTitle || framePath || '空页') + '），已阻止误打印', 'error');
+                    showPrintResult(job, copies, 0, '打印页返回异常或需要重新登录，已阻止输出到纸张。', false);
+                    settlePrintResult(false, '打印页内容异常：' + (docTitle || framePath || '空页'));
                     return;
                 }
                 log('任务 #' + job.id + ' 模板已加载，份数=' + copies + '，正在调起打印...', 'info');

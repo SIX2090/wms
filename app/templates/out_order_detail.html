@@ -1358,7 +1358,7 @@ function forceCompleteOrder() {
 
 // ==================== 反提交 ====================
 function revertOrder(id, btn) {
-    return WMS.withActionLock('outOrderRevert:' + id, btn, function() {
+    const exec = function() {
         const summary = document.getElementById('issueRevert')?.dataset?.summary;
         return _showConfirm(summary || '反提交后，已出库数量退回原仓，本单转为草稿。{% if push_source %}本草稿仍占用来源入库单的下推数量，删除草稿才会释放。{% endif %}', {title: summary ? '撤销领料' : '反提交{{ out_document_label }}', okText: summary ? '撤销领料' : '确认'}).then(function(confirmed) {
             if (!confirmed) return;
@@ -1372,12 +1372,14 @@ function revertOrder(id, btn) {
                 }
             });
         }).catch(function(err) { _showToast('操作失败：' + err.message, 'danger'); });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('outOrderRevert:' + id, btn, exec) : exec();
 }
 
 // ==================== 删除单据 ====================
 function deleteOrder(id, btn) {
-    return WMS.withActionLock('outOrderDelete:' + id, btn, function() {
+    const exec = function() {
         return _showConfirm('确定要删除该{{ out_document_label }}吗？此操作不可恢复。', {title: '删除{{ out_document_label }}'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/out_order/' + id + '/delete')
@@ -1395,12 +1397,14 @@ function deleteOrder(id, btn) {
                 _showToast('删除失败：' + err.message, 'danger');
             });
         });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('outOrderDelete:' + id, btn, exec) : exec();
 }
 
 // ==================== 复制单据 ====================
 function copyOrder(id, btn) {
-    return WMS.withActionLock('outOrderCopy:' + id, btn, function() {
+    const exec = function() {
         return _showConfirm('确定复制该出库/{{ out_document_label }}吗？系统会生成一张新的草稿，不会直接扣减库存。', {title: '复制出库单'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/out_order/' + id + '/copy', {})
@@ -1423,7 +1427,9 @@ function copyOrder(id, btn) {
                 _showToast('复制失败：' + err.message, 'danger');
             });
         });
-    });
+    };
+    return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
+        ? WMS.withActionLock('outOrderCopy:' + id, btn, exec) : exec();
 }
 
 // ==================== 保存单据头 ====================

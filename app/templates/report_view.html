@@ -1060,7 +1060,11 @@ function reportErrorMessage(error, fallback) {
 function validReportDates() {
     const startDate = filterForm.querySelector('#start_date');
     const endDate = filterForm.querySelector('#end_date');
-    const invalidRange = !!(startDate && endDate && startDate.value && endDate.value && startDate.value > endDate.value);
+    const startMonth = filterForm.querySelector('#start_month, [name="start_month"]');
+    const endMonth = filterForm.querySelector('#end_month, [name="end_month"]');
+    const invalidDateRange = !!(startDate && endDate && startDate.value && endDate.value && startDate.value > endDate.value);
+    const invalidMonthRange = !!(startMonth && endMonth && startMonth.value && endMonth.value && startMonth.value > endMonth.value);
+    const invalidRange = invalidDateRange || invalidMonthRange;
     const alert = document.getElementById('dateRangeError');
     if (alert) alert.hidden = !invalidRange;
     return !invalidRange;
@@ -1426,6 +1430,7 @@ loadData();
 
     /* 屏幕内容整体隐藏，只打印全量数据区 */
     .page-header,
+    .alert,
     #filterPanel,
     #summaryCards,
     #reportTableSection {

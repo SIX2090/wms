@@ -351,8 +351,13 @@ function exportForecast() {
         return;
     }
     
+    const csvCell = v => {
+        let s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return '"' + s.replace(/"/g, '""') + '"';
+    };
     const csv = [
-        ['物料编码', '物料名称', '分类', '当前库存', '日均出库', '预测需求', '缺口', '需求稳定性', '状态', '紧急程度'].join(','),
+        ['物料编码', '物料名称', '分类', '当前库存', '日均出库', '预测需求', '缺口', '需求稳定性', '状态', '紧急程度'].map(csvCell).join(','),
         ...forecastData.map(f => [
             f.material_code,
             f.material_name,
@@ -364,7 +369,7 @@ function exportForecast() {
             f.stability,
             f.action,
             f.urgency
-        ].join(','))
+        ].map(csvCell).join(','))
     ].join('\n');
     
     const blob = new Blob(['\uFEFF' + csv], {type: 'text/csv;charset=utf-8;'});

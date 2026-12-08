@@ -55,6 +55,7 @@
                 {% endif %}
             </div>
         </form>
+        <div class="table-responsive">
         <table class="table table-bordered table-hover" id="userTable">
             <thead>
                 <tr>
@@ -87,6 +88,8 @@
                         <span class="badge bg-warning text-dark">生产</span>
                         {% elif user.role == 'finance' %}
                         <span class="badge bg-secondary">财务</span>
+                        {% elif user.role == 'viewer' %}
+                        <span class="badge bg-secondary">只读查看员</span>
                         {% else %}
                         <span class="badge bg-info text-dark">普通用户</span>
                         {% endif %}
@@ -148,6 +151,7 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 
