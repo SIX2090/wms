@@ -331,6 +331,7 @@
 </div>
 {% endif %}
 
+{% if report_type not in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}
 <section class="row g-3 mb-3" id="summaryCards">
     {% if report_type in ('material_movement', 'warehouse_monthly') %}
     {% set quantity_fields = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity') if report_type == 'warehouse_monthly' else ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity') %}
@@ -359,7 +360,7 @@
             </div>
         </div>
     </div>
-    <div class="col-md-4" id="reportAmountCard"{% if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary') and not price_dimension_enabled %} hidden{% endif %}>
+    <div class="col-md-4" id="reportAmountCard"{% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary') and not price_dimension_enabled %} hidden{% endif %}>
         <div class="card border-0 shadow-sm summary-card">
             <div class="card-body">
                 <div class="summary-label">{{ summary_labels.amount }}</div>
@@ -369,6 +370,7 @@
     </div>
     {% endif %}
 </section>
+{% endif %}
 
 <section class="card border-0 shadow-sm" id="reportTableSection">
     <div class="card-header bg-white d-flex justify-content-between align-items-center">
@@ -710,7 +712,8 @@ function captureReportPrintContext() {
 function renderPrintArea(columns, rows, truncated, printContext) {
     const el = document.getElementById('printArea');
     const metaParts = printContext.metaParts;
-    const summaryText = Object.keys(printContext.summaryLabels).map(key => {
+    const hideDetailSummary = ['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'].includes(reportType);
+    const summaryText = hideDetailSummary ? '' : Object.keys(printContext.summaryLabels).map(key => {
         const label = printContext.summaryLabels[key] || key;
         const value = Array.isArray(printContext.summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function' && (key === 'quantity' || (key !== 'count' && ['material_movement', 'warehouse_monthly'].includes(reportType)))
             ? window.WMSMaterialMovement.formatUnitTotal(printContext.summary, key)
@@ -831,19 +834,27 @@ function renderSummary(summary) {
         document.getElementById('materialMovementCount').textContent = '物料数：' + (summary ? String(summary.count || 0) : '—');
         return;
     }
+    const countEl = document.getElementById('summaryCount');
+    const qtyEl = document.getElementById('summaryQuantity');
+    const amountEl = document.getElementById('summaryAmount');
+    if (!countEl && !qtyEl && !amountEl) {
+        return;
+    }
     if (!summary) {
-        ['summaryCount', 'summaryQuantity', 'summaryAmount'].forEach(id => {
-            document.getElementById(id).textContent = '—';
+        [countEl, qtyEl, amountEl].forEach(el => {
+            if (el) el.textContent = '—';
         });
         return;
     }
-    document.getElementById('summaryCount').textContent = formatValue(summary.count || 0, summaryTypes.count);
-    document.getElementById('summaryQuantity').textContent = (Array.isArray(summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function')
+    if (countEl) countEl.textContent = formatValue(summary.count || 0, summaryTypes.count);
+    if (qtyEl) qtyEl.textContent = (Array.isArray(summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function')
         ? window.WMSMaterialMovement.formatUnitTotal(summary, 'quantity')
         : (summary.quantity_text || formatValue(summary.quantity || 0, summaryTypes.quantity));
-    const amount = summary.amount_text || formatValue(summary.amount, summaryTypes.amount);
-    document.getElementById('summaryAmount').textContent = summary.uncounted_groups
-        ? amount + '（' + summary.uncounted_groups + ' 组物料待盘齐）' : amount;
+    if (amountEl) {
+        const amount = summary.amount_text || formatValue(summary.amount, summaryTypes.amount);
+        amountEl.textContent = summary.uncounted_groups
+            ? amount + '（' + summary.uncounted_groups + ' 组物料待盘齐）' : amount;
+    }
 }
 
 function renderTable(columns, rows) {

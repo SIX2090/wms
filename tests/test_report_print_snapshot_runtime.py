@@ -6,7 +6,8 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT_TYPES = ['inventory', 'inventory_analysis', 'in_detail', 'out_detail', 'summary',
+REPORT_TYPES = ['inventory', 'inventory_analysis', 'in_detail', 'out_detail',
+                'requisition_detail', 'other_out_detail', 'summary',
                 'check', 'ledger', 'warehouse_monthly', 'subcontract', 'requisition',
                 'purchase_order_execution', 'supplier_purchase_summary',
                 'material_purchase_summary', 'purchase_price_analysis']
@@ -80,8 +81,17 @@ function assertRequest(index,warehouse='2'){
  assert.equal(requests[index].searchParams.get('sort_order'),'desc');
 }
 function assertCurrentSummary(quantity=7){
- assert.match(area.innerHTML,/本次记录 1/);assert.ok(area.innerHTML.includes('本次数量 '+quantity));
- assert.ok(area.innerHTML.includes('本次金额 ¥'+(quantity*2).toFixed(2)));assert.equal(screenReads,0);
+ const hideDetailSummary=['in_detail','out_detail','requisition_detail','other_out_detail'].includes(reportType);
+ if(hideDetailSummary){
+  assert.equal(area.innerHTML.includes('print-summary'),false);
+  assert.equal(area.innerHTML.includes('筛选结果汇总'),false);
+  assert.equal(area.innerHTML.includes('本次记录'),false);
+  assert.equal(area.innerHTML.includes('本次数量'),false);
+ }else{
+  assert.match(area.innerHTML,/本次记录 1/);assert.ok(area.innerHTML.includes('本次数量 '+quantity));
+  assert.ok(area.innerHTML.includes('本次金额 ¥'+(quantity*2).toFixed(2)));
+ }
+ assert.equal(screenReads,0);
  assert.deepEqual(screenValues,{count:'99',quantity:'100',amount:'999'});
  assert.equal(area.innerHTML.includes('SECRET-DO-NOT-PRINT'),false);
 }

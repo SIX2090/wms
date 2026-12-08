@@ -31066,7 +31066,6 @@ def _in_detail_columns():
         {'field': 'amount', 'title': '金额', 'type': 'money'},
         {'field': 'status', 'title': '状态', 'type': 'status'},
         {'field': 'operator', 'title': '操作人'},
-        {'field': 'purpose', 'title': '用途'},
         {'field': 'remark', 'title': '单据备注'},
         {'field': 'item_remark', 'title': '明细备注'},
     ]
@@ -31634,7 +31633,6 @@ def _in_detail_row(item):
         'amount': _safe_float(item.amount),
         'status': order.status or '',
         'operator': order.operator.username if order.operator else '',
-        'purpose': order.purpose or '',
         'remark': order.remark or '',
         'item_remark': item.remark or '',
     }
@@ -33330,7 +33328,6 @@ _IN_DETAIL_SORT_MAP = {
     'amount': InOrderItem.amount,
     'status': InOrder.status,
     'operator': User.username,
-    'purpose': InOrder.purpose,
     'remark': InOrder.remark,
     'item_remark': InOrderItem.remark,
 }

@@ -1057,8 +1057,8 @@ def _dynamic_report_template(report_type, template):
             for variant in ('price', 'quantity')}
     if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
-        return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
-                                                ('default', 'detail_v2_price', 'detail_v2_quantity')}
+        suffixes = ('default', 'detail_v2_price', 'detail_v2_quantity', 'detail_v3_price', 'detail_v3_quantity') if report_type == 'in_detail' else ('default', 'detail_v2_price', 'detail_v2_quantity')
+        return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in suffixes}
     if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
@@ -1113,7 +1113,8 @@ def _report_builtin_abspath(static_folder, report_type, title, columns):
         filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
         variant = 'price' if any(col['field'] == 'price' for col in columns) else 'quantity'
-        filename = f'builtin_{target}_detail_v2_{variant}.xlsx'
+        version = 'detail_v3' if report_type == 'in_detail' else 'detail_v2'
+        filename = f'builtin_{target}_{version}_{variant}.xlsx'
     elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
         variant = 'price' if any(col.get('type') == 'money' for col in columns) else 'quantity'
         filename = f'builtin_{target}_{variant}.xlsx'

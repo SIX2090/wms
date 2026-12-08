@@ -163,7 +163,8 @@ def test_a2_report_view_dedicated_filters_and_all_warehouses():
     assert soup_req.select_one("#contract_no").get("data-ks") == "contract_no"
     assert soup_req.select_one("#project_name").get("data-ks") == "project"
     assert soup_req.select_one("#detail_material_id") is not None
-    assert soup_req.select_one("#reportAmountCard").has_attr("hidden")
+    assert soup_req.select_one("#summaryCards") is None
+    assert soup_req.select_one("#reportAmountCard") is None
     assert "material-movement-report.js" in html_req
     assert soup_req.select_one("#reportTable.detail-report-table") is not None
 
