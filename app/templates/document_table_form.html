@@ -957,7 +957,7 @@ function endDocumentAction() {
     (beginDocumentAction.buttons || []).forEach(entry => { entry.button.disabled = entry.disabled; });
     beginDocumentAction.buttons = [];
 }
-function submitForm(completeAfterSave) {
+async function submitForm(completeAfterSave) {
     if (readonly || !documentRoleAllowed || submitForm.pending || submitForm.completed) return;
     if (requisitionLocationRequired && !document.querySelector('[name="location"]')?.value.trim()) {
         showToast('库位管理已启用，请填写库位', 'warning');
@@ -993,7 +993,7 @@ function submitForm(completeAfterSave) {
                 return;
             }
             const target = warehouseField.selectedOptions?.[0]?.textContent.trim() || '所选仓库';
-            if (!confirm('更换盘点仓库为「' + target + '」？保存会按新仓当前库存重新冻结账面。请确认实盘数量属于新仓，已核对盘点后的出入库及库位/区域。')) return;
+            if (!(await showConfirm('更换盘点仓库为「' + target + '」？保存会按新仓当前库存重新冻结账面。请确认实盘数量属于新仓，已核对盘点后的出入库及库位/区域。', { title: '更换盘点仓库确认' }))) return;
             data.header.warehouse_change_from_id = savedWarehouseId;
         }
     }
@@ -1127,12 +1127,12 @@ function showCompleteConfirm(payload, actionUrl, orderId) {
         runComplete(actionUrl, true, orderId, confirmationToken);
     };
 }
-function completeDocument() {
+async function completeDocument() {
     if (readonly || !documentRoleAllowed || submitForm.pending || submitForm.completed) return;
     const message = docType === 'check'
         ? '确认保存实盘数量并完成本次盘点？有差异时会生成库存调整草稿，完成调整单后才会更新库存。'
         : '确认完成该单据？';
-    if (!confirm(message)) return;
+    if (!(await showConfirm(message, { title: '完成单据确认' }))) return;
     submitForm(true);
 }
 function createRequisitionReturnDraft() {
@@ -1182,7 +1182,8 @@ function revertDocument() {
     if (summary && typeof showConfirm === 'function') {
         return showConfirm(summary, {title: '撤销领料', okText: '撤销领料'}).then(applyDecision);
     }
-    return applyDecision(confirm(summary || (docType === 'check' ? '撤销盘点完成并重新开放录入？关联调整草稿会撤回，过账历史保留。已入账的调整须先撤销库存调整。' : '确认反提交该单据？反提交后库存将恢复。')));
+    const defaultRevertMsg = summary || (docType === 'check' ? '撤销盘点完成并重新开放录入？关联调整草稿会撤回，过账历史保留。已入账的调整须先撤销库存调整。' : '确认反提交该单据？反提交后库存将恢复。');
+    return showConfirm(defaultRevertMsg, {title: '反提交确认'}).then(applyDecision);
 }
 function showPasteModal() {
     if (document.getElementById('pasteModal')) return;

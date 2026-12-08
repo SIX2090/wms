@@ -153,7 +153,7 @@
                     <td>{{ row.updated_at.strftime('%Y-%m-%d %H:%M') if row.updated_at else '' }}</td>
                     <td>{{ row.creator.username if row.creator else '-' }}</td>
                     <td>
-                        <form method="post" action="{{ url_for('ai_material_alias_delete', id=row.id, search=search or '') }}" onsubmit="return confirm('确定删除这个AI物料别名？');">
+                        <form method="post" action="{{ url_for('ai_material_alias_delete', id=row.id, search=search or '') }}" data-wms-confirm="确定删除这个AI物料别名？" data-wms-confirm-title="删除物料别名">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-outline-danger btn-sm">删除</button>
                         </form>

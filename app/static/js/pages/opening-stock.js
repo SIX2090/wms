@@ -498,32 +498,34 @@ function deleteRow(index) {
     const label = row.material_name || row.material_code || `第 ${index + 1} 行`;
 
     if (isSaved && OPENING_DOC) {
-        const confirmed = confirm(
-            `确定删除「${label}」吗？\n该行已建账，将立即从库存中扣回，此操作不可恢复。`
-        );
-        if (!confirmed) return;
-        WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/lines/delete', {
-            line_ids: [row.line_id],
-        })
-            .then(function(data) {
-                if (data && data.status === 'success') {
-                    rows.splice(index, 1);
-                    selectedFlags.splice(index, 1);
-                    syncSelectedFlags(rows.length);
-                    renderRows();
-                    // P1-D：删行已落库成功 → 该行不该继续留在草稿里
-                    scheduleDraftSave();
-                    showToast(data.msg || '明细行已删除，库存已回冲', 'success', 4200);
-                } else {
-                    showToast((data && data.msg) || '删除失败', 'danger', 4200);
-                }
+        showConfirm(
+            `确定删除「${label}」吗？\n该行已建账，将立即从库存中扣回，此操作不可恢复。`,
+            { title: '删除已建账明细行', okText: '确认删除' }
+        ).then(function(confirmed) {
+            if (!confirmed) return;
+            WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/lines/delete', {
+                line_ids: [row.line_id],
             })
-            .catch(function(error) {
-                showToast(
-                    '删除失败：' + (error && error.message ? error.message : '未知错误'),
-                    'danger', 4200
-                );
-            });
+                .then(function(data) {
+                    if (data && data.status === 'success') {
+                        rows.splice(index, 1);
+                        selectedFlags.splice(index, 1);
+                        syncSelectedFlags(rows.length);
+                        renderRows();
+                        // P1-D：删行已落库成功 → 该行不该继续留在草稿里
+                        scheduleDraftSave();
+                        showToast(data.msg || '明细行已删除，库存已回冲', 'success', 4200);
+                    } else {
+                        showToast((data && data.msg) || '删除失败', 'danger', 4200);
+                    }
+                })
+                .catch(function(error) {
+                    showToast(
+                        '删除失败：' + (error && error.message ? error.message : '未知错误'),
+                        'danger', 4200
+                    );
+                });
+        });
         return;
     }
 
@@ -538,12 +540,12 @@ function deleteRow(index) {
 }
 
 // 顶部工具栏「删除」：清空当前录入的全部明细行（仅未保存内容；已建账记录不受影响）。
-function clearEntryRows() {
+async function clearEntryRows() {
     if (!rows.length) {
         showToast('当前没有可清空的明细行', 'info');
         return;
     }
-    if (!confirm('确定清空当前录入的全部明细行吗？（未保存的内容将丢失，已建账记录不受影响）')) return;
+    if (!(await showConfirm('确定清空当前录入的全部明细行吗？（未保存的内容将丢失，已建账记录不受影响）', { title: '清空明细行', okText: '确认清空' }))) return;
     rows = [];
     selectedFlags = [];
     renderRows();
@@ -623,12 +625,12 @@ function goToNewDoc() {
 }
 
 // 删除当前单据（物理删除 + 库存回冲，后端负责）
-function deleteCurrentDoc() {
+async function deleteCurrentDoc() {
     if (!OPENING_DOC) {
         showToast('当前是新建单据，无需删除', 'info');
         return;
     }
-    if (!confirm('确定删除单据 ' + (OPENING_DOC.doc_no || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。')) return;
+    if (!(await showConfirm('确定删除单据 ' + (OPENING_DOC.doc_no || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。', { title: '删除期初单据', okText: '确认删除' }))) return;
     WMS.api.post('/opening_stock/' + OPENING_DOC.id + '/delete')
         .then(function(data) {
             if (data && data.status === 'success') {

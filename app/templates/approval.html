@@ -169,23 +169,25 @@
 
 {% block extra_js %}
 <script>
-function approveItem(id) {
-    if (!confirm('确认通过该申请？')) return;
+async function approveItem(id) {
+    if (!(await showConfirm('确认通过该申请？', { title: '审批通过' }))) return;
     return WMS.api.postRaw(`/approval/${id}/approve`).then(res => {
         if (res && res.status === 'success') {
-            location.reload();
+            showToast('审批已通过', 'success');
+            setTimeout(() => location.reload(), 650);
         } else {
             showToast((res && res.msg) || '操作失败', 'danger');
         }
     }).catch(error => showToast('操作失败：' + error.message, 'danger'));
 }
 
-function rejectItem(id) {
-    const reason = prompt('请输入驳回原因：');
-    if (!reason) return;
-    return WMS.api.postRaw(`/approval/${id}/reject`, {remark: reason}).then(res => {
+async function rejectItem(id) {
+    const reason = await showPrompt('请输入驳回原因：', { title: '驳回申请', okText: '确认驳回' });
+    if (!reason || !String(reason).trim()) return;
+    return WMS.api.postRaw(`/approval/${id}/reject`, {remark: String(reason).trim()}).then(res => {
         if (res && res.status === 'success') {
-            location.reload();
+            showToast('已驳回', 'success');
+            setTimeout(() => location.reload(), 650);
         } else {
             showToast((res && res.msg) || '操作失败', 'danger');
         }

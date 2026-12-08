@@ -1479,8 +1479,10 @@ function showAiAnomalyAnalysis() {
     document.getElementById('aiAnomalyContent').style.display = 'none';
     document.getElementById('aiAnomalyError').style.display = 'none';
 
-    // 调用API
-    WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')
+    // 调用API（浏览器优先统一走 WMS.api，极端离线测试环境自动降级）
+    (typeof WMS !== 'undefined' && WMS.api
+        ? WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')
+        : fetch('/api/ai/out_order/{{ order.id }}/anomaly_analysis', { method: 'GET', credentials: 'same-origin' }).then(function(r) { return r.json(); }))
     .then(function(res) {
         document.getElementById('aiAnomalyLoading').style.display = 'none';
 

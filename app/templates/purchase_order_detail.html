@@ -456,10 +456,10 @@ document.addEventListener('DOMContentLoaded', function() {
     updateReceiveSelectionSummary();
 });
 
-function closePurchaseOrder(id) {
-    const reason = prompt('请输入关闭原因（可选）：');
+async function closePurchaseOrder(id) {
+    const reason = await showPrompt('请输入关闭原因（可选）：', { title: '关闭采购单', okText: '下一步' });
     if (reason === null) return;
-    showConfirm('确认关闭此采购单？关闭后不能继续入库。', { title: '关闭采购单' }).then(function(confirmed) {
+    showConfirm('确认关闭此采购单？关闭后不能继续入库。', { title: '关闭采购单', okText: '确认关闭' }).then(function(confirmed) {
         if (!confirmed) return;
         WMS.api.postRaw(`/purchase_order/${id}/close`, { reason: reason })
         .then(data => {

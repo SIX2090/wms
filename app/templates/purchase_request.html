@@ -334,8 +334,8 @@ async function approveOrder(id) {
     .catch(err => showToast('操作失败：' + err.message, 'danger', 3600));
 }
 
-function rejectOrder(id) {
-    const remark = prompt('请输入驳回原因：');
+async function rejectOrder(id) {
+    const remark = await showPrompt('请输入驳回原因：', { title: '驳回采购申请', okText: '确认驳回' });
     if (remark === null) return;
     WMS.api.postRaw(`/purchase_request/${id}/reject`, { remark: remark })
     .then(data => {

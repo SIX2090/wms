@@ -163,6 +163,10 @@ function confirmDialog(message, options) {
 
     if (!overlay || !titleNode || !messageNode || !okBtn || !cancelBtn ||
             (options.input && !document.getElementById('cbPromptInput'))) {
+        if (options.alertOnly) {
+            if (typeof toast === 'function') toast(message, options.type || 'info', 4000);
+            return Promise.resolve(true);
+        }
         return Promise.resolve(options.input ? window.prompt(message, options.defaultValue || '') : window.confirm(message));
     }
 
@@ -198,10 +202,12 @@ function showNextConfirm() {
     activeConfirm = confirmQueue.shift();
     const message = activeConfirm.message;
     const options = activeConfirm.options || {};
-    titleNode.textContent = options.title || '请确认操作';
+    titleNode.textContent = options.title || (options.alertOnly ? '提示信息' : '请确认操作');
     messageNode.textContent = message;
-    okBtn.textContent = options.okText || '确认';
+    messageNode.style.whiteSpace = 'pre-line';
+    okBtn.textContent = options.okText || (options.alertOnly ? '我知道了' : '确认');
     cancelBtn.textContent = options.cancelText || '取消';
+    cancelBtn.hidden = !!options.alertOnly;
     const field = document.getElementById('cbPromptField');
     const input = document.getElementById('cbPromptInput');
     if (field) field.hidden = !options.input;
@@ -209,8 +215,8 @@ function showNextConfirm() {
     overlay.classList.add('show');
     overlay.setAttribute('aria-hidden', 'false');
     confirmResolver = activeConfirm.resolve;
-    // Default to cancellation for destructive confirmations; prompts focus their input.
-    (options.input && input ? input : cancelBtn).focus();
+    // Default to cancellation for destructive confirmations; prompts focus their input; alertOnly focuses ok.
+    (options.input && input ? input : (options.alertOnly ? okBtn : cancelBtn)).focus();
 }
 
 function resolveConfirm(result) {
@@ -237,6 +243,10 @@ function resolveConfirm(result) {
 
 function promptDialog(message, options) {
     return confirmDialog(message, Object.assign({}, options, {input: true}));
+}
+
+function alertDialog(message, options) {
+    return confirmDialog(message, Object.assign({}, options, {alertOnly: true}));
 }
 
 function initDialogEvents() {
@@ -275,6 +285,83 @@ function initDialogEvents() {
 window.WMS = window.WMS || {};
 window.WMS.confirm = confirmDialog;
 window.WMS.prompt = promptDialog;
+window.WMS.alert = alertDialog;
+
+// 统一按钮防连点 Loading 态工具（异步请求期间禁用按钮并显示微调加载动画，结束自动恢复）
+function withButtonLoading(button, taskFn, loadingText) {
+    if (typeof taskFn !== 'function') return Promise.resolve();
+    if (!button || button.disabled || button.dataset.wmsLoading === '1') {
+        return button && button.disabled ? Promise.resolve() : Promise.resolve().then(taskFn);
+    }
+    var origHtml = button.innerHTML;
+    var origWidth = button.style.minWidth;
+    try {
+        var rect = button.getBoundingClientRect();
+        if (rect && rect.width > 0) button.style.minWidth = Math.ceil(rect.width) + 'px';
+    } catch (_e) {}
+    button.dataset.wmsLoading = '1';
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' +
+        escapeHtml(loadingText || '处理中...');
+    return Promise.resolve().then(taskFn).finally(function() {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        delete button.dataset.wmsLoading;
+        button.innerHTML = origHtml;
+        button.style.minWidth = origWidth || '';
+    });
+}
+window.WMS.withButtonLoading = withButtonLoading;
+
+// 声明式 data-wms-confirm 表单/按钮全局拦截 + 表单提交防连点守卫
+function initDeclarativeConfirmAndSubmitGuard() {
+    if (document._wmsDeclarativeConfirmBound) return;
+    document._wmsDeclarativeConfirmBound = true;
+
+    document.addEventListener('submit', function(event) {
+        var form = event.target;
+        if (!form || form.tagName !== 'FORM') return;
+        var submitter = event.submitter || null;
+        var msg = (submitter && submitter.getAttribute('data-wms-confirm')) || form.getAttribute('data-wms-confirm');
+        if (msg && form.dataset.wmsConfirmed !== '1') {
+            event.preventDefault();
+            showConfirm(msg, {
+                title: (submitter && submitter.getAttribute('data-wms-confirm-title')) || form.getAttribute('data-wms-confirm-title') || '请确认操作'
+            }).then(function(ok) {
+                if (!ok) return;
+                form.dataset.wmsConfirmed = '1';
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit(submitter || undefined);
+                } else {
+                    form.submit();
+                }
+            });
+            return;
+        }
+        delete form.dataset.wmsConfirmed;
+        // 非 GET 且非标记免锁定的普通同步提交表单：临时锁定提交按钮防连点
+        var method = String(form.getAttribute('method') || 'get').toLowerCase();
+        if (method === 'post' && !form.hasAttribute('data-wms-no-submit-lock')) {
+            var btn = submitter || form.querySelector('button[type="submit"]:not(:disabled)');
+            if (btn && btn.dataset.wmsLoading !== '1') {
+                btn.dataset.wmsLoading = '1';
+                btn.disabled = true;
+                btn.setAttribute('aria-busy', 'true');
+                setTimeout(function() {
+                    if (btn.isConnected && btn.dataset.wmsLoading === '1') {
+                        btn.disabled = false;
+                        btn.removeAttribute('aria-busy');
+                        delete btn.dataset.wmsLoading;
+                    }
+                }, 12000);
+            }
+        }
+    }, true);
+}
+if (typeof document !== 'undefined') {
+    initDeclarativeConfirmAndSubmitGuard();
+}
 
 // 兼容旧接口
 function showToast(message, type, duration) {
@@ -283,6 +370,14 @@ function showToast(message, type, duration) {
 
 function showConfirm(message, options) {
     return confirmDialog(message, options);
+}
+
+function showPrompt(message, options) {
+    return promptDialog(message, options);
+}
+
+function showAlert(message, options) {
+    return alertDialog(message, options);
 }
 
 // 嵌入参数处理：iframe 内页面不得再次创建标签工作区。
@@ -1781,25 +1876,22 @@ function runWmsDeleteAction(action, failureMessage) {
 function batchDelete(url, tableId) {
     var checkedItems = document.querySelectorAll('#' + tableId + ' .check-item:checked');
     if (checkedItems.length === 0) {
-        // 用 toast 替代 alert,体验更一致(列表页必定加载了 base.html 的 cbToastStack)
-        if (typeof window.showToast === 'function') {
-            window.showToast('请选择要删除的项', 'warning');
-        } else {
-            alert('请选择要删除的项'); // allow-alert: 整页未加载 app.js 时的极端 fallback
-        }
+        showToast('请选择要删除的项', 'warning');
         return;
     }
     var ids = Array.from(checkedItems).map(function(item) { return item.value; });
-    return runWmsDeleteAction(function(navigate) {
-        if (!confirm('确定要删除选中的 ' + ids.length + ' 项吗？')) return;
-        return postJsonForAction(url, { ids: ids }).then(function(res) {
-            if (res.status === 'success') {
-                navigate(function() { location.reload(); });
-            } else {
-                showToast(res.msg || '操作失败', 'danger');
-            }
-        });
-    }, '操作失败');
+    return showConfirm('确定要删除选中的 ' + ids.length + ' 项吗？', { title: '批量删除确认', okText: '确认删除' }).then(function(ok) {
+        if (!ok) return;
+        return runWmsDeleteAction(function(navigate) {
+            return postJsonForAction(url, { ids: ids }).then(function(res) {
+                if (res.status === 'success') {
+                    navigate(function() { location.reload(); });
+                } else {
+                    showToast(res.msg || '操作失败', 'danger');
+                }
+            });
+        }, '操作失败');
+    });
 }
 
 function setupColumnResizeClickGuard() {
@@ -2860,18 +2952,19 @@ function showDocumentSearchModal(module) {
         return showDocumentSearchModal.entryGeneration === entryGeneration;
     }
     if (!window.bootstrap) {
-        var keyword = prompt('请输入单号、客户、供应商、用途、物料编码、物料名称或规格');
-        if (keyword === null) return;
-        fetchDocumentNavigation(module, keyword).then(function(data) {
-            if (!isCurrentEntry()) return;
-            if (!data.list.length) {
-                showToast('未找到匹配单据', 'warning');
-                return;
-            }
-            openDocumentById(module, data.list[0].id, data.list[0]);
-        }).catch(function(error) {
-            if (!isCurrentEntry()) return;
-            showToast(error.message || '查找单据失败', 'danger', 3600);
+        showPrompt('请输入单号、客户、供应商、用途、物料编码、物料名称或规格', { title: '查找单据', okText: '查找' }).then(function(keyword) {
+            if (keyword === null) return;
+            return fetchDocumentNavigation(module, keyword).then(function(data) {
+                if (!isCurrentEntry()) return;
+                if (!data.list.length) {
+                    showToast('未找到匹配单据', 'warning');
+                    return;
+                }
+                openDocumentById(module, data.list[0].id, data.list[0]);
+            }).catch(function(error) {
+                if (!isCurrentEntry()) return;
+                showToast(error.message || '查找单据失败', 'danger', 3600);
+            });
         });
         return;
     }

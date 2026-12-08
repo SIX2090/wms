@@ -182,6 +182,9 @@
             }
             // 非 2xx
             if (!response.ok) {
+                if (raw === 'response' && options.allowHttpError) {
+                    return response;
+                }
                 return response.json().catch(function() {
                     throw {
                         status: response.status,

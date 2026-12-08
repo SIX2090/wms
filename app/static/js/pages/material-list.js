@@ -360,12 +360,12 @@ function requestMaterialDeletePassword() {
 
 // 2026-09-25：物料停用 / 启用。停用只挡「新建单据时能否选到」，历史单据、
 // 库存与报表不受影响——确认文案必须讲清这一点，否则用户不敢点。
-function toggleMaterialStatus(id, status) {
+async function toggleMaterialStatus(id, status) {
     var label = status === 'inactive' ? '停用' : '启用';
     var tip = status === 'inactive'
         ? '停用后：新建单据不能再选到这个物料；\n已录入的历史单据、库存数量、台账与报表都不受影响。'
         : '启用后：新建单据可以重新选到这个物料。';
-    if (!confirm('确定' + label + '这个物料吗？\n\n' + tip)) return;
+    if (!(await showConfirm('确定' + label + '这个物料吗？\n\n' + tip, { title: label + '物料' }))) return;
     WMS.api.postRaw('/material/' + id + '/set_status', {status: status}).then(function (r) {
         if (r && r.status === 'success') {
             window.location.reload();
@@ -973,9 +973,9 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     // 编辑物料 - 删除一张档案图片
-    window.deleteEditMaterialImage = function(imageId) {
+    window.deleteEditMaterialImage = async function(imageId) {
         if (isWmsMasterEditPending()) return;
-        if (!confirm('确定删除这张物料图片吗？')) return;
+        if (!(await showConfirm('确定删除这张物料图片吗？', { title: '删除物料图片', okText: '确认删除' }))) return;
         var editId = document.getElementById('edit_id').value;
         var context = getEditMaterialContext(editId);
         if (!context) return;

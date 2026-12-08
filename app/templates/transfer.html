@@ -248,9 +248,9 @@ $(document).ready(function() {
     });
 
     // 删除
-    $('.delBtn').click(function() {
-        if (!confirm('确定要删除该调拨单吗？')) return;
+    $('.delBtn').click(async function() {
         var id = $(this).data('id');
+        if (!(await showConfirm('确定要删除该调拨单吗？', { title: '删除调拨单', okText: '确认删除' }))) return;
         WMS.api.postRaw('/transfer/' + id + '/delete').then(function(res) {
             if (res.status === 'success') {
                 location.reload();
@@ -315,7 +315,7 @@ $(document).ready(function() {
         button.dataset.revertPending = '1';
         button.disabled = true;
         try {
-            if (!confirm('确认反提交该调拨单？反提交后库存将恢复到调拨前。')) return;
+            if (!(await showConfirm('确认反提交该调拨单？反提交后库存将恢复到调拨前。', { title: '反提交调拨单' }))) return;
             var res = await WMS.api.postRaw('/transfer/' + id + '/revert');
             if (res.status === 'success') {
                 showToast(res.msg || '反提交成功', 'success');
@@ -344,7 +344,7 @@ $(document).ready(function() {
             return;
         }
         return runWmsDeleteAction(async function(navigate) {
-            if (!confirm('确定要删除选中的 ' + ids.length + ' 条记录吗？')) return;
+            if (!(await showConfirm('确定要删除选中的 ' + ids.length + ' 条记录吗？', { title: '批量删除调拨单', okText: '确认删除' }))) return;
             const res = await WMS.api.postRaw('/transfer/batch_delete', {ids: ids});
             if (res.status === 'success') {
                 const hasSkipped = res.skipped && res.skipped.length > 0;

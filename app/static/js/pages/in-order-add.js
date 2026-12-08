@@ -605,11 +605,12 @@ function handleOtherOrderToolbar(action, ev) {
             deleteOrderFromPage();
             return;
         }
-        if (confirm('确定删除当前单据吗？')) {
+        showConfirm('确定删除当前单据吗？', { title: '删除入库单', okText: '确认删除' }).then(function(confirmed) {
+            if (!confirmed) return;
             WMS.api.post('/in_order/' + orderId + '/delete', {})
                 .then(function() { location.href = receiptPage.returnListUrl; })
                 .catch(function(err) { showToast('删除失败：' + ((err && err.msg) || '未知错误'), 'danger'); });
-        }
+        });
         return;
     }
     if (action === 'print') {
@@ -739,7 +740,7 @@ function markRowError(row, selector) {
     }
 }
 
-function submitForm(saveAndNew = false, completeAfterSave = false) {
+async function submitForm(saveAndNew = false, completeAfterSave = false) {
     if (inOrderSubmitting) return;
     const rows = Array.from(document.querySelectorAll('#materialTableBody tr'));
     clearInOrderValidation();
@@ -858,7 +859,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         return;
     }
 
-    if (largeQtyCount > 0 && !confirm('有 ' + largeQtyCount + ' 行物料数量超过 10000，是否确认提交？')) {
+    if (largeQtyCount > 0 && !(await showConfirm('有 ' + largeQtyCount + ' 行物料数量超过 10000，是否确认提交？', { title: '大数量确认' }))) {
         return;
     }
 

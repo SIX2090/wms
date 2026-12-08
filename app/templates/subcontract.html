@@ -256,7 +256,8 @@ batchDeleteBtn.addEventListener('click', function() {
         return;
     }
 
-    if (confirm('确定要删除选中的 ' + checkedItems.length + ' 个委外加工单吗？')) {
+    showConfirm('确定要删除选中的 ' + checkedItems.length + ' 个委外加工单吗？', { title: '批量删除确认', okText: '确认删除' }).then(function(confirmed) {
+        if (!confirmed) return;
         var ids = [];
         checkedItems.forEach(function(item) {
             ids.push(item.value);
@@ -265,70 +266,76 @@ batchDeleteBtn.addEventListener('click', function() {
         WMS.api.postRaw('{{ url_for('batch_delete_subcontract') }}', {ids: ids})
         .then(data => {
             if (data.status === 'success') {
-                alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                location.reload();
+                showToast('删除成功', 'success');
+                setTimeout(function() { location.reload(); }, 650);
             } else {
                 showToast('删除失败: ' + data.msg, 'danger');
             }
         }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-    }
+    });
 });
 }
 
 // 新增委外加工单
 document.getElementById('submitAdd').addEventListener('click', function() {
+    var btn = this;
     var form = document.getElementById('addForm');
     var formData = new FormData(form);
 
-    WMS.api.postRaw('{{ url_for('add_subcontract') }}', formData)
-    .then(data => {
-        if (data.status === 'success') {
-            alert('新增成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-            location.reload();
-        } else {
-            showToast('新增失败: ' + data.msg, 'danger');
-        }
-    }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    WMS.withButtonLoading(btn, function() {
+        return WMS.api.postRaw('{{ url_for('add_subcontract') }}', formData)
+        .then(data => {
+            if (data.status === 'success') {
+                showToast('新增成功', 'success');
+                setTimeout(function() { location.reload(); }, 650);
+            } else {
+                showToast('新增失败: ' + data.msg, 'danger');
+            }
+        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+    }, '保存中...');
 });
 
 // 删除委外加工单
 var deleteButtons = document.querySelectorAll('.delete-btn');
 deleteButtons.forEach(function(button) {
     button.addEventListener('click', function() {
-        if (confirm('确定要删除吗？')) {
-            var id = this.getAttribute('data-id');
+        var id = this.getAttribute('data-id');
+        showConfirm('确定要删除该委外加工单吗？', { title: '删除委外加工单', okText: '确认删除' }).then(function(confirmed) {
+            if (!confirmed) return;
             WMS.api.postRaw('{{ url_for('delete_subcontract', id=0) }}'.replace('0', id))
             .then(data => {
                 if (data.status === 'success') {
-                    alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                    location.reload();
+                    showToast('删除成功', 'success');
+                    setTimeout(function() { location.reload(); }, 650);
                 } else {
                     showToast('删除失败: ' + data.msg, 'danger');
                 }
             }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
-        }
+        });
     });
 });
 
 var revertButtons = document.querySelectorAll('.revert-btn');
 revertButtons.forEach(function(button) {
     button.addEventListener('click', function() {
-        if (!confirm('确认反提交该委外加工单？')) return;
         var id = this.getAttribute('data-id');
-        WMS.api.postRaw('/subcontract/' + id + '/revert')
-        .then(data => {
-            if (data.status === 'success') {
-                alert(data.msg || '反提交成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                location.reload();
-            } else {
-                showToast('反提交失败: ' + data.msg, 'danger');
-            }
-        }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+        showConfirm('确认反提交该委外加工单？', { title: '反提交委外加工单' }).then(function(confirmed) {
+            if (!confirmed) return;
+            WMS.api.postRaw('/subcontract/' + id + '/revert')
+            .then(data => {
+                if (data.status === 'success') {
+                    showToast(data.msg || '反提交成功', 'success');
+                    setTimeout(function() { location.reload(); }, 650);
+                } else {
+                    showToast('反提交失败: ' + data.msg, 'danger');
+                }
+            }).catch(function(error) { showToast('操作失败：' + error.message, 'danger'); });
+        });
     });
 });
 
 // 批量操作（开始/完成/取消）
-function batchAction(action) {
+async function batchAction(action) {
     var checkedItems = document.querySelectorAll('.itemCheck:checked');
     if (checkedItems.length === 0) {
         showToast('请选择要操作的记录', 'danger');
@@ -336,7 +343,7 @@ function batchAction(action) {
     }
 
     var actionText = action === 'processing' ? '开始加工' : action === 'completed' ? '完成' : '取消';
-    if (!confirm('确定要批量' + actionText + '选中的 ' + checkedItems.length + ' 条记录吗？')) {
+    if (!(await showConfirm('确定要批量' + actionText + '选中的 ' + checkedItems.length + ' 条记录吗？', { title: '批量' + actionText }))) {
         return;
     }
 
@@ -354,8 +361,8 @@ function batchAction(action) {
     WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
     .then(data => {
         if (data.status === 'success') {
-            alert('操作成功，共处理 ' + data.count + ' 条记录'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-            location.reload();
+            showToast('操作成功，共处理 ' + data.count + ' 条记录', 'success');
+            setTimeout(function() { location.reload(); }, 650);
         } else {
             showToast('操作失败: ' + data.msg, 'danger');
         }
@@ -382,7 +389,7 @@ async function submitDocumentImport(formId, fileId) {
         .then(function(data) {
             if (data.status === 'success') {
                 refreshing = true;
-                alert(data.msg || '导入成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                showToast(data.msg || '导入成功', 'success');
                 setTimeout(function(){ location.reload(); }, 900);
             } else {
                 showToast('导入失败: ' + (data.msg || '未知错误'), 'danger');

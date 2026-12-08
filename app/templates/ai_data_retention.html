@@ -187,7 +187,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 执行清理
     executeBtn.addEventListener('click', async function() {
-        if (!confirm('确定要执行清理吗？此操作不可撤销。已生成或关联业务单据的记录受保护，不会被删除。')) {
+        if (!(await showConfirm('确定要执行清理吗？此操作不可撤销。已生成或关联业务单据的记录受保护，不会被删除。', { title: '执行数据清理', okText: '确认清理' }))) {
             return;
         }
         

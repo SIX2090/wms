@@ -129,10 +129,10 @@
 // 执行期间按钮置灰，防连点重复提交。统一走 WMS.api（业务 JS 禁原生 fetch）。
 var OPENING_STOCK_PURGE_PHRASE = '清空全部期初库存';
 
-function deleteAllOpeningStock() {
+async function deleteAllOpeningStock() {
     if (!window.WMS || !WMS.api) return;
-    if (!confirm('【危险操作】确定删除全部期初库存吗？\n将删除所有期初明细行与单据，并把已入账的期初数量从库存中全部扣回。\n此操作不可恢复！')) return;
-    var phrase = prompt('请输入确认短语「' + OPENING_STOCK_PURGE_PHRASE + '」以继续\n（必须完全一致，此操作不可恢复）');
+    if (!(await showConfirm('【危险操作】确定删除全部期初库存吗？\n将删除所有期初明细行与单据，并把已入账的期初数量从库存中全部扣回。\n此操作不可恢复！', { title: '清空全部期初库存', okText: '继续确认' }))) return;
+    var phrase = await showPrompt('请输入确认短语「' + OPENING_STOCK_PURGE_PHRASE + '」以继续\n（必须完全一致，此操作不可恢复）', { title: '请输入确认短语', okText: '确认清空' });
     if (phrase === null) return;
     if (phrase.trim() !== OPENING_STOCK_PURGE_PHRASE) {
         showToast('确认短语不正确，已取消操作', 'warning', 3600);
@@ -157,9 +157,9 @@ function deleteAllOpeningStock() {
 }
 
 // 删除单张单据（物理删除 + 库存回冲，后端负责）
-function deleteDoc(id, docNo) {
+async function deleteDoc(id, docNo) {
     if (!window.WMS || !WMS.api) return;
-    if (!confirm('确定删除单据 ' + (docNo || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。')) return;
+    if (!(await showConfirm('确定删除单据 ' + (docNo || '') + ' 吗？\n该单所有明细的期初数量将从库存中扣回，此操作不可恢复。', { title: '删除期初单据', okText: '确认删除' }))) return;
     WMS.api.post('/opening_stock/' + id + '/delete')
         .then(function(data) {
             if (data && data.status === 'success') {

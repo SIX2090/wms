@@ -69,7 +69,11 @@
         }
         document.addEventListener('DOMContentLoaded', function () {
             var sel = document.getElementById('templateSelect');
-            WMS.api.getRaw('/out_order_print_templates.json')
+            WMS.api.getResponse('/out_order_print_templates.json', { allowHttpError: true })
+                .then(function (r) {
+                    if (!r.ok) throw new Error('模板列表加载失败');
+                    return r.json();
+                })
                 .then(function (res) {
                     if (res.status === 'success' && res.templates) {
                         res.templates.forEach(function (t) {

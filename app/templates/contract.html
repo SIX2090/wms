@@ -424,8 +424,8 @@ function submitEdit() {
     .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
 }
 
-function deleteContract(id) {
-    if (!confirm('确定要删除这个合同吗？若已被业务单据引用将无法删除。')) return;
+async function deleteContract(id) {
+    if (!(await showConfirm('确定要删除这个合同吗？若已被业务单据引用将无法删除。', { title: '删除合同', okText: '确认删除' }))) return;
     WMS.api.postRaw('/contract/' + id + '/delete')
     .then(data => {
         if (data.status === 'success') {
@@ -439,13 +439,13 @@ function deleteContract(id) {
     .catch(err => showToast('删除失败：' + err.message, 'danger', 3600));
 }
 
-function deleteSelectedContracts() {
+async function deleteSelectedContracts() {
     const ids = Array.from(document.querySelectorAll('.check-item:checked')).map(cb => parseInt(cb.value));
     if (!ids.length) {
         showToast('请先勾选要删除的合同', 'warning', 3000);
         return;
     }
-    if (!confirm('确定要删除选中的 ' + ids.length + ' 个合同吗？')) return;
+    if (!(await showConfirm('确定要删除选中的 ' + ids.length + ' 个合同吗？', { title: '批量删除合同', okText: '确认删除' }))) return;
     WMS.api.postRaw('/contract/delete', {ids: ids})
     .then(data => {
         if (data.status === 'success') {

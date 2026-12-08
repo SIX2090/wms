@@ -516,8 +516,8 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
     onResult: function(data) {
         if (data && data.status === 'success') {
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
-            alert('新增成功'); // allow-alert: 刷新前保留人工关闭，避免结果一闪而过
-            location.reload();
+            showToast('新增成功', 'success');
+            setTimeout(function() { location.reload(); }, 650);
         } else {
             showToast('新增失败: ' + ((data && data.msg) || '未知错误'), 'danger');
         }
@@ -567,12 +567,12 @@ function completeIssue(id, button) {
     });
 }
 
-function revertIssue(id) {
-    if (!confirm('确认反提交该委外发料单？反提交后库存将恢复。')) return;
+async function revertIssue(id) {
+    if (!(await showConfirm('确认反提交该委外发料单？反提交后库存将恢复。', { title: '反提交委外发料单' }))) return;
     WMS.api.postRaw('/subcontract/issue/' + id + '/revert').then(function(data) {
         if (data && data.status === 'success') {
-            alert(data.msg || '反提交成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-            location.reload();
+            showToast(data.msg || '反提交成功', 'success');
+            setTimeout(function() { location.reload(); }, 650);
         } else {
             showToast('反提交失败: ' + ((data && data.msg) || '未知错误'), 'danger');
         }
@@ -580,12 +580,12 @@ function revertIssue(id) {
 }
 
 // 删除发料单
-function deleteIssue(id) {
-    if (!confirm('确定要删除此发料单吗？库存将恢复。')) return;
+async function deleteIssue(id) {
+    if (!(await showConfirm('确定要删除此发料单吗？库存将恢复。', { title: '删除委外发料单', okText: '确认删除' }))) return;
     WMS.api.postRaw('/subcontract/issue/delete/' + id).then(function(data) {
         if (data && data.status === 'success') {
-            alert('删除成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-            location.reload();
+            showToast('删除成功', 'success');
+            setTimeout(function() { location.reload(); }, 650);
         } else {
             showToast('删除失败: ' + ((data && data.msg) || '未知错误'), 'danger');
         }
@@ -613,7 +613,7 @@ async function submitDocumentImport(formId, fileId) {
         .then(function(data) {
             if (data && data.status === 'success') {
                 refreshing = true;
-                alert(data.msg || '导入成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
+                showToast(data.msg || '导入成功', 'success');
                 setTimeout(function(){ location.reload(); }, 900);
             } else {
                 showToast('导入失败: ' + ((data && data.msg) || '未知错误'), 'danger');

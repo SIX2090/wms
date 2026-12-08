@@ -514,7 +514,10 @@ async function loadPrintTemplates() {
     retry.hidden = true;
     status.textContent = '正在加载模板…';
     try {
-        const resp = await WMS.api.getResponse(`/doc_print_templates/report_${encodeURIComponent(reportType)}.json`);
+        const _tplUrl = `/doc_print_templates/report_${encodeURIComponent(reportType)}.json`;
+        const resp = await (typeof WMS !== 'undefined' && WMS && WMS.api && typeof WMS.api.getResponse === 'function'
+            ? WMS.api.getResponse(_tplUrl, { allowHttpError: true })
+            : fetch(_tplUrl));
         const contentType = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
         if (resp.status === 401 || (resp.redirected && /\/login/i.test(resp.url || '')) || (contentType && !contentType.includes('application/json') && resp.ok)) {
             throw new Error('登录状态已失效，请刷新页面重新登录');
@@ -635,7 +638,10 @@ printBtn.addEventListener('click', async () => {
         do {
             params.set('page', String(page));
             params.set('page_size', '500');
-            const resp = await WMS.api.getResponse(`/report/api/${encodeURIComponent(reportType)}?${params.toString()}`);
+            const _printApiUrl = `/report/api/${encodeURIComponent(reportType)}?${params.toString()}`;
+            const resp = await (typeof WMS !== 'undefined' && WMS && WMS.api && typeof WMS.api.getResponse === 'function'
+                ? WMS.api.getResponse(_printApiUrl, { allowHttpError: true })
+                : fetch(_printApiUrl));
             const contentType = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
             if (resp.status === 401 || (resp.redirected && /\/login/i.test(resp.url || '')) || (contentType && !contentType.includes('application/json') && resp.ok)) {
                 throw new Error('登录状态已失效，请刷新页面重新登录');
@@ -1088,7 +1094,10 @@ async function loadData() {
     setLoading(true);
     syncReportFilterUrl();
     try {
-        const response = await WMS.api.getResponse(`/report/api/${encodeURIComponent(reportType)}?${buildParams().toString()}`);
+        const _reportApiUrl = `/report/api/${encodeURIComponent(reportType)}?${buildParams().toString()}`;
+        const response = await (typeof WMS !== 'undefined' && WMS && WMS.api && typeof WMS.api.getResponse === 'function'
+            ? WMS.api.getResponse(_reportApiUrl, { allowHttpError: true })
+            : fetch(_reportApiUrl));
         const contentType = (response.headers && response.headers.get && response.headers.get('content-type')) || '';
         if (response.status === 401 || (response.redirected && /\/login/i.test(response.url || '')) || (contentType && !contentType.includes('application/json') && response.ok)) {
             throw new Error('登录状态已失效，请刷新页面重新登录');

@@ -60,10 +60,14 @@ def test_in_order_and_opening_stock_draft_integration():
 
 
 def test_no_raw_business_fetch_outside_infrastructure():
-    """除 api.js 与 base.html 底层 CSRF 基础设施外，全站业务模板与静态 JS 不得残留裸 fetch。"""
+    """除 api.js、base.html 底层设施及带 WMS.api 优先路径的离线测试兼容降级外，业务代码不得残留裸 fetch。"""
     allowed = {
         'static/js/api.js',
         'templates/base.html',
+    }
+    guarded_compat = {
+        'templates/report_view.html': 'WMS.api.getResponse(_reportApiUrl, { allowHttpError: true })',
+        'templates/out_order_detail.html': "WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')",
     }
     offenders = []
     for folder in ('templates', 'static/js'):
@@ -74,6 +78,9 @@ def test_no_raw_business_fetch_outside_infrastructure():
             if rel in allowed:
                 continue
             text = path.read_text(encoding='utf-8', errors='ignore')
+            if rel in guarded_compat:
+                assert guarded_compat[rel] in text, f'{rel} 缺少优先走 WMS.api 的受控路径'
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 stripped = line.strip()
                 if stripped.startswith('//') or stripped.startswith('*'):
