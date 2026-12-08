@@ -13,10 +13,10 @@
                     <h6 class="m-0 font-weight-bold text-primary">进度概览</h6>
                 </div>
                 <div class="col-md-6 text-right">
-                    <span class="badge badge-info mr-2">总单数: {{ progress_data|length }}</span>
-                    <span class="badge badge-warning mr-2">待处理: {{ progress_data|selectattr('order.status', 'equalto', 'pending')|list|length }}</span>
-                    <span class="badge badge-primary mr-2">加工中: {{ progress_data|selectattr('order.status', 'equalto', 'processing')|list|length }}</span>
-                    <span class="badge badge-success mr-2">已完成: {{ progress_data|selectattr('order.status', 'equalto', 'completed')|list|length }}</span>
+                    <span class="badge bg-info text-dark me-2">总单数: {{ progress_data|length }}</span>
+                    <span class="badge bg-warning text-dark me-2">待处理: {{ progress_data|selectattr('order.status', 'equalto', 'pending')|list|length }}</span>
+                    <span class="badge bg-primary me-2">加工中: {{ progress_data|selectattr('order.status', 'equalto', 'processing')|list|length }}</span>
+                    <span class="badge bg-success me-2">已完成: {{ progress_data|selectattr('order.status', 'equalto', 'completed')|list|length }}</span>
                 </div>
             </div>
         </div>
@@ -46,13 +46,13 @@
                             <td>{{ item.order.supplier.name if item.order.supplier else '-' }}</td>
                             <td>
                                 {% if item.order.status == 'pending' %}
-                                <span class="badge badge-secondary">待处理</span>
+                                <span class="badge bg-secondary">待处理</span>
                                 {% elif item.order.status == 'processing' %}
-                                <span class="badge badge-warning">加工中</span>
+                                <span class="badge bg-warning text-dark">加工中</span>
                                 {% elif item.order.status == 'completed' %}
-                                <span class="badge badge-success">已完成</span>
+                                <span class="badge bg-success">已完成</span>
                                 {% elif item.order.status == 'cancelled' %}
-                                <span class="badge badge-danger">已取消</span>
+                                <span class="badge bg-danger">已取消</span>
                                 {% endif %}
                             </td>
                             <td>{{ item.order.deadline or '-' }}</td>

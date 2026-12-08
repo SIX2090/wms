@@ -113,9 +113,9 @@
                             <td>{{ receive.total_scrap }}</td>
                             <td>
                                 {% if receive.status == 'pending' %}
-                                <span class="badge badge-warning">待入库</span>
+                                <span class="badge bg-warning text-dark">待入库</span>
                                 {% elif receive.status == 'completed' %}
-                                <span class="badge badge-success">已入库</span>
+                                <span class="badge bg-success">已入库</span>
                                 {% endif %}
                             </td>
                             <td>{{ receive.operator.username if receive.operator else '' }}</td>

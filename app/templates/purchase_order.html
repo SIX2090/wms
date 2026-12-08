@@ -229,6 +229,55 @@
                 </tbody>
             </table>
         </div>
+        {% if pagination is defined %}
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 px-2 pb-2">
+            <div class="text-muted small">
+                共 {{ pagination.total }} 条，第 {{ pagination.page }} / {{ pagination.pages or 1 }} 页
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="small text-muted mb-0" for="poPerPageSelect">每页</label>
+                <select id="poPerPageSelect" class="form-select form-select-sm" style="width:auto;" onchange="const u=new URL(window.location.href);u.searchParams.set('per_page',this.value);u.searchParams.set('page','1');window.location.href=u.toString();">
+                    {% for sz in [10, 20, 50, 100, 200] %}
+                    <option value="{{ sz }}" {% if per_page == sz %}selected{% endif %}>{{ sz }} 条</option>
+                    {% endfor %}
+                </select>
+                {% if pagination.pages > 1 %}
+                <nav aria-label="采购单分页导航">
+                    <ul class="pagination pagination-sm mb-0 flex-wrap">
+                        {% set _po_q = {'view': 'list', 'sort': sort_by, 'order': sort_order, 'per_page': per_page, 'status': filters.status, 'supplier_id': filters.supplier_id, 'search': filters.search, 'date_start': filters.date_start, 'date_end': filters.date_end, 'contract_no': filters.contract_no or '', 'project_name': filters.project_name or '', 'embedded': request.args.get('embedded')} %}
+                        <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}">
+                            {% if pagination.has_prev %}
+                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.prev_num, **_po_q) }}">上一页</a>
+                            {% else %}
+                            <span class="page-link">上一页</span>
+                            {% endif %}
+                        </li>
+                        {% for page_num in pagination.iter_pages(left_edge=2, left_current=2, right_current=2, right_edge=2) %}
+                            {% if page_num %}
+                            <li class="page-item {% if page_num == pagination.page %}active{% endif %}">
+                                {% if page_num == pagination.page %}
+                                <span class="page-link">{{ page_num }}</span>
+                                {% else %}
+                                <a class="page-link" href="{{ url_for('purchase_order_list', page=page_num, **_po_q) }}">{{ page_num }}</a>
+                                {% endif %}
+                            </li>
+                            {% else %}
+                            <li class="page-item disabled"><span class="page-link">…</span></li>
+                            {% endif %}
+                        {% endfor %}
+                        <li class="page-item {% if not pagination.has_next %}disabled{% endif %}">
+                            {% if pagination.has_next %}
+                            <a class="page-link" href="{{ url_for('purchase_order_list', page=pagination.next_num, **_po_q) }}">下一页</a>
+                            {% else %}
+                            <span class="page-link">下一页</span>
+                            {% endif %}
+                        </li>
+                    </ul>
+                </nav>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

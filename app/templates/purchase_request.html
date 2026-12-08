@@ -104,7 +104,7 @@
                         {% if order.urgency == 'normal' %}
                         <span class="badge bg-info">普通</span>
                         {% elif order.urgency == 'urgent' %}
-                        <span class="badge bg-warning">紧急</span>
+                        <span class="badge bg-warning text-dark">紧急</span>
                         {% elif order.urgency == 'emergency' %}
                         <span class="badge bg-danger">特急</span>
                         {% else %}
@@ -133,7 +133,7 @@
                     <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
                     <td>
                         {% if order.status == 'pending' %}
-                        <span class="badge bg-warning">待审批</span>
+                        <span class="badge bg-warning text-dark">待审批</span>
                         {% elif order.status == 'approved' %}
                         <span class="badge bg-info">已审批</span>
                         {% elif order.status == 'rejected' %}

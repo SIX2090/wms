@@ -251,7 +251,7 @@
                             {% if material.status == 'low' %}
                             <span class="badge bg-danger">{{ material.status_label }}</span>
                             {% elif material.status == 'danger' %}
-                            <span class="badge bg-warning">{{ material.status_label }}</span>
+                            <span class="badge bg-warning text-dark">{{ material.status_label }}</span>
                             {% elif material.status == 'disabled' %}
                             <span class="badge bg-secondary">未启用预警</span>
                             {% else %}

@@ -43,7 +43,7 @@
                     <option value="">请选择仓库</option>
                     <option value="0" {% if filters.warehouse_id == 0 %}selected{% endif %}>全部仓库（逐仓汇总）</option>
                     {% for w in warehouses %}
-                    <option value="{{ w.id }}" {% if filters.warehouse_id == w.id or (not filters.warehouse_id and default_warehouse and default_warehouse.id == w.id) %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
+                    <option value="{{ w.id }}" {% if filters.warehouse_id == w.id or (filters.warehouse_id is none and default_warehouse and default_warehouse.id == w.id) %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
                     {% endfor %}
                 </select>
             </div>

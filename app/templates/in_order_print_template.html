@@ -340,9 +340,11 @@ G12: 收货：（起点对齐"单价"列，G:I 合并留签字空间）</code></
         });
 
         function resetForm() {
-            document.getElementById('addTemplateForm').reset();
+            const form = document.getElementById('addTemplateForm');
+            if (form) form.reset();
             clearFile();
-            document.getElementById('excelUploadArea').style.display = 'block';
+            const uploadArea = document.getElementById('excelUploadArea');
+            if (uploadArea) uploadArea.style.display = 'block';
         }
 
         // 模板操作函数

@@ -396,11 +396,8 @@ function findMaterial(code) {
 }
 
 function findMaterialByKeyword(keyword) {
-    const normalized = String(keyword || '').trim().toLowerCase();
-    if (!normalized) return null;
-    return findMaterial(normalized)
-        || materials.find(m => materialSearchText(m).includes(normalized))
-        || null;
+    // 严格精确匹配编码或名称，杜绝子串包含匹配导致手输半截编码静默替换成其他物料
+    return findMaterial(keyword);
 }
 
 function addNewRow(data = {}, insertBeforeRow = null) {
@@ -701,8 +698,8 @@ function copyRowAfter(row) {
 function collectItems() {
     return Array.from(document.querySelectorAll('#materialTableBody tr')).map(row => ({
         line_id: purchaseLineId(row),
-        material_id: row.querySelector('.material-code').dataset.materialId || (findMaterialByKeyword(row.querySelector('.material-code').value)?.id || null),
-        material_code: findMaterialByKeyword(row.querySelector('.material-code').value)?.code || row.querySelector('.material-code').value.trim(),
+        material_id: row.querySelector('.material-code').dataset.materialId || (findMaterial(row.querySelector('.material-code').value)?.id || null),
+        material_code: findMaterial(row.querySelector('.material-code').value)?.code || row.querySelector('.material-code').value.trim(),
         quantity: row.querySelector('.material-qty').value,
         price: row.querySelector('.material-price').value,
         contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(),

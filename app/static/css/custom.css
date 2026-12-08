@@ -732,41 +732,61 @@ body {
     font-size: 0.5rem;
 }
 
-/* 状态颜色体系 */
+/* 状态颜色体系（利用 BS5 --bs-bg-opacity 呈现高对比柔和底色，text-white 保留实心深底） */
 .badge.bg-success,
-.badge.bg-success-subtle {
-    background: var(--success-light);
-    color: var(--success-color);
+.badge.bg-success-subtle,
+.badge.badge-success {
+    --bs-bg-opacity: 0.14;
+    background-color: rgba(25, 135, 84, 0.14);
+    color: #047857;
 }
 
 .badge.bg-warning,
-.badge.bg-warning-subtle {
-    background: var(--warning-light);
-    color: var(--warning-color);
+.badge.bg-warning-subtle,
+.badge.badge-warning {
+    --bs-bg-opacity: 0.22;
+    background-color: rgba(255, 193, 7, 0.22);
+    color: #92400E;
 }
 
 .badge.bg-danger,
-.badge.bg-danger-subtle {
-    background: var(--danger-light);
-    color: var(--danger-color);
+.badge.bg-danger-subtle,
+.badge.badge-danger {
+    --bs-bg-opacity: 0.14;
+    background-color: rgba(220, 53, 69, 0.14);
+    color: #B91C1C;
 }
 
 .badge.bg-info,
-.badge.bg-info-subtle {
-    background: var(--info-light);
-    color: var(--info-color);
+.badge.bg-info-subtle,
+.badge.badge-info {
+    --bs-bg-opacity: 0.16;
+    background-color: rgba(13, 202, 240, 0.16);
+    color: #0369A1;
 }
 
 .badge.bg-primary,
-.badge.bg-primary-subtle {
-    background: var(--primary-light);
-    color: var(--primary-color);
+.badge.bg-primary-subtle,
+.badge.badge-primary {
+    --bs-bg-opacity: 0.14;
+    background-color: rgba(13, 110, 253, 0.14);
+    color: #1D4ED8;
 }
 
 .badge.bg-secondary,
-.badge.bg-secondary-subtle {
-    background: #F3F4F6;
-    color: #6B7280;
+.badge.bg-secondary-subtle,
+.badge.badge-secondary {
+    --bs-bg-opacity: 0.14;
+    background-color: rgba(108, 117, 125, 0.14);
+    color: #374151;
+}
+
+.badge.bg-success.text-white,
+.badge.bg-danger.text-white,
+.badge.bg-primary.text-white,
+.badge.bg-secondary.text-white,
+.badge.bg-dark.text-white {
+    --bs-bg-opacity: 1;
 }
 
 /* 兼容旧版 badge-status */
@@ -815,6 +835,10 @@ body {
     border-radius: var(--radius);
     padding: 0.5rem 2.25rem 0.5rem 0.75rem;
     font-size: 13px;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-repeat: no-repeat;
     transition: all var(--transition);
 }
 
@@ -1403,8 +1427,13 @@ body.cb-form-actionbar .wms-entry-header.page-header {
     border-radius: 2px !important;
     padding: 3px 8px !important;
     font-size: 12px !important;
-    background: #fff !important;
+    background-color: #fff !important;
     box-shadow: none !important;
+}
+
+.wms-entry-form .form-select,
+.wms-doc-entry-modal .form-select {
+    padding-right: 26px !important;
 }
 
 .wms-entry-form textarea.form-control,
@@ -1797,6 +1826,17 @@ body.cb-form-actionbar .wms-entry-header.page-header {
         min-height: 38px;
         font-size: 14px;
         padding: 6px 8px;
+    }
+
+    .form-select,
+    .wms-entry-form .form-select,
+    .wms-doc-entry-modal .form-select {
+        padding-right: 2.25rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        -webkit-appearance: none;
+        appearance: none;
     }
 
     .wms-entry-form textarea.form-control,

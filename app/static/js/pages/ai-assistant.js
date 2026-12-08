@@ -32,7 +32,6 @@
             hideBtn.style.cssText = 'position:absolute;top:-6px;right:-6px;width:18px;height:18px;' +
                 'background:#94a3b8;color:#fff;border-radius:50%;font-size:10px;line-height:18px;' +
                 'text-align:center;cursor:pointer;display:none;';
-            button.style.position = 'relative';
             button.appendChild(hideBtn);
             hideBtn.addEventListener('click', function(e) {
                 e.preventDefault();

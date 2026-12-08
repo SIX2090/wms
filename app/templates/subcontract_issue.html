@@ -109,9 +109,9 @@
                             <td>{{ issue.supplier.name if issue.supplier else '' }}</td>
                             <td>
                                 {% if issue.status == 'pending' %}
-                                <span class="badge badge-warning">待发料</span>
+                                <span class="badge bg-warning text-dark">待发料</span>
                                 {% elif issue.status == 'completed' %}
-                                <span class="badge badge-success">已发料</span>
+                                <span class="badge bg-success">已发料</span>
                                 {% endif %}
                             </td>
                             <td>{{ issue.operator.username if issue.operator else '' }}</td>

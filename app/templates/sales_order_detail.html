@@ -233,6 +233,8 @@
             {% endif %}
           </tr>
           {% endfor %}
+        </tbody>
+        <tfoot>
           <tr class="table-light">
             <td colspan="9" class="text-end"><strong>合计</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
@@ -240,7 +242,7 @@
             <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
             <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
           </tr>
-        </tbody>
+        </tfoot>
       </table>
     </div>
   </div>

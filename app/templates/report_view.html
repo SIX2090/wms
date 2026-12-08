@@ -712,7 +712,7 @@ function renderPrintArea(columns, rows, truncated, printContext) {
     const metaParts = printContext.metaParts;
     const summaryText = Object.keys(printContext.summaryLabels).map(key => {
         const label = printContext.summaryLabels[key] || key;
-        const value = Array.isArray(printContext.summary.unit_totals) && (key === 'quantity' || (key !== 'count' && ['material_movement', 'warehouse_monthly'].includes(reportType)))
+        const value = Array.isArray(printContext.summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function' && (key === 'quantity' || (key !== 'count' && ['material_movement', 'warehouse_monthly'].includes(reportType)))
             ? window.WMSMaterialMovement.formatUnitTotal(printContext.summary, key)
             : (printContext.summary[key + '_text'] || formatValue(printContext.summary[key], printContext.summaryTypes[key]));
         const pending = key === 'amount' && printContext.summary.uncounted_groups;
@@ -770,16 +770,28 @@ function setLoading(loading) {
 // completed/pending，采购单 partial/closed 原样显示英文（执行统计表实测复现）。
 // 口径与后端 purchase_order_status_label 对齐。
 const STATUS_LABELS = {
+    draft: '草稿',
     pending: '待处理',
+    approved: '已审批',
+    rejected: '已驳回',
+    confirmed: '已确认',
+    processing: '加工中',
     partial: '部分入库',
     completed: '已完成',
     closed: '已关闭',
+    cancelled: '已取消',
 };
 const STATUS_BADGES = {
+    draft: 'bg-secondary',
     pending: 'bg-warning text-dark',
+    approved: 'bg-info text-dark',
+    rejected: 'bg-danger',
+    confirmed: 'bg-primary',
+    processing: 'bg-info text-dark',
     partial: 'bg-info text-dark',
     completed: 'bg-success',
     closed: 'bg-secondary',
+    cancelled: 'bg-danger',
 };
 function statusLabel(value) {
     return STATUS_LABELS[value] || value;
@@ -826,7 +838,7 @@ function renderSummary(summary) {
         return;
     }
     document.getElementById('summaryCount').textContent = formatValue(summary.count || 0, summaryTypes.count);
-    document.getElementById('summaryQuantity').textContent = Array.isArray(summary.unit_totals)
+    document.getElementById('summaryQuantity').textContent = (Array.isArray(summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function')
         ? window.WMSMaterialMovement.formatUnitTotal(summary, 'quantity')
         : (summary.quantity_text || formatValue(summary.quantity || 0, summaryTypes.quantity));
     const amount = summary.amount_text || formatValue(summary.amount, summaryTypes.amount);
@@ -1225,7 +1237,8 @@ function updateReportFilterSummary() {
         if (!input.name || input.type === 'hidden' || !input.value || (input.type === 'checkbox' && !input.checked)) return;
         const label = filterForm.querySelector('label[for="' + input.id + '"]');
         if (!label) return;
-        const value = input.tagName === 'SELECT' ? input.options[input.selectedIndex].text : input.value;
+        const selectedOpt = input.tagName === 'SELECT' && input.selectedIndex >= 0 ? input.options[input.selectedIndex] : null;
+        const value = input.tagName === 'SELECT' ? (selectedOpt ? selectedOpt.text : input.value) : input.value;
         labels.push(input.type === 'checkbox' ? label.textContent.trim() : label.textContent.replace('*', '').trim() + '：' + value);
     });
     // flatpickr hides its original inputs; the visible summary must still include their dates.

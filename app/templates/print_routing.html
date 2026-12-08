@@ -38,7 +38,7 @@
                         <i class="bi bi-pc-display"></i>
                         <b>{{ ws.code }}</b> {{ ws.name }}
                     </span>
-                    <span class="badge {% if not ws.enabled %}bg-dark{% elif workstation_is_online(ws) %}bg-light text-success{% else %}bg-light text-warning{% endif %}">
+                    <span class="badge {% if not ws.enabled %}bg-dark text-white{% elif workstation_is_online(ws) %}bg-light text-success{% else %}bg-dark text-warning{% endif %}">
                         {% if not ws.enabled %}已停用{% elif workstation_is_online(ws) %}在线{% else %}离线{% endif %}
                     </span>
                 </div>
