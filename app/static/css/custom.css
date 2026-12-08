@@ -3262,3 +3262,40 @@ body .form-control.flatpickr-input[readonly] {
 body .quantity-summary.wms-sticky-summary {
     padding-right: 76px;
 }
+
+/* 1440px 及常见桌面宽屏（含侧边栏展开后 iframe ~1160px）紧凑收拢并允许平滑换行，消除单行横向溢出（零 !important） */
+@media (min-width: 992px) and (max-width: 1560px) {
+    body .cb-actionbar {
+        flex-wrap: wrap;
+        gap: 2px;
+        row-gap: 4px;
+        padding: 6px 8px;
+        overflow-x: visible;
+    }
+    body .cb-actionbar .btn {
+        padding: 4px 6px;
+        font-size: 12px;
+    }
+    body .cb-actionbar .btn i {
+        margin-right: 3px;
+    }
+    body .cb-actionbar .cb-actionbar-divider {
+        margin: 0 2px;
+    }
+    body .cb-actionbar .cb-actionbar-spacer {
+        min-width: 4px;
+    }
+    body .cb-actionbar .cb-doc-nav {
+        gap: 1px;
+        padding: 2px;
+    }
+    body .cb-actionbar .cb-doc-nav .btn {
+        height: 26px;
+        padding: 0 5px;
+        gap: 2px;
+        font-size: 12px;
+    }
+    body .cb-actionbar .cb-doc-nav-icon {
+        width: 14px;
+    }
+}

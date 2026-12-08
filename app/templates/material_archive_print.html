@@ -145,5 +145,5 @@
 
 {% block extra_js %}
 <script type="application/json" id="material-archive-data">{"autoprint": {{ (request.args.get('autoprint') or '')|tojson }}, "copies": {{ request.args.get('copies', 1)|int|tojson }}}</script>
-<script src="{{ url_for('static', filename='js/pages/material-archive.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/material-archive.js') }}?v={{ static_asset_version('js/pages/material-archive.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

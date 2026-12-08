@@ -4892,7 +4892,7 @@ def inject_query_helpers():
         'filtered_detail_url': filtered_detail_url,
         'filtered_list_return': filtered_list_return,
         'url_with_query': url_with_query,
-        'static_asset_url': static_asset_url,
+        'static_asset_url': static_asset_url, 'static_asset_version': _compute_asset_version,
         'other_order_navigation': _other_order_navigation,
         'inventory_alert_enabled': inventory_alert_enabled(),
         'location_management_enabled': location_management_enabled(),

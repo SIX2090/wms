@@ -172,5 +172,5 @@
 
 {% block extra_js %}
 <script type="application/json" id="material-add-data">{{ {'units': units, 'suppliers': suppliers}|tojson }}</script>
-<script src="{{ url_for('static', filename='js/pages/material-add.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/material-add.js') }}?v={{ static_asset_version('js/pages/material-add.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

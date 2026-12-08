@@ -9,9 +9,9 @@
 {% block body_class %}{{ super() }}{% if not can_manage_purchase_request %} wms-no-global-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form-ext.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ static_asset_version('css/document-form.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form-ext.css') }}?v={{ static_asset_version('css/document-form-ext.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 .material-input,
 .supplier-input {
@@ -102,10 +102,14 @@
     cursor: pointer;
     font-size: 9px;
     color: #BFBFBF;
-    z-index: 10;
+    z-index: 1;
     transition: color 0.15s;
     height: 20px;
     line-height: 1;
+}
+.tplus-table-wrapper {
+    margin-bottom: 8px;
+    padding-bottom: 10px;
 }
 .supplier-select-btn:hover {
     color: #1890FF;
@@ -205,19 +209,19 @@
                 <table id="materialTable" class="table table-sm mb-0">
                     <thead>
                         <tr>
-                            <th class="row-num" data-column-key="row_no">序号<span class="col-resize"></span></th>
-                            <th style="width: 150px;" data-column-key="material_code">物料编码<span class="col-resize"></span></th>
-                            <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
-                            <th style="width: 100px;" data-column-key="spec">规格<span class="col-resize"></span></th>
-                            <th style="width: 70px;" data-column-key="unit">单位<span class="col-resize"></span></th>
-                            <th style="width: 90px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
-                            <th style="width: 100px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
-                            <th style="width: 100px;" data-column-key="estimated_price">预估单价<span class="col-resize"></span></th>
-                            <th style="width: 100px;" class="amount-col" data-column-key="estimated_amount">预估金额<span class="col-resize"></span></th>
-                            <th style="width: 120px;" data-column-key="supplier">推荐供应商<span class="col-resize"></span></th>
-                            <th style="width: 150px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
-                            <th style="width: 180px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
-                            <th style="width: 200px;" data-column-key="remark">备注<span class="col-resize"></span></th>
+                            <th class="row-num" style="width: 38px;" data-column-key="row_no">序号<span class="col-resize"></span></th>
+                            <th style="width: 112px;" data-column-key="material_code">物料编码<span class="col-resize"></span></th>
+                            <th style="width: 124px;" data-column-key="material_name">物料名称<span class="col-resize"></span></th>
+                            <th style="width: 76px;" data-column-key="spec">规格<span class="col-resize"></span></th>
+                            <th style="width: 50px;" data-column-key="unit">单位<span class="col-resize"></span></th>
+                            <th style="width: 68px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
+                            <th style="width: 72px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
+                            <th style="width: 76px;" data-column-key="estimated_price">预估单价<span class="col-resize"></span></th>
+                            <th style="width: 80px;" class="amount-col" data-column-key="estimated_amount">预估金额<span class="col-resize"></span></th>
+                            <th style="width: 102px;" data-column-key="supplier">推荐供应商<span class="col-resize"></span></th>
+                            <th style="width: 104px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
+                            <th style="width: 108px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
+                            <th style="width: 110px;" data-column-key="remark">备注<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody">
@@ -231,7 +235,7 @@
                     </tfoot>
                 </table>
             </div>
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".quantity" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:5;" data-quantity-summary="materialTable" data-quantity-selector=".quantity" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
             </fieldset>
         </form>
     </div>
@@ -240,8 +244,8 @@
 
 {% block extra_js %}
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
@@ -942,20 +946,20 @@ document.addEventListener('DOMContentLoaded', function() {
             widthKey: 'purchase_request_col_widths_v1',
             lockedColumns: ['row_no', 'actions'],
             minWidths: {
-                row_no: 42,
-                actions: 92,
-                material_code: 120,
-                material_name: 140,
-                spec: 80,
-                unit: 60,
-                stock: 90,
-                quantity: 80,
-                estimated_price: 90,
-                estimated_amount: 100,
-                supplier: 120,
-                contract_no: 150,
-                project_name: 180,
-                remark: 200
+                row_no: 36,
+                actions: 80,
+                material_code: 96,
+                material_name: 108,
+                spec: 68,
+                unit: 46,
+                stock: 60,
+                quantity: 64,
+                estimated_price: 68,
+                estimated_amount: 72,
+                supplier: 88,
+                contract_no: 90,
+                project_name: 94,
+                remark: 96
             }
         });
     }

@@ -140,7 +140,7 @@
 
 {% block extra_js %}
 <script type="application/json" id="unit-page-data">{"add": {{ url_for("unit.add_unit")|tojson }}, "import": {{ url_for("import_unit")|tojson }}, "delete": {{ url_for("unit.delete_unit")|tojson }}}</script>
-<script src="{{ url_for('static', filename='js/pages/material-unit.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/material-unit.js') }}?v={{ static_asset_version('js/pages/material-unit.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 
 <div class="modal fade" id="importModal">
     <div class="modal-dialog">

@@ -914,6 +914,6 @@
         }
         animate();
     </script>
-<script src="{{ url_for('static', filename='js/pages/mobile-entry.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/mobile-entry.js') }}?v={{ static_asset_version('js/pages/mobile-entry.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 </body>
 </html>

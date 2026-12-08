@@ -10,8 +10,12 @@ APP_DIR = ROOT / 'app'
 
 
 def test_app_js_exposes_unified_dialogs_and_button_loading_guard():
-    """app.js 必须统一暴露 WMS.confirm/prompt/alert/withButtonLoading 及声明式 data-wms-confirm 守卫。"""
-    app_js = (APP_DIR / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+    """app.js 与拆出的 print-and-import-guards.js 必须统一暴露 WMS.confirm/prompt/alert/withButtonLoading 及声明式 data-wms-confirm 守卫。"""
+    combined = (
+        (APP_DIR / 'static' / 'js' / 'app.js').read_text(encoding='utf-8')
+        + '\n'
+        + (APP_DIR / 'static' / 'js' / 'print-and-import-guards.js').read_text(encoding='utf-8')
+    )
     for token in (
         'window.WMS.confirm = confirmDialog;',
         'window.WMS.prompt = promptDialog;',
@@ -24,7 +28,7 @@ def test_app_js_exposes_unified_dialogs_and_button_loading_guard():
         'data-wms-confirm',
         'spinner-border',
     ):
-        assert token in app_js, f'app.js 缺少统一交互能力: {token}'
+        assert token in combined, f'统一交互层缺少能力: {token}'
 
 
 def test_no_native_blocking_dialogs_in_business_pages():

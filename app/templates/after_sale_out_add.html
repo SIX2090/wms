@@ -9,9 +9,9 @@
 {% block title %}{{ page_title or '新增售后出库单' }}{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form-ext.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ static_asset_version('css/document-form.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-form-ext.css') }}?v={{ static_asset_version('css/document-form-ext.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
 .wms-validation-panel { display: none; }
 .wms-validation-panel.show { display: block; }
@@ -221,10 +221,10 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 let sourcePickerKind = 'sales', sourcePickerField = '', sourcePickerPage = 1, sourcePickerGeneration = 0;
 function clearSourcePicker(field) {

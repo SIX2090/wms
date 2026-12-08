@@ -1,2 +1,2 @@
 {# Screen-only shared appearance. Keep this after page-specific styles. #}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/button-theme.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/button-theme.css') }}?v={{ static_asset_version('css/button-theme.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">

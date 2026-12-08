@@ -127,3 +127,85 @@
         return global.WMS.api.postRaw(url, formData);
     };
 })(window);
+
+// 统一按钮防连点 Loading 态工具（异步请求期间禁用按钮并显示微调加载动画，结束自动恢复）
+function withButtonLoading(button, taskFn, loadingText) {
+    if (typeof taskFn !== 'function') return Promise.resolve();
+    if (!button || button.disabled || button.dataset.wmsLoading === '1') {
+        return button && button.disabled ? Promise.resolve() : Promise.resolve().then(taskFn);
+    }
+    var origHtml = button.innerHTML;
+    var origWidth = button.style.minWidth;
+    try {
+        var rect = button.getBoundingClientRect();
+        if (rect && rect.width > 0) button.style.minWidth = Math.ceil(rect.width) + 'px';
+    } catch (_e) {}
+    button.dataset.wmsLoading = '1';
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' +
+        escapeHtml(loadingText || '处理中...');
+    return Promise.resolve().then(taskFn).finally(function() {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        delete button.dataset.wmsLoading;
+        button.innerHTML = origHtml;
+        button.style.minWidth = origWidth || '';
+    });
+}
+if (typeof window !== 'undefined') { window.WMS = window.WMS || {}; window.WMS.withButtonLoading = withButtonLoading; }
+
+// 声明式 data-wms-confirm 表单/按钮全局拦截 + 表单提交防连点守卫
+function initDeclarativeConfirmAndSubmitGuard() {
+    if (document._wmsDeclarativeConfirmBound) return;
+    document._wmsDeclarativeConfirmBound = true;
+
+    document.addEventListener('submit', function(event) {
+        var form = event.target;
+        if (!form || form.tagName !== 'FORM') return;
+        var submitter = event.submitter || null;
+        var msg = (submitter && submitter.getAttribute('data-wms-confirm')) || form.getAttribute('data-wms-confirm');
+        if (msg && form.dataset.wmsConfirmed !== '1') {
+            event.preventDefault();
+            showConfirm(msg, {
+                title: (submitter && submitter.getAttribute('data-wms-confirm-title')) || form.getAttribute('data-wms-confirm-title') || '请确认操作'
+            }).then(function(ok) {
+                if (!ok) return;
+                form.dataset.wmsConfirmed = '1';
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit(submitter || undefined);
+                } else {
+                    form.submit();
+                }
+            });
+            return;
+        }
+        delete form.dataset.wmsConfirmed;
+    }, true);
+
+    // 仅对未被 AJAX 拦截（!defaultPrevented）的普通同步 POST 表单在冒泡阶段防连点锁定
+    document.addEventListener('submit', function(event) {
+        if (event.defaultPrevented) return;
+        var form = event.target;
+        if (!form || form.tagName !== 'FORM') return;
+        var method = String(form.getAttribute('method') || 'get').toLowerCase();
+        if (method === 'post' && !form.hasAttribute('data-wms-no-submit-lock')) {
+            var btn = event.submitter || form.querySelector('button[type="submit"]:not(:disabled)');
+            if (btn && btn.dataset.wmsLoading !== '1') {
+                btn.dataset.wmsLoading = '1';
+                btn.disabled = true;
+                btn.setAttribute('aria-busy', 'true');
+                setTimeout(function() {
+                    if (btn.isConnected && btn.dataset.wmsLoading === '1') {
+                        btn.disabled = false;
+                        btn.removeAttribute('aria-busy');
+                        delete btn.dataset.wmsLoading;
+                    }
+                }, 12000);
+            }
+        }
+    }, false);
+}
+if (typeof document !== 'undefined') {
+    initDeclarativeConfirmAndSubmitGuard();
+}

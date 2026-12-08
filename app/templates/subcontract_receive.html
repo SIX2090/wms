@@ -8,7 +8,7 @@
 
 {% block title %}委外入库单{% endblock %}
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 {% endblock %}
 {% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 

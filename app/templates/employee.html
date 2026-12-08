@@ -234,5 +234,5 @@
 
 {% endif %}
 <script src="{{ url_for('static', filename='js/pages/employee.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/pages/employee-actions.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/employee-actions.js') }}?v={{ static_asset_version('js/pages/employee-actions.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

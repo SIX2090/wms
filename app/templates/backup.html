@@ -81,4 +81,4 @@
  </div>
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{{ url_for('static', filename='js/backup.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endblock %}
+{% block extra_js %}<script src="{{ url_for('static', filename='js/backup.js') }}?v={{ static_asset_version('js/backup.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endblock %}

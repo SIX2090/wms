@@ -1,0 +1,181 @@
+/* WMS 单据导出/分享文本构造与最近访问记录模块（从 app.js 拆分） */
+function exportCurrent(module) {
+    var id = getCurrentRecordId();
+    if (id && module.detailExportUrl) {
+        window.open(buildModuleUrl(module.detailExportUrl, id), '_blank');
+        return;
+    }
+    if (!isWmsListPage(module) && !module.detailExportUrl) {
+        exportVisibleTable(module);
+        return;
+    }
+    if (!openUrl(buildCurrentFilteredUrl(module.exportUrl), '_blank')) exportVisibleTable(module);
+}
+
+function openTemplate(module) {
+    if (!openUrl(module.templateUrl, '_blank')) downloadFallbackTemplate(module);
+}
+
+function normalizeShareText(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+}
+
+function getShareCellText(cell) {
+    if (!cell) return '';
+    var clone = cell.cloneNode(true);
+    clone.querySelectorAll('button, input, select, textarea, .resize-handle, .col-resize, script, style, i, svg').forEach(function(node) {
+        node.remove();
+    });
+    return normalizeShareText(clone.innerText || clone.textContent || '');
+}
+
+function isShareColumn(label) {
+    label = normalizeShareText(label);
+    if (!label) return false;
+    return !/^(操作|标签|选择)$/.test(label);
+}
+
+function isVisibleTableCell(cell) {
+    if (!cell) return false;
+    return window.getComputedStyle(cell).display !== 'none';
+}
+
+function buildDocumentShareText(module) {
+    var parts = [];
+    var title = normalizeShareText(
+        (document.querySelector('.order-title') || document.querySelector('h1, h2, .page-title'))?.textContent
+    ) || document.title || '单据';
+    parts.push(title);
+
+    var infoItems = Array.from(document.querySelectorAll('.order-info-card .info-item')).map(function(item) {
+        var label = normalizeShareText(item.querySelector('.info-label')?.textContent);
+        var value = normalizeShareText(item.querySelector('.info-value')?.textContent);
+        return label && value ? label + '：' + value : '';
+    }).filter(Boolean);
+
+    if (infoItems.length) {
+        parts.push('', '单据信息');
+        infoItems.forEach(function(line) { parts.push(line); });
+    }
+
+    var table = document.querySelector('#itemTable') || document.querySelector('.order-table-container table');
+    if (table) {
+        var sectionTitle = normalizeShareText(document.querySelector('.order-table-container .table-header-custom')?.textContent) || '单据明细';
+        var headerCells = Array.from(table.querySelectorAll('thead th'));
+        var includedIndexes = [];
+        var headers = [];
+
+        headerCells.forEach(function(th, index) {
+            var label = getShareCellText(th);
+            if (isVisibleTableCell(th) && isShareColumn(label)) {
+                includedIndexes.push(index);
+                headers.push(label);
+            }
+        });
+
+        var detailLines = [];
+        Array.from(table.querySelectorAll('tbody tr')).forEach(function(row) {
+            if (row.querySelector('.empty-state')) return;
+            var values = includedIndexes.map(function(index) {
+                return getShareCellText(row.cells[index]) || '-';
+            });
+            if (values.some(function(value) { return value && value !== '-'; })) {
+                detailLines.push(values.join(' | '));
+            }
+        });
+
+        if (headers.length && detailLines.length) {
+            parts.push('', sectionTitle);
+            parts.push(headers.join(' | '));
+            detailLines.forEach(function(line) { parts.push(line); });
+        }
+
+        var totalLines = Array.from(table.querySelectorAll('tfoot tr')).map(function(row) {
+            return Array.from(row.cells).map(getShareCellText).filter(Boolean).join(' | ');
+        }).filter(Boolean);
+        if (totalLines.length) {
+            parts.push('', '合计');
+            totalLines.forEach(function(line) { parts.push(line); });
+        }
+    }
+
+    var text = parts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    var hasDocumentContent = infoItems.length || table;
+    return hasDocumentContent ? text : '';
+}
+
+function shareImageFile(blob, filename, title) {
+    var file = new File([blob], filename, { type: 'image/png' });
+    if (navigator.clipboard && window.ClipboardItem) {
+        return navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': blob })
+        ]).then(function() {
+            showToast('单据图片已复制，打开微信聊天框粘贴即可发送', 'success', 4200);
+        }).catch(function() {
+            downloadBlob(blob, filename, 'image/png');
+            showToast('图片复制失败，已下载单据图片', 'warning', 3200);
+        });
+    }
+    downloadBlob(blob, filename, 'image/png');
+    showToast('单据图片已生成并下载', 'success', 2600);
+    return Promise.resolve();
+}
+
+// 最近访问管理
+function initRecentVisits() {
+    const STORAGE_KEY = 'wms:recent-visits';
+    const MAX_VISITS = 10;
+    const currentPath = window.location.pathname;
+
+    // 排除不需要记录的页面
+    if (currentPath === '/' || currentPath.includes('/login') || currentPath.includes('/logout')) {
+        return;
+    }
+
+    // 获取当前页面信息
+    const pageInfo = {
+        path: currentPath,
+        title: document.title || currentPath,
+        timestamp: Date.now()
+    };
+
+    // 读取现有记录
+    let recentVisits = [];
+    try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+            recentVisits = JSON.parse(stored);
+        }
+    } catch (e) {
+        console.warn('读取最近访问记录失败:', e);
+    }
+
+    // 移除重复项
+    recentVisits = recentVisits.filter(item => item.path !== currentPath);
+
+    // 添加到开头
+    recentVisits.unshift(pageInfo);
+
+    // 限制数量
+    if (recentVisits.length > MAX_VISITS) {
+        recentVisits = recentVisits.slice(0, MAX_VISITS);
+    }
+
+    // 保存
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(recentVisits));
+    } catch (e) {
+        console.warn('保存最近访问记录失败:', e);
+    }
+}
+
+// 获取最近访问列表
+function getRecentVisits() {
+    try {
+        const stored = localStorage.getItem('wms:recent-visits');
+        return stored ? JSON.parse(stored) : [];
+    } catch (e) {
+        console.warn('读取最近访问记录失败:', e);
+        return [];
+    }
+}

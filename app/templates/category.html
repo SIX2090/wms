@@ -267,7 +267,7 @@
 
 {% block extra_js %}
 <script type="application/json" id="category-page-data">{"add": {{ url_for("add_category")|tojson }}, "import": {{ url_for("import_category")|tojson }}, "delete": {{ url_for("delete_category")|tojson }}}</script>
-<script src="{{ url_for('static', filename='js/pages/material-category.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/material-category.js') }}?v={{ static_asset_version('js/pages/material-category.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 
 <!-- 导入弹窗 -->
 <div class="modal fade" id="importModal">
