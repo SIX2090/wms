@@ -3,11 +3,15 @@ param(
     [string]$PackageDir,
     [string]$OutputDir = '',
     [string]$Version = '',
-    [string]$IssPath = (Join-Path $PSScriptRoot 'wms_installer.iss'),
+    [string]$IssPath = '',
     [switch]$VerifySilentInstall
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (-not $IssPath) {
+    $IssPath = Join-Path $PSScriptRoot 'wms_installer.iss'
+}
 
 $pkg = (Resolve-Path -LiteralPath $PackageDir).Path
 if (-not (Test-Path -LiteralPath (Join-Path $pkg 'python\python.exe'))) {
@@ -97,7 +101,7 @@ try {
         try {
             Write-Host "Running silent-install smoke check into $verifyDir ..."
             $proc = Start-Process -FilePath $installerPath -ArgumentList @(
-                '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$verifyDir"
+                '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$verifyDir"
             ) -PassThru -Wait
             if ($proc.ExitCode -ne 0) {
                 throw "Silent install failed with exit code $($proc.ExitCode)"
