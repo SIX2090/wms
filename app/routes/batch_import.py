@@ -95,7 +95,7 @@ def _opening_stock_existing_summary(OpeningStock, OpeningStockDoc, material_id, 
 # no-test:reason=路由注册辅助函数，能力由 batch_import 各路由测试覆盖
 def register_batch_import_routes(app):
     @app.route('/import/out_order', methods=['POST'])
-    @require_role('warehouse', 'purchase')
+    @require_role('warehouse')
     @login_required
     def import_out_order():
         from app import (
@@ -473,7 +473,7 @@ def register_batch_import_routes(app):
         return redirect(url_for('batch_import_page'))
 
     @app.route('/import/in_order', methods=['POST'])
-    @require_role('warehouse', 'purchase')
+    @require_role('warehouse')
     @login_required
     def import_in_order():
         from app import resolve_document_batch_no

@@ -182,7 +182,7 @@ def _sales_outbound_sort(model, field, direction):
 
 def register_sales_routes(app):
     @app.route('/sales/download_template')
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def download_sales_order_template():
         from datetime import date
@@ -197,7 +197,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/import', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def import_sales_orders():
         from app import resolve_document_batch_no
@@ -464,7 +464,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/create_outbound_from_selection', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def create_sales_outbound_from_selection():
         from datetime import date
@@ -624,7 +624,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/add', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     @web_document_idempotent
     def sales_order_add():
@@ -844,7 +844,7 @@ def register_sales_routes(app):
         )
 
     @app.route('/sales/<int:id>/edit', methods=['GET'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def sales_order_edit_page(id):
         from sqlalchemy.orm import joinedload
@@ -874,7 +874,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/edit', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def sales_order_edit(id):
         from app import resolve_document_batch_no
@@ -1072,7 +1072,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/confirm', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def confirm_sales_order(id):
         from sqlalchemy.orm import selectinload
@@ -1101,7 +1101,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/create_outbound', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def create_sales_outbound_draft(id):
         from sqlalchemy.orm import joinedload
@@ -1181,7 +1181,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/batch_confirm', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def batch_confirm_sales_orders():
         from sqlalchemy.orm import selectinload
@@ -1224,7 +1224,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/batch_create_outbound', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def batch_create_sales_outbound():
         from app import (_acquire_order_write_lock, SalesOrder, build_sales_outbound_draft,
@@ -1589,7 +1589,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/cancel', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def cancel_sales_order(id):
         from sqlalchemy.orm import selectinload
@@ -1634,7 +1634,7 @@ def register_sales_routes(app):
         return jsonify({'status': 'success', 'msg': '销售订单已取消'})
 
     @app.route('/sales/<int:id>/close', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def close_sales_order(id):
         from pydantic import ValidationError
@@ -1696,7 +1696,7 @@ def register_sales_routes(app):
         return jsonify({'status': 'success', 'msg': '销售订单已尾差结案，未发余量已关闭'})
 
     @app.route('/sales/<int:id>/reopen', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def reopen_sales_order(id):
         from pydantic import ValidationError
@@ -1741,7 +1741,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/delete', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def delete_sales_order(id):
         from app import SalesOrder, _acquire_order_write_lock, api_error, log_operation
@@ -1771,7 +1771,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/<int:id>/copy', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     @web_document_command_idempotent
     def copy_sales_order(id):
@@ -1826,7 +1826,7 @@ def register_sales_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/batch_delete', methods=['POST'])
-    @require_role('warehouse', 'purchase', 'sales')
+    @require_role('warehouse', 'sales')
     @login_required
     def batch_delete_sales_orders():
         from app import SalesOrder, _acquire_order_write_lock, api_error, log_operation

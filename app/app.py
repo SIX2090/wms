@@ -37804,7 +37804,10 @@ def create_print_template(model, prefix):
     # 一律按 Excel 模板保存，杜绝 HTML 模板（防存储型 XSS 且统一为 Excel 版式）。
     name = (request.form.get('name') or '').strip()
     template_type = 'excel'
-    is_default = bool(request.form.get('is_default'))
+    # AUD-021：仅 admin/warehouse 允许上传时直接设为默认模板；严格真值解析防止 '0'/'false' 误判为 True
+    raw_default = (request.form.get('is_default') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+    can_manage_default = getattr(current_user, 'role', None) in ('admin', 'warehouse')
+    is_default = raw_default and can_manage_default
 
     if not name:
         return api_error('Template name is required')
@@ -37851,6 +37854,9 @@ def create_print_template(model, prefix):
             _discard_unreferenced_template_file(excel_template_path, app.static_folder)
             app.logger.error(f'数据库操作失败: {e}')
             return jsonify({'status': 'error', 'msg': '操作失败'}), 500
+        log_operation('上传打印模板', f'{prefix}: {name} (默认={is_default})', f'{prefix}_print_template', template.id)
+        log_audit('create_print_template', f'{prefix}_print_template', template.id,
+                  target_name=name, new_data={'prefix': prefix, 'is_default': is_default})
         return jsonify({'status': 'success', 'id': template.id})
     except Exception as e:
         db.session.rollback()
