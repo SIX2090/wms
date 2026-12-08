@@ -215,7 +215,7 @@ def check_field_settings_scroll() -> tuple[bool, str]:
 
 def check_col_resize_sync() -> tuple[bool, str]:
     """BUG-2026-08-19-002: 列宽拖动必须与字段设置重排/隐藏同步，colgroup 按当前表头重建。"""
-    app_js = read_text("app/static/js/app.js")
+    app_js = read_text("app/static/js/app.js") + "\n" + read_text("app/static/js/table-enhancements.js")
     if "ensureColgroup" in app_js:
         return False, "旧的静态 colgroup 逻辑(ensureColgroup)仍存在，重排后 col 索引会错位"
     if "wms-field-column-hidden" not in app_js:
@@ -321,9 +321,11 @@ def main() -> int:
         "打印 HTML 净化失败不能返回空白",
     ))
 
+    table_enh_js = read_text("app/static/js/table-enhancements.js")
+    detail_table_js = app_js + "\n" + table_enh_js
     checks.append((
         "BUG-009",
-        "_columnPanelClickHandler" in app_js and "removeEventListener('click'" in app_js,
+        "_columnPanelClickHandler" in detail_table_js and "removeEventListener('click'" in detail_table_js,
         "setupDetailTable() 重新绑定 document click 前应移除旧 handler",
     ))
 

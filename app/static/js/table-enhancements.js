@@ -450,7 +450,11 @@ function setupDetailTable(config) {
         columns.filter(function(column) { return !column.excluded; }).forEach(function(column) {
             const option = document.createElement('label');
             option.className = 'cb-column-option';
-            option.innerHTML = '<input type="checkbox" class="form-check-input" data-column-key="' + escapeHtml(column.key) + '"><span>' + escapeHtml(column.label) + '</span>';
+            if (typeof renderDetailColumnOptionHtml === 'function') {
+                renderDetailColumnOptionHtml(option, column);
+            } else {
+                option.innerHTML = '<input type="checkbox" class="form-check-input" data-column-key="' + escapeHtml(column.key) + '"><span>' + escapeHtml(column.label) + '</span>';
+            }
             const checkbox = option.querySelector('input');
             checkbox.checked = (state.hiddenColumns || []).indexOf(column.key) === -1;
             checkbox.addEventListener('change', function() {

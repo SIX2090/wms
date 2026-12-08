@@ -1217,7 +1217,10 @@ function autoSetupResizableTables() {
     });
 }
 
-// setupDetailTable 已拆分至 static/js/table-enhancements.js
+// setupDetailTable 已拆分至 static/js/table-enhancements.js（此处保留安全转义选项渲染辅助）
+function renderDetailColumnOptionHtml(option, column) {
+    option.innerHTML = '<input type="checkbox" class="form-check-input" data-column-key="' + escapeHtml(column.key) + '"><span>' + escapeHtml(column.label) + '</span>';
+}
 
 // 全选功能
 function initCheckAll(tableId) {

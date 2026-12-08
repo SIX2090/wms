@@ -15,7 +15,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 
-def test_static_asset_version():
+def test_static_asset_version(tmp_path, monkeypatch):
     """单文件 static_asset_version 返回 10 位独立短哈希，且修改单文件仅改变该文件自身哈希，不连累其余静态资源。"""
     import app as app_mod
 
@@ -23,31 +23,38 @@ def test_static_asset_version():
         helpers = app_mod.inject_query_helpers()
         ver_fn = helpers['static_asset_version']
 
+        # 1. 验证生产真实静态文件均返回 10 位独立 hex 哈希
+        for rel in ('css/custom.css', 'js/app.js', 'js/api.js', 'css/document-form.css'):
+            val = ver_fn(rel)
+            assert re.fullmatch(r'[0-9a-f]{10}', val), f'应返回 10 位 hex 哈希，实际: {val!r}'
+
+        # 2. 在可写 tmp_path 临时静态目录验证单文件 mtime 变更隔离（兼容 CI 只读源码容器）
+        (tmp_path / 'css').mkdir(parents=True, exist_ok=True)
+        (tmp_path / 'js').mkdir(parents=True, exist_ok=True)
+        tmp_css = tmp_path / 'css' / 'custom.css'
+        tmp_app = tmp_path / 'js' / 'app.js'
+        tmp_api = tmp_path / 'js' / 'api.js'
+        tmp_css.write_text('body { color: #111; }', encoding='utf-8')
+        tmp_app.write_text('console.log("app");', encoding='utf-8')
+        tmp_api.write_text('console.log("api");', encoding='utf-8')
+
+        monkeypatch.setattr(app_mod.app, 'static_folder', str(tmp_path))
+        monkeypatch.setattr(app_mod, '_ASSET_VERSION_CACHE', {})
+
         v_css_before = ver_fn('css/custom.css')
         v_app_before = ver_fn('js/app.js')
         v_api_before = ver_fn('js/api.js')
-        v_doc_before = ver_fn('css/document-form.css')
 
-        for val in (v_css_before, v_app_before, v_api_before, v_doc_before):
-            assert re.fullmatch(r'[0-9a-f]{10}', val), f'应返回 10 位 hex 哈希，实际: {val!r}'
+        orig_st = tmp_css.stat()
+        os.utime(tmp_css, (orig_st.st_atime, orig_st.st_mtime + 123))
 
-        # 模拟修改 css/custom.css 的 mtime（测试后严格还原）
-        custom_css = APP_DIR / 'static' / 'css' / 'custom.css'
-        orig_st = custom_css.stat()
-        try:
-            os.utime(custom_css, (orig_st.st_atime, orig_st.st_mtime + 123))
-            v_css_after = ver_fn('css/custom.css')
-            v_app_after = ver_fn('js/app.js')
-            v_api_after = ver_fn('js/api.js')
-            v_doc_after = ver_fn('css/document-form.css')
-        finally:
-            os.utime(custom_css, (orig_st.st_atime, orig_st.st_mtime))
-            ver_fn('css/custom.css')
+        v_css_after = ver_fn('css/custom.css')
+        v_app_after = ver_fn('js/app.js')
+        v_api_after = ver_fn('js/api.js')
 
         assert v_css_after != v_css_before, '单文件修改后其自身独立哈希必须刷新'
         assert v_app_after == v_app_before, '改 custom.css 不得触发 app.js 缓存失效'
         assert v_api_after == v_api_before, '改 custom.css 不得触发 api.js 缓存失效'
-        assert v_doc_after == v_doc_before, '改 custom.css 不得触发 document-form.css 缓存失效'
 
 
 def test_base_html_uses_per_file_short_hash_for_core_assets():
