@@ -22,6 +22,7 @@ import time
 
 from flask import current_app, flash, json, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
@@ -40,6 +41,22 @@ from services.web_document_idempotency import (
 from utils import inventory_alert_status_label, require_role, round_to_2_decimals
 
 _MANUAL_DIGEST_LAST_TS = 0.0
+
+
+class _AlertCreatePurchaseRequestPayload(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    items: list[dict] = Field(default_factory=list)
+    applicant: str | None = ''
+    department: str | None = ''
+    urgency: str | None = 'normal'
+    expected_date: str | None = ''
+    reason: str | None = ''
+    warehouse_name: str | None = ''
+
+
+class _AlertManualDigestPayload(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    force: bool = True
 
 
 def _parse_alert_threshold_value(payload, key, label):
@@ -430,7 +447,6 @@ def register_inventory_alert_routes(app):
             'codes': updated_codes[:20],
         })
 
-    # pydantic:reason=在 services.inventory_replenishment 中统一强校验明细与日期并执行幂等防重
     @app.route('/alert/create_purchase_request', methods=['POST'])
     @require_role('purchase')
     @login_required
@@ -440,18 +456,22 @@ def register_inventory_alert_routes(app):
 
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
-        payload = request.get_json(silent=True) or {}
-        if not isinstance(payload, dict):
+        raw_payload = request.get_json(silent=True) or {}
+        if not isinstance(raw_payload, dict):
+            return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+        try:
+            body = _AlertCreatePurchaseRequestPayload.model_validate(raw_payload)
+        except ValidationError:
             return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
 
-        items = payload.get('items')
-        applicant = (payload.get('applicant') or getattr(current_user, 'real_name', None)
+        items = body.items
+        applicant = ((body.applicant or '') or getattr(current_user, 'real_name', None)
                      or getattr(current_user, 'username', '') or '').strip()
-        department = (payload.get('department') or '').strip()
-        urgency = (payload.get('urgency') or 'normal').strip()
-        expected_date = (payload.get('expected_date') or '').strip()
-        reason = (payload.get('reason') or '').strip()
-        warehouse_name = (payload.get('warehouse_name') or '').strip()
+        department = (body.department or '').strip()
+        urgency = (body.urgency or 'normal').strip()
+        expected_date = (body.expected_date or '').strip()
+        reason = (body.reason or '').strip()
+        warehouse_name = (body.warehouse_name or '').strip()
         try:
             order = create_purchase_request_from_alert(
                 items_payload=items,
@@ -491,7 +511,6 @@ def register_inventory_alert_routes(app):
         )
         return jsonify(response_payload)
 
-    # pydantic:reason=无复杂入参的手工触发端点，由角色门禁与速率冷却保护
     @app.route('/alert/send_low_stock_digest', methods=['POST'])
     @require_role('warehouse')
     @login_required
@@ -501,6 +520,12 @@ def register_inventory_alert_routes(app):
 
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
+        raw_payload = request.get_json(silent=True) or {}
+        if isinstance(raw_payload, dict):
+            try:
+                _AlertManualDigestPayload.model_validate(raw_payload)
+            except ValidationError:
+                return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
         now_mono = time.monotonic()
         if not current_app.config.get('TESTING') and (now_mono - _MANUAL_DIGEST_LAST_TS) < 15.0:
             return jsonify({'status': 'error', 'msg': '操作过于频繁，请 15 秒后再试'}), 429

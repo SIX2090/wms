@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set uses_quick_select = true %}
+{% set uses_date_picker = true %}
 {% from '_list_macros.html' import sort_th %}
 {% block title %}库存预警{% endblock %}
 
@@ -211,9 +212,9 @@
                         data-supplier-id="{{ material.supplier_id if material.supplier_id is defined and material.supplier_id else '' }}"
                         data-supplier="{{ material.supplier or '' }}"
                         data-price="{{ material.price if material.price is defined else 0 }}"
-                        data-stock="{{ material.stock }}"
-                        data-in-transit="{{ material.in_transit_total if material.in_transit_total is defined else 0 }}"
-                        data-suggested-qty="{{ material.suggested_qty if material.suggested_qty is defined else 0 }}"
+                        data-stock="{{ (material.stock)|quantity }}"
+                        data-in-transit="{{ (material.in_transit_total if material.in_transit_total is defined else 0)|quantity }}"
+                        data-suggested-qty="{{ (material.suggested_qty if material.suggested_qty is defined else 0)|quantity }}"
                         data-status="{{ material.status }}"
                         data-inactive="{{ '1' if (material.is_inactive is defined and material.is_inactive) else '0' }}">
                         <td><input type="checkbox" class="check-item alert-check" value="{{ material.id }}"></td>
