@@ -737,6 +737,7 @@ def register_material_routes(app):
             InventoryCheckItem,
             Material,
             MAX_REASONABLE_PRICE,
+            MAX_REASONABLE_STOCK,
             OutOrderItem,
             PurchaseRequestItem,
             SubcontractItem,

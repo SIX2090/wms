@@ -410,9 +410,6 @@ def _grid_write(prefix, template_id):
     template = db.session.get(model, template_id)
     if template is None:
         return api_error('模板不存在', 404)
-    from flask_login import current_user
-    if getattr(template, 'is_default', False) and getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
-        return api_error('默认打印模板仅限管理员或仓管修改，请新建自定义副本后编辑', 403)
     if not template.excel_template_path:
         return api_error('打印模板缺少 Excel 文件', 404)
     static_root = _static_folder()

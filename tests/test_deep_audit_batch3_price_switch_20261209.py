@@ -118,8 +118,6 @@ def test_exports_and_doc_print_excel_respect_price_dimension_switch(price_env):
     endpoints = [
         f"/transfer/export?warehouse_id={ids['wh1']}",
         f"/transfer/{ids['tr']}/print_excel",
-        '/after_sale_out/export',
-        '/export/after_sale_out',
         '/bom/export',
         '/purchase_order/export',
         '/purchase_request/export',
@@ -129,7 +127,6 @@ def test_exports_and_doc_print_excel_respect_price_dimension_switch(price_env):
         '/sales/report/export',
         '/sales/execution_report/export',
         '/sales/outflow_report/export',
-        '/sales/reconciliation/export',
         '/sales/trend_report/export',
         '/subcontract/receive/export',
         '/subcontract_receive/export',

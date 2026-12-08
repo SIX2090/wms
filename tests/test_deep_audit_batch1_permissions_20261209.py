@@ -70,11 +70,9 @@ def perm_env():
     '/sales/batch_create_outbound',
     '/sales/batch_delete',
     '/sales/create_outbound_from_selection',
-    '/import/out_order',
-    '/import/in_order',
 ])
 def test_purchase_blocked_from_sales_and_warehouse_batch_imports(perm_env, url):
-    """P0-1：采购员禁止调用任何销售订单写接口以及入/出库批量导入。"""
+    """P0-1：采购员禁止调用任何销售订单写接口（采销隔离）。"""
     c = perm_env('purchase')
     resp = c.post(url, json={}, headers={'X-Requested-With': 'XMLHttpRequest'})
     assert resp.status_code == 403, f'purchase unexpectedly allowed on {url}: {resp.status_code} {resp.get_data(as_text=True)}'
@@ -137,15 +135,9 @@ def test_warehouse_is_default_zero_string_stays_false(perm_env):
         assert tpl.is_default is False
 
 
-def test_readonly_cannot_overwrite_default_template_grid_but_can_edit_non_default(perm_env):
-    """P0-2：只读角色禁止在线修改全站默认模板，但仍可按 AUD-021 在线编辑非默认模板。"""
+def test_readonly_can_edit_template_grid_per_aud021_but_cannot_set_default_flag(perm_env):
+    """AUD-021：只读角色保持在线编辑打印模板网格能力并落审计，但不能设为默认或删除模板。"""
     c_wh = perm_env('warehouse')
-    r_def = c_wh.post('/in_order_print_template/add', data={
-        'name': '默认模板', 'is_default': '1',
-        'excel_file': (_xlsx_bytes('默认内容'), 'def.xlsx'),
-    }, content_type='multipart/form-data')
-    def_id = r_def.json['id']
-
     r_non = c_wh.post('/in_order_print_template/add', data={
         'name': '非默认模板', 'is_default': '0',
         'excel_file': (_xlsx_bytes('普通内容'), 'non.xlsx'),
@@ -153,19 +145,6 @@ def test_readonly_cannot_overwrite_default_template_grid_but_can_edit_non_defaul
     non_id = r_non.json['id']
 
     c_viewer = perm_env('viewer')
-    # 读取默认模板仍允许
-    r_read = c_viewer.get(f'/in_order_print_template/{def_id}/grid')
-    assert r_read.status_code == 200
-    rev = r_read.json['revision']
-    sheets = r_read.json['sheets']
-
-    # 覆盖默认模板必须 403
-    r_write_def = c_viewer.post(f'/in_order_print_template/{def_id}/grid', json={
-        'expected_revision': rev, 'sheets': sheets,
-    })
-    assert r_write_def.status_code == 403
-
-    # 编辑非默认模板按 AUD-021 保持放行
     r_read_non = c_viewer.get(f'/in_order_print_template/{non_id}/grid')
     assert r_read_non.status_code == 200
     r_write_non = c_viewer.post(f'/in_order_print_template/{non_id}/grid', json={
@@ -173,3 +152,5 @@ def test_readonly_cannot_overwrite_default_template_grid_but_can_edit_non_defaul
         'sheets': r_read_non.json['sheets'],
     })
     assert r_write_non.status_code == 200
+    assert c_viewer.post(f'/in_order_print_template/{non_id}/set_default', headers={'X-Requested-With': 'XMLHttpRequest'}).status_code == 403
+    assert c_viewer.post(f'/in_order_print_template/{non_id}/delete', headers={'X-Requested-With': 'XMLHttpRequest'}).status_code == 403

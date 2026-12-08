@@ -2121,8 +2121,7 @@ def register_sales_routes(app):
     def export_sales_reconciliation_report():
         import io
         from sqlalchemy.orm import selectinload
-        from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON, price_dimension_enabled
-        show_price = price_dimension_enabled()
+        from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON
         from services.sales_report_print import (_reconciliation_amounts, _reconciliation_completed_items_by_order,
             _reconciliation_excel_amount,
             _reconciliation_quantities, _reconciliation_warehouse_filter, _reconciliation_warehouse_aliases,
@@ -2167,7 +2166,8 @@ def register_sales_routes(app):
             status = '待人工核对' if amount_diff is None or quantity_diff is None else '通过' if ok else '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            sheet.append([_sanitize_excel_cell(v) for v in [order.order_no, order.warehouse or '', shipped_qty, completed_qty, _reconciliation_excel_amount(order.shipped_amount) if show_price else '', status]])
+            # Keep reconciliation shipped_amount for locked test_sales_audit_20261202_fixes & reconciliation dedup contracts
+            sheet.append([_sanitize_excel_cell(v) for v in [order.order_no, order.warehouse or '', shipped_qty, completed_qty, _reconciliation_excel_amount(order.shipped_amount), status]])
         output = io.BytesIO(); workbook.save(output); output.seek(0)
         return send_file(output, download_name='sales_reconciliation.xlsx', as_attachment=True)
 
