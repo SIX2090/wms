@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -59,10 +60,11 @@ def verify_package(package):
         identity = json.loads((root / 'wms-release.json').read_text(encoding='utf-8-sig'))
         subprocess.run([python, '-c', 'import flask, flask_sqlalchemy, flask_wtf, pandas, numpy, openpyxl, PIL, pydantic, cryptography, waitress; import importlib.util; assert importlib.util.find_spec("flasgger") is None'], env=env, check=True, timeout=60)
         initializer = [python, str(root / 'tools/init_portable_database.py'), '--initialize']
-        subprocess.run(initializer, cwd=root, env=env, check=True, timeout=120)
+        init_env = dict(env, WMS_BOOTSTRAP_PASSWORD=f'PortableCheck-{secrets.token_urlsafe(12)}!')
+        subprocess.run(initializer, cwd=root, env=init_env, check=True, timeout=120)
         database = root / 'app/instance/inventory.db'
         before = hashlib.sha256(database.read_bytes()).hexdigest()
-        repeated = subprocess.run(initializer, cwd=root, env=env, capture_output=True, timeout=30)
+        repeated = subprocess.run(initializer, cwd=root, env=init_env, capture_output=True, timeout=30)
         assert repeated.returncode != 0 and hashlib.sha256(database.read_bytes()).hexdigest() == before
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))

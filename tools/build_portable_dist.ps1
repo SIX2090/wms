@@ -170,9 +170,18 @@ Write-BatFile (Join-Path $dist 'setup_first_run.bat') @(
     'echo This creates a NEW empty WMS database. Existing databases are never overwritten.',
     'choice /C YN /N /M "Initialize this new installation? [Y/N] "',
     'if errorlevel 2 exit /b 0',
+    'if not defined WMS_BOOTSTRAP_PASSWORD (',
+    '  echo G10 requires an explicit initial password for admin.',
+    '  set /p "WMS_BOOTSTRAP_PASSWORD=Enter initial admin password: "',
+    ')',
+    'if not defined WMS_BOOTSTRAP_PASSWORD (',
+    '  echo Initial admin password is required. Set WMS_BOOTSTRAP_PASSWORD and retry.',
+    '  pause',
+    '  exit /b 1',
+    ')',
     '"%~dp0python\python.exe" "%~dp0tools\init_portable_database.py" --initialize',
     'if errorlevel 1 (pause & exit /b 1)',
-    'echo Ready. Start WMS.bat. Initial account: admin; password: admin unless explicitly configured.',
+    'echo Ready. Start WMS.bat. Initial account: admin; use the configured initial password.',
     'pause'
 )
 
@@ -242,5 +251,5 @@ Write-Host "Start: $dist\$startName"
 Write-Host "Optional: $dist\WMS.exe"
 Write-Host 'Login: http://127.0.0.1:8080/login'
 Write-Host 'Username: admin'
-Write-Host 'Initial password: WMS_BOOTSTRAP_PASSWORD, or admin on first creation when unset'
+Write-Host 'Initial password: set WMS_BOOTSTRAP_PASSWORD before first initialization (or enter it in setup_first_run.bat)'
 Write-Host '============================================================'

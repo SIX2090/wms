@@ -17,8 +17,8 @@ WMS Windows 离线便携版 2026.11.3（预览版）
    若已有数据库，程序拒绝初始化，不会覆盖单据或重置账号。
 3. 双击 启动WMS.bat 或 WMS.exe。
 4. 浏览器访问 http://127.0.0.1:8080/login。
-5. 初始账号 admin；初始密码按 WMS_BOOTSTRAP_PASSWORD 配置，未配置时为 admin。
-   请按登录后的页面提示修改初始密码。
+5. 初始账号 admin；首次初始化须显式配置 WMS_BOOTSTRAP_PASSWORD（或在 setup_first_run.bat 提示时输入），禁止自动创建默认弱口令 admin。
+   请妥善保管初始密码，并按需在登录后修改密码。
 
 不需要安装 Python 或联网下载依赖。手机使用需连接运行中的 WMS 服务。
 本包不包含历史业务数据。旧版本升级、迁移和备份恢复需要单独处理。
