@@ -1059,10 +1059,11 @@ def _dynamic_report_template(report_type, template):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
         suffixes = ('default', 'detail_v2_price', 'detail_v2_quantity', 'detail_v3_price', 'detail_v3_quantity') if report_type == 'in_detail' else ('default', 'detail_v2_price', 'detail_v2_quantity')
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in suffixes}
-    if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
+    if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+                       'inventory', 'inventory_analysis', 'summary', 'requisition'):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
-                                                ('default', 'price', 'quantity')}
+                                                ('default', 'price', 'quantity', 'units_v3')}
     return _legacy_builtin_template(target, template)
 
 
@@ -1098,7 +1099,7 @@ def resolve_report_print_layout(report_type, raw_id, static_folder):
     return template, str(template_path) if template_path else None
 
 
-def _report_builtin_abspath(static_folder, report_type, title, columns):
+def _report_builtin_abspath(static_folder, report_type, title, columns, include_prices=True):
     """报表动态内置模板文件绝对路径；不存在则按 columns 生成（幂等）。"""
     if not static_folder:
         return None
@@ -1118,6 +1119,10 @@ def _report_builtin_abspath(static_folder, report_type, title, columns):
     elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
         variant = 'price' if any(col.get('type') == 'money' for col in columns) else 'quantity'
         filename = f'builtin_{target}_{variant}.xlsx'
+    elif report_type in ('inventory', 'inventory_analysis') and not include_prices:
+        filename = f'builtin_{target}_quantity.xlsx'
+    elif report_type in ('summary', 'requisition') and not include_prices:
+        filename = f'builtin_{target}_quantity.xlsx'
     elif report_type in ('check', 'summary', 'requisition', 'subcontract'):
         filename = f'builtin_{target}_units_v3.xlsx'
     path = os.path.join(abs_dir, filename)
@@ -1151,7 +1156,8 @@ def report_print_item_fields(report_type, columns):
 
 def render_report_excel_print(report_type, title, columns, rows,
                               template_id=None, static_folder=None,
-                              date_str=None, resolved_layout=None):
+                              date_str=None, resolved_layout=None,
+                              include_prices=True):
     """按模板填充报表 Excel（target_code=report_<报表类型>）。
 
     rows: dict 行列表（键与 columns 的 field 对齐；引擎支持 dict 取值）。
@@ -1161,7 +1167,11 @@ def render_report_excel_print(report_type, title, columns, rows,
     from datetime import datetime
     from openpyxl import load_workbook
     from print_fill import _Filler, template_file_abspath  # 同包私有工具复用
-    item_fields = report_print_item_fields(report_type, columns)
+    from services.report_print_preview import (strip_price_placeholders_from_sheet,
+                                               visible_report_data)
+    full_columns = list(columns or [])
+    columns, rows = visible_report_data(full_columns, list(rows or []), include_prices)
+    item_fields = report_print_item_fields(report_type, full_columns)
     target_code = report_target_code(report_type)
     if resolved_layout is not None:
         _, path = resolved_layout
@@ -1180,13 +1190,14 @@ def render_report_excel_print(report_type, title, columns, rows,
         base_columns = columns
         if report_type in ('requisition', 'subcontract'):
             base_columns = [dict(col, title=col['title'].split('（')[0]) for col in columns]
-        path = _report_builtin_abspath(static_folder, report_type, base_title, base_columns)
+        path = _report_builtin_abspath(static_folder, report_type, base_title, base_columns,
+                                       include_prices=include_prices)
     if not path:
         return None
     order = SimpleNamespace(
         title=title or '报表', operator=SimpleNamespace(username=''),
-        total_amount=sum(float(row.get('amount') or 0) for row in rows)
-        if any(col['field'] == 'amount' for col in columns) else '')
+        total_amount=(sum(float(row.get('amount') or 0) for row in rows)
+                      if include_prices and any(col['field'] == 'amount' for col in columns) else ''))
     wb = load_workbook(path)
     if using_builtin and report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') and title:
         wb.active['A1'] = title
@@ -1200,6 +1211,8 @@ def render_report_excel_print(report_type, title, columns, rows,
                 cell.data_type = 's'
     total_qty = _report_print_quantity(rows) if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') else None
     for ws in wb.worksheets:
+        if not include_prices:
+            strip_price_placeholders_from_sheet(ws)
         _Filler(order, list(rows or []),
                 date_str or datetime.now().strftime('%Y-%m-%d'), item_fields=item_fields,
                 total_quantity=total_qty).fill(ws)

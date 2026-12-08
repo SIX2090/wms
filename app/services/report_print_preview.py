@@ -21,6 +21,18 @@ from services.excel_print_layout import (print_cell_width, print_column_width, p
 MAX_PREVIEW_ROWS = 5000
 MAX_PREVIEW_CELLS = 150000
 _MONEY = re.compile(r'price|amount|value|cost', re.I)
+_PRICE_PLACEHOLDER_RE = re.compile(
+    r'\{(?:item|order)\.[^{}]*(?:price|amount|value|cost|tax)[^{}]*\}|\{total_amount\}',
+    re.I,
+)
+
+
+def strip_price_placeholders_from_sheet(sheet):
+    """Strip price/amount/cost placeholders from a worksheet copy when prices are disabled."""
+    for cells in sheet.iter_rows():
+        for cell in cells:
+            if isinstance(cell.value, str):
+                cell.value = _PRICE_PLACEHOLDER_RE.sub('', cell.value)
 
 
 def visible_report_data(columns, rows, include_prices=True):
@@ -204,7 +216,8 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
     """Fill an existing workbook entirely in memory; return escaped-template render data."""
     if len(rows) > MAX_PREVIEW_ROWS:
         raise ValueError('当前结果超过浏览器打印上限（5000 行），请缩小筛选范围后打印')
-    columns, rows = visible_report_data(columns, rows, include_prices)
+    full_columns = list(columns or [])
+    columns, rows = visible_report_data(full_columns, rows, include_prices)
     if template_path:
         path = Path(template_path)
         if not path.is_file():
@@ -217,7 +230,9 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
         if content is None:
             raise ValueError('报表没有可打印的字段')
         raw = content.getvalue()
-    item_fields = report_print_item_fields(report_type, columns)
+    # Validate custom templates against full report columns so price placeholders
+    # can be safely stripped below instead of blocking preview when prices are disabled.
+    item_fields = report_print_item_fields(report_type, full_columns)
     error = validate_template_file(raw, item_fields=item_fields)
     if error:
         raise ValueError(error)
@@ -232,7 +247,11 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
             total_amount=sum(float(row.get('amount') or 0) for row in rows) if include_prices else '')
         items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in rows]
         from doc_print_excel import _report_print_quantity
-        total_qty = _report_print_quantity(rows) if report_type in ('in_detail', 'out_detail') else None
+        total_qty = (
+            _report_print_quantity(rows)
+            if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail')
+            else None
+        )
         sheets = []
         for index, sheet in enumerate(workbook.worksheets):
             if sheet.sheet_state != 'visible':
@@ -281,7 +300,7 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
                     if isinstance(cell.value, str) and re.search(r'\{img_(?:barcode|qrcode):', cell.value):
                         raise ValueError('此模板含条码或二维码图片，浏览器暂不能完整呈现，请使用 Excel 模板文件打印')
                     if not include_prices and isinstance(cell.value, str):
-                        cell.value = re.sub(r'\{(?:item|order)\.[^{}]*(?:price|amount|value|cost)[^{}]*\}|\{total_amount\}', '', cell.value, flags=re.I)
+                        cell.value = _PRICE_PLACEHOLDER_RE.sub('', cell.value)
             _fill_sheet(sheet, _Filler(order, items, date.today().isoformat(), item_fields=item_fields,
                                        total_quantity=total_qty))
             if sheet.max_row * sheet.max_column > MAX_PREVIEW_CELLS:

@@ -201,7 +201,8 @@ def register_report_routes(app):
     @require_role('admin', 'warehouse', 'purchase', 'sales', 'production')
     def report_dashboard_ai_insights():
         from app import (ReportFilterError, _ai_call_llm_chat, _ai_llm_configured, api_error,
-                         build_report_dashboard_context, resolve_request_warehouse)
+                         build_report_dashboard_context, price_dimension_enabled,
+                         resolve_request_warehouse)
         warehouse, warehouse_error = resolve_request_warehouse(request.args)
         if warehouse is None:
             return api_error(warehouse_error or '请选择仓库', 400)
@@ -215,24 +216,35 @@ def register_report_routes(app):
         def _format_rate(rate):
             return '无法计算' if rate is None else f'{rate:+.1f}%'
 
+        include_prices = price_dimension_enabled()
+        if include_prices:
+            core_metrics = (
+                f"- 本月入库金额：{stats['month_in_amount']:.2f} 元，共 {stats['month_in_count']} 笔单据\n"
+                f"- 本月领料金额：{stats['month_out_amount']:.2f} 元，共 {stats['month_out_count']} 笔单据\n"
+                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料\n"
+                f"- 库存金额：{stats['stock_value']:.2f} 元\n\n"
+                f"【环比分析】\n"
+                f"- 入库金额环比：{_format_rate(stats['in_amount_mom'])}（上月 {stats['last_month_in_amount']:.2f} 元）\n"
+                f"- 领料金额环比：{_format_rate(stats['out_amount_mom'])}（上月 {stats['last_month_out_amount']:.2f} 元）"
+            )
+        else:
+            core_metrics = (
+                f"- 本月入库单据：{stats['month_in_count']} 笔（上月 {stats['last_month_in_count']} 笔）\n"
+                f"- 本月领料单据：{stats['month_out_count']} 笔（上月 {stats['last_month_out_count']} 笔）\n"
+                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料"
+            )
+
         prompt = f"""你是仓库管理系统的数据分析师，请基于以下仪表盘数据生成简洁的业务洞察：
 
 【核心指标】
-- 本月入库金额：{stats['month_in_amount']:.2f} 元，共 {stats['month_in_count']} 笔单据
-- 本月领料金额：{stats['month_out_amount']:.2f} 元，共 {stats['month_out_count']} 笔单据
-- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料
-- 库存金额：{stats['stock_value']:.2f} 元
-
-【环比分析】
-- 入库金额环比：{_format_rate(stats['in_amount_mom'])}（上月 {stats['last_month_in_amount']:.2f} 元）
-- 领料金额环比：{_format_rate(stats['out_amount_mom'])}（上月 {stats['last_month_out_amount']:.2f} 元）
+{core_metrics}
 
 【趋势数据】近10天入库与普通领料数量趋势：{json.dumps(chart_data['trend'], ensure_ascii=False)}
 
 请生成4-6条有价值的业务洞察，包括：
-1. 环比分析（本月vs上月，增长/下降原因分析）
+1. 本月与上月活跃度对比分析
 2. 出入库趋势分析（近10天波动情况及可能原因）
-3. 库存健康度评估（是否有积压或缺货风险）
+3. 库存结构观察与需重点核对的物料方向
 4. 可执行的改进建议
 要求语言简洁专业，每条不超过80字，用换行分隔。"""
         try:
@@ -417,20 +429,26 @@ def register_report_routes(app):
             return api_error('报表数据生成失败，请检查查询条件', 400)
         if truncated:
             return api_error('当前结果超出完整打印范围，请缩小筛选范围后打印，避免遗漏数据', 400)
-        if report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORTS or report_type in _PURCHASE_ONLY_REPORTS:
-            from services.report_print_preview import visible_report_data
-            columns, all_rows = visible_report_data(columns, all_rows, price_dimension_enabled())
-            if report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORTS or report_type == 'purchase_order_execution':
-                all_rows = [dict(row, status=_serialize_excel_value({'field': 'status', 'type': 'status'}, row))
-                            for row in all_rows]
+        include_prices = price_dimension_enabled()
+        status_columns = [col for col in columns if col.get('type') == 'status']
+        if status_columns:
+            all_rows = [
+                dict(row, **{col['field']: _serialize_excel_value(col, row) for col in status_columns})
+                for row in all_rows
+            ]
         try:
             layout = resolve_report_print_layout(report_type, request.args.get('template_id'), app.static_folder)
         except ValueError as exc:
             return api_error(str(exc), 400)
-        result = render_report_excel_print(
-            report_type, definition['title'], columns,
-            all_rows,
-            resolved_layout=layout, static_folder=app.static_folder)
+        from print_fill import PrintFieldError
+        try:
+            result = render_report_excel_print(
+                report_type, definition['title'], columns,
+                all_rows,
+                resolved_layout=layout, static_folder=app.static_folder,
+                include_prices=include_prices)
+        except (PrintFieldError, ValueError) as exc:
+            return api_error(str(exc), 400)
         if result is None:
             return api_error('报表模板生成失败', 500)
         output, filename, template_path = result
@@ -585,8 +603,9 @@ def register_report_routes(app):
             business_type = aliases.get(raw_type, (request.args.get('business_type') or '').strip())
             if business_type in allowed_types:
                 query = query.filter(model.business_type == business_type)
-            elif document_type == 'out_order':
-                # 与领料明细列表默认范围相同；裸统计仍包含各类已完成出库。
+            elif kind == 'out_order':
+                # 领料统计工作表（无论列表打印还是裸统计调用）默认只统计领料单，
+                # 避免将销售出库、其他出库、采购退货出库混入「领料统计」。
                 query = query.filter(OutOrder.requisition_filter())
             query = _apply_header_or_item_contract_filters(
                 query, model, item_model, fk, contract_no_filter=contract_no,
@@ -657,9 +676,10 @@ def register_report_routes(app):
             return api_error(str(exc), 400)
         # Printing consumes the same filtered candidates/order as the screen,
         # without its page/per_page limit. Both Excel paths use this one list.
-        # PRINT-TEMPLATE-F04 A6：库存查询列表接入 Excel 模板打印——
-        # 显式 template_id 或存在默认模板记录时按模板渲染；否则回退原硬编码版式
-        if request.args.get('template_mode') == '1':
+        # PRINT-TEMPLATE-F04 A6 + 审计收口：存在模板记录或显式 template_mode=1 时
+        # 统一走 build_stock_excel_print（支持任意工作表名、模板安全校验、行数上限与价格脱敏），
+        # 废除遇到改名工作表静默导出 0 行的 render_table_excel_print 旧分支。
+        if request.args.get('template_mode') == '1' or template is not None:
             try:
                 include_prices = price_dimension_enabled()
                 output = build_stock_excel_print('库存查询（%s）' % warehouse.name,
@@ -672,20 +692,6 @@ def register_report_routes(app):
                 return api_error('打印文件生成失败，请检查模板和筛选条件后重试', 500)
             return send_file(output, download_name='stock_query.xlsx', as_attachment=True,
                 mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        from doc_print_excel import render_table_excel_print
-        if template is not None:
-            from types import SimpleNamespace
-            rows = [SimpleNamespace(**row) for row in stock_print_rows(
-                warehouse, materials, quantities, include_prices=price_dimension_enabled())]
-            result = render_table_excel_print(
-                'stock_query', rows, template_id=template.id,
-                static_folder=app.static_folder,
-                title_extra=warehouse.name or '', include_prices=price_dimension_enabled())
-            if result is not None:
-                output, filename = result
-                return send_file(
-                    output, download_name=filename, as_attachment=True,
-                    mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         wb = Workbook()
         ws = wb.active
         ws.title = '库存报表'
@@ -739,7 +745,8 @@ def register_report_routes(app):
             include_prices = price_dimension_enabled()
             rows = stock_print_rows(warehouse, materials, quantities, include_prices=include_prices)
             columns = stock_print_columns()
-            context.update(sheets=build_report_print_preview(
+            context.update(print_scope=f"仓库：{warehouse.name}（{warehouse.code}）",
+                sheets=build_report_print_preview(
                 '库存查询（%s）' % warehouse.name, columns, rows,
                 template_path=path, include_prices=include_prices),
                 total=len(rows), template_name=template.name if template else '系统内置模板')

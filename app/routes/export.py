@@ -336,6 +336,7 @@ def register_export_routes(app):
 
     @app.route('/export/after_sale_out')
     @app.route('/after_sale_out/export')
+    @require_role('warehouse', 'sales', 'finance')
     @login_required
     def export_after_sale_out():
         from openpyxl import Workbook

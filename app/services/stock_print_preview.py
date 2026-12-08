@@ -95,10 +95,11 @@ def build_stock_excel_print(title, rows, include_prices=True, template_path=None
     from doc_print_excel import generate_report_builtin_template
     from print_fill import _Filler, validate_template_file
     from services.report_print_preview import (MAX_PREVIEW_ROWS, MAX_PREVIEW_CELLS,
-        _fill_sheet, visible_report_data)
+        _fill_sheet, strip_price_placeholders_from_sheet, visible_report_data)
     if len(rows) > MAX_PREVIEW_ROWS:
         raise ValueError('当前结果超过模板打印上限（5000 行），请缩小筛选范围')
-    columns, rows = visible_report_data(stock_print_columns(), rows, include_prices)
+    full_columns = stock_print_columns()
+    columns, rows = visible_report_data(full_columns, rows, include_prices)
     if template_path:
         path = Path(template_path)
         if not path.is_file():
@@ -109,7 +110,7 @@ def build_stock_excel_print(title, rows, include_prices=True, template_path=None
     else:
         raw = generate_report_builtin_template(title, columns).getvalue()
     from print_display import _field_paths
-    item_fields = _field_paths('item', columns=[column['field'] for column in columns])
+    item_fields = _field_paths('item', columns=[column['field'] for column in full_columns])
     error = validate_template_file(raw, item_fields=item_fields)
     if error:
         raise ValueError(error)
@@ -127,6 +128,8 @@ def build_stock_excel_print(title, rows, include_prices=True, template_path=None
                 continue
             if (sheet.max_row + max(0, len(items) - 1)) * sheet.max_column > MAX_PREVIEW_CELLS:
                 raise ValueError('展开后的打印内容过大，请缩小筛选范围')
+            if not include_prices:
+                strip_price_placeholders_from_sheet(sheet)
             _fill_sheet(sheet, _Filler(order, items, date.today().isoformat(), item_fields=item_fields))
             if sheet.max_row * sheet.max_column > MAX_PREVIEW_CELLS:
                 raise ValueError('打印内容过大，请缩小筛选范围')

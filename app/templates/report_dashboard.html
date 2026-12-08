@@ -41,6 +41,7 @@
         <div class="card border-0 shadow-sm metric-card metric-in">
             <div class="card-body">
                 <div class="metric-label">本月入库</div>
+                {% if price_dimension_enabled %}
                 <div class="metric-value">¥{{ stats.month_in_amount|currency_cn }}</div>
                 <div class="metric-sub">{{ stats.month_in_count }} 笔单据</div>
                 {% if stats.in_amount_mom is not none %}
@@ -51,6 +52,10 @@
                 {% else %}
                 <div class="metric-mom mom-neutral">环比 暂无上月数据</div>
                 {% endif %}
+                {% else %}
+                <div class="metric-value">{{ stats.month_in_count }} 笔</div>
+                <div class="metric-sub">上月 {{ stats.last_month_in_count }} 笔单据</div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -58,6 +63,7 @@
         <div class="card border-0 shadow-sm metric-card metric-out">
             <div class="card-body">
                 <div class="metric-label">本月领料</div>
+                {% if price_dimension_enabled %}
                 <div class="metric-value">¥{{ stats.month_out_amount|currency_cn }}</div>
                 <div class="metric-sub">{{ stats.month_out_count }} 笔单据</div>
                 {% if stats.out_amount_mom is not none %}
@@ -67,6 +73,10 @@
                 </div>
                 {% else %}
                 <div class="metric-mom mom-neutral">环比 暂无上月数据</div>
+                {% endif %}
+                {% else %}
+                <div class="metric-value">{{ stats.month_out_count }} 笔</div>
+                <div class="metric-sub">上月 {{ stats.last_month_out_count }} 笔单据</div>
                 {% endif %}
             </div>
         </div>
@@ -136,7 +146,7 @@
 </div>
 
 <div class="row g-4 mb-4">
-    <div class="col-lg-6">
+    <div class="{{ 'col-lg-6' if price_dimension_enabled else 'col-lg-12' }}">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white">
                 <h5 class="mb-0">库存数量 Top 10</h5>
@@ -150,6 +160,7 @@
             </div>
         </div>
     </div>
+    {% if price_dimension_enabled %}
     <div class="col-lg-6">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white">
@@ -160,6 +171,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <div class="card border-0 shadow-sm quick-nav">
@@ -201,7 +213,7 @@
 const trendData = {{ chart_data.trend|tojson }};
 const categoryData = {{ chart_data.category|tojson }};
 const topStockData = {{ chart_data.top_stock|tojson }};
-const amountData = {{ chart_data.monthly_amount|tojson }};
+const amountData = {{ (chart_data.monthly_amount if price_dimension_enabled else {'labels': [], 'in_amount': [], 'out_amount': []})|tojson }};
 
 const palette = {
     blue: '#3f6ad8',
@@ -316,30 +328,33 @@ topStockUnitEl?.addEventListener('change', event => {
     topStockChart.update();
 });
 
-new Chart(document.getElementById('amountChart'), {
-    type: 'bar',
-    data: {
-        labels: amountData.labels,
-        datasets: [
-            {
-                label: '入库金额',
-                data: amountData.in_amount,
-                backgroundColor: palette.green,
-                borderRadius: 6,
-            },
-            {
-                label: '领料金额',
-                data: amountData.out_amount,
-                backgroundColor: palette.blue,
-                borderRadius: 6,
-            },
-        ],
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-    },
-});
+const amountChartEl = document.getElementById('amountChart');
+if (amountChartEl) {
+    new Chart(amountChartEl, {
+        type: 'bar',
+        data: {
+            labels: amountData.labels,
+            datasets: [
+                {
+                    label: '入库金额',
+                    data: amountData.in_amount,
+                    backgroundColor: palette.green,
+                    borderRadius: 6,
+                },
+                {
+                    label: '领料金额',
+                    data: amountData.out_amount,
+                    backgroundColor: palette.blue,
+                    borderRadius: 6,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+        },
+    });
+}
 
 {% if current_user is defined and current_user.role in ('admin', 'warehouse', 'purchase', 'sales', 'production') %}
 function requestAiInsights() {

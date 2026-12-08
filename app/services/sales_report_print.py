@@ -673,8 +673,9 @@ def collect_sales_report_print(report_kind):
     else:
         rows = [dict(row) for row in context['rows']]
         if report_kind == 'outflow':
+            outflow_status_labels = {'pending': '待完成', 'completed': '已完成'}
             for row in rows:
-                row['out_status'] = sales_status_label(row['out_status'])
+                row['out_status'] = outflow_status_labels.get(row['out_status'], sales_status_label(row['out_status']))
         elif report_kind == 'trend':
             for row in rows:
                 row['shipment_rate'] = round(row['shipped_amount'] / row['amount'] * 100, 1) if row['amount'] > 0 else '-'
@@ -717,14 +718,17 @@ def resolve_sales_report_print_template(target_code):
     return None, '系统内置模板'
 
 
-def render_sales_report_excel(title, columns, rows, template_path=None, print_scope=''):
+def render_sales_report_excel(title, columns, rows, template_path=None, print_scope='', include_prices=True):
     """Fill the chosen workbook in memory; never register or save templates during GET."""
     from openpyxl import load_workbook
     from doc_print_excel import generate_report_builtin_template
     from print_fill import _Filler, validate_template_file
-    from services.report_print_preview import MAX_PREVIEW_ROWS, MAX_PREVIEW_CELLS, _fill_sheet
+    from services.report_print_preview import (MAX_PREVIEW_ROWS, MAX_PREVIEW_CELLS, _fill_sheet,
+                                               strip_price_placeholders_from_sheet, visible_report_data)
     if len(rows) > MAX_PREVIEW_ROWS:
         raise ValueError('当前结果超过模板打印上限（5000 行），请缩小筛选范围')
+    full_columns = list(columns or [])
+    visible_columns, visible_rows = visible_report_data(full_columns, rows, include_prices)
     if template_path:
         path = Path(template_path)
         if not path.is_file():
@@ -733,12 +737,12 @@ def render_sales_report_excel(title, columns, rows, template_path=None, print_sc
             raise ValueError('打印模板文件过大，请精简模板')
         raw = path.read_bytes()
     else:
-        builtin = generate_report_builtin_template(title, columns)
+        builtin = generate_report_builtin_template(title, visible_columns)
         if builtin is None:
             raise ValueError('当前报表没有可打印的字段')
         raw = builtin.getvalue()
     from print_display import _field_paths
-    item_fields = _field_paths('item', columns=[column['field'] for column in columns])
+    item_fields = _field_paths('item', columns=[column['field'] for column in full_columns])
     error = validate_template_file(raw, item_fields=item_fields)
     if error:
         raise ValueError(error)
@@ -750,12 +754,17 @@ def render_sales_report_excel(title, columns, rows, template_path=None, print_sc
         order = SimpleNamespace(
             title=title,
             operator=SimpleNamespace(username=''),
-            total_amount=float(sum((Decimal(str(row.get('amount') or 0)) for row in rows), Decimal('0')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)),
+            total_amount=(
+                float(sum((Decimal(str(row.get('amount') or 0)) for row in visible_rows), Decimal('0')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                if include_prices else ''
+            ),
         )
-        items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in rows]
+        items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in visible_rows]
         for sheet in workbook.worksheets:
             if (sheet.max_row + max(0, len(items) - 1)) * sheet.max_column > MAX_PREVIEW_CELLS:
                 raise ValueError('展开后的打印内容过大，请缩小筛选范围')
+            if not include_prices:
+                strip_price_placeholders_from_sheet(sheet)
             _fill_sheet(sheet, _Filler(order, items, date.today().isoformat(), item_fields=item_fields))
             if print_scope:
                 for header in (sheet.oddHeader, sheet.evenHeader, sheet.firstHeader):

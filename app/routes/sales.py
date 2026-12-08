@@ -1402,6 +1402,7 @@ def register_sales_routes(app):
         return render_template('sales_outbound_list.html', pagination=pagination, status=status, search=search, sort_by=sort_by, sort_order=sort_order)
 
     @app.route('/sales/outbound/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_outbound():
         from datetime import datetime
@@ -1463,6 +1464,7 @@ def register_sales_routes(app):
         return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', as_attachment=True, download_name='销售出库_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.xlsx')
 
     @app.route('/sales/dashboard')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_dashboard():
         from datetime import date
@@ -1520,6 +1522,7 @@ def register_sales_routes(app):
         )
 
     @app.route('/sales/exceptions')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_exceptions():
         """Read-only sales exception workbench; every row drills into a source document."""
@@ -1886,6 +1889,7 @@ def register_sales_routes(app):
             return jsonify({'status': 'error', 'msg': '操作失败'}), 500
 
     @app.route('/sales/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_orders():
         from datetime import datetime
@@ -1991,18 +1995,21 @@ def register_sales_routes(app):
         return Response(output.read(), headers={'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename=sales_orders.xlsx'}), 200
 
     @app.route('/sales/<report_kind>/print_preview')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_report_template_preview(report_kind):
+        from app import price_dimension_enabled
         from services.sales_report_print import (collect_sales_report_print,
                                                 resolve_sales_report_print_template)
         from services.report_print_preview import build_report_print_preview
         context = dict(title='销售报表', sheets=[], total=0, template_name='', error=None)
         try:
+            include_prices = price_dimension_enabled()
             data = collect_sales_report_print(report_kind)
             template_path, template_name = resolve_sales_report_print_template(data['target_code'])
             context.update(title=data['title'], total=len(data['rows']), template_name=template_name, print_scope=data['print_scope'],
                 sheets=build_report_print_preview(data['title'], data['columns'], data['rows'],
-                    template_path=template_path))
+                    template_path=template_path, include_prices=include_prices))
         except ValueError as exc:
             context['error'] = str(exc)
             return render_template('report_print_preview.html', **context), 400
@@ -2015,14 +2022,18 @@ def register_sales_routes(app):
         return response
 
     @app.route('/sales/<report_kind>/print_excel')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_report_template_excel(report_kind):
+        from app import price_dimension_enabled
         from services.sales_report_print import (collect_sales_report_print,
             resolve_sales_report_print_template, render_sales_report_excel)
         try:
+            include_prices = price_dimension_enabled()
             data = collect_sales_report_print(report_kind)
             template_path, template_name = resolve_sales_report_print_template(data['target_code'])
-            output = render_sales_report_excel(data['title'], data['columns'], data['rows'], template_path, print_scope=data['print_scope'])
+            output = render_sales_report_excel(data['title'], data['columns'], data['rows'], template_path,
+                print_scope=data['print_scope'], include_prices=include_prices)
         except ValueError as exc:
             return jsonify(status='error', msg=str(exc)), 400
         except Exception:
@@ -2034,6 +2045,7 @@ def register_sales_routes(app):
         return response
 
     @app.route('/sales/report/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_report():
         from datetime import date, datetime
@@ -2107,6 +2119,7 @@ def register_sales_routes(app):
         return send_file(output, download_name=f'sales_execution_{start:%Y%m%d}_{end:%Y%m%d}.xlsx', as_attachment=True)
 
     @app.route('/sales/reconciliation')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_reconciliation_report():
         from services.sales_report_print import sales_reconciliation_context
@@ -2117,6 +2130,7 @@ def register_sales_routes(app):
         return render_template('sales_reconciliation_report.html', **context)
 
     @app.route('/sales/reconciliation/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_reconciliation_report():
         import io
@@ -2172,6 +2186,7 @@ def register_sales_routes(app):
         return send_file(output, download_name='sales_reconciliation.xlsx', as_attachment=True)
 
     @app.route('/sales/report')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_report():
         from services.sales_report_print import sales_summary_context
@@ -2182,6 +2197,7 @@ def register_sales_routes(app):
         return render_template('sales_report.html', **context)
 
     @app.route('/sales/outflow_report')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_outflow_report():
         from services.sales_report_print import sales_outflow_context
@@ -2192,6 +2208,7 @@ def register_sales_routes(app):
         return render_template('sales_outflow_report.html', **context)
 
     @app.route('/sales/outflow_report/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_outflow_report():
         from datetime import date, datetime
@@ -2272,6 +2289,7 @@ def register_sales_routes(app):
         return send_file(output, download_name=f'sales_outflow_{start:%Y%m%d}_{end:%Y%m%d}.xlsx', as_attachment=True)
 
     @app.route('/sales/trend_report')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_trend_report():
         from services.sales_report_print import sales_trend_context
@@ -2282,6 +2300,7 @@ def register_sales_routes(app):
         return render_template('sales_trend_report.html', **context)
 
     @app.route('/sales/trend_report/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_trend_report():
         from datetime import date, timedelta
@@ -2335,6 +2354,7 @@ def register_sales_routes(app):
         return send_file(output, download_name=f'sales_trend_{months_back}months.xlsx', as_attachment=True)
 
     @app.route('/sales/execution_report')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_execution_report():
         from services.sales_report_print import sales_execution_context
@@ -2345,6 +2365,7 @@ def register_sales_routes(app):
         return render_template('sales_execution_report.html', **context)
 
     @app.route('/sales/execution_report/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_execution_report():
         import io
@@ -2382,6 +2403,7 @@ def register_sales_routes(app):
         return send_file(output, download_name='sales_execution_report.xlsx', as_attachment=True)
 
     @app.route('/sales/price_analysis')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_price_analysis():
         from services.sales_report_print import sales_price_context
@@ -2392,6 +2414,7 @@ def register_sales_routes(app):
         return render_template('sales_price_analysis.html', **context)
 
     @app.route('/sales/price_analysis/export')
+    @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_price_analysis():
         import io

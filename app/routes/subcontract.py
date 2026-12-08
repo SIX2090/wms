@@ -203,6 +203,7 @@ def register_subcontract_routes(app):
                                warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse())
 
     @app.route('/subcontract/progress')
+    @require_role('warehouse', 'production', 'finance', 'viewer')
     @login_required
     def subcontract_progress_page():
         from sqlalchemy.orm import joinedload, selectinload

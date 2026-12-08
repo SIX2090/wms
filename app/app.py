@@ -33260,7 +33260,7 @@ def _requisition_columns():
         {'field': 'bom_no', 'title': 'BOM单号'},
         {'field': 'status', 'title': '状态'},
         {'field': 'quantity', 'title': '工单领料数量'},
-        {'field': 'amount', 'title': '工单领料金额'},
+        {'field': 'amount', 'title': '工单领料金额', 'type': 'money'},
         {'field': 'operator', 'title': '操作人'},
         {'field': 'remark', 'title': '备注'},
     ]
