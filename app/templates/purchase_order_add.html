@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-form.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-form-ext.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}">
 <style>
+.wms-validation-panel { display: none; }
+.wms-validation-panel.show { display: block; }
 .material-input-wrap { position: relative; display: flex; gap: 4px; }
 .material-dropdown-item .meta { display: inline-block; margin-left: 8px; color: #6c757d; }
 .supplier-input-wrap { position: relative; }

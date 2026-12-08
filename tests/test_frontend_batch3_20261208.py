@@ -55,9 +55,9 @@ def test_app_js_split_modules_exist_and_mounted_in_base():
         assert f"filename='{rel}'" in base_html, f'base.html 未挂载 {rel}'
         assert base_html.index("filename='js/app.js'") < base_html.index(f"filename='{rel}'")
 
-    # 确认 app.js 自身已移出两大独立模块（长度明显瘦身）
-    assert 'function initMobileTableMode()' not in app_js
-    assert 'PRINT_JOB_DUPLICATE_WINDOW_MS' not in app_js
+    # 确认 app.js 自身已移出两大独立模块（文档行卡片与 D-07 未知物料导入预览弹窗）
+    assert 'function initMobileDocumentCards()' not in app_js
+    assert 'handleImportUnknownMaterialsConfirm' not in app_js
 
 
 def test_material_picker_and_formatters_escape_xss_payloads_in_node():
@@ -139,6 +139,6 @@ def test_mobile_scan_and_report_view_escape_dynamic_labels():
     """验证本次 XSS 审计修补的两处模板动态插值均已转义。"""
     mobile_html = (APP_DIR / 'templates' / 'mobile_scan.html').read_text(encoding='utf-8')
     report_html = (APP_DIR / 'templates' / 'report_view.html').read_text(encoding='utf-8')
-    assert "escapeHtml(label) + '并打印'" in mobile_html
+    assert "escapeHtml(label)" in mobile_html and "safeLabel + '并打印'" in mobile_html
     assert 'escapeHtml(STATUS_BADGES[value])' in report_html
     assert 'escapeHtml(STATUS_LABELS[value])' in report_html
