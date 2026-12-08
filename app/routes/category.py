@@ -97,10 +97,12 @@ def register_category_routes(app):
     @login_required
     def get_category(id):
         from app import MaterialCategory, api_error
+        from utils import compute_master_edit_revision
         cat = db.session.get(MaterialCategory, id)
         if not cat:
             return api_error('分类不存在')
-        return jsonify({'status': 'success', 'category': {'id': cat.id, 'code': cat.code, 'name': cat.name, 'parent_id': cat.parent_id or ''}})
+        rev = compute_master_edit_revision(cat, ('id', 'code', 'name', 'parent_id'))
+        return jsonify({'status': 'success', 'category': {'id': cat.id, 'code': cat.code, 'name': cat.name, 'parent_id': cat.parent_id or '', 'edit_revision': rev}})
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/category/edit/<int:id>', methods=['POST'])
@@ -108,9 +110,13 @@ def register_category_routes(app):
     @login_required
     def edit_category(id):
         from app import MaterialCategory, api_error
+        from utils import check_master_edit_revision
         cat = db.session.get(MaterialCategory, id)
         if not cat:
             return api_error('分类不存在')
+        ok_rev, rev_err = check_master_edit_revision(cat, ('id', 'code', 'name', 'parent_id'))
+        if not ok_rev:
+            return api_error(rev_err, 409)
         code = (request.form.get('code') or '').strip()
         name = (request.form.get('name') or '').strip()
         raw_parent = (request.form.get('parent_id') or '').strip()

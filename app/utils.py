@@ -1123,3 +1123,50 @@ def print_token_or_login_required(f=None, *, job_type=None, roles=None):
     if f is None:
         return decorator
     return decorator(f)
+
+
+def compute_master_edit_revision(record, fields):
+    """计算基础资料编辑页乐观锁指纹，防止多人并发编辑静默覆盖。"""
+    import hashlib
+    import json
+    values = [getattr(record, field, None) for field in fields]
+    return hashlib.sha256(json.dumps(values, default=str).encode('utf-8')).hexdigest()
+
+
+def check_master_edit_revision(record, fields):
+    """核对请求携带的基础资料乐观锁指纹（支持表单 edit_revision 与头 X-WMS-Edit-Revision）。
+
+    返回 (ok: bool, err_msg: str | None)：
+    - 仅当客户端显式提交了 edit_revision 键或头时强制校验，兼容不带版本号的历史调用；
+    - 显式传空值或版本不匹配均返回 False，调用方应返回 HTTP 409。
+    """
+    has_form_key = 'edit_revision' in request.form
+    has_header = 'X-WMS-Edit-Revision' in request.headers
+    json_body = request.get_json(silent=True) if request.is_json else None
+    has_json_key = isinstance(json_body, dict) and 'edit_revision' in json_body
+    if not (has_form_key or has_header or has_json_key):
+        return True, None
+    submitted = (
+        request.form.get('edit_revision')
+        if has_form_key else (
+            json_body.get('edit_revision') if has_json_key else request.headers.get('X-WMS-Edit-Revision')
+        )
+    )
+    expected = compute_master_edit_revision(record, fields)
+    if not submitted or str(submitted).strip() != expected:
+        return False, '档案版本已变化，请刷新页面核对最新内容后再保存'
+    return True, None
+
+
+def check_purchase_request_self_approval(request_order, actor):
+    """审批流开关启用时，阻止非管理员角色自审本人提交的采购申请。"""
+    from app import get_system_setting
+    if str(get_system_setting('approval_flow_enabled', '0') or '').strip() != '1':
+        return True, None
+    if actor is None or getattr(actor, 'role', None) == 'admin':
+        return True, None
+    actor_id = getattr(actor, 'id', None)
+    op_id = getattr(request_order, 'operator_id', None)
+    if actor_id is not None and op_id is not None and int(actor_id) == int(op_id):
+        return False, '不能审批自己提交的采购申请单，请由管理员或其他同事审批'
+    return True, None

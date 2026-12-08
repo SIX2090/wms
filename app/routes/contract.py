@@ -108,9 +108,11 @@ def register_contract_routes(app):
     @login_required
     def get_contract(id):
         from app import Contract
+        from utils import compute_master_edit_revision
         contract = db.session.get(Contract, id)
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
+        rev = compute_master_edit_revision(contract, ('id', 'contract_no', 'project_name', 'status', 'remark'))
         return jsonify({
             'status': 'success',
             'contract': {
@@ -118,7 +120,8 @@ def register_contract_routes(app):
                 'contract_no': contract.contract_no,
                 'project_name': contract.project_name,
                 'status': contract.status,
-                'remark': contract.remark
+                'remark': contract.remark,
+                'edit_revision': rev,
             }
         })
 
@@ -128,9 +131,13 @@ def register_contract_routes(app):
     @login_required
     def edit_contract(id):
         from app import Contract, api_error
+        from utils import check_master_edit_revision
         contract = db.session.get(Contract, id)
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
+        ok_rev, rev_err = check_master_edit_revision(contract, ('id', 'contract_no', 'project_name', 'status', 'remark'))
+        if not ok_rev:
+            return api_error(rev_err, 409)
         contract_no = request.form.get('contract_no', '').strip()
         if not contract_no:
             return api_error('请输入合同编号')

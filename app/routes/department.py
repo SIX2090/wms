@@ -79,10 +79,11 @@ def register_department_routes(app):
     @login_required
     def get_department(id):
         from app import Department
+        from utils import compute_master_edit_revision
         department = db.session.get(Department, id)
         if not department:
             return jsonify({'status': 'error', 'msg': '部门不存在'}), 404
-
+        rev = compute_master_edit_revision(department, ('id', 'code', 'name', 'status', 'remark'))
         return jsonify({
             'status': 'success',
             'department': {
@@ -90,7 +91,8 @@ def register_department_routes(app):
                 'code': department.code,
                 'name': department.name,
                 'status': {'启用': 'active', '停用': 'inactive'}.get(department.status, department.status),
-                'remark': department.remark
+                'remark': department.remark,
+                'edit_revision': rev,
             }
         })
 
@@ -100,9 +102,13 @@ def register_department_routes(app):
     @login_required
     def edit_department(id):
         from app import Department, api_error
+        from utils import check_master_edit_revision
         department = db.session.get(Department, id)
         if not department:
             return jsonify({'status': 'error', 'msg': '部门不存在'}), 404
+        ok_rev, rev_err = check_master_edit_revision(department, ('id', 'code', 'name', 'status', 'remark'))
+        if not ok_rev:
+            return api_error(rev_err, 409)
 
         code = request.form.get('code', '').strip()
         if not code:

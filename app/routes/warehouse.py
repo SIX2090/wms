@@ -91,10 +91,11 @@ def register_warehouse_routes(app):
     @login_required
     def get_warehouse(id):
         from app import Warehouse
+        from utils import compute_master_edit_revision
         warehouse = db.session.get(Warehouse, id)
         if not warehouse:
             return jsonify({'status': 'error', 'msg': '仓库不存在'}), 404
-
+        rev = compute_master_edit_revision(warehouse, ('id', 'code', 'name', 'type', 'location', 'status', 'remark', 'is_default'))
         return jsonify({
             'status': 'success',
             'warehouse': {
@@ -104,7 +105,8 @@ def register_warehouse_routes(app):
                 'type': warehouse.type,
                 'location': warehouse.location,
                 'status': warehouse.status,
-                'remark': warehouse.remark
+                'remark': warehouse.remark,
+                'edit_revision': rev,
             }
         })
 
@@ -116,6 +118,7 @@ def register_warehouse_routes(app):
         from app import (AfterSaleOutOrder, InOrder, OutOrder, ProductionRequisition,
                          SalesOrder, SubcontractOrder, TransferOrder,
                          Warehouse, api_error)
+        from utils import check_master_edit_revision
         from models.documents import (
             InventoryCheck, InventoryCheckScan, AdjustmentOrder,
             SubcontractIssue, SubcontractReceive,
@@ -130,6 +133,12 @@ def register_warehouse_routes(app):
         warehouse = db.session.get(Warehouse, id)
         if not warehouse:
             return jsonify({'status': 'error', 'msg': '仓库不存在'}), 404
+        ok_rev, rev_err = check_master_edit_revision(
+            warehouse, ('id', 'code', 'name', 'type', 'location', 'status', 'remark', 'is_default')
+        )
+        if not ok_rev:
+            db.session.rollback()
+            return api_error(rev_err, 409)
 
         code = request.form.get('code', '').strip()
         if not code:

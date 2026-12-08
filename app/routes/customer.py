@@ -161,15 +161,17 @@ def register_customer_routes(app):
     def get_customer(customer_id):
         """M-01：行级编辑 - 返回客户详情 JSON。"""
         from app import Customer
+        from utils import compute_master_edit_revision
         customer = db.session.get(Customer, customer_id)
         if not customer:
             return jsonify({'status': 'error', 'msg': '客户不存在'}), 404
+        rev = compute_master_edit_revision(customer, ('id', 'code', 'name', 'contact', 'phone', 'address'))
         return jsonify({
             'status': 'success',
             'customer': {
                 'id': customer.id, 'code': customer.code, 'name': customer.name,
                 'contact': customer.contact or '', 'phone': customer.phone or '',
-                'address': customer.address or ''
+                'address': customer.address or '', 'edit_revision': rev,
             }
         })
 
@@ -180,9 +182,13 @@ def register_customer_routes(app):
     def edit_customer(customer_id):
         """M-01：客户行级编辑。"""
         from app import Customer, api_error
+        from utils import check_master_edit_revision
         customer = db.session.get(Customer, customer_id)
         if not customer:
             return jsonify({'status': 'error', 'msg': '客户不存在'}), 404
+        ok_rev, rev_err = check_master_edit_revision(customer, ('id', 'code', 'name', 'contact', 'phone', 'address'))
+        if not ok_rev:
+            return api_error(rev_err, 409)
         code = (request.form.get('code') or '').strip()
         name = (request.form.get('name') or '').strip()
         if not code:

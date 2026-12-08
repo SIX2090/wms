@@ -400,9 +400,9 @@ def _grid_write(prefix, template_id):
     from doc_print_excel import resolve_template_file_for_read
     from print_fill import apply_print_template_grid
 
+    raw_payload = request.get_json(silent=True) or {}
     try:
-        req = PrintTemplateGridRequest.model_validate(
-            request.get_json(silent=True) or {})
+        req = PrintTemplateGridRequest.model_validate(raw_payload)
     except Exception as e:  # noqa: BLE001 pydantic 统一归为 400
         return api_error(f'参数错误：{e}', 400)
 
@@ -433,7 +433,8 @@ def _grid_write(prefix, template_id):
         if not current_source or not os.path.exists(current_source):
             return api_error('打印模板文件不存在', 404)
         current_rev = _compute_template_revision(template, current_source)
-        if req.expected_revision and req.expected_revision != current_rev:
+        has_rev_key = isinstance(raw_payload, dict) and 'expected_revision' in raw_payload
+        if (has_rev_key and not (req.expected_revision or '').strip()) or (req.expected_revision and req.expected_revision != current_rev):
             return api_error('该模板已被其他用户更新，请刷新后重新编辑再保存', 409)
 
         new_url_path = None

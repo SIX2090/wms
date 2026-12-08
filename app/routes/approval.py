@@ -80,6 +80,11 @@ def register_approval_routes(app):
         from db import db
         from flask import jsonify
         request_order = PurchaseRequest.query.get_or_404(id)
+        from flask_login import current_user
+        from utils import check_purchase_request_self_approval
+        ok_self, self_err = check_purchase_request_self_approval(request_order, current_user)
+        if not ok_self:
+            return api_error(self_err, 403)
         try:
             if request_order.status != 'pending':
                 return api_error('只有待审批的采购申请单可以审批')
@@ -106,6 +111,11 @@ def register_approval_routes(app):
         from db import db
         from flask import jsonify, request
         request_order = PurchaseRequest.query.get_or_404(id)
+        from flask_login import current_user
+        from utils import check_purchase_request_self_approval
+        ok_self, self_err = check_purchase_request_self_approval(request_order, current_user)
+        if not ok_self:
+            return api_error(self_err, 403)
         try:
             data = request.get_json(silent=True) or {}
             if request_order.status != 'pending':

@@ -186,15 +186,17 @@ def register_supplier_routes(app):
     def get_supplier(supplier_id):
         """M-01：行级编辑 - 返回供应商详情 JSON。"""
         from app import Supplier
+        from utils import compute_master_edit_revision
         sup = db.session.get(Supplier, supplier_id)
         if not sup:
             return jsonify({'status': 'error', 'msg': '供应商不存在'}), 404
+        rev = compute_master_edit_revision(sup, ('id', 'code', 'name', 'contact', 'phone', 'address'))
         return jsonify({
             'status': 'success',
             'supplier': {
                 'id': sup.id, 'code': sup.code, 'name': sup.name,
                 'contact': sup.contact or '', 'phone': sup.phone or '',
-                'address': sup.address or ''
+                'address': sup.address or '', 'edit_revision': rev,
             }
         })
 
@@ -205,9 +207,13 @@ def register_supplier_routes(app):
     def edit_supplier(supplier_id):
         """M-01：供应商行级编辑。"""
         from app import Supplier, api_error
+        from utils import check_master_edit_revision
         sup = db.session.get(Supplier, supplier_id)
         if not sup:
             return jsonify({'status': 'error', 'msg': '供应商不存在'}), 404
+        ok_rev, rev_err = check_master_edit_revision(sup, ('id', 'code', 'name', 'contact', 'phone', 'address'))
+        if not ok_rev:
+            return api_error(rev_err, 409)
         code = (request.form.get('code') or '').strip()
         name = (request.form.get('name') or '').strip()
         if not code:
