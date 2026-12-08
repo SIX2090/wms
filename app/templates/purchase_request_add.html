@@ -157,13 +157,13 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">申请人</label>
-                        <input type="text" class="form-control" name="applicant" value="{{ order.applicant if order else current_user.username }}">
+                        <input type="text" class="form-control" name="applicant" value="{{ (order.applicant or '') if order else current_user.username }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">申请部门</label>
-                        <input type="text" class="form-control" name="department" value="{{ order.department if order else '' }}" data-ks="department" data-ks-put="code">
+                        <input type="text" class="form-control" name="department" value="{{ (order.department or '') if order else '' }}" data-ks="department" data-ks-put="code">
                     </div>
                 </div>
                 <div class="col-md-3">
@@ -185,13 +185,13 @@
                 <div class="col-md-6">
                     <div class="mb-2">
                         <label class="form-label">申请原因</label>
-                        <input type="text" class="form-control" name="reason" value="{{ order.reason if order else '' }}">
+                        <input type="text" class="form-control" name="reason" value="{{ (order.reason or '') if order else '' }}">
                     </div>
                 </div>
                 <div class="col-md-12">
                     <div class="mb-2">
                         <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2">{{ order.remark if order else '' }}</textarea>
+                        <textarea class="form-control" name="remark" rows="2">{{ (order.remark or '') if order else '' }}</textarea>
                     </div>
                 </div>
             </div>

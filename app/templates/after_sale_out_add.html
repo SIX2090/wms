@@ -97,7 +97,7 @@
                     <div class="mb-2">
                         <label class="form-label" for="customerSearch">客户名称</label>
                         <div class="customer-input" style="position:relative;">
-                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或输入客户名称" autocomplete="off" value="{{ order.customer if order else '' }}" required>
+                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或输入客户名称" autocomplete="off" value="{{ (order.customer or '') if order else '' }}" required>
                             <div id="customerDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;min-width:100%;max-height:200px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
                         </div>
                     </div>
@@ -105,13 +105,13 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label" for="afterSaleContact">联系人</label>
-                        <input id="afterSaleContact" type="text" class="form-control" name="contact" placeholder="请输入联系人" value="{{ order.contact if order else '' }}">
+                        <input id="afterSaleContact" type="text" class="form-control" name="contact" placeholder="请输入联系人" value="{{ (order.contact or '') if order else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label" for="afterSalePhone">联系电话</label>
-                        <input id="afterSalePhone" type="text" class="form-control" name="phone" placeholder="请输入联系电话" value="{{ order.phone if order else '' }}">
+                        <input id="afterSalePhone" type="text" class="form-control" name="phone" placeholder="请输入联系电话" value="{{ (order.phone or '') if order else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
@@ -144,7 +144,7 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label" for="afterSaleReason">售后原因</label>
-                        <input id="afterSaleReason" type="text" class="form-control" name="reason" placeholder="请输入售后原因" value="{{ order.reason if order else '' }}">
+                        <input id="afterSaleReason" type="text" class="form-control" name="reason" placeholder="请输入售后原因" value="{{ (order.reason or '') if order else '' }}">
                     </div>
                 </div>
                 {% for kind, field, label, source in [('sales', 'source_sales_order_id', '原销售订单', source_sales_order|default(none)), ('out', 'source_out_order_id', '原销售出库单', source_out_order|default(none))] %}
@@ -152,7 +152,7 @@
                     <label class="form-label" for="{{ field }}_label">{{ label }}（可选）</label>
                     <input type="hidden" name="{{ field }}" value="{{ (order|attr(field)) or '' if order else '' }}">
                     <div class="input-group mb-2">
-                        <input class="form-control" id="{{ field }}_label" readonly value="{{ source.order_no if source else '' }}" placeholder="未选择">
+                        <input class="form-control" id="{{ field }}_label" readonly value="{{ (source.order_no or '') if source else '' }}" placeholder="未选择">
                         <button class="btn btn-outline-primary" type="button" onclick="openSourcePicker('{{ kind }}', '{{ field }}')">选单</button>
                         <button class="btn btn-outline-secondary" type="button" onclick="clearSourcePicker('{{ field }}')">清除</button>
                     </div>
@@ -160,12 +160,12 @@
                 {% endfor %}
                 <div class="col-md-4">
                     <label class="form-label" for="afterSaleResponsibility">责任归属（可选）</label>
-                    <input id="afterSaleResponsibility" type="text" class="form-control mb-2" name="responsibility" value="{{ order.responsibility if order else '' }}">
+                    <input id="afterSaleResponsibility" type="text" class="form-control mb-2" name="responsibility" value="{{ (order.responsibility or '') if order else '' }}">
                 </div>
                 <div class="col-md-6">
                     <div class="mb-2">
                         <label class="form-label" for="afterSaleRemark">备注</label>
-                        <textarea id="afterSaleRemark" class="form-control" name="remark" rows="2">{{ order.remark if order else '' }}</textarea>
+                        <textarea id="afterSaleRemark" class="form-control" name="remark" rows="2">{{ (order.remark or '') if order else '' }}</textarea>
                     </div>
                 </div>
             </div>

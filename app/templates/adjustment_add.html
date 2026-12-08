@@ -271,7 +271,7 @@
         {% endif %}
         <form id="adjustmentForm" class="adjust-form {{ 'readonly-mask' if readonly else '' }}"{% if delete_blocked %} data-wms-no-delete{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="order_id" value="{{ order_id }}">
+            <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="adjustment_no" value="{{ adjustment_no }}">
 
             <div class="row mb-3">
@@ -317,7 +317,7 @@
                 <div class="col-md-9">
                     <div class="mb-2">
                         <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2" {% if readonly %}readonly{% endif %}>{{ remark }}</textarea>
+                        <textarea class="form-control" name="remark" rows="2" {% if readonly %}readonly{% endif %}>{{ remark or '' }}</textarea>
                     </div>
                 </div>
             </div>

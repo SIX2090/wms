@@ -761,7 +761,7 @@
             <div class="modal-body">
                 <div class="alert alert-info d-flex align-items-center">
                     <i class="bi bi-info-circle me-2"></i>
-                    <div>支持格式：每行一个物料，格式为 {% if price_dimension_enabled %}<code>编码,数量,单价</code>（单价可选）{% else %}<code>编码,数量</code>{% endif %}</div>
+                    <div>支持格式：每行一个物料，格式为 {% if price_dimension_enabled %}<code>编码, 数量, 单价</code>（单价可选）{% else %}<code>编码, 数量</code>{% endif %}</div>
                 </div>
                 <textarea class="form-control" id="batchPasteContent" rows="8" placeholder="例如：
 MAT001,10{% if price_dimension_enabled %},25.50{% endif %}
@@ -782,7 +782,7 @@ MAT003,20{% if price_dimension_enabled %},10.00{% endif %}"></textarea>
     <div class="anomaly-modal">
         <div class="anomaly-modal-header">
             <h5><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>异常检测提醒</h5>
-            <button class="anomaly-modal-close" onclick="closeAnomalyModal()"><i class="bi bi-x-lg"></i></button>
+            <button type="button" class="anomaly-modal-close" title="关闭" aria-label="关闭" onclick="closeAnomalyModal()"><i class="bi bi-x-lg"></i></button>
         </div>
         <div class="anomaly-modal-body">
             <p class="text-muted mb-3">检测到以下异常，请确认是否继续提交：</p>

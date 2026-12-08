@@ -175,7 +175,7 @@
     </div>
 
     <div class="text-muted small mt-2" id="footerInfo">
-        生成时间：-。指标来自 AIFieldFeedback、AIDraftIdempotency 和业务单据表。
+        生成时间：-。指标来自 AI 字段反馈、草稿幂等记录及业务单据表。
     </div>
 </div>
 
@@ -213,7 +213,7 @@ async function loadSnapshot() {
             renderDimensionTable(data.snapshot.by_dimension);
             renderLowQualitySamples(data.snapshot);
             document.getElementById('footerInfo').textContent = 
-                `生成时间：${data.snapshot.generated_at}。样本数：${data.snapshot.sample_count}。指标来自 AIFieldFeedback、AIDraftIdempotency 和业务单据表。`;
+                `生成时间：${data.snapshot.generated_at}。样本数：${data.snapshot.sample_count}。指标来自 AI 字段反馈、草稿幂等记录及业务单据表。`;
         } else {
             showToast('加载失败：' + (data.msg || '未知错误'), 'danger');
         }

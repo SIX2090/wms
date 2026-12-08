@@ -148,6 +148,7 @@
     </div>
 </div>
 
+{% if can_edit %}
 <!-- 新建盘点单弹窗 -->
 <div class="modal fade" id="addModal">
     <div class="modal-dialog">
@@ -226,6 +227,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

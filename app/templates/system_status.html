@@ -21,7 +21,7 @@
         <dt class="col-sm-3">界面来源提交</dt><dd class="col-sm-9">{{ runtime.ui_sha or '未登记' }}</dd>
         <dt class="col-sm-3">已校验文件</dt><dd class="col-sm-9">{{ runtime.file_count }} 份，其中覆盖文件 {{ runtime.overlay_file_count }} 份</dd>
         <dt class="col-sm-3">运行环境</dt><dd class="col-sm-9">Python {{ runtime.python_version }}；固定依赖 {{ runtime.dependency_count }} 项，{{ '实际版本及关键导入已核对' if runtime.runtime_verified else '未绑定发布清单' }}</dd>
-        <dt class="col-sm-3">启动校验时间</dt><dd class="col-sm-9">{{ runtime.checked_at }}（北京时间）</dd>
+        <dt class="col-sm-3">启动校验时间</dt><dd class="col-sm-9">{{ ((runtime.checked_at | string).replace('T', ' ').split('.')[0].split('+')[0]) if runtime.checked_at else '-' }}（北京时间）</dd>
         <dt class="col-sm-3">当前配置指纹</dt><dd class="col-sm-9">{{ runtime.config_fingerprint }}</dd>
     </dl>
 </div></div>
@@ -30,7 +30,7 @@
     <p>单据登记、查询、模板预览、浏览器直接打印和导出继续使用各自入口与权限。</p>
     <p>恢复微信发送和设备队列须分别确认配置、目标收件人或设备，并安排单独验收；此页只读，不提供一键恢复。</p>
     <ul class="mb-0">
-        <li>会话 Cookie：Secure={{ runtime.safe_config.session_cookie_secure }}，HttpOnly={{ runtime.safe_config.session_cookie_httponly }}，SameSite={{ runtime.safe_config.session_cookie_samesite or '未配置' }}</li>
+        <li>会话 Cookie：Secure={{ '已开启' if runtime.safe_config.session_cookie_secure else '未开启' }}，HttpOnly={{ '已开启' if runtime.safe_config.session_cookie_httponly else '未开启' }}，SameSite={{ runtime.safe_config.session_cookie_samesite or '未配置' }}</li>
         <li>启动自动数据库维护：{{ '已禁止（不代表运行期数据库只读）' if runtime.safe_config.startup_db_maintenance_disabled else '未通过环境开关禁止' }}</li>
     </ul>
 </div></div>

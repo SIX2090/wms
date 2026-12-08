@@ -176,6 +176,7 @@
     </div>
 </div>
 
+{% if can_manage_subcontract %}
 <!-- 新增委外加工单模态框 -->
 <div class="modal fade" id="addModal" tabindex="-1" role="dialog" aria-labelledby="addModalLabel" aria-hidden="true">
     <div class="modal-dialog" role="document">
@@ -230,6 +231,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 
 <script>
 // （已移除 DataTable 初始化：项目未引入 DataTables 库；表头排序统一由 app.js 的 setupSortableHeaders() 绑定）

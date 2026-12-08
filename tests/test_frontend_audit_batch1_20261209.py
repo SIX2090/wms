@@ -104,7 +104,10 @@ def test_purchase_order_list_renders_pagination_when_over_20():
 
 def test_p1_structural_and_js_fixes():
     sub_detail = (APP_DIR / 'templates/subcontract_detail.html').read_text(encoding='utf-8')
-    assert sub_detail.index('id="receiveModal"') < sub_detail.index('</div>\n{{ ui.operation_log_card(operation_logs) }}')
+    receive_idx = sub_detail.index('id="receiveModal"')
+    log_idx = sub_detail.index('{{ ui.operation_log_card(operation_logs) }}')
+    assert receive_idx < log_idx
+    assert sub_detail[receive_idx:log_idx].count('</div>') >= 3
 
     po_add = (APP_DIR / 'templates/purchase_order_add.html').read_text(encoding='utf-8')
     assert 'materialSearchText(m).includes(normalized)' not in po_add

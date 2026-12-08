@@ -65,7 +65,7 @@
                         {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-primary me-1" data-master-edit="{{ unit.id }}" title="编辑">
                             <i class="bi bi-pencil"></i>
                         </button>{% endif %}
-                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-danger" data-master-delete="{{ unit.id }}">
+                        {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-danger" title="删除" aria-label="删除单位" data-master-delete="{{ unit.id }}">
                             <i class="bi bi-trash"></i>
                         </button>{% endif %}
                     </td>

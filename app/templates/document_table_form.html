@@ -59,7 +59,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             {{ page_title }}
             {% if order_id %}
             <span class="badge {{ 'bg-warning text-dark' if status == 'pending' else ('bg-success' if status in ['completed', 'active'] else 'bg-secondary') }}">
-                {% if status == 'pending' %}草稿{% elif status == 'completed' %}已完成{% elif status == 'active' %}激活{% elif status == 'inactive' %}停用{% else %}{{ status }}{% endif %}
+                {% if status == 'pending' %}草稿{% elif status == 'completed' %}已完成{% elif status == 'active' %}激活{% elif status == 'inactive' %}停用{% else %}未知{% endif %}
             </span>
             {% endif %}
         </h2>
@@ -96,7 +96,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
     <div class="doc-body">
         <form {% if doc_type == 'check' and (readonly or linked_adjustments) %}data-wms-no-delete{% endif %} id="docForm" class="doc-form {{ 'readonly-mask' if readonly else '' }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="order_id" value="{{ order_id }}">
+            <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
             <div class="row mb-3">
                 <div class="col-md-3">

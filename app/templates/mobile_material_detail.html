@@ -15,7 +15,7 @@
         <option value="">请选择仓库</option>
         {% for w in warehouses %}<option value="{{ w.code }}" {% if warehouse and warehouse.id == w.id %}selected{% endif %}>{{ w.name }}</option>{% endfor %}
       </select>
-      <button class="btn btn-outline-primary text-nowrap">查询</button>
+      <button type="submit" class="btn btn-outline-primary text-nowrap">查询</button>
     </form>
     <div class="mt-3">当前仓库库存 <strong class="fs-3">{{ stock|quantity if stock is not none else '请选择仓库' }}</strong> {{ material.unit.name if material.unit else '' }}</div>
   </div></section>

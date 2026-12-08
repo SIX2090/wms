@@ -458,6 +458,7 @@
     </div>
 </div>
 
+{% if can_manage_subcontract %}
 <!-- 编辑基础信息模态框 -->
 <div class="modal fade" id="editHeaderModal" tabindex="-1">
     <div class="modal-dialog">
@@ -552,6 +553,8 @@
     </div>
 </div>
 
+{% endif %}
+{% if can_manage_subcontract or current_user.role == 'warehouse' %}
 <!-- 发料模态框 -->
 <div class="modal fade" id="issueModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -566,7 +569,7 @@
                         <label class="form-label fw-medium">物料编码 <span class="text-danger">*</span></label>
                         <div class="input-group sc-material-search">
                             <input class="form-control" id="issueCode" placeholder="输入物料编码/名称/规格快速匹配" autocomplete="off">
-                            <button type="button" class="btn btn-outline-primary" id="openSearchBtn">
+                            <button type="button" class="btn btn-outline-primary" id="openSearchBtn" title="搜索物料" aria-label="搜索物料">
                                 <i class="bi bi-search"></i>
                             </button>
                             <div class="sc-material-dropdown" id="issueCodeDropdown" style="display:none;"></div>
@@ -620,7 +623,7 @@
                         <label class="form-label fw-medium">产品编码 <span class="text-danger">*</span></label>
                         <div class="input-group sc-material-search">
                             <input class="form-control" id="receiveCode" placeholder="输入产品编码/名称/规格快速匹配" autocomplete="off">
-                            <button type="button" class="btn btn-outline-primary" id="openReceiveSearchBtn">
+                            <button type="button" class="btn btn-outline-primary" id="openReceiveSearchBtn" title="搜索物料" aria-label="搜索物料">
                                 <i class="bi bi-search"></i>
                             </button>
                             <div class="sc-material-dropdown" id="receiveCodeDropdown" style="display:none;"></div>
@@ -655,6 +658,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 {{ ui.operation_log_card(operation_logs) }}
 {% endblock %}
 

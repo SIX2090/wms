@@ -28660,14 +28660,18 @@ def _material_row_common(item, quantity=None, price=None, amount=None, remark=No
 
 def _print_status_label(status):
     labels = {
+        'draft': '草稿',
         'pending': '草稿',
+        'confirmed': '已确认',
         'approved': '已审批',
         'rejected': '已驳回',
+        'reverted': '已反审',
         'partial': '部分完成',
         'processing': '加工中',
         'completed': '已完成',
         'closed': '已关闭',
         'cancelled': '已取消',
+        'void': '已作废',
         'active': '启用',
         'inactive': '停用',
     }
