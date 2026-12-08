@@ -76,12 +76,27 @@ jobs:
           Compress-Archive -LiteralPath $package -DestinationPath $zip
           python tools/windows_release.py seal --plan "$work/plan.json" --package $package --archive $zip
           if ($LASTEXITCODE -ne 0) { throw 'Exact archive or runtime receipt verification failed.' }
+          ./tools/build_windows_installer.ps1 -PackageDir $package -OutputDir $work -Version '${{ steps.release.outputs.version }}' -VerifySilentInstall
+          if ($LASTEXITCODE -ne 0) { throw 'One-click EXE installer build or silent-install check failed.' }
       - name: Publish verified Windows preview release
         if: steps.release.outputs.state == 'build'
         shell: pwsh
         run: |
           python tools/windows_release.py publish --plan '${{ steps.release.outputs.work_dir }}/plan.json' --notes tools/PORTABLE_README.txt
           if ($LASTEXITCODE -ne 0) { throw 'Release publication or uploaded asset verification failed.' }
+          $work = '${{ steps.release.outputs.work_dir }}'
+          $plan = Get-Content -Raw "$work/plan.json" | ConvertFrom-Json
+          if ($plan.state -ne 'stale_skipped') {
+            $ver = $plan.version
+            $tag = $plan.names.tag
+            $exe = Join-Path $work "WMS-Setup-$ver-windows-x64.exe"
+            $sha = "$exe.sha256"
+            if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $sha)) {
+              throw 'Verified EXE installer asset is missing.'
+            }
+            gh release upload $tag $exe $sha --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to upload one-click EXE installer to release.' }
+          }
       - name: Record verified build or reuse
         if: steps.release.outputs.state != 'stale_skipped'
         shell: pwsh

@@ -195,32 +195,15 @@ Write-BatFile (Join-Path $dist 'stop_wms.bat') @(
     'call "%~dp0app\stop_wms_offline.bat" %*'
 )
 
-$exeSource = @"
-using System;
-using System.Diagnostics;
-using System.IO;
-
-public static class Program
-{
-    public static void Main()
-    {
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string bat = Path.Combine(dir, "app", "start_wms_offline.bat");
-        var psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"")
-        {
-            WorkingDirectory = dir,
-            UseShellExecute = false,
-            CreateNoWindow = false
-        };
-        Process.Start(psi);
-    }
+$launcherCs = Join-Path $dist 'tools\wms_launcher.cs'
+if (-not (Test-Path -LiteralPath $launcherCs)) {
+    throw "Desktop launcher source missing: $launcherCs"
 }
-"@
-try {
-    Add-Type -TypeDefinition $exeSource -OutputAssembly (Join-Path $dist 'WMS.exe') -OutputType WindowsApplication
-} catch {
-    Write-Warning "WMS.exe was not generated: $($_.Exception.Message). The startup batch file is still available."
-}
+$exeSource = [System.IO.File]::ReadAllText($launcherCs, [System.Text.Encoding]::UTF8)
+Add-Type -TypeDefinition $exeSource `
+    -ReferencedAssemblies System.Windows.Forms, System.Drawing `
+    -OutputAssembly (Join-Path $dist 'WMS.exe') `
+    -OutputType WindowsApplication
 
 Write-Host "[6/6] Smoke testing embedded runtime..."
 & $pythonExe -m py_compile (Join-Path $dist 'app\app.py') (Join-Path $dist 'app\config.py') (Join-Path $dist 'app\utils.py')
