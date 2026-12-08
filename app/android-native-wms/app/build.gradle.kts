@@ -81,9 +81,9 @@ android {
         //           FunctionCardItem）；语音关闭时不再实例化 VoiceOutDraftViewModel；NavHost 加 220ms 轻量转场
         //           （底栏 Tab 仅淡入、其余微滑动）；「我的」页队列状态仅待同步/失败时占位；骨架屏微光尊重
         //           系统「减少动态效果」。
-        // 3.9.83(107)→3.9.85(109)：BUG-2026-12-06-001 修复手机端入库/出库/盘点手动添加、期初库存及识物盘点共 5 处数量步进器 -/+ 按钮与输入框垂直未对齐问题；根治 ScanQuantityEditTest 测试与 WmsApplication 并发竞态并升版晋升稳定通道。
-        versionCode = 109
-        versionName = "3.9.85"
+        // 3.9.85(109)→3.9.86(110)：递增 versionCode 解除 android-apk-digest-v109 哈希占位冲突，保持 Android APK Build 与 Windows Portable Release 全绿。
+        versionCode = 110
+        versionName = "3.9.86"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 
