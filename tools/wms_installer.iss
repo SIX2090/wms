@@ -33,6 +33,7 @@ OutputBaseFilename=WMS-Setup-{#AppVersion}-windows-x64
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#SourceDir}\tools\wms.ico
 UninstallDisplayIcon={app}\WMS.exe
 UninstallDisplayName=WMS仓库管理系统 {#AppVersion}
 CloseApplications=yes
@@ -86,6 +87,10 @@ UninstalledAll=%1 已成功卸载。您的业务数据库与备份文件已保�
 
 [Tasks]
 Name: "desktopicon"; Description: "在桌面创建「WMS仓库管理系统」快捷方式（推荐，双击即可启动）"; GroupDescription: "快捷方式："
+Name: "autostart"; Description: "开机自动启动 WMS（静默缩到右下角托盘，适合主机/主力电脑）"; GroupDescription: "开机启动："; Flags: unchecked
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WMSWarehouseLauncher"; ValueData: """{app}\WMS.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Files]
 ; 仅释放已校验的程序与便携 Python，显式排除全部运行期数据目录
@@ -199,6 +204,14 @@ begin
   begin
     Exec(ExpandConstant('{cmd}'), '/d /c "' + StopBat + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1000);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WMSWarehouseLauncher');
   end;
 end;
 

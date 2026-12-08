@@ -8,13 +8,25 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace WmsDesktopLauncher
 {
+    internal enum EndpointProbeState
+    {
+        NotListening = 0,
+        WmsReady = 1,
+        OccupiedByOther = 2
+    }
+
     internal static class LauncherPaths
     {
+        public const string AutoStartRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        public const string AutoStartValueName = "WMSWarehouseLauncher";
+
         public static string BaseDir
         {
             get { return AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/'); }
@@ -43,6 +55,11 @@ namespace WmsDesktopLauncher
         public static string InitDatabasePy
         {
             get { return Path.Combine(BaseDir, "tools", "init_portable_database.py"); }
+        }
+
+        public static string HelpersPy
+        {
+            get { return Path.Combine(BaseDir, "tools", "launcher_helpers.py"); }
         }
 
         public static string DatabaseFile
@@ -88,7 +105,68 @@ namespace WmsDesktopLauncher
 
     internal static class LauncherHelpers
     {
-        public static bool IsLoginEndpointReady(int timeoutMs)
+        public static Icon LoadAppIcon()
+        {
+            try
+            {
+                Icon extracted = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (extracted != null)
+                {
+                    return extracted;
+                }
+            }
+            catch
+            {
+                // 回退默认图标
+            }
+            return SystemIcons.Application;
+        }
+
+        private static bool IsTcpPortOpen(int port, int timeoutMs)
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect("127.0.0.1", port, null, null);
+                    bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
+                    if (!ok)
+                    {
+                        return false;
+                    }
+                    client.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool LooksLikeWmsLoginResponse(HttpWebResponse resp, string body)
+        {
+            if (resp != null && resp.Headers != null)
+            {
+                foreach (string key in resp.Headers.AllKeys)
+                {
+                    if (key != null && key.StartsWith("X-WMS-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(body))
+            {
+                return false;
+            }
+            return body.IndexOf("OK1949-2024", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   body.IndexOf("仓库管理", StringComparison.Ordinal) >= 0 ||
+                   (body.IndexOf("WMS", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    body.IndexOf("login", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        public static EndpointProbeState ProbeLoginEndpoint(int timeoutMs)
         {
             try
             {
@@ -101,12 +179,41 @@ namespace WmsDesktopLauncher
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {
                     int code = (int)resp.StatusCode;
-                    return code >= 200 && code < 400;
+                    string body = string.Empty;
+                    using (Stream stream = resp.GetResponseStream())
+                    {
+                        if (stream != null)
+                        {
+                            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                            {
+                                char[] buf = new char[16384];
+                                int read = reader.Read(buf, 0, buf.Length);
+                                if (read > 0)
+                                {
+                                    body = new string(buf, 0, read);
+                                }
+                            }
+                        }
+                    }
+                    if (code >= 200 && code < 400 && LooksLikeWmsLoginResponse(resp, body))
+                    {
+                        return EndpointProbeState.WmsReady;
+                    }
+                    return EndpointProbeState.OccupiedByOther;
                 }
+            }
+            catch (WebException wex)
+            {
+                if (wex.Response != null)
+                {
+                    try { wex.Response.Close(); } catch { }
+                    return EndpointProbeState.OccupiedByOther;
+                }
+                return IsTcpPortOpen(8080, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
             }
             catch
             {
-                return false;
+                return IsTcpPortOpen(8080, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
             }
         }
 
@@ -124,6 +231,106 @@ namespace WmsDesktopLauncher
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
+        }
+
+        public static bool IsAutoStartEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(LauncherPaths.AutoStartRegistryPath, false))
+                {
+                    if (key == null)
+                    {
+                        return false;
+                    }
+                    string val = key.GetValue(LauncherPaths.AutoStartValueName) as string;
+                    if (string.IsNullOrEmpty(val))
+                    {
+                        return false;
+                    }
+                    return val.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool SetAutoStartEnabled(bool enabled, out string errorMsg)
+        {
+            errorMsg = string.Empty;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(LauncherPaths.AutoStartRegistryPath, true))
+                {
+                    if (key == null)
+                    {
+                        errorMsg = "无法访问当前用户开机启动注册表项。";
+                        return false;
+                    }
+                    if (enabled)
+                    {
+                        string cmd = "\"" + Application.ExecutablePath + "\" --minimized";
+                        key.SetValue(LauncherPaths.AutoStartValueName, cmd, RegistryValueKind.String);
+                    }
+                    else
+                    {
+                        if (key.GetValue(LauncherPaths.AutoStartValueName) != null)
+                        {
+                            key.DeleteValue(LauncherPaths.AutoStartValueName, false);
+                        }
+                    }
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.Message;
+                return false;
+            }
+        }
+
+        public static string ExtractJsonStringField(string json, string fieldName)
+        {
+            if (string.IsNullOrEmpty(json))
+            {
+                return string.Empty;
+            }
+            Match m = Regex.Match(json, "\"" + Regex.Escape(fieldName) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+            if (!m.Success)
+            {
+                return string.Empty;
+            }
+            return Regex.Unescape(m.Groups[1].Value);
+        }
+
+        public static long ExtractJsonLongField(string json, string fieldName)
+        {
+            if (string.IsNullOrEmpty(json))
+            {
+                return 0;
+            }
+            Match m = Regex.Match(json, "\"" + Regex.Escape(fieldName) + "\"\\s*:\\s*(\\d+)");
+            long value;
+            if (m.Success && long.TryParse(m.Groups[1].Value, out value))
+            {
+                return value;
+            }
+            return 0;
+        }
+
+        public static string FormatBytes(long bytes)
+        {
+            if (bytes >= 1024L * 1024L)
+            {
+                return string.Format("{0:0.00} MB", bytes / (1024.0 * 1024.0));
+            }
+            if (bytes >= 1024L)
+            {
+                return string.Format("{0:0.0} KB", bytes / 1024.0);
+            }
+            return bytes + " B";
         }
 
         public static string DetectLanLoginUrl()
@@ -170,9 +377,114 @@ namespace WmsDesktopLauncher
             }
             catch
             {
-                // 忽略网卡读取异常，回退提示
+                // 忽略网卡读取异常
             }
             return string.Empty;
+        }
+    }
+
+    internal sealed class MobileQrForm : Form
+    {
+        private readonly string _tempPngPath;
+        private readonly PictureBox _qrBox;
+
+        public MobileQrForm(string lanUrl, string qrPngPath, Icon appIcon)
+        {
+            _tempPngPath = qrPngPath;
+            Text = "手机扫码访问 WMS";
+            Icon = appIcon;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(360, 415);
+            Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular);
+            BackColor = Color.White;
+
+            Label title = new Label();
+            title.Text = "手机微信 / 相机扫一扫即可登录";
+            title.Font = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
+            title.TextAlign = ContentAlignment.MiddleCenter;
+            title.AutoSize = false;
+            title.Bounds = new Rectangle(16, 16, 328, 24);
+            Controls.Add(title);
+
+            _qrBox = new PictureBox();
+            _qrBox.SizeMode = PictureBoxSizeMode.Zoom;
+            _qrBox.BorderStyle = BorderStyle.FixedSingle;
+            _qrBox.Bounds = new Rectangle(65, 50, 230, 230);
+            if (!string.IsNullOrEmpty(qrPngPath) && File.Exists(qrPngPath))
+            {
+                byte[] bytes = File.ReadAllBytes(qrPngPath);
+                using (MemoryStream ms = new MemoryStream(bytes))
+                {
+                    _qrBox.Image = new Bitmap(ms);
+                }
+            }
+            Controls.Add(_qrBox);
+
+            Label urlLabel = new Label();
+            urlLabel.Text = lanUrl;
+            urlLabel.Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
+            urlLabel.ForeColor = Color.FromArgb(13, 110, 253);
+            urlLabel.TextAlign = ContentAlignment.MiddleCenter;
+            urlLabel.AutoSize = false;
+            urlLabel.Bounds = new Rectangle(16, 290, 328, 22);
+            Controls.Add(urlLabel);
+
+            Label tip = new Label();
+            tip.Text = "要求：手机与本电脑连接同一个 Wi-Fi / 局域网。\n若手机打不开，请在 Windows 防火墙允许 python.exe 放行 8080 端口。";
+            tip.ForeColor = Color.FromArgb(108, 117, 125);
+            tip.TextAlign = ContentAlignment.MiddleCenter;
+            tip.AutoSize = false;
+            tip.Bounds = new Rectangle(16, 316, 328, 42);
+            Controls.Add(tip);
+
+            Button copyBtn = new Button();
+            copyBtn.Text = "复制链接";
+            copyBtn.BackColor = Color.FromArgb(13, 110, 253);
+            copyBtn.ForeColor = Color.White;
+            copyBtn.FlatStyle = FlatStyle.Flat;
+            copyBtn.FlatAppearance.BorderSize = 0;
+            copyBtn.Bounds = new Rectangle(58, 366, 114, 34);
+            copyBtn.Click += delegate
+            {
+                try
+                {
+                    Clipboard.SetText(lanUrl);
+                    MessageBox.Show("已复制访问地址：\n" + lanUrl, "WMS仓库管理系统",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch
+                {
+                    MessageBox.Show("访问地址：" + lanUrl, "WMS仓库管理系统",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
+            Controls.Add(copyBtn);
+
+            Button closeBtn = new Button();
+            closeBtn.Text = "关闭";
+            closeBtn.Bounds = new Rectangle(188, 366, 114, 34);
+            closeBtn.DialogResult = DialogResult.OK;
+            Controls.Add(closeBtn);
+
+            AcceptButton = closeBtn;
+            CancelButton = closeBtn;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            if (_qrBox.Image != null)
+            {
+                _qrBox.Image.Dispose();
+                _qrBox.Image = null;
+            }
+            if (!string.IsNullOrEmpty(_tempPngPath) && File.Exists(_tempPngPath))
+            {
+                try { File.Delete(_tempPngPath); } catch { }
+            }
         }
     }
 
@@ -185,9 +497,10 @@ namespace WmsDesktopLauncher
         private readonly Label _statusLabel;
         private bool _busy;
 
-        public FirstRunSetupForm()
+        public FirstRunSetupForm(Icon appIcon)
         {
             Text = "WMS仓库管理系统 - 首次使用初始化";
+            Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -364,13 +677,17 @@ namespace WmsDesktopLauncher
 
     internal sealed class LauncherMainForm : Form
     {
+        private readonly Icon _appIcon;
+        private readonly bool _startMinimized;
         private readonly Label _statusDot;
         private readonly Label _statusText;
         private readonly Label _localUrlValue;
         private readonly Label _lanUrlValue;
         private readonly Button _openBrowserBtn;
-        private readonly Button _copyLanBtn;
+        private readonly Button _mobileQrBtn;
+        private readonly Button _backupBtn;
         private readonly Button _openLogsBtn;
+        private readonly CheckBox _autoStartCheck;
         private readonly Button _stopBtn;
         private readonly NotifyIcon _trayIcon;
         private readonly object _logLock = new object();
@@ -380,21 +697,27 @@ namespace WmsDesktopLauncher
         private bool _externalRunning;
         private bool _stopping;
         private bool _allowClose;
+        private bool _backupBusy;
+        private bool _initializingAutoStart = true;
         private string _lanUrl = string.Empty;
 
-        public LauncherMainForm()
+        public LauncherMainForm(Icon appIcon, bool startMinimized)
         {
+            _appIcon = appIcon;
+            _startMinimized = startMinimized;
+
             Text = "WMS仓库管理系统";
+            Icon = _appIcon;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(460, 310);
+            ClientSize = new Size(464, 360);
             Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular);
             BackColor = Color.White;
 
             Panel header = new Panel();
             header.BackColor = Color.FromArgb(245, 248, 255);
-            header.Bounds = new Rectangle(0, 0, 460, 68);
+            header.Bounds = new Rectangle(0, 0, 464, 68);
             Controls.Add(header);
 
             Label appTitle = new Label();
@@ -424,35 +747,35 @@ namespace WmsDesktopLauncher
             localLabel.Text = "本机登录地址：";
             localLabel.ForeColor = Color.FromArgb(95, 107, 122);
             localLabel.AutoSize = true;
-            localLabel.Location = new Point(24, 88);
+            localLabel.Location = new Point(24, 86);
             Controls.Add(localLabel);
 
             _localUrlValue = new Label();
             _localUrlValue.Text = LauncherPaths.LoginUrl;
             _localUrlValue.Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
             _localUrlValue.AutoSize = true;
-            _localUrlValue.Location = new Point(132, 88);
+            _localUrlValue.Location = new Point(132, 86);
             Controls.Add(_localUrlValue);
 
             Label lanLabel = new Label();
             lanLabel.Text = "手机/局域网：";
             lanLabel.ForeColor = Color.FromArgb(95, 107, 122);
             lanLabel.AutoSize = true;
-            lanLabel.Location = new Point(24, 118);
+            lanLabel.Location = new Point(24, 116);
             Controls.Add(lanLabel);
 
             _lanUrl = LauncherHelpers.DetectLanLoginUrl();
             _lanUrlValue = new Label();
             _lanUrlValue.Text = string.IsNullOrEmpty(_lanUrl) ? "未检测到局域网连接（仅本机可用）" : _lanUrl;
             _lanUrlValue.AutoSize = false;
-            _lanUrlValue.Bounds = new Rectangle(132, 118, 304, 22);
+            _lanUrlValue.Bounds = new Rectangle(132, 116, 308, 22);
             Controls.Add(_lanUrlValue);
 
             Label accountHint = new Label();
-            accountHint.Text = "默认管理员账号：admin（密码为安装或首次启动时设置的密码）\n提示：使用期间请保持本程序运行，可最小化到右下角托盘。";
+            accountHint.Text = "默认管理员账号：admin（密码为安装或首次启动时设置的密码）\n提示：使用期间请保持本程序运行，点右上角 × 可缩到右下角托盘。";
             accountHint.ForeColor = Color.FromArgb(108, 117, 125);
             accountHint.AutoSize = false;
-            accountHint.Bounds = new Rectangle(24, 150, 412, 42);
+            accountHint.Bounds = new Rectangle(24, 146, 416, 42);
             Controls.Add(accountHint);
 
             _openBrowserBtn = new Button();
@@ -462,64 +785,236 @@ namespace WmsDesktopLauncher
             _openBrowserBtn.FlatStyle = FlatStyle.Flat;
             _openBrowserBtn.FlatAppearance.BorderSize = 0;
             _openBrowserBtn.Enabled = false;
-            _openBrowserBtn.Bounds = new Rectangle(24, 206, 200, 38);
+            _openBrowserBtn.Bounds = new Rectangle(24, 200, 202, 38);
             _openBrowserBtn.Click += delegate { LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl); };
             Controls.Add(_openBrowserBtn);
 
-            _copyLanBtn = new Button();
-            _copyLanBtn.Text = "复制手机访问地址";
-            _copyLanBtn.Enabled = !string.IsNullOrEmpty(_lanUrl);
-            _copyLanBtn.Bounds = new Rectangle(236, 206, 200, 38);
-            _copyLanBtn.Click += OnCopyLanClick;
-            Controls.Add(_copyLanBtn);
+            _mobileQrBtn = new Button();
+            _mobileQrBtn.Text = "手机扫码访问";
+            _mobileQrBtn.Enabled = !string.IsNullOrEmpty(_lanUrl);
+            _mobileQrBtn.Bounds = new Rectangle(238, 200, 202, 38);
+            _mobileQrBtn.Click += OnShowMobileQrClick;
+            Controls.Add(_mobileQrBtn);
+
+            _backupBtn = new Button();
+            _backupBtn.Text = "一键备份数据";
+            _backupBtn.Bounds = new Rectangle(24, 250, 202, 36);
+            _backupBtn.Click += OnBackupDatabaseClick;
+            Controls.Add(_backupBtn);
 
             _openLogsBtn = new Button();
             _openLogsBtn.Text = "打开日志目录";
-            _openLogsBtn.Bounds = new Rectangle(24, 256, 200, 34);
+            _openLogsBtn.Bounds = new Rectangle(238, 250, 202, 36);
             _openLogsBtn.Click += OnOpenLogsClick;
             Controls.Add(_openLogsBtn);
+
+            _autoStartCheck = new CheckBox();
+            _autoStartCheck.Text = "开机自动启动（静默缩到托盘）";
+            _autoStartCheck.AutoSize = true;
+            _autoStartCheck.Checked = LauncherHelpers.IsAutoStartEnabled();
+            _autoStartCheck.Location = new Point(24, 308);
+            _autoStartCheck.CheckedChanged += OnAutoStartChanged;
+            Controls.Add(_autoStartCheck);
+            _initializingAutoStart = false;
 
             _stopBtn = new Button();
             _stopBtn.Text = "安全停止并退出";
             _stopBtn.ForeColor = Color.FromArgb(192, 57, 43);
-            _stopBtn.Bounds = new Rectangle(236, 256, 200, 34);
+            _stopBtn.Bounds = new Rectangle(286, 300, 154, 36);
             _stopBtn.Click += delegate { StopAndExit(); };
             Controls.Add(_stopBtn);
 
             ContextMenuStrip trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("显示控制面板", null, delegate { RestoreFromTray(); });
             trayMenu.Items.Add("打开系统（浏览器）", null, delegate { LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl); });
+            trayMenu.Items.Add("手机扫码访问", null, OnShowMobileQrClick);
+            trayMenu.Items.Add("一键备份数据", null, OnBackupDatabaseClick);
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("安全停止并退出", null, delegate { StopAndExit(); });
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Icon = SystemIcons.Application;
+            _trayIcon.Icon = _appIcon;
             _trayIcon.Text = "WMS仓库管理系统";
             _trayIcon.ContextMenuStrip = trayMenu;
             _trayIcon.Visible = true;
             _trayIcon.DoubleClick += delegate { RestoreFromTray(); };
 
-            Shown += delegate { BeginStartServer(); };
+            Shown += OnMainFormShown;
             FormClosing += OnMainFormClosing;
         }
 
-        private void OnCopyLanClick(object sender, EventArgs e)
+        private void OnMainFormShown(object sender, EventArgs e)
         {
-            if (string.IsNullOrEmpty(_lanUrl))
+            if (_startMinimized)
+            {
+                Hide();
+            }
+            BeginStartServer();
+        }
+
+        private void OnAutoStartChanged(object sender, EventArgs e)
+        {
+            if (_initializingAutoStart)
             {
                 return;
             }
+            bool target = _autoStartCheck.Checked;
+            string err;
+            if (!LauncherHelpers.SetAutoStartEnabled(target, out err))
+            {
+                _initializingAutoStart = true;
+                _autoStartCheck.Checked = !target;
+                _initializingAutoStart = false;
+                MessageBox.Show("设置开机自动启动失败：" + err, "WMS仓库管理系统",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OnShowMobileQrClick(object sender, EventArgs e)
+        {
+            string url = LauncherHelpers.DetectLanLoginUrl();
+            if (string.IsNullOrEmpty(url))
+            {
+                url = _lanUrl;
+            }
+            else
+            {
+                _lanUrl = url;
+                _lanUrlValue.Text = url;
+                _mobileQrBtn.Enabled = true;
+            }
+            if (string.IsNullOrEmpty(url))
+            {
+                MessageBox.Show("当前未检测到可用的局域网连接，请确认电脑已接入路由器或 Wi-Fi。",
+                    "手机扫码访问", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string pngPath = Path.Combine(Path.GetTempPath(), "wms_lan_qr_" + Guid.NewGuid().ToString("N") + ".png");
             try
             {
-                Clipboard.SetText(_lanUrl);
-                MessageBox.Show("已复制手机访问地址：\n" + _lanUrl + "\n\n手机连接同一 Wi-Fi 后用浏览器打开即可。",
-                    "WMS仓库管理系统", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (File.Exists(LauncherPaths.HelpersPy))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = LauncherPaths.PythonExe;
+                    psi.Arguments = "\"" + LauncherPaths.HelpersPy + "\" qr --url \"" + url + "\" --out \"" + pngPath + "\"";
+                    psi.WorkingDirectory = LauncherPaths.BaseDir;
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                    using (Process proc = Process.Start(psi))
+                    {
+                        proc.WaitForExit(10000);
+                    }
+                }
             }
             catch
             {
-                MessageBox.Show("手机访问地址：" + _lanUrl, "WMS仓库管理系统",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                // 生成失败则退回到复制链接弹窗
             }
+
+            if (File.Exists(pngPath))
+            {
+                using (MobileQrForm qrForm = new MobileQrForm(url, pngPath, _appIcon))
+                {
+                    qrForm.ShowDialog(this);
+                }
+            }
+            else
+            {
+                try { Clipboard.SetText(url); } catch { }
+                MessageBox.Show("已复制手机访问地址：\n" + url + "\n\n手机连接同一 Wi-Fi 后用浏览器打开即可。",
+                    "手机访问地址", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        private void OnBackupDatabaseClick(object sender, EventArgs e)
+        {
+            if (_backupBusy)
+            {
+                return;
+            }
+            if (!File.Exists(LauncherPaths.HelpersPy))
+            {
+                MessageBox.Show("缺少备份助手脚本（tools\\launcher_helpers.py），请重新安装修复。",
+                    "一键备份数据", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _backupBusy = true;
+            _backupBtn.Enabled = false;
+            _backupBtn.Text = "正在备份数据...";
+
+            Thread worker = new Thread(delegate()
+            {
+                string stdout = string.Empty;
+                string stderr = string.Empty;
+                int exitCode = -1;
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = LauncherPaths.PythonExe;
+                    psi.Arguments = "\"" + LauncherPaths.HelpersPy + "\" backup --root \"" + LauncherPaths.BaseDir + "\"";
+                    psi.WorkingDirectory = LauncherPaths.BaseDir;
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    psi.StandardOutputEncoding = Encoding.UTF8;
+                    psi.StandardErrorEncoding = Encoding.UTF8;
+                    psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                    psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+                    using (Process proc = Process.Start(psi))
+                    {
+                        stdout = proc.StandardOutput.ReadToEnd();
+                        stderr = proc.StandardError.ReadToEnd();
+                        proc.WaitForExit(30000);
+                        exitCode = proc.ExitCode;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    stderr = ex.Message;
+                }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _backupBusy = false;
+                    _backupBtn.Enabled = true;
+                    _backupBtn.Text = "一键备份数据";
+                    string backupPath = LauncherHelpers.ExtractJsonStringField(stdout, "path");
+                    long size = LauncherHelpers.ExtractJsonLongField(stdout, "size");
+                    if (exitCode == 0 && !string.IsNullOrEmpty(backupPath) && File.Exists(backupPath))
+                    {
+                        DialogResult openDir = MessageBox.Show(
+                            "数据库在线热备份成功！\n\n文件位置：" + backupPath +
+                            "\n文件大小：" + LauncherHelpers.FormatBytes(size) +
+                            "\n\n是否立即打开所在文件夹（方便拷贝到 U 盘或网盘）？",
+                            "一键备份成功",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Information);
+                        if (openDir == DialogResult.Yes)
+                        {
+                            try
+                            {
+                                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + backupPath + "\"") { UseShellExecute = true });
+                            }
+                            catch { }
+                        }
+                    }
+                    else
+                    {
+                        string errMsg = LauncherHelpers.ExtractJsonStringField(stdout, "error");
+                        if (string.IsNullOrEmpty(errMsg))
+                        {
+                            errMsg = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : "备份进程异常退出（代码 " + exitCode + "）";
+                        }
+                        MessageBox.Show("备份失败：" + errMsg, "一键备份数据",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         private void OnOpenLogsClick(object sender, EventArgs e)
@@ -639,11 +1134,23 @@ namespace WmsDesktopLauncher
 
         private void StartServerWorker()
         {
-            if (LauncherHelpers.IsLoginEndpointReady(1500))
+            EndpointProbeState initial = LauncherHelpers.ProbeLoginEndpoint(1500);
+            if (initial == EndpointProbeState.WmsReady)
             {
                 _externalRunning = true;
-                UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（已连接到现有 8080 服务）", true);
-                LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（已连接到现有 8080 WMS 服务）", true);
+                if (!_startMinimized)
+                {
+                    LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                }
+                return;
+            }
+            if (initial == EndpointProbeState.OccupiedByOther)
+            {
+                UpdateStatus(Color.FromArgb(192, 57, 43), "8080 端口被其他软件占用", false);
+                ShowStartupFailure(
+                    "检测到本机 8080 端口已被其他非 WMS 软件占用，WMS 无法启动。\n\n" +
+                    "解决方法：请先关闭占用 8080 端口的其他程序（如本地 Web 服务、代理软件等），然后重新双击桌面「WMS仓库管理系统」图标。");
                 return;
             }
 
@@ -693,10 +1200,20 @@ namespace WmsDesktopLauncher
                         ShowStartupFailure("WMS 服务未能正常启动（退出代码 " + proc.ExitCode + "）。\n\n最近日志：\n" + GetRecentLogTail());
                         return;
                     }
-                    if (LauncherHelpers.IsLoginEndpointReady(1200))
+                    if (LauncherHelpers.ProbeLoginEndpoint(1200) == EndpointProbeState.WmsReady)
                     {
                         UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（端口 8080 已就绪）", true);
-                        LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                        if (_startMinimized)
+                        {
+                            BeginInvoke(new Action(delegate()
+                            {
+                                _trayIcon.ShowBalloonTip(2500, "WMS 已随开机启动", "端口 8080 已就绪，双击托盘图标可打开管理面板。", ToolTipIcon.Info);
+                            }));
+                        }
+                        else
+                        {
+                            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                        }
                         return;
                     }
                     Thread.Sleep(500);
@@ -718,6 +1235,10 @@ namespace WmsDesktopLauncher
             {
                 BeginInvoke(new Action(delegate() { ShowStartupFailure(message); }));
                 return;
+            }
+            if (!Visible)
+            {
+                RestoreFromTray();
             }
             MessageBox.Show(message, "WMS启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -787,10 +1308,22 @@ namespace WmsDesktopLauncher
     public static class Program
     {
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            bool startMinimized = false;
+            if (args != null)
+            {
+                foreach (string arg in args)
+                {
+                    if (string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase))
+                    {
+                        startMinimized = true;
+                    }
+                }
+            }
 
             if (!File.Exists(LauncherPaths.PythonExe) || !File.Exists(LauncherPaths.RunServerPy))
             {
@@ -802,12 +1335,13 @@ namespace WmsDesktopLauncher
                 return;
             }
 
+            Icon appIcon = LauncherHelpers.LoadAppIcon();
             bool createdNew;
             using (Mutex instanceMutex = new Mutex(true, LauncherPaths.BuildMutexName(), out createdNew))
             {
                 if (!createdNew)
                 {
-                    if (LauncherHelpers.IsLoginEndpointReady(1500))
+                    if (LauncherHelpers.ProbeLoginEndpoint(1500) == EndpointProbeState.WmsReady)
                     {
                         LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
                     }
@@ -824,7 +1358,7 @@ namespace WmsDesktopLauncher
 
                 if (!File.Exists(LauncherPaths.DatabaseFile))
                 {
-                    using (FirstRunSetupForm setup = new FirstRunSetupForm())
+                    using (FirstRunSetupForm setup = new FirstRunSetupForm(appIcon))
                     {
                         if (setup.ShowDialog() != DialogResult.OK)
                         {
@@ -833,7 +1367,7 @@ namespace WmsDesktopLauncher
                     }
                 }
 
-                Application.Run(new LauncherMainForm());
+                Application.Run(new LauncherMainForm(appIcon, startMinimized));
             }
         }
     }

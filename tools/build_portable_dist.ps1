@@ -200,10 +200,18 @@ if (-not (Test-Path -LiteralPath $launcherCs)) {
     throw "Desktop launcher source missing: $launcherCs"
 }
 $exeSource = [System.IO.File]::ReadAllText($launcherCs, [System.Text.Encoding]::UTF8)
-Add-Type -TypeDefinition $exeSource `
-    -ReferencedAssemblies System.Windows.Forms, System.Drawing `
-    -OutputAssembly (Join-Path $dist 'WMS.exe') `
-    -OutputType WindowsApplication
+$compilerParams = New-Object System.CodeDom.Compiler.CompilerParameters
+$compilerParams.GenerateExecutable = $true
+$compilerParams.OutputAssembly = (Join-Path $dist 'WMS.exe')
+$compilerParams.CompilerOptions = '/target:winexe'
+$icoPath = Join-Path $dist 'tools\wms.ico'
+if (Test-Path -LiteralPath $icoPath) {
+    $compilerParams.CompilerOptions += (' /win32icon:"' + $icoPath + '"')
+}
+foreach ($asm in @('System.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll')) {
+    [void]$compilerParams.ReferencedAssemblies.Add($asm)
+}
+Add-Type -TypeDefinition $exeSource -CompilerParameters $compilerParams
 
 Write-Host "[6/6] Smoke testing embedded runtime..."
 & $pythonExe -m py_compile (Join-Path $dist 'app\app.py') (Join-Path $dist 'app\config.py') (Join-Path $dist 'app\utils.py')

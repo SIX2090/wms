@@ -2,19 +2,36 @@
 """Windows 一键 EXE 安装包与图形化桌面启动器回归锁（2026-12-09）。"""
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER_CS = ROOT / "tools" / "wms_launcher.cs"
+LAUNCHER_HELPERS_PY = ROOT / "tools" / "launcher_helpers.py"
+WMS_ICO = ROOT / "tools" / "wms.ico"
 INSTALLER_ISS = ROOT / "tools" / "wms_installer.iss"
 BUILD_INSTALLER_PS1 = ROOT / "tools" / "build_windows_installer.ps1"
 BUILD_PORTABLE_PS1 = ROOT / "tools" / "build_portable_dist.ps1"
 WORKFLOW_YML = ROOT / ".github" / "workflows" / "windows-release.yml"
+
+
+def _load_launcher_helpers():
+    spec = importlib.util.spec_from_file_location("tested_launcher_helpers", LAUNCHER_HELPERS_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_custom_ico_asset_exists_and_valid():
+    assert WMS_ICO.is_file()
+    raw = WMS_ICO.read_bytes()
+    assert raw[:4] == b"\x00\x00\x01\x00" and len(raw) > 2048
 
 
 def test_desktop_launcher_contracts_and_security():
@@ -34,6 +51,14 @@ def test_desktop_launcher_contracts_and_security():
     assert "LauncherPaths.ServiceControlPy" in src
     assert "NotifyIcon" in src
     assert "DetectLanLoginUrl" in src
+    # 5 项小白体验优化契约：专属图标、8080 端口精确识别、手机扫码弹窗、一键热备份、开机自启托盘
+    assert "Icon.ExtractAssociatedIcon(Application.ExecutablePath)" in src
+    assert "EndpointProbeState.OccupiedByOther" in src
+    assert "LooksLikeWmsLoginResponse" in src
+    assert "class MobileQrForm" in src
+    assert "一键备份数据" in src
+    assert "WMSWarehouseLauncher" in src
+    assert "--minimized" in src
 
 
 def test_inno_setup_installer_chinese_wizard_and_data_safety():
@@ -42,6 +67,7 @@ def test_inno_setup_installer_chinese_wizard_and_data_safety():
     assert "DefaultDirName={code:GetDefaultInstallDir}" in iss
     assert "DisableDirPage=no" in iss
     assert "DisableWelcomePage=no" in iss
+    assert "SetupIconFile={#SourceDir}\\tools\\wms.ico" in iss
     assert "ReadyMemoDir=安装位置：" in iss
     assert "ReadyMemoTasks=附加任务：" in iss
     assert "PrivilegesRequired=lowest" in iss
@@ -55,20 +81,25 @@ def test_inno_setup_installer_chinese_wizard_and_data_safety():
     assert "SetEnvironmentVariableW('WMS_BOOTSTRAP_PASSWORD', Pwd)" in iss
     assert "ClearEnvironmentVariableW('WMS_BOOTSTRAP_PASSWORD', 0)" in iss
     assert "CompareText(Pwd1, 'admin') = 0" in iss
-    # 桌面快捷方式 + 安装完成直接启动 WMS.exe
+    # 桌面快捷方式 + 可选开机自启（卸载自动清理） + 安装完成直接启动 WMS.exe
     assert 'Name: "{autodesktop}\\WMS仓库管理系统"; Filename: "{app}\\WMS.exe"' in iss
+    assert 'Name: "autostart";' in iss and "Flags: unchecked" in iss
+    assert 'ValueName: "WMSWarehouseLauncher"' in iss and "uninsdeletevalue" in iss
+    assert "RegDeleteValue(HKCU, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'WMSWarehouseLauncher')" in iss
     assert 'Filename: "{app}\\WMS.exe"' in iss and "postinstall skipifsilent" in iss
 
 
 def test_portable_builder_and_workflow_wire_one_click_exe():
     portable_ps1 = BUILD_PORTABLE_PS1.read_text(encoding="utf-8")
     assert "tools\\wms_launcher.cs" in portable_ps1
-    assert "System.Windows.Forms, System.Drawing" in portable_ps1
+    assert "/win32icon:" in portable_ps1
+    assert "System.Windows.Forms.dll" in portable_ps1
 
     installer_ps1 = BUILD_INSTALLER_PS1.read_text(encoding="utf-8")
     assert "Refusing to build installer from a package containing inventory.db" in installer_ps1
     assert "New-Object System.Text.UTF8Encoding($true)" in installer_ps1
     assert "/VERYSILENT" in installer_ps1
+    assert "/CURRENTUSER" in installer_ps1
     assert "manage_release_manifest.py" in installer_ps1
 
     workflow = WORKFLOW_YML.read_text(encoding="utf-8")
@@ -78,8 +109,46 @@ def test_portable_builder_and_workflow_wire_one_click_exe():
     assert "gh release upload $tag $exe $sha" in workflow
 
 
+def test_launcher_helpers_qr_and_hot_backup(tmp_path):
+    mod = _load_launcher_helpers()
+    # 1. 二维码生成（合法 URL 生成 PNG，非法 URL 拒绝）
+    qr_file = tmp_path / "lan_qr.png"
+    out = mod.generate_qr_png("http://192.168.1.49:8080/login", qr_file)
+    assert out == qr_file.resolve()
+    assert qr_file.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    with pytest.raises(ValueError):
+        mod.generate_qr_png("javascript:alert(1)", tmp_path / "bad.png")
+
+    # 2. 在线热备份（缺失源库拒绝，存在源库完整拷贝数据且不损坏源库）
+    with pytest.raises(FileNotFoundError):
+        mod.backup_sqlite_database(tmp_path / "missing_install")
+
+    install_root = tmp_path / "install_ok"
+    db_file = install_root / "app" / "instance" / "inventory.db"
+    db_file.parent.mkdir(parents=True)
+    conn = sqlite3.connect(str(db_file))
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO item (name) VALUES ('6204轴承')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    res = mod.backup_sqlite_database(install_root)
+    assert res["ok"] is True
+    bak_path = Path(res["path"])
+    assert bak_path.is_file() and bak_path.parent == (install_root / "app" / "backups").resolve()
+    check_conn = sqlite3.connect(str(bak_path))
+    try:
+        rows = check_conn.execute("SELECT name FROM item").fetchall()
+        assert rows == [("6204轴承",)]
+    finally:
+        check_conn.close()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows .NET Add-Type compilation check")
-def test_desktop_launcher_compiles_cleanly_on_windows(tmp_path):
+def test_desktop_launcher_compiles_with_custom_icon_on_windows(tmp_path):
     ps = shutil.which("powershell.exe") or shutil.which("powershell")
     if not ps:
         pytest.skip("Windows PowerShell required for Add-Type compilation")
@@ -87,8 +156,12 @@ def test_desktop_launcher_compiles_cleanly_on_windows(tmp_path):
     cmd = (
         "$ErrorActionPreference='Stop'; "
         f"$src = [System.IO.File]::ReadAllText('{LAUNCHER_CS}', [System.Text.Encoding]::UTF8); "
-        "Add-Type -TypeDefinition $src -ReferencedAssemblies System.Windows.Forms, System.Drawing "
-        f"-OutputAssembly '{out_exe}' -OutputType WindowsApplication"
+        "$cp = New-Object System.CodeDom.Compiler.CompilerParameters; "
+        "$cp.GenerateExecutable = $true; "
+        f"$cp.OutputAssembly = '{out_exe}'; "
+        f"$cp.CompilerOptions = '/target:winexe /win32icon:\"{WMS_ICO}\"'; "
+        "foreach ($a in @('System.dll','System.Drawing.dll','System.Windows.Forms.dll')) { [void]$cp.ReferencedAssemblies.Add($a) }; "
+        "Add-Type -TypeDefinition $src -CompilerParameters $cp"
     )
     proc = subprocess.run(
         [ps, "-NoProfile", "-NonInteractive", "-Command", cmd],
@@ -99,4 +172,4 @@ def test_desktop_launcher_compiles_cleanly_on_windows(tmp_path):
         timeout=45,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert out_exe.is_file() and out_exe.stat().st_size > 4096
+    assert out_exe.is_file() and out_exe.stat().st_size > 20000
