@@ -841,6 +841,9 @@ body {
     background-repeat: no-repeat;
     transition: all var(--transition);
 }
+select.form-select::picker-icon {
+    display: none;
+}
 
 .form-select:focus {
     border-color: var(--primary-color);
@@ -1828,9 +1831,12 @@ body.cb-form-actionbar .wms-entry-header.page-header {
         padding: 6px 8px;
     }
 
-    .form-select,
+    select.form-select:not([multiple]):not([size]),
     .wms-entry-form .form-select,
     .wms-doc-entry-modal .form-select {
+        height: 40px;
+        min-height: 40px;
+        line-height: 1.4;
         padding-right: 2.25rem;
         white-space: nowrap;
         overflow: hidden;
@@ -3286,9 +3292,10 @@ body .form-control.flatpickr-input[readonly] {
 .wms-doc-tabs:has(> .wms-doc-tab:only-child) {
     display: none !important;
 }
-/* P1-UI-2：吸底汇总栏右侧避让浮动通知铃铛，避免数值被遮挡 */
-body .quantity-summary.wms-sticky-summary {
-    padding-right: 76px;
+/* P1-UI-2：吸底汇总栏右侧避让右下角并排悬浮球，避免数值被遮挡 */
+body .quantity-summary.wms-sticky-summary,
+body .quantity-summary {
+    padding-right: 112px;
 }
 
 /* 1440px 及常见桌面宽屏（含侧边栏展开后 iframe ~1160px）紧凑收拢并允许平滑换行，消除单行横向溢出（零 !important） */
@@ -3328,46 +3335,63 @@ body .quantity-summary.wms-sticky-summary {
     }
 }
 
-/* 前端全景体检 批 1：悬浮球尺寸收拢与避让吸底栏/手机端隐藏（替代改动已锁定的 shell.css，零 !important） */
+/* 前端全景体检 批 1/批 4 精修：悬浮球水平并排贴最底角、零遮挡主体内容与合计行（零 !important） */
 body .print-alert-bell {
-    right: 16px;
-    bottom: 18px;
-    width: 44px;
-    height: 44px;
-    font-size: 1.05rem;
+    right: 14px;
+    bottom: 12px;
+    width: 38px;
+    height: 38px;
+    font-size: 0.98rem;
 }
 body .ai-assistant-button {
-    right: 16px;
-    bottom: 72px;
-    padding: 0 14px;
-    height: 40px;
-    font-size: 0.875rem;
+    right: 60px;
+    bottom: 12px;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 0.85rem;
 }
 body.tplus-page .print-alert-bell,
 body:has(.quantity-summary) .print-alert-bell {
-    bottom: 62px;
+    right: 10px;
+    bottom: 10px;
+    width: 34px;
+    height: 34px;
+    font-size: 0.92rem;
 }
 body.tplus-page .ai-assistant-button,
 body:has(.quantity-summary) .ai-assistant-button {
-    bottom: 116px;
+    right: 52px;
+    bottom: 10px;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 0.82rem;
 }
 body.mobile-app-page .print-alert-bell,
 body.mobile-app-page .ai-assistant-button {
     display: none;
 }
 @media (max-width: 767.98px) {
+    body:not(.mobile-app-page) .embedded-content {
+        padding-bottom: 72px;
+    }
     body .print-alert-bell {
-        right: 12px;
-        bottom: 14px;
-        width: 40px;
-        height: 40px;
-        font-size: 0.95rem;
+        right: 10px;
+        bottom: 10px;
+        width: 36px;
+        height: 36px;
+        font-size: 0.92rem;
     }
     body .ai-assistant-button {
-        right: 12px;
-        bottom: 64px;
+        right: 54px;
+        bottom: 10px;
+        width: 36px;
         height: 36px;
-        padding: 0 12px;
+        padding: 0;
+        border-radius: 50%;
         font-size: 0.82rem;
     }
     body .page-header,
@@ -3381,5 +3405,6 @@ body.mobile-app-page .ai-assistant-button {
     }
     body .quantity-summary {
         position: static;
+        padding-right: 12px;
     }
 }

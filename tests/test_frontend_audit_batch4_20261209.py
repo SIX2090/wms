@@ -26,9 +26,11 @@ def test_my_profile_role_chinese_mapping():
     assert 'role_labels' in html or 'role_map' in html or 'current_user.role ==' in html
 
 
-def test_mobile_download_fallback_hides_admin_ops_for_non_admin():
+def test_mobile_download_fallback_folds_admin_ops_for_non_admin():
     html = _read(TEMPLATES / 'mobile_app_download_fallback.html')
+    assert '<details class="admin"' in html
     assert "current_user.role == 'admin'" in html
+    assert 'WMS_ANDROID_APK_URL' in html
 
 
 def test_bom_created_at_no_microseconds_and_total_cost_right_aligned():
@@ -109,3 +111,12 @@ def test_css_important_budget_within_limit():
     for p in (STATIC / 'css').glob('*.css'):
         total += len(re.findall(r'!important\b', _read(p), flags=re.IGNORECASE))
     assert total <= 360, f'全站 CSS !important 数量 {total} 超过上限 360'
+
+
+def test_mobile_select_picker_icon_and_desktop_mobile_embedded_visibility():
+    custom_css = _read(STATIC / 'css' / 'custom.css')
+    assert 'select.form-select::picker-icon' in custom_css
+    assert 'height: 40px;' in custom_css
+    mobile_css = _read(STATIC / 'css' / 'mobile-app.css')
+    assert 'body.mobile-app-page .embedded-content { display:block !important;' in mobile_css
+    assert 'height:44px; line-height:1.4; overflow:hidden;' in mobile_css
