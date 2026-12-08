@@ -18,7 +18,10 @@ AppName=WMS仓库管理系统
 AppVersion={#AppVersion}
 AppVerName=WMS仓库管理系统 {#AppVersion}
 AppPublisher=OK1949-2024
-DefaultDirName={localappdata}\WMS
+DefaultDirName={code:GetDefaultInstallDir}
+DisableWelcomePage=no
+DisableDirPage=no
+AlwaysShowDirOnReadyPage=yes
 DefaultGroupName=WMS仓库管理系统
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -68,6 +71,14 @@ FinishedHeadingLabel=[name] 安装完成
 FinishedLabelNoIcons=[name] 已成功安装到您的电脑中。
 FinishedLabel=[name] 已成功安装到您的电脑中。双击桌面上的「WMS仓库管理系统」图标即可随时启动。
 ClickFinish=点击「完成」退出安装向导。
+ReadyMemoDir=安装位置：
+ReadyMemoTasks=附加任务：
+ReadyMemoGroup=开始菜单文件夹：
+DiskSpaceMBLabel=至少需要 [mb] MB 可用磁盘空间。
+DiskSpaceGBLabel=至少需要 [gb] GB 可用磁盘空间。
+DirExistsTitle=文件夹已存在
+DirExists=文件夹：%n%n%1%n%n已经存在。是否安装到此文件夹？（如内含已有业务数据库，将自动保留不覆盖）
+InvalidPath=请输入包含盘符的完整路径，例如：%n%nD:\WMS
 ExitSetupTitle=退出安装
 ExitSetupMessage=安装尚未完成。如果现在退出，程序将不会被安装。%n%n确定要退出安装向导吗？
 ConfirmUninstall=确定要卸载 %1 吗？%n%n提示：您的业务数据库、备份和上传附件将保留在安装目录中，不会被删除。
@@ -99,6 +110,14 @@ function SetEnvironmentVariableW(lpName: string; lpValue: string): BOOL;
 
 function ClearEnvironmentVariableW(lpName: string; lpValue: Integer): BOOL;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function GetDefaultInstallDir(Param: string): string;
+begin
+  if DirExists('D:\') then
+    Result := 'D:\WMS'
+  else
+    Result := ExpandConstant('{localappdata}\WMS');
+end;
 
 function TargetDatabaseExists(): Boolean;
 begin

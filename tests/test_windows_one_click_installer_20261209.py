@@ -39,7 +39,11 @@ def test_desktop_launcher_contracts_and_security():
 def test_inno_setup_installer_chinese_wizard_and_data_safety():
     iss = INSTALLER_ISS.read_text(encoding="utf-8")
     assert "AppName=WMS仓库管理系统" in iss
-    assert "DefaultDirName={localappdata}\\WMS" in iss
+    assert "DefaultDirName={code:GetDefaultInstallDir}" in iss
+    assert "DisableDirPage=no" in iss
+    assert "DisableWelcomePage=no" in iss
+    assert "ReadyMemoDir=安装位置：" in iss
+    assert "ReadyMemoTasks=附加任务：" in iss
     assert "PrivilegesRequired=lowest" in iss
     assert "OutputBaseFilename=WMS-Setup-{#AppVersion}-windows-x64" in iss
     # 数据保护：排除运行期目录，升级跳过初始化并先停旧实例
