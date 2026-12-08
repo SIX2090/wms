@@ -957,6 +957,8 @@ def require_role(*roles):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if not current_user.is_authenticated:
+                if current_app.config.get('LOGIN_DISABLED'):
+                    return f(*args, **kwargs)
                 if wants_json_response():
                     return jsonify({'status': 'error', 'msg': '请先登录'}), 401
                 return redirect(url_for('login', next=request.full_path if request.query_string else request.path))

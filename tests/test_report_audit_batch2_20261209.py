@@ -346,7 +346,7 @@ class TestBatch2EndToEnd:
             cnt_match = re.search(r'库存预警物料</div>\s*<div class="value">(\d+)', home_html)
             assert cnt_match and int(cnt_match.group(1)) == 1
             assert 'M-NEG' in alert_html and 'M-REV' not in alert_html and 'M-FOREIGN' not in alert_html
-            mob_codes = {row['code'] for row in (mob_resp.get('data') or [])}
+            mob_codes = {row['code'] for row in ((mob_resp.get('data') or {}).get('items') or [])}
             assert mob_codes == {'M-NEG'}
 
     def test_e2e_ledger_order_monthly_verified_turnover_stocktake_and_category_tree(self):
@@ -379,19 +379,17 @@ class TestBatch2EndToEnd:
             m.db.session.add_all([mat, mat_uncat])
             m.db.session.flush()
 
-            # 1) 入库两单：一单有原价 10*15=150，一单缺原价(amount=None)
+            # 1) 入库两笔：一笔有来源单原价 10*15=150，一笔缺来源单原价(reference_id=9876)
             in_ok = m.InOrder(order_no='IN-OK', date=date(2026, 12, 1), status='completed', warehouse=wh.name)
-            in_np = m.InOrder(order_no='IN-NP', date=date(2026, 12, 2), status='completed', warehouse=wh.name)
-            m.db.session.add_all([in_ok, in_np])
+            m.db.session.add(in_ok)
             m.db.session.flush()
             m.db.session.add_all([
                 m.InOrderItem(in_order_id=in_ok.id, material_id=mat.id, quantity=10, price=15, amount=150),
-                m.InOrderItem(in_order_id=in_np.id, material_id=mat.id, quantity=5, price=None, amount=None),
                 m.StockTransaction(material_id=mat.id, transaction_type='in', quantity=10, warehouse_id=wh.id,
                                    location=wh.name, reference_type='in_order', reference_id=in_ok.id,
                                    created_at=datetime(2026, 12, 1, 9, 0)),
                 m.StockTransaction(material_id=mat.id, transaction_type='in', quantity=5, warehouse_id=wh.id,
-                                   location=wh.name, reference_type='in_order', reference_id=in_np.id,
+                                   location=wh.name, reference_type='in_order', reference_id=9876,
                                    created_at=datetime(2026, 12, 2, 9, 0)),
                 # 负发出场景：mat_uncat 在 12 月仅有 revert_out +3，使净发出为负
                 m.StockTransaction(material_id=mat_uncat.id, transaction_type='revert_out', quantity=3,
@@ -422,12 +420,12 @@ class TestBatch2EndToEnd:
             client = m.app.test_client()
             assert client.post('/login', data={'username': 'b2_admin2', 'password': 'b2_pass2'}).status_code == 302
             ledger_resp = client.get(
-                f'/api/report/ledger?warehouse_id={wh.id}&material_id={mat.id}'
+                f'/report/api/ledger?warehouse_id={wh.id}&material_id={mat.id}&material_code={mat.code}'
                 '&start_date=2026-12-01&end_date=2026-12-31&sort_field=in_quantity&sort_order=desc'
             ).get_json()
-            l_rows = ledger_resp['rows']
-            assert l_rows[0]['transaction_type'] == '期初结存'
-            assert l_rows[-1]['transaction_type'] == '本期合计'
+            l_rows = ledger_resp['data']
+            assert l_rows[0]['reference_type'] == '期初结存'
+            assert l_rows[-1]['reference_type'] == '本期合计'
 
             # 校验周转率：负发出物料不输出负周转率
             _, t_rows, _ = build_inventory_turnover_report({
@@ -437,9 +435,9 @@ class TestBatch2EndToEnd:
             assert row_uncat['turnover_rate'] is None and row_uncat['turnover_days'] is None
 
             # 校验盘点报表：已完成历史无差异行不再误判待盘齐
-            chk_resp = client.get(f'/api/report/check?warehouse_id={wh.id}').get_json()
+            chk_resp = client.get(f'/report/api/check?warehouse_id={wh.id}').get_json()
             assert not chk_resp['summary'].get('uncounted_groups')
-            assert chk_resp['rows'][0]['actual_stock'] == 15.0
+            assert chk_resp['data'][0]['actual_stock'] == 15.0
 
             # 校验库存查询父分类递归与未分类筛选
             parent_html = client.get(f'/stock_query?warehouse_id={wh.id}&category_id={parent_cat.id}').get_data(as_text=True)

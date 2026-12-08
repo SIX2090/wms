@@ -231,7 +231,12 @@ def register_report_routes(app):
             core_metrics = (
                 f"- 本月入库单据：{stats['month_in_count']} 笔（上月 {stats['last_month_in_count']} 笔）\n"
                 f"- 本月领料单据：{stats['month_out_count']} 笔（上月 {stats['last_month_out_count']} 笔）\n"
-                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料"
+                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料\n\n"
+                f"【环比分析】\n"
+                f"- 入库单据环比：{_format_rate(stats['in_count_mom'])}（上月 {stats['last_month_in_count']} 笔）\n"
+                f"- 领料单据环比：{_format_rate(stats['out_count_mom'])}（上月 {stats['last_month_out_count']} 笔）\n"
+                f"- 入库金额环比：无法计算（当前系统未启用价格维度）\n"
+                f"- 领料金额环比：无法计算（当前系统未启用价格维度）"
             )
 
         prompt = f"""你是仓库管理系统的数据分析师，请基于以下仪表盘数据生成简洁的业务洞察：

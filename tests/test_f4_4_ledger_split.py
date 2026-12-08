@@ -784,3 +784,5 @@ POST_SPLIT_BUGS['BUG-2026-12-02-009'] = 'fixed'
 POST_SPLIT_BUGS.update({f'BUG-2026-12-02-{number:03}': 'fixed' for number in range(10, 21)})
 POST_SPLIT_BUGS.update({f'BUG-2026-12-03-{number:03}': 'fixed' for number in range(1, 36)})
 POST_SPLIT_BUGS['BUG-2026-12-06-001'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-09-001'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-09-002'] = 'fixed'

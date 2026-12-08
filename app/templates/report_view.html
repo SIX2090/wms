@@ -870,7 +870,7 @@ function renderTable(columns, rows) {
         th.dataset.defaultLabel = column.title;
         if (reportType === 'ledger') {
             // 库存台账强依赖时间顺序与逐笔累计结存，禁用表头重排防破坏结存与期初/合计行位置
-            th.textContent = column.title;
+            th.innerHTML = escapeHtml(column.title);
         } else {
             th.className = 'sortable-header';
             if (currentSortField === column.field) {
