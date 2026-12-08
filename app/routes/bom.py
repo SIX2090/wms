@@ -683,8 +683,9 @@ def register_bom_routes(app):
     def export_bom():
         import io
         from openpyxl import Workbook
-        from app import _bom_query_from_args
+        from app import _bom_query_from_args, price_dimension_enabled
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         wb = Workbook()
         ws = wb.active
         ws.title = 'BOM'
@@ -700,7 +701,7 @@ def register_bom_routes(app):
                 status_label,
                 bom.level or 1,
                 len(bom.items or []),
-                bom.total_cost or 0,
+                (bom.total_cost or 0) if show_price else '',
                 bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at else '',
                 bom.remark or '',
             ]])

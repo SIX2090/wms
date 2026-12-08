@@ -8094,7 +8094,7 @@ def _in_order_payload(order):
         'business_type': order.business_type or '',
         'warehouse': order.warehouse or '',
         'status': order.status or '',
-        'total_amount': round_to_2_decimals(order.total_amount or 0),
+        'total_amount': round_to_2_decimals(order.total_amount or 0) if price_dimension_enabled() else None,
         'operator': order.operator.username if order.operator else '',
         'remark': order.remark or '',
         'created_at': order.created_at.isoformat() if order.created_at else '',
@@ -8112,8 +8112,8 @@ def _in_order_detail_payload(order):
             'material_spec': item.material.spec or '',
             'unit': item.material.unit.name if item.material and item.material.unit else '',
             'quantity': item.quantity or 0,
-            'price': round_to_2_decimals(item.price or 0),
-            'amount': round_to_2_decimals(item.amount or 0),
+            'price': round_to_2_decimals(item.price or 0) if price_dimension_enabled() else None,
+            'amount': round_to_2_decimals(item.amount or 0) if price_dimension_enabled() else None,
         }
         for item in order.items
     ]
@@ -8142,7 +8142,7 @@ def _out_order_payload(order):
         'party_type': party_type,
         'party_name': party,
         'status': order.status or '',
-        'total_amount': round_to_2_decimals(order.total_amount or 0),
+        'total_amount': round_to_2_decimals(order.total_amount or 0) if price_dimension_enabled() else None,
         'operator': order.operator.username if order.operator else '',
         'remark': order.remark or '',
         'created_at': order.created_at.isoformat() if order.created_at else '',
@@ -8160,8 +8160,8 @@ def _out_order_detail_payload(order):
             'material_spec': item.material.spec or '',
             'unit': item.material.unit.name if item.material and item.material.unit else '',
             'quantity': item.quantity or 0,
-            'price': round_to_2_decimals(item.price or 0),
-            'amount': round_to_2_decimals(item.amount or 0),
+            'price': round_to_2_decimals(item.price or 0) if price_dimension_enabled() else None,
+            'amount': round_to_2_decimals(item.amount or 0) if price_dimension_enabled() else None,
         }
         for item in order.items
     ]
@@ -29718,7 +29718,7 @@ def api_purchase_order_todo_summary():
             'status_code': order.status,
             'status_label': purchase_order_status_label(order.status),
             'is_overdue': bool(order.expected_date and order.expected_date < date.today()),
-            'total_amount': round_to_2_decimals(order.total_amount or 0),
+            'total_amount': round_to_2_decimals(order.total_amount or 0) if price_dimension_enabled() else None,
             'url': url_for('purchase_order_detail', id=order.id),
         } for order in latest_orders]
     })

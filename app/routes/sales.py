@@ -1408,8 +1408,9 @@ def register_sales_routes(app):
         import io
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
-        from app import Material, OutOrder, OutOrderItem, _require_report_warehouse
+        from app import Material, OutOrder, OutOrderItem, _require_report_warehouse, price_dimension_enabled
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
@@ -1450,8 +1451,8 @@ def register_sales_routes(app):
                         item.material.spec if item.material else '',
                         item.material.unit.name if item.material and item.material.unit else '',
                         item.quantity or 0,
-                        item.price or 0,
-                        item.amount or 0,
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         '已完成' if order.status == 'completed' else '草稿'
                     ]])
             else:
@@ -1891,7 +1892,8 @@ def register_sales_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Customer, Material, SalesOrder, SalesOrderItem,
                          _apply_header_or_item_contract_filters,
-                         _require_report_warehouse, sales_shipment_status_label, sales_status_label)
+                         _require_report_warehouse, price_dimension_enabled, sales_shipment_status_label, sales_status_label)
+        show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
@@ -1970,11 +1972,11 @@ def register_sales_routes(app):
                 order.project_no or '',
                 order.warehouse or '',
                 order.delivery_date.isoformat() if order.delivery_date else '',
-                float(order.untaxed_amount or 0),
-                float(order.tax_amount or 0),
-                float(order.total_amount or 0),
-                float(order.shipped_amount or 0),
-                float(order.remaining_amount or 0),
+                float(order.untaxed_amount or 0) if show_price else '',
+                float(order.tax_amount or 0) if show_price else '',
+                float(order.total_amount or 0) if show_price else '',
+                float(order.shipped_amount or 0) if show_price else '',
+                float(order.remaining_amount or 0) if show_price else '',
                 sales_status_label(order.status),
                 sales_shipment_status_label(order.shipment_status),
                 order.currency or 'CNY',
@@ -2036,8 +2038,9 @@ def register_sales_routes(app):
     def export_sales_report():
         from datetime import date, datetime
         import io
-        from app import (_require_report_warehouse, round_to_2_decimals,
+        from app import (_require_report_warehouse, price_dimension_enabled, round_to_2_decimals,
                          sales_shipment_status_label, sales_status_label)
+        show_price = price_dimension_enabled()
         from services.sales_report_print import sales_summary_context
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
@@ -2094,8 +2097,8 @@ def register_sales_routes(app):
                     item.quantity or 0,
                     shipped,
                     round_to_2_decimals((item.quantity or 0) - shipped),
-                    item.price or 0,
-                    item.amount or 0,
+                    (item.price or 0) if show_price else '',
+                    (item.amount or 0) if show_price else '',
                     item.remark or order.remark or '',
                 ]])
         output = io.BytesIO()
@@ -2118,7 +2121,8 @@ def register_sales_routes(app):
     def export_sales_reconciliation_report():
         import io
         from sqlalchemy.orm import selectinload
-        from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON
+        from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON, price_dimension_enabled
+        show_price = price_dimension_enabled()
         from services.sales_report_print import (_reconciliation_amounts, _reconciliation_completed_items_by_order,
             _reconciliation_excel_amount,
             _reconciliation_quantities, _reconciliation_warehouse_filter, _reconciliation_warehouse_aliases,
@@ -2163,7 +2167,7 @@ def register_sales_routes(app):
             status = '待人工核对' if amount_diff is None or quantity_diff is None else '通过' if ok else '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            sheet.append([_sanitize_excel_cell(v) for v in [order.order_no, order.warehouse or '', shipped_qty, completed_qty, _reconciliation_excel_amount(order.shipped_amount), status]])
+            sheet.append([_sanitize_excel_cell(v) for v in [order.order_no, order.warehouse or '', shipped_qty, completed_qty, _reconciliation_excel_amount(order.shipped_amount) if show_price else '', status]])
         output = io.BytesIO(); workbook.save(output); output.seek(0)
         return send_file(output, download_name='sales_reconciliation.xlsx', as_attachment=True)
 
@@ -2194,8 +2198,9 @@ def register_sales_routes(app):
         import io
         import re
         from openpyxl import Workbook
-        from app import (OutOrder, SalesOrder, _require_report_warehouse, round_to_2_decimals)
+        from app import (OutOrder, SalesOrder, _require_report_warehouse, price_dimension_enabled, round_to_2_decimals)
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
@@ -2252,11 +2257,11 @@ def register_sales_routes(app):
                     material.spec if material else '',
                     material.unit.name if material and material.unit else '',
                     item.quantity or 0,
-                    item.price or 0,
-                    tax_rate,
-                    untaxed_amount,
-                    tax_amount,
-                    line_amount,
+                    (item.price or 0) if show_price else '',
+                    tax_rate if show_price else '',
+                    untaxed_amount if show_price else '',
+                    tax_amount if show_price else '',
+                    line_amount if show_price else '',
                     '已完成' if oo.status == 'completed' else '待完成',
                     oo.purpose or '',
                     item.remark or oo.remark or '',
@@ -2282,8 +2287,9 @@ def register_sales_routes(app):
         from datetime import date, timedelta
         import io
         from openpyxl import Workbook
-        from app import (SalesOrder, _require_report_warehouse, round_to_2_decimals)
+        from app import (SalesOrder, _require_report_warehouse, price_dimension_enabled, round_to_2_decimals)
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
@@ -2321,7 +2327,7 @@ def register_sales_routes(app):
             growth = ''
             if prev_amount and prev_amount > 0:
                 growth = round_to_2_decimals((row['amount'] - prev_amount) / prev_amount * 100)
-            sheet.append([_sanitize_excel_cell(v) for v in [m, row['orders'], len(row['customers']), round_to_2_decimals(row['quantity']), round_to_2_decimals(row['untaxed_amount']), round_to_2_decimals(row['tax_amount']), round_to_2_decimals(row['amount']), round_to_2_decimals(row['shipped_amount']), growth]])
+            sheet.append([_sanitize_excel_cell(v) for v in [m, row['orders'], len(row['customers']), round_to_2_decimals(row['quantity']), round_to_2_decimals(row['untaxed_amount']) if show_price else '', round_to_2_decimals(row['tax_amount']) if show_price else '', round_to_2_decimals(row['amount']) if show_price else '', round_to_2_decimals(row['shipped_amount']) if show_price else '', growth if show_price else '']])
             prev_amount = row['amount']
         output = io.BytesIO()
         workbook.save(output)
@@ -2343,8 +2349,9 @@ def register_sales_routes(app):
     def export_sales_execution_report():
         import io
         from openpyxl import Workbook
-        from app import _sales_report_orders, round_to_2_decimals, sales_status_label
+        from app import _sales_report_orders, price_dimension_enabled, round_to_2_decimals, sales_status_label
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         rows = []
         for order in _sales_report_orders():
             total_qty = sum((item.quantity or 0) for item in order.items)
@@ -2359,9 +2366,9 @@ def register_sales_routes(app):
                 sales_status_label(order.status),
                 round_to_2_decimals(total_qty), round_to_2_decimals(shipped_qty),
                 round_to_2_decimals(max(total_qty - shipped_qty, 0)),
-                round_to_2_decimals(amount), round_to_2_decimals(shipped_amount),
-                round_to_2_decimals(max(amount - shipped_amount, 0)),
-                round_to_2_decimals(shipped_amount / amount * 100) if amount else 0,
+                round_to_2_decimals(amount) if show_price else '', round_to_2_decimals(shipped_amount) if show_price else '',
+                round_to_2_decimals(max(amount - shipped_amount, 0)) if show_price else '',
+                (round_to_2_decimals(shipped_amount / amount * 100) if amount else 0) if show_price else '',
             ])
         workbook = Workbook()
         sheet = workbook.active

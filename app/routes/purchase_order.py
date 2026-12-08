@@ -255,8 +255,9 @@ def register_purchase_order_routes(app):
         from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
                          Supplier, _apply_header_or_item_contract_filters,
                          _get_order_list_filters,
-                         _workbook_response, build_purchase_order_execution, purchase_order_status_label,
-                         round_to_2_decimals)
+                         _workbook_response, build_purchase_order_execution, price_dimension_enabled,
+                         purchase_order_status_label, round_to_2_decimals)
+        show_price = price_dimension_enabled()
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(
             _PURCHASE_ORDER_STATUS_FILTERS
         )
@@ -310,8 +311,8 @@ def register_purchase_order_routes(app):
                         item.quantity or 0,
                         received_qty,
                         remain_qty,
-                        item.price or 0,
-                        item.amount or 0,
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         order.remark or '',
                     ])
             else:
@@ -321,7 +322,7 @@ def register_purchase_order_routes(app):
                     order.supplier.name if order.supplier else '',
                     order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '',
                     purchase_order_status_label(order.status),
-                    '', '', '', '', 0, 0, 0, 0, 0, order.remark or '',
+                    '', '', '', '', 0, 0, 0, 0 if show_price else '', 0 if show_price else '', order.remark or '',
                 ])
         return _workbook_response(
             'purchase_orders.xlsx',

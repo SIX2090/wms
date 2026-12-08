@@ -866,8 +866,9 @@ def register_transfer_routes(app):
     @app.route('/transfer/export')
     @login_required
     def export_transfer():
-        from app import (Material, TransferOrder, TransferOrderItem, _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword, _workbook_response)
+        from app import (Material, TransferOrder, TransferOrderItem, _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword, _workbook_response, price_dimension_enabled)
         from sqlalchemy.orm import selectinload
+        show_price = price_dimension_enabled()
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         if sort_by not in _TRANSFER_SORT_FIELDS:
@@ -913,13 +914,13 @@ def register_transfer_routes(app):
                         material.spec if material else '',
                         unit.name if unit else '',
                         item.quantity or 0,
-                        item.price or 0,
-                        item.amount or 0,
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
                         order.remark or '', order.from_location or '', order.to_location or '',
                     ])
             else:
-                rows.append([order.transfer_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.from_warehouse or '', order.to_warehouse or '', '', '', '', '', 0, 0, 0, '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.from_location or '', order.to_location or ''])
+                rows.append([order.transfer_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.from_warehouse or '', order.to_warehouse or '', '', '', '', '', 0, 0 if show_price else '', 0 if show_price else '', '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.from_location or '', order.to_location or ''])
         return _workbook_response(
             'transfer_orders.xlsx',
             '库存调拨',

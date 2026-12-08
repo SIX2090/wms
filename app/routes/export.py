@@ -270,8 +270,10 @@ def register_export_routes(app):
             _apply_status_date_filters,
             _get_order_list_filters,
             _status_label,
+            price_dimension_enabled,
         )
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         wb = Workbook()
         ws = wb.active
         ws.title = '采购申请单'
@@ -304,8 +306,8 @@ def register_export_routes(app):
                         _sanitize_excel_cell(item.material.spec if item.material else ''),
                         _sanitize_excel_cell(item.material.unit.name if item.material and item.material.unit else ''),
                         item.quantity or 0,
-                        item.estimated_price or 0,
-                        item.estimated_amount or 0,
+                        (item.estimated_price or 0) if show_price else '',
+                        (item.estimated_amount or 0) if show_price else '',
                         _status_label(req.status),
                         item.contract_no or '',
                         item.project_name or '',
@@ -321,7 +323,7 @@ def register_export_routes(app):
                     _sanitize_excel_cell(req.applicant or ''),
                     _sanitize_excel_cell(req.department or ''),
                     _sanitize_excel_cell(urgency_text),
-                    '', '', '', '', 0, 0, 0,
+                    '', '', '', '', 0, 0 if show_price else '', 0 if show_price else '',
                     _status_label(req.status), '', '', '',
                 ])
                 for cell in ws[ws.max_row]:
@@ -346,9 +348,11 @@ def register_export_routes(app):
             _apply_status_date_filters,
             _get_order_list_filters,
             _status_from_search_keyword,
+            price_dimension_enabled,
         )
         from db import db
         from utils import _sanitize_excel_cell
+        show_price = price_dimension_enabled()
         wb = Workbook()
         ws = wb.active
         ws.title = '售后出库单'
@@ -415,8 +419,8 @@ def register_export_routes(app):
                         item.material.spec if item.material else '',
                         item.material.unit.name if item.material and item.material.unit else '',
                         item.quantity or 0,
-                        item.price or 0,
-                        item.amount or 0,
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         '待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
                         order.remark or ''
                     ]])
@@ -428,7 +432,7 @@ def register_export_routes(app):
                     order.contact or '',
                     order.phone or '',
                     order.reason or '',
-                    '', '', '', '', 0, 0, 0,
+                    '', '', '', '', 0, 0 if show_price else '', 0 if show_price else '',
                     '待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
                     order.remark or ''
                 ]])

@@ -2251,7 +2251,7 @@ def register_native_api_routes(app):
                          _warehouse_ledger_quantities, _OUTBOUND_TXN_TYPES,
                          api_json_error, api_json_success, build_material_locations_map,
                          get_warehouse_stock_quantities, location_management_enabled,
-                         normalize_stock_quantity, resolve_request_warehouse,
+                         normalize_stock_quantity, price_dimension_enabled, resolve_request_warehouse,
                          round_to_2_decimals)
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
@@ -2409,6 +2409,7 @@ def register_native_api_routes(app):
         # 手机端按本地时区格式化，反而会在手机时区不准时显示错的时间。
         server_time = datetime.now().strftime('%H:%M')
 
+        show_price = price_dimension_enabled()
         return api_json_success({
             'items': [
                 {
@@ -2421,13 +2422,14 @@ def register_native_api_routes(app):
                     'category': m.category.name if m.category else '',
                     'supplier': m.supplier.name if m.supplier else '',
                     'stock': normalize_stock_quantity(quantities.get(m.id, 0)),
-                    'price': round_to_2_decimals(m.price or 0),
+                    'price': round_to_2_decimals(m.price or 0) if show_price else None,
                     'min_stock': m.min_stock or 0,
                     'reorder_point': m.reorder_point or 0,
                     'locations': locations_by_material.get(m.id, []),
                 }
                 for m in materials
             ],
+            'price_dimension_enabled': show_price,
             'total': total,
             'page': page,
             'page_size': page_size,

@@ -888,6 +888,20 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     if target_code == 'after_sale_out':
         status = getattr(order, 'status', None)
         overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
+    from app import price_dimension_enabled
+    show_price = price_dimension_enabled()
+    _HIDE_ORDER_PRICE_FIELDS = (
+        'total_amount', 'total_cost', 'untaxed_amount', 'tax_amount',
+        'shipped_amount', 'remaining_amount', 'total_fee',
+    )
+    _HIDE_ITEM_PRICE_FIELDS = (
+        'price', 'amount', 'unit_cost', 'total_cost', 'estimated_price',
+        'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount',
+    )
+    if not show_price:
+        for _pf in _HIDE_ORDER_PRICE_FIELDS:
+            if _pf in order_fields:
+                overrides[_pf] = ''
     print_order = _project(order, order_fields, overrides)
     if target_code == 'purchase_order':
         from app import build_purchase_order_execution
@@ -911,6 +925,10 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             _project(item, item_fields, {**values[item.id], 'area': stocktake_item_display_location(item)})
             for item in print_items
         ]
+    if not show_price and print_items is not None:
+        item_hide = {_pf: '' for _pf in _HIDE_ITEM_PRICE_FIELDS if _pf in item_fields}
+        if item_hide:
+            print_items = [_project(item, item_fields, item_hide) for item in print_items]
     if target_code == 'purchase_request':
         output = render_purchase_request_excel(path, print_order, print_items, date_str)
     else:

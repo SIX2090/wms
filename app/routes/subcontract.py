@@ -2820,7 +2820,8 @@ def register_subcontract_routes(app):
         from app import (Material, SubcontractReceive, SubcontractReceiveItem,
                          _apply_status_date_filters, _apply_subcontract_receive_search,
                          _get_order_list_filters, _subcontract_receive_status_label,
-                         _workbook_response)
+                         _workbook_response, price_dimension_enabled)
+        show_price = price_dimension_enabled()
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'receive_no', 'date', 'subcontract_order_id', 'supplier_id', 'total_quantity', 'total_scrap', 'status', 'created_at'}
@@ -2852,15 +2853,15 @@ def register_subcontract_routes(app):
                         unit.name if unit else '',
                         item.quantity or 0,
                         item.scrap_quantity or 0,
-                        item.price or 0,
-                        item.amount or 0,
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         _subcontract_receive_status_label(receive.status),
                         item.remark or receive.remark or '',
                         receive.warehouse or '',
                         receive.location or '',
                     ])
             else:
-                rows.append([receive.receive_no, receive.date.strftime('%Y-%m-%d') if receive.date else '', receive.subcontract_order.order_no if receive.subcontract_order else '', receive.supplier.name if receive.supplier else '', '', '', '', '', 0, 0, 0, 0, _subcontract_receive_status_label(receive.status), receive.remark or '', receive.warehouse or '', receive.location or ''])
+                rows.append([receive.receive_no, receive.date.strftime('%Y-%m-%d') if receive.date else '', receive.subcontract_order.order_no if receive.subcontract_order else '', receive.supplier.name if receive.supplier else '', '', '', '', '', 0, 0, 0 if show_price else '', 0 if show_price else '', _subcontract_receive_status_label(receive.status), receive.remark or '', receive.warehouse or '', receive.location or ''])
         return _workbook_response(
             'subcontract_receives.xlsx',
             '委外入库',
