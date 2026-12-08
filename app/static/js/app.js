@@ -2716,13 +2716,8 @@ function smartShare(module) {
     ) || document.title || '单据';
     var url = '/api/share_image/' + encodeURIComponent(module.key) + '/' + encodeURIComponent(id);
     showToast('正在生成单据图片...', 'info', 1800);
-    fetch(url, { headers: { 'Accept': 'image/png' } })
+    WMS.api.getResponse(url, { headers: { 'Accept': 'image/png' } })
         .then(function(response) {
-            if (!response.ok) {
-                return response.json().catch(function() { return {}; }).then(function(data) {
-                    throw new Error(data.msg || '单据图片生成失败');
-                });
-            }
             var filename = filenameFromDisposition(response.headers.get('Content-Disposition'), title.replace(/[\\/:*?"<>|]+/g, '_') + '.png');
             return response.blob().then(function(blob) {
                 return shareImageFile(blob, filename, title);
@@ -2761,15 +2756,11 @@ function getDocumentNavigationApiUrl(module, keyword) {
 }
 
 function fetchDocumentNavigation(module, keyword) {
-    return fetch(getDocumentNavigationApiUrl(module, keyword), {
+    return WMS.api.getRaw(getDocumentNavigationApiUrl(module, keyword), {
         headers: { 'Accept': 'application/json' }
     })
-    .then(function(response) {
-        if (!response.ok) throw new Error('单据导航查询失败');
-        return response.json();
-    })
     .then(function(data) {
-        if (data.status !== 'success') throw new Error(data.msg || '单据导航查询失败');
+        if (!data || data.status !== 'success') throw new Error((data && data.msg) || '单据导航查询失败');
         return data;
     });
 }

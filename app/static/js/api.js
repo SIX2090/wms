@@ -159,13 +159,17 @@
             }
         }
 
-        return fetch(url, {
+        var fetchOpts = {
             method: method,
             credentials: 'same-origin',
             headers: headers,
             body: body,
             signal: options.signal
-        })
+        };
+        if (options.cache) {
+            fetchOpts.cache = options.cache;
+        }
+        return fetch(url, fetchOpts)
         .then(function(response) {
             // 401/419: 会话过期
             if (response.status === 401 || response.status === 419) {
@@ -230,6 +234,10 @@
         // 返回完整响应体（不解包 data），用于需要分页元数据的场景
         getRaw: function(url, options) {
             return request('GET', url, options, true);
+        },
+        // 返回未消费的成功 Response（用于二进制图片/HTML 片段等非 JSON 响应）
+        getResponse: function(url, options) {
+            return request('GET', url, options, 'response');
         },
         postRaw: function(url, data, options) {
             options = options || {};

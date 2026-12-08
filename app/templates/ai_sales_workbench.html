@@ -68,8 +68,7 @@ async function loadWorkbench() {
     summary.innerHTML = '<div class="col-12 text-center text-muted py-2">加载中...</div>';
 
     try {
-        const resp = await fetch('/api/ai/sales_followup_workbench');
-        const data = await resp.json();
+        const data = await WMS.api.getRaw('/api/ai/sales_followup_workbench');
 
         if (data.status !== 'success' || !data.workbench) {
             container.innerHTML = '<div class="alert alert-danger">加载失败：' + escapeHtml(data.msg || '未知错误') + '</div>';

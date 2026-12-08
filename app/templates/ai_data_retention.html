@@ -217,8 +217,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // 加载日志
     async function loadLogs() {
         try {
-            const resp = await fetch('/api/ai/data_cleanup_logs?limit=20');
-            const result = await resp.json();
+            const result = await WMS.api.getRaw('/api/ai/data_cleanup_logs?limit=20');
             
             if (result.status === 'success') {
                 const tbody = document.getElementById('logsTableBody');

@@ -1480,11 +1480,7 @@ function showAiAnomalyAnalysis() {
     document.getElementById('aiAnomalyError').style.display = 'none';
 
     // 调用API
-    fetch('/api/ai/out_order/{{ order.id }}/anomaly_analysis', {
-        method: 'GET',
-        credentials: 'same-origin'
-    })
-    .then(function(r) { return r.json(); })
+    WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')
     .then(function(res) {
         document.getElementById('aiAnomalyLoading').style.display = 'none';
 

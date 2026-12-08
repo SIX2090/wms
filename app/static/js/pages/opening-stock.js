@@ -1582,4 +1582,13 @@ function initOpeningStockDocumentGrid() {
             }
         }
     });
+    // 桥接至全局 activeDocumentDraft 协议，保证 DocumentGrid 粘贴/右键删行与期初草稿统一联动
+    if (typeof window !== 'undefined') {
+        window.WMS = window.WMS || {};
+        window.WMS.activeDocumentDraft = {
+            scheduleSave: scheduleDraftSave,
+            persistNow: saveDraftNow,
+            clear: clearDraft
+        };
+    }
 }

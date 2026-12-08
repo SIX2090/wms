@@ -3771,12 +3771,43 @@ def _compute_static_version():
                 if rel not in watch:
                     watch.append(rel)
     mtimes = []
+    max_mtime = 0
     for rel in watch:
         try:
-            mtimes.append(str(int(os.path.getmtime(os.path.join(static_dir, rel)))))
+            mt = int(os.path.getmtime(os.path.join(static_dir, rel)))
+            mtimes.append(f'{rel}:{mt}')
+            if mt > max_mtime:
+                max_mtime = mt
         except OSError:
             continue
-    return '-'.join(mtimes) or '1.0.0'
+    if not mtimes:
+        return '1.0.0'
+    import hashlib as _hashlib
+    digest = _hashlib.sha256('|'.join(mtimes).encode('utf-8')).hexdigest()[:12]
+    return f'{max_mtime}-{digest}'
+
+_ASSET_VERSION_CACHE = {}
+
+
+def _compute_asset_version(filename):
+    """按单个静态文件 mtime+size 生成 10 位独立短哈希（避免改单文件导致全站缓存失效）。"""
+    rel = (filename or '').lstrip('/').replace('\\', '/')
+    if not rel:
+        return app.config.get('STATIC_VERSION', '1.0.0')
+    static_root = app.static_folder or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
+    target = os.path.join(static_root, rel)
+    try:
+        st = os.stat(target)
+        sig = (int(st.st_mtime), int(st.st_size))
+    except OSError:
+        return app.config.get('STATIC_VERSION', '1.0.0')
+    cached = _ASSET_VERSION_CACHE.get(rel)
+    if cached and cached[0] == sig:
+        return cached[1]
+    import hashlib as _hashlib
+    digest = _hashlib.sha256(f'{rel}:{sig[0]}:{sig[1]}'.encode('utf-8')).hexdigest()[:10]
+    _ASSET_VERSION_CACHE[rel] = (sig, digest)
+    return digest
 
 app.config['STATIC_VERSION'] = _compute_static_version()
 
@@ -4853,11 +4884,15 @@ def inject_query_helpers():
         query = urlencode(args)
         return f'{request.path}?{query}' if query else request.path
 
+    def static_asset_url(filename):
+        return f"{url_for('static', filename=filename)}?v={_compute_asset_version(filename)}"
+
     return {
         'document_revision': page_revision(),
         'filtered_detail_url': filtered_detail_url,
         'filtered_list_return': filtered_list_return,
         'url_with_query': url_with_query,
+        'static_asset_url': static_asset_url,
         'other_order_navigation': _other_order_navigation,
         'inventory_alert_enabled': inventory_alert_enabled(),
         'location_management_enabled': location_management_enabled(),

@@ -553,12 +553,13 @@
         } catch (e) {
             // 忽略存储清理异常
         }
+        if (window.WMS && window.WMS.activeDocumentDraft && typeof window.WMS.activeDocumentDraft.clear === 'function') {
+            window.WMS.activeDocumentDraft.clear();
+        }
     }
 
-    // 页面加载后绑定 #addForm 脏状态与离开保护
+    // 页面加载后绑定 #addForm 脏状态、统一草稿恢复横幅与离开保护
     document.addEventListener('DOMContentLoaded', function() {
-        // 新增页面不自动恢复上次草稿，避免带出上一张已完成单据的数据
-        // 用户仍可手动通过 WmsDraft.restore() 恢复，或通过"清除草稿"按钮清理
         const form = document.querySelector('#addForm');
         const markDirty = function() {
             isDirty = true;
@@ -575,6 +576,30 @@
             form.addEventListener('submit', function() {
                 clearDraft();
                 clearInterval(autoSaveTimer);
+            });
+        }
+
+        // 接入全站统一 DocumentDraft（顶部非侵入恢复横幅 + 与 DocumentGrid 右键删行/粘贴联动）
+        if (window.WMS && window.WMS.DocumentDraft && form) {
+            const draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '').trim() || 'default';
+            const editOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim();
+            window.inOrderDraftGuard = window.WMS.DocumentDraft.attach({
+                scope: 'in_order:' + draftBusinessType + ':' + (editOrderId || 'new'),
+                form: 'addForm',
+                bodyId: 'materialTableBody',
+                readonly: !!document.querySelector('#addForm fieldset[disabled]'),
+                createRow: typeof addNewRow === 'function' ? addNewRow : undefined,
+                renumberRows: typeof renumberRows === 'function' ? renumberRows : undefined,
+                recalcRow: function(row) { if (typeof calcAmount === 'function') calcAmount(row); },
+                recalcTotal: function() { if (typeof calcTotal === 'function') calcTotal(); },
+                restoreMaterialCode: function(row, code) {
+                    const input = row.querySelector('.material-code');
+                    if (input) input.value = code || '';
+                    const cached = typeof findMaterialByCode === 'function' ? findMaterialByCode(code) : null;
+                    if (cached && typeof fillMaterialFields === 'function') {
+                        fillMaterialFields(row, cached);
+                    }
+                }
             });
         }
 

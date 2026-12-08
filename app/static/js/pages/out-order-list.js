@@ -174,7 +174,7 @@ async function reviewIssueRevert(button, id) {
     button.disabled = true;
     try {
         // A list row represents one material. Review all lines of the current document.
-        const response = await fetch(button.dataset.reviewUrl, {credentials: 'same-origin', cache: 'no-store'});
+        const response = await WMS.api.getResponse(button.dataset.reviewUrl, {cache: 'no-store'});
         if (!response.ok) throw new Error('无法读取单据，请刷新列表后重试');
         const detail = new DOMParser().parseFromString(await response.text(), 'text/html');
         const message = detail.getElementById('issueRevert')?.dataset.summary;
