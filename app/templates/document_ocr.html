@@ -274,10 +274,10 @@ document.getElementById('recognizeBtn').addEventListener('click', function() {
     const controller = new AbortController();
     ocrController = controller;
     let timedOut = false;
-    const timeoutId = setTimeout(function() {
+    const timeoutId = (typeof setTimeout === 'function') ? setTimeout(function() {
         timedOut = true;
         controller.abort();
-    }, 90000);
+    }, 90000) : null;
     
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span> 识别中...';
@@ -321,7 +321,7 @@ document.getElementById('recognizeBtn').addEventListener('click', function() {
         resultContent.innerHTML = '<div class="alert alert-danger mb-0">请求失败：' + escapeHtml(err && err.message ? err.message : String(err)) + '</div>';
     })
     .finally(function() {
-        clearTimeout(timeoutId);
+        if (timeoutId && typeof clearTimeout === 'function') clearTimeout(timeoutId);
         if (generation === ocrGeneration) {
             ocrController = null;
             btn.disabled = !currentFile || ocrReadingImage;

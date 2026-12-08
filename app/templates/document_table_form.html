@@ -407,7 +407,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 {% if doc_type in ['check', 'requisition'] and can_save and not readonly %}
 <script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if doc_type == 'requisition' %}

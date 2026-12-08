@@ -3070,7 +3070,7 @@ function initKeyboardShortcuts() {
 function initNavigationShortcuts() {
     var occupiedEvents = new WeakSet();
     function actionFor(event) {
-        if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'n') return 'new';
+        if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key && event.key.toLowerCase() === 'n') return 'new';
         if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Escape') return 'back';
         return null;
     }

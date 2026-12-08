@@ -104,7 +104,7 @@
         <div class="d-flex gap-2 mb-3 flex-wrap">
             <a href="/material" class="btn btn-primary"><i class="bi bi-plus-lg"></i> 前往物料列表新增/勾选</a>
             <a href="/print_templates?target_type=label&amp;target_code=material_label" class="btn btn-outline-secondary"><i class="bi bi-file-earmark-spreadsheet"></i> 管理Excel标签模板</a>
-            <button class="btn btn-outline-secondary" onclick="window.close()"><i class="bi bi-x"></i> 关闭</button>
+            <button type="button" class="btn btn-outline-secondary" onclick="window.close()"><i class="bi bi-x"></i> 关闭</button>
         </div>
         <form method="get" class="d-flex gap-2 align-items-center w-100" style="max-width:560px;">
             <label class="form-label mb-0" style="white-space:nowrap;">物料ID筛选:</label>
@@ -131,7 +131,7 @@
             <select class="form-select form-select-sm" id="templateSelect" style="width:280px;">
                 <option value="">-- 加载中 --</option>
             </select>
-            <button class="btn btn-primary" onclick="printLabels()">▶ 开始打印</button>
+            <button type="button" class="btn btn-primary" onclick="printLabels(true)">▶ 开始打印</button>
             <button type="button" class="btn btn-secondary" onclick="loadExcelTemplates()">刷新模板</button>
             <a id="editCurrentTemplateBtn" href="/print_templates?target_type=label&amp;target_code=material_label" class="btn btn-secondary" target="_blank">在线编辑模板</a>
             <a href="/print_templates?target_type=label&amp;target_code=material_label" class="btn btn-secondary" target="_blank">管理Excel模板</a>
@@ -148,7 +148,7 @@
                 <select class="form-select form-select-sm" id="excelTemplateSelect" style="width:220px;">
                     <option value="">默认Excel模板</option>
                 </select>
-                <button class="btn btn-secondary" id="downloadExcelLabelsBtn" onclick="downloadExcelLabels()">下载Excel文件</button>
+                <button type="button" class="btn btn-secondary" id="downloadExcelLabelsBtn" onclick="downloadExcelLabels()">下载Excel文件</button>
                 <span class="info" id="excelTemplateStatus" role="status" aria-live="polite"></span>
             </div>
         </details>
@@ -212,7 +212,7 @@
             : '/print_templates?target_type=label&target_code=material_label';
     }
 
-    function printLabels() {
+    function printLabels(userInitiated) {
         if (container.getAttribute('data-wms-print-state') !== 'ready') {
             setLoadingStatus('templateStatus', 'Excel 标签尚未就绪，请等待加载完成；加载失败时请刷新模板或到 Excel 打印模板中心检查模板。', true);
             return false;
@@ -223,7 +223,7 @@
             setLoadingStatus('templateStatus', '标签图片尚未加载完成，请稍后重试。', true);
             return false;
         }
-        if (document.getElementById('qrLoopbackWarning')) {
+        if (userInitiated && document.getElementById('qrLoopbackWarning')) {
             if (typeof window.confirm === 'function' && !window.confirm('当前二维码网址指向本机地址（127.0.0.1 / localhost），手机扫码将无法打开。\n\n确认仍要打印吗？')) {
                 return false;
             }

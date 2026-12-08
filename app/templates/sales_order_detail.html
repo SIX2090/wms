@@ -8,8 +8,8 @@
 {% block body_class %}{{ super() }}{% if not can_manage_sales %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
-<link href="{{ url_for('static', filename='css/order-detail.css') }}" rel="stylesheet">
-<link href="{{ url_for('static', filename='css/excel-table.css') }}" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/excel-table.css') }}?v={{ static_asset_version('css/excel-table.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
 <link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
 {% endblock %}
 
@@ -216,7 +216,7 @@
             <td class="text-end" data-shipped-quantity="{{ '%.2f'|format(_ship_qty) }}" data-returned-quantity="{{ '%.2f'|format(_ret_qty) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ '%.2f'|format(_ret_qty) }} / 净 {{ '%.2f'|format([0, _ship_qty - _ret_qty]|max) }}</div>{% endif %}</td>
             <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) }}</td>
             <td class="text-end">{{ '%.2f'|format(item.price or 0) }}</td>
-            <td class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0) }}%</td>
+            <td class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0)|int }}%</td>
             <td class="text-end">{{ '%.2f'|format(item.untaxed_amount or 0) }}</td>
             <td class="text-end">{{ '%.2f'|format(item.tax_amount or 0) }}</td>
             <td class="text-end">{{ '%.2f'|format(item.tax_included_amount or item.amount or 0) }}</td>

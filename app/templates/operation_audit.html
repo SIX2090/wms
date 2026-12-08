@@ -131,6 +131,51 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {% set audit_target_labels = {
+                        'material': '物料档案',
+                        'in_order': '入库单',
+                        'out_order': '出库单',
+                        'sales_order': '销售订单',
+                        'purchase_request': '采购申请',
+                        'purchase_order': '采购订单',
+                        'transfer': '调拨单',
+                        'transfer_order': '调拨单',
+                        'check': '盘点单',
+                        'inventory_check': '盘点单',
+                        'adjustment': '库存调整单',
+                        'inventory_adjustment': '库存调整单',
+                        'requisition': '领料单',
+                        'subcontract': '委外订单',
+                        'subcontract_order': '委外订单',
+                        'subcontract_issue': '委外发料单',
+                        'subcontract_receive': '委外收货单',
+                        'after_sale_out': '售后出库单',
+                        'opening_stock': '期初库存',
+                        'opening_stock_doc': '期初库存单',
+                        'warehouse': '仓库',
+                        'location': '库位',
+                        'supplier': '供应商',
+                        'customer': '客户',
+                        'department': '部门',
+                        'employee': '员工',
+                        'user': '用户账号',
+                        'system_setting': '系统设置',
+                        'system_settings': '系统设置',
+                        'settings': '系统设置',
+                        'backup': '数据备份',
+                        'print_template': '打印模板',
+                        'print_routing': '打印路由',
+                        'print_rule': '打印规则',
+                        'bom': 'BOM清单',
+                        'auth': '登录认证',
+                        'login': '登录认证',
+                        'ai_draft': 'AI草稿',
+                        'wechat_share': '微信分享'
+                    } %}
+                    {% set audit_source_labels = {
+                        'operation_log': '历史审计',
+                        'operation_audit': '实时审计'
+                    } %}
                     {% for row in rows %}
                     <tr{% if row.detail_id %} id="audit-{{ row.detail_id }}"{% endif %}>
                         <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
@@ -138,7 +183,7 @@
                         <td>{{ row.username }}</td>
                         <td>{{ row.operation }}</td>
                         <td>
-                            {{ row.target_type }}
+                            <span title="{{ row.target_type }}">{{ audit_target_labels.get(row.target_type, row.target_type) }}</span>
                             {% if row.target_id %}
                             <span class="text-muted">#{{ row.target_id }}</span>
                             {% endif %}
@@ -155,7 +200,7 @@
                             {% endif %}
                         </td>
                         <td>{{ row.ip_address }}</td>
-                        <td><span class="badge bg-light text-dark">{{ row.source }}</span></td>
+                        <td><span class="badge bg-light text-dark" title="{{ row.source }}">{{ audit_source_labels.get(row.source, row.source) }}</span></td>
                         <td>
                             {% if row.status == 'success' %}
                             <span class="badge bg-success">成功</span>

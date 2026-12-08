@@ -272,7 +272,7 @@
     {% endif %}
 
     <div class="settings-actions">
-        <button type="button" class="btn btn-outline-secondary" onclick="location.reload()">
+        <button type="button" class="btn btn-outline-secondary" onclick="confirmResetSettings()">
             <i class="bi bi-arrow-counterclockwise"></i> 还原
         </button>
         <button type="submit" class="btn btn-primary" id="saveSettingsBtn">
@@ -592,6 +592,15 @@ if (confirmBtn) {
             }
         }
     });
+}
+async function confirmResetSettings() {
+    if (typeof showConfirm === 'function') {
+        const confirmed = await showConfirm('确定放弃未保存的修改并还原当前页面参数吗？', { title: '还原确认' });
+        if (!confirmed) return;
+    } else if (!window.confirm('确定放弃未保存的修改并还原当前页面参数吗？')) {
+        return;
+    }
+    location.reload();
 }
 </script>
 {% if low_stock_digest_config is defined %}

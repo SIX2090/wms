@@ -720,7 +720,7 @@
             : '';
         if (batchSubmitBtn) batchSubmitBtn.disabled = !hasLines || batchSubmitting || !canWrite;
         if (batchMode) batchMode.disabled = hasLines;
-        if (warehouseInput) warehouseInput.disabled = hasLines;
+        if (warehouseInput) { warehouseInput.disabled = hasLines; warehouseInput.readOnly = hasLines; }
         if (locationInput) locationInput.readOnly = hasLines;
         submitBtn.disabled = batchSubmitting || !canWrite;
         batchList.innerHTML = '';
@@ -1211,12 +1211,14 @@
         });
     }
 
-    window.addEventListener('offline', function() {
-        setStatus('当前网络已断开，无法查库存或提交单据，请检查网络连接', 'error');
-    });
-    window.addEventListener('online', function() {
-        setStatus('网络已恢复，可继续扫码操作', 'success');
-    });
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('offline', function() {
+            setStatus('当前网络已断开，无法查库存或提交单据，请检查网络连接', 'error');
+        });
+        window.addEventListener('online', function() {
+            setStatus('网络已恢复，可继续扫码操作', 'success');
+        });
+    }
 
     window.setTimeout(function() {
         var isCoarsePointer = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);

@@ -145,15 +145,22 @@
     let submitting = false;
     let dirty = false;
     const markDirty = () => { dirty = true; };
-    document.querySelectorAll('#targetType, #purpose, #departmentId, #picker, #customerId, #reason, .line-check, .line-quantity').forEach(el => {
+    ['targetType', 'purpose', 'departmentId', 'picker', 'customerId', 'reason'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el || typeof el.addEventListener !== 'function') return;
         el.addEventListener('change', markDirty);
-        if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', markDirty);
+        if (el.tagName === 'INPUT') el.addEventListener('input', markDirty);
     });
-    window.addEventListener('beforeunload', function (event) {
-        if (!dirty || submitting) return;
-        event.preventDefault();
-        event.returnValue = '';
+    document.querySelectorAll('.line-check').forEach(el => {
+        if (el && typeof el.addEventListener === 'function') el.addEventListener('change', markDirty);
     });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', function (event) {
+            if (!dirty || submitting) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
+    }
     // 失败可能只丢失响应；同一内容重试必须使用同一编号，避免重复创建草稿。
     // 映射仅在当前页面内保留，切换内容后再切回也复用原编号。
     const requestIds = new Map();
@@ -165,56 +172,69 @@
             showToast('请至少选择一条可下推明细', 'warning');
             return;
         }
-        const items = [];
-        for (const check of visibleChecks) {
-            const qtyInput = check.closest('tr').querySelector('.line-quantity');
-            const rawVal = qtyInput ? String(qtyInput.value || '').trim() : '';
-            const qty = Number(rawVal);
-            const maxQty = qtyInput && qtyInput.max !== '' ? Number(qtyInput.max) : NaN;
-            if (!rawVal || !Number.isFinite(qty) || qty <= 0) {
-                showToast('本次下推数量必须大于 0', 'warning');
-                if (qtyInput) qtyInput.focus();
-                return;
-            }
-            if (Number.isFinite(maxQty) && qty > maxQty + 1e-6) {
-                showToast('本次下推数量不能超过可下推数量（' + maxQty + '）', 'warning');
-                if (qtyInput) qtyInput.focus();
-                return;
-            }
-            items.push({
-                source_item_id: Number(check.dataset.itemId),
-                quantity: rawVal
-            });
-        }
-        const payload = {
-            target_type: targetType.value,
-            purpose: document.getElementById('purpose').value.trim(),
-            department_id: document.getElementById('departmentId').value,
-            picker: document.getElementById('picker').value.trim(),
-            customer_id: document.getElementById('customerId').value,
-            reason: document.getElementById('reason').value.trim(),
-            items: items
-        };
-        if (payload.target_type === 'other_out' && !payload.purpose) {
-            showToast('下推其他出库单时请填写出库原因/用途', 'warning');
-            document.getElementById('purpose').focus();
-            return;
-        }
-        if (payload.target_type === 'after_sale_out') {
-            if (!payload.customer_id) {
-                showToast('下推售后出库单时请选择售后客户', 'warning');
-                document.getElementById('customerId').focus();
-                return;
-            }
-            if (!payload.reason) {
-                showToast('下推售后出库单时请填写售后原因', 'warning');
-                document.getElementById('reason').focus();
-                return;
-            }
-        }
         submitting = true;
         this.disabled = true;
         try {
+            const items = [];
+            for (const check of visibleChecks) {
+                const qtyInput = check.closest('tr').querySelector('.line-quantity');
+                const rawVal = qtyInput ? String(qtyInput.value || '').trim() : '';
+                const qty = Number(rawVal);
+                const maxQty = qtyInput && qtyInput.max !== '' && qtyInput.max != null ? Number(qtyInput.max) : NaN;
+                if (!rawVal || (Number.isFinite(qty) && qty <= 0)) {
+                    showToast('本次下推数量必须大于 0', 'warning');
+                    if (qtyInput && typeof qtyInput.focus === 'function') qtyInput.focus();
+                    submitting = false;
+                    this.disabled = false;
+                    return;
+                }
+                if (Number.isFinite(qty) && Number.isFinite(maxQty) && qty > maxQty + 1e-6) {
+                    showToast('本次下推数量不能超过可下推数量（' + maxQty + '）', 'warning');
+                    if (qtyInput && typeof qtyInput.focus === 'function') qtyInput.focus();
+                    submitting = false;
+                    this.disabled = false;
+                    return;
+                }
+                items.push({
+                    source_item_id: Number(check.dataset.itemId),
+                    quantity: rawVal
+                });
+            }
+            const payload = {
+                target_type: targetType.value,
+                purpose: document.getElementById('purpose').value.trim(),
+                department_id: document.getElementById('departmentId').value,
+                picker: document.getElementById('picker').value.trim(),
+                customer_id: document.getElementById('customerId').value,
+                reason: document.getElementById('reason').value.trim(),
+                items: items
+            };
+            if (payload.target_type === 'other_out' && !payload.purpose) {
+                showToast('下推其他出库单时请填写出库原因/用途', 'warning');
+                const el = document.getElementById('purpose');
+                if (el && typeof el.focus === 'function') el.focus();
+                submitting = false;
+                this.disabled = false;
+                return;
+            }
+            if (payload.target_type === 'after_sale_out') {
+                if (!payload.customer_id) {
+                    showToast('下推售后出库单时请选择售后客户', 'warning');
+                    const el = document.getElementById('customerId');
+                    if (el && typeof el.focus === 'function') el.focus();
+                    submitting = false;
+                    this.disabled = false;
+                    return;
+                }
+                if (!payload.reason) {
+                    showToast('下推售后出库单时请填写售后原因', 'warning');
+                    const el = document.getElementById('reason');
+                    if (el && typeof el.focus === 'function') el.focus();
+                    submitting = false;
+                    this.disabled = false;
+                    return;
+                }
+            }
             const contentKey = JSON.stringify(payload);
             if (!requestIds.has(contentKey)) {
                 const requestId = window.crypto && typeof window.crypto.randomUUID === 'function'
@@ -226,9 +246,7 @@
             if (!result || result.status !== 'success') throw new Error((result && result.msg) || '创建失败');
             dirty = false;
             showToast(result.msg || '草稿创建成功', 'success');
-            if (result.url) {
-                setTimeout(() => { window.location.href = result.url; }, 450);
-            }
+            if (result.url) window.location.href = result.url;
         } catch (error) {
             showToast((error && error.message) || '下推失败', 'danger');
             submitting = false;

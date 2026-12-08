@@ -7,7 +7,7 @@
 
 {# ----- 排序列头 ----- #}
 {% macro sort_th(label, field, sort_by, sort_order, extra_class='', width='', style='') -%}
-<th data-sortable="{{ field }}" class="sortable-header {{ extra_class }}"{% if width %} width="{{ width }}"{% endif %}{% if style %} style="{{ style }}"{% endif %}>
+<th data-sortable="{{ field }}" class="sortable-header {{ extra_class }}"{% if sort_by == field %} data-sort-active="1"{% endif %}{% if width %} width="{{ width }}"{% endif %}{% if style %} style="{{ style }}"{% endif %}>
     {{ label }} {% if sort_by == field %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}
 </th>
 {%- endmacro %}

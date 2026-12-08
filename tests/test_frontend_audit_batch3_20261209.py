@@ -63,10 +63,10 @@ def test_tables_responsive_and_mobile_cards_fixed():
 
     assert 'colspan="10"' in _read('templates/requisition_print.html')
     assert 'deadline_end' in _read('templates/subcontract.html')
-    assert 'pagination.page - 1' in _read('templates/requisition.html')
-    assert 'pagination.page - 1' in _read('templates/subcontract.html')
-    assert 'pagination.page - 1' in _read('templates/subcontract_issue.html')
-    assert 'pagination.page - 1' in _read('templates/subcontract_receive.html')
+    assert 'pagination.per_page' in _read('templates/requisition.html')
+    assert 'pagination.per_page' in _read('templates/subcontract.html')
+    assert 'pagination.per_page' in _read('templates/subcontract_issue.html')
+    assert 'pagination.per_page' in _read('templates/subcontract_receive.html')
 
     app_js = _read('static/js/app.js')
     assert "label || '字段'" not in app_js

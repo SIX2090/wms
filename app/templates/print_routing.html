@@ -616,7 +616,8 @@ function editRule(id, name, event, warehouseId, wsId, printerId, priority, enabl
     document.getElementById('rulePrinter').value = printerId;
     document.getElementById('rulePriority').value = priority;
     document.getElementById('ruleEnabled').checked = !!enabled;
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('ruleAddModal')).show();
+    var ruleModalEl = document.getElementById('ruleAddModal');
+    (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(ruleModalEl) : new bootstrap.Modal(ruleModalEl)).show();
 }
 
 function saveRule() {

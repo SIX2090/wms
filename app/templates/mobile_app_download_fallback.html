@@ -31,6 +31,7 @@
     您可以先用手机浏览器直接使用网页版扫码，支持浏览器扫码、库存查询和手工录入，无需安装。
   </p>
   <a class="h5-link" href="{{ url_for('mobile_home') }}">打开WMS网页版</a>
+  {% if current_user is defined and current_user.is_authenticated and current_user.role == 'admin' %}
   <div class="admin">
     <b>管理员部署 APP 下载的方式（任选其一）：</b>
     <ol>
@@ -42,6 +43,7 @@
       <li>从 GitHub Actions 的 <b>Android APK Build</b> 工作流下载 <code>app-debug</code> 构建产物（需登录，90 天过期），按方式 1 放置。</li>
     </ol>
   </div>
+  {% endif %}
 </div>
 </body>
 </html>

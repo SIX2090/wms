@@ -75,19 +75,19 @@
                 <tr>
                     <th width="56" class="text-center">选择<br><input type="checkbox" id="checkAll" onclick="toggleAll()" title="全选当前页"></th>
                     <th width="70">序号</th>
-                    <th data-sortable="request_no" class="sortable-header">单号 {% if sort_by=='request_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="applicant" class="sortable-header">申请人 {% if sort_by=='applicant' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="department" class="sortable-header">部门 {% if sort_by=='department' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="urgency" class="sortable-header">紧急程度 {% if sort_by=='urgency' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="expected_date" class="sortable-header">期望到货 {% if sort_by=='expected_date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="request_no" class="sortable-header"{% if sort_by=='request_no' %} data-sort-active="1"{% endif %}>单号 {% if sort_by=='request_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="date" class="sortable-header"{% if sort_by=='date' %} data-sort-active="1"{% endif %}>日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="applicant" class="sortable-header"{% if sort_by=='applicant' %} data-sort-active="1"{% endif %}>申请人 {% if sort_by=='applicant' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="department" class="sortable-header"{% if sort_by=='department' %} data-sort-active="1"{% endif %}>部门 {% if sort_by=='department' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="urgency" class="sortable-header"{% if sort_by=='urgency' %} data-sort-active="1"{% endif %}>紧急程度 {% if sort_by=='urgency' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="expected_date" class="sortable-header"{% if sort_by=='expected_date' %} data-sort-active="1"{% endif %}>期望到货 {% if sort_by=='expected_date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th class="text-end">申请数量</th>
                     <th class="text-end">已下推</th>
                     <th class="text-end">已入库</th>
                     <th class="text-end">未下推</th>
                     <th>执行状态</th>
-                    <th data-sortable="total_amount" class="sortable-header">预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="total_amount" class="sortable-header"{% if sort_by=='total_amount' %} data-sort-active="1"{% endif %}>预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-sortable="status" class="sortable-header"{% if sort_by=='status' %} data-sort-active="1"{% endif %}>状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th width="90">操作</th>
                 </tr>
             </thead>
@@ -302,23 +302,6 @@ async function submitPurchaseRequestImport() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('.sortable-header').forEach(function(th) {
-        th.addEventListener('click', function() {
-            var sortField = this.dataset.sortable;
-            if (!sortField) return;
-            var currentSort = '{{ sort_by }}';
-            var currentOrder = '{{ sort_order }}';
-            var newOrder = (currentSort === sortField && currentOrder === 'asc') ? 'desc' : 'asc';
-            var url = new URL(window.location.href);
-            url.searchParams.set('sort', sortField);
-            url.searchParams.set('order', newOrder);
-            url.searchParams.set('page', '1');
-            window.location.href = url.toString();
-        });
-    });
-});
-
 async function approveOrder(id) {
     const confirmed = await showConfirm('确认审批通过此采购申请单？', { title: '审批通过采购申请' });
     if (!confirmed) return;
@@ -437,7 +420,7 @@ async function batchDelete() {
 <style>
 .sortable-header { cursor: pointer; user-select: none; white-space: nowrap; }
 .sortable-header:hover { background-color: #e9ecef; }
-.sortable-header:not([data-sort-active])::after { content: '⇅'; font-size: 0.7em; margin-left: 4px; opacity: 0.4; }
-.sortable-header:not([data-sort-active]):hover::after { opacity: 0.8; }
+.sortable-header:not([data-sort-active]):not(:has(.bi-caret-up-fill, .bi-caret-down-fill))::after { content: '⇅'; font-size: 0.7em; margin-left: 4px; opacity: 0.4; }
+.sortable-header:not([data-sort-active]):not(:has(.bi-caret-up-fill, .bi-caret-down-fill)):hover::after { opacity: 0.8; }
 </style>
 {% endblock %}

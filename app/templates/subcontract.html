@@ -129,7 +129,7 @@
                         {% for order in orders %}
                         <tr>
                             <td><input type="checkbox" class="itemCheck check-item" value="{{ order.id }}"></td>
-                            <td>{{ loop.index + ((pagination.page - 1) * pagination.per_page) if pagination is defined and pagination else loop.index }}</td>
+                            <td>{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) if pagination is defined and pagination else loop.index }}</td>
                             <td>{{ order.order_no }}</td>
                             <td>{{ order.date }}</td>
                             <td>{{ order.supplier.name if order.supplier else '' }}</td>

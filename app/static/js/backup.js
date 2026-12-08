@@ -26,9 +26,12 @@
         if (action === 'delete' && !window.confirm('确认删除备份“' + button.dataset.backupFilename + '”？')) return;
         var operation;
         var badge = button.closest('tr') && button.closest('tr').querySelector('[data-backup-check-status]');
+        var originalHtml = button.innerHTML;
         button.disabled = true;
-        if (action === 'create') operation = WMS.api.post('/backup/create');
-        else if (action === 'delete') operation = WMS.api.post('/backup/delete', {
+        if (action === 'create') {
+            button.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>备份中…';
+            operation = WMS.api.post('/backup/create');
+        } else if (action === 'delete') operation = WMS.api.post('/backup/delete', {
             filename: button.dataset.backupFilename,
             source: button.dataset.backupSource
         });
@@ -55,6 +58,9 @@
         }).catch(function (error) {
             if (action === 'verify' && badge) badge.textContent = '未完成';
             showToast(error.message || '操作未完成，请重试', 'danger');
-        }).finally(function () { button.disabled = false; });
+        }).finally(function () {
+            button.innerHTML = originalHtml;
+            button.disabled = false;
+        });
     });
 })();

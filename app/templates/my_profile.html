@@ -21,7 +21,8 @@
         </div>
         <div class="mb-3">
           <label class="form-label">角色</label>
-          <input class="form-control" type="text" value="{{ profile_user.role }}" disabled>
+          {% set role_labels = {'admin': '管理员', 'warehouse': '仓管员', 'purchase': '采购员', 'sales': '销售员', 'production': '生产员', 'finance': '财务', 'viewer': '只读查看员', 'user': '普通用户'} %}
+          <input class="form-control" type="text" value="{{ role_labels.get(profile_user.role, profile_user.role) }}" disabled>
         </div>
         <div class="mb-3">
           <label class="form-label">邮箱</label>

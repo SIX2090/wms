@@ -2023,7 +2023,7 @@ body.cb-form-actionbar .wms-entry-header.page-header {
     background-color: rgba(79, 70, 229, 0.08);
 }
 
-.sortable-header:not([data-sort-active])::after {
+.sortable-header:not([data-sort-active]):not(:has(.bi-caret-up-fill, .bi-caret-down-fill))::after {
     content: '⇅';
     font-size: 0.72em;
     margin-left: 4px;

@@ -46,7 +46,7 @@
   <td><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener">{{ bom.bom_no }}</a></td>
   <td>{{ bom.product_code }}</td><td>{{ bom.product_name }}</td><td>{{ bom.version }}</td><td>{{ bom.level }}</td>
   <td><span class="badge {{ 'bg-success' if bom.status == 'active' else 'bg-secondary' }}">{{ '启用' if bom.status == 'active' else '停用' }}</span></td>
-  <td>{{ bom.materials|length }}</td><td>{{ '%.2f'|format(bom.total_cost or 0) }}</td><td>{{ bom.created_at }}</td>
+  <td>{{ bom.materials|length }}</td><td class="text-end">{{ '%.2f'|format(bom.total_cost or 0) }}</td><td>{{ bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at and bom.created_at.strftime is defined else ((bom.created_at|string)[:16] if bom.created_at else '-') }}</td>
   <td class="text-nowrap"><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">{{ '编辑' if can_edit else '查看' }}</a>
   {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-info bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
   {% if can_edit %}

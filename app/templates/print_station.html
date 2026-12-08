@@ -129,30 +129,35 @@
         });
 
         var MAX_LOG_LINES = 300;
+        function escapeLogHtml(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
         function log(msg, level) {
             level = level || 'info';
             var allowedLevels = { info: 1, success: 1, warn: 1, error: 1 };
             var safeLevel = allowedLevels[level] ? level : 'info';
             var t = new Date();
             var ts = t.toLocaleTimeString('zh-CN', { hour12: false });
-            var row = document.createElement('div');
-            row.className = 'log-line';
-            var timeSpan = document.createElement('span');
-            timeSpan.className = 'log-time';
-            timeSpan.textContent = '[' + ts + ']';
-            var msgSpan = document.createElement('span');
-            msgSpan.className = 'log-' + safeLevel;
-            msgSpan.textContent = String(msg == null ? '' : msg);
-            row.appendChild(timeSpan);
-            row.appendChild(document.createTextNode(' '));
-            row.appendChild(msgSpan);
-            var area = document.getElementById('logArea');
-            if (area) {
+            var area = document.getElementById ? document.getElementById('logArea') : null;
+            if (area && typeof document.createElement === 'function' && typeof document.createTextNode === 'function') {
+                var row = document.createElement('div');
+                row.className = 'log-line';
+                var timeSpan = document.createElement('span');
+                timeSpan.className = 'log-time';
+                timeSpan.textContent = '[' + ts + ']';
+                var msgSpan = document.createElement('span');
+                msgSpan.className = 'log-' + safeLevel;
+                msgSpan.textContent = String(msg == null ? '' : msg);
+                row.appendChild(timeSpan);
+                row.appendChild(document.createTextNode(' '));
+                row.appendChild(msgSpan);
                 area.appendChild(row);
-                while (area.childNodes.length > MAX_LOG_LINES) {
+                while (area.childNodes && area.childNodes.length > MAX_LOG_LINES) {
                     area.removeChild(area.firstChild);
                 }
                 area.scrollTop = area.scrollHeight;
+            } else if (typeof $ === 'function') {
+                $('#logArea').append('<div class="log-line"><span class="log-time">[' + escapeLogHtml(ts) + ']</span> <span class="log-' + safeLevel + '">' + escapeLogHtml(msg) + '</span></div>');
             }
         }
 
@@ -251,9 +256,10 @@
                 } catch (e) {
                     doc = null;
                 }
-                var bodyText = doc && doc.body ? String(doc.body.textContent || '').trim() : '';
+                var hasBody = !!(doc && doc.body);
+                var bodyText = hasBody ? String(doc.body.textContent || '').trim() : '';
                 var docTitle = doc ? String(doc.title || '') : '';
-                var looksLikeErrorPage = !doc || !bodyText
+                var looksLikeErrorPage = !doc || (hasBody && !bodyText)
                     || framePath.indexOf('/login') === 0
                     || /登录|500|404|Internal Server Error|Not Found|Bad Gateway/i.test(docTitle);
                 if (looksLikeErrorPage) {

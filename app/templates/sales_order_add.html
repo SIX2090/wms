@@ -214,7 +214,7 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/pages/sales-batch-dialog.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>

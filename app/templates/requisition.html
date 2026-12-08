@@ -139,7 +139,7 @@
                             <td class="text-center">
                                 <input type="checkbox" class="itemCheck check-item" value="{{ requisition.id }}" {% if requisition.status != 'pending' %}disabled title="已完成单据请先撤销领料"{% endif %}>
                             </td>
-                            <td class="text-center">{{ loop.index + ((pagination.page - 1) * pagination.per_page) }}</td>
+                            <td class="text-center">{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) }}</td>
                             <td>
                                 <a class="order-no" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" target="_blank" rel="noopener">{{ requisition.req_no }}</a>
                             </td>
@@ -284,7 +284,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if can_manage_requisition %}
 {% include '_requisition_bom_picker.html' %}
 <script src="{{ url_for('static', filename='js/requisition-bom.js') }}?v={{ static_asset_version('js/requisition-bom.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
