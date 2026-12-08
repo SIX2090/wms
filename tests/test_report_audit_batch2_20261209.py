@@ -381,7 +381,8 @@ class TestBatch2EndToEnd:
 
             # 1) 入库两笔：一笔有来源单原价 10*15=150，一笔缺来源单原价(reference_id=9876)
             in_ok = m.InOrder(order_no='IN-OK', date=date(2026, 12, 1), status='completed', warehouse=wh.name)
-            m.db.session.add(in_ok)
+            out_rev = m.OutOrder(order_no='OUT-REV', date=date(2026, 12, 3), status='pending', warehouse=wh.name)
+            m.db.session.add_all([in_ok, out_rev])
             m.db.session.flush()
             m.db.session.add_all([
                 m.InOrderItem(in_order_id=in_ok.id, material_id=mat.id, quantity=10, price=15, amount=150),
@@ -391,9 +392,10 @@ class TestBatch2EndToEnd:
                 m.StockTransaction(material_id=mat.id, transaction_type='in', quantity=5, warehouse_id=wh.id,
                                    location=wh.name, reference_type='in_order', reference_id=9876,
                                    created_at=datetime(2026, 12, 2, 9, 0)),
-                # 负发出场景：mat_uncat 在 12 月仅有 revert_out +3，使净发出为负
+                # 负发出场景：mat_uncat 在 12 月关联真实出库单反提交 revert_out +3，使净发出为 -3
                 m.StockTransaction(material_id=mat_uncat.id, transaction_type='revert_out', quantity=3,
                                    warehouse_id=wh.id, location=wh.name,
+                                   reference_type='out_order', reference_id=out_rev.id,
                                    created_at=datetime(2026, 12, 3, 9, 0)),
             ])
             # 2) 已完成历史盘点单（无差异、counted_at 为空）
