@@ -33,9 +33,15 @@ def get_stock_query_filters(args):
     stock_filter = (args.get('stock_filter') or '').strip()
     if stock_filter not in ('low', 'normal') or not inventory_alert_enabled():
         stock_filter = ''
+    raw_category = (args.get('category_id') or '').strip()
+    if raw_category == 'uncategorized':
+        category_id = 'uncategorized'
+    else:
+        parsed_cat = args.get('category_id', type=int)
+        category_id = parsed_cat if (parsed_cat and parsed_cat > 0) else ''
     return {
         'search': (args.get('search') or '').strip(),
-        'category_id': args.get('category_id', type=int) or '',
+        'category_id': category_id,
         'stock_filter': stock_filter,
         'sort': sort_by,
         'order': sort_order,
@@ -62,7 +68,10 @@ def build_stock_material_query(filters, warehouse_stock_map):
                 MaterialCategory, Material.category_id == MaterialCategory.id
             ).outerjoin(Unit, Material.unit_id == Unit.id)
         if filters['category_id']:
-            q = q.filter(Material.category_id == filters['category_id'])
+            from services.report_material_category import report_category_clause
+            cat_clause = report_category_clause(filters['category_id'])
+            if cat_clause is not None:
+                q = q.filter(cat_clause)
         return q
 
     query = _base_query(True)

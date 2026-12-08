@@ -8293,11 +8293,17 @@ def index():
         alert_warehouse = _alert_filter_warehouse(request.args.get('alert_warehouse_id'))
         alert_warehouse_id = alert_warehouse.id if alert_warehouse else 0
         if alert_warehouse:
+            from services.warehouse_material_scope import get_warehouse_scoped_material_ids
             alert_quantities = get_warehouse_stock_quantities(alert_warehouse)
+            scoped_alert_ids = get_warehouse_scoped_material_ids(
+                alert_warehouse, warehouse_quantities=alert_quantities)
             low_stock = sum(
-                1 for m in Material.query.filter(db.or_(Material.min_stock > 0, Material.reorder_point > 0)).all()
+                1 for m in Material.query.filter(
+                    db.or_(Material.min_stock > 0, Material.reorder_point > 0),
+                    Material.id.in_(scoped_alert_ids),
+                ).all()
                 if _material_alert_status_values(m, stock=alert_quantities.get(m.id, 0))[3] in ('low', 'danger')
-            )
+            ) if scoped_alert_ids else 0
         else:
             low_stock = Material.query.filter(_material_low_stock_filter()).count()
     else:
@@ -9616,6 +9622,22 @@ def _opening_stock_progress_cells(qty_map, material_id, warehouse_ids):
     has_orphan = orphan is not None and abs(orphan) > 1e-9
     is_gap = (built_count + (1 if has_orphan else 0)) == 0
     return cells, built_count, (orphan if has_orphan else None), has_orphan, is_gap
+
+
+def _opening_stock_progress_unbuilt_clause(Material, OpeningStock, db, warehouse_ids):
+    """构造“未建账（仅含缺口）”SQL 过滤条件，替代大列表 NOT IN 规避 SQLite 参数上限。"""
+    wh_cond = (
+        db.or_(OpeningStock.warehouse_id.in_(warehouse_ids), OpeningStock.warehouse_id.is_(None))
+        if warehouse_ids else OpeningStock.warehouse_id.is_(None)
+    )
+    built_subq = (
+        db.session.query(OpeningStock.material_id)
+        .filter(wh_cond)
+        .group_by(OpeningStock.material_id, OpeningStock.warehouse_id)
+        .having(db.func.abs(db.func.coalesce(db.func.sum(OpeningStock.quantity), 0)) > 1e-9)
+        .subquery()
+    )
+    return ~db.exists().where(built_subq.c.material_id == Material.id)
 
 
 def _material_image_search_terms(material):
@@ -30328,7 +30350,7 @@ def build_report_dashboard_context(warehouse):
     warehouse_stock_map = get_warehouse_stock_quantities(warehouse)
     stocked_material_ids = [
         material_id for material_id, quantity in warehouse_stock_map.items()
-        if _safe_float(quantity) != 0
+        if abs(_safe_float(quantity)) >= STOCK_COMPARE_EPSILON
     ]
     today = date.today()
     month_start = today.replace(day=1)
@@ -30459,19 +30481,22 @@ def build_report_dashboard_context(warehouse):
     category_labels = []
     category_values = []
     for name, count in category_rows:
-        category_labels.append(name or 'Unnamed')
+        category_labels.append(name or '未命名分类')
         category_values.append(int(count or 0))
     if uncategorized_count:
-        category_labels.append('Uncategorized')
+        category_labels.append('未分类')
         category_values.append(int(uncategorized_count))
 
     top_by_unit = {}
     for material in sorted(material_rows, key=lambda m: (warehouse_stock_map[m.id], m.id), reverse=True):
+        qty = _safe_float(warehouse_stock_map[material.id])
+        if qty <= STOCK_COMPARE_EPSILON:
+            continue
         unit = material.unit.name if material.unit else '未设单位'
         series = top_by_unit.setdefault(unit, {'labels': [], 'values': []})
         if len(series['labels']) < 10:
             series['labels'].append(material.code or material.name or str(material.id))
-            series['values'].append(_safe_float(warehouse_stock_map[material.id]))
+            series['values'].append(qty)
     first_top = top_by_unit[min(top_by_unit)] if top_by_unit else {'labels': [], 'values': []}
 
     monthly_start = _shift_month_start(month_start, -5)
@@ -30607,7 +30632,7 @@ _OUT_DETAIL_REPORT_TYPES = frozenset({
 
 
 def _build_report_filters(require_existing_warehouse=True, report_type=None):
-    if report_type in ('in_detail', 'ledger', 'inventory_turnover') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
+    if report_type in ('in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
     if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
@@ -30673,7 +30698,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     # 单独看出库某类型都做不到）。入库报表只会用入库值、出库报表只会用
     # 出库值，合并白名单不会让两者串味（各自 WHERE 仍按类型等值过滤）。
     # 只有全部出库明细可以跨业务类型，领料专用报表仍沿用历史口径。
-    all_out_types = report_type == 'out_detail' and raw_business_type == 'all'
+    all_out_types = report_type == 'out_detail' and raw_business_type in ('all', 'requisition')
     if not all_out_types and raw_business_type not in REPORT_BUSINESS_TYPE_WHITELIST:
         raw_business_type = ''
     if report_type == 'requisition_detail':
@@ -30902,7 +30927,7 @@ def _iter_report_export_batches(report_type, filters):
     if builder is None:
         raise ValueError('unsupported report type')
     columns, rows, _summary = builder(filters)
-    rows = _sort_rows(rows, filters.get('sort_field'), filters.get('sort_order'))
+    rows = sort_report_rows(report_type, rows, filters.get('sort_field'), filters.get('sort_order'))
     yield columns, rows
 
 
@@ -31020,6 +31045,13 @@ def _sort_rows(rows, sort_field, sort_order):
         return (0, str(value).lower())
 
     return sorted(rows, key=sort_key, reverse=(sort_order == 'desc'))
+
+
+def sort_report_rows(report_type, rows, sort_field, sort_order):
+    """按报表类型执行行排序；库存台账强依赖时间顺序与累计结存，禁止打乱行序。"""
+    if report_type == 'ledger':
+        return rows
+    return _sort_rows(rows, sort_field, sort_order)
 
 def _paginate_rows(rows, page, page_size):
     start = (page - 1) * page_size
@@ -31372,11 +31404,7 @@ INVENTORY_ANALYSIS_IDLE_DAYS_DEFAULT = 90
 _INBOUND_TXN_TYPES = ('in', 'transfer_in', 'adjustment_in', 'check_in')
 _OUTBOUND_TXN_TYPES = ('out', 'transfer_out', 'adjustment_out', 'after_sale_out', 'check_out')
 _OPENING_TXN_TYPES = ('opening', 'opening_stock')
-_REVERSAL_TXN_TYPES = (
-    'revert_in', 'revert_out', 'revert_adjustment_in', 'revert_adjustment_out',
-    'revert_after_sale_out', 'revert_requisition',
-    'revert_subcontract_issue', 'revert_subcontract_receive',
-)
+from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES
 
 
 def _outbound_txn_condition():
@@ -31441,15 +31469,16 @@ def _inventory_suggest_qty(stock, min_stock, max_stock):
 def _abc_classes(value_by_material):
     """按库存金额降序累计占比分类：累计(不含自身)<70% → A，<90% → B，其余 C。
 
-    金额合计为 0（total<=0）时全部归 C（无资金占用重点）；同金额按物料 id
-    升序保证分类确定。
+    仅对正金额物料计入总资金占用与累计占比，非正金额（0 或负库存）直接归 C，
+    避免负库存拉低总金额分母导致其余物料 ABC 分类失真；同金额按物料 id 升序保证确定性。
     """
-    total = sum(value_by_material.values())
+    positive_items = [(mid, value) for mid, value in value_by_material.items() if value > 0]
+    total = sum(value for _mid, value in positive_items)
     if total <= 0:
         return {mid: 'C' for mid in value_by_material}
-    result = {}
+    result = {mid: 'C' for mid, value in value_by_material.items() if value <= 0}
     cum = 0.0
-    for mid, value in sorted(value_by_material.items(), key=lambda kv: (-kv[1], kv[0])):
+    for mid, value in sorted(positive_items, key=lambda kv: (-kv[1], kv[0])):
         ratio = cum / total
         result[mid] = ('A' if ratio < INVENTORY_ANALYSIS_ABC_A_RATIO
                        else ('B' if ratio < INVENTORY_ANALYSIS_ABC_B_RATIO else 'C'))
@@ -31793,9 +31822,9 @@ def _filtered_out_detail_query(filters):
         .outerjoin(Unit, Material.unit_id == Unit.id)
     # BUG-2026-09-22-013：业务类型隔离（默认领料口径，显式传值时按值过滤）
     out_business_type = (filters.get('business_type') or '').strip()
-    if out_business_type and out_business_type != 'all':
+    if out_business_type and out_business_type not in ('all', 'requisition'):
         query = query.filter(OutOrder.business_type == out_business_type)
-    elif not out_business_type:
+    elif out_business_type != 'all':
         # 默认按「排除已知非领料类型」而非「只放行领料类型」实现。
         # 白名单式（只 OR 出 '领料单'/'Android扫码出库'/NULL）在其他域出现
         # business_type 脏值时会**静默漏数**——实测 `verify_bug_2026_08_02_018`
@@ -33687,13 +33716,32 @@ def _sql_paged_summary_report(filters):
         row['net_quantity'] = row['in_quantity'] - row['out_quantity']
         row['net_amount'] = row['in_amount'] - row['out_amount']
     total = len(all_rows)
+    in_quantities = {}
+    out_quantities = {}
+    net_quantities = {}
+    for row in all_rows:
+        unit = row['unit']
+        in_quantities[unit] = in_quantities.get(unit, 0.0) + row['in_quantity']
+        out_quantities[unit] = out_quantities.get(unit, 0.0) + row['out_quantity']
+        net_quantities[unit] = net_quantities.get(unit, 0.0) + row['net_quantity']
+    in_amount_total = sum(row['in_amount'] for row in all_rows)
+    out_amount_total = sum(row['out_amount'] for row in all_rows)
     summary = {
         'count': len({row['date'] for row in all_rows}),
         'quantity': next(iter(quantities.values()), 0) if len(quantities) <= 1 else None,
-        'amount': sum(row['in_amount'] + row['out_amount'] for row in all_rows),
+        'amount': in_amount_total + out_amount_total,
+        'in_quantity_total': next(iter(in_quantities.values()), 0) if len(in_quantities) <= 1 else None,
+        'out_quantity_total': next(iter(out_quantities.values()), 0) if len(out_quantities) <= 1 else None,
+        'net_quantity_total': next(iter(net_quantities.values()), 0) if len(net_quantities) <= 1 else None,
+        'in_amount_total': in_amount_total,
+        'out_amount_total': out_amount_total,
+        'net_amount_total': in_amount_total - out_amount_total,
     }
     if quantities:
         summary['quantity_text'] = format_quantities(quantities)
+        summary['in_quantity_text'] = format_quantities(in_quantities)
+        summary['out_quantity_text'] = format_quantities(out_quantities)
+        summary['net_quantity_text'] = format_quantities(net_quantities)
 
     sort_field = (filters.get('sort_field') or '').strip()
     if sort_field:
@@ -34524,7 +34572,7 @@ def _build_report_payload(report_type, filters):
         }
 
     columns, rows, summary = builder(filters)
-    rows = _sort_rows(rows, filters['sort_field'], filters['sort_order'])
+    rows = sort_report_rows(report_type, rows, filters['sort_field'], filters['sort_order'])
     total = len(rows)
     paged_rows = rows if filters['export'] == 'excel' else _paginate_rows(rows, filters['page'], filters['page_size'])
     # BUG-2026-09-07-003：collect 层超限截断的真实行数透传给前端，

@@ -440,7 +440,7 @@
                     <a href="{{ url_for('out_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
                         <div>
                             <div class="fw-semibold">{{ order.order_no }}</div>
-                            <div class="meta">{{ order.date }} · {{ order.customer or '未填写领用对象' }}</div>
+                            <div class="meta">{{ order.date }} · {{ order.department.name if order.department else (order.customer or '未填写领用对象') }}</div>
                         </div>
                         <span class="badge bg-warning text-dark">{{ '继续处理' if can_edit_stock_orders else '查看单据' }}</span>
                     </a>

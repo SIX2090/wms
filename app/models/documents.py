@@ -343,7 +343,13 @@ class InventoryCheckItem(db.Model):
 
     @property
     def has_actual_count(self):
-        return self.counted_by is not None or self.counted_at is not None or self.actual_stock != self.system_stock
+        check = getattr(self, 'inventory_check', None)
+        return (
+            self.counted_by is not None
+            or self.counted_at is not None
+            or self.actual_stock != self.system_stock
+            or (check is not None and getattr(check, 'status', None) == 'completed')
+        )
 
 
 class InventoryCheckScan(db.Model):

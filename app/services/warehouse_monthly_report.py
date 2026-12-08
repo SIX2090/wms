@@ -131,6 +131,9 @@ def build_warehouse_monthly_report(filters):
         row.update({key: float(bucket[key].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if 'amount' in key else float(bucket[key])
                     for key in ('in_quantity', 'out_quantity', 'in_amount', 'out_amount',
                                 'subcontract_in_estimate_amount', 'subcontract_out_estimate_amount')})
+        # 保留已核实单据金额，避免存在部分缺价单据置空 in_amount/out_amount 时丢失已核金额。
+        row['in_verified_amount'] = row['in_amount']
+        row['out_verified_amount'] = row['out_amount']
         pending_labels = []
         for direction, label in (('in', '入库'), ('out', '出库')):
             pending = bucket[f'{direction}_without_price'].values()

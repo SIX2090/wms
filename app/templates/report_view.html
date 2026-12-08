@@ -277,7 +277,7 @@
             </div>
             {% endif %}
 
-            {% if report_type in ('inventory', 'material_movement', 'warehouse_monthly') %}
+            {% if report_type in ('inventory', 'inventory_analysis', 'material_movement', 'warehouse_monthly') %}
             <div class="col-md-3 d-flex align-items-end">
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" id="hideZero" name="hide_zero" value="1">
@@ -311,7 +311,7 @@
 </div>
 {% endif %}
 {% if report_type == 'material_movement' %}
-<div class="small text-muted mb-3">期初为开始日期前的结存；本期包含期初建账、调拨及盘点调整等已生效库存变动，草稿不参与。未设日期时从建账开始统计。点击物料编码可查看台账。可追溯的出入库错单更正计入原业务期间及原方向。</div>
+<div class="small text-muted mb-3">期初为开始日期前的结存（含期间内期初建账/差额）；本期包含调拨及盘点调整等已生效库存变动，草稿不参与。未设日期时从建账开始统计。点击物料编码可查看台账。可追溯的出入库错单更正计入原业务期间及原方向。</div>
 <div id="materialMovementCount" class="small text-muted mb-2" aria-live="polite">物料数：0</div>
 {% endif %}
 {% if report_type == 'warehouse_monthly' %}
@@ -868,21 +868,26 @@ function renderTable(columns, rows) {
         // BUG-2026-10-25-009: saved report preferences must not become schema defaults.
         th.dataset.wmsDefaultColumnIndex = String(index);
         th.dataset.defaultLabel = column.title;
-        th.className = 'sortable-header';
-        if (currentSortField === column.field) {
-            th.dataset.sortActive = '1';
-        }
-        th.innerHTML = `${escapeHtml(column.title)} <span class="sort-marker">${currentSortField === column.field ? (currentSortOrder === 'asc' ? '↑' : '↓') : ''}</span>`;
-        th.addEventListener('click', () => {
+        if (reportType === 'ledger') {
+            // 库存台账强依赖时间顺序与逐笔累计结存，禁用表头重排防破坏结存与期初/合计行位置
+            th.textContent = column.title;
+        } else {
+            th.className = 'sortable-header';
             if (currentSortField === column.field) {
-                currentSortOrder = currentSortOrder === 'asc' ? 'desc' : 'asc';
-            } else {
-                currentSortField = column.field;
-                currentSortOrder = 'asc';
+                th.dataset.sortActive = '1';
             }
-            currentPage = 1;
-            loadData();
-        });
+            th.innerHTML = `${escapeHtml(column.title)} <span class="sort-marker">${currentSortField === column.field ? (currentSortOrder === 'asc' ? '↑' : '↓') : ''}</span>`;
+            th.addEventListener('click', () => {
+                if (currentSortField === column.field) {
+                    currentSortOrder = currentSortOrder === 'asc' ? 'desc' : 'asc';
+                } else {
+                    currentSortField = column.field;
+                    currentSortOrder = 'asc';
+                }
+                currentPage = 1;
+                loadData();
+            });
+        }
         tableHeaderRow.appendChild(th);
     });
 

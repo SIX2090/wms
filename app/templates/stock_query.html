@@ -51,6 +51,7 @@
                 <label class="form-label small text-muted mb-1">分类</label>
                 <select name="category_id" class="form-select form-select-sm">
                     <option value="" {% if not filters.category_id %}selected{% endif %}>全部分类</option>
+                    <option value="uncategorized" {% if filters.category_id == 'uncategorized' %}selected{% endif %}>未分类</option>
                     {% for category in categories %}
                     <option value="{{ category.id }}" {% if filters.category_id == category.id %}selected{% endif %}>{{ category.name }}</option>
                     {% endfor %}
@@ -112,16 +113,21 @@
                         {% endif %}
                         {% if inventory_alert_enabled %}
                         {{ sort_th('最低库存', 'min_stock', sort_by, sort_order) }}
+                        <th>安全库存</th>
                         {% endif %}
                         {% if price_dimension_enabled %}{{ sort_th('单价', 'price', sort_by, sort_order) }}{% endif %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for material in materials %}
-                    {% set alert_enabled = (material.min_stock or 0) > 0 or (material.reorder_point or 0) > 0 %}
+                    {% set min_s = material.min_stock or 0 %}
+                    {% set reorder_s = material.reorder_point or 0 %}
+                    {% set alert_enabled = min_s > 0 or reorder_s > 0 %}
                     {# BUG-2026-08-16-007：库存按所选仓库级展示，不再用全局 material.stock #}
                     {% set wh_stock = warehouse_stock_map.get(material.id) or 0 %}
-                    <tr class="{% if inventory_alert_enabled and alert_enabled and (wh_stock) <= (material.min_stock or 0) %}table-warning{% endif %}">
+                    {% set is_low = inventory_alert_enabled and alert_enabled and min_s > 0 and wh_stock <= min_s %}
+                    {% set is_danger = inventory_alert_enabled and alert_enabled and (not is_low) and reorder_s > 0 and wh_stock <= reorder_s %}
+                    <tr class="{% if is_low %}table-danger{% elif is_danger %}table-warning{% endif %}">
                         <td>{{ loop.index + ((page or 1) - 1) * (per_page or 50) }}</td>
                         <td><a href="{{ url_for('material_list', search=material.code) }}">{{ material.code }}</a></td>
                         <td>{{ material.name }}</td>
@@ -129,7 +135,7 @@
                         <td>{{ material.category.name if material.category else '-' }}</td>
                         <td>{{ material.unit.name if material.unit else '-' }}</td>
                         <td>{{ material.supplier.name if material.supplier else '-' }}</td>
-                        <td class="{% if inventory_alert_enabled and alert_enabled and (wh_stock) <= (material.min_stock or 0) %}text-danger fw-bold{% endif %}">{{ "%.2f"|format(wh_stock) }}</td>
+                        <td class="{% if is_low %}text-danger fw-bold{% elif is_danger %}text-warning fw-bold{% endif %}">{{ "%.2f"|format(wh_stock) }}</td>
                         {% if location_management_enabled %}
                         <td>
                             {% set locations = location_map.get(material.id, []) %}
@@ -143,12 +149,13 @@
                         </td>
                         {% endif %}
                         {% if inventory_alert_enabled %}
-                        <td>{{ (material.min_stock or 0)|quantity }}</td>
+                        <td>{{ min_s|quantity }}</td>
+                        <td>{{ reorder_s|quantity }}</td>
                         {% endif %}
                         {% if price_dimension_enabled %}<td>¥{{ "%.2f"|format(material.price or 0) }}</td>{% endif %}
                     </tr>
                     {% else %}
-                    <tr><td colspan="{{ 8 + (1 if inventory_alert_enabled else 0) + (1 if price_dimension_enabled else 0) + (1 if location_management_enabled else 0) }}" class="text-center text-muted">暂无匹配物料</td></tr>
+                    <tr><td colspan="{{ 8 + (2 if inventory_alert_enabled else 0) + (1 if price_dimension_enabled else 0) + (1 if location_management_enabled else 0) }}" class="text-center text-muted">暂无匹配物料</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

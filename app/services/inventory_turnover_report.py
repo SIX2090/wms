@@ -64,8 +64,12 @@ def build_inventory_turnover_report(filters):
         material = materials[mid]
         closing = opening + incoming - outgoing
         average = (opening + closing) / 2
-        rate = outgoing / average if average > 0 else None
-        actual = days * average / outgoing if outgoing > 0 and average > 0 else None
+        if opening < 0 or closing < 0 or outgoing < 0:
+            rate = None
+            actual = None
+        else:
+            rate = outgoing / average if average > 0 else None
+            actual = days * average / outgoing if outgoing > 0 and average > 0 else None
         row = dict(warehouse_code=warehouse.code, warehouse=warehouse.name,
                    category=material.category.name if material.category else '未分类',
                    material_code=material.code, material_name=material.name, spec=material.spec or '',
