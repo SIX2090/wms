@@ -455,7 +455,14 @@ def register_after_sale_out_routes(app):
                 if quantity <= 0:
                     db.session.rollback()
                     return api_error(f'物料 {material_code} 的数量必须大于0')
-                price = parse_float_value(item_data.get('price'), material.price or 0)
+                from utils import parse_non_negative_price
+                price, price_err = parse_non_negative_price(
+                    item_data.get('price'), default=(material.price or 0),
+                    field_label='单价', item_label=f'物料 {material_code} 的',
+                )
+                if price_err:
+                    db.session.rollback()
+                    return api_error(price_err)
                 quantity_unchanged = old_item is not None and quantity == old_item.quantity
                 price_unchanged = old_item is not None and price == old_item.price
                 row_financial_change = not quantity_unchanged or not price_unchanged
@@ -516,8 +523,8 @@ def register_after_sale_out_routes(app):
         # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口。
         from services.warehouse_stock_service import apply_stock_delta
         from sqlalchemy.orm import selectinload
+        order = AfterSaleOutOrder.query.get_or_404(id)
         try:
-            order = AfterSaleOutOrder.query.get_or_404(id)
             if order.status != 'pending':
                 return api_error('该售后出库单已提交，不能重复操作')
             if not order.items:
@@ -633,8 +640,8 @@ def register_after_sale_out_routes(app):
         # P2-3 收敛：反提交经同一入口，delta 取正与 complete 严格对称。
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
         from sqlalchemy.orm import selectinload
+        order = AfterSaleOutOrder.query.get_or_404(id)
         try:
-            order = AfterSaleOutOrder.query.get_or_404(id)
             if order.status != 'completed':
                 return api_error('只有已完成的售后出库单可以反提交')
 

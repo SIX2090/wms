@@ -419,8 +419,15 @@ def register_material_routes(app):
 
         # BUG-2026-09-18-002：安全库存不得小于最低库存（与批量设置/导入同口径），
         # 否则 safety_stock=max(reorder_point,min_stock) 会把用户填的安全库存静默吞掉。
-        min_stock_val = parse_float_value(request.form.get('min_stock'), 0)
-        reorder_point_val = parse_float_value(request.form.get('reorder_point') or request.form.get('safety_stock'), 0)
+        min_stock_val = parse_bounded_number(request.form.get('min_stock'), 0, maximum=MAX_REASONABLE_STOCK)
+        if min_stock_val is None:
+            return api_error(f'最低库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
+        reorder_raw = request.form.get('reorder_point')
+        if reorder_raw is None or (isinstance(reorder_raw, str) and not reorder_raw.strip()):
+            reorder_raw = request.form.get('safety_stock')
+        reorder_point_val = parse_bounded_number(reorder_raw, 0, maximum=MAX_REASONABLE_STOCK)
+        if reorder_point_val is None:
+            return api_error(f'安全库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
         reorder_point_val, threshold_err = _resolve_alert_thresholds(min_stock_val, reorder_point_val)
         if threshold_err:
             return api_error(threshold_err)
@@ -852,8 +859,12 @@ def register_material_routes(app):
         reorder_point_val = None
         if alert_enabled:
             # BUG-2026-09-18-002：同新增——安全库存不得小于最低库存。
-            min_stock_val = parse_float_value(request.form.get('min_stock'), 0)
-            reorder_point_val = parse_float_value(request.form.get('reorder_point'), 0)
+            min_stock_val = parse_bounded_number(request.form.get('min_stock'), 0, maximum=MAX_REASONABLE_STOCK)
+            if min_stock_val is None:
+                return _reject(f'最低库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
+            reorder_point_val = parse_bounded_number(request.form.get('reorder_point'), 0, maximum=MAX_REASONABLE_STOCK)
+            if reorder_point_val is None:
+                return _reject(f'安全库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
             reorder_point_val, threshold_err = _resolve_alert_thresholds(min_stock_val, reorder_point_val)
             if threshold_err:
                 return _reject(threshold_err)
@@ -887,7 +898,10 @@ def register_material_routes(app):
         material.storage_location = new_storage_location
         material.status = new_status
         material.purpose = new_purpose or None
-        material.max_stock = parse_float_value(request.form.get('max_stock'), 0)
+        max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
+        if max_stock_val is None:
+            return _reject(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
+        material.max_stock = max_stock_val
         if alert_enabled:
             material.min_stock = min_stock_val
             material.reorder_point = reorder_point_val

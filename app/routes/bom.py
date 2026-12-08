@@ -112,13 +112,16 @@ def _bom_begin_batch_write():
         db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
 
 
-def _prepare_bom_items(items, *, existing_items=None):
+def _prepare_bom_items(items, *, existing_items=None, product_code=None):
     from app import Unit, _material_from_payload, round_to_2_decimals
+    norm_product = (product_code or '').strip().lower()
     prepared = []
     for index, raw in enumerate(items, 1):
         material = _material_from_payload(raw)
         if not material:
             raise ValueError(f'第{index}行物料不存在')
+        if norm_product and (material.code or '').strip().lower() == norm_product:
+            raise ValueError(f'第{index}行物料 {material.code} 不能引用成品自身')
         code = str(raw.get('code') or raw.get('material_code') or '').strip()
         if code and code != material.code:
             raise ValueError(f'第{index}行物料编码与所选物料不一致，请重新选择')
@@ -367,7 +370,7 @@ def register_bom_routes(app):
             if order_id and identified and not getattr(g, 'document_edit_guard', False):
                 db.session.rollback()
                 return api_error('编辑状态已失效，请重新打开BOM后重试', 409)
-            prepared = _prepare_bom_items(items_data, existing_items=originals if identified else None)
+            prepared = _prepare_bom_items(items_data, existing_items=originals if identified else None, product_code=product_code)
             financial_change = (not order_id or not identified or set(retained) != set(originals)
                                 or any(row['financial_change'] for row in prepared))
             if not order_id:
@@ -529,7 +532,7 @@ def register_bom_routes(app):
             if quantity <= 0:
                 return api_error('用量必须大于 0')
 
-            prepared = _prepare_bom_items([dict(code=material_code, quantity=quantity, unit_id=unit_id)])[0]
+            prepared = _prepare_bom_items([dict(code=material_code, quantity=quantity, unit_id=unit_id)], product_code=bom.product_code)[0]
             unit_cost = material.price or 0
             item = BOMItem(
                 bom_id=id,

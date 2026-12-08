@@ -79,8 +79,8 @@ def register_approval_routes(app):
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         from db import db
         from flask import jsonify
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status != 'pending':
                 return api_error('只有待审批的采购申请单可以审批')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, 'pending')
@@ -105,9 +105,9 @@ def register_approval_routes(app):
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         from db import db
         from flask import jsonify, request
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
             data = request.get_json(silent=True) or {}
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status != 'pending':
                 return api_error('只有待审批的采购申请单可以驳回')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, 'pending')

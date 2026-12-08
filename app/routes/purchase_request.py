@@ -811,8 +811,8 @@ def register_purchase_request_routes(app):
     @login_required
     def approve_purchase_request(id):
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status != 'pending':
                 return api_error('只有待审批的采购申请单可以审批')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, 'pending')
@@ -833,9 +833,9 @@ def register_purchase_request_routes(app):
     @login_required
     def reject_purchase_request(id):
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
             data = request.get_json(silent=True) or {}
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status != 'pending':
                 return api_error('只有待审批的采购申请单可以驳回')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, 'pending')
@@ -862,8 +862,8 @@ def register_purchase_request_routes(app):
     @login_required
     def revert_purchase_request(id):
         from app import PurchaseOrder, PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status not in ('approved', 'completed'):
                 return api_error('只有已审批或已完成的采购申请单可以反审')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, ('approved', 'completed'))
@@ -892,8 +892,8 @@ def register_purchase_request_routes(app):
     @login_required
     def complete_purchase_request(id):
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status != 'approved':
                 return api_error('只有已审批的采购申请单可以完成')
             locked, ok = _acquire_order_write_lock(PurchaseRequest, id, 'approved')
@@ -915,8 +915,8 @@ def register_purchase_request_routes(app):
     def delete_purchase_request(id):
         from sqlalchemy.orm import selectinload
         from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
+        request_order = PurchaseRequest.query.get_or_404(id)
         try:
-            request_order = PurchaseRequest.query.get_or_404(id)
             if request_order.status not in ('pending', 'rejected'):
                 return api_error('只有待审批或已驳回的采购申请单可以删除')
             locked, ok = _acquire_order_write_lock(

@@ -685,7 +685,14 @@ def register_sales_routes(app):
                 if (material.status or 'active') != 'active':
                     db.session.rollback()
                     return jsonify({'status': 'error', 'msg': '物料已停用，不能新增销售明细'}), 400
-                price = round_to_2_decimals(parse_float_value(data.get('price'), material.price or 0))
+                from utils import parse_non_negative_price
+                parsed_price, price_err = parse_non_negative_price(
+                    data.get('price'), default=(material.price or 0), field_label='单价',
+                )
+                if price_err:
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'msg': price_err}), 400
+                price = round_to_2_decimals(parsed_price)
                 tax_rate = parse_float_value(data.get('tax_rate'), 0.13)
                 if tax_rate < 0:
                     tax_rate = 0

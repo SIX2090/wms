@@ -203,13 +203,13 @@ MAX_TRANSACTION_PRICE = 1_000_000_000_000
 
 def parse_bounded_number(value, default=0, *, maximum=MAX_TRANSACTION_QUANTITY):
     """Parse a finite non-negative business number within database-safe bounds."""
-    parsed = parse_float_value(value, default)
+    if isinstance(value, bool):
+        return None
+    parsed = parse_float_value(value, default if (value is None or (isinstance(value, str) and not value.strip())) else None)
     if parsed is None or not math.isfinite(float(parsed)):
         return None
     parsed = float(parsed)
-    if parsed < 0 or parsed > maximum:
-        return None
-    return parsed
+    return None if (parsed < 0 or parsed > maximum) else parsed
 
 # BUG-2026-07-29-002/009: 净化用户输入文本
 # 去除 NUL 字节 / 控制字符 / HTML 尖括号 < > / 事件属性前缀 javascript: ，
