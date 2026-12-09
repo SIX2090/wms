@@ -325,7 +325,7 @@ def _seed_sub2_dataset(w):
         sup = w.Supplier(code='SUP-S2', name='华兴供应')
         cust = w.Customer(code='CUS-S2', name='天辰工程')
         dept = w.Department(code='DEP-1', name='装配车间', status='active')
-        bom = w.BOM(bom_no='BOM-S2', product_name='控制柜')
+        bom = w.BOM(bom_no='BOM-S2', product_code='PROD-S2', product_name='控制柜')
         w.db.session.add_all([*users, wh1, wh2, u_ge, u_m, sup, cust, dept, bom])
         w.db.session.flush()
 
@@ -477,7 +477,7 @@ def test_e2e_customer_statement_and_all_outbound_detail():
     wh = _login_as(w, 'u_wh', 'Pass123!')
 
     # 1. 客户月度销售对账单：关联销售出库(10个,113含税/100未税/13税) + 无源直接销售出库(2米,50元) + 销售退货(-1个,-11.3)
-    cust_body = wh.get('/report/api/customer_reconciliation?warehouse_id=0').get_json()
+    cust_body = wh.get('/report/api/customer_reconciliation?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').get_json()
     assert len(cust_body['data']) == 3
     assert cust_body['summary']['quantity'] is None
     assert '9 个' in cust_body['summary']['quantity_text'] and '2 米' in cust_body['summary']['quantity_text']
@@ -486,19 +486,19 @@ def test_e2e_customer_statement_and_all_outbound_detail():
     assert so_row['contract_no'] == 'HT-2026' and so_row['untaxed_amount'] == 100.0 and so_row['tax_amount'] == 13.0
     ret_row = next(r for r in cust_body['data'] if r['order_no'] == 'IN-SRET-1')
     assert ret_row['quantity'] == -1.0 and ret_row['amount'] == -11.3
-    assert wh.get('/report/customer_reconciliation/print_preview?warehouse_id=0').status_code == 200
-    assert wh.get('/report/customer_reconciliation/print_excel?warehouse_id=0').status_code == 200
+    assert wh.get('/report/customer_reconciliation/print_preview?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
+    assert wh.get('/report/customer_reconciliation/print_excel?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
 
     # 2. 全口径出库明细表：统一聚合 OutOrder(销售/领料/采购退货) + ProductionRequisition + AfterSaleOutOrder + SubcontractIssue
-    out_all = wh.get('/report/api/all_outbound_detail?warehouse_id=0').get_json()
+    out_all = wh.get('/report/api/all_outbound_detail?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').get_json()
     categories = {row['category'] for row in out_all['data']}
     assert categories == {'销售出库', '采购退货', '普通领料', '工单领料', '售后出库', '委外发料'}
     assert out_all['summary']['unpriced_rows'] == 2  # 工单领料 + 委外发料
 
     # 按出库类别精准过滤
-    only_req = wh.get('/report/api/all_outbound_detail?warehouse_id=0&out_category=工单领料').get_json()
+    only_req = wh.get('/report/api/all_outbound_detail?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31&out_category=工单领料').get_json()
     assert len(only_req['data']) == 1 and only_req['data'][0]['order_no'] == 'REQ-S2-1'
-    xl_out = _excel_rows(wh.get('/report/api/all_outbound_detail?warehouse_id=0&export=excel'))
+    xl_out = _excel_rows(wh.get('/report/api/all_outbound_detail?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31&export=excel'))
     assert len(xl_out) == len(out_all['data']) + 1
-    assert wh.get('/report/all_outbound_detail/print_preview?warehouse_id=0').status_code == 200
-    assert wh.get('/report/all_outbound_detail/print_excel?warehouse_id=0').status_code == 200
+    assert wh.get('/report/all_outbound_detail/print_preview?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
+    assert wh.get('/report/all_outbound_detail/print_excel?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
