@@ -1420,7 +1420,7 @@ def register_sales_routes(app):
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         wb = Workbook()
         ws = wb.active
-        ws.title = '销售出库'
+        ws.title = '销售出库单列表'
         # SALES-AUDIT-009：补齐合同单号与工程名称（来自关联销售订单）
         ws.append(['出库单号', '日期', '客户', '合同单号', '工程名称', '仓库', '来源销售订单', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态'])
         status = (request.args.get('status') or '').strip()
@@ -1470,7 +1470,7 @@ def register_sales_routes(app):
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
-        return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', as_attachment=True, download_name='销售出库_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.xlsx')
+        return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', as_attachment=True, download_name='销售出库单列表_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.xlsx')
 
     @app.route('/sales/dashboard')
     @require_role('warehouse', 'sales', 'finance', 'viewer')

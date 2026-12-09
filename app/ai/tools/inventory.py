@@ -167,7 +167,12 @@ def all_warehouse_activity(days):
         .group_by(StockTransaction.material_id))
     activity = {mid: (latest, count) for mid, latest, count in movements}
     stocks = get_all_warehouses_stock_quantities()
-    for material in Material.query.order_by(Material.id).yield_per(500):
+    for material in (
+        Material.query
+        .filter(Material.is_active == True)
+        .order_by(Material.id)
+        .yield_per(500)
+    ):
         latest, count = activity.get(material.id, (None, 0))
         since = latest or material.created_at
         qty = stocks.get(material.id, 0)
@@ -185,22 +190,29 @@ def inventory_health(days: int = 30, limit: int = 200) -> dict[str, Any]:
     Returns:
         包含 health_score / low_stock_count / negative_stock_count / slow_moving_count / materials 的字典
     """
+    try:
+        from app.services.ai_report_analytics import compute_portfolio_health_score
+    except ImportError:
+        from services.ai_report_analytics import compute_portfolio_health_score
+
     result = {
         'days': days,
         'health_score': 100,
         'low_stock_count': 0,
         'negative_stock_count': 0,
         'slow_moving_count': 0,
+        'total_materials': 0,
         'materials': [],
     }
 
     try:
+        total_materials = 0
         for m, qty, recent_out, idle in all_warehouse_activity(days):
+            total_materials += 1
 
             # 检查负库存
             if qty < 0:
                 result['negative_stock_count'] += 1
-                result['health_score'] -= 5
 
             # 检查低库存（BUG-2026-10-06-002：对齐 _alert_status_for 两级口径，
             # low（≤min_stock）+ danger（≤reorder_point/safety_stock）都算低库存；
@@ -208,11 +220,9 @@ def inventory_health(days: int = 30, limit: int = 200) -> dict[str, Any]:
             alert_status = _ai_inventory_alert_status(m, qty, use_switch=True)
             if alert_status in ('low', 'danger'):
                 result['low_stock_count'] += 1
-                result['health_score'] -= 2
 
             if idle:
                 result['slow_moving_count'] += 1
-                result['health_score'] -= 1
 
             # 记录异常物料
             if len(result['materials']) < limit and (qty < 0 or alert_status in ('low', 'danger') or idle):
@@ -230,7 +240,13 @@ def inventory_health(days: int = 30, limit: int = 200) -> dict[str, Any]:
                     ]
                 })
 
-        result['health_score'] = max(0, min(100, result['health_score']))
+        result['total_materials'] = total_materials
+        result['health_score'] = compute_portfolio_health_score(
+            total_materials=total_materials,
+            negative_count=result['negative_stock_count'],
+            low_count=result['low_stock_count'],
+            slow_count=result['slow_moving_count'],
+        )
     except Exception as exc:
         logger.warning('inventory_health failed: %s', exc)
 

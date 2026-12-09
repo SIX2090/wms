@@ -76,6 +76,7 @@
                 <option value="稳定">稳定</option>
                 <option value="波动">波动</option>
                 <option value="剧烈波动">剧烈波动</option>
+                <option value="样本不足">样本不足</option>
             </select>
         </div>
     </div>
@@ -89,8 +90,10 @@
                         <th>联系人</th>
                         <th class="text-end">交货次数</th>
                         <th class="text-end">月均交货</th>
+                        <th class="text-end">准时率</th>
+                        <th class="text-end">退货率</th>
                         <th class="text-end">物料种类</th>
-                        <th class="text-end">采购金额</th>
+                        <th class="text-end">净采购金额</th>
                         <th>价格稳定性</th>
                         <th class="text-end">变异系数</th>
                     </tr>
@@ -125,6 +128,7 @@
 {% block extra_js %}
 <script>
 let currentEvalData = [];
+let currentEvalPriceEnabled = true;
 
 function loadSupplierEvaluation() {
     if (loadSupplierEvaluation.pending) return;
@@ -154,10 +158,11 @@ function loadSupplierEvaluation() {
                 typeof res.summary[name] !== 'number' || !Number.isFinite(res.summary[name]) || res.summary[name] < 0)) {
                 throw new Error('供应商评估汇总格式无效，请重新生成');
             }
+            currentEvalPriceEnabled = res.price_enabled !== false;
             // 显示汇总卡片
             if (res.summary) {
                 document.getElementById('totalSuppliers').textContent = res.summary.total;
-                document.getElementById('totalAmount').textContent = '¥' + res.summary.total_amount.toLocaleString();
+                document.getElementById('totalAmount').textContent = currentEvalPriceEnabled ? ('¥' + res.summary.total_amount.toLocaleString()) : '-';
                 document.getElementById('priceUnstable').textContent = res.summary.price_unstable;
                 summaryCards.style.display = 'flex';
             }
@@ -200,6 +205,10 @@ function renderEvalTable(evalData) {
     evalData.forEach(function(e) {
         var stabilityBadge = getStabilityBadge(e.price_stability);
 
+        var onTimeText = (e.on_time_rate === null || e.on_time_rate === undefined) ? '-' : (Number(e.on_time_rate).toFixed(1) + '%');
+        var returnRateText = (Number(e.return_rate || 0)).toFixed(1) + '%';
+        var amountText = currentEvalPriceEnabled ? ('¥' + Number(e.total_amount || 0).toLocaleString()) : '-';
+        var cvText = e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%');
         // XSS 防护：供应商编码/名称/联系人等后端字段必须经 escapeHtml 转义
         html += '<tr data-stability="' + escapeHtml(e.price_stability) + '">';
         html += '<td><code>' + escapeHtml(e.supplier_code) + '</code></td>';
@@ -207,10 +216,12 @@ function renderEvalTable(evalData) {
         html += '<td>' + escapeHtml(e.contact) + '</td>';
         html += '<td class="text-end"><strong>' + escapeHtml(e.order_count) + '</strong> 次</td>';
         html += '<td class="text-end text-muted">' + escapeHtml(e.delivery_freq) + ' 次/月</td>';
+        html += '<td class="text-end">' + escapeHtml(onTimeText) + '</td>';
+        html += '<td class="text-end">' + escapeHtml(returnRateText) + '</td>';
         html += '<td class="text-end">' + escapeHtml(e.material_count) + ' 种</td>';
-        html += '<td class="text-end">¥' + e.total_amount.toLocaleString() + '</td>';
+        html += '<td class="text-end">' + escapeHtml(amountText) + '</td>';
         html += '<td>' + stabilityBadge + '</td>';
-        html += '<td class="text-end text-muted">' + (e.avg_price_cv * 100).toFixed(1) + '%</td>';
+        html += '<td class="text-end text-muted">' + escapeHtml(cvText) + '</td>';
         html += '</tr>';
     });
     
@@ -221,7 +232,8 @@ function getStabilityBadge(stability) {
     var badges = {
         '稳定': '<span class="badge bg-success">稳定</span>',
         '波动': '<span class="badge bg-warning text-dark">波动</span>',
-        '剧烈波动': '<span class="badge bg-danger">剧烈波动</span>'
+        '剧烈波动': '<span class="badge bg-danger">剧烈波动</span>',
+        '样本不足': '<span class="badge bg-secondary">样本不足</span>'
     };
     return badges[stability] || '<span class="badge bg-light text-dark">未知</span>';
 }
@@ -249,7 +261,7 @@ function exportEvalData() {
         if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
         return '"' + s.replace(/"/g, '""') + '"';
     }
-    var csv = '供应商编码,供应商名称,联系人,交货次数,月均交货,物料种类,采购金额,价格稳定性,变异系数\n';
+    var csv = '供应商编码,供应商名称,联系人,交货次数,月均交货,准时率,退货率,物料种类,净采购金额,价格稳定性,变异系数\n';
     currentEvalData.forEach(function(e) {
         csv += [
             e.supplier_code,
@@ -257,10 +269,12 @@ function exportEvalData() {
             e.contact,
             e.order_count,
             e.delivery_freq,
+            (e.on_time_rate === null || e.on_time_rate === undefined) ? '-' : (Number(e.on_time_rate).toFixed(1) + '%'),
+            Number(e.return_rate || 0).toFixed(1) + '%',
             e.material_count,
-            e.total_amount,
+            currentEvalPriceEnabled ? e.total_amount : '',
             e.price_stability,
-            (e.avg_price_cv * 100).toFixed(1) + '%'
+            e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%')
         ].map(csvCell).join(',') + '\n';
     });
     

@@ -11325,14 +11325,15 @@ def _ai_analysis_stock_value(category=None):
     return '\n'.join(lines)
 
 def _ai_analysis_supplier(days=90, warehouse=None):
-    """供应商分析：采购金额、单据数。
+    """供应商分析：近N天已完成采购入库净额（扣减已完成采购退货）与单据数。
     可选参数：
       days: 统计窗口天数（默认 90）
-      warehouse: 仓库名关键字，过滤 InOrder.warehouse
+      warehouse: 仓库名关键字，过滤 InOrder.warehouse / OutOrder.warehouse
     """
     from sqlalchemy import func
     days = max(1, int(days or 90))
     cutoff = datetime.now() - timedelta(days=days)
+    include_prices = price_dimension_enabled()
     query = (
         db.session.query(
             Supplier.id, Supplier.name,
@@ -11340,7 +11341,11 @@ def _ai_analysis_supplier(days=90, warehouse=None):
             func.coalesce(func.sum(InOrder.total_amount), 0).label('total_amount'),
         )
         .join(InOrder, InOrder.supplier_id == Supplier.id)
-        .filter(InOrder.date >= cutoff.date())
+        .filter(
+            InOrder.status == 'completed',
+            InOrder.business_type == '采购入库',
+            InOrder.date >= cutoff.date(),
+        )
     )
     if warehouse:
         query = query.filter(InOrder.warehouse.like(f'%{warehouse}%'))
@@ -11353,12 +11358,38 @@ def _ai_analysis_supplier(days=90, warehouse=None):
     )
     scope_text = f'（仓库={warehouse}）' if warehouse else ''
     if not rows:
-        return f'近{days}天{scope_text}没有采购入库记录，无法做供应商分析。'
-    lines = [f'**近{days}天{scope_text}供应商采购分析**：\n']
-    lines.append('| 排名 | 供应商 | 入库单数 | 采购金额 |')
-    lines.append('|------|--------|---------|---------|')
-    for idx, row in enumerate(rows, 1):
-        lines.append(f'| {idx} | {(row.name or "")[:16]} | {row.order_count} | ¥{row.total_amount:,.2f} |')
+        return f'近{days}天{scope_text}没有已完成采购入库记录，无法做供应商分析。'
+    # 扣减同期已完成采购退货出库金额
+    ret_query = (
+        db.session.query(
+            OutOrder.customer,
+            func.coalesce(func.sum(OutOrder.total_amount), 0),
+        )
+        .filter(
+            OutOrder.status == 'completed',
+            OutOrder.business_type == '采购退货出库',
+            OutOrder.date >= cutoff.date(),
+        )
+    )
+    if warehouse:
+        ret_query = ret_query.filter(OutOrder.warehouse.like(f'%{warehouse}%'))
+    ret_by_name = {
+        (name or '').strip(): float(amt or 0)
+        for name, amt in ret_query.group_by(OutOrder.customer).all()
+        if (name or '').strip()
+    }
+    lines = [f'**近{days}天{scope_text}供应商采购分析（已完成净口径）**：\n']
+    if include_prices:
+        lines.append('| 排名 | 供应商 | 入库单数 | 净采购金额 |')
+        lines.append('|------|--------|---------|-----------|')
+        for idx, row in enumerate(rows, 1):
+            net_amt = max(0.0, float(row.total_amount or 0) - ret_by_name.get((row.name or '').strip(), 0.0))
+            lines.append(f'| {idx} | {(row.name or "")[:16]} | {row.order_count} | ¥{net_amt:,.2f} |')
+    else:
+        lines.append('| 排名 | 供应商 | 入库单数 |')
+        lines.append('|------|--------|---------|')
+        for idx, row in enumerate(rows, 1):
+            lines.append(f'| {idx} | {(row.name or "")[:16]} | {row.order_count} |')
     return '\n'.join(lines)
 
 def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None):
@@ -11483,7 +11514,7 @@ def _ai_report_page(report):
     total = len(report['rows'])
     pages = max(1, (total + 199) // 200)
     page = min(max(request.args.get('page', 1, type=int), 1), pages)
-    params = {key: request.args[key] for key in ('days', 'coverage_days', 'risk', 'embedded') if key in request.args}
+    params = {key: request.args[key] for key in ('days', 'coverage_days', 'risk', 'warehouse_id', 'embedded') if key in request.args}
     report['pagination'] = {
         'total': total, 'page': page, 'pages': pages,
         'previous': url_for(request.endpoint, **params, page=page - 1) if page > 1 else None,
@@ -11493,20 +11524,28 @@ def _ai_report_page(report):
     return report
 
 
-def _ai_inventory_health_report(days=30, limit=200, risk_filter='all'):
-    """库存健康度评分报告。
-    计算每个物料的健康分数、风险类型和优化建议。
+def _ai_inventory_health_report(days=30, limit=200, risk_filter='all', warehouse=None):
+    """库存健康度评分报告（网页 / API 同源底座）。
+    计算每个启用物料的健康分数、风险类型和优化建议：
+    - 使用真实净消耗（排除调拨、盘亏、采购退货与入库冲回）；
+    - 近 60/90 天内有新入库记录的新货不误判为呆滞；
+    - 支持可选仓库分仓隔离与价格维度脱敏。
     """
+    from services.ai_report_analytics import compute_material_health_metrics
+
     days = max(int(days or 30), 1)
     limit = None if limit is None else max(min(int(limit or 200), 500), 1)
-    
-    # 查询所有物料
-    materials = Material.query.options(
+    include_prices = price_dimension_enabled()
+
+    # 仅统计启用物料（排除停用料干扰均分与风险计数）
+    materials = Material.query.filter(
+        Material.is_active == True,
+    ).options(
         joinedload(Material.unit),
         joinedload(Material.supplier),
         joinedload(Material.category),
     ).order_by(Material.code.asc()).all()
-    
+
     if not materials:
         return {
             'rows': [],
@@ -11520,161 +11559,86 @@ def _ai_inventory_health_report(days=30, limit=200, risk_filter='all'):
                 'overstock_value': 0,
                 'stagnant_value': 0,
                 'days': days,
+                'warehouse_name': warehouse.name if warehouse else '全部仓库',
+                'price_enabled': include_prices,
                 'generated_at': datetime.now(),
             }
         }
-    
-    material_ids = [m.id for m in materials]
-    
-    # 计算近N天出库量
-    cutoff = datetime.now() - timedelta(days=days)
-    out_qty_rows = db.session.query(
-        StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
-    ).filter(
-        StockTransaction.created_at >= cutoff,
-        StockTransaction.quantity < 0,
-    ).group_by(StockTransaction.material_id).all()
-    out_qty_map = {mid: round_to_2_decimals(qty or 0) for mid, qty in out_qty_rows}
-    
-    # 计算近90天出库量（用于呆滞判断）
-    cutoff_90 = datetime.now() - timedelta(days=90)
-    out_qty_90_rows = db.session.query(
-        StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
-    ).filter(
-        StockTransaction.created_at >= cutoff_90,
-        StockTransaction.quantity < 0,
-    ).group_by(StockTransaction.material_id).all()
-    out_qty_90_map = {mid: round_to_2_decimals(qty or 0) for mid, qty in out_qty_90_rows}
-    
-    # 计算近60天出库量
-    cutoff_60 = datetime.now() - timedelta(days=60)
-    out_qty_60_rows = db.session.query(
-        StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
-    ).filter(
-        StockTransaction.created_at >= cutoff_60,
-        StockTransaction.quantity < 0,
-    ).group_by(StockTransaction.material_id).all()
-    out_qty_60_map = {mid: round_to_2_decimals(qty or 0) for mid, qty in out_qty_60_rows}
-    
+
+    wh_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse is not None else None
+    out_qty_map = _ai_net_consumption_by_material(days=days, warehouse=warehouse)
+    out_qty_90_map = _ai_net_consumption_by_material(days=90, warehouse=warehouse)
+    out_qty_60_map = _ai_net_consumption_by_material(days=60, warehouse=warehouse)
+    recent_in_90_ids = _ai_recent_inbound_material_ids(days=90, warehouse=warehouse)
+    recent_in_60_ids = _ai_recent_inbound_material_ids(days=60, warehouse=warehouse)
+
     rows = []
-    total_stock_value = 0
-    overstock_value = 0
-    stagnant_value = 0
+    total_stock_value = 0.0
+    overstock_value = 0.0
+    stagnant_value = 0.0
     healthy_count = 0
     warning_count = 0
     critical_count = 0
     total_health_score = 0
-    
+
     for material in materials:
-        current_stock = round_to_2_decimals(material.stock or 0)
+        if wh_stock_map is not None:
+            current_stock = round_to_2_decimals(wh_stock_map.get(material.id, 0) or 0)
+        else:
+            # stock-truth:reason=全仓健康度汇总（未选单仓时沿用物料总账，选单仓时走仓库级库存）
+            current_stock = round_to_2_decimals(material.stock or 0)
         min_stock = round_to_2_decimals(material.min_stock or 0)
         max_stock = round_to_2_decimals(material.max_stock or 0)
         reorder_point = round_to_2_decimals(material.reorder_point or 0)
-        price = float(material.price or 0)
-        
-        outbound_qty = out_qty_map.get(material.id, 0)
-        outbound_90 = out_qty_90_map.get(material.id, 0)
-        outbound_60 = out_qty_60_map.get(material.id, 0)
-        
-        avg_daily = round_to_2_decimals(outbound_qty / days) if outbound_qty > 0 else 0
-        
-        # 计算可用天数
-        days_of_supply = None
-        if avg_daily > STOCK_COMPARE_EPSILON:
-            days_of_supply = round_to_2_decimals(current_stock / avg_daily)
-        
-        # 计算健康分数
-        health_score = 100
-        
-        # 可用天数扣分
-        if days_of_supply is not None:
-            if days_of_supply < 7:
-                health_score -= 40
-            elif days_of_supply < 14:
-                health_score -= 20
-        
-        # 超储扣分
-        if max_stock > 0:
-            if current_stock > max_stock * 2:
-                health_score -= 30
-            elif current_stock > max_stock * 1.5:
-                health_score -= 15
-        
-        # 呆滞扣分
-        if outbound_90 <= STOCK_COMPARE_EPSILON and current_stock > STOCK_COMPARE_EPSILON:
-            health_score -= 25
-        elif outbound_60 <= STOCK_COMPARE_EPSILON and current_stock > STOCK_COMPARE_EPSILON:
-            health_score -= 15
-        
-        # 低于最低库存扣分
-        if current_stock < min_stock and min_stock > 0:
-            health_score -= 20
+        price = float(material.price or 0) if include_prices else 0.0
 
-        # 明确的最低库存红线/负库存不能被缺少动销历史掩盖为健康。
-        below_minimum = min_stock > 0 and current_stock < min_stock
-        if below_minimum or current_stock < 0:
-            health_score = min(health_score, 59 if current_stock <= 0 else 79)
-        
-        # 限制在0-100
-        health_score = max(0, min(100, health_score))
-        
-        # 确定风险类型（优先级顺序）
-        risk_type = 'normal'
-        if below_minimum or current_stock < 0 or (days_of_supply is not None and days_of_supply <= 7):
-            risk_type = 'shortage'
-        elif max_stock > 0 and current_stock > max_stock * 2:
-            risk_type = 'overstock'
-        elif outbound_90 <= STOCK_COMPARE_EPSILON and current_stock > STOCK_COMPARE_EPSILON:
-            risk_type = 'stagnant'
-        
-        # 生成AI建议
-        ai_suggestion = ''
-        if risk_type == 'shortage':
-            # AI-CI-GREEN-005-F01：这里补货目标是 min_stock，对外必须叫「最低库存」。
-            ai_suggestion = f'库存紧张，建议立即补货至最低库存{min_stock}以上'
-        elif risk_type == 'overstock':
-            ai_suggestion = f'库存超储，建议控制采购节奏，消耗至最大库存{max_stock}以下'
-        elif risk_type == 'stagnant':
-            ai_suggestion = '近90天无出库记录，建议评估是否呆滞，考虑促销或调拨'
-        elif health_score < 60:
-            ai_suggestion = '库存状态不佳，建议关注并及时调整'
-        elif health_score < 80:
-            ai_suggestion = '库存基本健康，建议持续监控'
-        else:
-            ai_suggestion = '库存状态良好'
+        outbound_qty = out_qty_map.get(material.id, 0.0)
+        outbound_90 = out_qty_90_map.get(material.id, 0.0)
+        outbound_60 = out_qty_60_map.get(material.id, 0.0)
 
-        if days_of_supply is None:
-            ai_suggestion += '；近期出库数据不足，无法估算可用天数'
-        
-        # 统计
-        stock_value = round_money_product(current_stock, price)
+        metrics = compute_material_health_metrics(
+            current_stock=current_stock,
+            min_stock=min_stock,
+            max_stock=max_stock,
+            reorder_point=reorder_point,
+            outbound_qty=outbound_qty,
+            outbound_60=outbound_60,
+            outbound_90=outbound_90,
+            days=days,
+            recent_in_90=material.id in recent_in_90_ids,
+            recent_in_60=material.id in recent_in_60_ids,
+            epsilon=STOCK_COMPARE_EPSILON,
+        )
+        avg_daily = metrics['avg_daily']
+        days_of_supply = metrics['days_of_supply']
+        health_score = metrics['health_score']
+        risk_type = metrics['risk_type']
+        ai_suggestion = metrics['ai_suggestion']
+
+        stock_value = round_money_product(current_stock, price) if include_prices else 0.0
         total_stock_value += stock_value
-        
+
         if risk_type == 'overstock':
             overstock_value += stock_value
         if risk_type == 'stagnant':
             stagnant_value += stock_value
-        
+
         if health_score >= 80:
             healthy_count += 1
         elif health_score >= 60:
             warning_count += 1
         else:
             critical_count += 1
-        
+
         total_health_score += health_score
-        
-        # 根据筛选条件过滤
+
         if risk_filter == 'critical' and health_score >= 60:
             continue
         if risk_filter == 'warning' and not (60 <= health_score < 80):
             continue
         if risk_filter == 'healthy' and health_score < 80:
             continue
-        
+
         rows.append({
             'material': material,
             'code': material.code,
@@ -11687,36 +11651,40 @@ def _ai_inventory_health_report(days=30, limit=200, risk_filter='all'):
             'min_stock': min_stock,
             'max_stock': max_stock,
             'reorder_point': reorder_point,
-            'price': price,
+            'price': price if include_prices else None,
             'outbound_qty': outbound_qty,
+            'outbound_90': outbound_90,
             'avg_daily': avg_daily,
             'days_of_supply': days_of_supply,
             'health_score': health_score,
             'risk_type': risk_type,
+            'health_status': metrics['health_status'],
+            'risk_level': metrics['risk_level'],
             'ai_suggestion': ai_suggestion,
-            'stock_value': stock_value,
+            'stock_value': stock_value if include_prices else None,
         })
-    
-    # 按健康分升序排序（风险高的在前）
+
     rows.sort(key=lambda row: (row['health_score'], row['code'] or ''))
     rows = rows[:limit]
-    
+
     total_materials = len(materials)
     avg_health_score = round_to_2_decimals(total_health_score / total_materials) if total_materials > 0 else 0
-    
+
     summary = {
         'total': total_materials,
         'healthy': healthy_count,
         'warning': warning_count,
         'critical': critical_count,
         'avg_health_score': avg_health_score,
-        'total_stock_value': round_to_2_decimals(total_stock_value),
-        'overstock_value': round_to_2_decimals(overstock_value),
-        'stagnant_value': round_to_2_decimals(stagnant_value),
+        'total_stock_value': round_to_2_decimals(total_stock_value) if include_prices else 0,
+        'overstock_value': round_to_2_decimals(overstock_value) if include_prices else 0,
+        'stagnant_value': round_to_2_decimals(stagnant_value) if include_prices else 0,
         'days': days,
+        'warehouse_name': warehouse.name if warehouse else '全部仓库',
+        'price_enabled': include_prices,
         'generated_at': datetime.now(),
     }
-    
+
     return {'rows': rows, 'summary': summary}
 
 def _ai_analyze_out_order_anomalies(order_id):
@@ -14778,16 +14746,54 @@ def _ai_call_llm_chat(message):
     )
     # BUG-2026-10-07-007：注入基础资料上下文，让 AI 熟悉仓库/分类/编码规则
     system_prompt += _ai_business_context_text()
+    model_name = _ai_llm_model(purpose='text')
+    text_body = str(message or '')[:6000]
     payload = {
-        'model': _ai_llm_model(purpose='text'),
+        'model': model_name,
         'messages': [
             {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': message[:1000]},
+            {'role': 'user', 'content': text_body},
         ],
         'temperature': 0.4,
         'max_tokens': min(max(_ai_llm_max_tokens(), 120), 2000),
     }
     headers = _ai_llm_headers()
+    started_at = datetime.now()
+    started_perf = time.perf_counter()
+
+    def _record_llm_run(status_text, err_text=None):
+        if not has_request_context():
+            return
+        try:
+            uid = getattr(current_user, 'id', None) if getattr(current_user, 'is_authenticated', False) else None
+            if not uid:
+                return
+            ep = (request.endpoint or 'llm_chat')[:80]
+            req_id = (request.headers.get('X-Request-Id') or f'llm-{uuid.uuid4().hex[:16]}')[:64]
+            req_hash = hashlib.sha256(f'{ep}:{text_body[:256]}'.encode('utf-8', errors='ignore')).hexdigest()[:64]
+            duration_ms = int((time.perf_counter() - started_perf) * 1000)
+            run_row = AIRun(
+                user_id=uid,
+                request_id=req_id,
+                request_hash=req_hash,
+                endpoint=ep,
+                status=status_text,
+                model=(model_name or '')[:100],
+                prompt_version=getattr(get_prompt_spec(), 'version', '')[:40],
+                duration_ms=duration_ms,
+                error_message=(str(err_text)[:500] if err_text else None),
+                started_at=started_at,
+                completed_at=datetime.now(),
+            )
+            db.session.add(run_row)
+            db.session.commit()
+        except Exception as rec_exc:  # noqa: BLE001
+            try:
+                db.session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            app.logger.debug('AI LLM run telemetry skipped: %s', rec_exc)
+
     try:
         response = safe_ai_post(
             _ai_llm_endpoint(),
@@ -14798,8 +14804,10 @@ def _ai_call_llm_chat(message):
         response.raise_for_status()
         data = response.json()
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
+        _record_llm_run('completed')
         return content[:1200] if content else None
     except Exception as exc:
+        _record_llm_run('failed', exc)
         app.logger.warning('AI chat model unavailable, falling back to rules: %s', exc)
         return None
 
@@ -18891,6 +18899,29 @@ def _ai_bq_query_samples(filter_dict=None, *, strict=False):
                 di_query = di_query.filter(AIDraftIdempotency.created_at <= te)
 
         di_rows = di_query.all()
+        draft_model_map = {
+            'in_order': InOrder,
+            'purchase_receive': InOrder,
+            'out_order': OutOrder,
+            'sales_outbound': OutOrder,
+            'voice_out': OutOrder,
+            'after_sale_out': AfterSaleOutOrder,
+            'transfer': TransferOrder,
+            'check': InventoryCheck,
+            'adjustment': AdjustmentOrder,
+            'purchase_request': PurchaseRequest,
+        }
+        existing_draft_ids = {}
+        ids_by_model = {}
+        for row in di_rows:
+            if row.status == 'completed' and row.draft_id:
+                model_cls = draft_model_map.get((row.draft_type or '').strip().lower())
+                if model_cls is not None:
+                    ids_by_model.setdefault(model_cls, set()).add(row.draft_id)
+        for model_cls, draft_ids in ids_by_model.items():
+            found = db.session.query(model_cls.id).filter(model_cls.id.in_(list(draft_ids))).all()
+            existing_draft_ids[model_cls] = {item[0] for item in found}
+
         di_groups: dict[tuple, dict[str, int]] = {}
         for row in di_rows:
             day = row.created_at.strftime('%Y-%m-%d') if row.created_at else 'unknown'
@@ -18909,9 +18940,11 @@ def _ai_bq_query_samples(filter_dict=None, *, strict=False):
             # draft 指标：仅 completed 状态算有效草稿
             if row.status == 'completed':
                 g['draft_total'] += 1
-                # adopted：completed 且 draft_id 非空表示草稿被业务采用
+                # adopted：已映射实体类型须反查单据仍存在（未被人工删除弃用）；未映射类型沿用 draft_id 非空
                 if row.draft_id:
-                    g['draft_adopted'] += 1
+                    model_cls = draft_model_map.get((row.draft_type or '').strip().lower())
+                    if model_cls is None or row.draft_id in existing_draft_ids.get(model_cls, set()):
+                        g['draft_adopted'] += 1
 
         for key, g in di_groups.items():
             samples.append(QualitySample(
@@ -20906,66 +20939,179 @@ def _ai_replenishment_triggered(message):
         '再订货', 'replenishment', 'shortage forecast', 'stock coverage',
     ))
 
-def _ai_replenishment_out_qty_by_material(days=30):
-    cutoff = datetime.now() - timedelta(days=max(int(days or 30), 1))
-    rows = db.session.query(
+def _ai_warehouse_txn_filter(query, warehouse):
+    """为 StockTransaction 查询附加可选仓库过滤条件（兼容 warehouse_id 与旧文本 location）。"""
+    if warehouse is None:
+        return query
+    wh_tokens = [tok for tok in {warehouse.name, warehouse.code} if tok]
+    clauses = [StockTransaction.warehouse_id == warehouse.id]
+    if wh_tokens:
+        clauses.append(db.and_(StockTransaction.warehouse_id.is_(None), StockTransaction.location.in_(wh_tokens)))
+    return query.filter(db.or_(*clauses))
+
+
+def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
+    """按真实业务消耗口径聚合净出库量（排除调拨出、盘亏、采购退货与入库冲回，并净扣反提交冲回）。"""
+    from services.stock_consumption import REAL_CONSUMPTION_TXN_TYPES
+
+    offset_days = max(int(offset_days or 0), 0)
+    days = max(int(days or 30), 1)
+    end_cutoff = datetime.now() - timedelta(days=offset_days)
+    start_cutoff = end_cutoff - timedelta(days=days)
+    real_out_types = set(REAL_CONSUMPTION_TXN_TYPES)
+    reversal_types = {
+        'revert_out',
+        'revert_requisition',
+        'revert_subcontract_issue',
+        'revert_after_sale_out',
+    }
+
+    query = db.session.query(
         StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
+        StockTransaction.transaction_type,
+        StockTransaction.quantity,
+        StockTransaction.reference_type,
+        StockTransaction.reference_id,
     ).filter(
+        StockTransaction.created_at >= start_cutoff,
+        StockTransaction.created_at < end_cutoff,
+        StockTransaction.transaction_type.in_(list(real_out_types | reversal_types)),
+    )
+    query = _ai_warehouse_txn_filter(query, warehouse)
+    txn_rows = query.all()
+    if not txn_rows:
+        return {}
+
+    out_order_ids = {
+        ref_id for _, _, _, ref_type, ref_id in txn_rows
+        if ref_type == 'out_order' and ref_id is not None
+    }
+    purchase_return_ids = set()
+    if out_order_ids:
+        ret_rows = db.session.query(OutOrder.id).filter(
+            OutOrder.id.in_(list(out_order_ids)),
+            OutOrder.business_type == '采购退货出库',
+        ).all()
+        purchase_return_ids = {row[0] for row in ret_rows}
+
+    buckets = {}
+    for mid, txn_type, qty, ref_type, ref_id in txn_rows:
+        if not mid:
+            continue
+        if ref_type == 'out_order' and ref_id in purchase_return_ids:
+            continue
+        amount = abs(float(qty or 0))
+        if amount <= STOCK_COMPARE_EPSILON:
+            continue
+        has_ref = bool(ref_type) and ref_id is not None
+        key = (mid, str(ref_type), ref_id) if has_ref else (mid, None, None)
+        if txn_type in real_out_types:
+            buckets[key] = buckets.get(key, 0.0) + amount
+        elif txn_type in reversal_types and has_ref:
+            buckets[key] = buckets.get(key, 0.0) - amount
+
+    totals = {}
+    for (mid, _ref_type, _ref_id), net_qty in buckets.items():
+        if net_qty > STOCK_COMPARE_EPSILON:
+            totals[mid] = totals.get(mid, 0.0) + net_qty
+    return {mid: round_to_2_decimals(val) for mid, val in totals.items()}
+
+
+def _ai_recent_inbound_material_ids(days=90, warehouse=None):
+    """返回近 N 天内存在真实正向入库流水的物料 ID 集合（防止刚入库的新货当天误判呆滞）。"""
+    cutoff = datetime.now() - timedelta(days=max(int(days or 90), 1))
+    query = db.session.query(StockTransaction.material_id).filter(
         StockTransaction.created_at >= cutoff,
-        StockTransaction.quantity < 0,
-    ).group_by(StockTransaction.material_id).all()
-    return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
+        StockTransaction.quantity > 0,
+        StockTransaction.transaction_type.in_(('in', 'subcontract_receive', 'opening', 'opening_stock', 'material_initial')),
+    )
+    query = _ai_warehouse_txn_filter(query, warehouse)
+    return {row[0] for row in query.distinct().all() if row[0]}
+
+
+def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
+    """返回 {material_id: 已确认未发完销售占用量}（选单仓时复用 get_committed_quantities，全仓时全量汇总）。"""
+    if not material_ids:
+        return {}
+    if warehouse is not None:
+        committed = get_committed_quantities(warehouse.id)
+        id_set = set(material_ids)
+        return {mid: qty for mid, qty in committed.items() if mid in id_set}
+    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
+    rows = (
+        db.session.query(
+            SalesOrderItem.material_id,
+            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
+        )
+        .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
+        .filter(
+            SalesOrderItem.material_id.in_(list(material_ids)),
+            SalesOrder.status == 'confirmed',
+            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
+        )
+        .group_by(SalesOrderItem.material_id)
+        .all()
+    )
+    result = {}
+    for mid, total in rows:
+        qty = round_to_2_decimals(float(total or 0))
+        if qty > STOCK_COMPARE_EPSILON:
+            result[mid] = qty
+    return result
+
+
+def _ai_pending_request_qty_by_material(material_ids):
+    """返回 {material_id: 待审/已批采购申请数量}，消灭布尔掩码掩盖大缺口。"""
+    if not material_ids:
+        return {}
+    rows = db.session.query(
+        PurchaseRequestItem.material_id,
+        func.coalesce(func.sum(PurchaseRequestItem.quantity), 0),
+    ).join(
+        PurchaseRequest, PurchaseRequestItem.purchase_request_id == PurchaseRequest.id
+    ).filter(
+        PurchaseRequestItem.material_id.in_(list(material_ids)),
+        PurchaseRequest.status.in_(('pending', 'approved')),
+    ).group_by(PurchaseRequestItem.material_id).all()
+    return {
+        mid: round_to_2_decimals(float(qty or 0))
+        for mid, qty in rows
+        if float(qty or 0) > STOCK_COMPARE_EPSILON
+    }
+
+
+def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
+    return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+
 
 def _ai_replenishment_open_qty(material_ids):
     if not material_ids:
         return {}, set()
     # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
     on_order = get_purchase_in_transit_by_material(material_ids)
+    pending_request_qty = _ai_pending_request_qty_by_material(material_ids)
+    return on_order, set(pending_request_qty.keys())
 
-    pending_request_ids = set()
-    request_rows = db.session.query(PurchaseRequestItem.material_id).join(
-        PurchaseRequest, PurchaseRequestItem.purchase_request_id == PurchaseRequest.id
-    ).filter(
-        PurchaseRequestItem.material_id.in_(material_ids),
-        PurchaseRequest.status.in_(('pending', 'approved')),
-    ).all()
-    for row in request_rows:
-        pending_request_ids.add(row[0])
-    return on_order, pending_request_ids
 
-def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=False):
+def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=False, warehouse=None):
     """兼容适配层：老页面 /ai/replenishment 与 insights 卡片共用。
 
     AI-DEDUP-REPLENISH-001：补货报告的唯一实现在
     _ai_smart_replenishment_report（本文件，超集：多趋势/优先级/系统建议），
-    两者核心公式与 material.stock 取数口径逐行比对一致（见提交记录），
     此处只做委托转发，禁止再复制业务逻辑。
-    老调用方（/ai/replenishment 页面、_ai_replenishment_planning_response、
-    verify_ai_stage7_replenishment）使用的行/汇总字段均为 smart 实现的真子集。
     """
     return _ai_smart_replenishment_report(
         days=days,
         coverage_days=coverage_days,
         limit=limit,
         only_action=only_action,
+        warehouse=warehouse,
     )
 
-def _ai_smart_replenishment_out_qty_by_material(days=30, offset_days=0):
-    """Return outbound qty per material for a period ending `offset_days` ago."""
-    offset_days = max(int(offset_days or 0), 0)
-    days = max(int(days or 30), 1)
-    end_cutoff = datetime.now() - timedelta(days=offset_days)
-    start_cutoff = end_cutoff - timedelta(days=days)
-    rows = db.session.query(
-        StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
-    ).filter(
-        StockTransaction.created_at >= start_cutoff,
-        StockTransaction.created_at < end_cutoff,
-        StockTransaction.quantity < 0,
-    ).group_by(StockTransaction.material_id).all()
-    return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
+
+def _ai_smart_replenishment_out_qty_by_material(days=30, offset_days=0, warehouse=None):
+    """Return net consumption qty per material for a period ending `offset_days` ago."""
+    return _ai_net_consumption_by_material(days=days, offset_days=offset_days, warehouse=warehouse)
 
 # AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度复核阈值。
 # 置信度 < 该阈值 → needs_review=True（前端标黄"待复核"）。
@@ -20973,122 +21119,71 @@ def _ai_smart_replenishment_out_qty_by_material(days=30, offset_days=0):
 AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD = 0.6
 
 
-def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_action=False):
-    """Smart replenishment report with AI suggestions, trend, and priority score."""
+def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_action=False, warehouse=None):
+    """统一净需求补货报告（4 套补货入口唯一引擎：标准 (s, S) 模型 + 销售占用 + 实际请购量）。"""
+    from services.ai_report_analytics import compute_replenishment_metrics
+
     days = max(int(days or 30), 1)
     coverage_days = max(int(coverage_days or 30), 1)
     limit = None if limit is None else max(min(int(limit or 200), 300), 1)
-    materials = Material.query.options(
+    include_prices = price_dimension_enabled()
+
+    materials = Material.query.filter(
+        Material.is_active == True,
+    ).options(
         joinedload(Material.unit),
         joinedload(Material.supplier),
         joinedload(Material.category),
     ).order_by(Material.code.asc()).all()
     material_ids = [material.id for material in materials]
-    out_qty = _ai_replenishment_out_qty_by_material(days)
-    recent_out_qty = _ai_smart_replenishment_out_qty_by_material(days=15, offset_days=0)
-    prior_out_qty = _ai_smart_replenishment_out_qty_by_material(days=15, offset_days=15)
-    on_order, pending_request_ids = _ai_replenishment_open_qty(material_ids)
+    wh_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse is not None else None
+    out_qty = _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+    trend_half = max(min(days // 2, 15), 3)
+    recent_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=0, warehouse=warehouse)
+    prior_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=trend_half, warehouse=warehouse)
+    on_order = get_purchase_in_transit_by_material(material_ids)
+    pending_request_qty_map = _ai_pending_request_qty_by_material(material_ids)
+    sales_committed_map = _ai_sales_committed_qty_by_material(material_ids, warehouse=warehouse)
 
     rows = []
     for material in materials:
         outbound_qty = round_to_2_decimals(out_qty.get(material.id, 0))
-        avg_daily = outbound_qty / days if outbound_qty else 0
-        current_stock = round_to_2_decimals(material.stock or 0)
+        if wh_stock_map is not None:
+            current_stock = round_to_2_decimals(wh_stock_map.get(material.id, 0) or 0)
+        else:
+            # stock-truth:reason=全仓补货汇总（未选单仓时沿用物料总账，选单仓时走仓库级库存）
+            current_stock = round_to_2_decimals(material.stock or 0)
         min_stock = round_to_2_decimals(material.min_stock or 0)
         reorder_point = round_to_2_decimals(material.reorder_point or 0)
         max_stock = round_to_2_decimals(material.max_stock or 0)
-        coverage_stock = round_to_2_decimals(avg_daily * coverage_days)
-        safety_line = max(min_stock, reorder_point, coverage_stock)
-        target_stock = max(max_stock, safety_line)
-        available_with_orders = round_to_2_decimals(current_stock + on_order.get(material.id, 0))
-        suggested_qty = round_to_2_decimals(max(target_stock - available_with_orders, 0))
-        days_of_supply = None if avg_daily <= STOCK_COMPARE_EPSILON else round_to_2_decimals(current_stock / avg_daily)
-        projected_stock = round_to_2_decimals(current_stock - coverage_stock + on_order.get(material.id, 0))
-        has_pending_request = material.id in pending_request_ids
+        on_order_qty = round_to_2_decimals(on_order.get(material.id, 0) or 0)
+        pending_req_qty = round_to_2_decimals(pending_request_qty_map.get(material.id, 0) or 0)
+        sales_committed_qty = round_to_2_decimals(sales_committed_map.get(material.id, 0) or 0)
+        has_pending_request = pending_req_qty > STOCK_COMPARE_EPSILON
 
-        if current_stock <= 0 and avg_daily > 0:
-            risk_level = 'critical'
-            risk_label = '立即处理'
-        elif current_stock < min_stock or projected_stock < 0 or (days_of_supply is not None and days_of_supply <= 7):
-            risk_level = 'high'
-            risk_label = '高风险'
-        elif suggested_qty > STOCK_COMPARE_EPSILON:
-            risk_level = 'medium'
-            risk_label = '建议补货'
-        else:
-            risk_level = 'normal'
-            risk_label = '正常'
-
-        action_required = suggested_qty > STOCK_COMPARE_EPSILON and not has_pending_request
-        if only_action and not action_required:
+        metrics = compute_replenishment_metrics(
+            current_stock=current_stock,
+            min_stock=min_stock,
+            reorder_point=reorder_point,
+            max_stock=max_stock,
+            outbound_qty=outbound_qty,
+            days=days,
+            coverage_days=coverage_days,
+            on_order_qty=on_order_qty,
+            pending_request_qty=pending_req_qty,
+            has_pending_request_flag=has_pending_request,
+            sales_committed_qty=sales_committed_qty,
+            recent_qty=round_to_2_decimals(recent_out_qty.get(material.id, 0)),
+            prior_qty=round_to_2_decimals(prior_out_qty.get(material.id, 0)),
+            confidence_threshold=AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD,
+            epsilon=STOCK_COMPARE_EPSILON,
+        )
+        if only_action and not metrics['action_required']:
             continue
 
-        # Trend calculation: compare recent 15 days vs prior 15 days
-        recent_qty = round_to_2_decimals(recent_out_qty.get(material.id, 0))
-        prior_qty = round_to_2_decimals(prior_out_qty.get(material.id, 0))
-        if recent_qty > prior_qty * 1.15 and recent_qty > STOCK_COMPARE_EPSILON:
-            trend = 'increasing'
-            trend_symbol = '↑'
-        elif recent_qty < prior_qty * 0.85 and prior_qty > STOCK_COMPARE_EPSILON:
-            trend = 'decreasing'
-            trend_symbol = '↓'
-        else:
-            trend = 'stable'
-            trend_symbol = '→'
-
-        # AI suggestion text
-        if current_stock <= 0 and avg_daily > 0:
-            ai_suggestion = '该物料已断货，建议立即紧急补货'
-        elif trend == 'increasing':
-            ai_suggestion = '该物料近期出库波动较大，建议分批次补货'
-        elif trend == 'decreasing':
-            ai_suggestion = '该物料消耗呈下降趋势，可适当减少补货量'
-        elif days_of_supply is not None and days_of_supply <= 7:
-            ai_suggestion = '该物料可用天数紧张，建议尽快补货'
-        elif suggested_qty > STOCK_COMPARE_EPSILON:
-            ai_suggestion = '该物料消耗稳定，可一次性补货'
-        else:
-            ai_suggestion = '库存充足，暂无需补货'
-
-        # Priority score: risk_level + trend + days_of_supply
-        risk_score = {'critical': 100, 'high': 75, 'medium': 50, 'normal': 25}.get(risk_level, 0)
-        trend_score = {'increasing': 15, 'stable': 0, 'decreasing': -10}.get(trend, 0)
-        supply_score = 0
-        if days_of_supply is not None:
-            supply_score = max(0, 30 - days_of_supply)
-        priority_score = round_to_2_decimals(risk_score + trend_score + supply_score)
-
-        # AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度。
-        # 不编造模型概率，用可解释的阈值距离/样本量折算（与本函数上方各建议
-        # 分支一一对应，建议依据是什么置信度就基于什么）：
-        # - 库存缺口类（断货/低于安全线）：0.5 + 缺口比例 * 0.45，上限 0.95
-        # - 趋势/可用天数类：min(0.9, 样本天数/90 * 0.9)，样本越短越不可信
-        # - 库存充足（简单阈值比较）：0.9
-        # 第一版只用于 needs_review 标黄提示（<0.6），不用于自动阻断。
+        suggested_qty = metrics['suggested_qty']
         suggestion_basis = 'rule'  # 本报告为规则引擎（AI-NAMING-TRUTH-001），无 LLM 参与
-        if current_stock <= 0 and avg_daily > 0:
-            # 断货：缺口最大判定最强（safety_line 必>0，此处仅防除零）
-            if safety_line > STOCK_COMPARE_EPSILON:
-                suggestion_confidence = round_to_2_decimals(
-                    min(0.95, 0.5 + (safety_line - current_stock) / safety_line * 0.45))
-            else:
-                suggestion_confidence = 0.5
-        elif trend != 'stable' or (days_of_supply is not None and days_of_supply <= 7):
-            # 趋势类 / 可用天数紧张：依据是 days 样本的日均消耗，按样本天数折算
-            suggestion_confidence = round_to_2_decimals(min(0.9, days / 90 * 0.9))
-        elif suggested_qty > STOCK_COMPARE_EPSILON:
-            # 库存低于安全线（按缺口补货）：按缺口比例折算；缺口<=0（纯上限
-            # 冲量建议）时无缺口依据，回落 0.5 并由 needs_review 标黄
-            if safety_line > STOCK_COMPARE_EPSILON:
-                gap_ratio = (safety_line - available_with_orders) / safety_line
-                suggestion_confidence = round_to_2_decimals(
-                    max(0.5, min(0.95, 0.5 + gap_ratio * 0.45)))
-            else:
-                suggestion_confidence = 0.5
-        else:
-            # 库存充足：current_stock >= safety_line 的简单阈值比较
-            suggestion_confidence = 0.9
-        needs_review = suggestion_confidence < AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD
+        estimated_amount = round_money_product(suggested_qty, material.price or 0) if include_prices else 0.0
 
         rows.append({
             'material': material,
@@ -21103,24 +21198,26 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
             'reorder_point': reorder_point,
             'max_stock': max_stock,
             'outbound_qty': outbound_qty,
-            'avg_daily': round_to_2_decimals(avg_daily),
-            'coverage_stock': coverage_stock,
-            'on_order': on_order.get(material.id, 0),
+            'avg_daily': metrics['avg_daily'],
+            'coverage_stock': metrics['coverage_stock'],
+            'on_order': on_order_qty,
+            'sales_committed_qty': sales_committed_qty,
             'pending_request': has_pending_request,
-            'projected_stock': projected_stock,
-            'days_of_supply': days_of_supply,
+            'pending_request_qty': pending_req_qty,
+            'projected_stock': metrics['projected_stock'],
+            'days_of_supply': metrics['days_of_supply'],
             'suggested_qty': suggested_qty,
-            'estimated_amount': round_money_product(suggested_qty, material.price or 0),
-            'risk_level': risk_level,
-            'risk_label': risk_label,
-            'action_required': action_required,
-            'trend': trend,
-            'trend_symbol': trend_symbol,
-            'ai_suggestion': ai_suggestion,
+            'estimated_amount': estimated_amount,
+            'risk_level': metrics['risk_level'],
+            'risk_label': metrics['risk_label'],
+            'action_required': metrics['action_required'],
+            'trend': metrics['trend'],
+            'trend_symbol': metrics['trend_symbol'],
+            'ai_suggestion': metrics['ai_suggestion'],
             'suggestion_basis': suggestion_basis,
-            'suggestion_confidence': suggestion_confidence,
-            'needs_review': needs_review,
-            'priority_score': priority_score,
+            'suggestion_confidence': metrics['suggestion_confidence'],
+            'needs_review': metrics['needs_review'],
+            'priority_score': metrics['priority_score'],
         })
 
     rows.sort(key=lambda row: (
@@ -21136,9 +21233,11 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
         'medium': sum(1 for row in rows if row['risk_level'] == 'medium'),
         'action_required': sum(1 for row in rows if row['action_required']),
         'pending_request': sum(1 for row in rows if row['pending_request']),
-        'suggested_amount': round_to_2_decimals(sum(row['estimated_amount'] for row in rows if row['action_required'])),
+        'suggested_amount': round_to_2_decimals(sum(row['estimated_amount'] for row in rows if row['action_required'])) if include_prices else 0.0,
         'days': days,
         'coverage_days': coverage_days,
+        'warehouse_name': warehouse.name if warehouse else '全部仓库',
+        'price_enabled': include_prices,
         'generated_at': datetime.now(),
     }
     return {'rows': rows[:limit], 'summary': summary}
@@ -23552,6 +23651,14 @@ def ai_data_retention_page():
     }
     return render_template('ai_data_retention.html', config=config)
 
+def _resolve_optional_ai_warehouse(raw_warehouse_id=None):
+    """解析 AI 报表的可选仓库筛选（不传返回 None 表示全仓）。"""
+    wh_id = _clean_int(raw_warehouse_id)
+    if not wh_id:
+        return None
+    return Warehouse.query.filter_by(id=wh_id, status='active').first()
+
+
 @app.route('/ai/replenishment')
 @login_required
 @require_role('warehouse', 'purchase')
@@ -23562,14 +23669,23 @@ def ai_replenishment_page():
     days = request.args.get('days', 30, type=int)
     coverage_days = request.args.get('coverage_days', 30, type=int)
     risk = (request.args.get('risk') or 'action').strip()
+    warehouse = _resolve_optional_ai_warehouse(request.args.get('warehouse_id'))
     only_action = risk == 'action'
     report = _ai_replenishment_report(
         days=days,
         coverage_days=coverage_days,
         limit=None,
         only_action=only_action,
+        warehouse=warehouse,
     )
-    return render_template('ai_replenishment.html', report=_ai_report_page(report), risk=risk)
+    return render_template(
+        'ai_replenishment.html',
+        report=_ai_report_page(report),
+        risk=risk,
+        warehouses=get_active_warehouses(),
+        selected_warehouse_id=warehouse.id if warehouse else None,
+        price_enabled=price_dimension_enabled(),
+    )
 
 @app.route('/ai/replenishment_live')
 @login_required
@@ -23579,14 +23695,23 @@ def ai_replenishment_live_page():
     days = request.args.get('days', 30, type=int)
     coverage_days = request.args.get('coverage_days', 30, type=int)
     risk = (request.args.get('risk') or 'action').strip()
+    warehouse = _resolve_optional_ai_warehouse(request.args.get('warehouse_id'))
     only_action = risk == 'action'
     report = _ai_replenishment_report(
         days=days,
         coverage_days=coverage_days,
         limit=None,
         only_action=only_action,
+        warehouse=warehouse,
     )
-    return render_template('ai_replenishment.html', report=_ai_report_page(report), risk=risk)
+    return render_template(
+        'ai_replenishment.html',
+        report=_ai_report_page(report),
+        risk=risk,
+        warehouses=get_active_warehouses(),
+        selected_warehouse_id=warehouse.id if warehouse else None,
+        price_enabled=price_dimension_enabled(),
+    )
 
 @app.route('/ai/inventory_health_live')
 @login_required
@@ -23595,12 +23720,21 @@ def ai_inventory_health_live_page():
     """库存健康度评分页面"""
     days = request.args.get('days', 30, type=int)
     risk = (request.args.get('risk') or 'all').strip()
+    warehouse = _resolve_optional_ai_warehouse(request.args.get('warehouse_id'))
     report = _ai_inventory_health_report(
         days=days,
         limit=None,
         risk_filter=risk,
+        warehouse=warehouse,
     )
-    return render_template('ai_inventory_health.html', report=_ai_report_page(report), risk=risk)
+    return render_template(
+        'ai_inventory_health.html',
+        report=_ai_report_page(report),
+        risk=risk,
+        warehouses=get_active_warehouses(),
+        selected_warehouse_id=warehouse.id if warehouse else None,
+        price_enabled=price_dimension_enabled(),
+    )
 
 @app.route('/ai/inventory_health')
 @login_required
@@ -23611,14 +23745,16 @@ def ai_inventory_health_page():
         return redirect(url_for('index'))
     days = request.args.get('days', 30, type=int)
     risk = (request.args.get('risk') or 'all').strip()
+    warehouse = _resolve_optional_ai_warehouse(request.args.get('warehouse_id'))
     export = (request.args.get('export') or '').strip().lower()
-    
+
     report = _ai_inventory_health_report(
         days=days,
         limit=None,
         risk_filter=risk,
+        warehouse=warehouse,
     )
-    
+
     if export == 'csv':
         # utf-8-sig BOM：Excel 直接打开中文 CSV 不乱码（对齐 opening_stock 范式）
         buffer = io.BytesIO()
@@ -23658,8 +23794,15 @@ def ai_inventory_health_page():
             as_attachment=True,
             mimetype='text/csv',
         )
-    
-    return render_template('ai_inventory_health.html', report=_ai_report_page(report), risk=risk)
+
+    return render_template(
+        'ai_inventory_health.html',
+        report=_ai_report_page(report),
+        risk=risk,
+        warehouses=get_active_warehouses(),
+        selected_warehouse_id=warehouse.id if warehouse else None,
+        price_enabled=price_dimension_enabled(),
+    )
 
 @app.route('/ai/replenishment_smart')
 @login_required
@@ -23671,6 +23814,7 @@ def ai_replenishment_smart_page():
     days = request.args.get('days', 30, type=int)
     coverage_days = request.args.get('coverage_days', 30, type=int)
     risk = (request.args.get('risk') or 'action').strip()
+    warehouse = _resolve_optional_ai_warehouse(request.args.get('warehouse_id'))
     only_action = risk == 'action'
     export = (request.args.get('export') or '').strip().lower()
 
@@ -23679,6 +23823,7 @@ def ai_replenishment_smart_page():
         coverage_days=coverage_days,
         limit=None,
         only_action=only_action,
+        warehouse=warehouse,
     )
 
     if export == 'csv':
@@ -23721,7 +23866,14 @@ def ai_replenishment_smart_page():
             mimetype='text/csv',
         )
 
-    return render_template('ai_replenishment_smart.html', report=_ai_report_page(report), risk=risk)
+    return render_template(
+        'ai_replenishment_smart.html',
+        report=_ai_report_page(report),
+        risk=risk,
+        warehouses=get_active_warehouses(),
+        selected_warehouse_id=warehouse.id if warehouse else None,
+        price_enabled=price_dimension_enabled(),
+    )
 
 def _ai_prelaunch_add_check(checks, code, title, status, detail, action_label='', action_url='', severity='medium'):
     checks.append({
@@ -30047,13 +30199,13 @@ REPORT_DEFINITIONS = {
     },
     'summary': {
         'title': '出入库汇总报表',
-        'description': '按日期汇总出入库单量、数量和金额。',
+        'description': '按日期汇总普通入库单与普通出库单的单量、数量和金额；全口径收发存请使用「物料收发存汇总表」或「仓库月报」。',
         'icon': 'bi-clipboard-data',
         'accent': 'warning',
         'summary_labels': {
             'count': '日期数',
-            'quantity': '出入库数量',
-            'amount': '出入库金额',
+            'quantity': '出入库累计数量',
+            'amount': '出入库累计金额',
         },
         'summary_types': {
             'count': 'number',
@@ -35007,78 +35159,91 @@ def _build_report_payload(report_type, filters):
 @app.route('/api/ai/replenishment_suggestions', methods=['POST'])
 @login_required
 def ai_replenishment_suggestions():
-    """智能补货建议：分析库存低于补货点的物料，结合历史出库数据生成补货建议。"""
+    """补货建议 API：与补货建议页面共用同一净需求引擎（4 套入口收敛为 1 套底座）。"""
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
-    # 无独立能力键，复用补货规划能力（同一页面族、同一角色集）。
     if not _ai_capability_allowed('replenishment_planning'):
         return api_error(_ai_permission_denied_text('replenishment_planning'), 403)
     # WMS-AI-GATE-001：统计建议不门禁大模型——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
-    
-    # 查询库存低于补货点的物料
-    materials = Material.query.filter(
-        Material.stock < Material.reorder_point,
-        Material.reorder_point > 0
-    ).all()
-    
-    if not materials:
-        return jsonify({'status': 'success', 'suggestions': [], 'msg': '当前所有物料库存充足，无需补货'})
-    
-    # 收集物料信息和历史出库数据
-    suggestions_data = []
-    thirty_days_ago = date.today() - timedelta(days=30)
-    
-    for material in materials[:20]:  # 限制最多20个物料，避免数据过大
-        # 查询近30天出库量
-        recent_out = db.session.query(
-            func.coalesce(func.sum(OutOrderItem.quantity), 0)
-        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
-            OutOrderItem.material_id == material.id,
-            OutOrder.status == 'completed',
-            OutOrder.date >= thirty_days_ago
-        ).scalar() or 0
-        
-        # 计算日均出库量
-        daily_avg = recent_out / 30 if recent_out > 0 else 0
-        
-        # 计算建议补货量（补到最大库存或满足30天需求）
-        target_stock = max(material.max_stock, material.reorder_point + daily_avg * 30)
-        suggested_qty = max(0, target_stock - material.stock)
-        
-        suggestions_data.append({
-            'material_code': material.code,
-            'material_name': material.name,
-            'current_stock': material.stock,
-            'reorder_point': material.reorder_point,
-            'daily_avg_out': round(daily_avg, 2),
-            'suggested_qty': round(suggested_qty, 2),
-            'supplier': material.supplier.name if material.supplier else '未设置',
-            'unit': material.unit.name if material.unit else '个',
-            'price': material.price or 0
+    req_data = request.get_json(silent=True) or {}
+    days = max(min(int(req_data.get('days') or 30), 365), 1)
+    coverage_days = max(min(int(req_data.get('coverage_days') or 30), 180), 1)
+    warehouse = _resolve_optional_ai_warehouse(req_data.get('warehouse_id'))
+    include_prices = price_dimension_enabled()
+
+    report = _ai_smart_replenishment_report(
+        days=days,
+        coverage_days=coverage_days,
+        limit=20,
+        only_action=True,
+        warehouse=warehouse,
+    )
+    rows = report['rows']
+    if not rows:
+        return jsonify({
+            'status': 'success',
+            'suggestions': [],
+            'summary': {
+                'total': report['summary']['total'],
+                'action_required': report['summary']['action_required'],
+                'warehouse_name': report['summary']['warehouse_name'],
+                'price_enabled': include_prices,
+            },
+            'msg': '当前所有物料库存充足，无需补货',
         })
-    
-    # 构建AI分析提示
-    prompt = f"""作为仓库管理专家，请分析以下需要补货的物料，给出专业的补货建议：
+
+    suggestions_data = []
+    for row in rows:
+        mat = row['material']
+        suggestions_data.append({
+            'material_code': row['code'],
+            'material_name': row['name'],
+            'current_stock': row['current_stock'],
+            'min_stock': row['min_stock'],
+            'reorder_point': row['reorder_point'],
+            'daily_avg_out': row['avg_daily'],
+            'on_order': row['on_order'],
+            'sales_committed_qty': row['sales_committed_qty'],
+            'pending_request_qty': row['pending_request_qty'],
+            'days_of_supply': row['days_of_supply'],
+            'suggested_qty': row['suggested_qty'],
+            'risk_level': row['risk_level'],
+            'supplier': row['supplier'] or '未设置',
+            'unit': row['unit'] or '个',
+            'price': (mat.price or 0) if include_prices else None,
+        })
+
+    prompt = f"""作为仓库管理专家，请分析以下需要补货的物料（范围：{report['summary']['warehouse_name']}），给出专业的补货建议：
 
 【需要补货的物料】（共{len(suggestions_data)}种）
 """
-    for i, s in enumerate(suggestions_data[:10], 1):  # 最多分析10个
+    for i, s in enumerate(suggestions_data[:10], 1):
         prompt += f"{i}. {s['material_name']}（{s['material_code']}）\n"
-        prompt += f"   当前库存：{s['current_stock']} {s['unit']}，补货点：{s['reorder_point']}\n"
-        prompt += f"   近30天日均出库：{s['daily_avg_out']}，建议补货量：{s['suggested_qty']}\n"
-        prompt += f"   供应商：{s['supplier']}，单价：{s['price']}元\n\n"
-    
+        prompt += (
+            f"   当前库存：{s['current_stock']} {s['unit']}，补货点：{s['reorder_point']}，"
+            f"销售占用：{s['sales_committed_qty']}，采购在途：{s['on_order']}\n"
+        )
+        prompt += f"   近{days}天日均净消耗：{s['daily_avg_out']}，建议补货量：{s['suggested_qty']}\n"
+        price_part = f"，单价：{s['price']}元" if include_prices else ''
+        prompt += f"   供应商：{s['supplier']}{price_part}\n\n"
+
     prompt += """请生成简洁的补货建议（200字内），包括：
 1. 紧急程度排序（哪些物料最急需补货）
 2. 补货策略建议（批量采购还是分批补货）
 3. 风险提示（是否有供应商交期、季节性因素等需要注意）
 要求语言简洁实用，可直接指导采购操作。"""
-    
+
     try:
         ai_analysis = _ai_call_llm_chat(prompt)
         return jsonify({
             'status': 'success',
             'suggestions': suggestions_data,
+            'summary': {
+                'total': report['summary']['total'],
+                'action_required': report['summary']['action_required'],
+                'warehouse_name': report['summary']['warehouse_name'],
+                'price_enabled': include_prices,
+            },
             'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考系统建议量进行补货。'
         })
     except Exception as e:
@@ -35088,107 +35253,80 @@ def ai_replenishment_suggestions():
 @app.route('/api/ai/inventory_health', methods=['POST'])
 @login_required
 def ai_inventory_health():
-    """库存健康度评分：AI评估每个物料的库存健康度（积压/缺货风险）。"""
+    """库存健康度评分 API：与网页版共用 _ai_inventory_health_report 同源底座，覆盖 0/负库存断货。"""
     # AI-LLM-GATE-002：本端点内部调 _ai_call_llm_chat（真实计费链路），必须走能力门禁。
-    # 无独立能力键，复用库存健康能力（同一页面族、同一角色集）。
     if not _ai_capability_allowed('inventory_health'):
         return api_error(_ai_permission_denied_text('inventory_health'), 403)
     # WMS-AI-GATE-001：健康度评分为纯规则计算——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
-    
-    # 查询所有有库存的物料
-    materials = Material.query.filter(Material.stock > 0).all()
-    
-    if not materials:
-        return jsonify({'status': 'success', 'health_scores': [], 'msg': '当前无库存数据'})
-    
-    # 收集物料健康度数据
-    health_data = []
-    thirty_days_ago = date.today() - timedelta(days=30)
-    ninety_days_ago = date.today() - timedelta(days=90)
-    
-    for material in materials[:50]:  # 限制最多50个物料
-        # 查询近30天出库量
-        recent_out_30 = db.session.query(
-            func.coalesce(func.sum(OutOrderItem.quantity), 0)
-        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
-            OutOrderItem.material_id == material.id,
-            OutOrder.status == 'completed',
-            OutOrder.date >= thirty_days_ago
-        ).scalar() or 0
-        
-        # 查询近90天出库量
-        recent_out_90 = db.session.query(
-            func.coalesce(func.sum(OutOrderItem.quantity), 0)
-        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
-            OutOrderItem.material_id == material.id,
-            OutOrder.status == 'completed',
-            OutOrder.date >= ninety_days_ago
-        ).scalar() or 0
-        
-        # 计算日均出库量
-        daily_avg_30 = recent_out_30 / 30 if recent_out_30 > 0 else 0
-        daily_avg_90 = recent_out_90 / 90 if recent_out_90 > 0 else 0
-        
-        # 计算库存可用天数
-        # stock-truth:reason=库存健康度报表（只读），可支撑天数按总账口径计算，非扣减校验
-        days_of_supply = material.stock / daily_avg_30 if daily_avg_30 > 0 else 999
-        
-        # 判断健康状态
-        health_status = 'healthy'
-        risk_level = 'low'
-        
-        # stock-truth:reason=库存健康度报表（只读）：min_stock 是物料主数据上的全局预警阈值（无仓库维度），总账口径为正确口径
-        if material.stock < material.min_stock:
-            health_status = 'critical'
-            risk_level = 'high'
-        # stock-truth:reason=库存健康度报表（只读）：reorder_point 是物料主数据上的全局预警阈值（无仓库维度），总账口径为正确口径
-        elif material.stock < material.reorder_point:
-            health_status = 'warning'
-            risk_level = 'medium'
-        elif days_of_supply > 90 and daily_avg_30 > 0:
-            health_status = 'overstock'
-            risk_level = 'medium'
-        elif daily_avg_30 == 0 and daily_avg_90 == 0:
-            health_status = 'dead_stock'
-            risk_level = 'high'
-        
-        health_data.append({
-            'material_code': material.code,
-            'material_name': material.name,
-            'current_stock': material.stock,
-            'min_stock': material.min_stock,
-            'reorder_point': material.reorder_point,
-            'daily_avg_30': round(daily_avg_30, 2),
-            'daily_avg_90': round(daily_avg_90, 2),
-            'days_of_supply': round(days_of_supply, 1) if days_of_supply < 999 else '无出库',
-            'health_status': health_status,
-            'risk_level': risk_level,
-            'unit': material.unit.name if material.unit else '个',
-            'stock_value': round(material.stock * (material.price or 0), 2)
+    req_data = request.get_json(silent=True) or {}
+    days = max(min(int(req_data.get('days') or 30), 365), 1)
+    warehouse = _resolve_optional_ai_warehouse(req_data.get('warehouse_id'))
+    include_prices = price_dimension_enabled()
+
+    report = _ai_inventory_health_report(
+        days=days,
+        limit=50,
+        risk_filter='all',
+        warehouse=warehouse,
+    )
+    rows = report['rows']
+    if not rows:
+        return jsonify({
+            'status': 'success',
+            'health_scores': [],
+            'summary': {
+                'total': 0,
+                'critical': 0,
+                'warning': 0,
+                'healthy': 0,
+                'avg_health_score': 0,
+                'warehouse_name': report['summary']['warehouse_name'],
+                'price_enabled': include_prices,
+            },
+            'msg': '当前无库存数据',
         })
-    
-    # 按风险等级排序
-    health_data.sort(key=lambda x: {'high': 0, 'medium': 1, 'low': 2}.get(x['risk_level'], 3))
-    
-    # 构建AI分析提示
+
+    health_data = []
+    for row in rows:
+        daily_avg_90 = round_to_2_decimals((row.get('outbound_90') or 0) / 90.0) if (row.get('outbound_90') or 0) > 0 else 0.0
+        health_data.append({
+            'material_code': row['code'],
+            'material_name': row['name'],
+            'current_stock': row['current_stock'],
+            'min_stock': row['min_stock'],
+            'reorder_point': row['reorder_point'],
+            'daily_avg_30': row['avg_daily'],
+            'daily_avg_90': daily_avg_90,
+            'days_of_supply': row['days_of_supply'] if row['days_of_supply'] is not None else '无出库',
+            'health_score': row['health_score'],
+            'health_status': row['health_status'],
+            'risk_type': row['risk_type'],
+            'risk_level': row['risk_level'],
+            'ai_suggestion': row['ai_suggestion'],
+            'unit': row['unit'] or '个',
+            'stock_value': row['stock_value'] if include_prices else None,
+        })
+
+    health_data.sort(key=lambda x: ({'high': 0, 'medium': 1, 'low': 2}.get(x['risk_level'], 3), x['health_score']))
+
     critical_items = [h for h in health_data if h['risk_level'] == 'high'][:5]
     overstock_items = [h for h in health_data if h['health_status'] == 'overstock'][:5]
-    
-    prompt = f"""作为仓库管理专家，请分析以下库存健康度数据，给出专业的库存优化建议：
 
-【库存概况】共{len(health_data)}种物料有库存
+    prompt = f"""作为仓库管理专家，请分析以下库存健康度数据（范围：{report['summary']['warehouse_name']}），给出专业的库存优化建议：
+
+【库存概况】共{report['summary']['total']}种启用物料，综合健康分{report['summary']['avg_health_score']}，风险{report['summary']['critical']}种，预警{report['summary']['warning']}种
 
 【高风险物料】（需立即关注）
 """
     for i, h in enumerate(critical_items, 1):
-        prompt += f"{i}. {h['material_name']}（{h['material_code']}）：库存{h['current_stock']}，状态{h['health_status']}\n"
-    
+        prompt += f"{i}. {h['material_name']}（{h['material_code']}）：库存{h['current_stock']}，评分{h['health_score']}，状态{h['health_status']}\n"
+
     if overstock_items:
         prompt += "\n【积压风险物料】（库存周转慢）\n"
         for i, h in enumerate(overstock_items, 1):
             prompt += f"{i}. {h['material_name']}：库存{h['current_stock']}，可用{h['days_of_supply']}天\n"
-    
+
     prompt += """
 
 请生成简洁的库存优化建议（200字内），包括：
@@ -35196,7 +35334,7 @@ def ai_inventory_health():
 2. 积压物料处理建议（促销、调拨或暂停采购）
 3. 整体库存健康度评估和改进方向
 要求语言简洁实用，可直接指导库存管理决策。"""
-    
+
     try:
         ai_analysis = _ai_call_llm_chat(prompt)
         return jsonify({
@@ -35204,10 +35342,13 @@ def ai_inventory_health():
             'health_scores': health_data,
             'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考系统评分进行库存优化。',
             'summary': {
-                'total': len(health_data),
-                'critical': len([h for h in health_data if h['risk_level'] == 'high']),
-                'warning': len([h for h in health_data if h['risk_level'] == 'medium']),
-                'healthy': len([h for h in health_data if h['risk_level'] == 'low'])
+                'total': report['summary']['total'],
+                'critical': report['summary']['critical'],
+                'warning': report['summary']['warning'],
+                'healthy': report['summary']['healthy'],
+                'avg_health_score': report['summary']['avg_health_score'],
+                'warehouse_name': report['summary']['warehouse_name'],
+                'price_enabled': include_prices,
             }
         })
     except Exception as e:
@@ -36833,8 +36974,11 @@ def api_ai_business_quality_drilldown():
         if not dimension or not value:
             return jsonify({'status': 'error', 'msg': '缺少 dimension 或 value'}), 400
 
-        # 查询 AIFieldFeedback 记录
+        # 查询 AIFieldFeedback 记录：低质量下钻默认聚焦被人工修正（adopted=True）的异常样本
+        only_corrected = bool(data.get('only_corrected', True))
         query = AIFieldFeedback.query
+        if only_corrected:
+            query = query.filter(AIFieldFeedback.adopted == True)
 
         # 按维度筛选
         if dimension == 'role':
@@ -36874,6 +37018,8 @@ def api_ai_business_quality_drilldown():
             'count': len(samples),
             'dimension': dimension,
             'value': value,
+            'threshold': threshold,
+            'only_corrected': only_corrected,
         })
     except Exception as e:
         app.logger.error(f'AI-R15-F01 样本下钻失败: {e}')
@@ -37687,17 +37833,48 @@ def api_supplier_evaluation():
     # WMS-AI-GATE-001：供应商评分为规则计算——无 LLM 时 ai_analysis 自动降级为提示文案，
     # 仅保留能力门禁（防刷计费）；此前未配置 LLM 时整个统计功能被误锁。
 
+    from services.ai_report_analytics import compute_supplier_evaluation_metrics
+
+    include_prices = price_dimension_enabled()
     suppliers = Supplier.query.all()
     if not suppliers:
-        return jsonify({'status': 'success', 'evaluations': [], 'msg': '暂无供应商数据'})
+        return jsonify({'status': 'success', 'evaluations': [], 'price_enabled': include_prices, 'msg': '暂无供应商数据'})
 
     ninety_days_ago = date.today() - timedelta(days=90)
+    supplier_by_name = {(s.name or '').strip(): s.id for s in suppliers if (s.name or '').strip()}
+
+    # 预加载近 90 天已完成采购退货出库，按原采购入库单供应商或客户名称归属，统一扣减净额与计算退货率
+    return_orders = OutOrder.query.options(
+        joinedload(OutOrder.source_in_order),
+        selectinload(OutOrder.items),
+    ).filter(
+        OutOrder.status == 'completed',
+        OutOrder.business_type == '采购退货出库',
+        OutOrder.date >= ninety_days_ago,
+    ).all()
+    return_stats = {}
+    for ret_order in return_orders:
+        sid = None
+        if ret_order.source_in_order and ret_order.source_in_order.supplier_id:
+            sid = ret_order.source_in_order.supplier_id
+        elif (ret_order.customer or '').strip() in supplier_by_name:
+            sid = supplier_by_name[(ret_order.customer or '').strip()]
+        if not sid:
+            continue
+        bucket = return_stats.setdefault(sid, {'amount': 0.0, 'qty': 0.0})
+        bucket['amount'] += float(ret_order.total_amount or 0)
+        bucket['qty'] += sum(float(it.quantity or 0) for it in ret_order.items)
+
     evaluations = []
 
     for supplier in suppliers:
-        # 近90天入库单据
-        recent_orders = InOrder.query.filter(
+        # 仅统计近 90 天已完成采购入库单（排除草稿、销售退货入库与其他入库）
+        recent_orders = InOrder.query.options(
+            joinedload(InOrder.source_purchase_order),
+            selectinload(InOrder.items),
+        ).filter(
             InOrder.supplier_id == supplier.id,
+            InOrder.business_type == '采购入库',
             InOrder.date >= ninety_days_ago,
             InOrder.status == 'completed',
         ).all()
@@ -37706,47 +37883,41 @@ def api_supplier_evaluation():
         if order_count == 0:
             continue
 
-        # 交货频率（次/月）
-        days_span = max((date.today() - min(o.date for o in recent_orders)).days, 1)
-        delivery_freq = round(order_count / (days_span / 30), 1)
+        order_dates = [o.date for o in recent_orders if o.date]
+        days_span = (date.today() - min(order_dates)).days if order_dates else 30
+        gross_amount = sum(float(o.total_amount or 0) for o in recent_orders)
 
-        # 总金额
-        total_amount = sum(o.total_amount or 0 for o in recent_orders)
-
-        # 价格稳定性：同物料多次采购的价格变异系数
-        price_cv_list = []
-        price_history_cache = {}
-        for order in recent_orders:
-            for item in order.items:
-                if item.price and item.price > 0 and item.material_id:
-                    # 查该物料在该供应商的历史价格
-                    if item.material_id not in price_history_cache:
-                        hist_prices = InOrderItem.query.join(InOrder).filter(
-                            InOrder.supplier_id == supplier.id,
-                            InOrderItem.material_id == item.material_id,
-                            InOrder.status == 'completed',
-                            InOrder.date >= ninety_days_ago,
-                            InOrderItem.price > 0
-                        ).with_entities(InOrderItem.price).all()
-                        price_history_cache[item.material_id] = [p[0] for p in hist_prices if p[0] and p[0] > 0]
-                    prices = price_history_cache[item.material_id]
-                    if len(prices) >= 2:
-                        mean_p = sum(prices) / len(prices)
-                        if mean_p > 0:
-                            std_p = (sum((p - mean_p) ** 2 for p in prices) / (len(prices) - 1)) ** 0.5
-                            cv = std_p / mean_p
-                            price_cv_list.append(cv)
-
-        avg_price_cv = round(sum(price_cv_list) / len(price_cv_list), 3) if price_cv_list else 0
-        price_stability = '稳定' if avg_price_cv < 0.05 else ('波动' if avg_price_cv < 0.15 else '剧烈波动')
-
-        # 物料种类数
+        material_price_groups = {}
         material_ids = set()
+        total_in_qty = 0.0
+        on_time_count = 0
+        evaluated_po_count = 0
+
         for order in recent_orders:
+            po = order.source_purchase_order
+            if po is not None and po.expected_date and order.date:
+                evaluated_po_count += 1
+                if order.date <= po.expected_date:
+                    on_time_count += 1
             for item in order.items:
                 if item.material_id:
                     material_ids.add(item.material_id)
-        material_count = len(material_ids)
+                total_in_qty += float(item.quantity or 0)
+                if item.price and item.price > 0 and item.material_id:
+                    material_price_groups.setdefault(item.material_id, []).append(float(item.price))
+
+        ret_info = return_stats.get(supplier.id, {'amount': 0.0, 'qty': 0.0})
+        metrics = compute_supplier_evaluation_metrics(
+            order_count=order_count,
+            days_span=days_span,
+            gross_amount=gross_amount,
+            return_amount=ret_info['amount'],
+            total_in_qty=total_in_qty,
+            return_qty=ret_info['qty'],
+            on_time_count=on_time_count,
+            evaluated_po_count=evaluated_po_count,
+            material_price_groups=material_price_groups,
+        )
 
         evaluations.append({
             'supplier_id': supplier.id,
@@ -37755,32 +37926,37 @@ def api_supplier_evaluation():
             'contact': supplier.contact or '-',
             'phone': supplier.phone or '-',
             'order_count': order_count,
-            'delivery_freq': delivery_freq,
-            'total_amount': round(total_amount, 2),
-            'material_count': material_count,
-            'avg_price_cv': avg_price_cv,
-            'price_stability': price_stability,
+            'delivery_freq': metrics['delivery_freq'],
+            'gross_amount': metrics['gross_amount'] if include_prices else 0.0,
+            'return_amount': metrics['return_amount'] if include_prices else 0.0,
+            'total_amount': metrics['total_amount'] if include_prices else 0.0,
+            'return_rate': metrics['return_rate'],
+            'on_time_rate': metrics['on_time_rate'],
+            'material_count': len(material_ids),
+            'avg_price_cv': metrics['avg_price_cv'],
+            'price_cv_sample_count': metrics['price_cv_sample_count'],
+            'price_stability': metrics['price_stability'],
         })
 
-    # 按交货次数排序
     evaluations.sort(key=lambda x: x['order_count'], reverse=True)
 
-    # AI分析
-    prompt = f"""作为采购管理专家，请分析以下供应商评估数据，给出专业的供应商管理建议：
+    prompt = f"""作为采购管理专家，请分析以下供应商评估数据（近90天已完成采购入库净口径），给出专业的供应商管理建议：
 
-【供应商概况】共{len(evaluations)}家供应商在近90天有交货记录
+【供应商概况】共{len(evaluations)}家供应商在近90天有采购交货记录
 
 【供应商明细】
 """
     for i, e in enumerate(evaluations[:10], 1):
         prompt += f"{i}. {e['supplier_name']}（{e['supplier_code']}）\n"
-        prompt += f"   交货次数：{e['order_count']}次，月均{e['delivery_freq']}次\n"
-        prompt += f"   采购金额：{e['total_amount']}元，物料种类：{e['material_count']}种\n"
+        on_time_str = f"{e['on_time_rate']}%" if e['on_time_rate'] is not None else '无交期样本'
+        prompt += f"   交货次数：{e['order_count']}次，月均{e['delivery_freq']}次，准时率：{on_time_str}，退货率：{e['return_rate']}%\n"
+        amount_str = f"净采购金额：{e['total_amount']}元，" if include_prices else ''
+        prompt += f"   {amount_str}物料种类：{e['material_count']}种\n"
         prompt += f"   价格稳定性：{e['price_stability']}（变异系数{e['avg_price_cv']}）\n\n"
 
     prompt += """请生成简洁的供应商评估建议（200字内），包括：
-1. 核心供应商识别（交货频繁、金额大的供应商）
-2. 价格风险提醒（价格波动大的供应商需关注）
+1. 核心供应商识别（交货稳定、准时率高、退货率低的供应商）
+2. 价格与质量风险提醒（价格波动大或退货率高的供应商需关注）
 3. 供应商优化建议（是否需引入新供应商、淘汰表现差的）
 要求语言简洁实用，可直接指导采购决策。"""
 
@@ -37789,11 +37965,12 @@ def api_supplier_evaluation():
         return jsonify({
             'status': 'success',
             'evaluations': evaluations,
+            'price_enabled': include_prices,
             'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考数据进行评估。',
             'summary': {
                 'total': len(evaluations),
-                'total_amount': round(sum(e['total_amount'] for e in evaluations), 2),
-                'price_unstable': len([e for e in evaluations if e['price_stability'] != '稳定']),
+                'total_amount': round(sum(e['total_amount'] for e in evaluations), 2) if include_prices else 0.0,
+                'price_unstable': len([e for e in evaluations if e['price_stability'] in ('波动', '剧烈波动')]),
             }
         })
     except Exception as e:
@@ -38047,17 +38224,22 @@ def api_demand_forecast():
         return jsonify({'status': 'error', 'msg': '参数格式不正确：预测天数仅支持7、14、30，分类必须是文本'}), 400
     forecast_days = data.forecast_days
     category = data.category
-    
+    target_warehouse = _resolve_optional_ai_warehouse(data.warehouse_id)
+
+    from services.ai_report_analytics import classify_demand_forecast_action
     from services.demand_forecast_history import demand_forecast_history
 
     # PC-P1-15：过滤停用物料并按编码稳定排序，汇总仓库级库存（A11/R2）
-    materials_query = Material.query.filter(db.or_(Material.status.is_(None), Material.status != 'inactive'))
+    materials_query = Material.query.filter(
+        Material.is_active == True,
+        db.or_(Material.status.is_(None), Material.status != 'inactive'),
+    )
     if category:
         materials_query = materials_query.filter(Material.category.has(MaterialCategory.name == category))
 
     history_days = 180
     history_start = date.today() - timedelta(days=history_days)
-    history = demand_forecast_history(history_start)
+    history = demand_forecast_history(history_start, warehouse=target_warehouse)
     # 先找有实际净消耗的物料，再保留原有的 50 项预测上限。
     selected_materials = (
         materials_query.with_entities(Material.id)
@@ -38078,27 +38260,37 @@ def api_demand_forecast():
     )
     if not history_rows and materials_query.with_entities(Material.id).first() is None:
         return jsonify({'status': 'success', 'forecasts': [], 'msg': '没有符合筛选条件的启用物料，暂无法生成需求预测。'})
-    
+
     # 获取分类列表
     categories = db.session.query(MaterialCategory.name).join(
         Material, Material.category_id == MaterialCategory.id,
     ).filter(MaterialCategory.name != '').distinct().all()
     category_list = [c[0] for c in categories]
-    
-    stock_by_material = get_all_warehouses_stock_quantities() if history_rows else {}
-    
+
+    if history_rows:
+        stock_by_material = (
+            get_warehouse_stock_quantities(target_warehouse)
+            if target_warehouse is not None
+            else get_all_warehouses_stock_quantities()
+        )
+    else:
+        stock_by_material = {}
+
     forecasts = []
     daily_by_material = {}
     for material, day, quantity in history_rows:
         daily_by_material.setdefault(material, {})[day] = float(quantity)
 
+    forecast_material_ids = [material.id for material in daily_by_material.keys()]
+    sales_committed_map = _ai_sales_committed_qty_by_material(forecast_material_ids, warehouse=target_warehouse)
+    in_transit_map = get_purchase_in_transit_by_material(forecast_material_ids)
+
     for material, daily_out in daily_by_material.items():
-        
         # 计算统计指标
         days_with_out = len(daily_out)
         total_out = sum(daily_out.values())
         avg_daily = total_out / history_days if history_days > 0 else 0
-        
+
         # 标准差与同口径变异系数（PC-P1-15：分子分母均基于出库日序列 mean，避免混合口径）
         mean = 0.0
         if days_with_out >= 2:
@@ -38108,37 +38300,32 @@ def api_demand_forecast():
             std = variance ** 0.5
         else:
             std = 0
-        
+
         cv = std / mean if (days_with_out >= 2 and mean > 0) else 0
-        
-        # 需求稳定性
+
         if cv < 0.3:
             stability = '稳定'
         elif cv < 0.7:
             stability = '波动'
         else:
             stability = '剧烈波动'
-        
-        # 预测未来需求量（均值 × 天数）
+
         forecast_qty = avg_daily * forecast_days
-        
-        # 当前库存（全部启用仓库汇总，不直接依赖全局 Material.stock）
         current_stock = float(stock_by_material.get(material.id, 0) or 0)
-        
-        # 预计库存缺口
-        gap = forecast_qty - current_stock
-        
-        # 补货建议
-        if gap > 0:
-            action = '需补货'
-            urgency = '紧急' if gap > current_stock * 0.5 else '常规'
-        elif gap > -current_stock * 0.2:
-            action = '库存充足'
-            urgency = '-'
-        else:
-            action = '库存积压'
-            urgency = '-'
-        
+        sales_committed_qty = float(sales_committed_map.get(material.id, 0) or 0)
+        in_transit_qty = float(in_transit_map.get(material.id, 0) or 0)
+
+        action_info = classify_demand_forecast_action(
+            forecast_qty=forecast_qty,
+            current_stock=current_stock,
+            avg_daily=avg_daily,
+            sales_committed_qty=sales_committed_qty,
+            in_transit_qty=in_transit_qty,
+        )
+        gap = action_info['gap']
+        action = action_info['action']
+        urgency = action_info['urgency']
+
         forecasts.append({
             'material_id': material.id,
             'material_code': material.code,
@@ -38147,6 +38334,9 @@ def api_demand_forecast():
             'category': material.category.name if material.category else '-',
             'unit': material.unit.name if material.unit else '',
             'current_stock': round(current_stock, 2),
+            'sales_committed_qty': round(sales_committed_qty, 2),
+            'in_transit_qty': round(in_transit_qty, 2),
+            'net_available': action_info['net_available'],
             'history_days': history_days,
             'total_out': round(total_out, 2),
             'avg_daily': round(avg_daily, 2),

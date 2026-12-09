@@ -403,16 +403,26 @@ def compare_versions(
     current_snapshot = compute_business_quality(current_samples, filter_=filter_, now=timestamp)
     baseline_snapshot = compute_business_quality(baseline_samples, filter_=filter_, now=timestamp)
 
+    try:
+        from app.services.ai_report_analytics import evaluate_quality_metric_regression
+    except ImportError:
+        from services.ai_report_analytics import evaluate_quality_metric_regression
+
     deltas: dict[str, float] = {}
     regressions: list[str] = []
     for metric in ALL_METRICS:
-        cur_rate = current_snapshot.metrics[metric].rate
-        base_rate = baseline_snapshot.metrics[metric].rate
-        delta = cur_rate - base_rate
+        cur_item = current_snapshot.metrics[metric]
+        base_item = baseline_snapshot.metrics[metric]
+        delta, is_regression = evaluate_quality_metric_regression(
+            metric,
+            base_item.rate,
+            cur_item.rate,
+            base_item.denominator,
+            cur_item.denominator,
+            threshold=regression_threshold,
+        )
         deltas[metric] = delta
-        # 修正越少越好；其他指标越高越好。delta 保留原始差值用于复算。
-        degradation = delta if metric == METRIC_HUMAN_CORRECTION_RATE else -delta
-        if degradation > regression_threshold + 1e-9:
+        if is_regression:
             regressions.append(metric)
 
     return VersionComparison(

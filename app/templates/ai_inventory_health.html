@@ -34,11 +34,22 @@
                 <option value="healthy" {% if risk == 'healthy' %}selected{% endif %}>仅健康(≥80)</option>
             </select>
         </div>
+        {% if warehouses %}
+        <div class="col-6 col-md-2">
+            <label class="form-label small text-muted mb-1" for="warehouseInput">仓库范围</label>
+            <select class="form-select form-select-sm" id="warehouseInput" name="warehouse_id">
+                <option value="">全部仓库</option>
+                {% for wh in warehouses %}
+                <option value="{{ wh.id }}" {% if selected_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
         <div class="col-6 col-md-2">
             <button class="btn btn-primary btn-sm w-100" type="submit">刷新分析</button>
         </div>
         <div class="col-6 col-md-2">
-            <a class="btn btn-outline-success btn-sm w-100" href="{{ url_for('ai_inventory_health_page', days=report.summary.days, risk=risk, export='csv') }}">导出CSV</a>
+            <a class="btn btn-outline-success btn-sm w-100" href="{{ url_for('ai_inventory_health_page', days=report.summary.days, risk=risk, warehouse_id=selected_warehouse_id or '', export='csv') }}">导出CSV</a>
         </div>
     </form>
 
@@ -71,13 +82,13 @@
         <div class="col-6 col-md-2">
             <div class="border rounded p-2 h-100">
                 <div class="text-muted small">积压金额</div>
-                <div class="h5 mb-0">¥{{ '%.2f'|format(report.summary.overstock_value) }}</div>
+                <div class="h5 mb-0">{% if price_enabled|default(true) %}¥{{ '%.2f'|format(report.summary.overstock_value) }}{% else %}-{% endif %}</div>
             </div>
         </div>
         <div class="col-6 col-md-2">
             <div class="border rounded p-2 h-100">
                 <div class="text-muted small">呆滞金额</div>
-                <div class="h5 mb-0">¥{{ '%.2f'|format(report.summary.stagnant_value) }}</div>
+                <div class="h5 mb-0">{% if price_enabled|default(true) %}¥{{ '%.2f'|format(report.summary.stagnant_value) }}{% else %}-{% endif %}</div>
             </div>
         </div>
     </div>

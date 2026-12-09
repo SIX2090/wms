@@ -215,6 +215,7 @@ def validate_document_json_input():
 class ForecastInput(BaseModel):
     forecast_days: StrictInt = 30
     category: StrictStr = Field('', max_length=100)
+    warehouse_id: int | None = None
 
     @field_validator('forecast_days')
     @classmethod
@@ -222,6 +223,17 @@ class ForecastInput(BaseModel):
         if value not in (7, 14, 30):
             raise ValueError('Unsupported period')
         return value
+
+    @field_validator('warehouse_id', mode='before')
+    @classmethod
+    def optional_warehouse_id(cls, value):
+        if value is None or value in ('', 'None', 'null'):
+            return None
+        if type(value) is int and 0 < value < 2**63:
+            return value
+        if isinstance(value, str) and value.isdecimal() and 0 < int(value) < 2**63:
+            return int(value)
+        raise ValueError('Positive warehouse_id required')
 
 
 class CheckCompleteInput(BaseModel):

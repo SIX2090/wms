@@ -12,7 +12,7 @@
             <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('purchase_request_list') }}">采购申请</a>
             <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('purchase_order_list') }}">采购订单</a>
             <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ai_replenishment_page') }}">补货建议（安全库存）</a>
-            <a class="btn btn-success btn-sm" href="{{ url_for('ai_replenishment_smart_page', days=request.args.get('days', 30), coverage_days=request.args.get('coverage_days', 30), risk=request.args.get('risk', 'action'), export='csv') }}">
+            <a class="btn btn-success btn-sm" href="{{ url_for('ai_replenishment_smart_page', days=request.args.get('days', 30), coverage_days=request.args.get('coverage_days', 30), risk=request.args.get('risk', 'action'), warehouse_id=selected_warehouse_id or '', export='csv') }}">
                 <i class="bi bi-download"></i> 导出CSV
             </a>
         </div>
@@ -43,6 +43,17 @@
                 <option value="all" {% if risk == 'all' %}selected{% endif %}>全部物料</option>
             </select>
         </div>
+        {% if warehouses %}
+        <div class="col-6 col-md-2">
+            <label class="form-label small text-muted mb-1" for="warehouseInput">仓库范围</label>
+            <select class="form-select form-select-sm" id="warehouseInput" name="warehouse_id">
+                <option value="">全部仓库</option>
+                {% for wh in warehouses %}
+                <option value="{{ wh.id }}" {% if selected_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
         <div class="col-6 col-md-2">
             <button class="btn btn-primary btn-sm w-100" type="submit">刷新分析</button>
         </div>
@@ -56,7 +67,7 @@
             ('立即处理', report.summary.critical),
             ('高风险', report.summary.high),
             ('中风险物料数', report.summary.medium),
-            ('建议金额', '%.2f'|format(report.summary.suggested_amount))
+            ('建议金额', ('%.2f'|format(report.summary.suggested_amount)) if price_enabled|default(true) else '-')
         ] %}
         <div class="col-6 col-md-2">
             <div class="border rounded p-2 h-100">

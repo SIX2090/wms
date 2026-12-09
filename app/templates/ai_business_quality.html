@@ -250,15 +250,18 @@ function renderMetricsCards(metrics) {
         'duplicate_interception_rate'
     ];
     
+    const lowerBetterMetrics = new Set(['human_correction_rate', 'duplicate_interception_rate']);
     let html = '';
     for (const key of metricOrder) {
         const m = metrics[key];
         if (!m) continue;
         const rate = (m.rate * 100).toFixed(2);
-        const qualityRate = key === 'human_correction_rate' ? 1 - m.rate : m.rate;
-        const color = qualityRate >= 0.8 ? 'success' : qualityRate >= 0.6 ? 'warning' : 'danger';
+        const hasSample = (m.denominator || 0) > 0;
+        const qualityRate = lowerBetterMetrics.has(key) ? 1 - m.rate : m.rate;
+        const color = !hasSample ? 'secondary' : (qualityRate >= 0.8 ? 'success' : qualityRate >= 0.6 ? 'warning' : 'danger');
         const textClass = `text-${color}`;
         const bgClass = `bg-${color}`;
+        const badgeText = hasSample ? m.label : (String(m.label || '') + '（无样本）');
         html += `
             <div class="col-6 col-md-3 col-xl">
                 <div class="card h-100">
@@ -266,7 +269,7 @@ function renderMetricsCards(metrics) {
                         <div class="text-muted small">${escapeHtml(m.label)}</div>
                         <div class="h4 mb-1 ${textClass}">${rate}%</div>
                         <div class="text-muted small">${m.numerator} / ${m.denominator}</div>
-                        <div class="mt-1"><span class="badge ${bgClass}">${escapeHtml(m.label)}</span></div>
+                        <div class="mt-1"><span class="badge ${bgClass}">${escapeHtml(badgeText)}</span></div>
                     </div>
                 </div>
             </div>
@@ -309,9 +312,10 @@ function renderLowQualitySamples(snapshot) {
     let html = '';
     const threshold = 0.6;
     
+    const lowerBetterMetrics = new Set(['human_correction_rate', 'duplicate_interception_rate']);
     for (const [dim, values] of Object.entries(snapshot.by_dimension)) {
         for (const [value, metrics] of Object.entries(values)) {
-            const avgRate = Object.entries(metrics).reduce((a, [key, value]) => a + (key === 'human_correction_rate' ? 1 - value : value), 0) / Object.keys(metrics).length;
+            const avgRate = Object.entries(metrics).reduce((a, [key, val]) => a + (lowerBetterMetrics.has(key) ? 1 - val : val), 0) / Object.keys(metrics).length;
             if (avgRate < threshold) {
                 html += `<tr>
                     <td>${escapeHtml(dim)}-${escapeHtml(value)}</td>
@@ -462,14 +466,17 @@ function renderVersionComparison(comparison) {
                 <tbody>
     `;
     
+    const lowerBetterMetrics = new Set(['human_correction_rate', 'duplicate_interception_rate']);
     for (const [metric, delta] of Object.entries(comparison.deltas)) {
         const baseline = comparison.baseline_metrics[metric];
         const current = comparison.current_metrics[metric];
         const isRegression = comparison.regressions.includes(metric);
+        const hasSamples = (baseline.denominator || 0) > 0 && (current.denominator || 0) > 0;
         const deltaStr = (delta * 100).toFixed(2);
-        const isImprovement = metric === 'human_correction_rate' ? delta < 0 : delta > 0;
-        const color = isRegression ? 'danger' : isImprovement ? 'success' : 'secondary';
-        const status = isRegression ? '<span class="badge bg-danger">回归</span>' : 
+        const isImprovement = hasSamples && (lowerBetterMetrics.has(metric) ? delta < 0 : delta > 0);
+        const color = !hasSamples ? 'secondary' : (isRegression ? 'danger' : isImprovement ? 'success' : 'secondary');
+        const status = !hasSamples ? '<span class="badge bg-secondary">无样本</span>' :
+                       isRegression ? '<span class="badge bg-danger">回归</span>' : 
                        isImprovement ? '<span class="badge bg-success">提升</span>' :
                        '<span class="badge bg-secondary">持平</span>';
         

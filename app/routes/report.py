@@ -202,8 +202,12 @@ def register_report_routes(app):
     @require_role('admin', 'warehouse', 'purchase', 'sales', 'production')
     def report_dashboard_ai_insights():
         from app import (ReportFilterError, _ai_call_llm_chat, _ai_llm_configured, api_error,
-                         build_report_dashboard_context, price_dimension_enabled,
+                         build_report_dashboard_context, get_system_setting, price_dimension_enabled,
                          resolve_request_warehouse)
+        from flask_login import current_user
+        rollout_mode = (get_system_setting('ai_feature_rollout_mode', 'all') or 'all').strip().lower()
+        if rollout_mode == 'off' and getattr(current_user, 'role', '') != 'admin':
+            return api_error('当前系统已关闭 AI 分析功能，请联系管理员', 403)
         warehouse, warehouse_error = resolve_request_warehouse(request.args)
         if warehouse is None:
             return api_error(warehouse_error or '请选择仓库', 400)
@@ -218,12 +222,14 @@ def register_report_routes(app):
             return '无法计算' if rate is None else f'{rate:+.1f}%'
 
         include_prices = price_dimension_enabled()
+        low_stock_line = f"- 本仓低库存预警：{stats.get('low_stock_count', 0)} 种\n"
         if include_prices:
             core_metrics = (
                 f"- 本月入库金额：{stats['month_in_amount']:.2f} 元，共 {stats['month_in_count']} 笔单据\n"
                 f"- 本月领料金额：{stats['month_out_amount']:.2f} 元，共 {stats['month_out_count']} 笔单据\n"
                 f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料\n"
-                f"- 库存金额：{stats['stock_value']:.2f} 元\n\n"
+                f"- 库存金额：{stats['stock_value']:.2f} 元\n"
+                f"{low_stock_line}\n"
                 f"【环比分析】\n"
                 f"- 入库金额环比：{_format_rate(stats['in_amount_mom'])}（上月 {stats['last_month_in_amount']:.2f} 元）\n"
                 f"- 领料金额环比：{_format_rate(stats['out_amount_mom'])}（上月 {stats['last_month_out_amount']:.2f} 元）"
@@ -232,7 +238,8 @@ def register_report_routes(app):
             core_metrics = (
                 f"- 本月入库单据：{stats['month_in_count']} 笔（上月 {stats['last_month_in_count']} 笔）\n"
                 f"- 本月领料单据：{stats['month_out_count']} 笔（上月 {stats['last_month_out_count']} 笔）\n"
-                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料\n\n"
+                f"- 库存总量：{stats['stock_by_unit']}，共 {stats['material_count']} 种物料\n"
+                f"{low_stock_line}\n"
                 f"【环比分析】\n"
                 f"- 入库单据环比：{_format_rate(stats['in_count_mom'])}（上月 {stats['last_month_in_count']} 笔）\n"
                 f"- 领料单据环比：{_format_rate(stats['out_count_mom'])}（上月 {stats['last_month_out_count']} 笔）\n"
