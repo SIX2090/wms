@@ -726,3 +726,12 @@
 - 回归：新增 `tests/test_work_order_batch2_20261209.py`（Part A1 全 6 个新增服务函数 A9 独立单测、Part A2 独立「生产管理」菜单角色隔离/CSP Hash 与零裸 fetch 契约、Part B `_IS_LINUX_ISOLATED` 端到端全闭环及反提交/结案拦截集成测试）；本地通过 `py_compile`、Jinja2 模板语法校验、`pytest --noconftest`（含批 2、批 1、报表更名、`test_inventory_truth_line_refs`、前端与导航契约）、`scripts/lint_no_raw_post_fetch.py`、R8 文件备份法回退演练及 `scripts/lint_wms_rules.py --staged`（0 违规）；完整端到端集成测试交由目标 SHA 远程 CI 验收。
 - 生效确认：待确认（待推送目标 SHA 验收 `WMS CI`、`WMS AI Verification` 全绿；与批 1 一并包含新增表与扩展列，后续生产上线前须先停服备份并执行 `scripts/upgrade_schema.py` 显式升级后再重启服务）。
 - 收口补充（`2026.12.161`）：① `app/models/documents.py` 在 `WorkOrder.requisitions` 与 `WorkOrder.in_orders` 补齐 `backref=db.backref('work_order' / 'source_work_order', lazy='select')`，修复 `_build_requisition_variance_report` 调用 `joinedload(ProductionRequisition.work_order)` 引发 500 错误；② 清理 `app/routes/in_order.py::delete_in_order` 误插入的同步检查，并将 `in_order.py`、`requisition.py`、`mobile.py` 中的 `from services.work_order_sync import ...` 收进 `work_order_id`/`source_work_order_id` 非空判断分支内按需导入，零改动兼容全部 5 个 AST 孤立沙箱子进程测试；③ `tests/test_work_order_batch2_20261209.py` 补充模型反向关系离线断言。
+
+
+### BUG-2026-12-10-001: 生产工单与轻 MRP（批 3）——轻 MRP 批次算料引擎、结果模型与三类草稿下推闭环
+
+- 审计编号：MO-MRP-BATCH3。既有 WMS 仅具备单仓手工安全库存预警（不展开 BOM、不扣半成品现存、无法生成工单/委外草稿），缺乏面向制造厂的物料需求计划（MRP/LRP）能力。
+- 根因：以台湾鼎捷「易飞 ERP」批次需求计划（LRP）为业务样板，建立零耦合逐阶低层码净需求递推底座，把销售订单、生产工单、现存、已分配占用、在途供给与多级 BOM 串联为可审计、可追溯、可分批下推草稿的轻 MRP 工作台；新增引用物料表同步登记 `MATERIAL_MERGE_REF_TABLES`，严格保持单据草稿铁律与 R2 多仓隔离。
+- 修复：① `app/models/documents.py` 与 `app/app.py` 新增 `MrpRun`、`MrpRunItem` 数据模型、`MRP` 单号序列，并将 `mrp_run_item` 纳入 `MATERIAL_MERGE_REF_TABLES`；② 新建零耦合纯函数引擎 `app/services/mrp_engine.py`（`compute_mrp_low_level_codes`、`run_mrp_calculation`、`validate_mrp_push_items`、`compute_mrp_run_status`），实现低层码汇聚、半成品现存抵扣不重复展开子件、负库存缺口吸收、BOM 环路/最大层深拦截、提前期倒排与需求溯源；③ 新建路由 `app/routes/mrp.py` 与前端模板 `mrp_workbench.html`、`mrp_detail.html`、`base.html` 菜单入口，支持按销售订单/工单/全量去重混合/手工试算 4 种范围算料、分批勾选下推采购申请/生产工单/委外订单草稿、Excel 导出（带 `price_dimension_enabled` 脱敏）与未下推批次删除。改动涉及模板，**生产需重新打包重启 WMS 服务并执行 `upgrade_schema.py` 升级两张新表后生效**。版本号递增至 `2026.12.163`。
+- 验证：新增 `tests/test_mrp_batch3_20261210.py`（Part A1 纯函数 A9 单测、Part A2 菜单/CSP/模板/ORM/`schema_upgrade` 离线契约、Part B `_IS_LINUX_ISOLATED` 端到端集成测试）；本地通过 `py_compile`、Jinja2 模板语法校验、`pytest --noconftest`、R8 文件备份法回退演练及 `scripts/lint_wms_rules.py --staged`（0 违规）；完整应用与 Part B 集成测试交由目标 SHA 远程 CI 验收。
+- 生效确认：待确认（待推送目标 SHA 验收 `WMS CI`、`WMS AI Verification` 全绿后，连同 `94995ef3c` 菜单顺序一并备份升级生产上线）。

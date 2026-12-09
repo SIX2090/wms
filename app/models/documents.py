@@ -26,6 +26,8 @@ __all__ = [
     'InventoryCheckItem',
     'InventoryCheckScan',
     'InventoryCheckScanItem',
+    'MrpRun',
+    'MrpRunItem',
     'OpeningStock',
     'OpeningStockDoc',
     'OperationLog',
@@ -1153,6 +1155,76 @@ class WorkOrderMaterial(db.Model):
     unit = db.relationship('Unit', foreign_keys=[unit_id])
 
 
+class MrpRun(db.Model):
+    """轻 MRP（LRP）算料运行主表。"""
+    __tablename__ = 'mrp_run'
+    __table_args__ = (
+        db.Index('idx_mrp_run_no', 'run_no'),
+        db.Index('idx_mrp_run_created', 'created_at'),
+        db.Index('idx_mrp_run_status', 'status'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    run_no = db.Column(db.String(50), unique=True, nullable=False)
+    scope_type = db.Column(db.String(20), nullable=False, default='sales_order')
+    source_ids_json = db.Column(db.Text, nullable=True)
+    warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'), nullable=True)
+    include_in_transit = db.Column(db.Boolean, nullable=False, default=True)
+    include_safety_stock = db.Column(db.Boolean, nullable=False, default=False)
+    include_allocations = db.Column(db.Boolean, nullable=False, default=True)
+    status = db.Column(db.String(20), nullable=False, default='computed')
+    total_material_count = db.Column(db.Integer, nullable=False, default=0)
+    shortage_count = db.Column(db.Integer, nullable=False, default=0)
+    cycle_warning = db.Column(db.Boolean, nullable=False, default=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    remark = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    warehouse = db.relationship('Warehouse', foreign_keys=[warehouse_id])
+    operator = db.relationship('User', foreign_keys=[operator_id])
+    items = db.relationship(
+        'MrpRunItem',
+        backref='mrp_run',
+        cascade='all, delete-orphan',
+        order_by='MrpRunItem.bom_level, MrpRunItem.id',
+    )
+
+
+class MrpRunItem(db.Model):
+    """轻 MRP（LRP）算料结果明细行。"""
+    __tablename__ = 'mrp_run_item'
+    __table_args__ = (
+        db.Index('idx_mrp_item_run', 'mrp_run_id'),
+        db.Index('idx_mrp_item_material', 'material_id'),
+        db.Index('idx_mrp_item_supply', 'supply_type'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    mrp_run_id = db.Column(db.Integer, db.ForeignKey('mrp_run.id'), nullable=False)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
+    unit_id = db.Column(db.Integer, db.ForeignKey('unit.id'), nullable=True)
+    bom_level = db.Column(db.Integer, nullable=False, default=0)
+    supply_type = db.Column(db.String(20), nullable=False, default='purchase')
+    gross_requirement = db.Column(db.Float, nullable=False, default=0.0)
+    on_hand_qty = db.Column(db.Float, nullable=False, default=0.0)
+    allocated_qty = db.Column(db.Float, nullable=False, default=0.0)
+    in_transit_qty = db.Column(db.Float, nullable=False, default=0.0)
+    safety_stock_qty = db.Column(db.Float, nullable=False, default=0.0)
+    net_requirement = db.Column(db.Float, nullable=False, default=0.0)
+    suggested_qty = db.Column(db.Float, nullable=False, default=0.0)
+    required_date = db.Column(db.Date, nullable=True)
+    suggested_order_date = db.Column(db.Date, nullable=True)
+    pushed_doc_type = db.Column(db.String(30), nullable=True)
+    pushed_doc_id = db.Column(db.Integer, nullable=True)
+    pushed_doc_no = db.Column(db.String(50), nullable=True)
+    pushed_qty = db.Column(db.Float, nullable=False, default=0.0)
+    source_breakdown_json = db.Column(db.Text, nullable=True)
+    remark = db.Column(db.String(200), nullable=True)
+
+    material = db.relationship('Material', foreign_keys=[material_id])
+    unit = db.relationship('Unit', foreign_keys=[unit_id])
+
+
 @event.listens_for(Session, 'before_flush')
 def retain_document_sequences(session, flush_context, instances):
     """Keep allocated/imported numbers after edits or deletion, in the same transaction."""
@@ -1175,6 +1247,7 @@ def retain_document_sequences(session, flush_context, instances):
         (AdjustmentOrder, 'adjustment_no', ('ADJ',)),
         (OpeningStockDoc, 'doc_no', ('QS',)),
         (WorkOrder, 'work_order_no', ('WO',)),
+        (MrpRun, 'run_no', ('MRP',)),
     )
     for record in session.new.union(session.dirty).union(session.deleted):
         for model, field, prefixes in families:

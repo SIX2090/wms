@@ -1,0 +1,356 @@
+{% extends "base.html" %}
+{% set can_run_mrp = current_user.role in ['admin', 'warehouse', 'production'] %}
+{% block title %}轻 MRP（LRP）物料需求计划工作台{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_run_mrp %} wms-read-only-actionbar{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="page-header mb-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <h2 class="mb-1"><i class="bi bi-cpu"></i> 轻 MRP（LRP）物料需求计划工作台</h2>
+        <div class="text-muted small">按低层码逐阶递推净需求：成品现存/在制先抵扣，仅净缺口按 BOM 展开子件；下推全量生成草稿/待审单据</div>
+      </div>
+      <div class="d-flex gap-2">
+        <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
+      </div>
+    </div>
+  </div>
+
+  {% if can_run_mrp %}
+  <div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <strong><i class="bi bi-play-circle"></i> 发起新的批次算料</strong>
+      <span class="text-muted small">净缺口 = 毛需求 + 已分配占用 + 安全库存 - 现存量 - 在途供给</span>
+    </div>
+    <div class="card-body">
+      <div class="row g-3 mb-3">
+        <div class="col-md-4">
+          <label class="form-label small fw-bold">需求来源范围</label>
+          <div class="btn-group w-100" role="group">
+            <input type="radio" class="btn-check" name="mrpScope" id="scopeSales" value="sales_order" checked onchange="toggleMrpScope()">
+            <label class="btn btn-outline-primary btn-sm" for="scopeSales">按销售订单</label>
+            <input type="radio" class="btn-check" name="mrpScope" id="scopeWork" value="work_order" onchange="toggleMrpScope()">
+            <label class="btn btn-outline-primary btn-sm" for="scopeWork">按生产工单</label>
+            <input type="radio" class="btn-check" name="mrpScope" id="scopeMixed" value="mixed" onchange="toggleMrpScope()">
+            <label class="btn btn-outline-primary btn-sm" for="scopeMixed">全量在手需求</label>
+            <input type="radio" class="btn-check" name="mrpScope" id="scopeManual" value="manual" onchange="toggleMrpScope()">
+            <label class="btn btn-outline-primary btn-sm" for="scopeManual">手工试算</label>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-bold">库存核算仓库</label>
+          <select id="mrpWarehouseId" class="form-select form-select-sm">
+            <option value="">全部仓库（汇总现存与占用）</option>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}">{{ wh.name }}（{{ wh.code }}）</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label small fw-bold">算料口径开关</label>
+          <div class="d-flex flex-wrap gap-3 pt-1">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="mrpIncludeInTransit" checked>
+              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（PO/PR/在制/委外）</label>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="mrpIncludeAllocations" checked>
+              <label class="form-check-label small" for="mrpIncludeAllocations">扣除未纳入源的已分配占用</label>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="mrpIncludeSafetyStock">
+              <label class="form-check-label small" for="mrpIncludeSafetyStock">补齐安全库存</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="panelSalesOrder" class="mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small fw-bold">选择已确认待发货销售订单（{{ sales_orders|length }} 张可选）</span>
+          <div class="btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选</button>
+            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', false)">清空</button>
+          </div>
+        </div>
+        <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr><th style="width:40px;">选</th><th>销售单号</th><th>客户</th><th>仓库</th><th>交期</th><th>明细数</th></tr>
+            </thead>
+            <tbody>
+              {% for so in sales_orders %}
+              <tr>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-so-chk" value="{{ so.id }}"></td>
+                <td><a href="{{ url_for('sales_order_detail', id=so.id) }}" target="_blank" rel="noopener">{{ so.order_no }}</a></td>
+                <td>{{ so.customer.name if so.customer else '-' }}</td>
+                <td>{{ so.warehouse or '-' }}</td>
+                <td>{{ so.delivery_date.strftime('%Y-%m-%d') if so.delivery_date else '-' }}</td>
+                <td>{{ so.items|length }} 行</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="text-center text-muted py-3">暂无已确认待发货销售订单</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="panelWorkOrder" class="mb-3 d-none">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small fw-bold">选择未结案生产工单（{{ work_orders|length }} 张可选）</span>
+          <div class="btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选</button>
+            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', false)">清空</button>
+          </div>
+        </div>
+        <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr><th style="width:40px;">选</th><th>工单号</th><th>成品物料</th><th>计划/已完工</th><th>发料仓</th><th>计划完工日</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              {% for wo in work_orders %}
+              <tr>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-wo-chk" value="{{ wo.id }}"></td>
+                <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
+                <td>{{ wo.material.code if wo.material else '' }} · {{ wo.material.name if wo.material else '' }}</td>
+                <td>{{ wo.planned_quantity|quantity }} / {{ (wo.completed_quantity or 0)|quantity }}</td>
+                <td>{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }}</td>
+                <td>{{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}</td>
+                <td>{{ wo.status }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="7" class="text-center text-muted py-3">暂无未结案生产工单</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="panelMixed" class="mb-3 d-none">
+        <div class="alert alert-info py-2 small mb-0">
+          <i class="bi bi-info-circle"></i> 将自动合并所选仓库（或全仓）下的全部已确认待发销售订单与未结案生产工单；对已关联销售订单的在制工单自动去重扣除，避免双重算料。
+        </div>
+      </div>
+
+      <div id="panelManual" class="mb-3 d-none">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small fw-bold">手工试算需求清单</span>
+          <button type="button" class="btn btn-outline-primary btn-sm" onclick="addManualRow()"><i class="bi bi-plus"></i> 添加一行</button>
+        </div>
+        <table class="table table-sm table-bordered align-middle mb-0">
+          <thead class="table-light">
+            <tr><th>物料</th><th style="width:160px;">需求数量</th><th style="width:180px;">需求日期</th><th style="width:70px;">操作</th></tr>
+          </thead>
+          <tbody id="manualDemandBody"></tbody>
+        </table>
+      </div>
+
+      <div class="row g-2 align-items-end">
+        <div class="col-md-9">
+          <label class="form-label small">算料备注（选填）</label>
+          <input id="mrpRunRemark" type="text" class="form-control form-control-sm" maxlength="500" placeholder="例如：本周客户急单排产算料">
+        </div>
+        <div class="col-md-3 d-grid">
+          <button type="button" id="btnRunMrp" class="btn btn-primary btn-sm" onclick="submitMrpRun()">
+            <i class="bi bi-cpu"></i> 开始轻 MRP 算料
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-header"><strong><i class="bi bi-clock-history"></i> 历史算料批次</strong></div>
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>算料批号</th>
+            <th>需求范围</th>
+            <th>仓库范围</th>
+            <th>参算物料 / 净缺口项</th>
+            <th>口径</th>
+            <th>状态</th>
+            <th>操作人</th>
+            <th>计算时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in runs_page.items %}
+          <tr>
+            <td>
+              <a href="{{ url_for('mrp_detail', id=r.id) }}" class="fw-bold">{{ r.run_no }}</a>
+              {% if r.cycle_warning %}<span class="badge bg-danger ms-1">BOM环路警示</span>{% endif %}
+            </td>
+            <td>{{ scope_labels.get(r.scope_type, r.scope_type) }}</td>
+            <td>{{ r.warehouse.name if r.warehouse else '全部仓库' }}</td>
+            <td>
+              {{ r.total_material_count }} 项 /
+              <span class="{{ 'text-danger fw-bold' if r.shortage_count > 0 else 'text-success' }}">{{ r.shortage_count }} 项缺料</span>
+            </td>
+            <td class="small text-muted">
+              {% if r.include_in_transit %}扣在途 {% endif %}
+              {% if r.include_allocations %}扣占用 {% endif %}
+              {% if r.include_safety_stock %}含安全库存{% endif %}
+            </td>
+            <td>
+              <span class="badge {{ 'bg-success' if r.status == 'pushed' else ('bg-warning text-dark' if r.status == 'partial_pushed' else 'bg-secondary') }}">
+                {{ status_labels.get(r.status, r.status) }}
+              </span>
+            </td>
+            <td>{{ r.operator.username if r.operator else '-' }}</td>
+            <td class="small">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '-' }}</td>
+            <td>
+              <a href="{{ url_for('mrp_detail', id=r.id) }}" class="btn btn-outline-primary btn-sm py-0">详情</a>
+              <a href="{{ url_for('mrp_export', id=r.id) }}" class="btn btn-outline-secondary btn-sm py-0">导出</a>
+              {% if can_run_mrp and r.status == 'computed' %}
+              <button type="button" class="btn btn-outline-danger btn-sm py-0" onclick="deleteMrpRun({{ r.id }}, '{{ r.run_no }}')">删除</button>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="9" class="text-center text-muted py-4">暂无轻 MRP 算料记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if runs_page.pages > 1 %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+      <span class="small text-muted">第 {{ runs_page.page }} / {{ runs_page.pages }} 页（共 {{ runs_page.total }} 条）</span>
+      <div class="btn-group btn-group-sm">
+        {% if runs_page.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('mrp_workbench', page=runs_page.prev_num) }}">上一页</a>{% endif %}
+        {% if runs_page.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('mrp_workbench', page=runs_page.next_num) }}">下一页</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<template id="manualMaterialOptions">
+  <option value="">请选择物料...</option>
+  {% for m in materials %}
+  <option value="{{ m.id }}">{{ m.code }} - {{ m.name }}{% if m.spec %} ({{ m.spec }}){% endif %}</option>
+  {% endfor %}
+</template>
+
+<script>
+function toggleMrpScope() {
+  const val = document.querySelector('input[name="mrpScope"]:checked')?.value || 'sales_order';
+  document.getElementById('panelSalesOrder')?.classList.toggle('d-none', val !== 'sales_order');
+  document.getElementById('panelWorkOrder')?.classList.toggle('d-none', val !== 'work_order');
+  document.getElementById('panelMixed')?.classList.toggle('d-none', val !== 'mixed');
+  document.getElementById('panelManual')?.classList.toggle('d-none', val !== 'manual');
+  if (val === 'manual' && document.getElementById('manualDemandBody')?.children.length === 0) {
+    addManualRow();
+  }
+}
+function selectAllBoxes(sel, checked) {
+  document.querySelectorAll(sel).forEach(function(cb) { cb.checked = checked; });
+}
+function addManualRow() {
+  const tbody = document.getElementById('manualDemandBody');
+  const tpl = document.getElementById('manualMaterialOptions');
+  if (!tbody || !tpl) return;
+  const tr = document.createElement('tr');
+
+  const tdMat = document.createElement('td');
+  const sel = document.createElement('select');
+  sel.className = 'form-select form-select-sm manual-mat';
+  sel.appendChild(tpl.content.cloneNode(true));
+  tdMat.appendChild(sel);
+
+  const tdQty = document.createElement('td');
+  const inpQty = document.createElement('input');
+  inpQty.type = 'number';
+  inpQty.min = '0.0001';
+  inpQty.step = 'any';
+  inpQty.className = 'form-control form-control-sm manual-qty';
+  inpQty.placeholder = '需求数量';
+  tdQty.appendChild(inpQty);
+
+  const tdDate = document.createElement('td');
+  const inpDate = document.createElement('input');
+  inpDate.type = 'date';
+  inpDate.className = 'form-control form-control-sm manual-date';
+  tdDate.appendChild(inpDate);
+
+  const tdAct = document.createElement('td');
+  tdAct.className = 'text-center';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-outline-danger btn-sm py-0';
+  btn.textContent = '移除';
+  btn.onclick = function() { tr.remove(); };
+  tdAct.appendChild(btn);
+
+  tr.appendChild(tdMat);
+  tr.appendChild(tdQty);
+  tr.appendChild(tdDate);
+  tr.appendChild(tdAct);
+  tbody.appendChild(tr);
+}
+function submitMrpRun() {
+  const scope = document.querySelector('input[name="mrpScope"]:checked')?.value || 'sales_order';
+  const whVal = document.getElementById('mrpWarehouseId')?.value || '';
+  const payload = {
+    scope_type: scope,
+    warehouse_id: whVal ? Number(whVal) : null,
+    include_in_transit: Boolean(document.getElementById('mrpIncludeInTransit')?.checked),
+    include_allocations: Boolean(document.getElementById('mrpIncludeAllocations')?.checked),
+    include_safety_stock: Boolean(document.getElementById('mrpIncludeSafetyStock')?.checked),
+    remark: (document.getElementById('mrpRunRemark')?.value || '').trim(),
+    sales_order_ids: [],
+    work_order_ids: [],
+    manual_items: []
+  };
+  if (scope === 'sales_order') {
+    document.querySelectorAll('.mrp-so-chk:checked').forEach(function(cb) {
+      payload.sales_order_ids.push(Number(cb.value));
+    });
+  } else if (scope === 'work_order') {
+    document.querySelectorAll('.mrp-wo-chk:checked').forEach(function(cb) {
+      payload.work_order_ids.push(Number(cb.value));
+    });
+  } else if (scope === 'manual') {
+    document.querySelectorAll('#manualDemandBody tr').forEach(function(tr) {
+      const mid = Number(tr.querySelector('.manual-mat')?.value || 0);
+      const qty = Number(tr.querySelector('.manual-qty')?.value || 0);
+      const reqDate = tr.querySelector('.manual-date')?.value || null;
+      if (mid > 0 && qty > 0) {
+        payload.manual_items.push({ material_id: mid, quantity: qty, required_date: reqDate });
+      }
+    });
+  }
+  const btn = document.getElementById('btnRunMrp');
+  if (btn) btn.disabled = true;
+  WMS.api.postRaw('{{ url_for("mrp_run_create") }}', payload).then(function(res) {
+    if (btn) btn.disabled = false;
+    if (res && res.status === 'success') {
+      showToast(res.msg || '算料完成', 'success');
+      if (res.detail_url) location.href = res.detail_url;
+      else location.reload();
+    } else {
+      showToast((res && res.msg) || '算料失败', 'danger', 4500);
+    }
+  });
+}
+function deleteMrpRun(id, runNo) {
+  wmsConfirm('确认删除未下推的算料批次 ' + runNo + '？', function(ok) {
+    if (!ok) return;
+    WMS.api.postRaw('/mrp/' + id + '/delete', {}).then(function(res) {
+      if (res && res.status === 'success') {
+        showToast(res.msg || '已删除', 'success');
+        location.reload();
+      } else {
+        showToast((res && res.msg) || '删除失败', 'danger', 4000);
+      }
+    });
+  });
+}
+</script>
+{% endblock %}

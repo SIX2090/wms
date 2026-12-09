@@ -108,6 +108,8 @@ from routes.subcontract import register_subcontract_routes
 from routes.bom import register_bom_routes
 # 生产工单（work_order）域路由注册函数（register-on-app 模式）。
 from routes.work_order import register_work_order_routes
+# 轻 MRP（mrp）算料域路由注册函数（register-on-app 模式）。
+from routes.mrp import register_mrp_routes
 # 盘点（check）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.check import register_check_routes
 # 采购订单（purchase_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -3976,6 +3978,8 @@ register_subcontract_routes(app)
 register_bom_routes(app)
 # 生产工单（work_order）域路由：register-on-app 模式，在此注册。
 register_work_order_routes(app)
+# 轻 MRP（mrp）域路由：register-on-app 模式，在此注册。
+register_mrp_routes(app)
 # 盘点（check）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_check_routes(app)
 # 采购订单（purchase_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
@@ -5304,6 +5308,7 @@ def _generate_order_no_locked(prefix):
         'PO': ((PurchaseOrder, 'order_no'),), 'ASO': ((AfterSaleOutOrder, 'order_no'),),
         'BOM': ((BOM, 'bom_no'),), 'REQ': ((ProductionRequisition, 'req_no'),),
         'WO': ((WorkOrder, 'work_order_no'),),
+        'MRP': ((MrpRun, 'run_no'),),
         'TF': ((TransferOrder, 'transfer_no'),), 'ADJ': ((AdjustmentOrder, 'adjustment_no'),),
         'QS': ((OpeningStockDoc, 'doc_no'),),
     }
@@ -5847,6 +5852,8 @@ from models import (
     WechatShareDispatch,
     WorkOrder,
     WorkOrderMaterial,
+    MrpRun,
+    MrpRunItem,
 )
 
 DEFAULT_WAREHOUSES = (
@@ -10101,6 +10108,7 @@ MATERIAL_MERGE_REF_TABLES = (
     'transfer_order_item',
     'work_order',
     'work_order_material',
+    'mrp_run_item',
 )
 
 # 需要「按维度合并数量」而不是简单改指的表：

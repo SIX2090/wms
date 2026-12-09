@@ -1,0 +1,1232 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# 轻 MRP（LRP）物料需求计划域路由。
+#
+# 采用 register_mrp_routes(app) 注册模式，模块级仅导入稳定基础依赖。
+# 注意：本文件顶部不使用多行 """docstring"""，以免影响 lint_wms_rules 行号检测。
+from __future__ import annotations
+
+import io
+import json
+from datetime import date, datetime
+
+from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask_login import current_user, login_required
+from openpyxl import Workbook
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+
+from db import db
+from services.mrp_engine import (
+    MRP_PUSH_DOC_LABELS,
+    MRP_SCOPE_LABELS,
+    MRP_STATUS_LABELS,
+    MRP_SUPPLY_TYPE_LABELS,
+    compute_mrp_run_status,
+    run_mrp_calculation,
+    validate_mrp_push_items,
+)
+from services.work_order_service import build_work_order_material_snapshot
+from utils import require_role
+
+
+class MrpManualDemandItem(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    material_id: PositiveInt
+    quantity: float = Field(gt=0)
+    required_date: str | None = None
+
+
+class MrpRunCreateRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    scope_type: str = Field(default='sales_order', max_length=20)
+    sales_order_ids: list[PositiveInt] = Field(default_factory=list)
+    work_order_ids: list[PositiveInt] = Field(default_factory=list)
+    manual_items: list[MrpManualDemandItem] = Field(default_factory=list)
+    warehouse_id: PositiveInt | None = None
+    include_in_transit: bool = True
+    include_safety_stock: bool = False
+    include_allocations: bool = True
+    remark: str | None = Field(default=None, max_length=500)
+
+
+class MrpPushLine(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    item_id: PositiveInt
+    quantity: float = Field(gt=0)
+
+
+class MrpPushPurchaseRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    applicant: str = Field(default='', max_length=50)
+    department: str = Field(default='', max_length=50)
+    urgency: str = Field(default='normal', max_length=20)
+    expected_date: str | None = None
+    reason: str = Field(default='', max_length=200)
+    items: list[MrpPushLine] = Field(default_factory=list)
+
+
+class MrpPushWorkOrderRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    issue_warehouse_id: PositiveInt
+    receipt_warehouse_id: PositiveInt
+    department_id: PositiveInt | None = None
+    remark: str = Field(default='', max_length=500)
+    items: list[MrpPushLine] = Field(default_factory=list)
+
+
+class MrpPushSubcontractRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    supplier_id: PositiveInt
+    warehouse_id: PositiveInt
+    deadline: str | None = None
+    remark: str = Field(default='', max_length=500)
+    items: list[MrpPushLine] = Field(default_factory=list)
+
+
+class MrpActionRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    reason: str = Field(default='', max_length=200)
+
+
+def _excel_safe_text(value):
+    text = '' if value is None else str(value)
+    if text and text[0] in ('=', '+', '-', '@'):
+        return "'" + text
+    return text
+
+
+def _parse_optional_date(raw_value, field_label='日期'):
+    text = (raw_value or '').strip() if isinstance(raw_value, str) else ''
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text[:10], '%Y-%m-%d').date()
+    except ValueError as exc:
+        raise ValueError(f'{field_label}格式无效（应为 YYYY-MM-DD）') from exc
+
+
+def _load_active_bom_nodes():
+    """加载启用 BOM 与子阶索引，供轻 MRP 逐阶展开。"""
+    from sqlalchemy.orm import joinedload
+    from app import BOM, BOMItem, Material
+
+    boms = (
+        BOM.query.options(
+            joinedload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+            joinedload(BOM.items).joinedload(BOMItem.unit),
+        )
+        .filter(BOM.status == 'active')
+        .order_by(BOM.id.asc())
+        .all()
+    )
+    children_by_parent_code = {}
+    default_bom_by_code = {}
+    for b in boms:
+        pcode = (b.product_code or '').strip()
+        if pcode and pcode not in default_bom_by_code:
+            default_bom_by_code[pcode] = b.id
+        if b.parent_bom_id and pcode:
+            children_by_parent_code[(b.parent_bom_id, pcode)] = b.id
+
+    bom_nodes = {}
+    for b in boms:
+        node_items = []
+        for it in (b.items or ()):
+            mat = it.material
+            mcode = (mat.code if mat else '') or ''
+            unit_name = (it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')) or ''
+            node_items.append({
+                'material_id': it.material_id,
+                'material_code': mcode,
+                'material_name': (mat.name if mat else '') or '',
+                'spec': (mat.spec if mat else '') or '',
+                'unit_id': it.unit_id or (mat.unit_id if mat else None),
+                'unit': unit_name,
+                'quantity': float(it.quantity or 0),
+                'scrap_rate': float(getattr(it, 'scrap_rate', 0) or 0),
+                'child_bom_id': children_by_parent_code.get((b.id, mcode)),
+            })
+        bom_nodes[b.id] = {
+            'id': b.id,
+            'bom_no': b.bom_no,
+            'product_code': (b.product_code or '').strip(),
+            'items': node_items,
+        }
+    return bom_nodes, default_bom_by_code
+
+
+def _build_material_profiles(default_bom_by_code):
+    from sqlalchemy.orm import joinedload
+    from app import Material
+
+    materials = Material.query.options(joinedload(Material.unit)).all()
+    profiles = {}
+    mat_by_id = {}
+    for m in materials:
+        mat_by_id[m.id] = m
+        safety_stock = max(float(m.reorder_point or 0), float(m.min_stock or 0))
+        profiles[m.id] = {
+            'id': m.id,
+            'code': (m.code or '').strip(),
+            'name': (m.name or '').strip(),
+            'spec': (m.spec or '').strip(),
+            'unit_id': m.unit_id,
+            'unit': (m.unit.name if m.unit else '') or '',
+            'status': m.status or 'active',
+            'price': float(m.price or 0),
+            'supply_type': getattr(m, 'supply_type', None),
+            'lead_time_days': int(getattr(m, 'lead_time_days', 0) or 0),
+            'safety_stock': safety_stock,
+            'default_bom_id': default_bom_by_code.get((m.code or '').strip()),
+        }
+    return profiles, mat_by_id
+
+
+def _mrp_item_to_dict(item):
+    mat = item.material
+    return {
+        'item_id': item.id,
+        'material_id': item.material_id,
+        'material_code': mat.code if mat else '',
+        'material_status': (mat.status or 'active') if mat else 'inactive',
+        'supply_type': item.supply_type,
+        'suggested_qty': float(item.suggested_qty or 0),
+        'pushed_qty': float(item.pushed_qty or 0),
+        'required_date': item.required_date,
+        'suggested_order_date': item.suggested_order_date,
+    }
+
+
+def _sales_order_matches_warehouse(so, target_wh):
+    if target_wh is None:
+        return True
+    if so.warehouse_id is not None:
+        return so.warehouse_id == target_wh.id
+    return (so.warehouse or '').strip() == target_wh.name
+
+
+# no-test:reason=路由注册辅助函数，能力由 mrp_* 各路由测试覆盖
+def register_mrp_routes(app):
+    @app.route('/mrp')
+    @require_role('admin', 'warehouse', 'production', 'purchase', 'finance')
+    @login_required
+    def mrp_workbench():
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Material,
+            MrpRun,
+            SalesOrder,
+            SalesOrderItem,
+            WorkOrder,
+            get_active_warehouses,
+            material_selectable_filter,
+        )
+
+        page = max(1, request.args.get('page', 1, type=int))
+        runs_page = (
+            MrpRun.query.options(
+                joinedload(MrpRun.warehouse),
+                joinedload(MrpRun.operator),
+            )
+            .order_by(MrpRun.id.desc())
+            .paginate(page=page, per_page=15, error_out=False)
+        )
+
+        sales_orders = (
+            SalesOrder.query.options(
+                joinedload(SalesOrder.customer),
+                joinedload(SalesOrder.items).joinedload(SalesOrderItem.material),
+            )
+            .filter(
+                SalesOrder.status == 'confirmed',
+                SalesOrder.shipment_status != 'shipped',
+            )
+            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.desc())
+            .limit(200)
+            .all()
+        )
+        work_orders = (
+            WorkOrder.query.options(
+                joinedload(WorkOrder.material),
+                joinedload(WorkOrder.issue_warehouse),
+            )
+            .filter(WorkOrder.status.in_(['draft', 'released', 'in_progress']))
+            .order_by(WorkOrder.planned_end_date.asc(), WorkOrder.id.desc())
+            .limit(200)
+            .all()
+        )
+        materials = (
+            Material.query.options(joinedload(Material.unit))
+            .filter(material_selectable_filter(False))
+            .order_by(Material.code.asc())
+            .limit(600)
+            .all()
+        )
+        warehouses = get_active_warehouses()
+        return render_template(
+            'mrp_workbench.html',
+            runs_page=runs_page,
+            sales_orders=sales_orders,
+            work_orders=work_orders,
+            materials=materials,
+            warehouses=warehouses,
+            scope_labels=MRP_SCOPE_LABELS,
+            status_labels=MRP_STATUS_LABELS,
+        )
+
+    @app.route('/mrp/run', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production')
+    @login_required
+    def mrp_run_create():
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import (
+            Material,
+            MrpRun,
+            MrpRunItem,
+            SalesOrder,
+            SalesOrderItem,
+            SubcontractOrder,
+            Warehouse,
+            WorkOrder,
+            WorkOrderMaterial,
+            api_error,
+            generate_order_no,
+            get_warehouse_stock_quantities,
+            log_audit,
+            log_operation,
+        )
+        from services.inventory_replenishment import get_material_in_transit_quantities
+        from services.subcontract_receipts import subcontract_receipt_balances
+
+        raw_payload = request.get_json(silent=True) or {}
+        try:
+            req = MrpRunCreateRequest.model_validate(raw_payload)
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        scope_type = (req.scope_type or 'sales_order').strip()
+        if scope_type not in MRP_SCOPE_LABELS:
+            return api_error('不支持的算料需求范围类型', 400)
+
+        target_wh = None
+        if req.warehouse_id is not None:
+            target_wh = db.session.get(Warehouse, req.warehouse_id)
+            if not target_wh or target_wh.status != 'active':
+                return api_error('所选仓库不存在或已停用', 400)
+
+        bom_nodes, default_bom_by_code = _load_active_bom_nodes()
+        material_profiles, mat_by_id = _build_material_profiles(default_bom_by_code)
+
+        all_confirmed_sos = (
+            SalesOrder.query.options(
+                selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
+            )
+            .filter(
+                SalesOrder.status == 'confirmed',
+                SalesOrder.shipment_status != 'shipped',
+            )
+            .all()
+        )
+        so_by_id = {so.id: so for so in all_confirmed_sos}
+
+        all_open_wos = (
+            WorkOrder.query.options(
+                selectinload(WorkOrder.materials),
+                joinedload(WorkOrder.issue_warehouse),
+                joinedload(WorkOrder.receipt_warehouse),
+            )
+            .filter(WorkOrder.status.in_(['draft', 'released', 'in_progress']))
+            .all()
+        )
+        wo_by_id = {wo.id: wo for wo in all_open_wos}
+
+        demands = []
+        demand_so_ids = set()
+        demand_wo_ids = set()
+        source_meta = {'scope_type': scope_type}
+
+        if scope_type == 'sales_order':
+            selected_ids = sorted(set(req.sales_order_ids))
+            if not selected_ids:
+                return api_error('请至少选择一张已确认的销售订单', 400)
+            for so_id in selected_ids:
+                so = so_by_id.get(so_id)
+                if not so:
+                    other = db.session.get(SalesOrder, so_id)
+                    if not other:
+                        return api_error(f'销售订单 {so_id} 不存在', 400)
+                    return api_error(f'销售订单 {other.order_no} 非已确认待发状态，不能算料', 400)
+                demand_so_ids.add(so.id)
+                for it in (so.items or ()):
+                    rem = round(max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0)), 4)
+                    if rem <= 1e-6:
+                        continue
+                    demands.append({
+                        'material_id': it.material_id,
+                        'quantity': rem,
+                        'required_date': so.delivery_date,
+                        'source_type': 'sales_order',
+                        'source_id': so.id,
+                        'source_no': so.order_no,
+                        'explode_bom': True,
+                    })
+            source_meta['sales_order_ids'] = selected_ids
+
+        elif scope_type == 'work_order':
+            selected_ids = sorted(set(req.work_order_ids))
+            if not selected_ids:
+                return api_error('请至少选择一张未结案的生产工单', 400)
+            for wo_id in selected_ids:
+                wo = wo_by_id.get(wo_id)
+                if not wo:
+                    other = db.session.get(WorkOrder, wo_id)
+                    if not other:
+                        return api_error(f'生产工单 {wo_id} 不存在', 400)
+                    return api_error(f'生产工单 {other.work_order_no} 已完工或已结案，无需再算料', 400)
+                demand_wo_ids.add(wo.id)
+                if wo.materials:
+                    for line in wo.materials:
+                        net_iss = max(0.0, float(line.issued_qty or 0) - float(line.returned_qty or 0))
+                        rem = round(max(0.0, float(line.planned_qty or 0) - net_iss), 4)
+                        if rem <= 1e-6:
+                            continue
+                        demands.append({
+                            'material_id': line.material_id,
+                            'quantity': rem,
+                            'required_date': wo.planned_start_date or wo.planned_end_date,
+                            'source_type': 'work_order',
+                            'source_id': wo.id,
+                            'source_no': wo.work_order_no,
+                            'explode_bom': False,
+                        })
+                else:
+                    rem_fg = round(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0)), 4)
+                    if rem_fg > 1e-6:
+                        demands.append({
+                            'material_id': wo.material_id,
+                            'quantity': rem_fg,
+                            'required_date': wo.planned_end_date,
+                            'source_type': 'work_order',
+                            'source_id': wo.id,
+                            'source_no': wo.work_order_no,
+                            'bom_id': wo.bom_id,
+                            'explode_bom': True,
+                        })
+            source_meta['work_order_ids'] = selected_ids
+
+        elif scope_type == 'mixed':
+            # 防重复算料：先计算各销售订单行已被未结案工单承接的剩余量，销售单仅对尚未排产余量展开；所有未结案工单按实际未领/余量参与算料
+            wo_cover_by_so_item = {}
+            for wo in all_open_wos:
+                if target_wh is not None and (
+                    wo.issue_warehouse_id != target_wh.id and wo.receipt_warehouse_id != target_wh.id
+                ):
+                    continue
+                if wo.source_sales_order_item_id:
+                    rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
+                    wo_cover_by_so_item[wo.source_sales_order_item_id] = (
+                        wo_cover_by_so_item.get(wo.source_sales_order_item_id, 0.0) + rem_fg
+                    )
+
+            for so in all_confirmed_sos:
+                if not _sales_order_matches_warehouse(so, target_wh):
+                    continue
+                demand_so_ids.add(so.id)
+                for it in (so.items or ()):
+                    unshipped = max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0))
+                    covered_by_wo = wo_cover_by_so_item.get(it.id, 0.0)
+                    rem = round(max(0.0, unshipped - covered_by_wo), 4)
+                    if rem <= 1e-6:
+                        continue
+                    demands.append({
+                        'material_id': it.material_id,
+                        'quantity': rem,
+                        'required_date': so.delivery_date,
+                        'source_type': 'sales_order',
+                        'source_id': so.id,
+                        'source_no': so.order_no,
+                        'explode_bom': True,
+                    })
+
+            for wo in all_open_wos:
+                if target_wh is not None and (
+                    wo.issue_warehouse_id != target_wh.id and wo.receipt_warehouse_id != target_wh.id
+                ):
+                    continue
+                demand_wo_ids.add(wo.id)
+                if wo.materials:
+                    for line in wo.materials:
+                        net_iss = max(0.0, float(line.issued_qty or 0) - float(line.returned_qty or 0))
+                        rem = round(max(0.0, float(line.planned_qty or 0) - net_iss), 4)
+                        if rem <= 1e-6:
+                            continue
+                        demands.append({
+                            'material_id': line.material_id,
+                            'quantity': rem,
+                            'required_date': wo.planned_start_date or wo.planned_end_date,
+                            'source_type': 'work_order',
+                            'source_id': wo.id,
+                            'source_no': wo.work_order_no,
+                            'explode_bom': False,
+                        })
+                else:
+                    rem_fg = round(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0)), 4)
+                    if rem_fg > 1e-6:
+                        demands.append({
+                            'material_id': wo.material_id,
+                            'quantity': rem_fg,
+                            'required_date': wo.planned_end_date,
+                            'source_type': 'work_order',
+                            'source_id': wo.id,
+                            'source_no': wo.work_order_no,
+                            'bom_id': wo.bom_id,
+                            'explode_bom': True,
+                        })
+            source_meta['sales_order_ids'] = sorted(demand_so_ids)
+            source_meta['work_order_ids'] = sorted(demand_wo_ids)
+
+        elif scope_type == 'manual':
+            if not req.manual_items:
+                return api_error('手工试算模式请至少添加一条需求物料', 400)
+            serialized_manual = []
+            for idx, m_item in enumerate(req.manual_items, start=1):
+                mat = mat_by_id.get(m_item.material_id)
+                if not mat or mat.status != 'active':
+                    return api_error(f'第 {idx} 行物料不存在或已停用', 400)
+                try:
+                    req_d = _parse_optional_date(m_item.required_date, f'第 {idx} 行需求日期')
+                except ValueError as exc:
+                    return api_error(str(exc), 400)
+                demands.append({
+                    'material_id': mat.id,
+                    'quantity': round(float(m_item.quantity), 4),
+                    'required_date': req_d,
+                    'source_type': 'manual',
+                    'source_id': None,
+                    'source_no': '手工试算',
+                    'explode_bom': True,
+                })
+                serialized_manual.append({
+                    'material_id': mat.id,
+                    'quantity': round(float(m_item.quantity), 4),
+                    'required_date': req_d.isoformat() if req_d else None,
+                })
+            source_meta['manual_items'] = serialized_manual
+
+        if not demands:
+            return api_error('当前所选范围内无有效未满足需求数量，无需生成算料批次', 400)
+
+        # 1. 现存数量：指定仓库走多仓精准统计，全仓用 Material.stock
+        if target_wh is not None:
+            stock_map = {int(k): float(v or 0) for k, v in get_warehouse_stock_quantities(target_wh).items()}
+        else:
+            stock_map = {mid: float(m.stock or 0) for mid, m in mat_by_id.items()}
+
+        # 2. 在途供给：PO + PR（复用 replenishment 服务）+ 未结案其他在制工单产出 + 未完成委外产出
+        in_transit_map = {}
+        if req.include_in_transit:
+            raw_transit = get_material_in_transit_quantities()
+            for mid, info in raw_transit.items():
+                val = float((info or {}).get('total', 0) or 0)
+                if val > 0:
+                    in_transit_map[int(mid)] = val
+            for wo in all_open_wos:
+                if wo.id in demand_wo_ids:
+                    continue
+                if target_wh is not None and wo.receipt_warehouse_id != target_wh.id:
+                    continue
+                rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
+                if rem_fg > 1e-6:
+                    in_transit_map[wo.material_id] = in_transit_map.get(wo.material_id, 0.0) + rem_fg
+            open_scs = (
+                SubcontractOrder.query.options(
+                    selectinload(SubcontractOrder.items),
+                    selectinload(SubcontractOrder.receive_orders),
+                )
+                .filter(SubcontractOrder.status.in_(['pending', 'processing']))
+                .all()
+            )
+            for sc in open_scs:
+                if target_wh is not None and (sc.warehouse or '').strip() != target_wh.name:
+                    continue
+                for mid, (planned, received) in subcontract_receipt_balances(sc).items():
+                    rem_sc = max(0.0, float(planned - received))
+                    if rem_sc > 1e-6:
+                        in_transit_map[int(mid)] = in_transit_map.get(int(mid), 0.0) + rem_sc
+
+        # 3. 已分配占用：未纳入本次需求源的其他已确认销售单 + 其他已下达/生产中工单冻结待领料
+        allocation_map = {}
+        if req.include_allocations:
+            for so in all_confirmed_sos:
+                if so.id in demand_so_ids:
+                    continue
+                if not _sales_order_matches_warehouse(so, target_wh):
+                    continue
+                for it in (so.items or ()):
+                    rem = max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0))
+                    if rem > 1e-6:
+                        allocation_map[it.material_id] = allocation_map.get(it.material_id, 0.0) + rem
+            for wo in all_open_wos:
+                if wo.id in demand_wo_ids or wo.status not in ('released', 'in_progress'):
+                    continue
+                if target_wh is not None and wo.issue_warehouse_id != target_wh.id:
+                    continue
+                for line in (wo.materials or ()):
+                    net_iss = max(0.0, float(line.issued_qty or 0) - float(line.returned_qty or 0))
+                    rem = max(0.0, float(line.planned_qty or 0) - net_iss)
+                    if rem > 1e-6:
+                        allocation_map[line.material_id] = allocation_map.get(line.material_id, 0.0) + rem
+
+        calc = run_mrp_calculation(
+            demands=demands,
+            bom_nodes=bom_nodes,
+            material_profiles=material_profiles,
+            stock_map=stock_map,
+            in_transit_map=in_transit_map,
+            allocation_map=allocation_map,
+            include_in_transit=req.include_in_transit,
+            include_safety_stock=req.include_safety_stock,
+            include_allocations=req.include_allocations,
+            today=date.today(),
+        )
+
+        try:
+            run_no = generate_order_no('MRP')
+            run = MrpRun(
+                run_no=run_no,
+                scope_type=scope_type,
+                source_ids_json=json.dumps(source_meta, ensure_ascii=False),
+                warehouse_id=target_wh.id if target_wh else None,
+                include_in_transit=bool(req.include_in_transit),
+                include_safety_stock=bool(req.include_safety_stock),
+                include_allocations=bool(req.include_allocations),
+                status='computed',
+                total_material_count=int(calc['summary']['total_material_count']),
+                shortage_count=int(calc['summary']['shortage_count']),
+                cycle_warning=bool(calc['cycle_warning']),
+                operator_id=current_user.id,
+                remark=(req.remark or '').strip()[:500] or None,
+            )
+            db.session.add(run)
+            db.session.flush()
+
+            for row in calc['items']:
+                db.session.add(MrpRunItem(
+                    mrp_run_id=run.id,
+                    material_id=row['material_id'],
+                    unit_id=row.get('unit_id'),
+                    bom_level=int(row['bom_level']),
+                    supply_type=row['supply_type'],
+                    gross_requirement=row['gross_requirement'],
+                    on_hand_qty=row['on_hand_qty'],
+                    allocated_qty=row['allocated_qty'],
+                    in_transit_qty=row['in_transit_qty'],
+                    safety_stock_qty=row['safety_stock_qty'],
+                    net_requirement=row['net_requirement'],
+                    suggested_qty=row['suggested_qty'],
+                    required_date=row.get('required_date'),
+                    suggested_order_date=row.get('suggested_order_date'),
+                    pushed_qty=0.0,
+                    source_breakdown_json=json.dumps(row['source_breakdown'], ensure_ascii=False),
+                    remark=(row.get('remark') or '')[:200] or None,
+                ))
+
+            log_operation(
+                '运行轻MRP算料',
+                f'算料批次 {run_no}（范围：{MRP_SCOPE_LABELS.get(scope_type, scope_type)}，'
+                f'共 {run.total_material_count} 项，缺料 {run.shortage_count} 项）',
+                'mrp_run',
+                run.id,
+            )
+            log_audit(
+                'create', 'mrp_run', run.id, target_name=run_no,
+                new_data={'scope_type': scope_type, 'total': run.total_material_count, 'shortage': run.shortage_count},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'算料批次 {run_no} 计算完成，共分析 {run.total_material_count} 种物料，其中 {run.shortage_count} 项存在净缺口',
+                'id': run.id,
+                'run_no': run_no,
+                'detail_url': url_for('mrp_detail', id=run.id),
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'保存轻 MRP 算料结果失败: {exc}', 500)
+
+    @app.route('/mrp/<int:id>')
+    @require_role('admin', 'warehouse', 'production', 'purchase', 'finance')
+    @login_required
+    def mrp_detail(id):
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Department,
+            Material,
+            MrpRun,
+            MrpRunItem,
+            Supplier,
+            get_active_warehouses,
+            price_dimension_enabled,
+        )
+
+        run = MrpRun.query.options(
+            joinedload(MrpRun.warehouse),
+            joinedload(MrpRun.operator),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.supplier),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.unit),
+        ).get_or_404(id)
+
+        only_shortage = (request.args.get('only_shortage', '1') or '1').strip() == '1'
+        supply_filter = (request.args.get('supply_type') or '').strip()
+        search = (request.args.get('search') or '').strip().lower()
+        today = date.today()
+        show_price = bool(price_dimension_enabled())
+
+        all_items = list(run.items or ())
+        display_rows = []
+        summary = {
+            'total_count': len(all_items),
+            'shortage_count': 0,
+            'purchase_shortage': 0,
+            'manufacture_shortage': 0,
+            'subcontract_shortage': 0,
+            'urgent_count': 0,
+        }
+
+        for it in all_items:
+            net_qty = float(it.net_requirement or 0)
+            sug_qty = float(it.suggested_qty or 0)
+            pushed = float(it.pushed_qty or 0)
+            rem_push = round(max(0.0, sug_qty - pushed), 4)
+            is_shortage = net_qty > 1e-6
+            is_urgent = bool(is_shortage and rem_push > 1e-6 and it.suggested_order_date and it.suggested_order_date < today)
+            if is_shortage:
+                summary['shortage_count'] += 1
+                if it.supply_type == 'purchase':
+                    summary['purchase_shortage'] += 1
+                elif it.supply_type == 'manufacture':
+                    summary['manufacture_shortage'] += 1
+                elif it.supply_type == 'subcontract':
+                    summary['subcontract_shortage'] += 1
+                if is_urgent:
+                    summary['urgent_count'] += 1
+
+            if only_shortage and not is_shortage:
+                continue
+            if supply_filter in MRP_SUPPLY_TYPE_LABELS and it.supply_type != supply_filter:
+                continue
+            mat = it.material
+            code = (mat.code if mat else '') or ''
+            name = (mat.name if mat else '') or ''
+            spec = (mat.spec if mat else '') or ''
+            if search and search not in code.lower() and search not in name.lower() and search not in spec.lower():
+                continue
+
+            try:
+                sources = json.loads(it.source_breakdown_json or '[]')
+            except Exception:
+                sources = []
+
+            ref_price = round(float(mat.price or 0), 2) if (show_price and mat) else None
+            est_amount = round(rem_push * ref_price, 2) if ref_price is not None else None
+
+            display_rows.append({
+                'item': it,
+                'remaining_pushable': rem_push,
+                'is_shortage': is_shortage,
+                'is_urgent': is_urgent,
+                'sources': sources,
+                'ref_price': ref_price,
+                'est_amount': est_amount,
+            })
+
+        return render_template(
+            'mrp_detail.html',
+            run=run,
+            rows=display_rows,
+            summary=summary,
+            only_shortage=only_shortage,
+            supply_filter=supply_filter,
+            search=request.args.get('search', ''),
+            warehouses=get_active_warehouses(),
+            suppliers=Supplier.query.order_by(Supplier.name.asc()).all(),
+            departments=Department.query.filter(Department.status == 'active').order_by(Department.name.asc()).all(),
+            scope_labels=MRP_SCOPE_LABELS,
+            status_labels=MRP_STATUS_LABELS,
+            supply_labels=MRP_SUPPLY_TYPE_LABELS,
+            push_doc_labels=MRP_PUSH_DOC_LABELS,
+            show_price=show_price,
+        )
+
+    @app.route('/mrp/<int:id>/push_purchase_request', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production', 'purchase')
+    @login_required
+    def mrp_push_purchase_request(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Material,
+            MrpRun,
+            MrpRunItem,
+            PurchaseRequest,
+            PurchaseRequestItem,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+            round_money_product,
+            round_to_2_decimals,
+        )
+
+        run = MrpRun.query.options(
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.supplier),
+        ).get_or_404(id)
+
+        try:
+            req = MrpPushPurchaseRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        try:
+            expected_d = _parse_optional_date(req.expected_date, '期望到货日期')
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+
+        urgency = (req.urgency or 'normal').strip() or 'normal'
+        if urgency not in {'normal', 'urgent', 'emergency'}:
+            urgency = 'normal'
+
+        items_map = {it.id: it for it in (run.items or ())}
+        items_dict_map = {iid: _mrp_item_to_dict(it) for iid, it in items_map.items()}
+        ok, normalized, msg = validate_mrp_push_items(
+            items_dict_map,
+            [{'item_id': r.item_id, 'quantity': r.quantity} for r in req.items],
+            'purchase_request',
+        )
+        if not ok:
+            return api_error(msg, 400)
+
+        if expected_d is None:
+            dated = [r['required_date'] for r in normalized if r.get('required_date') is not None]
+            expected_d = min(dated) if dated else None
+
+        try:
+            req_no = generate_order_no('PR')
+            pr = PurchaseRequest(
+                request_no=req_no,
+                date=date.today(),
+                applicant=(req.applicant or current_user.username or '')[:50],
+                department=(req.department or '')[:50],
+                urgency=urgency,
+                expected_date=expected_d,
+                reason=((req.reason or '').strip() or f'轻MRP算料下推（{run.run_no}）')[:200],
+                remark=f'来源于轻MRP算料批次 {run.run_no}',
+                status='pending',
+                operator_id=current_user.id,
+                total_amount=0.0,
+            )
+            db.session.add(pr)
+            db.session.flush()
+
+            total_amount = 0.0
+            for row in normalized:
+                mrp_it = items_map[row['item_id']]
+                mat = mrp_it.material
+                qty = round_to_2_decimals(row['quantity'])
+                if qty <= 0:
+                    qty = round(float(row['quantity']), 4)
+                est_price = round_to_2_decimals(max(0.0, float(getattr(mat, 'price', 0) or 0)))
+                try:
+                    est_amount = round_money_product(qty, est_price)
+                except ValueError:
+                    est_amount = round_to_2_decimals(qty * est_price)
+                total_amount = round_to_2_decimals(total_amount + est_amount)
+                sup = mat.supplier if mat else None
+                db.session.add(PurchaseRequestItem(
+                    purchase_request_id=pr.id,
+                    material_id=mat.id,
+                    material_code=mat.code,
+                    material_name=mat.name,
+                    spec=mat.spec or '',
+                    quantity=qty,
+                    unit_id=mat.unit_id,
+                    estimated_price=est_price,
+                    estimated_amount=est_amount,
+                    supplier_id=sup.id if sup else None,
+                    supplier_name=sup.name if sup else '',
+                    remark=f'MRP {run.run_no}',
+                ))
+                mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
+                mrp_it.pushed_doc_type = 'purchase_request'
+                mrp_it.pushed_doc_id = pr.id
+                mrp_it.pushed_doc_no = req_no
+
+            pr.total_amount = total_amount
+            run.status = compute_mrp_run_status(
+                [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
+            )
+            log_operation(
+                'MRP下推采购申请',
+                f'算料批次 {run.run_no} 生成待审采购申请 {req_no}（{len(normalized)} 项）',
+                'purchase_request',
+                pr.id,
+            )
+            log_audit(
+                'push_purchase_request', 'mrp_run', run.id, target_name=run.run_no,
+                new_data={'request_no': req_no, 'line_count': len(normalized)},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成待审采购申请草稿 {req_no}（共 {len(normalized)} 项物料）',
+                'request_id': pr.id,
+                'request_no': req_no,
+                'detail_url': url_for('purchase_request_detail', id=pr.id),
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推采购申请失败: {exc}', 500)
+
+    @app.route('/mrp/<int:id>/push_work_order', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production')
+    @login_required
+    def mrp_push_work_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Department,
+            Material,
+            MrpRun,
+            MrpRunItem,
+            Warehouse,
+            WorkOrder,
+            WorkOrderMaterial,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+        )
+
+        run = MrpRun.query.options(
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+        ).get_or_404(id)
+
+        try:
+            req = MrpPushWorkOrderRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        issue_wh = db.session.get(Warehouse, req.issue_warehouse_id)
+        receipt_wh = db.session.get(Warehouse, req.receipt_warehouse_id)
+        if not issue_wh or issue_wh.status != 'active':
+            return api_error('发料仓库不存在或已停用', 400)
+        if not receipt_wh or receipt_wh.status != 'active':
+            return api_error('入库仓库不存在或已停用', 400)
+        if req.department_id is not None:
+            dept = db.session.get(Department, req.department_id)
+            if not dept or dept.status != 'active':
+                return api_error('生产部门不存在或已停用', 400)
+
+        items_map = {it.id: it for it in (run.items or ())}
+        items_dict_map = {iid: _mrp_item_to_dict(it) for iid, it in items_map.items()}
+        ok, normalized, msg = validate_mrp_push_items(
+            items_dict_map,
+            [{'item_id': r.item_id, 'quantity': r.quantity} for r in req.items],
+            'work_order',
+        )
+        if not ok:
+            return api_error(msg, 400)
+
+        bom_nodes, default_bom_by_code = _load_active_bom_nodes()
+        created = []
+        try:
+            for row in normalized:
+                mrp_it = items_map[row['item_id']]
+                mat = mrp_it.material
+                bom_id = default_bom_by_code.get((mat.code or '').strip())
+                wo_no = generate_order_no('WO')
+                wo = WorkOrder(
+                    work_order_no=wo_no,
+                    source_type='mrp',
+                    material_id=mat.id,
+                    bom_id=bom_id,
+                    planned_quantity=round(float(row['quantity']), 4),
+                    issue_warehouse_id=issue_wh.id,
+                    receipt_warehouse_id=receipt_wh.id,
+                    department_id=req.department_id,
+                    planned_start_date=mrp_it.suggested_order_date,
+                    planned_end_date=mrp_it.required_date,
+                    status='draft',
+                    operator_id=current_user.id,
+                    remark=((req.remark or '').strip() or f'来源于轻MRP算料批次 {run.run_no}')[:500],
+                )
+                db.session.add(wo)
+                db.session.flush()
+
+                if bom_id:
+                    snap = build_work_order_material_snapshot(bom_id, bom_nodes, wo.planned_quantity)
+                    if not snap['cycle_detected']:
+                        for srow in snap['lines']:
+                            if srow.get('material_id'):
+                                wo.materials.append(WorkOrderMaterial(
+                                    material_id=srow['material_id'],
+                                    unit_id=srow.get('unit_id'),
+                                    per_unit_qty=srow['per_unit_qty'],
+                                    scrap_rate=srow['scrap_rate'],
+                                    planned_qty=srow['planned_qty'],
+                                    issued_qty=0.0,
+                                    returned_qty=0.0,
+                                ))
+
+                mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
+                mrp_it.pushed_doc_type = 'work_order'
+                mrp_it.pushed_doc_id = wo.id
+                mrp_it.pushed_doc_no = wo_no
+                created.append({
+                    'id': wo.id,
+                    'work_order_no': wo_no,
+                    'material_code': mat.code,
+                    'quantity': wo.planned_quantity,
+                    'detail_url': url_for('work_order_detail', id=wo.id),
+                })
+
+            run.status = compute_mrp_run_status(
+                [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
+            )
+            log_operation(
+                'MRP下推生产工单',
+                f'算料批次 {run.run_no} 生成 {len(created)} 张生产工单草稿',
+                'mrp_run',
+                run.id,
+            )
+            log_audit(
+                'push_work_order', 'mrp_run', run.id, target_name=run.run_no,
+                new_data={'work_orders': [c['work_order_no'] for c in created]},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成 {len(created)} 张生产工单草稿（{", ".join(c["work_order_no"] for c in created)}）',
+                'created': created,
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推生产工单失败: {exc}', 500)
+
+    @app.route('/mrp/<int:id>/push_subcontract', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production')
+    @login_required
+    def mrp_push_subcontract(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Material,
+            MrpRun,
+            MrpRunItem,
+            SubcontractItem,
+            SubcontractOrder,
+            Supplier,
+            Warehouse,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+        )
+
+        run = MrpRun.query.options(
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+        ).get_or_404(id)
+
+        try:
+            req = MrpPushSubcontractRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        supplier = db.session.get(Supplier, req.supplier_id)
+        if not supplier:
+            return api_error('所选委外供应商不存在', 400)
+        wh = db.session.get(Warehouse, req.warehouse_id)
+        if not wh or wh.status != 'active':
+            return api_error('所选仓库不存在或已停用', 400)
+        try:
+            deadline_d = _parse_optional_date(req.deadline, '要求交期')
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+
+        items_map = {it.id: it for it in (run.items or ())}
+        items_dict_map = {iid: _mrp_item_to_dict(it) for iid, it in items_map.items()}
+        ok, normalized, msg = validate_mrp_push_items(
+            items_dict_map,
+            [{'item_id': r.item_id, 'quantity': r.quantity} for r in req.items],
+            'subcontract_order',
+        )
+        if not ok:
+            return api_error(msg, 400)
+
+        if deadline_d is None:
+            dated = [r['required_date'] for r in normalized if r.get('required_date') is not None]
+            deadline_d = min(dated) if dated else None
+
+        try:
+            sc_no = generate_order_no('SC')
+            sc = SubcontractOrder(
+                order_no=sc_no,
+                date=date.today(),
+                supplier_id=supplier.id,
+                contact=supplier.contact or '',
+                phone=supplier.phone or '',
+                deadline=deadline_d,
+                operator_id=current_user.id,
+                status='pending',
+                total_amount=0.0,
+                warehouse=wh.name,
+                remark=((req.remark or '').strip() or f'来源于轻MRP算料批次 {run.run_no}')[:500],
+            )
+            db.session.add(sc)
+            db.session.flush()
+
+            for row in normalized:
+                mrp_it = items_map[row['item_id']]
+                mat = mrp_it.material
+                db.session.add(SubcontractItem(
+                    subcontract_order_id=sc.id,
+                    material_id=mat.id,
+                    unit_id=mat.unit_id,
+                    quantity=round(float(row['quantity']), 4),
+                ))
+                mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
+                mrp_it.pushed_doc_type = 'subcontract_order'
+                mrp_it.pushed_doc_id = sc.id
+                mrp_it.pushed_doc_no = sc_no
+
+            run.status = compute_mrp_run_status(
+                [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
+            )
+            log_operation(
+                'MRP下推委外订单',
+                f'算料批次 {run.run_no} 生成委外订单草稿 {sc_no}（{len(normalized)} 项）',
+                'subcontract',
+                sc.id,
+            )
+            log_audit(
+                'push_subcontract', 'mrp_run', run.id, target_name=run.run_no,
+                new_data={'order_no': sc_no, 'line_count': len(normalized)},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成委外加工订单草稿 {sc_no}（共 {len(normalized)} 项）',
+                'order_id': sc.id,
+                'order_no': sc_no,
+                'detail_url': url_for('subcontract_detail', id=sc.id),
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推委外订单失败: {exc}', 500)
+
+    @app.route('/mrp/<int:id>/export')
+    @require_role('admin', 'warehouse', 'production', 'purchase', 'finance')
+    @login_required
+    def mrp_export(id):
+        from sqlalchemy.orm import joinedload
+        from app import Material, MrpRun, MrpRunItem, price_dimension_enabled
+
+        run = MrpRun.query.options(
+            joinedload(MrpRun.warehouse),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+            joinedload(MrpRun.items).joinedload(MrpRunItem.unit),
+        ).get_or_404(id)
+
+        show_price = bool(price_dimension_enabled())
+        only_shortage = (request.args.get('only_shortage', '1') or '1').strip() == '1'
+        wb = Workbook()
+        ws = wb.active
+        ws.title = '轻MRP物料需求计划'
+        headers = [
+            '批次号', '仓库范围', '阶层', '物料编码', '物料名称', '规格型号', '单位',
+            '供应属性', '毛需求', '现存量', '已分配占用', '在途数量', '安全库存',
+            '净缺口', '建议补货量', '已下推量', '待下推量', '最早需求日期', '建议下单/开工日', '关联下推单号',
+        ]
+        if show_price:
+            headers.extend(['参考单价', '预计缺口金额'])
+        headers.append('备注')
+        ws.append(headers)
+
+        wh_label = run.warehouse.name if run.warehouse else '全部仓库'
+        for it in (run.items or ()):
+            net_q = float(it.net_requirement or 0)
+            if only_shortage and net_q <= 1e-6:
+                continue
+            mat = it.material
+            unit_name = it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')
+            sug_q = float(it.suggested_qty or 0)
+            pushed_q = float(it.pushed_qty or 0)
+            rem_q = round(max(0.0, sug_q - pushed_q), 4)
+            row = [
+                _excel_safe_text(run.run_no),
+                _excel_safe_text(wh_label),
+                f'L{it.bom_level}',
+                _excel_safe_text(mat.code if mat else ''),
+                _excel_safe_text(mat.name if mat else ''),
+                _excel_safe_text(mat.spec if mat else ''),
+                _excel_safe_text(unit_name),
+                MRP_SUPPLY_TYPE_LABELS.get(it.supply_type, it.supply_type or ''),
+                float(it.gross_requirement or 0),
+                float(it.on_hand_qty or 0),
+                float(it.allocated_qty or 0),
+                float(it.in_transit_qty or 0),
+                float(it.safety_stock_qty or 0),
+                net_q,
+                sug_q,
+                pushed_q,
+                rem_q,
+                it.required_date.strftime('%Y-%m-%d') if it.required_date else '',
+                it.suggested_order_date.strftime('%Y-%m-%d') if it.suggested_order_date else '',
+                _excel_safe_text(it.pushed_doc_no or ''),
+            ]
+            if show_price:
+                p = round(float(mat.price or 0), 2) if mat else 0.0
+                row.extend([p, round(rem_q * p, 2)])
+            row.append(_excel_safe_text(it.remark or ''))
+            ws.append(row)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return send_file(
+            buf,
+            as_attachment=True,
+            download_name=f'{run.run_no}_物料需求计划_{date.today().strftime("%Y%m%d")}.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+    @app.route('/mrp/<int:id>/delete', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production')
+    @login_required
+    def mrp_delete(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import MrpRun, api_error, log_audit, log_operation
+
+        try:
+            MrpActionRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        run = MrpRun.query.options(joinedload(MrpRun.items)).get_or_404(id)
+        if any(float(it.pushed_qty or 0) > 1e-6 or it.pushed_doc_id for it in (run.items or ())):
+            return api_error('该算料批次已下推生成关联单据，禁止删除', 400)
+
+        run_no = run.run_no
+        try:
+            db.session.delete(run)
+            log_operation('删除轻MRP批次', f'删除未下推的算料批次 {run_no}', 'mrp_run', id)
+            log_audit('delete', 'mrp_run', id, target_name=run_no)
+            db.session.commit()
+            return jsonify({'status': 'success', 'msg': f'算料批次 {run_no} 已删除'})
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'删除算料批次失败: {exc}', 500)

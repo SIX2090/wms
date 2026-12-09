@@ -1,0 +1,483 @@
+{% extends "base.html" %}
+{% set can_push_pr = current_user.role in ['admin', 'warehouse', 'production', 'purchase'] %}
+{% set can_push_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
+{% block title %}轻 MRP 算料详情 {{ run.run_no }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_push_pr %} wms-read-only-actionbar{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="page-header mb-3">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <div>
+        <h2 class="mb-1">
+          <i class="bi bi-cpu"></i> 算料批次：{{ run.run_no }}
+          <span class="badge {{ 'bg-success' if run.status == 'pushed' else ('bg-warning text-dark' if run.status == 'partial_pushed' else 'bg-secondary') }}">
+            {{ status_labels.get(run.status, run.status) }}
+          </span>
+        </h2>
+        <div class="text-muted small">
+          范围：{{ scope_labels.get(run.scope_type, run.scope_type) }}
+          · 仓库：{{ run.warehouse.name if run.warehouse else '全部仓库' }}
+          · 口径：{% if run.include_in_transit %}扣在途{% else %}不扣在途{% endif %} /
+          {% if run.include_allocations %}扣已分配占用{% else %}不扣占用{% endif %} /
+          {% if run.include_safety_stock %}补安全库存{% else %}不计安全库存{% endif %}
+          · 算料人：{{ run.operator.username if run.operator else '-' }}
+        </div>
+      </div>
+      <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
+        <a href="{{ url_for('mrp_workbench') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回工作台</a>
+        <a href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0') }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+        {% if can_push_pr %}
+        <button type="button" class="btn btn-primary btn-sm" onclick="openMrpPushModal('purchase_request')"><i class="bi bi-cart-plus"></i> 下推采购申请</button>
+        {% endif %}
+        {% if can_push_wo %}
+        <button type="button" class="btn btn-info btn-sm text-white" onclick="openMrpPushModal('work_order')"><i class="bi bi-gear-wide-connected"></i> 下推生产工单</button>
+        <button type="button" class="btn btn-warning btn-sm" onclick="openMrpPushModal('subcontract_order')"><i class="bi bi-truck"></i> 下推委外订单</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if run.cycle_warning %}
+  <div class="alert alert-danger py-2">
+    <i class="bi bi-exclamation-octagon"></i> 本次 BOM 展开检测到循环引用或超出最大展开层深（8层），请核查基础资料中的 BOM 层级关系！
+  </div>
+  {% endif %}
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">参算物料总项数</span><strong>{{ summary.total_count }} 项</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">存在净缺口物料</span><strong class="{{ 'text-danger' if summary.shortage_count > 0 else 'text-success' }}">{{ summary.shortage_count }} 项</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">缺料属性分布（外购/自制/委外）</span><strong>{{ summary.purchase_shortage }} / {{ summary.manufacture_shortage }} / {{ summary.subcontract_shortage }}</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">建议下单日已超期急件</span><strong class="{{ 'text-danger' if summary.urgent_count > 0 else '' }}">{{ summary.urgent_count }} 项</strong></div></div>
+  </div>
+
+  <form method="get" class="card card-body py-2 mb-3">
+    <div class="row g-2 align-items-center">
+      <div class="col-md-3">
+        <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="搜索物料编码 / 名称 / 规格">
+      </div>
+      <div class="col-md-2">
+        <select name="supply_type" class="form-select form-select-sm">
+          <option value="">全部供应属性</option>
+          {% for k, label in supply_labels.items() %}
+          <option value="{{ k }}" {% if supply_filter == k %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="only_shortage" class="form-select form-select-sm">
+          <option value="1" {% if only_shortage %}selected{% endif %}>仅看有净缺口</option>
+          <option value="0" {% if not only_shortage %}selected{% endif %}>查看全量参算项</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-outline-primary btn-sm">筛选</button>
+        <a href="{{ url_for('mrp_detail', id=run.id) }}" class="btn btn-outline-secondary btn-sm">重置</a>
+      </div>
+    </div>
+  </form>
+
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th style="width:36px;"><input type="checkbox" class="form-check-input" onchange="toggleSelectAllMrp(this.checked)"></th>
+            <th>阶层</th>
+            <th>物料编码</th>
+            <th>物料名称 / 规格</th>
+            <th>属性</th>
+            <th class="text-end">毛需求</th>
+            <th class="text-end">现存量</th>
+            <th class="text-end">已占用</th>
+            <th class="text-end">在途</th>
+            <th class="text-end">净缺口</th>
+            <th style="width:110px;">本次下推量</th>
+            <th>需求日 / 建议下单</th>
+            <th>下推状态与单号</th>
+            {% if show_price %}
+            <th class="text-end">缺口估价</th>
+            {% endif %}
+            <th>溯源</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          {% set it = r.item %}
+          <tr class="{{ 'table-warning' if r.is_urgent else '' }}">
+            <td>
+              {% if r.remaining_pushable > 0 %}
+              <input type="checkbox"
+                     class="form-check-input mrp-item-chk"
+                     value="{{ it.id }}"
+                     data-supply="{{ it.supply_type }}"
+                     data-code="{{ it.material.code if it.material else '' }}"
+                     data-name="{{ it.material.name if it.material else '' }}"
+                     data-remaining="{{ r.remaining_pushable }}">
+              {% endif %}
+            </td>
+            <td><span class="badge bg-light text-dark border">L{{ it.bom_level }}</span></td>
+            <td class="fw-bold">{{ it.material.code if it.material else '-' }}</td>
+            <td>
+              <div>{{ it.material.name if it.material else '-' }}</div>
+              {% if it.material and it.material.spec %}<small class="text-muted">{{ it.material.spec }}</small>{% endif %}
+            </td>
+            <td>
+              <span class="badge {{ 'bg-primary' if it.supply_type == 'purchase' else ('bg-info text-dark' if it.supply_type == 'manufacture' else 'bg-warning text-dark') }}">
+                {{ supply_labels.get(it.supply_type, it.supply_type) }}
+              </span>
+            </td>
+            <td class="text-end">{{ it.gross_requirement|quantity }} {{ it.unit.name if it.unit else '' }}</td>
+            <td class="text-end">{{ it.on_hand_qty|quantity }}</td>
+            <td class="text-end">{{ it.allocated_qty|quantity }}</td>
+            <td class="text-end">{{ it.in_transit_qty|quantity }}</td>
+            <td class="text-end fw-bold {{ 'text-danger' if r.is_shortage else 'text-success' }}">{{ it.net_requirement|quantity }}</td>
+            <td>
+              {% if r.remaining_pushable > 0 %}
+              <input type="number"
+                     class="form-control form-control-sm text-end mrp-push-qty"
+                     data-item-id="{{ it.id }}"
+                     min="0.0001"
+                     max="{{ r.remaining_pushable }}"
+                     step="any"
+                     value="{{ r.remaining_pushable }}">
+              {% else %}
+              <span class="text-muted small">-</span>
+              {% endif %}
+            </td>
+            <td class="small">
+              <div>需：{{ it.required_date.strftime('%Y-%m-%d') if it.required_date else '-' }}</div>
+              <div>
+                建：{{ it.suggested_order_date.strftime('%Y-%m-%d') if it.suggested_order_date else '-' }}
+                {% if r.is_urgent %}<span class="badge bg-danger">加急</span>{% endif %}
+              </div>
+            </td>
+            <td class="small">
+              {% if it.pushed_doc_id %}
+                <div>已推 {{ it.pushed_qty|quantity }} / {{ it.suggested_qty|quantity }}</div>
+                {% if it.pushed_doc_type == 'purchase_request' %}
+                <a href="{{ url_for('purchase_request_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                {% elif it.pushed_doc_type == 'work_order' %}
+                <a href="{{ url_for('work_order_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                {% elif it.pushed_doc_type == 'subcontract_order' %}
+                <a href="{{ url_for('subcontract_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                {% else %}
+                <span>{{ it.pushed_doc_no }}</span>
+                {% endif %}
+              {% elif r.is_shortage %}
+              <span class="text-muted">待下推</span>
+              {% else %}
+              <span class="text-success">充足</span>
+              {% endif %}
+            </td>
+            {% if show_price %}
+            <td class="text-end small">
+              {% if r.est_amount is not none %}{{ '%.2f'|format(r.est_amount) }}{% else %}-{% endif %}
+            </td>
+            {% endif %}
+            <td>
+              <button type="button"
+                      class="btn btn-outline-secondary btn-sm py-0"
+                      data-sources='{{ r.sources|tojson }}'
+                      data-title="{{ it.material.code if it.material else '' }} {{ it.material.name if it.material else '' }}"
+                      onclick="showPeggingModal(this)">溯源</button>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="{{ 15 if show_price else 14 }}" class="text-center text-muted py-4">当前筛选条件下无记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 需求溯源弹窗 -->
+<div class="modal fade" id="peggingModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="peggingModalTitle">需求溯源</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <table class="table table-sm table-bordered mb-0">
+          <thead class="table-light">
+            <tr><th>来源类型</th><th>源单号 / 上级母件</th><th>折算明细</th><th>需求数量</th><th>需求日期</th></tr>
+          </thead>
+          <tbody id="peggingBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 下推采购申请弹窗 -->
+<div class="modal fade" id="pushPrModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">下推待审采购申请草稿</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-2" id="pushPrSummary"></div>
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label small">申请人</label>
+            <input id="prApplicant" type="text" class="form-control form-control-sm" value="{{ current_user.username }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">申请部门</label>
+            <input id="prDepartment" type="text" class="form-control form-control-sm" placeholder="例如：计划部">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">紧急程度</label>
+            <select id="prUrgency" class="form-select form-select-sm">
+              <option value="normal">普通</option>
+              <option value="urgent">紧急</option>
+              <option value="emergency">特急</option>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">期望到货日（留空取最早需求日）</label>
+            <input id="prExpectedDate" type="date" class="form-control form-control-sm">
+          </div>
+          <div class="col-12">
+            <label class="form-label small">请购原因</label>
+            <input id="prReason" type="text" class="form-control form-control-sm" value="轻MRP算料下推（{{ run.run_no }}）">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushPurchaseRequest()">确认生成采购申请草稿</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 下推生产工单弹窗 -->
+<div class="modal fade" id="pushWoModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">下推生产工单草稿</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-2" id="pushWoSummary"></div>
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label small">发料仓库（必填）</label>
+            <select id="woIssueWh" class="form-select form-select-sm">
+              {% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">入库仓库（必填）</label>
+            <select id="woReceiptWh" class="form-select form-select-sm">
+              {% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">生产部门（选填）</label>
+            <select id="woDeptId" class="form-select form-select-sm">
+              <option value="">不指定</option>
+              {% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-label small">备注</label>
+            <input id="woRemark" type="text" class="form-control form-control-sm" value="来源于轻MRP算料批次 {{ run.run_no }}">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushWorkOrder()">确认生成生产工单草稿</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 下推委外订单弹窗 -->
+<div class="modal fade" id="pushScModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">下推委外加工订单草稿</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-2" id="pushScSummary"></div>
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label small">委外供应商（必填）</label>
+            <select id="scSupplierId" class="form-select form-select-sm">
+              {% for sup in suppliers %}<option value="{{ sup.id }}">{{ sup.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">仓库（必填）</label>
+            <select id="scWarehouseId" class="form-select form-select-sm">
+              {% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">要求交期（留空取最早需求日）</label>
+            <input id="scDeadline" type="date" class="form-control form-control-sm">
+          </div>
+          <div class="col-12">
+            <label class="form-label small">备注</label>
+            <input id="scRemark" type="text" class="form-control form-control-sm" value="来源于轻MRP算料批次 {{ run.run_no }}">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushSubcontract()">确认生成委外订单草稿</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function toggleSelectAllMrp(checked) {
+  document.querySelectorAll('.mrp-item-chk').forEach(function(cb) { cb.checked = checked; });
+}
+function collectSelectedLines(expectedSupply) {
+  const lines = [];
+  document.querySelectorAll('.mrp-item-chk:checked').forEach(function(cb) {
+    if (expectedSupply && cb.dataset.supply !== expectedSupply) return;
+    const itemId = Number(cb.value);
+    const qtyInput = document.querySelector('.mrp-push-qty[data-item-id="' + itemId + '"]');
+    const qty = Number(qtyInput ? qtyInput.value : cb.dataset.remaining || 0);
+    if (itemId > 0 && qty > 0) {
+      lines.push({ item_id: itemId, quantity: qty, code: cb.dataset.code || '' });
+    }
+  });
+  return lines;
+}
+function openMrpPushModal(docType) {
+  const map = {
+    purchase_request: { supply: 'purchase', modalId: 'pushPrModal', summaryId: 'pushPrSummary', label: '外购件' },
+    work_order: { supply: 'manufacture', modalId: 'pushWoModal', summaryId: 'pushWoSummary', label: '自制件' },
+    subcontract_order: { supply: 'subcontract', modalId: 'pushScModal', summaryId: 'pushScSummary', label: '委外件' }
+  };
+  const cfg = map[docType];
+  if (!cfg) return;
+  const lines = collectSelectedLines(cfg.supply);
+  if (!lines.length) {
+    showToast('请先勾选至少一条「' + cfg.label + '」净缺口物料行', 'warning', 3500);
+    return;
+  }
+  const summaryEl = document.getElementById(cfg.summaryId);
+  if (summaryEl) {
+    summaryEl.textContent = '已勾选 ' + lines.length + ' 项' + cfg.label + '：' + lines.map(function(x) { return x.code + '×' + x.quantity; }).join('，');
+  }
+  const modalEl = document.getElementById(cfg.modalId);
+  if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+function submitPushPurchaseRequest() {
+  const lines = collectSelectedLines('purchase').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
+  WMS.api.postRaw('{{ url_for("mrp_push_purchase_request", id=run.id) }}', {
+    applicant: (document.getElementById('prApplicant')?.value || '').trim(),
+    department: (document.getElementById('prDepartment')?.value || '').trim(),
+    urgency: document.getElementById('prUrgency')?.value || 'normal',
+    expected_date: document.getElementById('prExpectedDate')?.value || null,
+    reason: (document.getElementById('prReason')?.value || '').trim(),
+    items: lines
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成采购申请草稿', 'success');
+      location.reload();
+    } else {
+      showToast((res && res.msg) || '下推失败', 'danger', 4500);
+    }
+  });
+}
+function submitPushWorkOrder() {
+  const lines = collectSelectedLines('manufacture').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
+  const deptVal = document.getElementById('woDeptId')?.value || '';
+  WMS.api.postRaw('{{ url_for("mrp_push_work_order", id=run.id) }}', {
+    issue_warehouse_id: Number(document.getElementById('woIssueWh')?.value || 0),
+    receipt_warehouse_id: Number(document.getElementById('woReceiptWh')?.value || 0),
+    department_id: deptVal ? Number(deptVal) : null,
+    remark: (document.getElementById('woRemark')?.value || '').trim(),
+    items: lines
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成生产工单草稿', 'success');
+      location.reload();
+    } else {
+      showToast((res && res.msg) || '下推失败', 'danger', 4500);
+    }
+  });
+}
+function submitPushSubcontract() {
+  const lines = collectSelectedLines('subcontract').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
+  WMS.api.postRaw('{{ url_for("mrp_push_subcontract", id=run.id) }}', {
+    supplier_id: Number(document.getElementById('scSupplierId')?.value || 0),
+    warehouse_id: Number(document.getElementById('scWarehouseId')?.value || 0),
+    deadline: document.getElementById('scDeadline')?.value || null,
+    remark: (document.getElementById('scRemark')?.value || '').trim(),
+    items: lines
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成委外订单草稿', 'success');
+      location.reload();
+    } else {
+      showToast((res && res.msg) || '下推失败', 'danger', 4500);
+    }
+  });
+}
+function showPeggingModal(btn) {
+  const titleEl = document.getElementById('peggingModalTitle');
+  const tbody = document.getElementById('peggingBody');
+  if (!tbody) return;
+  if (titleEl) titleEl.textContent = '需求溯源：' + (btn.dataset.title || '');
+  tbody.innerHTML = '';
+  let sources = [];
+  try { sources = JSON.parse(btn.dataset.sources || '[]'); } catch (e) { sources = []; }
+  const labels = {
+    sales_order: '销售订单',
+    work_order: '生产工单',
+    manual: '手工试算',
+    bom_explosion: '上级母件BOM展开'
+  };
+  if (!sources.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'text-center text-muted';
+    td.textContent = '无溯源明细';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  } else {
+    sources.forEach(function(s) {
+      const tr = document.createElement('tr');
+      const cols = [
+        labels[s.source_type] || s.source_type || '-',
+        s.source_type === 'bom_explosion'
+          ? ((s.parent_code || '') + ' ' + (s.parent_name || ''))
+          : (s.source_no || '-'),
+        s.source_type === 'bom_explosion'
+          ? ('母件净缺口 ' + (s.parent_net_qty || 0) + ' × 单位用量 ' + (s.per_unit_qty || 0))
+          : '直接独立需求',
+        String(s.qty || 0),
+        s.required_date || '-'
+      ];
+      cols.forEach(function(val) {
+        const td = document.createElement('td');
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+  const modalEl = document.getElementById('peggingModal');
+  if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+</script>
+{% endblock %}
