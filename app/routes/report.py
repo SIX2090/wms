@@ -45,6 +45,37 @@ _OUT_DETAIL_REPORTS = frozenset({
     'other_out_detail',
 })
 _PURCHASE_REPORT_ALLOWED_ROLES = frozenset({'admin', 'warehouse', 'finance', 'purchase'})
+# 子批 2：新增对账/汇总报表的角色限定（采购对账与实际入库汇总沿用采购域角色；
+# 客户对账限销售域；全口径出库限仓管/财务）。_deny_purchase_report_access 保持原样，
+# 以免破坏其独立 A9 沙箱测试；新报表走并行的 _deny_restricted_report_access。
+_RESTRICTED_REPORT_ROLES = {
+    'supplier_reconciliation': _PURCHASE_REPORT_ALLOWED_ROLES,
+    'actual_purchase_in_by_supplier': _PURCHASE_REPORT_ALLOWED_ROLES,
+    'actual_purchase_in_by_material': _PURCHASE_REPORT_ALLOWED_ROLES,
+    'customer_reconciliation': frozenset({'admin', 'warehouse', 'finance', 'sales'}),
+    'all_outbound_detail': frozenset({'admin', 'warehouse', 'finance'}),
+}
+_NEW_STATEMENT_REPORTS = frozenset(_RESTRICTED_REPORT_ROLES)
+
+
+def _can_view_report(report_type):
+    """报表中心卡片可见性：采购域报表与新增受限报表按角色过滤。"""
+    allowed = _RESTRICTED_REPORT_ROLES.get(report_type)
+    if allowed is None and report_type in _PURCHASE_ONLY_REPORTS:
+        allowed = _PURCHASE_REPORT_ALLOWED_ROLES
+    return allowed is None or getattr(current_user, 'role', None) in allowed
+
+
+def _deny_restricted_report_access(report_type, *, as_json=False):
+    """新增对账/出库汇总报表的 RBAC，共享 report_view/api/print 端点。"""
+    allowed = _RESTRICTED_REPORT_ROLES.get(report_type)
+    if allowed is None or getattr(current_user, 'role', None) in allowed:
+        return None
+    msg = '当前账号没有权限查看该报表'
+    if as_json:
+        return jsonify({'status': 'error', 'msg': msg}), 403
+    flash(msg, 'danger')
+    return redirect(url_for('index'))
 
 
 def _deny_purchase_report_access(report_type, *, as_json=False):
@@ -94,13 +125,12 @@ def register_report_routes(app):
     @login_required
     def report():
         from app import REPORT_DEFINITIONS, REPORT_TYPE_ORDER, get_default_warehouse, _get_report_definition
-        can_view_purchase_reports = current_user.role in _PURCHASE_REPORT_ALLOWED_ROLES
         report_cards = [
             {'report_type': 'material_movement', **_get_report_definition('material_movement')}
             if report_type == 'summary' else
             {'report_type': report_type, **REPORT_DEFINITIONS[report_type]}
             for report_type in REPORT_TYPE_ORDER
-            if can_view_purchase_reports or report_type not in _PURCHASE_ONLY_REPORTS
+            if _can_view_report(report_type)
         ]
         # BUG-2026-09-07-009：卡片「导出」需要默认仓库上下文——
         # 显式带 warehouse_id 导出（与报表仓库必填规则一致），
@@ -145,6 +175,24 @@ def register_report_routes(app):
                 'description': '按采购入库单据和明细行查询到货数量、已退货、净入库、来源采购单号及供应商对账明细。',
                 'url': url_for('report_view', report_type='purchase_in_detail', **{'from': 'purchase_report'}),
                 'icon': 'bi-box-arrow-in-down',
+            },
+            {
+                'title': '供应商月度采购对账单',
+                'description': '按供应商、期间与仓库汇总采购入库与红字退货，输出本期应结净额，可打印盖章。',
+                'url': url_for('report_view', report_type='supplier_reconciliation', **{'from': 'purchase_report'}),
+                'icon': 'bi-journal-check',
+            },
+            {
+                'title': '实际采购入库汇总表（按供应商）',
+                'description': '已完成采购入库减采购退货，纳入无采购订单的手工入库。',
+                'url': url_for('report_view', report_type='actual_purchase_in_by_supplier', **{'from': 'purchase_report'}),
+                'icon': 'bi-building-check',
+            },
+            {
+                'title': '实际采购入库汇总表（按物料）',
+                'description': '按物料查看实收、已退、净入库与加权均价（不含零价赠品）。',
+                'url': url_for('report_view', report_type='actual_purchase_in_by_material', **{'from': 'purchase_report'}),
+                'icon': 'bi-box-seam',
             },
         ]
         related_entries = [
@@ -280,7 +328,7 @@ def register_report_routes(app):
         definition = _get_report_definition(report_type, request.args.get('business_type'))
         if definition is None:
             abort(404)
-        denied = _deny_purchase_report_access(report_type, as_json=False)
+        denied = _deny_purchase_report_access(report_type, as_json=False) or _deny_restricted_report_access(report_type, as_json=False)
         if denied is not None:
             return denied
         # BUG-2026-10-17-014-F04（审计 §3.6）：价格维度关闭时资金类报表下线。
@@ -299,6 +347,7 @@ def register_report_routes(app):
         historical_warehouses = (
             report_type in ('in_detail', 'ledger', 'warehouse_monthly', 'material_movement', 'summary', 'check')
             or report_type in _OUT_DETAIL_REPORTS or report_type in _PURCHASE_ONLY_REPORTS
+            or report_type in _NEW_STATEMENT_REPORTS
         )
         warehouses = (get_warehouse_query_options() if historical_warehouses
                       else get_active_warehouses())
@@ -346,7 +395,7 @@ def register_report_routes(app):
         definition = _get_report_definition(report_type)
         if definition is None:
             return jsonify({'status': 'error', 'msg': 'Unsupported report type'}), 400
-        denied = _deny_purchase_report_access(report_type, as_json=True)
+        denied = _deny_purchase_report_access(report_type, as_json=True) or _deny_restricted_report_access(report_type, as_json=True)
         if denied is not None:
             return denied
         from app import price_dimension_enabled
@@ -416,7 +465,7 @@ def register_report_routes(app):
         definition = _get_report_definition(report_type, request.args.get('business_type'))
         if definition is None:
             return api_error('Unsupported report type', 400)
-        denied = _deny_purchase_report_access(report_type, as_json=True)
+        denied = _deny_purchase_report_access(report_type, as_json=True) or _deny_restricted_report_access(report_type, as_json=True)
         if denied is not None:
             return denied
         if report_type == 'purchase_price_analysis' and not price_dimension_enabled():
@@ -485,7 +534,7 @@ def register_report_routes(app):
         definition = _get_report_definition(report_type, request.args.get('business_type'))
         title = definition['title'] if definition else '报表'
         context = dict(title=title, sheets=[], template_name='', total=0, error=None)
-        denied = _deny_purchase_report_access(report_type, as_json=False)
+        denied = _deny_purchase_report_access(report_type, as_json=False) or _deny_restricted_report_access(report_type, as_json=False)
         if denied is not None:
             return denied
         try:

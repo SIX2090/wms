@@ -30462,6 +30462,121 @@ REPORT_DEFINITIONS = {
             'status': True,
         },
     },
+    'supplier_reconciliation': {
+        'title': '供应商月度采购对账单',
+        'description': '按供应商、期间与仓库汇总已完成采购入库（正数）与已完成采购退货（红字负数），列示来源采购单、单价、金额及本期应结净额，可打印发给供应商盖章核对。',
+        'icon': 'bi-journal-check',
+        'accent': 'primary',
+        'summary_labels': {
+            'count': '对账行数',
+            'quantity': '净对账数量',
+            'amount': '本期应结净额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': False,
+            'status': False,
+        },
+    },
+    'customer_reconciliation': {
+        'title': '客户月度销售对账单',
+        'description': '按客户、期间与仓库汇总已完成销售出库（含无来源直接出库，正数）与已完成销售退货入库（红字负数），列示合同号、工程名称、税率、未税/税额/含税金额及本期对账净额。内部三单勾稽请使用销售对账。',
+        'icon': 'bi-receipt',
+        'accent': 'success',
+        'summary_labels': {
+            'count': '对账行数',
+            'quantity': '净对账数量',
+            'amount': '本期对账净额（含税）',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': False,
+            'customer': True,
+            'status': False,
+        },
+    },
+    'all_outbound_detail': {
+        'title': '全口径出库明细表',
+        'description': '统一聚合普通出库单、工单领料、售后出库与委外发料四套已完成单据，按出库类别、仓库、期间、往来对象与物料查询，附分类小计与分单位汇总。',
+        'icon': 'bi-box-arrow-up',
+        'accent': 'warning',
+        'summary_labels': {
+            'count': '出库行数',
+            'quantity': '出库数量',
+            'amount': '出库金额（仅含有单据价格的行）',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': False,
+            'customer': True,
+            'status': False,
+        },
+    },
+    'actual_purchase_in_by_supplier': {
+        'title': '实际采购入库汇总表（按供应商）',
+        'description': '以已完成采购入库单减已完成采购退货为数据源，纳入不走采购订单的手工直接入库，按供应商输出实收、已退、净入库数量金额与加权均价。',
+        'icon': 'bi-building-check',
+        'accent': 'info',
+        'summary_labels': {
+            'count': '汇总行数',
+            'quantity': '净入库数量',
+            'amount': '净入库金额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': False,
+            'status': False,
+        },
+    },
+    'actual_purchase_in_by_material': {
+        'title': '实际采购入库汇总表（按物料）',
+        'description': '以已完成采购入库单减已完成采购退货为数据源，纳入不走采购订单的手工直接入库，按物料输出实收、已退、净入库数量金额与加权均价（均价与最低价不含零价赠品）。',
+        'icon': 'bi-box-seam',
+        'accent': 'info',
+        'summary_labels': {
+            'count': '汇总行数',
+            'quantity': '净入库数量',
+            'amount': '净入库金额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': False,
+            'status': False,
+        },
+    },
 }
 
 REPORT_TYPE_ORDER = [
@@ -30483,6 +30598,11 @@ REPORT_TYPE_ORDER = [
     'material_purchase_summary',
     'purchase_price_analysis',
     'purchase_in_detail',
+    'actual_purchase_in_by_supplier',
+    'actual_purchase_in_by_material',
+    'supplier_reconciliation',
+    'customer_reconciliation',
+    'all_outbound_detail',
 ]
 STATUS_LABELS = {
     'pending': '待处理',
@@ -30853,14 +30973,25 @@ _OUT_DETAIL_REPORT_TYPES = frozenset({
     'other_out_detail',
 })
 
+# 子批 2（BUG-2026-12-09-007）：往来对账与全口径出库/实际采购入库新报表。
+_STATEMENT_SUPPLIER_REPORT_TYPES = frozenset({
+    'supplier_reconciliation',
+    'actual_purchase_in_by_supplier',
+    'actual_purchase_in_by_material',
+})
+_NEW_REPORT_TYPES = _STATEMENT_SUPPLIER_REPORT_TYPES | frozenset({
+    'customer_reconciliation',
+    'all_outbound_detail',
+})
+
 
 def _build_report_filters(require_existing_warehouse=True, report_type=None):
-    if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
+    if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _NEW_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
     if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
         raise ReportFilterError('请选择仓库')
-    all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail') and raw_warehouse == '0')
+    all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and raw_warehouse == '0')
     warehouse_id = 0 if all_warehouses else _parse_positive_int(raw_warehouse, 0)
     if raw_warehouse and not all_warehouses and (not raw_warehouse.isdecimal() or not 0 < warehouse_id <= 2**63 - 1):
         raise ReportFilterError('仓库参数无效，请重新选择仓库')
@@ -30875,6 +31006,9 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         status = '' if status == 'all' else (status or 'completed')
     elif report_type == 'requisition' and status == 'all':
         status = ''
+    elif report_type in _NEW_REPORT_TYPES:
+        # 对账与汇总只统计已完成单据，草稿不参与往来结算。
+        status = 'completed'
     warehouse_name = ''
     warehouse_code = ''
     if all_warehouses:
@@ -30900,7 +31034,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
             raise ReportFilterError(f'{label}参数无效，请重新选择{label}')
         return value
 
-    material_id = (selection_id('material_id', '物料') if (report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail')
+    material_id = (selection_id('material_id', '物料') if (report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES)
                    else _parse_positive_int(request.args.get('material_id'), 0))
     department_id = selection_id('department_id', '领料部门') if report_type in _OUT_DETAIL_REPORT_TYPES else 0
     inbound_detail = report_type in ('in_detail', 'purchase_in_detail')
@@ -30908,11 +31042,13 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
             'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+            *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
-    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail') and request.args.get('web_print') == '1'
+    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
-    if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price'):
+    if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
+                                             'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount'):
         sort_field = ''
     raw_business_type = (request.args.get('business_type') or '').strip()
     # BUG-2026-08-18-004：入库明细报表此前硬编码只查"采购入库"，
@@ -30935,6 +31071,10 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     raw_source_mode = (request.args.get('source_mode') or '').strip().lower()
     if raw_source_mode not in ('', 'linked', 'manual'):
         raw_source_mode = ''
+    from services.reconciliation_reports import OUTBOUND_CATEGORIES
+    raw_out_category = (request.args.get('out_category') or '').strip() if report_type == 'all_outbound_detail' else ''
+    if raw_out_category not in OUTBOUND_CATEGORIES:
+        raw_out_category = ''
     return {
         **(turnover_filters(request.args) if report_type == 'inventory_turnover' else {}),
         **({'category_id': parse_report_category(request.args)} if report_type == 'inventory' else {}),
@@ -30958,11 +31098,12 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
             'has_return': request.args.get('has_return', '').lower() in ('1', 'true', 'on'),
         } if report_type == 'purchase_in_detail' else {}),
         'material_id': material_id,
+        'out_category': raw_out_category,
         'department_id': department_id,
         'picker': (request.args.get('picker') or '').strip(),
-        'supplier_id': (selection_id('supplier_id', '供应商') if inbound_detail else
+        'supplier_id': (selection_id('supplier_id', '供应商') if (inbound_detail or report_type in _STATEMENT_SUPPLIER_REPORT_TYPES) else
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
-        'customer_id': selection_id('customer_id', '客户') if report_type == 'in_detail' else 0,
+        'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation') else 0,
         'include_prices': include_prices,
         'supplier': (request.args.get('supplier') or '').strip(),
         'customer': (request.args.get('customer') or '').strip(),
@@ -33354,6 +33495,429 @@ def _build_purchase_in_detail_report(filters):
     columns, rows, summary, _ = _sql_paged_purchase_in_detail_report(dict(filters, export='excel'))
     return columns, rows, summary
 
+
+# ===== 子批 2（BUG-2026-12-09-007）：往来对账 / 全口径出库 / 实际采购入库汇总 =====
+# 行与汇总口径统一收口在 services/reconciliation_reports.py，网页、导出、打印共用本组 builder。
+
+def _statement_scope_ready(filters):
+    return bool(filters.get('all_warehouses') or filters.get('warehouse_id') or filters.get('warehouse'))
+
+
+def _hide_report_prices(columns, rows, include_prices):
+    if include_prices:
+        return columns, rows
+    from services.report_print_preview import visible_report_data
+    return visible_report_data(columns, rows, include_prices=False)
+
+
+def _purchase_statement_lines(filters):
+    """已完成采购入库（正向）与已完成采购退货出库（红字）的统一明细行（数量/金额为正数）。"""
+    from services.reconciliation_reports import STATEMENT_LINE_IN, STATEMENT_LINE_RETURN
+    if not _statement_scope_ready(filters):
+        return []
+    in_query = _filtered_purchase_in_detail_query(dict(filters, status='completed')).add_columns(
+        PurchaseOrder.id, PurchaseOrder.order_no,
+    ).options(
+        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).order_by(InOrder.date.asc(), InOrder.order_no.asc(), InOrderItem.id.asc())
+    lines = []
+    for item, po_id, po_no in _report_check_row_limit(in_query, REPORT_ROW_LIMIT, '采购对账入库').all():
+        order, material = item.in_order, item.material
+        if material is None:
+            continue
+        lines.append({
+            'line_kind': STATEMENT_LINE_IN,
+            'type_label': '采购入库',
+            'date': order.date.isoformat() if order.date else '',
+            'order_no': order.order_no or '',
+            'order_url': _report_detail_url('in_order_detail', order.id),
+            'source_order_no': po_no or '',
+            'source_order_url': _report_detail_url('purchase_order_detail', po_id) if po_id else '',
+            'supplier': order.supplier.name if order.supplier else '',
+            'warehouse': order.warehouse or '',
+            'material_code': material.code or '',
+            'material_name': material.name or '',
+            'spec': material.spec or '',
+            'unit': material.unit.name if material.unit else '',
+            'quantity': float(item.quantity or 0),
+            'price': float(item.price or 0),
+            'amount': float(item.amount or 0),
+            'remark': item.remark or order.remark or '',
+        })
+
+    ret_query = (
+        OutOrderItem.query
+        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+        .join(Material, OutOrderItem.material_id == Material.id)
+        .filter(OutOrder.business_type == '采购退货出库', OutOrder.status == 'completed')
+    )
+    if not filters.get('all_warehouses'):
+        warehouse_clause = _document_warehouse_scope(OutOrder, filters)
+        if warehouse_clause is not None:
+            ret_query = ret_query.filter(warehouse_clause)
+    if filters.get('start_date'):
+        ret_query = ret_query.filter(OutOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        ret_query = ret_query.filter(OutOrder.date <= filters['end_date'])
+    if filters.get('material_id'):
+        ret_query = ret_query.filter(OutOrderItem.material_id == filters['material_id'])
+    material_clause = _material_filter_clause(filters.get('material_code'))
+    if material_clause is not None:
+        ret_query = ret_query.filter(material_clause)
+    ret_query = ret_query.options(
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.supplier),
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.source_in_order).joinedload(InOrder.source_purchase_order),
+        joinedload(OutOrderItem.material).joinedload(Material.unit),
+    ).order_by(OutOrder.date.asc(), OutOrder.order_no.asc(), OutOrderItem.id.asc())
+    suppliers_by_name = None
+    for item in _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '采购对账退货').all():
+        order, material = item.out_order, item.material
+        if material is None:
+            continue
+        source_in = order.source_in_order
+        supplier = order.supplier or (source_in.supplier if source_in is not None else None)
+        if supplier is None:
+            if suppliers_by_name is None:
+                suppliers_by_name = {(s.name or '').strip(): s for s in Supplier.query.all()}
+            supplier = suppliers_by_name.get((order.customer or '').strip())
+        if filters.get('supplier_id') and (supplier is None or supplier.id != filters['supplier_id']):
+            continue
+        if filters.get('supplier'):
+            if supplier is not None:
+                if not _supplier_matches(supplier, filters['supplier']):
+                    continue
+            else:
+                haystack = (order.customer or '').lower()
+                if not all(tok.lower() in haystack for tok in _keyword_tokens(filters['supplier'])):
+                    continue
+        po = source_in.source_purchase_order if source_in is not None else None
+        lines.append({
+            'line_kind': STATEMENT_LINE_RETURN,
+            'type_label': '采购退货',
+            'date': order.date.isoformat() if order.date else '',
+            'order_no': order.order_no or '',
+            'order_url': _report_detail_url('out_order_detail', order.id),
+            'source_order_no': po.order_no if po is not None else '',
+            'source_order_url': _report_detail_url('purchase_order_detail', po.id) if po is not None else '',
+            'supplier': supplier.name if supplier is not None else (order.customer or ''),
+            'warehouse': order.warehouse or '',
+            'material_code': material.code or '',
+            'material_name': material.name or '',
+            'spec': material.spec or '',
+            'unit': material.unit.name if material.unit else '',
+            'quantity': float(item.quantity or 0),
+            'price': float(item.price or 0),
+            'amount': float(item.amount or 0),
+            'remark': item.remark or order.remark or '',
+        })
+    lines.sort(key=lambda line: (line['supplier'], line['date'], line['order_no']))
+    return lines
+
+
+def _build_supplier_reconciliation_report(filters):
+    from services.reconciliation_reports import (
+        signed_statement_line, summarize_statement_rows, supplier_statement_columns)
+    include_prices = bool(filters.get('include_prices', True))
+    rows = []
+    for line in _purchase_statement_lines(filters):
+        quantity, amount = signed_statement_line(line['line_kind'], line['quantity'], line['amount'])
+        rows.append(dict(line, party=line['supplier'], quantity=quantity, amount=amount))
+    summary = summarize_statement_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(supplier_statement_columns(), rows, include_prices)
+    return columns, rows, summary
+
+
+def _build_actual_purchase_in_report(filters, group_by):
+    from services.reconciliation_reports import (
+        actual_purchase_in_columns, aggregate_actual_purchase_in, summarize_actual_purchase_rows)
+    include_prices = bool(filters.get('include_prices', True))
+    rows = aggregate_actual_purchase_in(_purchase_statement_lines(filters), group_by)
+    summary = summarize_actual_purchase_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(actual_purchase_in_columns(group_by), rows, include_prices)
+    return columns, rows, summary
+
+
+def _build_actual_purchase_in_by_supplier_report(filters):
+    return _build_actual_purchase_in_report(filters, 'supplier')
+
+
+def _build_actual_purchase_in_by_material_report(filters):
+    return _build_actual_purchase_in_report(filters, 'material')
+
+
+def _customer_like_clause(customer_relation, token):
+    return customer_relation.has(db.or_(
+        Customer.name.icontains(token, autoescape=True),
+        Customer.code.icontains(token, autoescape=True),
+    ))
+
+
+def _scope_statement_query(query, header, item_model, filters):
+    if not filters.get('all_warehouses'):
+        clause = _document_warehouse_scope(header, filters)
+        if clause is not None:
+            query = query.filter(clause)
+    if filters.get('start_date'):
+        query = query.filter(header.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(header.date <= filters['end_date'])
+    if filters.get('material_id'):
+        query = query.filter(item_model.material_id == filters['material_id'])
+    material_clause = _material_filter_clause(filters.get('material_code'))
+    if material_clause is not None:
+        query = query.filter(material_clause)
+    return query
+
+
+def _append_customer_statement_row(rows, kind, order, item, party, sales_item, sales_order, order_url):
+    from services.reconciliation_reports import (
+        DEFAULT_CURRENCY, STATEMENT_LINE_IN, STATEMENT_LINE_RETURN,
+        signed_statement_line, split_tax_inclusive,
+    )
+    material = item.material
+    if material is None:
+        return
+    quantity, amount = signed_statement_line(kind, item.quantity, item.amount)
+    rate = sales_item.tax_rate if sales_item is not None else None
+    tax = split_tax_inclusive(amount, rate)
+    rows.append({
+        'line_kind': kind,
+        'type_label': '销售出库' if kind == STATEMENT_LINE_IN else '销售退货',
+        'date': order.date.isoformat() if order.date else '',
+        'order_no': order.order_no or '',
+        'order_url': order_url,
+        'source_order_no': sales_order.order_no if sales_order is not None else '',
+        'source_order_url': _report_detail_url('sales_order_detail', sales_order.id) if sales_order is not None else '',
+        'contract_no': (item.contract_no or (sales_order.contract_no if sales_order is not None else '')
+                        or order.contract_no or '') if hasattr(order, 'contract_no') else (item.contract_no or ''),
+        'project_name': (item.project_name or (sales_order.project_name if sales_order is not None else '')
+                         or order.project_name or '') if hasattr(order, 'project_name') else (item.project_name or ''),
+        'party': party,
+        'warehouse': order.warehouse or '',
+        'material_code': material.code or '',
+        'material_name': material.name or '',
+        'spec': material.spec or '',
+        'unit': material.unit.name if material.unit else '',
+        'quantity': quantity,
+        'price': round(float(item.price or 0), 4),
+        'tax_rate': tax['rate_percent'],
+        'untaxed_amount': tax['untaxed'],
+        'tax_amount': tax['tax'],
+        'amount': tax['included'],
+        'currency': (sales_order.currency if sales_order is not None else None) or DEFAULT_CURRENCY,
+        'remark': item.remark or ('' if sales_item is not None else '无来源销售订单，税额未拆分'),
+    })
+
+
+def _customer_statement_rows(filters):
+    """已完成销售出库（含无源直接出库，正数）与已完成销售退货入库（红字）的对账行。"""
+    from services.reconciliation_reports import STATEMENT_LINE_IN, STATEMENT_LINE_RETURN
+    if not _statement_scope_ready(filters):
+        return []
+    customer_id = filters.get('customer_id') or 0
+    customer_obj = db.session.get(Customer, customer_id) if customer_id else None
+    customer_names = [v for v in ((customer_obj.name, customer_obj.code) if customer_obj else ()) if v]
+    tokens = _keyword_tokens(filters.get('customer'))
+
+    out_query = _scope_statement_query(
+        OutOrderItem.query
+        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+        .join(Material, OutOrderItem.material_id == Material.id)
+        .outerjoin(SalesOrderItem, OutOrderItem.source_sales_order_item_id == SalesOrderItem.id)
+        .outerjoin(SalesOrder, SalesOrder.id == func.coalesce(
+            SalesOrderItem.sales_order_id, OutOrder.source_sales_order_id))
+        .filter(OutOrder.business_type == '销售出库', OutOrder.status == 'completed'),
+        OutOrder, OutOrderItem, filters)
+    ret_query = _scope_statement_query(
+        InOrderItem.query
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .outerjoin(SalesOrderItem, InOrderItem.source_sales_order_item_id == SalesOrderItem.id)
+        .outerjoin(SalesOrder, SalesOrder.id == func.coalesce(
+            SalesOrderItem.sales_order_id, InOrder.source_sales_order_id))
+        .filter(InOrder.business_type == '销售退货入库', InOrder.status == 'completed'),
+        InOrder, InOrderItem, filters)
+    if customer_id:
+        out_query = out_query.filter(db.or_(
+            SalesOrder.customer_id == customer_id,
+            OutOrder.customer.in_(customer_names) if customer_names else db.false()))
+        ret_query = ret_query.filter(db.or_(InOrder.customer_id == customer_id, SalesOrder.customer_id == customer_id))
+    for token in tokens:
+        out_query = out_query.filter(db.or_(
+            OutOrder.customer.icontains(token, autoescape=True),
+            _customer_like_clause(SalesOrder.customer, token)))
+        ret_query = ret_query.filter(db.or_(
+            _customer_like_clause(InOrder.customer, token),
+            _customer_like_clause(SalesOrder.customer, token)))
+    out_query = out_query.options(
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.source_sales_order).joinedload(SalesOrder.customer),
+        joinedload(OutOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
+        joinedload(OutOrderItem.material).joinedload(Material.unit),
+    ).order_by(OutOrder.date.asc(), OutOrder.order_no.asc(), OutOrderItem.id.asc())
+    ret_query = ret_query.options(
+        joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.source_sales_order).joinedload(SalesOrder.customer),
+        joinedload(InOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).order_by(InOrder.date.asc(), InOrder.order_no.asc(), InOrderItem.id.asc())
+
+    rows = []
+
+    for item in _report_check_row_limit(out_query, REPORT_ROW_LIMIT, '客户对账销售出库').all():
+        order = item.out_order
+        sales_item = item.source_sales_order_item
+        sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
+                       else order.source_sales_order)
+        party = order.customer or (sales_order.customer.name if sales_order is not None and sales_order.customer else '')
+        _append_customer_statement_row(rows, STATEMENT_LINE_IN, order, item, party, sales_item, sales_order,
+                                       _report_detail_url('out_order_detail', order.id))
+    for item in _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '客户对账销售退货').all():
+        order = item.in_order
+        sales_item = item.source_sales_order_item
+        sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
+                       else order.source_sales_order)
+        party = (order.customer.name if order.customer else
+                 (sales_order.customer.name if sales_order is not None and sales_order.customer else ''))
+        _append_customer_statement_row(rows, STATEMENT_LINE_RETURN, order, item, party, sales_item, sales_order,
+                                       _report_detail_url('in_order_detail', order.id))
+    rows.sort(key=lambda row: (row['party'], row['date'], row['order_no']))
+    return rows
+
+
+def _build_customer_reconciliation_report(filters):
+    from services.reconciliation_reports import customer_statement_columns, summarize_statement_rows
+    include_prices = bool(filters.get('include_prices', True))
+    rows = _customer_statement_rows(filters)
+    summary = summarize_statement_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(customer_statement_columns(), rows, include_prices)
+    return columns, rows, summary
+
+
+def _append_all_outbound_row(rows, keyword, category, header, item, order_no, order_url, party, material, unit, price, amount, remark):
+    if material is None:
+        return
+    if keyword and keyword not in (party or '').lower():
+        return
+    rows.append({
+        'date': header.date.isoformat() if header.date else '',
+        'category': category,
+        'order_no': order_no or '',
+        'order_url': order_url,
+        'party': party or '',
+        'warehouse': header.warehouse or '',
+        'material_code': material.code or '',
+        'material_name': material.name or '',
+        'spec': material.spec or '',
+        'unit': unit or (material.unit.name if material.unit else ''),
+        'quantity': float(item.quantity or 0),
+        'price': price,
+        'amount': amount,
+        'remark': remark or '',
+    })
+
+
+def _all_outbound_rows(filters):
+    """四套出库单据（普通出库/工单领料/售后出库/委外发料）已完成明细的统一行。"""
+    from services.reconciliation_reports import classify_outbound_category
+    if not _statement_scope_ready(filters):
+        return []
+    wanted = filters.get('out_category') or ''
+    keyword = (filters.get('customer') or '').strip().lower()
+    rows = []
+
+    if wanted not in ('工单领料', '售后出库', '委外发料'):
+        query = _scope_statement_query(
+            OutOrderItem.query
+            .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+            .join(Material, OutOrderItem.material_id == Material.id)
+            .outerjoin(Department, OutOrder.department_id == Department.id)
+            .filter(OutOrder.status == 'completed'),
+            OutOrder, OutOrderItem, filters,
+        ).options(
+            joinedload(OutOrderItem.out_order).joinedload(OutOrder.department),
+            joinedload(OutOrderItem.material).joinedload(Material.unit),
+        ).order_by(OutOrder.date.desc(), OutOrder.order_no.desc(), OutOrderItem.id.desc())
+        for item in _report_check_row_limit(query, REPORT_ROW_LIMIT, '全口径出库-出库单').all():
+            order = item.out_order
+            category = classify_outbound_category('out_order', order.business_type)
+            if wanted and category != wanted:
+                continue
+            if order.business_type in OUT_NON_REQUISITION_BUSINESS_TYPES:
+                party = order.customer or ''
+            else:
+                party = order.department.name if order.department else (order.customer or order.purpose or '')
+            _append_all_outbound_row(
+                rows, keyword, category, order, item, order.order_no, _report_detail_url('out_order_detail', order.id),
+                party, item.material, None, round(float(item.price or 0), 4), round(float(item.amount or 0), 2),
+                item.remark or order.remark)
+    if wanted in ('', '工单领料'):
+        query = _scope_statement_query(
+            ProductionRequisitionItem.query
+            .join(ProductionRequisition, ProductionRequisitionItem.requisition_id == ProductionRequisition.id)
+            .join(Material, ProductionRequisitionItem.material_id == Material.id)
+            .filter(ProductionRequisition.status == 'completed'),
+            ProductionRequisition, ProductionRequisitionItem, filters,
+        ).options(
+            joinedload(ProductionRequisitionItem.requisition),
+            joinedload(ProductionRequisitionItem.unit),
+            joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
+        ).order_by(ProductionRequisition.date.desc(), ProductionRequisition.req_no.desc(), ProductionRequisitionItem.id.desc())
+        for item in _report_check_row_limit(query, REPORT_ROW_LIMIT, '全口径出库-工单领料').all():
+            req = item.requisition
+            _append_all_outbound_row(
+                rows, keyword, classify_outbound_category('production_requisition'), req, item, req.req_no,
+                _report_detail_url('requisition_detail', req.id), req.picker or req.production_order or '',
+                item.material, item.unit.name if item.unit else None, None, None, item.remark or req.remark)
+    if wanted in ('', '售后出库'):
+        query = _scope_statement_query(
+            AfterSaleOutOrderItem.query
+            .join(AfterSaleOutOrder, AfterSaleOutOrderItem.after_sale_out_order_id == AfterSaleOutOrder.id)
+            .join(Material, AfterSaleOutOrderItem.material_id == Material.id)
+            .filter(AfterSaleOutOrder.status == 'completed'),
+            AfterSaleOutOrder, AfterSaleOutOrderItem, filters,
+        ).options(
+            joinedload(AfterSaleOutOrderItem.after_sale_out_order),
+            joinedload(AfterSaleOutOrderItem.material).joinedload(Material.unit),
+        ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.order_no.desc(), AfterSaleOutOrderItem.id.desc())
+        for item in _report_check_row_limit(query, REPORT_ROW_LIMIT, '全口径出库-售后出库').all():
+            order = item.after_sale_out_order
+            _append_all_outbound_row(
+                rows, keyword, classify_outbound_category('after_sale_out'), order, item, order.order_no,
+                _report_detail_url('after_sale_out_detail', order.id), order.customer or '',
+                item.material, None, round(float(item.price or 0), 4), round(float(item.amount or 0), 2),
+                item.remark or order.remark)
+    if wanted in ('', '委外发料'):
+        query = _scope_statement_query(
+            SubcontractIssueItem.query
+            .join(SubcontractIssue, SubcontractIssueItem.issue_id == SubcontractIssue.id)
+            .join(Material, SubcontractIssueItem.material_id == Material.id)
+            .filter(SubcontractIssue.status == 'completed'),
+            SubcontractIssue, SubcontractIssueItem, filters,
+        ).options(
+            joinedload(SubcontractIssueItem.issue).joinedload(SubcontractIssue.supplier),
+            joinedload(SubcontractIssueItem.unit),
+            joinedload(SubcontractIssueItem.material).joinedload(Material.unit),
+        ).order_by(SubcontractIssue.date.desc(), SubcontractIssue.issue_no.desc(), SubcontractIssueItem.id.desc())
+        for item in _report_check_row_limit(query, REPORT_ROW_LIMIT, '全口径出库-委外发料').all():
+            issue = item.issue
+            _append_all_outbound_row(
+                rows, keyword, classify_outbound_category('subcontract_issue'), issue, item, issue.issue_no,
+                _report_detail_url('subcontract_issue_detail_fragment', issue.id),
+                issue.supplier.name if issue.supplier else '', item.material,
+                item.unit.name if item.unit else None, None, None, item.remark or issue.remark)
+    rows.sort(key=lambda row: (row['date'], row['order_no']), reverse=True)
+    return rows
+
+
+def _build_all_outbound_detail_report(filters):
+    from services.reconciliation_reports import all_outbound_detail_columns, summarize_outbound_rows
+    include_prices = bool(filters.get('include_prices', True))
+    rows = _all_outbound_rows(filters)
+    summary = summarize_outbound_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(all_outbound_detail_columns(), rows, include_prices)
+    return columns, rows, summary
+
 def _build_out_detail_report(filters, report_type='out_detail'):
     columns, rows, summary, _ = _sql_paged_out_detail_report(dict(filters, export='excel'), report_type=report_type)
     return columns, rows, summary
@@ -33590,6 +34154,11 @@ REPORT_BUILDERS = {
     'inventory_analysis': _build_inventory_analysis_report,
     'in_detail': _build_in_detail_report,
     'purchase_in_detail': _build_purchase_in_detail_report,
+    'supplier_reconciliation': _build_supplier_reconciliation_report,
+    'customer_reconciliation': _build_customer_reconciliation_report,
+    'all_outbound_detail': _build_all_outbound_detail_report,
+    'actual_purchase_in_by_supplier': _build_actual_purchase_in_by_supplier_report,
+    'actual_purchase_in_by_material': _build_actual_purchase_in_by_material_report,
     'out_detail': _build_out_detail_report,
     'requisition_detail': _build_requisition_detail_report,
     'other_out_detail': _build_other_out_detail_report,
@@ -35098,6 +35667,7 @@ def _build_report_payload(report_type, filters):
         raise ValueError('unsupported report type')
 
     if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
+            or report_type in _NEW_REPORT_TYPES
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})

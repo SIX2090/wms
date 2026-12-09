@@ -243,13 +243,18 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
     try:
         if len(workbook.worksheets) > 10:
             raise ValueError('模板工作表过多，请精简模板')
+        amount_field = ('amount' if any(col['field'] == 'amount' for col in columns)
+                        else ('net_amount' if any(col['field'] == 'net_amount' for col in columns) else None))
         order = SimpleNamespace(title=title, operator=SimpleNamespace(username=''),
-            total_amount=sum(float(row.get('amount') or 0) for row in rows) if include_prices else '')
+            total_amount=(sum(float(row.get(amount_field) or 0) for row in rows)
+                          if include_prices and amount_field else ''))
         items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in rows]
         from doc_print_excel import _report_print_quantity
         total_qty = (
             _report_print_quantity(rows)
-            if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or report_type == 'purchase_in_detail'
+            if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or report_type in (
+                'purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail',
+            )
             else None
         )
         sheets = []

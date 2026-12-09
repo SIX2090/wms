@@ -1044,6 +1044,15 @@ def _report_print_quantity(rows):
     return ' / '.join(f'{format(totals[u].normalize(), "f")} {u}' for u in sorted(totals))
 
 
+_STATEMENT_PRINT_REPORT_TYPES = (
+    'supplier_reconciliation',
+    'customer_reconciliation',
+    'all_outbound_detail',
+    'actual_purchase_in_by_supplier',
+    'actual_purchase_in_by_material',
+)
+
+
 def _dynamic_report_template(report_type, template):
     target = report_target_code(report_type)
     if report_type == 'inventory':
@@ -1065,7 +1074,7 @@ def _dynamic_report_template(report_type, template):
         suffixes = ('default', 'detail_v2_price', 'detail_v2_quantity', 'detail_v3_price', 'detail_v3_quantity') if report_type == 'in_detail' else ('default', 'detail_v2_price', 'detail_v2_quantity')
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in suffixes}
     if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
-                       'inventory', 'inventory_analysis', 'summary', 'requisition'):
+                       'inventory', 'inventory_analysis', 'summary', 'requisition', *_STATEMENT_PRINT_REPORT_TYPES):
         prefix = f'/static/uploads/print_templates/builtin_{target}_'
         return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
                                                 ('default', 'price', 'quantity', 'units_v3')}
@@ -1121,7 +1130,8 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
         variant = 'price' if any(col['field'] == 'price' for col in columns) else 'quantity'
         version = 'detail_v3' if report_type == 'in_detail' else 'detail_v2'
         filename = f'builtin_{target}_{version}_{variant}.xlsx'
-    elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
+    elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+                         *_STATEMENT_PRINT_REPORT_TYPES):
         variant = 'price' if any(col.get('type') == 'money' for col in columns) else 'quantity'
         filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('inventory', 'inventory_analysis') and not include_prices:
@@ -1199,10 +1209,12 @@ def render_report_excel_print(report_type, title, columns, rows,
                                        include_prices=include_prices)
     if not path:
         return None
+    amount_field = ('amount' if any(col['field'] == 'amount' for col in columns)
+                    else ('net_amount' if any(col['field'] == 'net_amount' for col in columns) else None))
     order = SimpleNamespace(
         title=title or '报表', operator=SimpleNamespace(username=''),
-        total_amount=(sum(float(row.get('amount') or 0) for row in rows)
-                      if include_prices and any(col['field'] == 'amount' for col in columns) else ''))
+        total_amount=(sum(float(row.get(amount_field) or 0) for row in rows)
+                      if include_prices and amount_field else ''))
     wb = load_workbook(path)
     if using_builtin and report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') and title:
         wb.active['A1'] = title
@@ -1214,7 +1226,10 @@ def render_report_excel_print(report_type, title, columns, rows,
             cell.value = column['title']
             if isinstance(cell.value, str):
                 cell.data_type = 's'
-    total_qty = _report_print_quantity(rows) if report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') else None
+    total_qty = _report_print_quantity(rows) if report_type in (
+        'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail',
+        'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail',
+    ) else None
     for ws in wb.worksheets:
         if not include_prices:
             strip_price_placeholders_from_sheet(ws)
