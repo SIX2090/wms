@@ -81,6 +81,7 @@ NEW_DOCUMENT_INTENTS = frozenset({
     'copy_after_sale_out_order', 'copy_purchase_order', 'copy_sales_order', 'copy_subcontract',
     'create_purchase_order_from_request', 'create_in_order_from_purchase_order',
     'create_sales_outbound_draft', 'create_requisition_from_bom',
+    'create_work_order_from_sales',
 })
 
 

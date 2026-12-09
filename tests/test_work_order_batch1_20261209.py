@@ -234,6 +234,10 @@ def test_a2_menu_contracts_csp_and_schema_upgrade():
     assert "current_user.role in ['admin', 'warehouse', 'production', 'sales']" in so_tpl
     assert 'createWorkOrders()' in so_tpl
 
+    # 校验销售下推工单已纳入新单据意图白名单（不误触发页面编辑版本锁）
+    from services.document_edit_guard import NEW_DOCUMENT_INTENTS
+    assert 'create_work_order_from_sales' in NEW_DOCUMENT_INTENTS
+
     # 校验 models 门面显式导出（防止遗漏 __all__ 导致 Linux/CI import app 报错）
     from models import WorkOrder, WorkOrderMaterial
     assert WorkOrder.__tablename__ == 'work_order'
@@ -288,124 +292,132 @@ def test_part_b_work_order_lifecycle_sales_push_and_rbac():
     from werkzeug.security import generate_password_hash
     w = _import_isolated_app()
 
-    with w.app.app_context():
-        w.db.drop_all()
-        w.db.create_all()
-        pwd = generate_password_hash('Pass123!')
-        for uname, role in (
-            ('admin', 'admin'),
-            ('prod1', 'production'),
-            ('fin1', 'finance'),
-            ('sal1', 'sales'),
-            ('view1', 'viewer'),
-        ):
-            w.db.session.add(w.User(username=uname, password_hash=pwd, role=role, must_change_password=False))
-        wh1 = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
-        wh_off = w.Warehouse(code='WHOFF', name='停用仓', status='inactive', is_default=False)
-        unit = w.Unit(code='PCS', name='个')
-        cust = w.Customer(code='C01', name='华南机械')
-        dept = w.Department(code='D01', name='装配车间', status='active')
-        w.db.session.add_all([wh1, wh_off, unit, cust, dept])
-        w.db.session.flush()
+    try:
+        with w.app.app_context():
+            w.db.drop_all()
+            w.db.create_all()
+            pwd = generate_password_hash('Pass123!')
+            for uname, role in (
+                ('admin', 'admin'),
+                ('prod1', 'production'),
+                ('fin1', 'finance'),
+                ('sal1', 'sales'),
+                ('view1', 'viewer'),
+            ):
+                w.db.session.add(w.User(username=uname, password_hash=pwd, role=role, must_change_password=False))
+            wh1 = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
+            wh_off = w.Warehouse(code='WHOFF', name='停用仓', status='inactive', is_default=False)
+            unit = w.Unit(code='PCS', name='个')
+            cust = w.Customer(code='C01', name='华南机械')
+            dept = w.Department(code='D01', name='装配车间', status='active')
+            w.db.session.add_all([wh1, wh_off, unit, cust, dept])
+            w.db.session.flush()
 
-        fg = w.Material(code='FG-100', name='减速机总成', unit_id=unit.id, stock=0, status='active')
-        rm = w.Material(code='RM-200', name='轴承6204', unit_id=unit.id, stock=50, status='active')
-        dead_mat = w.Material(code='FG-DEAD', name='停用成品', unit_id=unit.id, stock=0, status='inactive')
-        w.db.session.add_all([fg, rm, dead_mat])
-        w.db.session.flush()
+            fg = w.Material(code='FG-100', name='减速机总成', unit_id=unit.id, stock=0, status='active')
+            rm = w.Material(code='RM-200', name='轴承6204', unit_id=unit.id, stock=50, status='active')
+            dead_mat = w.Material(code='FG-DEAD', name='停用成品', unit_id=unit.id, stock=0, status='inactive')
+            w.db.session.add_all([fg, rm, dead_mat])
+            w.db.session.flush()
 
-        bom = w.BOM(bom_no='BOM-100', product_code='FG-100', product_name='减速机总成', version='1.0', status='active')
-        w.db.session.add(bom)
-        w.db.session.flush()
-        w.db.session.add(w.BOMItem(bom_id=bom.id, material_id=rm.id, quantity=2, unit_id=unit.id, scrap_rate=0.1))
+            bom = w.BOM(bom_no='BOM-100', product_code='FG-100', product_name='减速机总成', version='1.0', status='active')
+            w.db.session.add(bom)
+            w.db.session.flush()
+            w.db.session.add(w.BOMItem(bom_id=bom.id, material_id=rm.id, quantity=2, unit_id=unit.id, scrap_rate=0.1))
 
-        so = w.SalesOrder(
-            order_no='SO-TEST-001',
-            customer_id=cust.id,
-            warehouse=wh1.name,
-            warehouse_id=wh1.id,
-            delivery_date=date(2026, 12, 20),
-            status='confirmed',
-            shipment_status='pending',
-        )
-        w.db.session.add(so)
-        w.db.session.flush()
-        w.db.session.add(w.SalesOrderItem(sales_order_id=so.id, material_id=fg.id, quantity=10, price=100, amount=1000, shipped_quantity=2))
-        w.db.session.commit()
+            so = w.SalesOrder(
+                order_no='SO-TEST-001',
+                customer_id=cust.id,
+                warehouse=wh1.name,
+                warehouse_id=wh1.id,
+                delivery_date=date(2026, 12, 20),
+                status='confirmed',
+                shipment_status='pending',
+            )
+            w.db.session.add(so)
+            w.db.session.flush()
+            w.db.session.add(w.SalesOrderItem(sales_order_id=so.id, material_id=fg.id, quantity=10, price=100, amount=1000, shipped_quantity=2))
+            w.db.session.commit()
 
-        ids = {
-            'wh1': wh1.id, 'wh_off': wh_off.id, 'fg': fg.id, 'dead': dead_mat.id,
-            'bom': bom.id, 'dept': dept.id, 'so': so.id,
-        }
+            ids = {
+                'wh1': wh1.id, 'wh_off': wh_off.id, 'fg': fg.id, 'dead': dead_mat.id,
+                'bom': bom.id, 'dept': dept.id, 'so': so.id,
+            }
 
-    prod_c = _login(w, 'prod1', 'Pass123!')
-    wh_c = _login(w, 'admin', 'Pass123!')
-    fin_c = _login(w, 'fin1', 'Pass123!')
-    sal_c = _login(w, 'sal1', 'Pass123!')
-    view_c = _login(w, 'view1', 'Pass123!')
+        prod_c = _login(w, 'prod1', 'Pass123!')
+        wh_c = _login(w, 'admin', 'Pass123!')
+        fin_c = _login(w, 'fin1', 'Pass123!')
+        sal_c = _login(w, 'sal1', 'Pass123!')
+        view_c = _login(w, 'view1', 'Pass123!')
 
-    # 1. RBAC 校验
-    assert view_c.get('/work_order').status_code == 302
-    assert fin_c.get('/work_order').status_code == 200
-    assert fin_c.post('/work_order/add', json={
-        'material_id': ids['fg'], 'planned_quantity': 5,
-        'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
-    }).status_code == 403
+        # 1. RBAC 校验
+        assert view_c.get('/work_order').status_code == 302
+        assert fin_c.get('/work_order').status_code == 200
+        assert fin_c.post('/work_order/add', json={
+            'material_id': ids['fg'], 'planned_quantity': 5,
+            'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
+        }).status_code == 403
 
-    # 2. 负例拦截（停用物料、停用仓库）
-    assert prod_c.post('/work_order/add', json={
-        'material_id': ids['dead'], 'planned_quantity': 5,
-        'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
-    }).status_code == 400
-    assert prod_c.post('/work_order/add', json={
-        'material_id': ids['fg'], 'planned_quantity': 5,
-        'issue_warehouse_id': ids['wh_off'], 'receipt_warehouse_id': ids['wh1'],
-    }).status_code == 400
+        # 2. 负例拦截（停用物料、停用仓库）
+        assert prod_c.post('/work_order/add', json={
+            'material_id': ids['dead'], 'planned_quantity': 5,
+            'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
+        }).status_code == 400
+        assert prod_c.post('/work_order/add', json={
+            'material_id': ids['fg'], 'planned_quantity': 5,
+            'issue_warehouse_id': ids['wh_off'], 'receipt_warehouse_id': ids['wh1'],
+        }).status_code == 400
 
-    # 3. 手工新建 → 编辑 → 下达冻结 BOM 快照（2*(1+0.1)*5=11）→ 反下达 → 再下达 → 短缺结案 → 反结案
-    create_r = prod_c.post('/work_order/add', json={
-        'material_id': ids['fg'], 'bom_id': ids['bom'], 'planned_quantity': 4,
-        'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
-        'department_id': ids['dept'], 'planned_end_date': '2026-12-25',
-    })
-    assert create_r.status_code == 200
-    wo_id = create_r.get_json()['id']
+        # 3. 手工新建 → 编辑 → 下达冻结 BOM 快照（2*(1+0.1)*5=11）→ 反下达 → 再下达 → 短缺结案 → 反结案
+        create_r = prod_c.post('/work_order/add', json={
+            'material_id': ids['fg'], 'bom_id': ids['bom'], 'planned_quantity': 4,
+            'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
+            'department_id': ids['dept'], 'planned_end_date': '2026-12-25',
+        })
+        assert create_r.status_code == 200
+        wo_id = create_r.get_json()['id']
 
-    assert prod_c.post(f'/work_order/{wo_id}/update', json={
-        'planned_quantity': 5, 'bom_id': ids['bom'],
-        'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
-    }).status_code == 200
+        assert prod_c.post(f'/work_order/{wo_id}/update', json={
+            'planned_quantity': 5, 'bom_id': ids['bom'],
+            'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
+        }).status_code == 200
 
-    assert prod_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
-    detail_html = prod_c.get(f'/work_order/{wo_id}').get_data(as_text=True)
-    assert '已下达' in detail_html and 'RM-200' in detail_html and '11' in detail_html
+        assert prod_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
+        detail_html = prod_c.get(f'/work_order/{wo_id}').get_data(as_text=True)
+        assert '已下达' in detail_html and 'RM-200' in detail_html and '11' in detail_html
 
-    # 非草稿禁删
-    assert prod_c.post(f'/work_order/{wo_id}/delete', json={}).status_code == 400
+        # 非草稿禁删
+        assert prod_c.post(f'/work_order/{wo_id}/delete', json={}).status_code == 400
 
-    # 反下达 → 再下达 → 结案校验
-    assert prod_c.post(f'/work_order/{wo_id}/unrelease', json={}).status_code == 200
-    assert prod_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
-    assert prod_c.post(f'/work_order/{wo_id}/close', json={'reason': ''}).status_code == 400
-    assert prod_c.post(f'/work_order/{wo_id}/close', json={'reason': '调整排产'}).status_code == 200
-    assert prod_c.post(f'/work_order/{wo_id}/reopen', json={}).status_code == 403  # 仅 admin/warehouse 可反结案
-    assert wh_c.post(f'/work_order/{wo_id}/reopen', json={}).status_code == 200
+        # 反下达 → 再下达 → 结案校验
+        assert prod_c.post(f'/work_order/{wo_id}/unrelease', json={}).status_code == 200
+        assert prod_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
+        assert prod_c.post(f'/work_order/{wo_id}/close', json={'reason': ''}).status_code == 400
+        assert prod_c.post(f'/work_order/{wo_id}/close', json={'reason': '调整排产'}).status_code == 200
+        assert prod_c.post(f'/work_order/{wo_id}/reopen', json={}).status_code == 403  # 仅 admin/warehouse 可反结案
+        assert wh_c.post(f'/work_order/{wo_id}/reopen', json={}).status_code == 200
 
-    # 4. 销售订单一键下推生产工单（订单 10 已发 2 → 可下推 8）与防超推
-    so_html = sal_c.get(f"/sales/{ids['so']}").get_data(as_text=True)
-    assert '下推生产工单' in so_html
-    assert '下推生产工单' not in fin_c.get(f"/sales/{ids['so']}").get_data(as_text=True)
+        # 4. 销售订单一键下推生产工单（订单 10 已发 2 → 可下推 8）与防超推
+        so_soup = BeautifulSoup(sal_c.get(f"/sales/{ids['so']}").get_data(as_text=True), 'html.parser')
+        sal_push_btn = so_soup.select_one('button[onclick="createWorkOrders()"]')
+        assert sal_push_btn is not None and '下推生产工单' in sal_push_btn.get_text()
 
-    push_r = sal_c.post(f"/sales/{ids['so']}/create_work_order", json={})
-    assert push_r.status_code == 200
-    pushed_list = push_r.get_json()['work_orders']
-    assert len(pushed_list) == 1 and pushed_list[0]['quantity'] == 8.0
-    # 再次下推（剩余可推 0）被 400 拦截
-    assert sal_c.post(f"/sales/{ids['so']}/create_work_order", json={}).status_code == 400
+        fin_so_soup = BeautifulSoup(fin_c.get(f"/sales/{ids['so']}").get_data(as_text=True), 'html.parser')
+        assert fin_so_soup.select_one('button[onclick="createWorkOrders()"]') is None
+        assert fin_c.post(f"/sales/{ids['so']}/create_work_order", json={}).status_code == 403
 
-    # 5. Excel 导出校验
-    exp_r = fin_c.get('/work_order/export')
-    assert exp_r.status_code == 200
-    wb = load_workbook(io.BytesIO(exp_r.data))
-    rows = list(wb.active.iter_rows(values_only=True))
-    assert rows[0][0] == '工单号' and len(rows) >= 3
+        push_r = sal_c.post(f"/sales/{ids['so']}/create_work_order", json={})
+        assert push_r.status_code == 200
+        pushed_list = push_r.get_json()['work_orders']
+        assert len(pushed_list) == 1 and pushed_list[0]['quantity'] == 8.0
+        # 再次下推（剩余可推 0）被 400 拦截
+        assert sal_c.post(f"/sales/{ids['so']}/create_work_order", json={}).status_code == 400
+
+        # 5. Excel 导出校验
+        exp_r = fin_c.get('/work_order/export')
+        assert exp_r.status_code == 200
+        wb = load_workbook(io.BytesIO(exp_r.data))
+        rows = list(wb.active.iter_rows(values_only=True))
+        assert rows[0][0] == '工单号' and len(rows) >= 3
+    finally:
+        with w.app.app_context():
+            w.db.session.remove()
