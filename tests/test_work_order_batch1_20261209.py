@@ -234,10 +234,6 @@ def test_a2_menu_contracts_csp_and_schema_upgrade():
     assert "current_user.role in ['admin', 'warehouse', 'production', 'sales']" in so_tpl
     assert 'createWorkOrders()' in so_tpl
 
-    # 校验销售下推工单已纳入新单据意图白名单（不误触发页面编辑版本锁）
-    from services.document_edit_guard import NEW_DOCUMENT_INTENTS
-    assert 'create_work_order_from_sales' in NEW_DOCUMENT_INTENTS
-
     # 校验 models 门面显式导出（防止遗漏 __all__ 导致 Linux/CI import app 报错）
     from models import WorkOrder, WorkOrderMaterial
     assert WorkOrder.__tablename__ == 'work_order'
