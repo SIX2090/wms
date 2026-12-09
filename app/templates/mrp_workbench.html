@@ -405,8 +405,13 @@ function submitMrpRun() {
   WMS.api.postRaw('{{ url_for("mrp_run_create") }}', payload).then(function(res) {
     if (res && res.status === 'success') {
       showToast(res.msg || '算料完成', 'success');
-      if (res.detail_url) location.href = res.detail_url;
-      else location.reload();
+      if (res.detail_url) {
+        location.href = (typeof withEmbeddedParam === 'function' && typeof isWmsEmbeddedPage === 'function' && isWmsEmbeddedPage())
+          ? withEmbeddedParam(res.detail_url)
+          : res.detail_url;
+      } else {
+        location.reload();
+      }
     } else {
       showToast((res && res.msg) || '算料失败', 'danger', 4500);
     }

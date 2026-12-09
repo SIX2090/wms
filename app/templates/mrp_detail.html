@@ -53,6 +53,9 @@
   </div>
 
   <form method="get" class="card card-body py-2 mb-3">
+    {% if request.args.get('embedded') == '1' %}
+    <input type="hidden" name="embedded" value="1">
+    {% endif %}
     <div class="row g-2 align-items-center">
       <div class="col-md-3">
         <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="搜索物料编码 / 名称 / 规格">
@@ -73,7 +76,7 @@
       </div>
       <div class="col-md-2">
         <button type="submit" class="btn btn-outline-primary btn-sm">筛选</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.href='{{ url_for('mrp_detail', id=run.id) }}'">重置</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.href='{{ url_for('mrp_detail', id=run.id, embedded='1' if request.args.get('embedded') == '1' else None) }}'">重置</button>
       </div>
     </div>
   </form>
@@ -95,7 +98,7 @@
             <th class="text-end">净缺口</th>
             <th style="width:110px;">本次下推量</th>
             <th>需求日 / 建议下单</th>
-            <th>下推状态与单号</th>
+            <th class="text-nowrap">下推状态与单号</th>
             {% if show_price %}
             <th class="text-end">缺口估价</th>
             {% endif %}
@@ -155,13 +158,13 @@
             </td>
             <td class="small">
               {% if it.pushed_doc_id %}
-                <div>已推 {{ it.pushed_qty|quantity }} / {{ it.suggested_qty|quantity }}</div>
+                <div class="text-nowrap">已推 {{ it.pushed_qty|quantity }} / {{ it.suggested_qty|quantity }}</div>
                 {% if it.pushed_doc_type == 'purchase_request' %}
-                <a href="{{ url_for('purchase_request_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                <a href="{{ url_for('purchase_request_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
                 {% elif it.pushed_doc_type == 'work_order' %}
-                <a href="{{ url_for('work_order_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                <a href="{{ url_for('work_order_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
                 {% elif it.pushed_doc_type == 'subcontract_order' %}
-                <a href="{{ url_for('subcontract_detail', id=it.pushed_doc_id) }}" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
+                <a href="{{ url_for('subcontract_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
                 {% else %}
                 <span>{{ it.pushed_doc_no }}</span>
                 {% endif %}

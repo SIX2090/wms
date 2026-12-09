@@ -197,7 +197,15 @@ def test_part_a_system_settings_price_dimension_and_shell_tab_contract():
     assert 'allocate_work_order_returns_to_requisitions' in sql_block
     assert '_sql_paged_requisition_report' in mem_block
 
-    # MRP 详情页保留 target="_blank" rel="noopener" 契约，且 document-share-and-visits.js 接管桌面壳层 iframe 子标签跳转（不超出 app.js 4200 行预算）
+    # MRP 详情页保留 target="_blank" rel="noopener" 契约，且单号列不折行 + 透传 embedded=1；document-share-and-visits.js 接管壳层跳转；report_view.html 同步刷新金额卡片显隐
+    assert 'target="_blank" rel="noopener"' in mrp_dt
+    assert 'class="d-inline-block text-nowrap fw-semibold"' in mrp_dt
+    assert 'name="embedded" value="1"' in mrp_dt
+    mrp_wb = (APP_DIR / 'templates/mrp_workbench.html').read_text(encoding='utf-8')
+    assert 'withEmbeddedParam(res.detail_url)' in mrp_wb
+    report_html = (APP_DIR / 'templates/report_view.html').read_text(encoding='utf-8')
+    assert "['requisition', 'inventory', 'inventory_analysis', 'summary'].includes(reportType)" in report_html
+    assert 'if (amountCard) amountCard.hidden = !(Object.hasOwn(result.summary || {}, \'amount\')' in report_html
     share_js = (APP_DIR / 'static/js/document-share-and-visits.js').read_text(encoding='utf-8')
     assert len(app_js.splitlines()) <= 4200, f'app.js 行数 {len(app_js.splitlines())} 不得超过 4200 行预算'
     assert 'target="_blank" rel="noopener"' in mrp_dt

@@ -1339,6 +1339,9 @@ async function loadData() {
         } else if (['purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'].includes(reportType)) {
             const amountCard = document.getElementById('reportAmountCard');
             if (amountCard) amountCard.hidden = !Object.hasOwn(result.summary_labels || {}, 'amount');
+        } else if (['requisition', 'inventory', 'inventory_analysis', 'summary'].includes(reportType)) {
+            const amountCard = document.getElementById('reportAmountCard');
+            if (amountCard) amountCard.hidden = !(Object.hasOwn(result.summary || {}, 'amount') || Object.hasOwn(result.summary || {}, 'amount_text'));
         }
         if (result.title) {
             const heading = document.getElementById('reportHeading');
