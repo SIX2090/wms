@@ -4195,45 +4195,5 @@ function initMobileListCards() {
 })(typeof window !== 'undefined' ? window : globalThis);
 
 
-(function () {
-    // 桌面工作台 iframe 嵌入模式下，左键点击站内非导出/打印的 target="_blank" 单据链接时自动以父壳层新页签打开。
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    document.addEventListener('DOMContentLoaded', function () {
-        if (typeof isWmsEmbeddedPage !== 'function' || !isWmsEmbeddedPage()) return;
-        let parentTabs = null;
-        try {
-            if (window.parent && window.parent !== window && window.parent.WmsTabs && typeof window.parent.WmsTabs.open === 'function') {
-                parentTabs = window.parent.WmsTabs;
-            }
-        } catch (err) {
-            return;
-        }
-        if (!parentTabs) return;
-        document.addEventListener('click', function (event) {
-            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            const link = event.target && event.target.closest ? event.target.closest('a[href][target="_blank"]') : null;
-            if (!link || link.hasAttribute('download')) return;
-            const rawHref = (link.getAttribute('href') || '').trim();
-            if (!rawHref || rawHref === '#' || rawHref.startsWith('javascript:')) return;
-            let parsed;
-            try {
-                parsed = new URL(rawHref, window.location.origin);
-            } catch (err) {
-                return;
-            }
-            if (parsed.origin !== window.location.origin) return;
-            const pathLower = parsed.pathname.toLowerCase();
-            if (pathLower.includes('/export') || pathLower.includes('/print') || pathLower.includes('/download')
-                    || parsed.searchParams.get('export') === 'excel' || parsed.searchParams.has('download')) {
-                return;
-            }
-            event.preventDefault();
-            const title = (link.dataset && link.dataset.tabTitle) || link.getAttribute('title') || (link.textContent || '').trim() || parsed.pathname;
-            parentTabs.open(parsed.pathname + parsed.search + parsed.hash, title);
-        });
-    });
-})();
-
-
 // Excel 导入未知物料编码预览模块已拆分至 static/js/print-and-import-guards.js
 

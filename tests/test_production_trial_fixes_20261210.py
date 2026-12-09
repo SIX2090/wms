@@ -197,14 +197,16 @@ def test_part_a_system_settings_price_dimension_and_shell_tab_contract():
     assert 'allocate_work_order_returns_to_requisitions' in sql_block
     assert '_sql_paged_requisition_report' in mem_block
 
-    # MRP 详情页保留 target="_blank" rel="noopener" 契约，且 app.js 接管桌面壳层 iframe 子标签跳转
+    # MRP 详情页保留 target="_blank" rel="noopener" 契约，且 document-share-and-visits.js 接管桌面壳层 iframe 子标签跳转（不超出 app.js 4200 行预算）
+    share_js = (APP_DIR / 'static/js/document-share-and-visits.js').read_text(encoding='utf-8')
+    assert len(app_js.splitlines()) <= 4200, f'app.js 行数 {len(app_js.splitlines())} 不得超过 4200 行预算'
     assert 'target="_blank" rel="noopener"' in mrp_dt
-    assert 'isWmsEmbeddedPage()' in app_js
-    assert 'parentTabs.open(parsed.pathname + parsed.search + parsed.hash, title)' in app_js
-    assert "pathLower.includes('/export')" in app_js
-    assert "pathLower.includes('/print')" in app_js
-    assert "pathLower.includes('/download')" in app_js
-    assert "parsed.searchParams.get('export') === 'excel'" in app_js
+    assert 'isWmsEmbeddedPage()' in share_js
+    assert 'parentTabs.open(parsed.pathname + parsed.search + parsed.hash, title)' in share_js
+    assert "pathLower.includes('/export')" in share_js
+    assert "pathLower.includes('/print')" in share_js
+    assert "pathLower.includes('/download')" in share_js
+    assert "parsed.searchParams.get('export') === 'excel'" in share_js
 
 
 # ==============================================================================
@@ -263,15 +265,16 @@ def _seed_trial_env(w):
 @pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
 def test_part_b_requisition_edit_page_over_issue_reason_http():
     """缺陷 1 端到端：工单下推领料单表单渲染超领原因框，就地补充后可正常超领保存并过账。"""
+    from bs4 import BeautifulSoup
     from document_revision_client import document_post
     w = _import_isolated_app()
     try:
         ids = _seed_trial_env(w)
         prod_c, wh_c = _login(w, 'prod1', 'Pass123!'), _login(w, 'wh1', 'Pass123!')
 
-        # 普通手工新增领料页面不含 over_issue_reason，避免改变普通领料视图与提交流程
+        # 普通手工新增领料页面不含 over_issue_reason 表单控件（避免误匹配脚本中的选择器字符串）
         plain_html = wh_c.get('/requisition/add').get_data(as_text=True)
-        assert 'name="over_issue_reason"' not in plain_html
+        assert BeautifulSoup(plain_html, 'html.parser').select_one('input[name="over_issue_reason"]') is None
 
         # 建工单（计划 2 FG -> 计划用料 4 RM）并下达
         r_wo = prod_c.post('/work_order/add', json={
@@ -289,9 +292,9 @@ def test_part_b_requisition_edit_page_over_issue_reason_http():
         assert r_push.status_code == 200, r_push.get_data(as_text=True)
         req_id = r_push.get_json()['id']
 
-        # 打开领料编辑页必须可见 name="over_issue_reason"
+        # 打开领料编辑页必须渲染 input[name="over_issue_reason"]
         edit_html = wh_c.get(f'/requisition/{req_id}').get_data(as_text=True)
-        assert 'name="over_issue_reason"' in edit_html
+        assert BeautifulSoup(edit_html, 'html.parser').select_one('input[name="over_issue_reason"]') is not None
 
         # 改大到 10 超领而不填原因 -> 400
         bad_res = document_post(wh_c, '/requisition/save_table', json={
