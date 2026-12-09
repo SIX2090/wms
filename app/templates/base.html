@@ -550,6 +550,27 @@
                 </div>
             </li>
             {% endif %}
+            {% if current_user.role in ['admin', 'warehouse', 'production'] %}
+            <li class="nav-item module-menu">
+                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
+                    <span class="module-title"><i class="bi bi-gear-wide-connected"></i> 生产管理</span>
+                    <i class="bi bi-chevron-right module-arrow"></i>
+                </button>
+                <div class="module-flyout">
+                    <div class="flyout-title">生产管理</div>
+                    <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
+                    <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
+                    <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
+                    <div class="flyout-divider"></div>
+                    <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
+                    <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
+                    <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工执行表</a>
+                    {% if current_user.role in ['admin', 'warehouse'] %}
+                    <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
+                    {% endif %}
+                </div>
+            </li>
+            {% endif %}
             {% if current_user.role in ['admin', 'warehouse'] %}
             <li class="nav-item module-menu">
                 <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
@@ -568,9 +589,6 @@
                             <a class="flyout-link" href="/transfer"><i class="bi bi-arrow-left-right"></i> 库存调拨</a>
                             <a class="flyout-link" href="/adjustment"><i class="bi bi-sliders"></i> 库存调整</a>
                             <a class="flyout-link" href="/check"><i class="bi bi-clipboard-check"></i> 库存盘点</a>
-                            <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
-                            <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
-                            <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
                         </div>
                         <div class="flyout-col">
                             <div class="flyout-col-title">报表</div>
@@ -587,10 +605,6 @@
                             <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库龄分析表</a>
                             <a class="flyout-link" href="/report/view/inventory_analysis"><i class="bi bi-hourglass-split"></i> 呆滞料分析报表</a>
                             <a class="flyout-link" href="/report/view/inventory_turnover"><i class="bi bi-arrow-repeat"></i> 库存周转率报表</a>
-                            <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
-                            <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
-                            <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工执行表</a>
-                            <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
                             <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
                             {# AI-CI-GREEN-005-F03：/alert 是唯一能看 danger 档（低于安全库存）的页面，
                                 此前全仓零链接、只能手敲 URL，等于白做。开关关着时不展示入口，
@@ -622,20 +636,6 @@
                             {% endif %}
                         </div>
                     </div>
-                </div>
-            </li>
-            {% endif %}
-            {% if current_user.role == 'production' %}
-            <li class="nav-item module-menu">
-                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
-                    <span class="module-title"><i class="bi bi-box-seam"></i> 库存管理</span>
-                    <i class="bi bi-chevron-right module-arrow"></i>
-                </button>
-                <div class="module-flyout">
-                    <div class="flyout-title">库存管理</div>
-                    <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
-                    <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
-                    <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
                 </div>
             </li>
             {% endif %}
@@ -799,6 +799,11 @@
                 </a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" href="/work_order">
+                    <i class="bi bi-gear-wide-connected"></i> 生产工单
+                </a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" href="/requisition">
                     <i class="bi bi-file-earmark-text"></i> 工单领料
                 </a>
@@ -831,6 +836,11 @@
             </li>
             {% endif %}
             {% if current_user.role == 'production' %}
+            <li class="nav-item">
+                <a class="nav-link" href="/work_order">
+                    <i class="bi bi-gear-wide-connected"></i> 生产工单
+                </a>
+            </li>
             <li class="nav-item">
                 <a class="nav-link" href="/requisition">
                     <i class="bi bi-file-earmark-text"></i> 工单领料

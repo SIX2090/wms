@@ -21,8 +21,11 @@ from services.work_order_service import (
     build_work_order_material_snapshot,
     compute_sales_order_pushable_wo_lines,
     compute_work_order_progress,
+    compute_work_order_pushable_issue_lines,
+    compute_work_order_pushable_return_lines,
     can_transition_work_order,
     validate_work_order_draft_input,
+    validate_work_order_issue_request,
     work_order_status_label,
 )
 from utils import require_role
@@ -62,6 +65,34 @@ class SalesCreateWorkOrderRequest(BaseModel):
     planned_end_date: str | None = None
     remark: str | None = Field(default=None, max_length=500)
     items: list[SalesCreateWorkOrderItem] = Field(default_factory=list)
+
+
+class WorkOrderMaterialPushLine(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    material_id: PositiveInt
+    quantity: float = Field(gt=0)
+
+
+class WorkOrderPushRequisitionRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    requisition_kind: str = Field(default='standard', max_length=20)
+    over_issue_reason: str = Field(default='', max_length=200)
+    picker: str = Field(default='', max_length=50)
+    remark: str = Field(default='', max_length=500)
+    items: list[WorkOrderMaterialPushLine] = Field(default_factory=list)
+
+
+class WorkOrderPushReturnRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    remark: str = Field(default='', max_length=200)
+    items: list[WorkOrderMaterialPushLine] = Field(default_factory=list)
+
+
+class WorkOrderPushFinishedInRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    quantity: float | None = Field(default=None, gt=0)
+    price: float | None = Field(default=None, ge=0)
+    remark: str = Field(default='', max_length=200)
 
 
 def _parse_optional_date(raw_value, field_label='日期'):
@@ -489,6 +520,48 @@ def register_work_order_routes(app):
         linked_in_orders = InOrder.query.filter_by(
             source_work_order_id=wo.id
         ).order_by(InOrder.id.desc()).all()
+        pending_req_qty_by_mat = {}
+        pending_req_count = 0
+        for req_doc in linked_requisitions:
+            if req_doc.status != 'pending':
+                continue
+            pending_req_count += 1
+            for req_it in (req_doc.items or ()):
+                if req_it.material_id:
+                    pending_req_qty_by_mat[req_it.material_id] = round(
+                        pending_req_qty_by_mat.get(req_it.material_id, 0.0) + float(req_it.quantity or 0),
+                        4,
+                    )
+        pending_return_qty_by_mat = {}
+        pending_fg_qty = 0.0
+        for indoc in linked_in_orders:
+            if indoc.status != 'pending':
+                continue
+            kind = (indoc.work_order_in_kind or '').strip()
+            if kind == 'production_return':
+                for in_it in (indoc.items or ()):
+                    if in_it.material_id:
+                        pending_return_qty_by_mat[in_it.material_id] = round(
+                            pending_return_qty_by_mat.get(in_it.material_id, 0.0) + float(in_it.quantity or 0),
+                            4,
+                        )
+            elif kind == 'finished_goods' or (not kind and indoc.business_type == '产品入库'):
+                for in_it in (indoc.items or ()):
+                    if in_it.material_id == wo.material_id:
+                        pending_fg_qty = round(pending_fg_qty + float(in_it.quantity or 0), 4)
+
+        pushable_issue_lines = compute_work_order_pushable_issue_lines(
+            progress['lines'], pending_req_qty_by_mat, supplement=False,
+        )
+        supplement_issue_lines = compute_work_order_pushable_issue_lines(
+            progress['lines'], pending_req_qty_by_mat, supplement=True,
+        )
+        pushable_return_lines = compute_work_order_pushable_return_lines(
+            progress['lines'], pending_return_qty_by_mat,
+        )
+        default_finished_qty = round(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty), 4)
+        extra_materials = Material.query.filter(Material.status == 'active').order_by(Material.code.asc()).limit(500).all()
+
         boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
         warehouses = get_active_warehouses()
         departments = Department.query.filter(Department.status == 'active').order_by(Department.name.asc()).all()
@@ -503,6 +576,13 @@ def register_work_order_routes(app):
             linked_requisitions=linked_requisitions,
             linked_in_orders=linked_in_orders,
             has_linked_docs=has_linked,
+            pushable_issue_lines=pushable_issue_lines,
+            supplement_issue_lines=supplement_issue_lines,
+            pushable_return_lines=pushable_return_lines,
+            pending_req_count=pending_req_count,
+            pending_fg_qty=pending_fg_qty,
+            default_finished_qty=default_finished_qty,
+            extra_materials=extra_materials,
             boms=boms,
             warehouses=warehouses,
             departments=departments,
@@ -921,3 +1001,425 @@ def register_work_order_routes(app):
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推生产工单失败: {exc}', 500)
+
+    @app.route('/work_order/<int:id>/create_requisition', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    def create_requisition_from_work_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (
+            Material,
+            ProductionRequisition,
+            ProductionRequisitionItem,
+            WorkOrder,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+            round_to_2_decimals,
+        )
+
+        try:
+            req_payload = WorkOrderPushRequisitionRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        wo = WorkOrder.query.options(
+            selectinload(WorkOrder.materials),
+            selectinload(WorkOrder.issue_warehouse),
+        ).get_or_404(id)
+        if wo.status not in ('released', 'in_progress'):
+            return api_error('仅已下达或生产中的工单允许下推工单领料', 400)
+        if not wo.issue_warehouse or wo.issue_warehouse.status != 'active':
+            return api_error('工单发料仓库不存在或已停用，无法生成领料草稿', 400)
+
+        req_kind = (req_payload.requisition_kind or 'standard').strip().lower()
+        if req_kind not in ('standard', 'supplement'):
+            return api_error('不支持的领料类别', 400)
+
+        # 统计该工单既有待处理领料单占用，避免重复下推标准领料
+        pending_reqs = ProductionRequisition.query.options(
+            selectinload(ProductionRequisition.items),
+        ).filter(
+            ProductionRequisition.work_order_id == wo.id,
+            ProductionRequisition.status == 'pending',
+        ).all()
+        pending_req_qty_by_mat = {}
+        for pr in pending_reqs:
+            for item in (pr.items or ()):
+                if item.material_id:
+                    pending_req_qty_by_mat[item.material_id] = round(
+                        pending_req_qty_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0),
+                        4,
+                    )
+
+        material_map = {
+            line.material_id: {
+                'material_id': line.material_id,
+                'planned_qty': float(line.planned_qty or 0),
+                'issued_qty': float(line.issued_qty or 0),
+                'returned_qty': float(line.returned_qty or 0),
+            }
+            for line in (wo.materials or ())
+        }
+
+        if req_payload.items:
+            requested_items = [
+                {'material_id': it.material_id, 'quantity': round_to_2_decimals(it.quantity)}
+                for it in req_payload.items
+            ]
+        else:
+            pushable = compute_work_order_pushable_issue_lines(
+                list(material_map.values()), pending_req_qty_by_mat, supplement=False,
+            )
+            requested_items = [
+                {'material_id': row['material_id'], 'quantity': round_to_2_decimals(row['remaining_to_issue'])}
+                for row in pushable
+                if round_to_2_decimals(row['remaining_to_issue']) > 0
+            ]
+            if not requested_items:
+                return api_error('当前工单无待领计划用料（如需超领请使用超领补料并填写原因）', 400)
+
+        ok, is_over_issue, err_msg = validate_work_order_issue_request(
+            requested_items,
+            material_map,
+            pending_req_qty_by_mat,
+            requisition_kind=req_kind,
+            over_issue_reason=req_payload.over_issue_reason,
+        )
+        if not ok:
+            return api_error(err_msg, 400)
+
+        merged_lines = {}
+        for row in requested_items:
+            mid = row['material_id']
+            qty = round_to_2_decimals(row['quantity'])
+            if qty <= 0:
+                return api_error('领料数量必须大于 0', 400)
+            merged_lines[mid] = round_to_2_decimals(merged_lines.get(mid, 0.0) + qty)
+
+        mat_objs = {}
+        for mid in merged_lines:
+            mat = db.session.get(Material, mid)
+            if not mat:
+                return api_error(f'物料 {mid} 不存在', 400)
+            if mat.status != 'active':
+                return api_error(f'物料 {mat.code} 已停用，不能新建领料单', 400)
+            mat_objs[mid] = mat
+
+        final_kind = 'supplement' if (is_over_issue or req_kind == 'supplement') else 'standard'
+        reason_text = (req_payload.over_issue_reason or '').strip()[:200]
+        purpose_text = f'工单超领：{wo.work_order_no}' if final_kind == 'supplement' else f'工单领料：{wo.work_order_no}'
+        remark_parts = [f'来源生产工单 {wo.work_order_no}']
+        if reason_text:
+            remark_parts.append(f'超领原因：{reason_text}')
+        if (req_payload.remark or '').strip():
+            remark_parts.append(req_payload.remark.strip())
+        remark_text = '；'.join(remark_parts)[:500]
+
+        try:
+            req_no = generate_order_no('REQ')
+            req_doc = ProductionRequisition(
+                req_no=req_no,
+                date=date.today(),
+                bom_id=wo.bom_id,
+                work_order_id=wo.id,
+                production_order=wo.work_order_no,
+                requisition_kind=final_kind,
+                over_issue_reason=reason_text or None,
+                purpose=purpose_text[:200],
+                picker=(req_payload.picker or '').strip()[:50] or None,
+                warehouse=wo.issue_warehouse.name,
+                location='',
+                operator_id=current_user.id,
+                status='pending',
+                remark=remark_text,
+            )
+            db.session.add(req_doc)
+            db.session.flush()
+            for mid, qty in merged_lines.items():
+                mat = mat_objs[mid]
+                db.session.add(ProductionRequisitionItem(
+                    requisition_id=req_doc.id,
+                    material_id=mid,
+                    quantity=qty,
+                    issued_quantity=0.0,
+                    unit_id=mat.unit_id,
+                    remark=reason_text if final_kind == 'supplement' else f'工单 {wo.work_order_no}',
+                ))
+            log_operation(
+                '工单下推领料单',
+                f'工单 {wo.work_order_no} 生成{("超领补料" if final_kind == "supplement" else "标准领料")}草稿 {req_no}',
+                'requisition',
+                req_doc.id,
+            )
+            log_audit(
+                'push_requisition',
+                'work_order',
+                wo.id,
+                target_name=wo.work_order_no,
+                new_data={'req_no': req_no, 'requisition_kind': final_kind, 'over_issue_reason': reason_text},
+                reason=reason_text or None,
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成工单领料草稿 {req_no}，请核对仓库实发后完成过账',
+                'id': req_doc.id,
+                'req_no': req_no,
+                'requisition_kind': final_kind,
+                'redirect_url': url_for('requisition_detail', id=req_doc.id),
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推工单领料失败: {exc}', 500)
+
+    @app.route('/work_order/<int:id>/create_return_in', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    def create_return_in_from_work_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (
+            InOrder,
+            InOrderItem,
+            Material,
+            WorkOrder,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+            round_to_2_decimals,
+        )
+
+        try:
+            req_payload = WorkOrderPushReturnRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        wo = WorkOrder.query.options(
+            selectinload(WorkOrder.materials),
+            selectinload(WorkOrder.issue_warehouse),
+        ).get_or_404(id)
+        if wo.status not in ('in_progress', 'completed'):
+            return api_error('仅生产中或已完工的生产工单允许下推生产退料', 400)
+        if not wo.issue_warehouse or wo.issue_warehouse.status != 'active':
+            return api_error('工单发料仓库不存在或已停用，无法生成退料草稿', 400)
+
+        pending_returns = InOrder.query.options(
+            selectinload(InOrder.items),
+        ).filter(
+            InOrder.source_work_order_id == wo.id,
+            InOrder.work_order_in_kind == 'production_return',
+            InOrder.status == 'pending',
+        ).all()
+        pending_return_qty_by_mat = {}
+        for indoc in pending_returns:
+            for item in (indoc.items or ()):
+                if item.material_id:
+                    pending_return_qty_by_mat[item.material_id] = round(
+                        pending_return_qty_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0),
+                        4,
+                    )
+
+        mat_lines = [
+            {
+                'material_id': line.material_id,
+                'issued_qty': float(line.issued_qty or 0),
+                'returned_qty': float(line.returned_qty or 0),
+            }
+            for line in (wo.materials or ())
+        ]
+        returnable_rows = compute_work_order_pushable_return_lines(mat_lines, pending_return_qty_by_mat)
+        returnable_map = {r['material_id']: r['returnable_qty'] for r in returnable_rows}
+        if not returnable_map:
+            return api_error('当前工单无可退领用余量（或退料数量已在待处理草稿中）', 400)
+
+        draft_lines = {}
+        if req_payload.items:
+            for row in req_payload.items:
+                qty = round_to_2_decimals(row.quantity)
+                if qty <= 0:
+                    return api_error('退料数量必须大于 0', 400)
+                draft_lines[row.material_id] = round_to_2_decimals(draft_lines.get(row.material_id, 0.0) + qty)
+            for mid, qty in draft_lines.items():
+                max_ret = returnable_map.get(mid, 0.0)
+                if qty > max_ret + 1e-6:
+                    mat = db.session.get(Material, mid)
+                    code = mat.code if mat else str(mid)
+                    return api_error(f'物料 {code} 退料数量 {qty:.2f} 超过剩余可退数量 {max_ret:.2f}', 400)
+        else:
+            for r in returnable_rows:
+                q = round_to_2_decimals(r['returnable_qty'])
+                if q > 0:
+                    draft_lines[r['material_id']] = q
+            if not draft_lines:
+                return api_error('当前工单无可退领用余量', 400)
+
+        try:
+            order_no = generate_order_no('OI')
+            in_order = InOrder(
+                order_no=order_no,
+                date=date.today(),
+                business_type='其他入库',
+                warehouse=wo.issue_warehouse.name,
+                location='',
+                source_work_order_id=wo.id,
+                work_order_in_kind='production_return',
+                purpose=f'生产退料：工单 {wo.work_order_no}',
+                remark=((req_payload.remark or '').strip() or f'来源工单 {wo.work_order_no}，请核对实退数量后人工完成入库')[:200],
+                status='pending',
+                operator_id=current_user.id,
+                total_amount=0.0,
+            )
+            db.session.add(in_order)
+            db.session.flush()
+            total_amount = 0.0
+            for mid, qty in draft_lines.items():
+                mat = db.session.get(Material, mid)
+                if not mat:
+                    db.session.rollback()
+                    return api_error(f'物料 {mid} 不存在', 400)
+                price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
+                amount = round_to_2_decimals(qty * price)
+                total_amount = round_to_2_decimals(total_amount + amount)
+                db.session.add(InOrderItem(
+                    in_order_id=in_order.id,
+                    material_id=mid,
+                    quantity=qty,
+                    price=price,
+                    amount=amount,
+                    remark=f'工单退料 {wo.work_order_no}',
+                ))
+            in_order.total_amount = total_amount
+            log_operation('工单下推生产退料', f'工单 {wo.work_order_no} 生成退料入库草稿 {order_no}', 'in_order', in_order.id)
+            log_audit(
+                'push_return_in',
+                'work_order',
+                wo.id,
+                target_name=wo.work_order_no,
+                new_data={'order_no': order_no, 'line_count': len(draft_lines)},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成生产退料入库草稿 {order_no}，请核对实退数量后人工完成入库',
+                'id': in_order.id,
+                'order_no': order_no,
+                'redirect_url': f'/in_order/add?order_id={in_order.id}&type=other_in',
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推生产退料失败: {exc}', 500)
+
+    @app.route('/work_order/<int:id>/create_finished_in', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    def create_finished_in_from_work_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (
+            InOrder,
+            InOrderItem,
+            WorkOrder,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+            round_money_product,
+            round_to_2_decimals,
+        )
+
+        try:
+            req_payload = WorkOrderPushFinishedInRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        wo = WorkOrder.query.options(
+            selectinload(WorkOrder.material),
+            selectinload(WorkOrder.receipt_warehouse),
+        ).get_or_404(id)
+        if wo.status not in ('released', 'in_progress', 'completed'):
+            return api_error('仅已下达、生产中或已完工工单允许生成完工产品入库草稿', 400)
+        if not wo.material or wo.material.status != 'active':
+            return api_error('成品物料不存在或已停用，不能生成产品入库草稿', 400)
+        if not wo.receipt_warehouse or wo.receipt_warehouse.status != 'active':
+            return api_error('工单入库仓库不存在或已停用，不能生成产品入库草稿', 400)
+
+        pending_fg_docs = InOrder.query.options(
+            selectinload(InOrder.items),
+        ).filter(
+            InOrder.source_work_order_id == wo.id,
+            InOrder.work_order_in_kind == 'finished_goods',
+            InOrder.status == 'pending',
+        ).all()
+        pending_fg_qty = sum(
+            float(it.quantity or 0)
+            for doc in pending_fg_docs
+            for it in (doc.items or ())
+            if it.material_id == wo.material_id
+        )
+
+        qty = req_payload.quantity
+        if qty is None:
+            qty = round_to_2_decimals(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty))
+            if qty <= 0:
+                return api_error('当前工单无待完工入库余量（或已全部包含在待入库草稿中）', 400)
+        else:
+            qty = round_to_2_decimals(qty)
+            if qty <= 0:
+                return api_error('完工入库数量必须大于 0', 400)
+
+        price_val = req_payload.price if req_payload.price is not None else float(getattr(wo.material, 'price', 0) or 0)
+        price = round_to_2_decimals(max(0.0, price_val))
+        try:
+            amount = round_money_product(qty, price)
+        except ValueError:
+            amount = round_to_2_decimals(qty * price)
+
+        try:
+            order_no = generate_order_no('PI')
+            in_order = InOrder(
+                order_no=order_no,
+                date=date.today(),
+                business_type='产品入库',
+                warehouse=wo.receipt_warehouse.name,
+                location='',
+                source_work_order_id=wo.id,
+                work_order_in_kind='finished_goods',
+                purpose=f'工单完工入库 {wo.work_order_no}',
+                remark=((req_payload.remark or '').strip() or f'来源生产工单 {wo.work_order_no}')[:200],
+                status='pending',
+                operator_id=current_user.id,
+                total_amount=amount,
+            )
+            db.session.add(in_order)
+            db.session.flush()
+            db.session.add(InOrderItem(
+                in_order_id=in_order.id,
+                material_id=wo.material_id,
+                quantity=qty,
+                price=price,
+                amount=amount,
+                remark=f'工单 {wo.work_order_no} 完工入库',
+            ))
+            log_operation('工单下推完工入库', f'工单 {wo.work_order_no} 生成产品入库草稿 {order_no}（×{qty}）', 'in_order', in_order.id)
+            log_audit(
+                'push_finished_in',
+                'work_order',
+                wo.id,
+                target_name=wo.work_order_no,
+                new_data={'order_no': order_no, 'quantity': qty},
+            )
+            db.session.commit()
+            return jsonify({
+                'status': 'success',
+                'msg': f'已生成完工产品入库草稿 {order_no}，请核对库位/实物后完成入库',
+                'id': in_order.id,
+                'order_no': order_no,
+                'redirect_url': f'/in_order/add?order_id={in_order.id}&type=product',
+            })
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'下推完工入库失败: {exc}', 500)

@@ -2602,6 +2602,11 @@ def register_in_order_routes(app):
             if not ok:
                 return api_error('该入库单已提交，不能重复操作')
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='完成入库')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
             audit_checkpoint = stock_document_audit_checkpoint(order)
             if not order.items:
                 db.session.rollback()
@@ -2679,6 +2684,7 @@ def register_in_order_routes(app):
                 sync_in_order_purchase_order_statuses,
             )
             sync_in_order_purchase_order_statuses(order)
+            sync_work_order_execution_from_db(order.source_work_order_id)
             auto_requisition, req_err = execute_auto_push_requisition(
                 order, actor=current_user, reason='采购入库自动完成领料',
             )
@@ -2787,6 +2793,10 @@ def register_in_order_routes(app):
             if not ok:
                 return fail('该入库单状态已变更，不能修改已入库明细')
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='修改已完成入库单')
+            if not wo_ok:
+                return fail(wo_msg, 400)
             # BUG-2026-08-02-001 修复：已完成的入库单也必须有仓库。
             # 未填写时若开启“录单优先取默认仓库”，自动带入默认仓库。
             if not order.warehouse:
@@ -3169,6 +3179,7 @@ def register_in_order_routes(app):
                     reason=reason,
                 )
             message = '保存成功'
+            sync_work_order_execution_from_db(order.source_work_order_id)
             if quantity_changed and order.business_type == '产品入库' and active_pushes.first():
                 message = '入库已更正，请核对关联销售出库单的物料与数量。'
             try:
@@ -3213,6 +3224,11 @@ def register_in_order_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该入库单状态已变更；已完成单请先反提交后再删除'}), 409
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='反提交入库')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
             if _source_has_active_push(order.id):
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '该入库单存在有效下推单据，不能删除；请先处理下游草稿。'}), 409
@@ -3294,6 +3310,11 @@ def register_in_order_routes(app):
             if not ok:
                 return api_error('该入库单已反提交，不能重复操作')
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='反提交入库')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
             if _source_has_active_push(order.id):
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '该入库单存在有效下推单据，不能反提交；请先处理下游单据。'}), 409
@@ -3397,6 +3418,7 @@ def register_in_order_routes(app):
                         affected_purchase_order_ids.add(item.source_purchase_order_item.purchase_order.id)
             order.status = 'pending'
             recalculate_order_total(order)
+            sync_work_order_execution_from_db(order.source_work_order_id)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
                 update_purchase_order_status(purchase_order)
             stage_stock_document_snapshot(
@@ -3763,6 +3785,12 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 continue
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='批量完成入库')
+            if not wo_ok:
+                skipped.append(f'{order.order_no}({wo_msg})')
+                db.session.rollback()
+                continue
             order_rev = revisions.get(str(order_id))
             if order_rev is None and order_id in revisions:
                 order_rev = revisions.get(order_id)
@@ -3867,6 +3895,7 @@ def register_in_order_routes(app):
                 # BUG-2026-10-17-012-F01：批量完成必须与单张一致地回写来源采购订单状态，
                 # 否则采购执行报表/待办长期停留在旧状态（审计 §5.1）。
                 sync_in_order_purchase_order_statuses(order)
+                sync_work_order_execution_from_db(order.source_work_order_id)
                 auto_requisition, req_err = execute_auto_push_requisition(
                     order, actor=current_user, reason='批量采购入库自动完成领料',
                 )
@@ -4011,6 +4040,12 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 continue
             order = locked
+            from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='批量反提交入库')
+            if not wo_ok:
+                skipped.append(f'{order.order_no}({wo_msg})')
+                db.session.rollback()
+                continue
             # AUD-012：锁内再次复核下游单据引用，彻底消除 TOCTOU 越闸
             if _source_has_active_push(order_id):
                 db.session.rollback()
@@ -4102,6 +4137,7 @@ def register_in_order_routes(app):
                                 raise ValueError(error_msg or '库存回退失败')
                 order.status = 'pending'
                 recalculate_order_total(order)
+                sync_work_order_execution_from_db(order.source_work_order_id)
                 # BUG-2026-10-17-012-F01：反审同样要回写来源采购订单状态。
                 affected_pos = {
                     item.source_purchase_order_item.purchase_order

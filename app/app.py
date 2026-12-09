@@ -34468,6 +34468,54 @@ def _requisition_return_map(req_nos, filters, kw_clause=None):
     return by_req_no, by_material
 
 
+def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
+    """按关联生产工单 ID 汇总已完成「生产退料」入库（避免与按原领料单匹配重复累加）。"""
+    clean_ids = {int(wid) for wid in (work_order_ids or ()) if wid}
+    if not clean_ids:
+        return {}
+    query = (
+        InOrderItem.query
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .filter(
+            InOrder.status == 'completed',
+            InOrder.source_work_order_id.in_(clean_ids),
+            InOrder.work_order_in_kind == 'production_return',
+            ~InOrder.purpose.like('生产退料：原领料单 %'),
+        )
+    )
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(InOrder, filters)
+        if wh_clause is not None:
+            query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(InOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InOrder.date <= filters['end_date'])
+    if filters.get('material_id'):
+        query = query.filter(InOrderItem.material_id == filters['material_id'])
+    if kw_clause is not None:
+        query = query.filter(kw_clause)
+    items = query.options(
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).all()
+    by_material = {}
+    for item in items:
+        mat = item.material
+        if mat is None:
+            continue
+        qty = _safe_float(item.quantity)
+        m_entry = by_material.setdefault(mat.id, {
+            'material_code': mat.code or '',
+            'material_name': mat.name or '',
+            'spec': mat.spec or '',
+            'unit': mat.unit.name if mat.unit else '',
+            'returned_qty': 0.0,
+        })
+        m_entry['returned_qty'] = round(m_entry['returned_qty'] + qty, 4)
+    return by_material
+
+
 def _build_requisition_variance_report(filters):
     """《工单领退料与BOM超领分析》：对比多级 BOM 计划用量 vs 工单实际净领用。"""
     from services.operations_reports import (
@@ -34493,6 +34541,8 @@ def _build_requisition_variance_report(filters):
     if po_kw:
         req_query = req_query.filter(ProductionRequisition.production_order.icontains(po_kw, autoescape=True))
     reqs = req_query.options(
+        joinedload(ProductionRequisition.work_order).selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),
+        joinedload(ProductionRequisition.work_order).selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
         selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
         selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit),
     ).all()
@@ -34530,11 +34580,30 @@ def _build_requisition_variance_report(filters):
     planned_map = {}
     issued_map = {}
     seen_work_orders = set()
+    seen_mo_ids = set()
     req_nos = []
     for req in reqs:
         req_nos.append(req.req_no)
-        # 同一生产工单号 + 同 BOM 分多次领料时，BOM 计划只计一次工单套数
-        if req.bom_id and req.bom_id in bom_nodes:
+        # 优先采用生产工单冻结的 BOM 用料快照（含工单计划套数与损耗率），同一工单多次领料仅计一次
+        if req.work_order_id and req.work_order:
+            seen_mo_ids.add(req.work_order_id)
+            mo_key = ('mo', req.work_order_id)
+            if mo_key not in seen_work_orders:
+                seen_work_orders.add(mo_key)
+                for wm in (req.work_order.materials or ()):
+                    if filters.get('material_id') and wm.material_id != filters['material_id']:
+                        continue
+                    wmat = wm.material
+                    w_unit = (wm.unit.name if wm.unit else '') or (wmat.unit.name if wmat and wmat.unit else '')
+                    entry = planned_map.setdefault(wm.material_id, {
+                        'material_code': wmat.code if wmat else '',
+                        'material_name': wmat.name if wmat else '',
+                        'spec': wmat.spec if wmat else '',
+                        'unit': w_unit,
+                        'planned_qty': 0.0,
+                    })
+                    entry['planned_qty'] = round(entry['planned_qty'] + _safe_float(wm.planned_qty), 4)
+        elif req.bom_id and req.bom_id in bom_nodes:
             wo_key = ((req.production_order or '').strip() or f'__req__{req.id}', req.bom_id)
             if wo_key not in seen_work_orders:
                 seen_work_orders.add(wo_key)
@@ -34566,6 +34635,12 @@ def _build_requisition_variance_report(filters):
             entry['issued_qty'] = round(entry['issued_qty'] + _safe_float(item.quantity), 4)
 
     _, returned_map = _requisition_return_map(req_nos, filters, kw_clause=None)
+    wo_returned = _collect_work_order_return_map(seen_mo_ids, filters, kw_clause=None)
+    for mid, wrow in wo_returned.items():
+        if mid in returned_map:
+            returned_map[mid]['returned_qty'] = round(returned_map[mid]['returned_qty'] + wrow['returned_qty'], 4)
+        else:
+            returned_map[mid] = wrow
     if filters.get('material_id'):
         returned_map = {k: v for k, v in returned_map.items() if k == filters['material_id']}
     if kw:
@@ -36382,9 +36457,12 @@ def _sql_paged_requisition_report(filters):
         func.coalesce(item_agg.c.row_amount, 0).label('row_amount'),
         BOM.bom_no,
         User.username,
+        ProductionRequisition.work_order_id,
+        WorkOrder.work_order_no,
     ).outerjoin(item_agg, item_agg.c.requisition_id == ProductionRequisition.id) \
      .outerjoin(BOM, BOM.id == ProductionRequisition.bom_id) \
-     .outerjoin(User, User.id == ProductionRequisition.operator_id)
+     .outerjoin(User, User.id == ProductionRequisition.operator_id) \
+     .outerjoin(WorkOrder, WorkOrder.id == ProductionRequisition.work_order_id)
     warehouse_clause = _document_warehouse_scope(ProductionRequisition, filters)
     if warehouse_clause is not None:
         main = main.filter(warehouse_clause)
@@ -36396,7 +36474,12 @@ def _sql_paged_requisition_report(filters):
         main = main.filter(ProductionRequisition.status == filters['status'])
     po_kw = (filters.get('production_order') or '').strip()
     if po_kw:
-        main = main.filter(ProductionRequisition.production_order.icontains(po_kw, autoescape=True))
+        main = main.filter(
+            db.or_(
+                ProductionRequisition.production_order.icontains(po_kw, autoescape=True),
+                WorkOrder.work_order_no.icontains(po_kw, autoescape=True),
+            )
+        )
     if kw_clause is not None:
         # 只保留至少有一条命中明细的领料单（与内存路径 continue 语义一致）
         main = main.filter(item_agg.c.requisition_id.isnot(None))
@@ -36427,14 +36510,16 @@ def _sql_paged_requisition_report(filters):
         ProductionRequisitionItem, selected_ids, page_ids, columns, 'quantity', summary, 'quantity')
 
     def _to_row(item):
-        req_id, req_no, req_date, prod_order, picker, status_raw, remark, quantity, amount, bom_no, operator = item
+        req_id, req_no, req_date, prod_order, picker, status_raw, remark, quantity, amount, bom_no, operator, wo_id, wo_no = item
         ret_qty = round(by_req_no.get(req_no or '', 0.0), 4)
         net_qty = round(_safe_float(quantity) - ret_qty, 4)
+        eff_wo_no = (prod_order or '').strip() or (wo_no or '')
         return {
             'req_no': req_no or '',
             'order_url': _report_detail_url('requisition_detail', req_id),
             'date': req_date.strftime('%Y-%m-%d') if req_date else '',
-            'production_order': prod_order or '',
+            'production_order': eff_wo_no,
+            'work_order_url': _report_detail_url('work_order_detail', wo_id) if wo_id else '',
             'bom_no': bom_no or '',
             'picker': picker or '',
             'status': STATUS_LABELS.get(status_raw, status_raw),

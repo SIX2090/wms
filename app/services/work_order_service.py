@@ -316,3 +316,119 @@ def compute_sales_order_pushable_wo_lines(order_items, existing_wo_qty_by_item, 
             'default_bom_no': bom_info.get('bom_no') if isinstance(bom_info, dict) else None,
         })
     return results
+
+
+def compute_work_order_pushable_issue_lines(material_lines, pending_req_qty_by_mat=None, *, supplement=False):
+    """计算工单各子件的本次可领数量（扣除净已领与待处理领料草稿占用）。"""
+    pending_map = pending_req_qty_by_mat or {}
+    results = []
+    for row in (material_lines or ()):
+        mid = row.get('material_id')
+        planned = max(0.0, _num(row.get('planned_qty')))
+        issued = max(0.0, _num(row.get('issued_qty')))
+        returned = max(0.0, _num(row.get('returned_qty')))
+        net_issued = max(0.0, issued - returned)
+        pending = max(0.0, _num(pending_map.get(mid)))
+        remaining = max(0.0, planned - net_issued - pending)
+        if not supplement and remaining <= _QTY_EPS:
+            continue
+        results.append({
+            **row,
+            'planned_qty': _round(planned, 4),
+            'issued_qty': _round(issued, 4),
+            'returned_qty': _round(returned, 4),
+            'net_issued_qty': _round(net_issued, 4),
+            'pending_req_qty': _round(pending, 4),
+            'remaining_to_issue': _round(remaining, 4),
+            'over_issue_threshold': _round(remaining, 4),
+        })
+    return results
+
+
+def validate_work_order_issue_request(
+    requested_items,
+    material_map,
+    pending_req_qty_by_mat=None,
+    *,
+    requisition_kind='standard',
+    over_issue_reason='',
+):
+    """校验工单下推领料/补料行并判断是否触发超领：返回 (ok, is_over_issue, msg)。"""
+    items = list(requested_items or ())
+    if not items:
+        return False, False, '请至少选择一项要领用的物料'
+
+    pending_map = pending_req_qty_by_mat or {}
+    plan_map = material_map or {}
+    kind = (requisition_kind or 'standard').strip().lower()
+    reason = (over_issue_reason or '').strip()
+
+    req_by_mat = {}
+    for row in items:
+        mid = row.get('material_id')
+        qty = _num(row.get('quantity'))
+        if not mid or qty <= 0:
+            return False, False, '领料数量必须大于 0'
+        req_by_mat[mid] = req_by_mat.get(mid, 0.0) + qty
+
+    is_over_issue = kind == 'supplement'
+    for mid, req_qty in req_by_mat.items():
+        line = plan_map.get(mid)
+        if line is None:
+            is_over_issue = True
+            continue
+        planned = max(0.0, _num(line.get('planned_qty')))
+        issued = max(0.0, _num(line.get('issued_qty')))
+        returned = max(0.0, _num(line.get('returned_qty')))
+        net_issued = max(0.0, issued - returned)
+        pending = max(0.0, _num(pending_map.get(mid)))
+        if net_issued + pending + req_qty > planned + _QTY_EPS:
+            is_over_issue = True
+
+    if is_over_issue and not reason:
+        return False, True, '超领/补料必须填写超领原因'
+    return True, is_over_issue, ''
+
+
+def compute_work_order_pushable_return_lines(material_lines, pending_return_qty_by_mat=None):
+    """计算工单各子件的剩余可退数量（累计已领 − 累计已退 − 待处理退料草稿）。"""
+    pending_map = pending_return_qty_by_mat or {}
+    results = []
+    for row in (material_lines or ()):
+        mid = row.get('material_id')
+        issued = max(0.0, _num(row.get('issued_qty')))
+        returned = max(0.0, _num(row.get('returned_qty')))
+        pending = max(0.0, _num(pending_map.get(mid)))
+        returnable = max(0.0, issued - returned - pending)
+        if returnable <= _QTY_EPS:
+            continue
+        results.append({
+            **row,
+            'issued_qty': _round(issued, 4),
+            'returned_qty': _round(returned, 4),
+            'pending_return_qty': _round(pending, 4),
+            'returnable_qty': _round(returnable, 4),
+        })
+    return results
+
+
+def recompute_work_order_state(
+    current_status,
+    planned_quantity,
+    completed_quantity,
+    total_net_issued_qty,
+    has_completed_docs,
+):
+    """根据实绩聚合重算工单生命周期状态（draft/closed 维持原态）。"""
+    status = (current_status or '').strip()
+    if status in ('draft', 'closed'):
+        return status
+    planned = max(0.0, _num(planned_quantity))
+    completed = max(0.0, _num(completed_quantity))
+    net_issued = max(0.0, _num(total_net_issued_qty))
+
+    if planned > _QTY_EPS and completed + _QTY_EPS >= planned:
+        return 'completed'
+    if has_completed_docs or completed > _QTY_EPS or net_issued > _QTY_EPS:
+        return 'in_progress'
+    return 'released'

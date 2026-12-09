@@ -648,6 +648,7 @@ def register_requisition_routes(app):
         # P1-7②（2026-09-25）：库存写入改经 apply_stock_delta 单点入口
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta
+        from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
         from app import (ProductionRequisition, _acquire_order_write_lock,
                          api_error, get_default_warehouse,
                          location_management_enabled, log_operation)
@@ -660,6 +661,10 @@ def register_requisition_routes(app):
             if not ok:
                 return api_error('当前工单领料单状态不可完结')
             requisition = locked
+            wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='完成领料')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
             from datetime import date as _today_date
             if requisition.date and requisition.date > _today_date.today():
                 db.session.rollback()
@@ -722,6 +727,9 @@ def register_requisition_routes(app):
                     db.session.rollback()
                     return api_error(error_msg or f'物料 {item.material.code} 库存不足')
             requisition.status = 'completed'
+            for item in requisition.items:
+                item.issued_quantity = float(item.quantity or 0)
+            sync_work_order_execution_from_db(requisition.work_order_id)
             try:
                 stage_stock_document_snapshot(
                     requisition, deleting=False, operation='complete_requisition', checkpoint=audit_checkpoint,
@@ -749,6 +757,7 @@ def register_requisition_routes(app):
         # P1-7②（2026-09-25）：库存写入改经 apply_stock_delta 单点入口
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
+        from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
         from app import (ProductionRequisition, _acquire_order_write_lock,
                          api_error, log_operation)
         requisition = ProductionRequisition.query.get_or_404(id)
@@ -761,6 +770,10 @@ def register_requisition_routes(app):
             if not ok:
                 return api_error('该工单领料单已撤销，不能重复操作')
             requisition = locked
+            wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='反提交领料')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
             audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
             # 恢复库存（走 add_stock 写流水+归一化，与 complete_requisition 对称）
             recorded_result = _reverse_recorded_order_stock(requisition)
@@ -785,6 +798,9 @@ def register_requisition_routes(app):
                             return api_error(err or '库存恢复失败')
 
             requisition.status = 'pending'
+            for item in requisition.items:
+                item.issued_quantity = 0.0
+            sync_work_order_execution_from_db(requisition.work_order_id)
             try:
                 stage_stock_document_snapshot(
                     requisition, deleting=False, operation='revert_requisition', checkpoint=audit_checkpoint,
@@ -1273,6 +1289,8 @@ def register_requisition_routes(app):
             business_type='其他入库',
             warehouse=warehouse.name,
             location=(order.location or '').strip(),
+            source_work_order_id=order.work_order_id,
+            work_order_in_kind='production_return' if order.work_order_id else None,
             purpose=purpose_text,
             remark=remark_text[:200],
             status='pending',

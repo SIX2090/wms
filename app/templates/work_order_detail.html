@@ -30,11 +30,30 @@
           <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_release', id=order.id) }}', '确认下达此生产工单？下达后将冻结当前 BOM 计划用料清单。')"><i class="bi bi-send-check"></i> 下达工单</button>
           <button type="button" class="btn btn-outline-danger btn-sm" onclick="woDeleteDraft()"><i class="bi bi-trash"></i> 删除草稿</button>
           {% elif order.status == 'released' %}
+            {% if pushable_issue_lines %}
+            <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('create_requisition_from_work_order', id=order.id) }}', '按全部待领用计划数量生成工单领料草稿？生成后仍需人工核对完成出库。')"><i class="bi bi-box-arrow-up"></i> 下推领料</button>
+            {% endif %}
+            <button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>
+            <button type="button" class="btn btn-outline-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
             {% if not has_linked_docs %}
-            <button type="button" class="btn btn-outline-warning btn-sm" onclick="woPostAction('{{ url_for('work_order_unrelease', id=order.id) }}', '撤回下达至草稿状态并清空用料快照？')"><i class="bi bi-arrow-counterclockwise"></i> 反下达</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="woPostAction('{{ url_for('work_order_unrelease', id=order.id) }}', '撤回下达至草稿状态并清空用料快照？')"><i class="bi bi-arrow-counterclockwise"></i> 反下达</button>
             {% endif %}
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
-          {% elif order.status in ['in_progress', 'completed'] %}
+          {% elif order.status == 'in_progress' %}
+            {% if pushable_issue_lines %}
+            <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('create_requisition_from_work_order', id=order.id) }}', '按全部剩余待领用数量生成工单领料草稿？生成后仍需人工核对完成出库。')"><i class="bi bi-box-arrow-up"></i> 下推领料</button>
+            {% endif %}
+            <button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>
+            {% if pushable_return_lines %}
+            <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
+            {% endif %}
+            <button type="button" class="btn btn-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
+          <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
+          {% elif order.status == 'completed' %}
+            {% if pushable_return_lines %}
+            <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
+            {% endif %}
+            <button type="button" class="btn btn-outline-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
           {% elif order.status == 'closed' and can_reopen_wo %}
           <button type="button" class="btn btn-outline-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_reopen', id=order.id) }}', '确认反结案并按实绩恢复生产工单状态？')"><i class="bi bi-unlock"></i> 反结案</button>
@@ -174,20 +193,29 @@
   <div class="row g-3">
     <div class="col-md-6">
       <div class="card">
-        <div class="card-header"><strong>关联工单领料单</strong></div>
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <strong>关联工单领料单</strong>
+          <span class="text-muted small">共 {{ linked_requisitions|length }} 张</span>
+        </div>
         <div class="table-responsive">
           <table class="table table-sm mb-0">
-            <thead><tr><th>领料单号</th><th>日期</th><th>仓库</th><th>状态</th></tr></thead>
+            <thead><tr><th>领料单号</th><th>类别</th><th>日期</th><th>仓库</th><th>状态</th></tr></thead>
             <tbody>
               {% for req in linked_requisitions %}
               <tr>
                 <td><a href="{{ url_for('requisition_detail', id=req.id) }}" target="_blank" rel="noopener">{{ req.req_no }}</a></td>
+                <td class="small">
+                  {% if req.requisition_kind == 'supplement' %}
+                  <span class="badge bg-warning text-dark">超领/补料</span>
+                  {% if req.over_issue_reason %}<span class="text-muted">({{ req.over_issue_reason }})</span>{% endif %}
+                  {% else %}标准领料{% endif %}
+                </td>
                 <td>{{ req.date or '-' }}</td>
                 <td>{{ req.warehouse or '-' }}</td>
                 <td>{{ '已完成' if req.status == 'completed' else '待处理' }}</td>
               </tr>
               {% else %}
-              <tr><td colspan="4" class="text-center text-muted py-3">暂无关联领料单（后续批次打通一键下推）</td></tr>
+              <tr><td colspan="5" class="text-center text-muted py-3">暂无关联领料单</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -196,7 +224,10 @@
     </div>
     <div class="col-md-6">
       <div class="card">
-        <div class="card-header"><strong>关联完工产品入库 / 退料单</strong></div>
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <strong>关联完工产品入库 / 退料单</strong>
+          <span class="text-muted small">共 {{ linked_in_orders|length }} 张</span>
+        </div>
         <div class="table-responsive">
           <table class="table table-sm mb-0">
             <thead><tr><th>入库单号</th><th>类型</th><th>仓库</th><th>状态</th></tr></thead>
@@ -209,7 +240,7 @@
                 <td>{{ '已完成' if indoc.status == 'completed' else '待处理' }}</td>
               </tr>
               {% else %}
-              <tr><td colspan="4" class="text-center text-muted py-3">暂无关联产品入库或退料单（后续批次打通一键下推）</td></tr>
+              <tr><td colspan="4" class="text-center text-muted py-3">暂无关联产品入库或退料单</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -234,6 +265,112 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
         <button type="button" class="btn btn-sm btn-primary" onclick="submitCloseWo()">确认结案</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="woSupplementModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">工单超领 / 补料申请（生成领料草稿）</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">超领 / 补料原因 <span class="text-danger">*</span></label>
+          <input id="woSupplementReason" type="text" class="form-control form-control-sm" maxlength="200" placeholder="例如：来料不良报废补领、现场损耗超标">
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-5">
+            <label class="form-label small">计划外补充物料（可选）</label>
+            <select id="woExtraMatSelect" class="form-select form-select-sm">
+              <option value="">仅按下方子件补料</option>
+              {% for m in extra_materials %}
+              <option value="{{ m.id }}">{{ m.code }} - {{ m.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small">计划外数量</label>
+            <input id="woExtraMatQty" type="number" min="0" step="any" class="form-control form-control-sm" placeholder="0">
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>子件</th><th class="text-end">计划应领</th><th class="text-end">已领用</th><th class="text-end">本次补领数量</th></tr></thead>
+            <tbody>
+              {% for line in supplement_issue_lines %}
+              <tr>
+                <td class="small">{{ line.material_code }} {{ line.material_name }}</td>
+                <td class="text-end small">{{ line.planned_qty|quantity }}</td>
+                <td class="text-end small">{{ line.net_issued_qty|quantity }}</td>
+                <td class="text-end" style="width:140px"><input type="number" min="0" step="any" class="form-control form-control-sm text-end wo-supp-qty" data-material-id="{{ line.material_id }}" value="0"></td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-center text-muted small py-2">无 BOM 计划子件，可在上方选择计划外补充物料</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-sm btn-warning" onclick="submitSupplementReq()">生成超领草稿</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="woReturnModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">工单生产退料（生成其他入库草稿）</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-2">
+          <label class="form-label small">退料备注</label>
+          <input id="woReturnRemark" type="text" class="form-control form-control-sm" maxlength="200" placeholder="例如：余料退回主仓">
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>子件</th><th class="text-end">累计已领</th><th class="text-end">剩余可退</th><th class="text-end">本次退料数量</th></tr></thead>
+            <tbody>
+              {% for line in pushable_return_lines %}
+              <tr>
+                <td class="small">{{ line.material_code }} {{ line.material_name }}</td>
+                <td class="text-end small">{{ line.issued_qty|quantity }}</td>
+                <td class="text-end small fw-semibold">{{ line.returnable_qty|quantity }}</td>
+                <td class="text-end" style="width:140px"><input type="number" min="0" max="{{ line.returnable_qty }}" step="any" class="form-control form-control-sm text-end wo-ret-qty" data-material-id="{{ line.material_id }}" value="{{ line.returnable_qty }}"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-sm btn-info text-white" onclick="submitWoReturnIn()">生成退料草稿</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="woFinishedInModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">工单完工入库（生成产品入库草稿）</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <p class="small text-muted mb-2">仅生成「产品入库」待处理草稿，仍需仓库核对库位/数量后人工确认入账。</p>
+        <div class="mb-2">
+          <label class="form-label small">本次完工入库数量</label>
+          <input id="woFinishedQtyInput" type="number" min="0.0001" step="any" class="form-control form-control-sm" value="{{ default_finished_qty if default_finished_qty > 0 else 1 }}">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">入库备注</label>
+          <input id="woFinishedRemarkInput" type="text" class="form-control form-control-sm" maxlength="200" placeholder="可选备注">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-sm btn-success" onclick="submitFinishedIn()">生成产品入库草稿</button>
       </div>
     </div>
   </div>
@@ -287,6 +424,80 @@ function submitCloseWo() {
       location.reload();
     } else {
       showToast((res && res.msg) || '结案失败', 'danger', 4000);
+    }
+  });
+}
+function openSupplementModal() {
+  const el = document.getElementById('woSupplementModal');
+  if (el) bootstrap.Modal.getOrCreateInstance(el).show();
+}
+function submitSupplementReq() {
+  const reason = (document.getElementById('woSupplementReason')?.value || '').trim();
+  const items = [];
+  document.querySelectorAll('.wo-supp-qty').forEach(function(inp) {
+    const q = Number(inp.value || 0);
+    const mid = Number(inp.dataset.materialId || 0);
+    if (mid > 0 && q > 0) items.push({ material_id: mid, quantity: q });
+  });
+  const extraMid = Number(document.getElementById('woExtraMatSelect')?.value || 0);
+  const extraQty = Number(document.getElementById('woExtraMatQty')?.value || 0);
+  if (extraMid > 0 && extraQty > 0) items.push({ material_id: extraMid, quantity: extraQty });
+  WMS.api.postRaw('{{ url_for("create_requisition_from_work_order", id=order.id) }}', {
+    requisition_kind: 'supplement',
+    over_issue_reason: reason,
+    items: items,
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成超领草稿', 'success');
+      if (res.redirect_url) location.href = res.redirect_url;
+      else location.reload();
+    } else {
+      showToast((res && res.msg) || '生成超领失败', 'danger', 4000);
+    }
+  });
+}
+function openWoReturnModal() {
+  const el = document.getElementById('woReturnModal');
+  if (el) bootstrap.Modal.getOrCreateInstance(el).show();
+}
+function submitWoReturnIn() {
+  const remark = (document.getElementById('woReturnRemark')?.value || '').trim();
+  const items = [];
+  document.querySelectorAll('.wo-ret-qty').forEach(function(inp) {
+    const q = Number(inp.value || 0);
+    const mid = Number(inp.dataset.materialId || 0);
+    if (mid > 0 && q > 0) items.push({ material_id: mid, quantity: q });
+  });
+  WMS.api.postRaw('{{ url_for("create_return_in_from_work_order", id=order.id) }}', {
+    remark: remark,
+    items: items,
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成退料草稿', 'success');
+      if (res.redirect_url) location.href = res.redirect_url;
+      else location.reload();
+    } else {
+      showToast((res && res.msg) || '生成退料失败', 'danger', 4000);
+    }
+  });
+}
+function openFinishedInModal() {
+  const el = document.getElementById('woFinishedInModal');
+  if (el) bootstrap.Modal.getOrCreateInstance(el).show();
+}
+function submitFinishedIn() {
+  const qty = Number(document.getElementById('woFinishedQtyInput')?.value || 0);
+  const remark = (document.getElementById('woFinishedRemarkInput')?.value || '').trim();
+  WMS.api.postRaw('{{ url_for("create_finished_in_from_work_order", id=order.id) }}', {
+    quantity: qty,
+    remark: remark,
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已生成产品入库草稿', 'success');
+      if (res.redirect_url) location.href = res.redirect_url;
+      else location.reload();
+    } else {
+      showToast((res && res.msg) || '生成产品入库失败', 'danger', 4000);
     }
   });
 }
