@@ -811,7 +811,7 @@ def register_requisition_routes(app):
         # P1-7②（2026-09-25）：库存写入改经 apply_stock_delta 单点入口
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
-        from app import (ProductionRequisition, _acquire_order_write_lock,
+        from app import (InOrder, ProductionRequisition, _acquire_order_write_lock,
                          api_error, log_operation)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'completed':
@@ -823,17 +823,28 @@ def register_requisition_routes(app):
             if not ok:
                 return api_error('该工单领料单已撤销，不能重复操作')
             requisition = locked
-            if getattr(requisition, 'work_order_id', None):
+            has_wo_link = bool(getattr(requisition, 'work_order_id', None))
+            has_direct_return = False
+            if not has_wo_link and getattr(requisition, 'req_no', None):
+                has_direct_return = (
+                    InOrder.query.filter(
+                        InOrder.purpose == f'生产退料：原领料单 {requisition.req_no}',
+                        InOrder.status == 'completed',
+                    ).first()
+                    is not None
+                )
+            if has_wo_link:
                 from services.work_order_sync import check_work_order_allows_execution_change
                 wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='反提交领料')
                 if not wo_ok:
                     db.session.rollback()
                     return api_error(wo_msg, 400)
-            from services.work_order_sync import check_work_order_requisition_revert_allowed
-            rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
-            if not rev_ok:
-                db.session.rollback()
-                return api_error(rev_msg, 400)
+            if has_wo_link or has_direct_return:
+                from services.work_order_sync import check_work_order_requisition_revert_allowed
+                rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
+                if not rev_ok:
+                    db.session.rollback()
+                    return api_error(rev_msg, 400)
             audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
             # 恢复库存（走 add_stock 写流水+归一化，与 complete_requisition 对称）
             recorded_result = _reverse_recorded_order_stock(requisition)

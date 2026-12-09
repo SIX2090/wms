@@ -199,10 +199,30 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
             raise ValueError('原BOM明细不能更换物料，请新增明细后移除原行')
         if original is None and getattr(material, 'status', 'active') == 'inactive':
             raise ValueError(f'第{index}行物料 {material.code} 已停用，不能添加到 BOM')
-        try:
-            scrap_rate = _parse_bom_scrap_rate(raw.get('scrap_rate'))
-        except ValueError as exc:
-            raise ValueError(f'第{index}行{exc}')
+        raw_scrap = raw.get('scrap_rate')
+        if raw_scrap is None or raw_scrap == '':
+            scrap_rate = 0.0
+        elif isinstance(raw_scrap, bool):
+            raise ValueError(f'第{index}行损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+        else:
+            scrap_text = str(raw_scrap).strip()
+            if not scrap_text:
+                scrap_rate = 0.0
+            else:
+                scrap_pct = scrap_text.endswith('%')
+                if scrap_pct:
+                    scrap_text = scrap_text[:-1].strip()
+                try:
+                    scrap_num = float(scrap_text)
+                except (TypeError, ValueError):
+                    raise ValueError(f'第{index}行损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+                if not math.isfinite(scrap_num):
+                    raise ValueError(f'第{index}行损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+                if scrap_pct:
+                    scrap_num = scrap_num / 100.0
+                if scrap_num < 0 or scrap_num >= 1.0:
+                    raise ValueError(f'第{index}行损耗率必须大于等于 0 且小于 1（如 0.02 或 2%）')
+                scrap_rate = round(scrap_num, 4)
         raw_qty = raw.get('quantity')
         cost_value = raw.get('price')
         if isinstance(raw_qty, bool) or isinstance(cost_value, bool):
@@ -919,6 +939,7 @@ def register_bom_routes(app):
                 quantity = get_num(row, 'quantity', 1)
                 material = None
                 unit_name = get_val(row, 'unit')
+                row_scrap_rate = 0.0
                 if material_code:
                     if material_code.strip().lower() == product_code.strip().lower():
                         skip += 1
@@ -943,8 +964,6 @@ def register_bom_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：物料 {material.code} 已停用，不能添加到 BOM')
                         continue
-                else:
-                    row_scrap_rate = 0.0
                     if not unit_name and not (material and material.unit):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：物料 {material_code} 缺少单位')

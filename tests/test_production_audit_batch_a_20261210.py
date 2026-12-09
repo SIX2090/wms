@@ -18,8 +18,10 @@ from jinja2 import Environment, FileSystemLoader
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
-if str(APP_DIR) not in sys.path:
-    sys.path.insert(0, str(APP_DIR))
+TESTS_DIR = ROOT / 'tests'
+for _p in (str(APP_DIR), str(TESTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 _IS_LINUX_ISOLATED = (
     sys.platform.startswith('linux')
@@ -339,6 +341,7 @@ def _import_isolated_app():
 
 def _login(w, username, password):
     c = w.app.test_client()
+    c.environ_base['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest'
     assert c.post('/login', data={'username': username, 'password': password}).status_code in (200, 302)
     return c
 
@@ -509,8 +512,10 @@ def test_part_b_mrp_isolation_mixed_dedup_and_no_pre_snapshot_http():
                 planned_quantity=6, issue_warehouse_id=wh1.id, receipt_warehouse_id=wh1.id, status='draft',
             )
             w.db.session.add(draft_wo)
+            w.db.session.flush()
+            draft_wo_id = draft_wo.id
             w.db.session.commit()
-            ids = {'wh1': wh1.id, 'wh2': wh2.id, 'so': so.id, 'fg': fg.id, 'rm': rm.id, 'bom': bom.id}
+            ids = {'wh1': wh1.id, 'wh2': wh2.id, 'so': so.id, 'fg': fg.id, 'rm': rm.id, 'bom': bom.id, 'draft_wo': draft_wo_id}
 
         prod_c = _login(w, 'prod1', 'Pass123!')
 
@@ -542,6 +547,21 @@ def test_part_b_mrp_isolation_mixed_dedup_and_no_pre_snapshot_http():
             wo = w.db.session.get(w.WorkOrder, wo_id)
             assert len(wo.materials) == 0
 
+        # 移除阶段1的独立手工草稿工单，专注验证 MRP 下推工单在草稿与下达态下的 mixed 防重算口径
+        with w.app.app_context():
+            d_wo = w.db.session.get(w.WorkOrder, ids['draft_wo'])
+            if d_wo is not None:
+                w.db.session.delete(d_wo)
+                w.db.session.commit()
+
+        # draft 态 MRP 工单与 SO-X1 同跑全仓 mixed：draft MRP 工单不参与算料，RM-X 毛需求应为 20
+        r_mix_draft = prod_c.post('/mrp/run', json={'scope_type': 'mixed', 'include_in_transit': False, 'include_allocations': False})
+        assert r_mix_draft.status_code == 200
+        with w.app.app_context():
+            mix_draft_run = w.db.session.get(w.MrpRun, r_mix_draft.get_json()['id'])
+            by_mid_d = {it.material_id: it for it in mix_draft_run.items}
+            assert by_mid_d[ids['rm']].gross_requirement == 20.0
+
         # 下达该 MRP 下推工单后再跑全仓 mixed：不应与 SO-X1 发生双重算料（RM-X 毛需求仍应为 20 而非 40！）
         assert prod_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
         r_mix = prod_c.post('/mrp/run', json={'scope_type': 'mixed', 'include_in_transit': False, 'include_allocations': False})
@@ -558,6 +578,8 @@ def test_part_b_mrp_isolation_mixed_dedup_and_no_pre_snapshot_http():
 
 @pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
 def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
+    from document_revision_client import document_post
+    from openpyxl import load_workbook
     from werkzeug.security import generate_password_hash
     w = _import_isolated_app()
     try:
@@ -638,13 +660,13 @@ def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
         assert req_push.status_code == 200
         req_id = req_push.get_json()['id']
 
-        bad_save = wh_c.post('/requisition/save_table', json={
+        bad_save = document_post(wh_c, '/requisition/save_table', json={
             'order_id': req_id, 'header': {'warehouse_id': ids['wh']},
             'items': [{'material_id': ids['rm'], 'code': 'RM-G', 'quantity': 15, 'unit_id': ids['unit']}],
         })
         assert bad_save.status_code == 400
 
-        ok_save = wh_c.post('/requisition/save_table', json={
+        ok_save = document_post(wh_c, '/requisition/save_table', json={
             'order_id': req_id, 'header': {'warehouse_id': ids['wh'], 'over_issue_reason': '损耗补领'},
             'items': [{'material_id': ids['rm'], 'code': 'RM-G', 'quantity': 12, 'unit_id': ids['unit']}],
         })
@@ -676,11 +698,11 @@ def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
         with w.app.app_context():
             it_id = w.InOrderItem.query.filter_by(in_order_id=fin_in_id).one().id
 
-        up_comp = wh_c.post(f'/in_order/{fin_in_id}/update_completed', json={
+        up_comp = document_post(wh_c, f'/in_order/{fin_in_id}/update_completed', json={
             'reason': '补录第二箱完工',
             'items': [
-                {'item_id': it_id, 'material_code': 'FG-G', 'quantity': 2, 'price': 100},
-                {'material_code': 'FG-G', 'quantity': 3, 'price': 100},
+                {'id': it_id, 'quantity': 2, 'price': 100},
+                {'is_new': True, 'code': 'FG-G', 'quantity': 3, 'price': 100},
             ],
         })
         assert up_comp.status_code == 200
@@ -707,11 +729,16 @@ def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
         api_res = admin_c.get(f"/report/api/requisition?warehouse_id={ids['wh']}")
         assert api_res.status_code == 200
         payload = api_res.get_json()
-        col_keys = [c['key'] for c in payload['columns']]
-        assert 'amount' not in col_keys
+        col_fields = [c['field'] for c in payload['columns']]
+        assert 'amount' not in col_fields
         assert 'amount' not in payload.get('summary', {})
-        for row in payload.get('rows', []):
+        for row in payload.get('data', []):
             assert 'amount' not in row
+        exp_res = admin_c.get(f"/report/api/requisition?warehouse_id={ids['wh']}&export=excel")
+        assert exp_res.status_code == 200
+        wb_req = load_workbook(io.BytesIO(exp_res.data))
+        req_headers = [c for c in next(wb_req.active.iter_rows(min_row=1, max_row=1, values_only=True)) if c]
+        assert not any('金额' in str(h) for h in req_headers)
         view_html = admin_c.get(f"/report/view/requisition?warehouse_id={ids['wh']}").get_data(as_text=True)
         assert '工单领料金额' not in view_html
     finally:

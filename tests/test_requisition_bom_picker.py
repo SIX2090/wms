@@ -11,7 +11,7 @@ from routes import options_api
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('role,visible', [('admin',True),('production',True),('warehouse',False)])
+@pytest.mark.parametrize('role,visible', [('admin',True),('production',True),('warehouse',True),('viewer',False)])
 def test_requisition_bom_button_and_selection_dialog_follow_roles(bom_case, role, visible):
     client, ids = bom_case
     db.session.get(User, ids['user']).role = role
