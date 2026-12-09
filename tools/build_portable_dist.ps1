@@ -202,6 +202,7 @@ if (-not (Test-Path -LiteralPath $launcherCs)) {
 $exeSource = [System.IO.File]::ReadAllText($launcherCs, [System.Text.Encoding]::UTF8)
 $compilerParams = New-Object System.CodeDom.Compiler.CompilerParameters
 $compilerParams.GenerateExecutable = $true
+$compilerParams.GenerateInMemory = $false
 $compilerParams.OutputAssembly = (Join-Path $dist 'WMS.exe')
 $compilerParams.CompilerOptions = '/target:winexe'
 $icoPath = Join-Path $dist 'tools\wms.ico'
@@ -211,7 +212,16 @@ if (Test-Path -LiteralPath $icoPath) {
 foreach ($asm in @('System.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll')) {
     [void]$compilerParams.ReferencedAssemblies.Add($asm)
 }
-Add-Type -TypeDefinition $exeSource -CompilerParameters $compilerParams
+$codeProvider = New-Object Microsoft.CSharp.CSharpCodeProvider
+try {
+    $compileResult = $codeProvider.CompileAssemblyFromSource($compilerParams, $exeSource)
+    if ($compileResult.Errors.HasErrors) {
+        $compileErrors = ($compileResult.Errors | Where-Object { -not $_.IsWarning } | ForEach-Object { $_.ToString() }) -join "`n"
+        throw "Failed to compile WMS.exe:`n$compileErrors"
+    }
+} finally {
+    $codeProvider.Dispose()
+}
 
 Write-Host "[6/6] Smoke testing embedded runtime..."
 & $pythonExe -m py_compile (Join-Path $dist 'app\app.py') (Join-Path $dist 'app\config.py') (Join-Path $dist 'app\utils.py')

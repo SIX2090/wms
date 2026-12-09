@@ -75,6 +75,7 @@ def test_inno_setup_installer_chinese_wizard_and_data_safety():
     assert "ReadyMemoDir=安装位置：" in iss
     assert "ReadyMemoTasks=附加任务：" in iss
     assert "PrivilegesRequired=lowest" in iss
+    assert "PrivilegesRequiredOverridesAllowed=dialog commandline" in iss
     assert "OutputBaseFilename=WMS-Setup-{#AppVersion}-windows-x64" in iss
     # 数据保护：排除运行期目录，升级跳过初始化并先停旧实例
     assert 'Excludes: "app\\instance\\*,app\\backups\\*,app\\logs\\*,app\\static\\uploads\\*' in iss
@@ -98,6 +99,9 @@ def test_portable_builder_and_workflow_wire_one_click_exe():
     assert "tools\\wms_launcher.cs" in portable_ps1
     assert "/win32icon:" in portable_ps1
     assert "System.Windows.Forms.dll" in portable_ps1
+    assert "Microsoft.CSharp.CSharpCodeProvider" in portable_ps1
+    assert "CompileAssemblyFromSource" in portable_ps1
+    assert "Add-Type -TypeDefinition $exeSource -CompilerParameters" not in portable_ps1
 
     installer_ps1 = BUILD_INSTALLER_PS1.read_text(encoding="utf-8")
     assert "Refusing to build installer from a package containing inventory.db" in installer_ps1
