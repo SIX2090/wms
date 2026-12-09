@@ -37,6 +37,7 @@ _PURCHASE_ONLY_REPORTS = frozenset({
     'supplier_purchase_summary',
     'material_purchase_summary',
     'purchase_price_analysis',
+    'purchase_in_detail',
 })
 _OUT_DETAIL_REPORTS = frozenset({
     'out_detail',
@@ -140,9 +141,9 @@ def register_report_routes(app):
                 'icon': 'bi-currency-yen',
             },
             {
-                'title': '全部入库明细报表',
-                'description': '按入库单据查询全部入库类型流水（采购/产品/其他入库），便于核对到货明细。',
-                'url': url_for('report_view', report_type='in_detail', **{'from': 'purchase_report'}),
+                'title': '采购入库明细表',
+                'description': '按采购入库单据和明细行查询到货数量、已退货、净入库、来源采购单号及供应商对账明细。',
+                'url': url_for('report_view', report_type='purchase_in_detail', **{'from': 'purchase_report'}),
                 'icon': 'bi-box-arrow-in-down',
             },
         ]

@@ -249,7 +249,7 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
         from doc_print_excel import _report_print_quantity
         total_qty = (
             _report_print_quantity(rows)
-            if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail')
+            if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or report_type == 'purchase_in_detail'
             else None
         )
         sheets = []

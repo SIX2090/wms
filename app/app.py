@@ -30269,6 +30269,33 @@ REPORT_DEFINITIONS = {
             'status': True,
         },
     },
+    'purchase_in_detail': {
+        'title': '采购入库明细表',
+        'description': '按采购入库单据与明细行查询到货数量、已退货、净入库、来源采购单号及供应商对账明细。',
+        'icon': 'bi-box-arrow-in-down',
+        'accent': 'primary',
+        'summary_labels': {
+            'count': '入库行数',
+            'quantity': '入库数量',
+            'returned_quantity': '已退货数量',
+            'net_quantity': '净入库数量',
+            'amount': '净入库金额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'returned_quantity': 'number',
+            'net_quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': False,
+            'status': True,
+        },
+    },
 }
 
 REPORT_TYPE_ORDER = [
@@ -30289,6 +30316,7 @@ REPORT_TYPE_ORDER = [
     'supplier_purchase_summary',
     'material_purchase_summary',
     'purchase_price_analysis',
+    'purchase_in_detail',
 ]
 STATUS_LABELS = {
     'pending': '待处理',
@@ -30661,12 +30689,12 @@ _OUT_DETAIL_REPORT_TYPES = frozenset({
 
 
 def _build_report_filters(require_existing_warehouse=True, report_type=None):
-    if report_type in ('in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
+    if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
     if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
         raise ReportFilterError('请选择仓库')
-    all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES) and raw_warehouse == '0')
+    all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail') and raw_warehouse == '0')
     warehouse_id = 0 if all_warehouses else _parse_positive_int(raw_warehouse, 0)
     if raw_warehouse and not all_warehouses and (not raw_warehouse.isdecimal() or not 0 < warehouse_id <= 2**63 - 1):
         raise ReportFilterError('仓库参数无效，请重新选择仓库')
@@ -30675,7 +30703,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     if start_date and end_date and start_date > end_date:
         raise ReportFilterError('结束日期不能早于开始日期')
     status = (request.args.get('status') or '').strip()
-    if report_type in ('in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
+    if report_type in ('in_detail', 'purchase_in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
         if status not in ('', 'all', 'pending', 'completed'):
             raise ReportFilterError('单据状态无效，请重新选择状态')
         status = '' if status == 'all' else (status or 'completed')
@@ -30706,19 +30734,19 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
             raise ReportFilterError(f'{label}参数无效，请重新选择{label}')
         return value
 
-    material_id = (selection_id('material_id', '物料') if (report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES)
+    material_id = (selection_id('material_id', '物料') if (report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail')
                    else _parse_positive_int(request.args.get('material_id'), 0))
     department_id = selection_id('department_id', '领料部门') if report_type in _OUT_DETAIL_REPORT_TYPES else 0
-    inbound_detail = report_type == 'in_detail'
+    inbound_detail = report_type in ('in_detail', 'purchase_in_detail')
     include_prices = (
         report_type not in (
-            'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory_turnover', 'warehouse_monthly',
+            'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory_turnover', 'warehouse_monthly',
             'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
         ) or price_dimension_enabled()
     )
-    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES) and request.args.get('web_print') == '1'
+    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail') and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
-    if not include_prices and sort_field in ('amount', 'price', 'received_amount', 'remaining_amount', 'avg_price'):
+    if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price'):
         sort_field = ''
     raw_business_type = (request.args.get('business_type') or '').strip()
     # BUG-2026-08-18-004：入库明细报表此前硬编码只查"采购入库"，
@@ -30736,6 +30764,11 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         raw_business_type = ''
     elif report_type == 'other_out_detail':
         raw_business_type = '其他出库'
+    elif report_type == 'purchase_in_detail':
+        raw_business_type = '采购入库'
+    raw_source_mode = (request.args.get('source_mode') or '').strip().lower()
+    if raw_source_mode not in ('', 'linked', 'manual'):
+        raw_source_mode = ''
     return {
         **(turnover_filters(request.args) if report_type == 'inventory_turnover' else {}),
         **({'category_id': parse_report_category(request.args)} if report_type == 'inventory' else {}),
@@ -30752,12 +30785,18 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'project_name': (request.args.get('project_name') or '').strip(),
         'material_code': (request.args.get('material_code') or '').strip(),
         **({'batch_no': (request.args.get('batch_no') or '').strip()} if inbound_detail else {}),
+        **({
+            'order_no': (request.args.get('order_no') or '').strip(),
+            'source_order_no': (request.args.get('source_order_no') or '').strip(),
+            'source_mode': raw_source_mode,
+            'has_return': request.args.get('has_return', '').lower() in ('1', 'true', 'on'),
+        } if report_type == 'purchase_in_detail' else {}),
         'material_id': material_id,
         'department_id': department_id,
         'picker': (request.args.get('picker') or '').strip(),
         'supplier_id': (selection_id('supplier_id', '供应商') if inbound_detail else
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
-        'customer_id': selection_id('customer_id', '客户') if inbound_detail else 0,
+        'customer_id': selection_id('customer_id', '客户') if report_type == 'in_detail' else 0,
         'include_prices': include_prices,
         'supplier': (request.args.get('supplier') or '').strip(),
         'customer': (request.args.get('customer') or '').strip(),
@@ -31049,7 +31088,7 @@ def _build_report_excel_download(report_type, filters):
     filename = f'{report_type}_report.xlsx'
     if definition:
         status_suffix = ''
-        if report_type in ('in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
+        if report_type in ('in_detail', 'purchase_in_detail', 'summary') or report_type in _OUT_DETAIL_REPORT_TYPES:
             status_val = filters.get('status')
             if status_val == '':
                 status_suffix = '_含草稿'
@@ -33144,6 +33183,11 @@ def _build_in_detail_report(filters):
     columns, rows, summary, _ = _sql_paged_in_detail_report(dict(filters, export='excel'))
     return columns, rows, summary
 
+
+def _build_purchase_in_detail_report(filters):
+    columns, rows, summary, _ = _sql_paged_purchase_in_detail_report(dict(filters, export='excel'))
+    return columns, rows, summary
+
 def _build_out_detail_report(filters, report_type='out_detail'):
     columns, rows, summary, _ = _sql_paged_out_detail_report(dict(filters, export='excel'), report_type=report_type)
     return columns, rows, summary
@@ -33379,6 +33423,7 @@ REPORT_BUILDERS = {
     'inventory': _build_inventory_report,
     'inventory_analysis': _build_inventory_analysis_report,
     'in_detail': _build_in_detail_report,
+    'purchase_in_detail': _build_purchase_in_detail_report,
     'out_detail': _build_out_detail_report,
     'requisition_detail': _build_requisition_detail_report,
     'other_out_detail': _build_other_out_detail_report,
@@ -33519,6 +33564,225 @@ def _sql_paged_in_detail_report(filters):
         summary.pop('net_amount', None)
         for bt_row in summary.get('by_business_type') or ():
             bt_row.pop('amount', None)
+    return columns, rows, summary, total
+
+
+def _purchase_in_detail_columns():
+    from services.purchase_in_detail_report import purchase_in_detail_columns
+    return purchase_in_detail_columns()
+
+
+def _purchase_in_detail_returned_subquery(filters):
+    """按入库明细行汇总已完成的采购退货出库数量（可选按 end_date 截断）。"""
+    q = db.session.query(
+        OutOrderItem.source_in_order_item_id.label('in_item_id'),
+        func.coalesce(func.sum(OutOrderItem.quantity), 0).label('returned_quantity'),
+    ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
+        OutOrder.business_type == '采购退货出库',
+        OutOrder.status == 'completed',
+        OutOrderItem.source_in_order_item_id.isnot(None),
+    )
+    if filters and filters.get('end_date'):
+        q = q.filter(OutOrder.date <= filters['end_date'])
+    return q.group_by(OutOrderItem.source_in_order_item_id).subquery()
+
+
+def _filtered_purchase_in_detail_query(filters, returned_subq=None):
+    """采购入库明细表统一 WHERE/JOIN 口径（严格仅限采购入库单，支持全仓与单仓）。"""
+    ret_subq = returned_subq if returned_subq is not None else _purchase_in_detail_returned_subquery(filters)
+    query = (
+        InOrderItem.query
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .outerjoin(Supplier, InOrder.supplier_id == Supplier.id)
+        .outerjoin(User, InOrder.operator_id == User.id)
+        .outerjoin(Unit, Material.unit_id == Unit.id)
+        .outerjoin(PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id)
+        .outerjoin(
+            PurchaseOrder,
+            PurchaseOrder.id == func.coalesce(
+                PurchaseOrderItem.purchase_order_id, InOrder.source_purchase_order_id
+            ),
+        )
+        .outerjoin(ret_subq, ret_subq.c.in_item_id == InOrderItem.id)
+        .filter(db.or_(InOrder.business_type.is_(None), InOrder.business_type.in_(('', '采购入库'))))
+    )
+    if not filters.get('all_warehouses'):
+        warehouse_clause = _document_warehouse_scope(InOrder, filters)
+        if warehouse_clause is not None:
+            query = query.filter(warehouse_clause)
+    if filters.get('start_date'):
+        query = query.filter(InOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InOrder.date <= filters['end_date'])
+    if filters.get('supplier_id'):
+        query = query.filter(InOrder.supplier_id == filters['supplier_id'])
+    supplier_clause = _supplier_filter_clause(filters.get('supplier'))
+    if supplier_clause is not None:
+        query = query.filter(supplier_clause)
+    if filters.get('status'):
+        query = query.filter(InOrder.status == filters['status'])
+    if filters.get('material_id'):
+        query = query.filter(InOrderItem.material_id == filters['material_id'])
+    if filters.get('batch_no'):
+        query = query.filter(InOrderItem.batch_no == filters['batch_no'])
+    order_no = (filters.get('order_no') or '').strip()
+    if order_no:
+        query = query.filter(InOrder.order_no.icontains(order_no, autoescape=True))
+    source_order_no = (filters.get('source_order_no') or '').strip()
+    if source_order_no:
+        query = query.filter(PurchaseOrder.order_no.icontains(source_order_no, autoescape=True))
+    source_mode = (filters.get('source_mode') or '').strip().lower()
+    if source_mode == 'linked':
+        query = query.filter(PurchaseOrder.id.isnot(None))
+    elif source_mode == 'manual':
+        query = query.filter(PurchaseOrder.id.is_(None))
+    if filters.get('has_return'):
+        query = query.filter(func.coalesce(ret_subq.c.returned_quantity, 0) > STOCK_COMPARE_EPSILON)
+    material_clause = _material_filter_clause(filters.get('material_code'))
+    if material_clause is not None:
+        query = query.filter(material_clause)
+    return _apply_header_or_item_contract_filters(
+        query, InOrder, InOrderItem, 'in_order_id',
+        contract_no_filter=filters.get('contract_no'),
+        project_name_filter=filters.get('project_name'), item_level=True,
+    )
+
+
+def _purchase_in_detail_row(item, returned_qty=0, source_po_id=None, source_po_no=''):
+    """采购入库明细行映射（含来源采购单链接、已退货量、净入库量与净入库金额）。"""
+    from services.purchase_in_detail_report import compute_purchase_in_line_metrics
+    order = item.in_order
+    material = item.material
+    if material is None:
+        return None
+    metrics = compute_purchase_in_line_metrics(
+        item.quantity, item.price, item.amount, returned_qty,
+    )
+    return {
+        'date': order.date.isoformat() if order.date else '',
+        'order_no': order.order_no or '',
+        'order_url': _report_detail_url('in_order_detail', order.id),
+        'source_purchase_order_no': source_po_no or '',
+        'source_purchase_order_url': _report_detail_url('purchase_order_detail', source_po_id) if source_po_id else '',
+        'supplier': order.supplier.name if order.supplier else '',
+        'warehouse': order.warehouse or '',
+        'location': order.location or '',
+        'contract_no': item.contract_no if item.contract_no is not None else (order.contract_no or ''),
+        'project_name': item.project_name if item.project_name is not None else (order.project_name or ''),
+        'material_code': material.code or '',
+        'material_name': material.name or '',
+        'spec': material.spec or '',
+        'batch_no': item.batch_no or '',
+        'expiry_date': item.expiry_date.isoformat() if item.expiry_date else '',
+        'unit': material.unit.name if material.unit else '',
+        'quantity': metrics['quantity'],
+        'returned_quantity': metrics['returned_quantity'],
+        'net_quantity': metrics['net_quantity'],
+        'price': metrics['price'],
+        'amount': metrics['amount'],
+        'net_amount': metrics['net_amount'],
+        'status': order.status or '',
+        'operator': order.operator.username if order.operator else '',
+        'remark': order.remark or '',
+        'item_remark': item.remark or '',
+    }
+
+
+def _sql_paged_purchase_in_detail_report(filters):
+    """采购入库明细表 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
+    from services.purchase_in_detail_report import summarize_purchase_in_unit_rows
+    columns = _purchase_in_detail_columns()
+    include_prices = bool(filters.get('include_prices', True))
+    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
+        empty_summary = summarize_purchase_in_unit_rows([], include_prices=include_prices)
+        if not include_prices:
+            from services.report_print_preview import visible_report_data
+            columns, _ = visible_report_data(columns, [], include_prices=False)
+        return columns, [], empty_summary, 0
+
+    ret_subq = _purchase_in_detail_returned_subquery(filters)
+    base = _filtered_purchase_in_detail_query(filters, returned_subq=ret_subq)
+    ret_qty_expr = func.coalesce(ret_subq.c.returned_quantity, 0)
+    raw_net_expr = InOrderItem.quantity - ret_qty_expr
+    net_qty_expr = case((raw_net_expr > 0, raw_net_expr), else_=0)
+    net_amt_expr = case(
+        (ret_qty_expr <= STOCK_COMPARE_EPSILON, InOrderItem.amount),
+        (net_qty_expr <= STOCK_COMPARE_EPSILON, 0),
+        else_=net_qty_expr * InOrderItem.price,
+    )
+
+    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
+        total = int(filters['_known_total'])
+        summary = {'count': total, 'quantity': 0, 'returned_quantity': 0, 'net_quantity': 0}
+        if include_prices:
+            summary['amount'] = 0
+            summary['net_amount'] = 0
+    else:
+        unit_rows = base.with_entities(
+            Unit.name,
+            func.count(InOrderItem.id),
+            func.coalesce(func.sum(InOrderItem.quantity), 0),
+            func.coalesce(func.sum(ret_qty_expr), 0),
+            func.coalesce(func.sum(net_qty_expr), 0),
+            func.coalesce(func.sum(InOrderItem.amount), 0),
+            func.coalesce(func.sum(net_amt_expr), 0),
+        ).group_by(Unit.id, Unit.name).all()
+        summary = summarize_purchase_in_unit_rows(unit_rows, include_prices=include_prices)
+        total = summary['count']
+
+    sort_map = {
+        'date': InOrder.date,
+        'order_no': InOrder.order_no,
+        'source_purchase_order_no': func.coalesce(PurchaseOrder.order_no, ''),
+        'supplier': Supplier.name,
+        'warehouse': InOrder.warehouse,
+        'location': InOrder.location,
+        'contract_no': func.coalesce(InOrderItem.contract_no, InOrder.contract_no, ''),
+        'project_name': func.coalesce(InOrderItem.project_name, InOrder.project_name, ''),
+        'material_code': Material.code,
+        'material_name': Material.name,
+        'spec': Material.spec,
+        'batch_no': InOrderItem.batch_no,
+        'expiry_date': InOrderItem.expiry_date,
+        'unit': Unit.name,
+        'quantity': InOrderItem.quantity,
+        'returned_quantity': ret_qty_expr,
+        'net_quantity': net_qty_expr,
+        'price': InOrderItem.price,
+        'amount': InOrderItem.amount,
+        'net_amount': net_amt_expr,
+        'status': InOrder.status,
+        'operator': User.username,
+        'remark': InOrder.remark,
+        'item_remark': InOrderItem.remark,
+    }
+    query = _sql_order_by(
+        base, sort_map,
+        filters.get('sort_field'), filters.get('sort_order'),
+        (InOrder.date.desc(), InOrder.order_no.desc(), InOrderItem.id.desc()),
+        InOrderItem.id,
+    ).add_columns(ret_qty_expr, PurchaseOrder.id, PurchaseOrder.order_no).options(
+        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    )
+    if filters.get('export') == 'excel':
+        records = _report_check_row_limit(query, REPORT_ROW_LIMIT, '采购入库明细导出').all()
+    else:
+        page = max(int(filters.get('page') or 1), 1)
+        page_size = max(int(filters.get('page_size') or 20), 1)
+        offset = (page - 1) * page_size
+        records = query.offset(offset).limit(page_size).all() if offset < total else []
+
+    rows = []
+    for item, ret_qty, po_id, po_no in records:
+        row = _purchase_in_detail_row(item, ret_qty, po_id, po_no or '')
+        if row is not None:
+            rows.append(row)
+    if not include_prices:
+        from services.report_print_preview import visible_report_data
+        columns, rows = visible_report_data(columns, rows, include_prices=False)
     return columns, rows, summary, total
 
 
@@ -34645,6 +34909,7 @@ def _sql_paged_other_out_detail_report(filters):
 SQL_PAGED_REPORT_BUILDERS = {
     'material_movement': _sql_paged_material_movement_report,
     'in_detail': _sql_paged_in_detail_report,
+    'purchase_in_detail': _sql_paged_purchase_in_detail_report,
     'out_detail': _sql_paged_out_detail_report,
     'requisition_detail': _sql_paged_requisition_detail_report,
     'other_out_detail': _sql_paged_other_out_detail_report,
@@ -34666,7 +34931,7 @@ def _build_report_payload(report_type, filters):
     if builder is None or definition is None:
         raise ValueError('unsupported report type')
 
-    if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES
+    if (report_type in ('in_detail', 'purchase_in_detail') or report_type in _OUT_DETAIL_REPORT_TYPES
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})
