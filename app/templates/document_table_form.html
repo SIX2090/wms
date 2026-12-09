@@ -233,6 +233,14 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                         <input type="text" class="form-control" name="purpose" value="{{ header.purpose or '' }}" {% if readonly %}readonly{% endif %}>
                     </div>
                 </div>
+                {% if header.work_order_id or header.over_issue_reason or header.requisition_kind == 'supplement' %}
+                <div class="col-md-6">
+                    <div class="mb-2">
+                        <label class="form-label">超领/补料原因 <span class="text-muted small">（超计划领料或计划外领料时必填）</span></label>
+                        <input type="text" class="form-control" name="over_issue_reason" value="{{ header.over_issue_reason or '' }}" maxlength="200" placeholder="触发超领或计划外领料时填写原因" {% if readonly %}readonly{% endif %}>
+                    </div>
+                </div>
+                {% endif %}
                 {% elif doc_type == 'check' %}
                 {# BUG-2026-08-02-014：盘点单仓库必填，未填写时模板预选默认仓库 #}
                 {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
@@ -953,7 +961,13 @@ function collectHeader() {
     if (docType === 'bom') return {product_code:get('product_code'), product_name:get('product_name'), version:get('version'), status:get('status'), remark:get('remark')};
     // BUG-2026-08-05-008：工单领料单表头带仓库字段
     // P1-6（2026-09-25）：warehouse → warehouse_id，后端按 ID 优先解析
-    if (docType === 'requisition') return {bom_id:get('bom_id'), production_order:get('production_order'), purpose:get('purpose'), picker:get('picker'), warehouse_id:get('warehouse_id'), location:get('location'), remark:get('remark')};
+    if (docType === 'requisition') {
+        const res = {bom_id:get('bom_id'), production_order:get('production_order'), purpose:get('purpose'), picker:get('picker'), warehouse_id:get('warehouse_id'), location:get('location'), remark:get('remark')};
+        if (document.querySelector('[name="over_issue_reason"]')) {
+            res.over_issue_reason = get('over_issue_reason');
+        }
+        return res;
+    }
     // BUG-2026-08-02-014：盘点单表头带仓库字段
     // P1-6（2026-09-25）：warehouse → warehouse_id
     if (docType === 'check') return {warehouse_id:get('warehouse_id'), remark:get('remark')};

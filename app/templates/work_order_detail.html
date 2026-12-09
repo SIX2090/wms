@@ -422,6 +422,8 @@ function woDeleteDraft() {
       } else {
         showToast((res && res.msg) || '删除失败', 'danger', 4000);
       }
+    }).catch(function(err) {
+      showToast('删除失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4000);
     });
   });
 }
@@ -443,6 +445,8 @@ function submitCloseWo() {
     } else {
       showToast((res && res.msg) || '结案失败', 'danger', 4000);
     }
+  }).catch(function(err) {
+    showToast('结案失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4000);
   });
 }
 function openSupplementModal() {
@@ -561,6 +565,8 @@ if (editForm) {
       } else {
         showToast((res && res.msg) || '保存失败', 'danger', 4000);
       }
+    }).catch(function(err) {
+      showToast('保存失败：' + ((err && err.message) || '请检查输入后重试'), 'danger', 4000);
     });
   });
 }

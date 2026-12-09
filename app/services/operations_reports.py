@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from datetime import date
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 
 _EPS = 1e-9
@@ -613,4 +614,60 @@ def summarize_stocktake_rows(rows, include_prices=True):
         result['surplus_amount'] = _round(surplus_amt, 2)
         result['loss_amount'] = _round(loss_amt, 2)
         result['net_diff_amount'] = _round(net_amt, 2)
+    return result
+
+
+def allocate_work_order_returns_to_requisitions(
+    req_entries,
+    direct_return_by_req_no=None,
+    wo_return_by_wo_id=None,
+):
+    """将工单直推生产退料分摊扣减到关联已完成领料单，避免多单据口径差且杜绝重复计数。"""
+    direct_map = direct_return_by_req_no or {}
+    wo_map = wo_return_by_wo_id or {}
+
+    result = {}
+    by_wo = {}
+    for entry in (req_entries or ()):
+        req_no = (entry.get('req_no') or '').strip()
+        if not req_no:
+            continue
+        direct = max(0.0, _num(direct_map.get(req_no)))
+        result[req_no] = _round(direct, 4)
+
+        wo_id = entry.get('work_order_id')
+        status = (entry.get('status') or '').strip()
+        if wo_id and status == 'completed':
+            raw_date = entry.get('date')
+            if isinstance(raw_date, date):
+                date_key = raw_date.isoformat()
+            else:
+                date_key = str(raw_date or '')[:10]
+            by_wo.setdefault(int(wo_id), []).append({
+                'req_no': req_no,
+                'id': int(entry.get('id') or 0),
+                'date': date_key,
+                'quantity': max(0.0, _num(entry.get('quantity'))),
+                'direct': direct,
+            })
+
+    for wo_id, rows in by_wo.items():
+        rem_wo_ret = max(0.0, _num(wo_map.get(wo_id)))
+        if rem_wo_ret <= _EPS:
+            continue
+        # 按领料日期倒序、单据 ID 倒序优先冲减最近一笔（含超领补料单）
+        rows.sort(key=lambda r: (r['date'], r['id']), reverse=True)
+        for r in rows:
+            if rem_wo_ret <= _EPS:
+                break
+            cap = max(0.0, _round(r['quantity'] - r['direct'], 4))
+            take = min(rem_wo_ret, cap)
+            if take > _EPS:
+                result[r['req_no']] = _round(result.get(r['req_no'], 0.0) + take, 4)
+                rem_wo_ret = _round(rem_wo_ret - take, 4)
+        # 若历史超退使全部已完成领料单仍未消化完，归并至最新一笔领料单以保持汇总守恒
+        if rem_wo_ret > _EPS:
+            newest_no = rows[0]['req_no']
+            result[newest_no] = _round(result.get(newest_no, 0.0) + rem_wo_ret, 4)
+
     return result

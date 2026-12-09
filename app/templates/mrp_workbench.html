@@ -284,11 +284,22 @@ function addManualRow() {
   searchInp.placeholder = '输入编码、名称或规格异步搜索物料...';
   searchInp.autocomplete = 'off';
   const dropdown = document.createElement('div');
-  dropdown.className = 'material-dropdown';
-  dropdown.style.cssText = 'position:absolute;left:0;right:0;top:100%;z-index:1060;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;display:none;';
+  dropdown.className = 'material-dropdown mrp-floating-dropdown';
+  dropdown.style.cssText = 'position:fixed;z-index:2050;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;box-shadow:0 .25rem .75rem rgba(0,0,0,.15);display:none;';
   wrap.appendChild(hiddenId);
   wrap.appendChild(searchInp);
-  wrap.appendChild(dropdown);
+  document.body.appendChild(dropdown);
+  function syncDropdownPos() {
+    if (!document.body.contains(searchInp)) return;
+    const rect = searchInp.getBoundingClientRect();
+    dropdown.style.left = rect.left + 'px';
+    dropdown.style.top = rect.bottom + 'px';
+    dropdown.style.width = Math.max(rect.width, 280) + 'px';
+  }
+  searchInp.addEventListener('focus', syncDropdownPos);
+  searchInp.addEventListener('input', syncDropdownPos);
+  window.addEventListener('scroll', syncDropdownPos, true);
+  window.addEventListener('resize', syncDropdownPos);
   tdMat.appendChild(wrap);
   if (window.WMS && window.WMS.MaterialPicker) {
     window.WMS.MaterialPicker.create({
@@ -325,7 +336,12 @@ function addManualRow() {
   btn.type = 'button';
   btn.className = 'btn btn-outline-danger btn-sm py-0';
   btn.textContent = '移除';
-  btn.onclick = function() { tr.remove(); };
+  btn.onclick = function() {
+    window.removeEventListener('scroll', syncDropdownPos, true);
+    window.removeEventListener('resize', syncDropdownPos);
+    dropdown.remove();
+    tr.remove();
+  };
   tdAct.appendChild(btn);
 
   tr.appendChild(tdMat);
@@ -352,24 +368,41 @@ function submitMrpRun() {
     document.querySelectorAll('.mrp-so-chk:checked').forEach(function(cb) {
       payload.sales_order_ids.push(Number(cb.value));
     });
+    if (payload.sales_order_ids.length === 0) {
+      showToast('请至少选择一张已确认销售订单', 'warning', 4000);
+      return;
+    }
   } else if (scope === 'work_order') {
     document.querySelectorAll('.mrp-wo-chk:checked').forEach(function(cb) {
       payload.work_order_ids.push(Number(cb.value));
     });
+    if (payload.work_order_ids.length === 0) {
+      showToast('请至少选择一张未结案生产工单', 'warning', 4000);
+      return;
+    }
   } else if (scope === 'manual') {
+    let hasUnpicked = false;
     document.querySelectorAll('#manualDemandBody tr').forEach(function(tr) {
       const mid = Number(tr.querySelector('.manual-mat')?.value || 0);
+      const text = (tr.querySelector('.manual-mat-search')?.value || '').trim();
       const qty = Number(tr.querySelector('.manual-qty')?.value || 0);
       const reqDate = tr.querySelector('.manual-date')?.value || null;
+      if (text && mid <= 0) {
+        hasUnpicked = true;
+      }
       if (mid > 0 && qty > 0) {
         payload.manual_items.push({ material_id: mid, quantity: qty, required_date: reqDate });
       }
     });
+    if (hasUnpicked || payload.manual_items.length === 0) {
+      showToast('请先从下拉列表选择至少一项有效物料并填写大于 0 的数量', 'warning', 4000);
+      return;
+    }
   }
   const btn = document.getElementById('btnRunMrp');
+  if (btn && btn.disabled) return;
   if (btn) btn.disabled = true;
   WMS.api.postRaw('{{ url_for("mrp_run_create") }}', payload).then(function(res) {
-    if (btn) btn.disabled = false;
     if (res && res.status === 'success') {
       showToast(res.msg || '算料完成', 'success');
       if (res.detail_url) location.href = res.detail_url;
@@ -377,6 +410,10 @@ function submitMrpRun() {
     } else {
       showToast((res && res.msg) || '算料失败', 'danger', 4500);
     }
+  }).catch(function(err) {
+    showToast((err && err.message) || '算料请求失败，请检查输入后重试', 'danger', 4500);
+  }).finally(function() {
+    if (btn) btn.disabled = false;
   });
 }
 function deleteMrpRun(id, runNo) {
@@ -389,6 +426,8 @@ function deleteMrpRun(id, runNo) {
       } else {
         showToast((res && res.msg) || '删除失败', 'danger', 4000);
       }
+    }).catch(function(err) {
+      showToast((err && err.message) || '删除失败，请稍后重试', 'danger', 4000);
     });
   });
 }

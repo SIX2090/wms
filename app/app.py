@@ -4159,6 +4159,13 @@ SYSTEM_SETTING_GROUPS = [
                 'remark': '开启后，库存查询显示库位明细，出入库会同步仓库/库位库存，出库会校验所选仓库库存。',
             },
             {
+                'key': 'price_dimension_enabled',
+                'label': '启用价格与金额维度',
+                'type': 'bool',
+                'default': '0',
+                'remark': '开启后，全系统出入库单、报表中心、Excel导出及打印预览显示单价与金额；关闭后统一隐藏价格与金额信息。',
+            },
+            {
                 'key': 'inventory_alert_enabled',
                 'label': '启用库存预警',
                 'type': 'bool',
@@ -29221,6 +29228,9 @@ def _render_requisition_form(requisition=None):
             'warehouse_id': '' if requisition else prefill['warehouse_id'],
             'location': requisition.location if requisition else prefill['location'],
             'remark': requisition.remark if requisition else prefill['remark'],
+            'work_order_id': getattr(requisition, 'work_order_id', None) if requisition else None,
+            'requisition_kind': (getattr(requisition, 'requisition_kind', None) or 'standard') if requisition else 'standard',
+            'over_issue_reason': (getattr(requisition, 'over_issue_reason', None) or '') if requisition else '',
         },
         materials=_document_materials_json(
             warehouse, scoped=True, include_inactive=bool(requisition),
@@ -34479,6 +34489,44 @@ def _requisition_return_map(req_nos, filters, kw_clause=None):
     return by_req_no, by_material
 
 
+def _work_order_return_totals_by_wo_id(work_order_ids, filters, kw_clause=None):
+    """按关联生产工单 ID 聚合已完成「工单直推生产退料」总数量（排除已归属具体领料单的退料）。"""
+    clean_ids = {int(wid) for wid in (work_order_ids or ()) if wid}
+    if not clean_ids:
+        return {}
+    query = (
+        db.session.query(
+            InOrder.source_work_order_id,
+            func.coalesce(func.sum(InOrderItem.quantity), 0),
+        )
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .filter(
+            InOrder.status == 'completed',
+            InOrder.source_work_order_id.in_(clean_ids),
+            InOrder.work_order_in_kind == 'production_return',
+            db.or_(InOrder.purpose.is_(None), ~InOrder.purpose.like('生产退料：原领料单 %')),
+        )
+    )
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(InOrder, filters)
+        if wh_clause is not None:
+            query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(InOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InOrder.date <= filters['end_date'])
+    if filters.get('material_id'):
+        query = query.filter(InOrderItem.material_id == filters['material_id'])
+    if kw_clause is not None:
+        query = query.filter(kw_clause)
+    return {
+        int(wo_id): round(_safe_float(ret_qty), 4)
+        for wo_id, ret_qty in query.group_by(InOrder.source_work_order_id).all()
+        if wo_id
+    }
+
+
 def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
     """按关联生产工单 ID 汇总已完成「生产退料」入库（避免与按原领料单匹配重复累加）。"""
     clean_ids = {int(wid) for wid in (work_order_ids or ()) if wid}
@@ -36512,8 +36560,34 @@ def _sql_paged_requisition_report(filters):
         func.coalesce(func.sum(item_agg.c.row_quantity), 0),
         func.coalesce(func.sum(item_agg.c.row_amount), 0),
     ).first()
-    selected_req_nos = [r[0] for r in main.with_entities(ProductionRequisition.req_no).all() if r[0]]
-    by_req_no, _ = _requisition_return_map(selected_req_nos, filters, kw_clause=kw_clause)
+    req_meta_rows = main.with_entities(
+        ProductionRequisition.id,
+        ProductionRequisition.req_no,
+        ProductionRequisition.work_order_id,
+        ProductionRequisition.status,
+        ProductionRequisition.date,
+        func.coalesce(item_agg.c.row_quantity, 0),
+    ).all()
+    selected_req_nos = [r[1] for r in req_meta_rows if r[1]]
+    direct_by_req_no, _ = _requisition_return_map(selected_req_nos, filters, kw_clause=kw_clause)
+    wo_ids = {int(r[2]) for r in req_meta_rows if r[2]}
+    wo_ret_by_wo_id = _work_order_return_totals_by_wo_id(wo_ids, filters, kw_clause=kw_clause) if wo_ids else {}
+    from services.operations_reports import allocate_work_order_returns_to_requisitions
+    req_entries = [
+        {
+            'id': r[0],
+            'req_no': r[1],
+            'work_order_id': r[2],
+            'status': r[3],
+            'date': r[4],
+            'quantity': _safe_float(r[5]),
+        }
+        for r in req_meta_rows
+        if r[1]
+    ]
+    by_req_no = allocate_work_order_returns_to_requisitions(
+        req_entries, direct_by_req_no, wo_ret_by_wo_id,
+    )
     return_total = round(sum(by_req_no.get(no, 0.0) for no in selected_req_nos), 4)
     summary = {
         'count': total,
