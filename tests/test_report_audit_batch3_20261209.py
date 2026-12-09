@@ -222,7 +222,8 @@ def test_batch3_subcontract_requisition_and_detail_contracts():
     assert '按工单领料单日期查询，默认仅统计已完成工单' in rv_html
     assert "'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'summary', 'requisition'" in rv_html
     assert "report_type == 'subcontract'" in rv_html and 'value="cancelled"' in rv_html
-    assert "report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis')" in rv_html
+    assert "report_type == 'purchase_order_execution'" in rv_html
+    assert "report_type in ('supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis')" in rv_html
     for rtype in ('requisition', 'inventory', 'inventory_analysis', 'summary'):
         assert f"'{rtype}'" in rv_html
 
@@ -248,19 +249,22 @@ class TestBatch3EndToEnd:
         return m
 
     @staticmethod
-    def _login_admin(m):
+    def _create_admin(m, username='b3_admin', password='b3_pass'):
         from werkzeug.security import generate_password_hash
         admin = m.User(
-            username='b3_admin', role='admin', must_change_password=False,
-            password_hash=generate_password_hash('b3_pass'),
+            username=username, role='admin', must_change_password=False,
+            password_hash=generate_password_hash(password),
         )
         m.db.session.add(admin)
         m.db.session.flush()
+        return admin
+
+    @staticmethod
+    def _login_client(m, username='b3_admin', password='b3_pass'):
         client = m.app.test_client()
-        with client.session_transaction() as sess:
-            sess['_user_id'] = str(admin.id)
-            sess['_fresh'] = True
-        return admin, client
+        resp = client.post('/login', data={'username': username, 'password': password})
+        assert resp.status_code == 302, resp.get_data(as_text=True)[:300]
+        return client
 
     def test_e2e_purchase_return_reopens_po_and_syncs_in_transit(self):
         """端到端：采购全收后完成退货出库，来源 PO 自动回落 partial 且在途/待办/执行表一致；反提交后恢复 completed。"""
@@ -271,7 +275,7 @@ class TestBatch3EndToEnd:
             m.set_system_setting('location_management_enabled', '0')
             m.set_system_setting('price_dimension_enabled', '1')
 
-            admin, client = self._login_admin(m)
+            admin = self._create_admin(m, 'b3_admin1', 'b3_pass1')
             wh = m.Warehouse(code='WH-B3-1', name='主仓', status='active')
             unit = m.Unit(code='PCS', name='个')
             sup = m.Supplier(code='SUP-B3-1', name='测试供应商A')
@@ -342,6 +346,7 @@ class TestBatch3EndToEnd:
             )
             m.db.session.add(ret_item)
             m.db.session.commit()
+            client = self._login_client(m, 'b3_admin1', 'b3_pass1')
 
             # 1. 完成采购退货出库单
             resp = client.post(f'/out_order/{ret_out.id}/complete?force=1')
@@ -389,7 +394,7 @@ class TestBatch3EndToEnd:
             m.set_system_setting('location_management_enabled', '0')
             m.set_system_setting('price_dimension_enabled', '1')
 
-            admin, client = self._login_admin(m)
+            admin = self._create_admin(m, 'b3_admin2', 'b3_pass2')
             wh = m.Warehouse(code='WH-B3-2', name='原料仓', status='active')
             unit = m.Unit(code='KG', name='千克')
             sup = m.Supplier(code='SUP-B3-2', name='测试供应商B')
@@ -451,10 +456,11 @@ class TestBatch3EndToEnd:
                 ),
             ])
             m.db.session.commit()
+            client = self._login_client(m, 'b3_admin2', 'b3_pass2')
 
-            # 1. 执行表按 overdue_days desc 排序（all_warehouses=1）：逾期 12 天必须排第一，closed 未入库=0
+            # 1. 执行表按 overdue_days desc 排序（warehouse_id=0 全仓）：逾期 12 天必须排第一，closed 未入库=0
             r_exec = client.get(
-                f'/report/api/purchase_order_execution?warehouse_id={wh.id}&all_warehouses=1'
+                '/report/api/purchase_order_execution?warehouse_id=0'
                 '&sort_field=overdue_days&sort_order=desc'
             )
             assert r_exec.status_code == 200
@@ -469,7 +475,7 @@ class TestBatch3EndToEnd:
             # 2. 供应商汇总 / 物料汇总：closed 的 20 个 / 400 元不计入 remaining_quantity / remaining_amount
             # 总剩余量 = 10 + 5 + 5 + 2 = 22，总剩余金额 = 220 + 120 + 120 + 0 = 460
             for rtype in ('supplier_purchase_summary', 'material_purchase_summary'):
-                resp = client.get(f'/report/api/{rtype}?warehouse_id={wh.id}&all_warehouses=1')
+                resp = client.get(f'/report/api/{rtype}?warehouse_id=0')
                 assert resp.status_code == 200
                 rows = resp.get_json()['data']
                 assert len(rows) == 1
@@ -478,7 +484,7 @@ class TestBatch3EndToEnd:
 
             # 3. 采购价格分析表：3 张 PO（共 5 行，含 1 条 0 价赠品）
             # purchase_times 必须按 PO 去重为 3；min_price=20（绝不被 0 价拉成 0），max_price=24；avg_price=(400+220+240)/(20+10+5+5)=860/40=21.5；含 unit='千克'
-            r_price = client.get(f'/report/api/purchase_price_analysis?warehouse_id={wh.id}&all_warehouses=1')
+            r_price = client.get('/report/api/purchase_price_analysis?warehouse_id=0')
             assert r_price.status_code == 200
             p_rows = r_price.get_json()['data']
             assert len(p_rows) == 1
@@ -498,7 +504,7 @@ class TestBatch3EndToEnd:
             m.set_system_setting('location_management_enabled', '0')
             m.set_system_setting('price_dimension_enabled', '1')
 
-            admin, client = self._login_admin(m)
+            admin = self._create_admin(m, 'b3_admin3', 'b3_pass3')
             wh = m.Warehouse(code='WH-B3-3', name='委外仓', status='active')
             unit = m.Unit(code='SET', name='套')
             sup = m.Supplier(code='SUP-B3-3', name='加工厂C')
@@ -562,6 +568,7 @@ class TestBatch3EndToEnd:
                 price=15.43125, amount=123.45,
             ))
             m.db.session.commit()
+            client = self._login_client(m, 'b3_admin3', 'b3_pass3')
 
             # 1. 委外进度页（开启价格维度）：不含 cancelled、展示真实加工费 123.45、不现「总发料金额」
             resp_prog = client.get('/subcontract/progress')
@@ -605,7 +612,7 @@ class TestBatch3EndToEnd:
             m.set_system_setting('location_management_enabled', '0')
             m.set_system_setting('price_dimension_enabled', '1')
 
-            admin, client = self._login_admin(m)
+            admin = self._create_admin(m, 'b3_admin4', 'b3_pass4')
             wh = m.Warehouse(code='WH-B3-4', name='成品仓', status='active')
             unit = m.Unit(code='PCS', name='个')
             sup = m.Supplier(code='SUP-B3-4', name='供应商D')
@@ -669,6 +676,7 @@ class TestBatch3EndToEnd:
                 ),
             ])
             m.db.session.commit()
+            client = self._login_client(m, 'b3_admin4', 'b3_pass4')
 
             # 1. 入库明细（开价格）：包含分业务类型汇总与净额
             r_in = client.get(f'/report/api/in_detail?warehouse_id={wh.id}&status=completed')

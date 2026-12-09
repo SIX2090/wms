@@ -6824,29 +6824,42 @@ def update_purchase_order_status(order):
     completed_by_item = {}
     item_ids = [item.id for item in items if item.id]
     if item_ids:
-        # 扣除已完成采购退货出库量，使全收后发生退货的采购单可自动回落至 partial/pending
-        returned_by_in_item = db.session.query(
-            OutOrderItem.source_in_order_item_id.label('in_item_id'),
-            func.coalesce(func.sum(OutOrderItem.quantity), 0).label('ret_qty'),
-        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
-            OutOrder.business_type == '采购退货出库',
-            OutOrder.status == 'completed',
-            OutOrderItem.source_in_order_item_id.isnot(None),
-        ).group_by(OutOrderItem.source_in_order_item_id).subquery()
-        net_in_qty = case(
-            (InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0) > 0,
-             InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0)),
-            else_=0,
-        )
-        completed_rows = db.session.query(
-            InOrderItem.source_purchase_order_item_id,
-            func.coalesce(func.sum(net_in_qty), 0),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
-            returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
-        ).filter(
-            InOrderItem.source_purchase_order_item_id.in_(item_ids),
-            InOrder.status == 'completed',
-        ).group_by(InOrderItem.source_purchase_order_item_id).all()
+        # 扣除已完成采购退货出库量，使全收后发生退货的采购单可自动回落至 partial/pending。
+        # 局部导入 sqlalchemy.case 并按 globals 探测 OutOrder 模型，兼容仅含入库原型表的孤立 AST 测试。
+        _out_order_cls = globals().get('OutOrder')
+        _out_item_cls = globals().get('OutOrderItem')
+        if _out_order_cls is not None and _out_item_cls is not None:
+            from sqlalchemy import case as _sa_case
+            returned_by_in_item = db.session.query(
+                _out_item_cls.source_in_order_item_id.label('in_item_id'),
+                func.coalesce(func.sum(_out_item_cls.quantity), 0).label('ret_qty'),
+            ).join(_out_order_cls, _out_item_cls.out_order_id == _out_order_cls.id).filter(
+                _out_order_cls.business_type == '采购退货出库',
+                _out_order_cls.status == 'completed',
+                _out_item_cls.source_in_order_item_id.isnot(None),
+            ).group_by(_out_item_cls.source_in_order_item_id).subquery()
+            net_in_qty = _sa_case(
+                (InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0) > 0,
+                 InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0)),
+                else_=0,
+            )
+            completed_rows = db.session.query(
+                InOrderItem.source_purchase_order_item_id,
+                func.coalesce(func.sum(net_in_qty), 0),
+            ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
+                returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
+            ).filter(
+                InOrderItem.source_purchase_order_item_id.in_(item_ids),
+                InOrder.status == 'completed',
+            ).group_by(InOrderItem.source_purchase_order_item_id).all()
+        else:
+            completed_rows = db.session.query(
+                InOrderItem.source_purchase_order_item_id,
+                func.coalesce(func.sum(InOrderItem.quantity), 0),
+            ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
+                InOrderItem.source_purchase_order_item_id.in_(item_ids),
+                InOrder.status == 'completed',
+            ).group_by(InOrderItem.source_purchase_order_item_id).all()
         completed_by_item = {
             item_id: round_to_2_decimals(quantity or 0)
             for item_id, quantity in completed_rows

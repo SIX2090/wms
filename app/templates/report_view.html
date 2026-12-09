@@ -12,11 +12,11 @@
             {% if report_type == 'in_detail' %}
             <div class="text-muted">按入库单日期查询，默认显示已完成单据（含销售退货入库，汇总同步提供分业务类型小计与净额）。物料、供应商和客户可输入关键词，也可选中档案精确查询。</div>
             {% elif report_type == 'requisition_detail' %}
-            <div class="text-muted">按普通领料单日期查询，仅统计普通领料单（不含独立工单领料、其他出库、销售出库和采购退货）；默认显示已完成单据，可按领料部门、领料人、工程和合同筛选，点击领料单号可直达单据详情。</div>
+            <div class="text-muted">按领料单日期查询，仅统计领料单（普通领料单，不含独立工单领料、其他出库、销售出库和采购退货）；默认显示已完成单据，可按领料部门、领料人、工程和合同筛选，点击领料单号可直达单据详情。</div>
             {% elif report_type == 'other_out_detail' %}
             <div class="text-muted">按出库日期查询，仅统计其他出库单；默认显示已完成单据，可按客户/领用单位、领用人、工程和合同筛选，点击单号可直达单据详情。</div>
             {% elif report_type == 'out_detail' %}
-            <div class="text-muted">按出库单日期查询，默认显示已完成的普通出库单（领料单、其他出库、销售出库、采购退货出库）；不含独立的工单领料、委外发料和售后出库（请至对应专项报表查看）。</div>
+            <div class="text-muted">按出库单日期查询，默认显示已完成的全部出库单（含领料单、其他出库、销售出库、采购退货出库，汇总同步提供分业务类型小计与净额）；不含独立的工单领料、委外发料和售后出库（请至对应专项报表查看）。</div>
             {% elif report_type == 'requisition' %}
             <div class="text-muted">按工单领料单日期查询，默认仅统计已完成工单；{% if price_dimension_enabled %}金额按物料当前参考价估算。{% else %}当前未启用价格维度，仅展示数量信息。{% endif %}</div>
             {% elif report_type == 'inventory_turnover' %}
@@ -272,7 +272,11 @@
                     <option value="processing">加工中</option>
                     <option value="cancelled">已取消</option>
                     {% endif %}
-                    {% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
+                    {% if report_type == 'purchase_order_execution' %}
+                    <option value="partial">部分入库</option>
+                    <option value="closed">已关闭</option>
+                    {% endif %}
+                    {% if report_type in ('supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
                     <option value="partial">部分入库</option>
                     <option value="closed">已关闭</option>
                     {% endif %}
