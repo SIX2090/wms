@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set uses_date_picker = true %}
 {% set can_manage_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
 {% set can_reopen_wo = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}生产工单 {{ order.work_order_no }}{% endblock %}
@@ -18,7 +19,7 @@
         </h2>
         <div class="text-muted small">
           来源：{{ source_label }}
-          {% if order.source_sales_order %}（<a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}">{{ order.source_sales_order.order_no }}</a>）{% endif %}
+          {% if order.source_sales_order %}（<a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>）{% endif %}
           · 制单人：{{ order.operator.username if order.operator else '-' }}
         </div>
       </div>
@@ -180,7 +181,7 @@
             <tbody>
               {% for req in linked_requisitions %}
               <tr>
-                <td><a href="{{ url_for('requisition_detail', id=req.id) }}">{{ req.req_no }}</a></td>
+                <td><a href="{{ url_for('requisition_detail', id=req.id) }}" target="_blank" rel="noopener">{{ req.req_no }}</a></td>
                 <td>{{ req.date or '-' }}</td>
                 <td>{{ req.warehouse or '-' }}</td>
                 <td>{{ '已完成' if req.status == 'completed' else '待处理' }}</td>
@@ -202,7 +203,7 @@
             <tbody>
               {% for indoc in linked_in_orders %}
               <tr>
-                <td><a href="{{ url_for('in_order_detail', id=indoc.id) }}">{{ indoc.order_no }}</a></td>
+                <td><a href="{{ url_for('in_order_detail', id=indoc.id) }}" target="_blank" rel="noopener">{{ indoc.order_no }}</a></td>
                 <td>{{ '生产退料' if indoc.work_order_in_kind == 'production_return' else indoc.business_type }}</td>
                 <td>{{ indoc.warehouse or '-' }}</td>
                 <td>{{ '已完成' if indoc.status == 'completed' else '待处理' }}</td>

@@ -91,11 +91,11 @@
           {% set wo = row.order %}
           {% set prog = row.progress %}
           <tr>
-            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" class="fw-semibold">{{ wo.work_order_no }}</a></td>
+            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" class="fw-semibold" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
             <td class="small">
               {{ source_labels.get(wo.source_type or 'manual', wo.source_type or '') }}
               {% if wo.source_sales_order %}
-              <div><a href="{{ url_for('sales_order_detail', id=wo.source_sales_order.id) }}" class="text-muted">{{ wo.source_sales_order.order_no }}</a></div>
+              <div><a href="{{ url_for('sales_order_detail', id=wo.source_sales_order.id) }}" class="text-muted" target="_blank" rel="noopener">{{ wo.source_sales_order.order_no }}</a></div>
               {% endif %}
             </td>
             <td>
@@ -127,7 +127,7 @@
               {% else %}<span class="badge bg-dark">已结案</span>{% endif %}
             </td>
             <td class="text-end">
-              <a href="{{ url_for('work_order_detail', id=wo.id) }}" class="btn btn-outline-primary btn-sm">详情</a>
+              <a href="{{ url_for('work_order_detail', id=wo.id) }}" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener">详情</a>
             </td>
           </tr>
           {% else %}

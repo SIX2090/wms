@@ -208,6 +208,7 @@ def test_a2_menu_contracts_csp_and_schema_upgrade():
     app_src = _read_text('app/app.py')
     assert 'register_work_order_routes(app)' in app_src
     assert "'WO': ((WorkOrder, 'work_order_no'),)" in app_src
+    assert "'work_order'" in app_src and "'work_order_material'" in app_src
 
     env = _jinja_env()
     for role in ('admin', 'warehouse', 'production', 'finance'):
@@ -302,7 +303,7 @@ def test_part_b_work_order_lifecycle_sales_push_and_rbac():
         wh1 = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
         wh_off = w.Warehouse(code='WHOFF', name='停用仓', status='inactive', is_default=False)
         unit = w.Unit(code='PCS', name='个')
-        cust = w.Customer(code='C01', name='华南机械', status='active')
+        cust = w.Customer(code='C01', name='华南机械')
         dept = w.Department(code='D01', name='装配车间', status='active')
         w.db.session.add_all([wh1, wh_off, unit, cust, dept])
         w.db.session.flush()

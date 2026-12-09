@@ -129,7 +129,7 @@ def main():
             'PurchaseOrder': 'order_no', 'AfterSaleOutOrder': 'order_no',
             'BOM': 'bom_no', 'ProductionRequisition': 'req_no',
             'TransferOrder': 'transfer_no', 'AdjustmentOrder': 'adjustment_no',
-            'OpeningStockDoc': 'doc_no',
+            'OpeningStockDoc': 'doc_no', 'WorkOrder': 'work_order_no',
         }.items()
     }
 

@@ -10099,6 +10099,8 @@ MATERIAL_MERGE_REF_TABLES = (
     'subcontract_item',
     'subcontract_receive_item',
     'transfer_order_item',
+    'work_order',
+    'work_order_material',
 )
 
 # 需要「按维度合并数量」而不是简单改指的表：

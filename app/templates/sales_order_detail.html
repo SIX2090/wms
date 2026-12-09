@@ -318,7 +318,7 @@
         <tbody>
         {% for wo in related_work_orders %}
           <tr>
-            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}">{{ wo.work_order_no }}</a></td>
+            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
             <td>{{ wo.material.code if wo.material else '-' }} {{ wo.material.name if wo.material else '' }}</td>
             <td class="text-end">{{ (wo.planned_quantity or 0)|quantity }}</td>
             <td class="text-end">{{ (wo.completed_quantity or 0)|quantity }}</td>
