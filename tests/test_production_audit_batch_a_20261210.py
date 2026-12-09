@@ -724,7 +724,7 @@ def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
 
         # 7. price_dimension_enabled=0 时，《工单领退料明细表》网页/API/Excel 导出全链路隐藏金额
         with w.app.app_context():
-            w.SystemSetting.set_value('price_dimension_enabled', '0')
+            w.set_system_setting('price_dimension_enabled', '0')
             w.db.session.commit()
         api_res = admin_c.get(f"/report/api/requisition?warehouse_id={ids['wh']}")
         assert api_res.status_code == 200
