@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}新建生产工单{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+      <h2 class="mb-1"><i class="bi bi-plus-square"></i> 新建生产工单</h2>
+      <div class="text-muted small">先保存为草稿并指定发料仓库、入库仓库与 BOM；点击「下达工单」时锁定用料快照。</div>
+    </div>
+    <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
+  </div>
+
+  <form id="workOrderAddForm" class="card">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label">生产成品物料 <span class="text-danger">*</span></label>
+          <select id="woMaterialSelect" name="material_id" class="form-select" required>
+            <option value="">请选择成品物料...</option>
+            {% for mat in materials %}
+            <option value="{{ mat.id }}" data-code="{{ mat.code }}">{{ mat.code }} - {{ mat.name }}{% if mat.spec %} ({{ mat.spec }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">采用 BOM（选填，下达时按 BOM 冻结计划用料）</label>
+          <select id="woBomSelect" name="bom_id" class="form-select">
+            <option value="">不使用 BOM（仅控成品完工）</option>
+            {% for b in boms %}
+            <option value="{{ b.id }}" data-product-code="{{ b.product_code }}">{{ b.bom_no }} - {{ b.product_code }} {{ b.product_name }} (v{{ b.version or '1.0' }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">计划生产数量 <span class="text-danger">*</span></label>
+          <input id="woPlannedQty" name="planned_quantity" type="number" min="0.0001" step="any" class="form-control" required placeholder="例如 100">
+        </div>
+
+        <div class="col-md-3">
+          <label class="form-label">默认发料仓库 <span class="text-danger">*</span></label>
+          <select name="issue_warehouse_id" class="form-select" required>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}" {% if default_warehouse and default_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label">成品入库仓库 <span class="text-danger">*</span></label>
+          <select name="receipt_warehouse_id" class="form-select" required>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}" {% if default_warehouse and default_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">生产部门</label>
+          <select name="department_id" class="form-select">
+            <option value="">不指定</option>
+            {% for d in departments %}
+            <option value="{{ d.id }}">{{ d.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">计划开工日期</label>
+          <input name="planned_start_date" type="date" class="form-control">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label">计划完工日期</label>
+          <input name="planned_end_date" type="date" class="form-control">
+        </div>
+        <div class="col-12">
+          <label class="form-label">备注</label>
+          <input name="remark" type="text" maxlength="500" class="form-control" placeholder="选填生产说明或客户要求">
+        </div>
+      </div>
+    </div>
+    <div class="card-footer d-flex justify-content-end gap-2">
+      <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary">取消</a>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> 保存草稿</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ super() }}
+<script>
+(function() {
+  const matSelect = document.getElementById('woMaterialSelect');
+  const bomSelect = document.getElementById('woBomSelect');
+  if (matSelect && bomSelect) {
+    matSelect.addEventListener('change', function() {
+      const code = matSelect.options[matSelect.selectedIndex]?.dataset?.code || '';
+      if (!code) return;
+      for (const opt of bomSelect.options) {
+        if (opt.dataset && opt.dataset.productCode === code) {
+          bomSelect.value = opt.value;
+          break;
+        }
+      }
+    });
+  }
+  const form = document.getElementById('workOrderAddForm');
+  if (form) {
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        material_id: Number(fd.get('material_id')),
+        bom_id: fd.get('bom_id') ? Number(fd.get('bom_id')) : null,
+        planned_quantity: Number(fd.get('planned_quantity')),
+        issue_warehouse_id: Number(fd.get('issue_warehouse_id')),
+        receipt_warehouse_id: Number(fd.get('receipt_warehouse_id')),
+        department_id: fd.get('department_id') ? Number(fd.get('department_id')) : null,
+        planned_start_date: fd.get('planned_start_date') || null,
+        planned_end_date: fd.get('planned_end_date') || null,
+        remark: fd.get('remark') || '',
+      };
+      WMS.api.postRaw('{{ url_for("work_order_add") }}', payload).then(function(res) {
+        if (res && res.status === 'success') {
+          showToast(res.msg || '创建成功', 'success');
+          location.href = res.redirect_url || '{{ url_for("work_order_list") }}';
+        } else {
+          showToast((res && res.msg) || '保存失败', 'danger', 4000);
+        }
+      }).catch(function(err) {
+        showToast('保存失败：' + (err.message || '请检查输入'), 'danger', 4000);
+      });
+    });
+  }
+})();
+</script>
+{% endblock %}

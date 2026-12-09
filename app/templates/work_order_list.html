@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% set can_manage_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
+{% block title %}生产工单{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_wo %} wms-read-only-actionbar{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="page-header mb-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <h2 class="mb-1"><i class="bi bi-gear-wide-connected"></i> 生产工单管理</h2>
+        <div class="text-muted small">管理生产制令下达、BOM 用料冻结、领退料齐套与完工入库进度；库存变仍经由「工单领料」与「产品入库」人工确认过账。</div>
+      </div>
+      <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
+        {% if can_manage_wo %}
+        <a href="{{ url_for('work_order_add_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新建生产工单</a>
+        {% endif %}
+        <a href="{{ url_for('work_order_export', search=filters.search, status=filters.status, warehouse_id=filters.warehouse_id or '', overdue=filters.overdue) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">工单总数</span><strong class="fs-5">{{ summary.total }}</strong></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">草稿待下达</span><strong class="fs-5 text-secondary">{{ summary.draft }}</strong></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">在产工单</span><strong class="fs-5 text-primary">{{ summary.active }}</strong></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">已完工 / 结案</span><strong class="fs-5 text-success">{{ summary.completed }}</strong></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">逾期未完</span><strong class="fs-5 text-danger">{{ summary.overdue }}</strong></div></div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body py-2">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small text-muted mb-1">关键词</label>
+          <input type="text" name="search" class="form-control form-control-sm" value="{{ filters.search }}" placeholder="工单号 / 成品编码 / 名称 / 销售单号">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small text-muted mb-1">工单状态</label>
+          <select name="status" class="form-select form-select-sm">
+            <option value="">全部状态</option>
+            {% for key, label in status_labels.items() %}
+            <option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small text-muted mb-1">发料 / 入库仓库</label>
+          <select name="warehouse_id" class="form-select form-select-sm">
+            <option value="">全部仓库</option>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}" {% if filters.warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" name="overdue" value="1" id="overdueFilter" {% if filters.overdue == '1' %}checked{% endif %}>
+            <label class="form-check-label small" for="overdueFilter">仅看逾期工单</label>
+          </div>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 查询</button>
+          <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm">重置</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>工单号</th>
+            <th>来源</th>
+            <th>生产成品</th>
+            <th>BOM</th>
+            <th class="text-end">计划数量</th>
+            <th class="text-end">已完工</th>
+            <th>完工进度</th>
+            <th class="text-end">齐套率</th>
+            <th>发料仓 → 入库仓</th>
+            <th>计划完工日期</th>
+            <th>状态</th>
+            <th class="text-end">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          {% set wo = row.order %}
+          {% set prog = row.progress %}
+          <tr>
+            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" class="fw-semibold">{{ wo.work_order_no }}</a></td>
+            <td class="small">
+              {{ source_labels.get(wo.source_type or 'manual', wo.source_type or '') }}
+              {% if wo.source_sales_order %}
+              <div><a href="{{ url_for('sales_order_detail', id=wo.source_sales_order.id) }}" class="text-muted">{{ wo.source_sales_order.order_no }}</a></div>
+              {% endif %}
+            </td>
+            <td>
+              <div class="fw-semibold">{{ wo.material.code if wo.material else '-' }}</div>
+              <div class="small text-muted">{{ wo.material.name if wo.material else '' }}{% if wo.material and wo.material.spec %} · {{ wo.material.spec }}{% endif %}</div>
+            </td>
+            <td class="small">{{ wo.bom.bom_no if wo.bom else '-' }}</td>
+            <td class="text-end">{{ prog.planned_quantity|quantity }} {{ wo.material.unit.name if wo.material and wo.material.unit else '' }}</td>
+            <td class="text-end">{{ prog.completed_quantity|quantity }}</td>
+            <td style="min-width:120px">
+              <div class="d-flex align-items-center gap-2">
+                <div class="progress flex-fill" style="height:6px">
+                  <div class="progress-bar {{ 'bg-success' if prog.completion_rate >= 100 else 'bg-primary' }}" style="width:{{ prog.completion_rate }}%"></div>
+                </div>
+                <span class="small">{{ prog.completion_rate }}%</span>
+              </div>
+            </td>
+            <td class="text-end small">{{ prog.material_issue_rate }}%</td>
+            <td class="small">{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }} → {{ wo.receipt_warehouse.name if wo.receipt_warehouse else '-' }}</td>
+            <td class="small">
+              {{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}
+              {% if prog.is_overdue %}<span class="badge bg-danger ms-1">逾期</span>{% endif %}
+            </td>
+            <td>
+              {% if wo.status == 'draft' %}<span class="badge bg-secondary">草稿</span>
+              {% elif wo.status == 'released' %}<span class="badge bg-info text-dark">已下达</span>
+              {% elif wo.status == 'in_progress' %}<span class="badge bg-primary">生产中</span>
+              {% elif wo.status == 'completed' %}<span class="badge bg-success">已完工</span>
+              {% else %}<span class="badge bg-dark">已结案</span>{% endif %}
+            </td>
+            <td class="text-end">
+              <a href="{{ url_for('work_order_detail', id=wo.id) }}" class="btn btn-outline-primary btn-sm">详情</a>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="12" class="text-center text-muted py-4">暂无符合条件的生产工单</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

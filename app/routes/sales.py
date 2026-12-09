@@ -751,8 +751,9 @@ def register_sales_routes(app):
         from datetime import date
         from sqlalchemy.orm import joinedload
         from app import (AfterSaleOutOrder, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-                         SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, round_to_2_decimals,
+                         SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, WorkOrder, round_to_2_decimals,
                          sales_shipment_status_label, sales_status_label)
+        from services.work_order_service import compute_sales_order_pushable_wo_lines
         order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
         item_ids = [item.id for item in order.items]
         out_filter = db.or_(
@@ -834,6 +835,38 @@ def register_sales_routes(app):
         related_after_sale_orders = AfterSaleOutOrder.query.filter(
             AfterSaleOutOrder.source_sales_order_id == order.id,
         ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.id.desc()).all()
+        related_work_orders = WorkOrder.query.filter(
+            WorkOrder.source_sales_order_id == order.id,
+        ).order_by(WorkOrder.id.desc()).all()
+        from app import BOM
+        active_boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.id.asc()).all()
+        active_bom_by_code = {}
+        for b in active_boms:
+            pcode = (b.product_code or '').strip()
+            if pcode and pcode not in active_bom_by_code:
+                active_bom_by_code[pcode] = {'id': b.id, 'bom_no': b.bom_no}
+        existing_wo_qty_by_item = {}
+        for wo in related_work_orders:
+            if wo.source_sales_order_item_id:
+                eff = float(wo.completed_quantity or 0) if wo.status == 'closed' else float(wo.planned_quantity or 0)
+                existing_wo_qty_by_item[wo.source_sales_order_item_id] = existing_wo_qty_by_item.get(wo.source_sales_order_item_id, 0.0) + eff
+        pushable_wo_lines = compute_sales_order_pushable_wo_lines(
+            [
+                {
+                    'id': item.id,
+                    'material_id': item.material_id,
+                    'material_code': item.material.code if item.material else '',
+                    'material_name': item.material.name if item.material else '',
+                    'spec': item.material.spec if item.material else '',
+                    'unit': item.material.unit.name if item.material and item.material.unit else '',
+                    'quantity': float(item.quantity or 0),
+                    'shipped_quantity': float(item.shipped_quantity or 0),
+                }
+                for item in (order.items or ())
+            ],
+            existing_wo_qty_by_item,
+            active_bom_by_code,
+        )
         return render_template(
             'sales_order_detail.html',
             order=order,
@@ -845,6 +878,8 @@ def register_sales_routes(app):
             pending_draft_qty_by_item=pending_draft_qty_by_item,
             creatable_qty_by_item=creatable_qty_by_item,
             related_after_sale_orders=related_after_sale_orders,
+            related_work_orders=related_work_orders,
+            pushable_wo_lines=pushable_wo_lines,
             today=date.today(),
             status_label=sales_status_label,
             shipment_status_label=sales_shipment_status_label,

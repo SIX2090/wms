@@ -152,6 +152,7 @@ class InOrder(db.Model):
         db.Index('idx_in_order_date', 'date'),
         db.Index('idx_in_order_status', 'status'),
         db.Index('idx_in_order_created', 'created_at'),
+        db.Index('idx_in_order_src_wo', 'source_work_order_id'),
     )
     id = db.Column(db.Integer, primary_key=True)
     order_no = db.Column(db.String(50), unique=True, nullable=False)  # Inbound order number
@@ -167,6 +168,8 @@ class InOrder(db.Model):
     # 客户退回归属原单，退货率可统计。存量单据历史归属留空不猜——INVENTORY_TRUTH §3）
     source_sales_order_id = db.Column(db.Integer, db.ForeignKey('sales_order.id'))
     source_sales_order_no = db.Column(db.String(50))  # 冗余销售订单号（原单变更后历史单据不变）
+    source_work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=True)
+    work_order_in_kind = db.Column(db.String(20), nullable=True)  # completion / production_return
     auto_push_requisition = db.Column(db.Boolean, nullable=False, default=False)
     remark = db.Column(db.String(200))  # Remark
     contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'))  # 关联合同档案
@@ -567,6 +570,7 @@ class BOMItem(db.Model):
     unit_id = db.Column(db.Integer, db.ForeignKey('unit.id'), nullable=False)  # Unit ID
     unit_cost = db.Column(db.Float, default=0)  # Unit
     total_cost = db.Column(db.Float, default=0)  # Quantity * unit cost
+    scrap_rate = db.Column(db.Float, nullable=True, default=0.0)  # 计划损耗率（如 0.02=2%）
     usage = db.Column(db.String(200))  # Purpose
     remark = db.Column(db.String(200))  # Remark
 
@@ -577,11 +581,17 @@ class BOMItem(db.Model):
 
 class ProductionRequisition(db.Model):
     """Production requisition order."""
+    __table_args__ = (
+        db.Index('idx_prod_req_work_order', 'work_order_id'),
+    )
     id = db.Column(db.Integer, primary_key=True)
     req_no = db.Column(db.String(50), unique=True, nullable=False)  # Requisition order number
     date = db.Column(db.Date, default=date.today)  # Requisition date
     bom_id = db.Column(db.Integer, db.ForeignKey('bom.id'))  # BOM ID
+    work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=True)  # 关联生产工单
     production_order = db.Column(db.String(50))  # Production
+    requisition_kind = db.Column(db.String(20), nullable=True, default='standard')  # standard / supplement
+    over_issue_reason = db.Column(db.String(200), nullable=True)  # 超领原因
     purpose = db.Column(db.String(200))  # Requisition purpose
     picker = db.Column(db.String(50))  # Pick person (领料人)
     # BUG-2026-08-05-008：工单领料仓库，必填（AGENTS.md 领料出库仓库必填规则）。
@@ -1061,6 +1071,78 @@ class OutboundConfirmToken(db.Model):
     creator = db.relationship('User', foreign_keys=[created_by])
 
 
+class WorkOrder(db.Model):
+    """生产工单 / 制令单主表。"""
+    __tablename__ = 'work_order'
+    __table_args__ = (
+        db.Index('idx_work_order_status', 'status'),
+        db.Index('idx_work_order_material', 'material_id'),
+        db.Index('idx_work_order_sales', 'source_sales_order_id'),
+        db.Index('idx_work_order_end_date', 'planned_end_date'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    work_order_no = db.Column(db.String(50), unique=True, nullable=False)
+    source_type = db.Column(db.String(20), default='manual')  # manual / sales_order / mrp / parent_wo
+    source_sales_order_id = db.Column(db.Integer, db.ForeignKey('sales_order.id'), nullable=True)
+    source_sales_order_item_id = db.Column(db.Integer, db.ForeignKey('sales_order_item.id'), nullable=True)
+    parent_work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=True)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
+    bom_id = db.Column(db.Integer, db.ForeignKey('bom.id'), nullable=True)
+    planned_quantity = db.Column(db.Float, nullable=False)
+    completed_quantity = db.Column(db.Float, default=0.0)
+    scrapped_quantity = db.Column(db.Float, default=0.0)
+    issue_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'), nullable=False)
+    receipt_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'), nullable=False)
+    department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=True)
+    planned_start_date = db.Column(db.Date, nullable=True)
+    planned_end_date = db.Column(db.Date, nullable=True)
+    actual_start_date = db.Column(db.Date, nullable=True)
+    actual_end_date = db.Column(db.Date, nullable=True)
+    status = db.Column(db.String(20), default='draft')  # draft / released / in_progress / completed / closed
+    close_reason = db.Column(db.String(200), nullable=True)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    remark = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    material = db.relationship('Material', foreign_keys=[material_id])
+    bom = db.relationship('BOM', foreign_keys=[bom_id])
+    source_sales_order = db.relationship('SalesOrder', foreign_keys=[source_sales_order_id])
+    source_sales_order_item = db.relationship('SalesOrderItem', foreign_keys=[source_sales_order_item_id])
+    parent_work_order = db.relationship('WorkOrder', remote_side=[id], backref='child_work_orders')
+    issue_warehouse = db.relationship('Warehouse', foreign_keys=[issue_warehouse_id])
+    receipt_warehouse = db.relationship('Warehouse', foreign_keys=[receipt_warehouse_id])
+    department = db.relationship('Department', foreign_keys=[department_id])
+    operator = db.relationship('User', foreign_keys=[operator_id])
+    materials = db.relationship('WorkOrderMaterial', backref='work_order', cascade='all, delete-orphan')
+    requisitions = db.relationship('ProductionRequisition', foreign_keys='[ProductionRequisition.work_order_id]')
+    in_orders = db.relationship('InOrder', foreign_keys='[InOrder.source_work_order_id]')
+
+
+class WorkOrderMaterial(db.Model):
+    """生产工单计划用料明细（下达时冻结多级 BOM 展开快照）。"""
+    __tablename__ = 'work_order_material'
+    __table_args__ = (
+        db.Index('idx_wo_mat_wo', 'work_order_id'),
+        db.Index('idx_wo_mat_material', 'material_id'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=False)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
+    unit_id = db.Column(db.Integer, db.ForeignKey('unit.id'), nullable=True)
+    per_unit_qty = db.Column(db.Float, nullable=False)
+    scrap_rate = db.Column(db.Float, default=0.0)
+    planned_qty = db.Column(db.Float, nullable=False)
+    issued_qty = db.Column(db.Float, default=0.0)
+    returned_qty = db.Column(db.Float, default=0.0)
+    remark = db.Column(db.String(200), nullable=True)
+
+    material = db.relationship('Material', foreign_keys=[material_id])
+    unit = db.relationship('Unit', foreign_keys=[unit_id])
+
+
 @event.listens_for(Session, 'before_flush')
 def retain_document_sequences(session, flush_context, instances):
     """Keep allocated/imported numbers after edits or deletion, in the same transaction."""
@@ -1082,6 +1164,7 @@ def retain_document_sequences(session, flush_context, instances):
         (TransferOrder, 'transfer_no', ('TF',)),
         (AdjustmentOrder, 'adjustment_no', ('ADJ',)),
         (OpeningStockDoc, 'doc_no', ('QS',)),
+        (WorkOrder, 'work_order_no', ('WO',)),
     )
     for record in session.new.union(session.dirty).union(session.deleted):
         for model, field, prefixes in families:

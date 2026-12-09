@@ -106,6 +106,8 @@ from routes.options_api import register_options_routes
 from routes.subcontract import register_subcontract_routes
 # 物料清单（bom）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.bom import register_bom_routes
+# 生产工单（work_order）域路由注册函数（register-on-app 模式）。
+from routes.work_order import register_work_order_routes
 # 盘点（check）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.check import register_check_routes
 # 采购订单（purchase_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -3972,6 +3974,8 @@ register_options_routes(app)
 register_subcontract_routes(app)
 # 物料清单（bom）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_bom_routes(app)
+# 生产工单（work_order）域路由：register-on-app 模式，在此注册。
+register_work_order_routes(app)
 # 盘点（check）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_check_routes(app)
 # 采购订单（purchase_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
@@ -5299,6 +5303,7 @@ def _generate_order_no_locked(prefix):
         'PR': ((PurchaseRequest, 'request_no'), (OutOrder, 'order_no')),
         'PO': ((PurchaseOrder, 'order_no'),), 'ASO': ((AfterSaleOutOrder, 'order_no'),),
         'BOM': ((BOM, 'bom_no'),), 'REQ': ((ProductionRequisition, 'req_no'),),
+        'WO': ((WorkOrder, 'work_order_no'),),
         'TF': ((TransferOrder, 'transfer_no'),), 'ADJ': ((AdjustmentOrder, 'adjustment_no'),),
         'QS': ((OpeningStockDoc, 'doc_no'),),
     }
@@ -5840,6 +5845,8 @@ from models import (
     WechatShareConfig,
     WechatShareLog,
     WechatShareDispatch,
+    WorkOrder,
+    WorkOrderMaterial,
 )
 
 DEFAULT_WAREHOUSES = (
@@ -30708,6 +30715,8 @@ STATUS_LABELS = {
     'approved': '已审批',
     'rejected': '已驳回',
     'draft': '草稿',
+    'released': '已下达',
+    'in_progress': '生产中',
     'confirmed': '已确认',
     'processing': '进行中',
     'cancelled': '已撤回',

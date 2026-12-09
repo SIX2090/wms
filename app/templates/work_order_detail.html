@@ -1,0 +1,317 @@
+{% extends "base.html" %}
+{% set can_manage_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
+{% set can_reopen_wo = current_user.role in ['admin', 'warehouse'] %}
+{% block title %}生产工单 {{ order.work_order_no }}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_wo %} wms-read-only-actionbar{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="page-header mb-3">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <div>
+        <h2 class="mb-1">
+          <i class="bi bi-gear-wide-connected"></i> 生产工单：{{ order.work_order_no }}
+          <span class="badge {{ 'bg-secondary' if order.status == 'draft' else ('bg-info text-dark' if order.status == 'released' else ('bg-primary' if order.status == 'in_progress' else ('bg-success' if order.status == 'completed' else 'bg-dark'))) }}">
+            {{ status_label(order.status) }}
+          </span>
+          {% if progress.is_overdue %}<span class="badge bg-danger">已逾期</span>{% endif %}
+        </h2>
+        <div class="text-muted small">
+          来源：{{ source_label }}
+          {% if order.source_sales_order %}（<a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}">{{ order.source_sales_order.order_no }}</a>）{% endif %}
+          · 制单人：{{ order.operator.username if order.operator else '-' }}
+        </div>
+      </div>
+      <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
+        <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
+        {% if can_manage_wo %}
+          {% if order.status == 'draft' %}
+          <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_release', id=order.id) }}', '确认下达此生产工单？下达后将冻结当前 BOM 计划用料清单。')"><i class="bi bi-send-check"></i> 下达工单</button>
+          <button type="button" class="btn btn-outline-danger btn-sm" onclick="woDeleteDraft()"><i class="bi bi-trash"></i> 删除草稿</button>
+          {% elif order.status == 'released' %}
+            {% if not has_linked_docs %}
+            <button type="button" class="btn btn-outline-warning btn-sm" onclick="woPostAction('{{ url_for('work_order_unrelease', id=order.id) }}', '撤回下达至草稿状态并清空用料快照？')"><i class="bi bi-arrow-counterclockwise"></i> 反下达</button>
+            {% endif %}
+          <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
+          {% elif order.status in ['in_progress', 'completed'] %}
+          <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
+          {% elif order.status == 'closed' and can_reopen_wo %}
+          <button type="button" class="btn btn-outline-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_reopen', id=order.id) }}', '确认反结案并按实绩恢复生产工单状态？')"><i class="bi bi-unlock"></i> 反结案</button>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if bom_warning %}
+  <div class="alert alert-danger py-2">{{ bom_warning }}</div>
+  {% endif %}
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">生产成品</span><strong>{{ order.material.code if order.material else '-' }} · {{ order.material.name if order.material else '' }}</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">计划 / 已完工 / 待完工</span><strong>{{ progress.planned_quantity|quantity }} / {{ progress.completed_quantity|quantity }} / {{ progress.remaining_quantity|quantity }}</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">完工率 / 用料齐套率</span><strong>{{ progress.completion_rate }}% / {{ progress.material_issue_rate }}%</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">发料仓 → 入库仓</span><strong>{{ order.issue_warehouse.name if order.issue_warehouse else '-' }} → {{ order.receipt_warehouse.name if order.receipt_warehouse else '-' }}</strong></div></div>
+  </div>
+
+  {% if order.status == 'draft' and can_manage_wo %}
+  <form id="workOrderEditForm" class="card mb-3">
+    <div class="card-header"><strong>编辑草稿信息</strong></div>
+    <div class="card-body">
+      <div class="row g-2">
+        <div class="col-md-2">
+          <label class="form-label small">计划数量</label>
+          <input name="planned_quantity" type="number" min="0.0001" step="any" class="form-control form-control-sm" value="{{ order.planned_quantity }}" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small">采用 BOM</label>
+          <select name="bom_id" class="form-select form-select-sm">
+            <option value="">不使用 BOM</option>
+            {% for b in boms %}
+            <option value="{{ b.id }}" {% if order.bom_id == b.id %}selected{% endif %}>{{ b.bom_no }} - {{ b.product_code }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">发料仓库</label>
+          <select name="issue_warehouse_id" class="form-select form-select-sm" required>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}" {% if order.issue_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">入库仓库</label>
+          <select name="receipt_warehouse_id" class="form-select form-select-sm" required>
+            {% for wh in warehouses %}
+            <option value="{{ wh.id }}" {% if order.receipt_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small">生产部门</label>
+          <select name="department_id" class="form-select form-select-sm">
+            <option value="">不指定</option>
+            {% for d in departments %}
+            <option value="{{ d.id }}" {% if order.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">计划开工</label>
+          <input name="planned_start_date" type="date" class="form-control form-control-sm" value="{{ order.planned_start_date.strftime('%Y-%m-%d') if order.planned_start_date else '' }}">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">计划完工</label>
+          <input name="planned_end_date" type="date" class="form-control form-control-sm" value="{{ order.planned_end_date.strftime('%Y-%m-%d') if order.planned_end_date else '' }}">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small">备注</label>
+          <input name="remark" type="text" maxlength="500" class="form-control form-control-sm" value="{{ order.remark or '' }}">
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+          <button type="submit" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-save"></i> 保存草稿修改</button>
+        </div>
+      </div>
+    </div>
+  </form>
+  {% endif %}
+
+  <div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <strong>{{ '下达后预计用料预览（按当前 BOM 展开）' if order.status == 'draft' else '工单计划用料明细（下达快照）' }}</strong>
+      {% if progress.over_issue_count > 0 %}
+      <span class="badge bg-danger">存在 {{ progress.over_issue_count }} 项超领物料</span>
+      {% endif %}
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>子件编码</th>
+            <th>子件名称</th>
+            <th>规格</th>
+            <th>单位</th>
+            <th class="text-end">单套用量</th>
+            <th class="text-end">损耗率</th>
+            <th class="text-end">计划应领</th>
+            <th class="text-end">累计已领</th>
+            <th class="text-end">生产退料</th>
+            <th class="text-end">净领用</th>
+            <th class="text-end">待领 / 超领</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for line in material_lines %}
+          <tr>
+            <td>{{ line.material_code }}</td>
+            <td>{{ line.material_name }}</td>
+            <td>{{ line.spec or '-' }}</td>
+            <td>{{ line.unit or '-' }}</td>
+            <td class="text-end">{{ line.per_unit_qty }}</td>
+            <td class="text-end">{{ '%.1f'|format((line.scrap_rate or 0) * 100) }}%</td>
+            <td class="text-end fw-semibold">{{ line.planned_qty|quantity }}</td>
+            <td class="text-end">{{ line.issued_qty|quantity }}</td>
+            <td class="text-end">{{ line.returned_qty|quantity }}</td>
+            <td class="text-end">{{ line.net_issued_qty|quantity }}</td>
+            <td class="text-end">
+              {% if line.over_issued_qty > 0 %}
+              <span class="badge bg-danger">超领 {{ line.over_issued_qty|quantity }}</span>
+              {% else %}
+              {{ line.remaining_to_issue|quantity }}
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="11" class="text-center text-muted py-3">无 BOM 用料明细（未绑定 BOM 或 BOM 无子件）</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-md-6">
+      <div class="card">
+        <div class="card-header"><strong>关联工单领料单</strong></div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>领料单号</th><th>日期</th><th>仓库</th><th>状态</th></tr></thead>
+            <tbody>
+              {% for req in linked_requisitions %}
+              <tr>
+                <td><a href="{{ url_for('requisition_detail', id=req.id) }}">{{ req.req_no }}</a></td>
+                <td>{{ req.date or '-' }}</td>
+                <td>{{ req.warehouse or '-' }}</td>
+                <td>{{ '已完成' if req.status == 'completed' else '待处理' }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-center text-muted py-3">暂无关联领料单（后续批次打通一键下推）</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card">
+        <div class="card-header"><strong>关联完工产品入库 / 退料单</strong></div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>入库单号</th><th>类型</th><th>仓库</th><th>状态</th></tr></thead>
+            <tbody>
+              {% for indoc in linked_in_orders %}
+              <tr>
+                <td><a href="{{ url_for('in_order_detail', id=indoc.id) }}">{{ indoc.order_no }}</a></td>
+                <td>{{ '生产退料' if indoc.work_order_in_kind == 'production_return' else indoc.business_type }}</td>
+                <td>{{ indoc.warehouse or '-' }}</td>
+                <td>{{ '已完成' if indoc.status == 'completed' else '待处理' }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-center text-muted py-3">暂无关联产品入库或退料单（后续批次打通一键下推）</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if order.close_reason %}
+  <div class="alert alert-secondary mt-3 mb-0"><strong>结案说明：</strong>{{ order.close_reason }}</div>
+  {% endif %}
+</div>
+
+<div class="modal fade" id="closeWoModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">工单结案确认</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <p class="small text-muted mb-2">结案后工单关闭，未完工或未领料余量将停止执行（若未全部完工，必须填写结案原因）。</p>
+        <input id="woCloseReasonInput" type="text" class="form-control form-control-sm" maxlength="200" placeholder="请输入结案原因（短缺结案必填）">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitCloseWo()">确认结案</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ super() }}
+<script>
+function woPostAction(url, confirmMsg, payload) {
+  showConfirm(confirmMsg, { title: '生产工单操作' }).then(function(ok) {
+    if (!ok) return;
+    WMS.api.postRaw(url, payload || {}).then(function(res) {
+      if (res && res.status === 'success') {
+        showToast(res.msg || '操作成功', 'success');
+        location.reload();
+      } else {
+        showToast((res && res.msg) || '操作失败', 'danger', 4000);
+      }
+    }).catch(function(err) {
+      showToast('操作失败：' + (err.message || '请稍后重试'), 'danger', 4000);
+    });
+  });
+}
+function woDeleteDraft() {
+  showConfirm('确定删除此生产工单草稿？删除后不可恢复。', { title: '删除草稿' }).then(function(ok) {
+    if (!ok) return;
+    WMS.api.postRaw('{{ url_for("work_order_delete", id=order.id) }}', {}).then(function(res) {
+      if (res && res.status === 'success') {
+        location.href = '{{ url_for("work_order_list") }}';
+      } else {
+        showToast((res && res.msg) || '删除失败', 'danger', 4000);
+      }
+    });
+  });
+}
+function openCloseWoModal() {
+  const inp = document.getElementById('woCloseReasonInput');
+  if (inp) inp.value = '';
+  const el = document.getElementById('closeWoModal');
+  if (el) bootstrap.Modal.getOrCreateInstance(el).show();
+}
+function submitCloseWo() {
+  const reason = (document.getElementById('woCloseReasonInput')?.value || '').trim();
+  const el = document.getElementById('closeWoModal');
+  const modal = el ? bootstrap.Modal.getInstance(el) : null;
+  if (modal) modal.hide();
+  WMS.api.postRaw('{{ url_for("work_order_close", id=order.id) }}', { reason: reason }).then(function(res) {
+    if (res && res.status === 'success') {
+      showToast(res.msg || '已结案', 'success');
+      location.reload();
+    } else {
+      showToast((res && res.msg) || '结案失败', 'danger', 4000);
+    }
+  });
+}
+const editForm = document.getElementById('workOrderEditForm');
+if (editForm) {
+  editForm.addEventListener('submit', function(e) {
+    e.preventDefault();
+    const fd = new FormData(editForm);
+    WMS.api.postRaw('{{ url_for("work_order_update", id=order.id) }}', {
+      planned_quantity: Number(fd.get('planned_quantity')),
+      bom_id: fd.get('bom_id') ? Number(fd.get('bom_id')) : null,
+      issue_warehouse_id: Number(fd.get('issue_warehouse_id')),
+      receipt_warehouse_id: Number(fd.get('receipt_warehouse_id')),
+      department_id: fd.get('department_id') ? Number(fd.get('department_id')) : null,
+      planned_start_date: fd.get('planned_start_date') || null,
+      planned_end_date: fd.get('planned_end_date') || null,
+      remark: fd.get('remark') || '',
+    }).then(function(res) {
+      if (res && res.status === 'success') {
+        showToast(res.msg || '已保存修改', 'success');
+        location.reload();
+      } else {
+        showToast((res && res.msg) || '保存失败', 'danger', 4000);
+      }
+    });
+  });
+}
+</script>
+{% endblock %}

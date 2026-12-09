@@ -67,6 +67,9 @@
                 <button type="button" class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="reopenSalesOrder()"><i class="bi bi-unlock"></i> 重新打开</button>
                 {% endif %}
                 {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'production', 'sales'] and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+                <button type="button" class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="createWorkOrders()"><i class="bi bi-gear-wide-connected"></i> 下推生产工单</button>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -303,6 +306,34 @@
     </div>
   </div>
 
+  {% if related_work_orders is defined %}
+  <div class="card mt-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <strong>关联生产工单</strong>
+      <span class="text-muted small">共 {{ related_work_orders|length }} 张</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0 align-middle">
+        <thead><tr><th>工单号</th><th>生产物料</th><th class="text-end">计划数量</th><th class="text-end">已完工</th><th>计划完工日</th><th>状态</th></tr></thead>
+        <tbody>
+        {% for wo in related_work_orders %}
+          <tr>
+            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}">{{ wo.work_order_no }}</a></td>
+            <td>{{ wo.material.code if wo.material else '-' }} {{ wo.material.name if wo.material else '' }}</td>
+            <td class="text-end">{{ (wo.planned_quantity or 0)|quantity }}</td>
+            <td class="text-end">{{ (wo.completed_quantity or 0)|quantity }}</td>
+            <td>{{ wo.planned_end_date or '-' }}</td>
+            <td>{{ '草稿' if wo.status == 'draft' else ('已下达' if wo.status == 'released' else ('生产中' if wo.status == 'in_progress' else ('已完工' if wo.status == 'completed' else '已结案'))) }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="text-center text-muted py-3">无关联生产工单</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   {% if related_after_sale_orders is defined %}
   <div class="card mt-3">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -405,6 +436,23 @@ function postAction(url, msg) {
 }
 function createOutbound() {
   return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。');
+}
+function createWorkOrders() {
+  return runSalesDetailAction(function() {
+    return showConfirm('按本单剩余未发数量生成生产工单草稿？生成后需人工下达并经领料/完工入库流转。', { title: '下推生产工单' }).then(function(confirmed) {
+      if (!confirmed) return;
+      return WMS.api.postRaw('{{ url_for('create_work_order_from_sales', id=order.id) }}', {}).then(function(d) {
+        if (d && d.status === 'success') {
+          showToast(d.msg || '已生成生产工单草稿', 'success');
+          return waitForSalesDetailNavigation(function() {
+            if (d.redirect_url) location.href = d.redirect_url;
+            else location.reload();
+          });
+        }
+        showToast((d && d.msg) || '下推失败', 'danger', 4000);
+      }).catch(function(err) { showToast('下推失败：' + (err.message || '请稍后重试'), 'danger', 4000); });
+    });
+  });
 }
 function openCloseSalesOrderModal() {
   const reasonEl = document.getElementById('closeSalesReasonInput');

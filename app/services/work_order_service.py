@@ -1,0 +1,318 @@
+# -*- coding: utf-8 -*-
+"""生产工单管理（MO）核心纯函数服务（A9 零耦合，严禁导入 Flask / SQLAlchemy）。"""
+from __future__ import annotations
+
+from collections import OrderedDict
+from datetime import date
+
+WORK_ORDER_STATUS_LABELS = {
+    'draft': '草稿',
+    'released': '已下达',
+    'in_progress': '生产中',
+    'completed': '已完工',
+    'closed': '已结案',
+}
+
+WORK_ORDER_SOURCE_LABELS = {
+    'manual': '手工建单',
+    'sales_order': '销售订单下推',
+    'mrp': '轻MRP计划',
+    'parent_wo': '母工单子件',
+}
+
+_QTY_EPS = 1e-6
+
+
+def _num(value, default=0.0):
+    if value is None or value == '':
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _round(value, digits=4):
+    val = round(float(value), digits)
+    return 0.0 if abs(val) < 1e-9 else val
+
+
+def work_order_status_label(status):
+    """返回工单中文状态名称。"""
+    key = (status or '').strip()
+    return WORK_ORDER_STATUS_LABELS.get(key, key or '-')
+
+
+def infer_material_supply_type(supply_type, has_active_bom):
+    """推导物料供应属性：显式设置优先，未设置时有启用 BOM 为自制，否则为外购。"""
+    explicit = (supply_type or '').strip().lower()
+    if explicit in ('purchase', 'manufacture', 'subcontract'):
+        return explicit
+    return 'manufacture' if bool(has_active_bom) else 'purchase'
+
+
+def validate_work_order_draft_input(
+    material_status,
+    planned_quantity,
+    issue_wh_active,
+    receipt_wh_active,
+    *,
+    planned_start_date=None,
+    planned_end_date=None,
+):
+    """校验新建或修改生产工单草稿的基础合规性（不依赖数据库会话）。"""
+    if (material_status or 'active').strip() != 'active':
+        return False, '停用物料不允许新建或修改生产工单'
+    qty = _num(planned_quantity)
+    if qty <= 0:
+        return False, '计划生产数量必须大于 0'
+    if not issue_wh_active:
+        return False, '请先选择有效且启用的发料仓库'
+    if not receipt_wh_active:
+        return False, '请先选择有效且启用的入库仓库'
+    if planned_start_date is not None and planned_end_date is not None:
+        if planned_end_date < planned_start_date:
+            return False, '计划完工日期不能早于计划开工日期'
+    return True, ''
+
+
+def can_transition_work_order(
+    current_status,
+    action,
+    *,
+    has_linked_docs=False,
+    completed_qty=0.0,
+    planned_qty=0.0,
+    close_reason='',
+):
+    """校验工单状态流转规则并返回 (ok, next_status, msg)。"""
+    status = (current_status or '').strip()
+    act = (action or '').strip().lower()
+    comp = _num(completed_qty)
+    plan = _num(planned_qty)
+    reason = (close_reason or '').strip()
+
+    if act == 'release':
+        if status != 'draft':
+            return False, status, '仅草稿状态的工单允许下达'
+        return True, 'released', ''
+
+    if act == 'unrelease':
+        if status != 'released':
+            return False, status, '仅已下达状态允许撤回为草稿'
+        if has_linked_docs:
+            return False, status, '已关联工单领料或完工入库单，不能反下达'
+        return True, 'draft', ''
+
+    if act == 'close':
+        if status not in ('released', 'in_progress', 'completed'):
+            return False, status, '仅已下达、生产中或已完工工单允许结案'
+        if comp + _QTY_EPS < plan and not reason:
+            return False, status, '未完成全部计划数量提前结案时，必须填写结案原因'
+        return True, 'closed', ''
+
+    if act == 'reopen':
+        if status != 'closed':
+            return False, status, '仅已结案工单允许反结案'
+        if plan > 0 and comp + _QTY_EPS >= plan:
+            return True, 'completed', ''
+        if has_linked_docs or comp > _QTY_EPS:
+            return True, 'in_progress', ''
+        return True, 'released', ''
+
+    if act == 'delete':
+        if status != 'draft':
+            return False, status, '仅草稿状态的生产工单允许删除'
+        if has_linked_docs:
+            return False, status, '该工单已存在关联单据，禁止删除'
+        return True, 'deleted', ''
+
+    return False, status, f'不支持的工单操作: {action}'
+
+
+def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, max_depth=8):
+    """按多级 BOM 展开并计算工单计划用料快照（支持损耗率、环路检测与最大深度拦截）。"""
+    plan_qty = _num(planned_quantity)
+    if plan_qty <= 0 or not bom_id or bom_id not in (bom_nodes or {}):
+        return {
+            'lines': [],
+            'cycle_detected': False,
+            'max_depth_reached': False,
+        }
+
+    code_to_bom = {}
+    for bid, node in (bom_nodes or {}).items():
+        code = (node.get('product_code') or '').strip()
+        if code and code not in code_to_bom:
+            code_to_bom[code] = bid
+
+    items = OrderedDict()
+    cycle_detected = False
+    max_depth_reached = False
+
+    def _walk(curr_bom_id, per_set_multiplier, depth, stack):
+        nonlocal cycle_detected, max_depth_reached
+        node = bom_nodes.get(curr_bom_id)
+        if not node:
+            return
+        for raw_item in (node.get('items') or ()):
+            qty = _num(raw_item.get('quantity'))
+            if qty <= 0:
+                continue
+            scrap = max(0.0, _num(raw_item.get('scrap_rate')))
+            eff_per_parent = qty * (1.0 + scrap)
+            need_per_unit = eff_per_parent * per_set_multiplier
+
+            child_id = raw_item.get('child_bom_id')
+            mat_code = (raw_item.get('material_code') or '').strip()
+            if child_id is None and mat_code:
+                candidate = code_to_bom.get(mat_code)
+                if candidate is not None and candidate != curr_bom_id:
+                    child_id = candidate
+
+            has_sub = child_id is not None and child_id in bom_nodes
+            if has_sub and child_id in stack:
+                cycle_detected = True
+                has_sub = False
+            elif has_sub and depth >= max_depth:
+                max_depth_reached = True
+                has_sub = False
+
+            if has_sub:
+                _walk(child_id, need_per_unit, depth + 1, stack | {child_id})
+                continue
+
+            mid = raw_item.get('material_id')
+            key = mid if mid is not None else f'code:{mat_code}'
+            entry = items.get(key)
+            if entry is None:
+                items[key] = {
+                    'material_id': mid,
+                    'material_code': mat_code,
+                    'material_name': (raw_item.get('material_name') or '').strip(),
+                    'spec': (raw_item.get('spec') or '').strip(),
+                    'unit_id': raw_item.get('unit_id'),
+                    'unit': (raw_item.get('unit') or '').strip(),
+                    'per_unit_qty': need_per_unit,
+                    'scrap_rate': scrap,
+                    'planned_qty': need_per_unit * plan_qty,
+                }
+            else:
+                entry['per_unit_qty'] += need_per_unit
+                entry['planned_qty'] += need_per_unit * plan_qty
+                if scrap > entry['scrap_rate']:
+                    entry['scrap_rate'] = scrap
+
+    _walk(bom_id, 1.0, 1, {bom_id})
+
+    lines = []
+    for row in items.values():
+        lines.append({
+            **row,
+            'per_unit_qty': _round(row['per_unit_qty'], 6),
+            'scrap_rate': _round(row['scrap_rate'], 4),
+            'planned_qty': _round(row['planned_qty'], 4),
+            'issued_qty': 0.0,
+            'returned_qty': 0.0,
+        })
+    return {
+        'lines': lines,
+        'cycle_detected': cycle_detected,
+        'max_depth_reached': max_depth_reached,
+    }
+
+
+def compute_work_order_progress(
+    planned_quantity,
+    completed_quantity,
+    material_lines,
+    *,
+    planned_end_date=None,
+    today=None,
+    status='draft',
+):
+    """计算工单完工进度、发料齐套度、超领告警及逾期标记。"""
+    planned = max(0.0, _num(planned_quantity))
+    completed = max(0.0, _num(completed_quantity))
+    remaining = max(0.0, planned - completed)
+    completion_rate = round(min(100.0, (completed / planned) * 100.0), 1) if planned > 0 else 0.0
+
+    ref_today = today or date.today()
+    cur_status = (status or '').strip()
+    is_overdue = bool(
+        planned_end_date is not None
+        and cur_status not in ('completed', 'closed')
+        and planned_end_date < ref_today
+    )
+
+    line_views = []
+    total_planned_mat = 0.0
+    total_capped_net = 0.0
+    over_issue_count = 0
+    for row in (material_lines or ()):
+        req_qty = max(0.0, _num(row.get('planned_qty')))
+        issued = max(0.0, _num(row.get('issued_qty')))
+        returned = max(0.0, _num(row.get('returned_qty')))
+        net_issued = max(0.0, issued - returned)
+        rem_issue = max(0.0, req_qty - net_issued)
+        over_issued = max(0.0, net_issued - req_qty)
+        if over_issued > _QTY_EPS:
+            over_issue_count += 1
+        total_planned_mat += req_qty
+        total_capped_net += min(req_qty, net_issued)
+        line_views.append({
+            **row,
+            'planned_qty': _round(req_qty, 4),
+            'issued_qty': _round(issued, 4),
+            'returned_qty': _round(returned, 4),
+            'net_issued_qty': _round(net_issued, 4),
+            'remaining_to_issue': _round(rem_issue, 4),
+            'over_issued_qty': _round(over_issued, 4),
+        })
+
+    if total_planned_mat > _QTY_EPS:
+        issue_rate = round(min(100.0, (total_capped_net / total_planned_mat) * 100.0), 1)
+    else:
+        issue_rate = 100.0 if line_views else 0.0
+
+    return {
+        'planned_quantity': _round(planned, 4),
+        'completed_quantity': _round(completed, 4),
+        'remaining_quantity': _round(remaining, 4),
+        'completion_rate': completion_rate,
+        'material_issue_rate': issue_rate,
+        'over_issue_count': over_issue_count,
+        'is_overdue': is_overdue,
+        'lines': line_views,
+    }
+
+
+def compute_sales_order_pushable_wo_lines(order_items, existing_wo_qty_by_item, active_bom_by_code):
+    """计算销售订单各明细行的剩余可下推生产工单余量及默认匹配启用 BOM。"""
+    existing_map = existing_wo_qty_by_item or {}
+    bom_map = active_bom_by_code or {}
+    results = []
+    for item in (order_items or ()):
+        item_id = item.get('id')
+        qty = max(0.0, _num(item.get('quantity')))
+        shipped = max(0.0, _num(item.get('shipped_quantity')))
+        unshipped = max(0.0, qty - shipped)
+        already_wo = max(0.0, _num(existing_map.get(item_id)))
+        pushable = max(0.0, unshipped - already_wo)
+        code = (item.get('material_code') or '').strip()
+        bom_info = bom_map.get(code)
+        results.append({
+            'sales_order_item_id': item_id,
+            'material_id': item.get('material_id'),
+            'material_code': code,
+            'material_name': (item.get('material_name') or '').strip(),
+            'spec': (item.get('spec') or '').strip(),
+            'unit': (item.get('unit') or '').strip(),
+            'order_quantity': _round(qty, 4),
+            'unshipped_quantity': _round(unshipped, 4),
+            'already_wo_quantity': _round(already_wo, 4),
+            'pushable_quantity': _round(pushable, 4),
+            'default_bom_id': bom_info.get('id') if isinstance(bom_info, dict) else bom_info,
+            'default_bom_no': bom_info.get('bom_no') if isinstance(bom_info, dict) else None,
+        })
+    return results

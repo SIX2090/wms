@@ -86,6 +86,38 @@ _INVENTORY_CHECK_MIGRATIONS = (
 )
 
 
+def _ensure_work_order_extension_columns(conn):
+    """幂等补齐生产工单与物料扩展可空列（表不存在时跳过）。"""
+    ext_specs = (
+        ('material', 'PRAGMA table_info(material)', (
+            ('supply_type', 'ALTER TABLE material ADD COLUMN supply_type VARCHAR(20)'),
+            ('lead_time_days', 'ALTER TABLE material ADD COLUMN lead_time_days INTEGER DEFAULT 0'),
+        )),
+        ('bom_item', 'PRAGMA table_info(bom_item)', (
+            ('scrap_rate', 'ALTER TABLE bom_item ADD COLUMN scrap_rate FLOAT DEFAULT 0.0'),
+        )),
+        ('production_requisition', 'PRAGMA table_info(production_requisition)', (
+            ('work_order_id', 'ALTER TABLE production_requisition ADD COLUMN work_order_id INTEGER'),
+            ('requisition_kind', "ALTER TABLE production_requisition ADD COLUMN requisition_kind VARCHAR(20) DEFAULT 'standard'"),
+            ('over_issue_reason', 'ALTER TABLE production_requisition ADD COLUMN over_issue_reason VARCHAR(200)'),
+        )),
+        ('in_order', 'PRAGMA table_info(in_order)', (
+            ('source_work_order_id', 'ALTER TABLE in_order ADD COLUMN source_work_order_id INTEGER'),
+            ('work_order_in_kind', 'ALTER TABLE in_order ADD COLUMN work_order_in_kind VARCHAR(20)'),
+        )),
+    )
+    for tbl, pragma, cols_ddl in ext_specs:
+        if not _table_exists(conn, tbl):
+            continue
+        existing = {r[1] for r in conn.execute(pragma).fetchall()}
+        for col_name, stmt in cols_ddl:
+            if col_name in existing:
+                continue
+            conn.execute(stmt)
+            conn.commit()
+            logger.info('已添加 %s.%s', tbl, col_name)
+
+
 def _ensure_inventory_check_columns(conn):
     """补齐盘点域迁移列（BUG-2026-09-05-001，与 app.py ensure_inventory_check_columns 对齐）。
 
@@ -264,6 +296,7 @@ def fix_columns(db_path=None):
 
     # BUG-2026-09-05-001：盘点域补列（bat 强制先跑的兜底层，双保险）
     _ensure_inventory_check_columns(conn)
+    _ensure_work_order_extension_columns(conn)
 
     conn.close()
 

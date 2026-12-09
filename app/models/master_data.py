@@ -209,6 +209,8 @@ class Material(db.Model):
     expiry_date = db.Column(db.Date)  # Validity period
     alert_days = db.Column(db.Integer, default=30)  # Alert
     price = db.Column(db.Float, default=0)  # Unit price
+    supply_type = db.Column(db.String(20), nullable=True)  # purchase/manufacture/subcontract，空时按有效BOM推导
+    lead_time_days = db.Column(db.Integer, nullable=True, default=0)  # 采购/生产提前期（天）
     remark = db.Column(db.String(500))  # Remark
     created_at = db.Column(db.DateTime, default=datetime.now)  # Created time
     # 停用（2026-09-25）：与 Warehouse / Department / Contract 同一套 active/inactive
