@@ -567,21 +567,22 @@ def test_e2e_sub3_rbac_and_sales_shipment_basis():
     assert fin.get('/report/api/requisition_variance?warehouse_id=0').status_code == 200
 
     # 销售实发净额视图（无源出库 10 件 1000 - 退货 2 件 200 = 净发 8 件 800；参考成本 400 / 毛利 400）
-    page = sal.get('/sales/report?basis=shipment&date_start=2026-12-01&date_end=2026-12-31')
+    page = sal.get(f'/sales/report?basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31')
     assert page.status_code == 200
     html = page.get_data(as_text=True)
     assert '实际发货净额' in html and COST_BASIS_NOTE in html and '800.00' in html
-    xl = sal.get('/sales/report/export?basis=shipment&date_start=2026-12-01&date_end=2026-12-31')
+    xl = sal.get(f'/sales/report/export?basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31')
     assert xl.status_code == 200
     rows_sheet0 = _excel_rows(xl, 0)
     assert any('华南建工' in [str(c) for c in r if c is not None] and 800.0 in r for r in rows_sheet0)
-    assert sal.get('/sales/report/print?type=summary&basis=shipment&date_start=2026-12-01&date_end=2026-12-31').status_code == 200
+    assert sal.get(f'/sales/summary/print_preview?scope=customer&basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31').status_code == 200
+    assert sal.get(f'/sales/summary/print_excel?scope=customer&basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31').status_code == 200
 
     # 关闭价格开关后隐藏金额与成本
     with w.app.app_context():
         w.set_system_setting('price_dimension_enabled', '0')
         w.db.session.commit()
-    xl_masked = _excel_rows(sal.get('/sales/report/export?basis=shipment&date_start=2026-12-01&date_end=2026-12-31'), 0)
+    xl_masked = _excel_rows(sal.get(f'/sales/report/export?basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31'), 0)
     assert not any(800.0 in r for r in xl_masked[1:])
 
 
