@@ -72,5 +72,7 @@ data class StockLedgerItem(
     @SerializedName("location") val location: String? = null,
     @SerializedName("remark") val remark: String? = null,
     /** 有符号净变动（放构造器末位以兼容位置参数调用，辅助入库更正等场景） */
-    @SerializedName("quantity") val quantity: Double? = null
+    @SerializedName("quantity") val quantity: Double? = null,
+    @SerializedName("is_opening") val isOpening: Boolean? = null,
+    @SerializedName("opening_quantity") val openingQuantity: Double? = null
 )

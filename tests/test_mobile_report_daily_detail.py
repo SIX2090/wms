@@ -44,6 +44,7 @@ def _seed():
 
     db.session.add(User(username="admin", password_hash=generate_password_hash("admin"),
                         role="admin", must_change_password=False))
+    app_module.set_system_setting("price_dimension_enabled", "1")
     wh = Warehouse(code="WH01", name="材料仓", status="active", is_default=True)
     other_wh = Warehouse(code="WH02", name="成品仓", status="active", is_default=False)
     unit = Unit(code="U1", name="个")

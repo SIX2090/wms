@@ -26,7 +26,8 @@ data class DailyReportData(
     @SerializedName("warehouse_id") val warehouseId: Int? = null,
     @SerializedName("all_warehouses") val allWarehouses: Boolean? = null,
     @SerializedName("server_today") val serverToday: String? = null,
-    @SerializedName("diagnostics") val diagnostics: DailyReportDiagnostics? = null
+    @SerializedName("diagnostics") val diagnostics: DailyReportDiagnostics? = null,
+    @SerializedName("price_dimension_enabled") val priceDimensionEnabled: Boolean? = null
 )
 
 /**
@@ -51,7 +52,7 @@ data class DailyReportSummary(
     @SerializedName("order_count") val orderCount: Int,
     @SerializedName("item_count") val itemCount: Int,
     @SerializedName("quantity") val quantity: Double,
-    @SerializedName("amount") val amount: Double
+    @SerializedName("amount") val amount: Double? = null
 )
 
 data class DailyReportItem(
@@ -68,8 +69,8 @@ data class DailyReportItem(
     @SerializedName("spec") val spec: String? = null,
     @SerializedName("unit") val unit: String,
     @SerializedName("quantity") val quantity: Double,
-    @SerializedName("price") val price: Double,
-    @SerializedName("amount") val amount: Double,
+    @SerializedName("price") val price: Double? = null,
+    @SerializedName("amount") val amount: Double? = null,
     /** 采购入库时返回供应商名称 */
     @SerializedName("supplier") val supplier: String? = null,
     /** 领料单时返回领用部门名称 */

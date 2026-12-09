@@ -60,13 +60,10 @@ class StockDailyPagerTest {
     @Test
     fun `empty result (totalPages 0 from server) stops further loads`() {
         val pager = StockDailyPager()
-        // 服务端 0 条记录时 total_pages=0
+        // 服务端 0 条记录时 total_pages=0，已加载过第 1 页后 hasMore 必须为 false
         pager.onPageLoaded(fetchedPage = 1, totalPages = 0)
         assertEquals(0, pager.totalPages)
-        // 注意：totalPages=0 时 hasMore 为 true 是"未拉过"语义——
-        // 但已经拉过第 1 页后 nextPage=2 > totalPages=0 不成立（0 表示未知）。
-        // 空结果场景由 ViewModel 的 queried/items.isEmpty() 拦截 loadMore，
-        // 状态机层面只保证页码不再虚假前进。
+        assertFalse(pager.hasMore)
         assertEquals(2, pager.nextPage)
     }
 

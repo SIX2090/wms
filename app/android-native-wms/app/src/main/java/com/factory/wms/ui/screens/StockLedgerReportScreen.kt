@@ -244,7 +244,7 @@ fun StockLedgerReportScreen(
                             }
                         }
                         // ── 日期范围（默认全部流水；开始空白=全部，结束空白=今天）──
-                        val todayStr = remember { InOutDetailDateLogic.today() }
+                        val todayStr = InOutDetailDateLogic.today()
                         val context = LocalContext.current
                         // AI-MOB-LDG-F02：除「±1 天翻」外，点日期文本弹系统日期选择器自由选某天。
                         // 用系统 android.app.DatePickerDialog（日历视图），不改动 OpeningStock 自绘选择器；
@@ -620,6 +620,17 @@ internal data class StockLedgerMovementDisplay(
 )
 
 internal fun stockLedgerMovementDisplay(item: StockLedgerItem): StockLedgerMovementDisplay {
+    val openQty = item.openingQuantity ?: 0.0
+    if (item.isOpening == true && kotlin.math.abs(openQty) > 0.0) {
+        val sign = if (openQty < 0) "-" else "+"
+        return StockLedgerMovementDisplay(
+            text = sign + formatQty(kotlin.math.abs(openQty)),
+            directionDescription = "期初建账",
+            isActualOutbound = openQty < 0,
+            isCorrection = false,
+            showArrow = false
+        )
+    }
     return when {
         item.inQuantity < 0 -> StockLedgerMovementDisplay(
             text = "-" + formatQty(kotlin.math.abs(item.inQuantity)),

@@ -30,9 +30,9 @@ import androidx.compose.runtime.Immutable
  * 不给用户制造出 400 的机会。
  */
 object InOutDetailDateLogic {
-    private val ymd = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-    fun today(): String = ymd.format(Date())
+    fun today(): String = fmt().format(Date())
 
     /** 把 yyyy-MM-dd 平移 offsetDays 天（跨月/跨年由 Calendar 处理）
      *
@@ -42,12 +42,13 @@ object InOutDetailDateLogic {
      * UI 状态，空/脏值不应让整页崩，故回退到今天。
      */
     fun shift(dateStr: String, offsetDays: Int): String {
-        val base = runCatching { ymd.parse(dateStr) }.getOrNull() ?: Date()
+        val f = fmt()
+        val base = runCatching { f.parse(dateStr) }.getOrNull() ?: Date()
         val cal = Calendar.getInstance().apply {
             time = base
             add(Calendar.DAY_OF_YEAR, offsetDays)
         }
-        return ymd.format(cal.time)
+        return f.format(cal.time)
     }
 
     /** 平移开始日期：不允许越过当前结束日期（否则服务端 400） */

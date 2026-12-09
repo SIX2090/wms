@@ -2038,11 +2038,12 @@ def register_native_api_routes(app):
         """
         from datetime import date
         from sqlalchemy import func
-        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem, Unit,
                          _material_alert_status_values, _warehouse_document_match_clause,
                          api_json_error, api_json_success,
                          db, get_warehouse_stock_quantities,
                          inventory_alert_enabled, resolve_request_warehouse)
+        from services.aging_return_reports import format_mobile_unit_totals
         # 全部仓库汇总模式：显式 all 才跨仓，否则仍按仓库必填规则解析
         raw_wh_param = str(request.args.get('warehouse_id')
                            or request.args.get('warehouse_code')
@@ -2079,6 +2080,19 @@ def register_native_api_routes(app):
             InOrder.status == 'completed',
             *wh_filters,
         ).scalar() or 0
+        today_in_unit_rows = db.session.query(
+            func.coalesce(Unit.name, ''),
+            func.coalesce(func.sum(InOrderItem.quantity), 0),
+        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).join(
+            Material, InOrderItem.material_id == Material.id
+        ).outerjoin(Unit, Material.unit_id == Unit.id).filter(
+            InOrder.date == today,
+            InOrder.status == 'completed',
+            *wh_filters,
+        ).group_by(Unit.name).all()
+        today_in_unit_totals, today_in_unit_text, _ = format_mobile_unit_totals(
+            {str(u or ''): float(q or 0) for u, q in today_in_unit_rows}
+        )
 
         # 今日出库统计
         today_out_count = OutOrder.query.filter(
@@ -2093,6 +2107,19 @@ def register_native_api_routes(app):
             OutOrder.status == 'completed',
             *out_wh_filters,
         ).scalar() or 0
+        today_out_unit_rows = db.session.query(
+            func.coalesce(Unit.name, ''),
+            func.coalesce(func.sum(OutOrderItem.quantity), 0),
+        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).join(
+            Material, OutOrderItem.material_id == Material.id
+        ).outerjoin(Unit, Material.unit_id == Unit.id).filter(
+            OutOrder.date == today,
+            OutOrder.status == 'completed',
+            *out_wh_filters,
+        ).group_by(Unit.name).all()
+        today_out_unit_totals, today_out_unit_text, _ = format_mobile_unit_totals(
+            {str(u or ''): float(q or 0) for u, q in today_out_unit_rows}
+        )
 
         # 待处理入库单
         pending_in = InOrder.query.filter(
@@ -2111,7 +2138,8 @@ def register_native_api_routes(app):
         alert_count = 0
         if inventory_alert_enabled():
             candidates = Material.query.filter(
-                db.or_(Material.min_stock > 0, Material.reorder_point > 0)
+                Material.status != 'inactive',
+                db.or_(Material.min_stock > 0, Material.reorder_point > 0),
             ).all()
 
             def _alerting(quantities, m):
@@ -2145,8 +2173,12 @@ def register_native_api_routes(app):
         return api_json_success({
             'today_in_orders': today_in_count,
             'today_in_quantity': float(today_in_items),
+            'today_in_unit_totals': today_in_unit_totals,
+            'today_in_unit_totals_text': today_in_unit_text,
             'today_out_orders': today_out_count,
             'today_out_quantity': float(today_out_items),
+            'today_out_unit_totals': today_out_unit_totals,
+            'today_out_unit_totals_text': today_out_unit_text,
             'pending_in_orders': pending_in,
             'pending_out_orders': pending_out,
             'alert_count': alert_count,
@@ -2208,6 +2240,7 @@ def register_native_api_routes(app):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+                         STOCK_COMPARE_EPSILON,
                          Material, OpeningStock, _material_alert_status_values, _mobile_paginate,
                          _warehouse_ledger_quantities, _OUTBOUND_TXN_TYPES,
                          api_json_error, api_json_success, build_material_locations_map,
@@ -2231,6 +2264,8 @@ def register_native_api_routes(app):
                 Material.code.like(like),
                 Material.name.like(like),
                 Material.spec.like(like),
+                Material.brand.like(like),
+                Material.purpose.like(like),
             ))
 
         query = base_query.options(
@@ -2295,9 +2330,9 @@ def register_native_api_routes(app):
             filtered = []
             for m in all_materials:
                 qty = normalize_stock_quantity(quantities.get(m.id, 0))
-                if stock_filter == 'nonzero' and qty <= 0:
+                if stock_filter == 'nonzero' and abs(qty) < STOCK_COMPARE_EPSILON:
                     continue
-                if stock_filter == 'zero' and qty > 0:
+                if stock_filter == 'zero' and abs(qty) >= STOCK_COMPARE_EPSILON:
                     continue
                 # AI-CI-GREEN-005-F04：与库存告警页同口径 —— 走两级判定
                 # （low: <= min_stock；danger: <= safety_stock），不再只比 min_stock。
@@ -2437,6 +2472,7 @@ def register_native_api_routes(app):
             joinedload(Material.category),
             joinedload(Material.supplier),
         ).filter(
+            Material.status != 'inactive',
             db.or_(Material.min_stock > 0, Material.reorder_point > 0),
         ).order_by(Material.code.asc()).all()
 
@@ -2462,7 +2498,7 @@ def register_native_api_routes(app):
             # 而不是只拉回红线（最低库存）之上。
             rows.append((m, qty, min_stock, safety_stock, status,
                          max(0.0, safety_stock - qty)))
-        rows.sort(key=lambda r: (r[5], r[0].code or ''))
+        rows.sort(key=lambda r: (0 if r[4] == 'low' else 1, -r[5], r[0].code or ''))
 
         total = len(rows)
         page_rows = rows[(page - 1) * page_size: page * page_size]
@@ -2698,7 +2734,7 @@ def register_native_api_routes(app):
 
     @app.route('/api/mobile/report/daily_detail')
     @csrf.exempt
-    @web_or_api_required
+    @web_or_api_role_required('warehouse', 'finance', 'purchase', 'sales', 'production')
     def mobile_api_report_daily_detail():
         """移动端每日明细报表：按日期 + 业务类型查看明细行（默认按仓库隔离）。
 
@@ -2714,10 +2750,12 @@ def register_native_api_routes(app):
         from sqlalchemy import func
         from sqlalchemy.orm import joinedload
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, InOrder, InOrderItem, Material,
-                         OutOrder, OutOrderItem, _mobile_paginate,
+                         OutOrder, OutOrderItem, Unit, _mobile_paginate,
                          _warehouse_document_match_clause, api_json_error,
                          api_json_success, normalize_stock_quantity,
+                         price_dimension_enabled,
                          resolve_request_warehouse, round_to_2_decimals)
+        from services.aging_return_reports import format_mobile_unit_totals
         # BUG-2026-09-10-009：多仓用户（4 个以上仓库）反馈日报"查不到今天的记录"——
         # 手机报表页此前没有仓库参数，服务端一律回退默认仓库，录在其他仓的单据全部
         # 看不到。现支持显式指定仓库，以及 warehouse_id=all 的全部仓库汇总。
@@ -2764,6 +2802,8 @@ def register_native_api_routes(app):
                 return api_json_error('日期格式无效，应为 YYYY-MM-DD', 400)
         else:
             target_date = _date.today()
+        if target_date > _date.today():
+            return api_json_error('date 不能晚于今天', 400)
 
         page = request.args.get('page', 1, type=int)
         page_size = request.args.get('page_size', MOBILE_API_PAGE_SIZE_DEFAULT, type=int)
@@ -2771,10 +2811,13 @@ def register_native_api_routes(app):
         OrderModel, ItemModel = cfg['order_model'], cfg['item_model']
         wh_name = (warehouse.name or '') if warehouse else ''
         # 业务类型口径：集合匹配 +（可选）空类型兜底，见 TYPE_DEFS 注释。
-        type_conds = [OrderModel.business_type == bt for bt in cfg['business_types']]
-        if cfg['match_null_type']:
-            type_conds.append(OrderModel.business_type.is_(None))
-        type_filter = db.or_(*type_conds) if len(type_conds) > 1 else type_conds[0]
+        if report_type == 'requisition':
+            type_filter = OutOrder.requisition_filter()
+        else:
+            type_conds = [OrderModel.business_type == bt for bt in cfg['business_types']]
+            if cfg['match_null_type']:
+                type_conds.append(OrderModel.business_type.is_(None))
+            type_filter = db.or_(*type_conds) if len(type_conds) > 1 else type_conds[0]
         # 全部仓库模式不加仓库条件（含历史 warehouse 为空的脏数据，避免漏数，R2）；
         # 单仓模式兼容历史仓库编码/名称两种写法（AUD-011a / R6 同根因收敛）。
         wh_filters = [] if all_warehouses else [_warehouse_document_match_clause(OrderModel.warehouse, warehouse)]
@@ -2790,7 +2833,21 @@ def register_native_api_routes(app):
             func.coalesce(func.sum(ItemModel.quantity), 0.0),
             func.coalesce(func.sum(ItemModel.amount), 0.0),
             func.count(func.distinct(OrderModel.id)),
-        ).join(OrderModel, cfg['join_cond']).filter(*base_filters).one()
+        ).join(OrderModel, cfg['join_cond']).join(
+            Material, ItemModel.material_id == Material.id
+        ).filter(*base_filters).one()
+        unit_rows = db.session.query(
+            func.coalesce(Unit.name, ''),
+            func.coalesce(func.sum(ItemModel.quantity), 0.0),
+        ).join(OrderModel, cfg['join_cond']).join(
+            Material, ItemModel.material_id == Material.id
+        ).outerjoin(Unit, Material.unit_id == Unit.id).filter(
+            *base_filters
+        ).group_by(Unit.name).all()
+        dd_unit_totals, dd_unit_totals_text, dd_mixed_units = format_mobile_unit_totals(
+            {str(u or ''): float(q or 0) for u, q in unit_rows}
+        )
+        show_price = price_dimension_enabled()
 
         if report_type == 'purchase_in':
             query = (ItemModel.query
@@ -2834,8 +2891,8 @@ def register_native_api_routes(app):
                 'spec': (material.spec if material else '') or '',
                 'unit': material.unit.name if material and material.unit else '',
                 'quantity': normalize_stock_quantity(item.quantity or 0),
-                'price': round_to_2_decimals(item.price or 0),
-                'amount': round_to_2_decimals(item.amount or 0),
+                'price': round_to_2_decimals(item.price or 0) if show_price else None,
+                'amount': round_to_2_decimals(item.amount or 0) if show_price else None,
                 cfg['party_key']: party.name if party else '',
                 'operator': order.operator.username if order.operator else '',
                 # 手机端报表展示合同编号（明细级优先，回退单据头）
@@ -2849,6 +2906,7 @@ def register_native_api_routes(app):
         # 该仓已完成但业务类型不在本报表口径内的单据分布，供手机端给出明确提示。
         pending_orders = OrderModel.query.filter(
             *wh_filters,
+            type_filter,
             OrderModel.date == target_date,
             db.or_(OrderModel.status != 'completed', OrderModel.status.is_(None)),
         ).count()
@@ -2878,6 +2936,7 @@ def register_native_api_routes(app):
             'warehouse': '全部仓库' if all_warehouses else wh_name,
             'warehouse_id': None if all_warehouses else (warehouse.id if warehouse else None),
             'all_warehouses': all_warehouses,
+            'price_dimension_enabled': show_price,
             'server_today': _date.today().isoformat(),
             'diagnostics': {
                 'business_types': matched_types,
@@ -2888,7 +2947,10 @@ def register_native_api_routes(app):
                 'order_count': agg[3],
                 'item_count': agg[0],
                 'quantity': round_to_2_decimals(agg[1]),
-                'amount': round_to_2_decimals(agg[2]),
+                'amount': round_to_2_decimals(agg[2]) if show_price else None,
+                'unit_totals': dd_unit_totals,
+                'unit_totals_text': dd_unit_totals_text,
+                'mixed_units': dd_mixed_units,
             },
             'items': rows,
             'total': result['total'],
@@ -2899,7 +2961,7 @@ def register_native_api_routes(app):
 
     @app.route('/api/mobile/report/stock_daily')
     @csrf.exempt
-    @web_or_api_required
+    @web_or_api_role_required('warehouse', 'finance', 'purchase', 'sales', 'production')
     def mobile_api_report_stock_daily():
         """移动端库存日报（AI-MOB-RPT-F02）：按仓库查看当天各物料结存明细。
 
@@ -2922,6 +2984,7 @@ def register_native_api_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
                          Material, StockTransaction, Warehouse,
+                         ReportFilterError, _begin_report_read,
                          _filter_txn_list_by_warehouse_scope,
                          _ledger_document_date_map,
                          _warehouse_scoped_txn_condition,
@@ -2930,6 +2993,7 @@ def register_native_api_routes(app):
                          location_management_enabled,
                          normalize_stock_quantity,
                          resolve_request_warehouse, round_to_2_decimals)
+        from services.aging_return_reports import format_mobile_unit_totals
 
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
@@ -2971,54 +3035,73 @@ def register_native_api_routes(app):
         # 与 /api/mobile/stock/query 排序路径同模式：汇总与排序都基于同一份
         # quantities（R6 防口径分叉）；summary 需要全集数字，故统一走
         # 「取全集 → Python 层计算/排序 → 手动切片分页」，不做先分页后排序的假象。
-        quantities = get_warehouse_stock_quantities(warehouse)
-        # F03 + AUD-001a：历史日期按单据业务日期回推，与电脑月报/台账同源。
-        # 扣减「业务日期严格晚于 query_date」的本仓流水净额（跨月原单更正归属原业务日，不误回推）。
-        delta = {}
-        if query_date < today:
-            single_wh_fallback = not location_management_enabled() and Warehouse.query.count() == 1
-            if single_wh_fallback:
-                loc_names, wh_cond, wid = [], None, warehouse.id
-            else:
-                wh_filters = {
-                    'warehouse': warehouse.name or '',
-                    'warehouse_id': warehouse.id,
-                    'warehouse_code': warehouse.code or '',
-                }
-                loc_names, wh_cond, wid = _warehouse_scoped_txn_condition(wh_filters)
-            txn_query = StockTransaction.query
-            if wh_cond is not None:
-                txn_query = txn_query.filter(wh_cond)
-            delta_dec = {}
-            last_id = 0
-            while True:
-                batch = txn_query.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(1000).all()
-                if not batch:
-                    break
-                last_id = batch[-1].id
-                if not single_wh_fallback:
-                    batch = _filter_txn_list_by_warehouse_scope(batch, loc_names, wid)
-                dates = _ledger_document_date_map(batch)
-                for txn in batch:
-                    txn_date = dates.get(txn.id) or (txn.created_at or _dt.min).date()
-                    if txn_date > query_date:
-                        mid = txn.material_id
-                        delta_dec[mid] = delta_dec.get(mid, Decimal(0)) + Decimal(str(txn.quantity or 0))
-            delta = {mid: float(val) for mid, val in delta_dec.items()}
+        _begin_report_read()
+        try:
+            materials = query.all()
+            matched_ids = {m.id for m in materials}
+            quantities = get_warehouse_stock_quantities(warehouse)
+            # 统一回推业务日期严格晚于 query_date 的本仓流水净额（含今日预录未来日期单据）。
+            delta = {}
+            if matched_ids:
+                single_wh_fallback = not location_management_enabled() and Warehouse.query.count() == 1
+                if single_wh_fallback:
+                    loc_names, wh_cond, wid = [], None, warehouse.id
+                else:
+                    wh_filters = {
+                        'warehouse': warehouse.name or '',
+                        'warehouse_id': warehouse.id,
+                        'warehouse_code': warehouse.code or '',
+                    }
+                    loc_names, wh_cond, wid = _warehouse_scoped_txn_condition(wh_filters)
+                txn_query = StockTransaction.query
+                if wh_cond is not None:
+                    txn_query = txn_query.filter(wh_cond)
+                if keyword and len(matched_ids) <= 300:
+                    txn_query = txn_query.filter(StockTransaction.material_id.in_(matched_ids))
+                verify_scope = set(loc_names) | {warehouse.name or '', warehouse.code or ''}
+                delta_dec = {}
+                last_id = 0
+                while True:
+                    batch = txn_query.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(1000).all()
+                    if not batch:
+                        break
+                    last_id = batch[-1].id
+                    if not single_wh_fallback:
+                        batch = _filter_txn_list_by_warehouse_scope(
+                            batch, loc_names, wid, verify_transfer_scope=verify_scope
+                        )
+                    dates = _ledger_document_date_map(batch)
+                    for txn in batch:
+                        if txn.material_id not in matched_ids:
+                            continue
+                        txn_date = dates.get(txn.id) or (txn.created_at or _dt.min).date()
+                        if txn_date > query_date:
+                            mid = txn.material_id
+                            delta_dec[mid] = delta_dec.get(mid, Decimal(0)) + Decimal(str(txn.quantity or 0))
+                delta = {mid: float(val) for mid, val in delta_dec.items()}
+        except ReportFilterError as exc:
+            return api_json_error(str(exc), 400)
         rows = []
         total_qty = 0.0
         in_stock_count = 0
         zero_count = 0
-        for m in query.all():
+        negative_count = 0
+        unit_qty_map = {}
+        for m in materials:
             qty = normalize_stock_quantity(
                 quantities.get(m.id, 0) - delta.get(m.id, 0))
             # F03 用户口径：只展示结存 > 0 的物料；零/负库存只计入 summary
             if qty > 0:
                 in_stock_count += 1
                 total_qty += qty
+                u_name = (m.unit.name if m.unit else '') or ''
+                unit_qty_map[u_name] = unit_qty_map.get(u_name, 0.0) + qty
                 rows.append((m, qty))
             else:
                 zero_count += 1
+                if qty < 0:
+                    negative_count += 1
+        sd_unit_totals, sd_unit_totals_text, sd_mixed_units = format_mobile_unit_totals(unit_qty_map)
 
         if sort == 'stock_asc':
             rows.sort(key=lambda row: (row[1], row[0].code or ''))
@@ -3054,7 +3137,11 @@ def register_native_api_routes(app):
                 'total_materials': total,
                 'in_stock_materials': in_stock_count,
                 'zero_materials': zero_count,
+                'negative_materials': negative_count,
                 'total_quantity': round_to_2_decimals(total_qty),
+                'unit_totals': sd_unit_totals,
+                'unit_totals_text': sd_unit_totals_text,
+                'mixed_units': sd_mixed_units,
             },
             'items': [
                 {
@@ -3079,7 +3166,7 @@ def register_native_api_routes(app):
 
     @app.route('/api/mobile/report/in_out_detail')
     @csrf.exempt
-    @web_or_api_required
+    @web_or_api_role_required('warehouse', 'finance', 'purchase', 'sales', 'production')
     def mobile_api_report_in_out_detail():
         """移动端出入库明细（AI-MOB-RPT-F01 缺口项）：按仓库查看指定日期范围内的
         出入库流水明细，只读、无任何写操作。
@@ -3100,9 +3187,11 @@ def register_native_api_routes(app):
         from datetime import date as _date, datetime as _dt
         from sqlalchemy.orm import joinedload
         from services.stock_report_flow import stock_report_flow
+        from services.aging_return_reports import format_mobile_unit_totals
         from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
                          StockTransaction, Material, api_json_error, api_json_success,
                          round_to_2_decimals, resolve_request_warehouse,
+                         _begin_report_read, REPORT_REFERENCE_LINKS,
                          _warehouse_scoped_txn_condition, _filter_txn_list_by_warehouse_scope,
                          _ledger_document_date_map,
                          _material_filter_clause,
@@ -3148,6 +3237,7 @@ def register_native_api_routes(app):
         page_size = request.args.get('page_size', MOBILE_API_PAGE_SIZE_DEFAULT, type=int)
 
         # —— 仓库隔离（R2，与库存台账 _collect_ledger_rows 同源）——
+        _begin_report_read()
         filters = {'warehouse': warehouse.name or '',
                    'warehouse_id': warehouse.id,
                    'warehouse_code': warehouse.code or ''}
@@ -3172,6 +3262,8 @@ def register_native_api_routes(app):
         matched_entries = []
         total_in = Decimal(0)
         total_out = Decimal(0)
+        in_unit_map = {}
+        out_unit_map = {}
         last_id = 0
         verify_scope = set(loc_names) | {warehouse.name or '', warehouse.code or ''}
         while True:
@@ -3198,6 +3290,11 @@ def register_native_api_routes(app):
                 matched_entries.append((t, txn_date, incoming, outgoing))
                 total_in += incoming
                 total_out += outgoing
+                u_name = (t.material.unit.name if (t.material and t.material.unit) else '') or ''
+                if incoming != 0:
+                    in_unit_map[u_name] = in_unit_map.get(u_name, 0.0) + float(incoming)
+                if outgoing != 0:
+                    out_unit_map[u_name] = out_unit_map.get(u_name, 0.0) + float(outgoing)
             if len(matched_entries) > LEDGER_ROW_LIMIT:
                 return api_json_error('期间出入库明细超过显示上限，请缩小日期范围', 400)
 
@@ -3232,10 +3329,46 @@ def register_native_api_routes(app):
         out_order_labels = _ledger_out_order_labels(page_rows)
         from app import location_management_enabled
         locations_enabled = location_management_enabled()
+        documents = {}
+        groups = {}
+        for t in page_rows:
+            if t.reference_id is not None and t.reference_type:
+                groups.setdefault(t.reference_type, set()).add(t.reference_id)
+        for kind, ids in groups.items():
+            config = REPORT_REFERENCE_LINKS.get(kind)
+            if config:
+                model = config['model']
+                documents.update(((kind, doc.id), doc) for doc in model.query.filter(model.id.in_(ids)).all())
+        in_unit_totals, in_unit_totals_text, in_mixed_units = format_mobile_unit_totals(in_unit_map)
+        out_unit_totals, out_unit_totals_text, out_mixed_units = format_mobile_unit_totals(out_unit_map)
+        mixed_units = bool(
+            in_mixed_units
+            or out_mixed_units
+            or len(set(in_unit_map.keys()) | set(out_unit_map.keys())) > 1
+        )
         items = []
         for t, txn_date, incoming, outgoing in page_entries:
             m = t.material
             q = float(t.quantity or 0)
+            base_label = (
+                out_order_labels.get(t.reference_id, '出库单')
+                if t.reference_type == 'out_order'
+                else TRANSACTION_TYPE_LABELS.get(
+                    t.transaction_type,
+                    REFERENCE_TYPE_LABELS.get(t.reference_type, t.transaction_type or '库存流水'),
+                )
+            )
+            txn_type_str = t.transaction_type or ''
+            if txn_type_str.startswith('revert_'):
+                if t.reference_type == 'out_order' and '冲销' not in base_label:
+                    base_label = f'{base_label}（反提交冲销）'
+                elif '冲销' not in base_label and '冲回' not in base_label:
+                    base_label = f'{base_label}（冲回）'
+            elif txn_type_str in ('adjust_in_item', 'delete_in_item', 'add_in_item') and '更正' not in base_label:
+                base_label = f'{base_label}（入库更正）'
+            ref_cfg = REPORT_REFERENCE_LINKS.get(t.reference_type or '')
+            doc = documents.get((t.reference_type, t.reference_id)) if ref_cfg else None
+            reference_no = str(getattr(doc, ref_cfg['number'], '') or '') if (doc and ref_cfg) else ''
             items.append({
                 'id': t.id,
                 'business_date': txn_date.isoformat(),
@@ -3246,13 +3379,11 @@ def register_native_api_routes(app):
                 'material_name': m.name if m else '',
                 'spec': m.spec or '' if m else '',
                 'unit': m.unit.name if (m and m.unit) else '',
-                'transaction_type': t.transaction_type or '',
-                'transaction_type_label': (out_order_labels.get(t.reference_id, '出库单')
-                    if t.reference_type == 'out_order' else TRANSACTION_TYPE_LABELS.get(
-                        t.transaction_type,
-                        REFERENCE_TYPE_LABELS.get(t.reference_type, t.transaction_type or '库存流水'))),
+                'transaction_type': txn_type_str,
+                'transaction_type_label': base_label,
                 'reference_type': t.reference_type or '',
                 'reference_id': t.reference_id,
+                'reference_no': reference_no,
                 'quantity': round_to_2_decimals(q),
                 'direction': 'in' if incoming != 0 else ('out' if outgoing != 0 else 'zero'),
                 'operator': t.operator.username if t.operator else '',
@@ -3274,6 +3405,11 @@ def register_native_api_routes(app):
                 'total_count': total,
                 'total_in_quantity': round_to_2_decimals(float(total_in)),
                 'total_out_quantity': round_to_2_decimals(float(total_out)),
+                'in_unit_totals': in_unit_totals,
+                'in_unit_totals_text': in_unit_totals_text,
+                'out_unit_totals': out_unit_totals,
+                'out_unit_totals_text': out_unit_totals_text,
+                'mixed_units': mixed_units,
             },
             'items': items,
             'total': total,
@@ -3284,7 +3420,7 @@ def register_native_api_routes(app):
 
     @app.route('/api/mobile/report/stock_ledger')
     @csrf.exempt
-    @web_or_api_required
+    @web_or_api_role_required('warehouse', 'finance', 'purchase', 'sales', 'production')
     def mobile_api_report_stock_ledger():
         """移动端库存台账（AI-MOB-LDG-F01）：按单一物料查看库存流水账——
         期初结存、逐笔入/出、行级结存、期末结存，只读、无任何写操作。

@@ -56,6 +56,8 @@ _RESTRICTED_REPORT_ROLES = {
     'all_outbound_detail': frozenset({'admin', 'warehouse', 'finance'}),
     'subcontract_fee_reconciliation': _PURCHASE_REPORT_ALLOWED_ROLES,
     'requisition_variance': frozenset({'admin', 'warehouse', 'finance', 'production'}),
+    'inventory_aging': frozenset({'admin', 'warehouse', 'finance', 'purchase', 'production'}),
+    'return_quality_analysis': frozenset({'admin', 'warehouse', 'finance', 'purchase', 'sales'}),
 }
 _NEW_STATEMENT_REPORTS = frozenset(_RESTRICTED_REPORT_ROLES)
 
@@ -347,7 +349,7 @@ def register_report_routes(app):
                 params.pop('report_type', None)
                 return redirect(url_for('report_view', report_type=report_type, **params))
         historical_warehouses = (
-            report_type in ('in_detail', 'ledger', 'warehouse_monthly', 'material_movement', 'summary', 'check')
+            report_type in ('in_detail', 'ledger', 'warehouse_monthly', 'material_movement', 'summary', 'check', 'inventory_aging')
             or report_type in _OUT_DETAIL_REPORTS or report_type in _PURCHASE_ONLY_REPORTS
             or report_type in _NEW_STATEMENT_REPORTS
         )
@@ -358,7 +360,7 @@ def register_report_routes(app):
             from app import Department
             departments = Department.query.order_by(Department.code, Department.id).all()
         category_rows = []
-        if report_type in ('inventory', 'inventory_turnover'):
+        if report_type in ('inventory', 'inventory_turnover', 'inventory_aging'):
             from app import MaterialCategory, build_category_tree_rows
             category_rows = build_category_tree_rows(MaterialCategory.query.all())
         reconciliation = None

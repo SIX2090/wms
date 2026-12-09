@@ -1052,6 +1052,8 @@ _STATEMENT_PRINT_REPORT_TYPES = (
     'actual_purchase_in_by_material',
     'subcontract_fee_reconciliation',
     'requisition_variance',
+    'inventory_aging',
+    'return_quality_analysis',
 )
 
 
@@ -1214,8 +1216,10 @@ def render_report_excel_print(report_type, title, columns, rows,
                                        include_prices=include_prices)
     if not path:
         return None
-    amount_field = ('amount' if any(col['field'] == 'amount' for col in columns)
-                    else ('net_amount' if any(col['field'] == 'net_amount' for col in columns) else None))
+    amount_field = next(
+        (f for f in ('amount', 'net_amount', 'stock_value', 'return_amount') if any(col['field'] == f for col in columns)),
+        None,
+    )
     order = SimpleNamespace(
         title=title or '报表', operator=SimpleNamespace(username=''),
         total_amount=(sum(float(row.get(amount_field) or 0) for row in rows)

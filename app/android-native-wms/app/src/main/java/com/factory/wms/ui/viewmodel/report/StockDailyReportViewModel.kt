@@ -33,21 +33,24 @@ class StockDailyPager {
         private set
     var totalPages: Int = 0
         private set
+    private var loaded: Boolean = false
 
-    /** 是否还有页可拉：未拉过（totalPages=0）或下一页不超过总页数 */
+    /** 是否还有页可拉：尚未加载过，或下一页不超过总页数 */
     val hasMore: Boolean
-        get() = totalPages == 0 || nextPage <= totalPages
+        get() = !loaded || nextPage <= totalPages
 
     /** 记录一页加载成功：fetchedPage 为服务端返回的 page 字段 */
     fun onPageLoaded(fetchedPage: Int, totalPages: Int) {
         require(fetchedPage >= 1) { "fetchedPage 必须 >= 1" }
         require(totalPages >= 0) { "totalPages 必须 >= 0" }
+        loaded = true
         nextPage = fetchedPage + 1
         this.totalPages = totalPages
     }
 
     /** 换仓/换关键字/刷新时重置，从第 1 页重新拉 */
     fun reset() {
+        loaded = false
         nextPage = 1
         totalPages = 0
     }
@@ -186,7 +189,7 @@ class StockDailyReportViewModel(application: Application) : AndroidViewModel(app
 
     /** 日期前后翻页（AI-MOB-RPT-F03）：翻到历史日期看当天收市结存；不允许翻到未来 */
     fun shiftDay(offset: Int) {
-        val current = apiDateFormat.parse(_uiState.value.date) ?: Date()
+        val current = runCatching { apiDateFormat.parse(_uiState.value.date) }.getOrNull() ?: Date()
         val cal = Calendar.getInstance().apply {
             time = current
             add(Calendar.DAY_OF_YEAR, offset)

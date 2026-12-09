@@ -30623,11 +30623,58 @@ REPORT_DEFINITIONS = {
             'status': False,
         },
     },
+    'inventory_aging': {
+        'title': '库存库龄分布表',
+        'description': '按分仓库存与入库流水业务日期 FIFO 倒推 0-30/31-90/91-180/180 天以上库龄数量与资金占比，联动呆滞料预警。',
+        'icon': 'bi-hourglass-bottom',
+        'accent': 'warning',
+        'summary_labels': {
+            'count': '物料数',
+            'quantity': '正库存总量',
+            'amount': '库存总金额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': False,
+            'customer': False,
+            'status': False,
+        },
+    },
+    'return_quality_analysis': {
+        'title': '退货质量分析表',
+        'description': '按期间与仓库分项统计采购退货（供应商/物料）与销售退货（客户/物料）的退货次数、退货量、退货金额、退货率与退货原因分布。',
+        'icon': 'bi-arrow-counterclockwise',
+        'accent': 'danger',
+        'summary_labels': {
+            'count': '分析行数',
+            'quantity': '退货总量',
+            'amount': '退货总金额',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': True,
+            'status': False,
+        },
+    },
 }
 
 REPORT_TYPE_ORDER = [
     'inventory',
     'inventory_analysis',
+    'inventory_aging',
     'inventory_turnover',
     'in_detail',
     'requisition_detail',
@@ -30651,6 +30698,7 @@ REPORT_TYPE_ORDER = [
     'supplier_reconciliation',
     'customer_reconciliation',
     'all_outbound_detail',
+    'return_quality_analysis',
 ]
 STATUS_LABELS = {
     'pending': '待处理',
@@ -30685,6 +30733,13 @@ TRANSACTION_TYPE_LABELS = {
     'delete_in_item': '入库更正（删行）',
     'add_in_item': '入库更正（补录）',
     'check': '盘点调整',
+    'check_in': '盘盈调整入库',
+    'check_out': '盘亏调整出库',
+    'requisition': '工单领料出库',
+    'subcontract_issue': '委外发料出库',
+    'subcontract_receive': '委外收货入库',
+    'revert_subcontract_issue': '委外发料冲回',
+    'revert_subcontract_receive': '委外收货冲回',
     'after_sale_out': '售后出库',
 }
 REFERENCE_TYPE_LABELS = {
@@ -31027,6 +31082,7 @@ _STATEMENT_SUPPLIER_REPORT_TYPES = frozenset({
     'actual_purchase_in_by_supplier',
     'actual_purchase_in_by_material',
     'subcontract_fee_reconciliation',
+    'return_quality_analysis',
 })
 _NEW_REPORT_TYPES = _STATEMENT_SUPPLIER_REPORT_TYPES | frozenset({
     'customer_reconciliation',
@@ -31036,7 +31092,7 @@ _NEW_REPORT_TYPES = _STATEMENT_SUPPLIER_REPORT_TYPES | frozenset({
 
 
 def _build_report_filters(require_existing_warehouse=True, report_type=None):
-    if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _NEW_REPORT_TYPES:
+    if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement', 'inventory_aging') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _NEW_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
     if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
@@ -31091,16 +31147,17 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     include_prices = (
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
-            'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+            'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
             'subcontract', 'check',
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
-    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
+    print_snapshot = (report_type in ('in_detail', 'inventory_aging') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
     if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
                                              'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount',
-                                             'fee_amount', 'diff_amount'):
+                                             'fee_amount', 'diff_amount', 'stock_value', 'return_amount',
+                                             'age_0_30_amount', 'age_31_90_amount', 'age_91_180_amount', 'age_180_plus_amount'):
         sort_field = ''
     raw_business_type = (request.args.get('business_type') or '').strip()
     # BUG-2026-08-18-004：入库明细报表此前硬编码只查"采购入库"，
@@ -31127,9 +31184,12 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     raw_out_category = (request.args.get('out_category') or '').strip() if report_type == 'all_outbound_detail' else ''
     if raw_out_category not in OUTBOUND_CATEGORIES:
         raw_out_category = ''
+    raw_return_direction = (request.args.get('return_direction') or 'all').strip().lower() if report_type == 'return_quality_analysis' else 'all'
+    if raw_return_direction not in ('all', 'purchase', 'sales'):
+        raw_return_direction = 'all'
     return {
         **(turnover_filters(request.args) if report_type == 'inventory_turnover' else {}),
-        **({'category_id': parse_report_category(request.args)} if report_type == 'inventory' else {}),
+        **({'category_id': parse_report_category(request.args)} if report_type in ('inventory', 'inventory_aging') else {}),
         'start_month': (request.args.get('start_month') or '').strip(),
         'end_month': (request.args.get('end_month') or '').strip(),
         'start_date': start_date,
@@ -31151,12 +31211,13 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         } if report_type == 'purchase_in_detail' else {}),
         'material_id': material_id,
         'out_category': raw_out_category,
+        'return_direction': raw_return_direction,
         'department_id': department_id,
         'picker': (request.args.get('picker') or '').strip(),
         'production_order': (request.args.get('production_order') or '').strip(),
         'supplier_id': (selection_id('supplier_id', '供应商') if (inbound_detail or report_type in _STATEMENT_SUPPLIER_REPORT_TYPES) else
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
-        'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation') else 0,
+        'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation', 'return_quality_analysis') else 0,
         'include_prices': include_prices,
         'include_stocktake_closure': report_type == 'check',
         'supplier': (request.args.get('supplier') or '').strip(),
@@ -34509,6 +34570,383 @@ def _build_requisition_variance_report(filters):
     summary['amount'] = summary['over_count']
     return columns, rows, summary
 
+
+def _build_inventory_aging_report(filters):
+    """《库存库龄分布表》：按本仓库存与入库流水业务日期 FIFO 倒推 4 档库龄与资金占比。"""
+    from services.aging_return_reports import (
+        compute_fifo_aging_buckets, inventory_aging_columns, summarize_inventory_aging_rows,
+    )
+    from services.stock_report_flow import is_inbound_transaction, is_opening_transaction
+
+    include_prices = bool(filters.get('include_prices', True))
+    cols = inventory_aging_columns()
+    warehouse = None
+    if filters.get('warehouse_id'):
+        warehouse = Warehouse.query.get(filters['warehouse_id'])
+    elif filters.get('warehouse'):
+        warehouse = Warehouse.query.filter_by(name=filters['warehouse']).first()
+    if warehouse is None:
+        cols_out, _ = _hide_report_prices(cols, [], include_prices)
+        return cols_out, [], {'count': 0, 'quantity': 0}
+
+    stock_map = get_warehouse_stock_quantities(warehouse)
+    query = Material.query.options(
+        selectinload(Material.category),
+        selectinload(Material.unit),
+    ).order_by(Material.code.asc(), Material.id.asc())
+    category_clause = report_category_clause(filters.get('category_id'))
+    if category_clause is not None:
+        query = query.filter(category_clause)
+    mat_clause = _material_filter_clause(filters.get('material_code'))
+    if mat_clause is not None:
+        query = query.filter(mat_clause)
+    if filters.get('material_id'):
+        query = query.filter(Material.id == filters['material_id'])
+    materials = query.all()
+
+    hide_zero = bool(filters.get('hide_zero'))
+    as_of = filters.get('end_date') or date.today()
+    idle_days = max(1, _parse_positive_int(get_system_setting('stock_idle_days', 90), 90))
+
+    lots_by_mat = {}
+    future_delta_by_mat = {}
+    mat_ids = [m.id for m in materials]
+    if mat_ids:
+        wh_filters = {
+            'warehouse': warehouse.name or '',
+            'warehouse_id': warehouse.id,
+            'warehouse_code': warehouse.code or '',
+        }
+        loc_names, wh_cond, wid = _warehouse_scoped_txn_condition(wh_filters)
+        verify_scope = set(loc_names) | {warehouse.name or '', warehouse.code or ''}
+        txn_q = StockTransaction.query
+        if wh_cond is not None:
+            txn_q = txn_q.filter(wh_cond)
+        mat_set = set(mat_ids)
+        if len(mat_ids) <= 300:
+            txn_q = txn_q.filter(StockTransaction.material_id.in_(mat_ids))
+
+        doc_nets = {}
+        standalone_lots = {}
+        last_id = 0
+        while True:
+            batch = txn_q.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(1000).all()
+            if not batch:
+                break
+            last_id = batch[-1].id
+            batch = _filter_txn_list_by_warehouse_scope(
+                batch, loc_names, wid, verify_transfer_scope=verify_scope,
+            )
+            if len(mat_ids) > 300:
+                batch = [t for t in batch if t.material_id in mat_set]
+            if not batch:
+                continue
+            dates = _ledger_document_date_map(batch)
+            for txn in batch:
+                txn_date = dates.get(txn.id) or (txn.created_at.date() if txn.created_at else None)
+                if txn_date is None:
+                    continue
+                qty = _safe_float(txn.quantity)
+                if abs(qty) < STOCK_COMPARE_EPSILON:
+                    continue
+                if txn_date > as_of:
+                    future_delta_by_mat[txn.material_id] = future_delta_by_mat.get(txn.material_id, 0.0) + qty
+                    continue
+                t_type = (txn.transaction_type or '').strip().lower()
+                is_in_like = is_inbound_transaction(txn) or is_opening_transaction(txn) or t_type in ('revert_in', 'revert_transfer_in', 'revert_adjustment_in', 'revert_subcontract_receive')
+                if not is_in_like:
+                    continue
+                ref_type = (txn.reference_type or '').strip()
+                ref_id = txn.reference_id
+                if ref_type and ref_id:
+                    key = (txn.material_id, ref_type, ref_id)
+                    rec = doc_nets.get(key)
+                    if rec is None:
+                        doc_nets[key] = {'date': txn_date, 'quantity': qty}
+                    else:
+                        rec['quantity'] += qty
+                        if txn_date > rec['date']:
+                            rec['date'] = txn_date
+                elif qty > 0:
+                    standalone_lots.setdefault(txn.material_id, []).append({'date': txn_date, 'quantity': qty})
+
+        for (mid, _, _), rec in doc_nets.items():
+            if rec['quantity'] > STOCK_COMPARE_EPSILON:
+                lots_by_mat.setdefault(mid, []).append({'date': rec['date'], 'quantity': rec['quantity']})
+        for mid, extra in standalone_lots.items():
+            lots_by_mat.setdefault(mid, []).extend(extra)
+
+    scoped_ids = None
+    if not hide_zero:
+        from services.warehouse_material_scope import get_warehouse_scoped_material_ids
+        scoped_ids = get_warehouse_scoped_material_ids(warehouse)
+
+    candidates = []
+    for m in materials:
+        qty = _safe_float(stock_map.get(m.id, 0.0)) - future_delta_by_mat.get(m.id, 0.0)
+        if abs(qty) < STOCK_COMPARE_EPSILON:
+            qty = 0.0
+            if hide_zero:
+                continue
+            if scoped_ids is not None and m.id not in scoped_ids and not (filters.get('material_code') or filters.get('material_id')):
+                continue
+        candidates.append((m, qty))
+
+    rows = []
+    for m, qty in candidates:
+        fb_date = m.created_at.date() if getattr(m, 'created_at', None) else None
+        aging = compute_fifo_aging_buckets(
+            qty, lots_by_mat.get(m.id, ()), as_of, idle_days=idle_days, fallback_date=fb_date,
+        )
+        price = round(_safe_float(m.price), 4)
+        stock_val = round(max(0.0, aging['stock']) * price, 2) if aging['stock'] > 0 else 0.0
+        a_0_30 = round(aging['age_0_30_qty'] * price, 2)
+        a_31_90 = round(aging['age_31_90_qty'] * price, 2)
+        a_91_180 = round(aging['age_91_180_qty'] * price, 2)
+        a_180_plus = round(aging['age_180_plus_qty'] * price, 2)
+        over_90_ratio = round((a_91_180 + a_180_plus) / stock_val * 100.0, 2) if stock_val > STOCK_COMPARE_EPSILON else 0.0
+        rows.append({
+            'material_code': m.code or '',
+            'material_name': m.name or '',
+            'spec': m.spec or '',
+            'category': m.category.name if m.category else '未分类',
+            'unit': m.unit.name if m.unit else '',
+            'stock': aging['stock'],
+            'age_0_30_qty': aging['age_0_30_qty'],
+            'age_31_90_qty': aging['age_31_90_qty'],
+            'age_91_180_qty': aging['age_91_180_qty'],
+            'age_180_plus_qty': aging['age_180_plus_qty'],
+            'oldest_age_days': aging['oldest_age_days'],
+            'aging_status': aging['aging_status'],
+            'is_idle': aging['is_idle'],
+            'price': price if include_prices else None,
+            'stock_value': stock_val if include_prices else None,
+            'age_0_30_amount': a_0_30 if include_prices else None,
+            'age_31_90_amount': a_31_90 if include_prices else None,
+            'age_91_180_amount': a_91_180 if include_prices else None,
+            'age_180_plus_amount': a_180_plus if include_prices else None,
+            'over_90_value_ratio_pct': over_90_ratio,
+            'remark': aging['remark'],
+        })
+
+    rows.sort(
+        key=lambda r: (
+            -(r['oldest_age_days'] if r['oldest_age_days'] is not None else -1),
+            -(r['stock_value'] if r['stock_value'] is not None else r['stock']),
+            r['material_code'],
+        )
+    )
+    summary = summarize_inventory_aging_rows(rows, include_prices=include_prices)
+    cols_out, rows_out = _hide_report_prices(cols, rows, include_prices)
+    return cols_out, rows_out, summary
+
+
+def _build_return_quality_analysis_report(filters):
+    """《退货质量分析表》：统计采购退货（供应商）与销售退货（客户）的次数、退货率及退货原因分布。"""
+    from services.aging_return_reports import (
+        aggregate_return_quality_rows, return_quality_columns, summarize_return_quality_rows,
+    )
+
+    include_prices = bool(filters.get('include_prices', True))
+    cols = return_quality_columns()
+    if not _statement_scope_ready(filters):
+        cols_out, _ = _hide_report_prices(cols, [], include_prices)
+        return cols_out, [], {'count': 0, 'quantity': 0}
+
+    ret_dir = (filters.get('return_direction') or 'all').strip().lower()
+    mat_clause = _material_filter_clause(filters.get('material_code'))
+    has_sup_filter = bool(filters.get('supplier_id') or (filters.get('supplier') or '').strip())
+    has_cust_filter = bool(filters.get('customer_id') or (filters.get('customer') or '').strip())
+
+    return_lines = []
+    base_qty_map = {}
+
+    # 1. 采购退货出库 + 同期采购入库总量（仅指定客户过滤时不查采购）
+    if ret_dir in ('all', 'purchase') and not has_cust_filter:
+        pret_q = (
+            OutOrderItem.query
+            .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+            .join(Material, OutOrderItem.material_id == Material.id)
+            .outerjoin(Supplier, OutOrder.supplier_id == Supplier.id)
+            .filter(OutOrder.status == 'completed', OutOrder.business_type == '采购退货出库')
+        )
+        if not filters.get('all_warehouses'):
+            wh_c = _document_warehouse_scope(OutOrder, filters)
+            if wh_c is not None:
+                pret_q = pret_q.filter(wh_c)
+        if filters.get('start_date'):
+            pret_q = pret_q.filter(OutOrder.date >= filters['start_date'])
+        if filters.get('end_date'):
+            pret_q = pret_q.filter(OutOrder.date <= filters['end_date'])
+        if filters.get('supplier_id'):
+            pret_q = pret_q.filter(OutOrder.supplier_id == filters['supplier_id'])
+        sup_c = _supplier_filter_clause(filters.get('supplier'))
+        if sup_c is not None:
+            pret_q = pret_q.filter(sup_c)
+        if filters.get('material_id'):
+            pret_q = pret_q.filter(OutOrderItem.material_id == filters['material_id'])
+        if mat_clause is not None:
+            pret_q = pret_q.filter(mat_clause)
+        pret_items = _report_check_row_limit(
+            pret_q.options(
+                joinedload(OutOrderItem.out_order).joinedload(OutOrder.supplier),
+                joinedload(OutOrderItem.material).joinedload(Material.unit),
+            ).order_by(OutOrder.date.desc(), OutOrderItem.id.desc()),
+            REPORT_ROW_LIMIT,
+            '退货质量分析(采购)',
+        ).all()
+        for item in pret_items:
+            order = item.out_order
+            mat = item.material
+            if order is None or mat is None:
+                continue
+            party_name = order.supplier.name if order.supplier else (order.customer or '未设置供应商')
+            return_lines.append({
+                'direction': 'purchase',
+                'order_no': order.order_no or '',
+                'party': party_name,
+                'material_id': mat.id,
+                'material_code': mat.code or '',
+                'material_name': mat.name or '',
+                'spec': mat.spec or '',
+                'unit': mat.unit.name if mat.unit else '',
+                'quantity': _safe_float(item.quantity),
+                'amount': _safe_float(item.amount),
+                'reason': (item.remark or order.purpose or order.remark or '').strip(),
+            })
+
+        pin_q = (
+            InOrderItem.query
+            .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+            .join(Material, InOrderItem.material_id == Material.id)
+            .outerjoin(Supplier, InOrder.supplier_id == Supplier.id)
+            .filter(
+                InOrder.status == 'completed',
+                db.or_(InOrder.business_type.is_(None), InOrder.business_type.in_(('', '采购入库'))),
+            )
+        )
+        if not filters.get('all_warehouses'):
+            wh_c = _document_warehouse_scope(InOrder, filters)
+            if wh_c is not None:
+                pin_q = pin_q.filter(wh_c)
+        if filters.get('start_date'):
+            pin_q = pin_q.filter(InOrder.date >= filters['start_date'])
+        if filters.get('end_date'):
+            pin_q = pin_q.filter(InOrder.date <= filters['end_date'])
+        if filters.get('supplier_id'):
+            pin_q = pin_q.filter(InOrder.supplier_id == filters['supplier_id'])
+        if sup_c is not None:
+            pin_q = pin_q.filter(sup_c)
+        if filters.get('material_id'):
+            pin_q = pin_q.filter(InOrderItem.material_id == filters['material_id'])
+        if mat_clause is not None:
+            pin_q = pin_q.filter(mat_clause)
+        for mat_id, sup_name, qty_sum in pin_q.with_entities(
+            InOrderItem.material_id,
+            Supplier.name,
+            func.coalesce(func.sum(InOrderItem.quantity), 0),
+        ).group_by(InOrderItem.material_id, Supplier.name).all():
+            party = sup_name or '未设置供应商'
+            q = _safe_float(qty_sum)
+            base_qty_map[('purchase', mat_id, party)] = base_qty_map.get(('purchase', mat_id, party), 0.0) + q
+            base_qty_map[('purchase', mat_id)] = base_qty_map.get(('purchase', mat_id), 0.0) + q
+
+    # 2. 销售退货入库 + 同期销售出库总量（仅指定供应商过滤时不查销售）
+    if ret_dir in ('all', 'sales') and not has_sup_filter:
+        cust_id_name = None
+        if filters.get('customer_id'):
+            c_obj = Customer.query.get(filters['customer_id'])
+            cust_id_name = c_obj.name if c_obj else None
+        cust_kw = (filters.get('customer') or '').strip()
+
+        sret_q = (
+            InOrderItem.query
+            .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+            .join(Material, InOrderItem.material_id == Material.id)
+            .outerjoin(Customer, InOrder.customer_id == Customer.id)
+            .filter(InOrder.status == 'completed', InOrder.business_type == '销售退货入库')
+        )
+        if not filters.get('all_warehouses'):
+            wh_c = _document_warehouse_scope(InOrder, filters)
+            if wh_c is not None:
+                sret_q = sret_q.filter(wh_c)
+        if filters.get('start_date'):
+            sret_q = sret_q.filter(InOrder.date >= filters['start_date'])
+        if filters.get('end_date'):
+            sret_q = sret_q.filter(InOrder.date <= filters['end_date'])
+        if filters.get('customer_id'):
+            sret_q = sret_q.filter(InOrder.customer_id == filters['customer_id'])
+        if cust_kw:
+            sret_q = sret_q.filter(Customer.name.icontains(cust_kw, autoescape=True))
+        if filters.get('material_id'):
+            sret_q = sret_q.filter(InOrderItem.material_id == filters['material_id'])
+        if mat_clause is not None:
+            sret_q = sret_q.filter(mat_clause)
+        sret_items = _report_check_row_limit(
+            sret_q.options(
+                joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
+                joinedload(InOrderItem.material).joinedload(Material.unit),
+            ).order_by(InOrder.date.desc(), InOrderItem.id.desc()),
+            REPORT_ROW_LIMIT,
+            '退货质量分析(销售)',
+        ).all()
+        for item in sret_items:
+            order = item.in_order
+            mat = item.material
+            if order is None or mat is None:
+                continue
+            party_name = order.customer.name if order.customer else '未设置客户'
+            return_lines.append({
+                'direction': 'sales',
+                'order_no': order.order_no or '',
+                'party': party_name,
+                'material_id': mat.id,
+                'material_code': mat.code or '',
+                'material_name': mat.name or '',
+                'spec': mat.spec or '',
+                'unit': mat.unit.name if mat.unit else '',
+                'quantity': _safe_float(item.quantity),
+                'amount': _safe_float(item.amount),
+                'reason': (item.remark or order.purpose or order.remark or '').strip(),
+            })
+
+        sout_q = (
+            OutOrderItem.query
+            .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+            .join(Material, OutOrderItem.material_id == Material.id)
+            .filter(OutOrder.status == 'completed', OutOrder.business_type == '销售出库')
+        )
+        if not filters.get('all_warehouses'):
+            wh_c = _document_warehouse_scope(OutOrder, filters)
+            if wh_c is not None:
+                sout_q = sout_q.filter(wh_c)
+        if filters.get('start_date'):
+            sout_q = sout_q.filter(OutOrder.date >= filters['start_date'])
+        if filters.get('end_date'):
+            sout_q = sout_q.filter(OutOrder.date <= filters['end_date'])
+        if filters.get('customer_id'):
+            sout_q = sout_q.filter(OutOrder.customer == cust_id_name) if cust_id_name else sout_q.filter(db.false())
+        if cust_kw:
+            sout_q = sout_q.filter(OutOrder.customer.icontains(cust_kw, autoescape=True))
+        if filters.get('material_id'):
+            sout_q = sout_q.filter(OutOrderItem.material_id == filters['material_id'])
+        if mat_clause is not None:
+            sout_q = sout_q.filter(mat_clause)
+        for mat_id, cust_name, qty_sum in sout_q.with_entities(
+            OutOrderItem.material_id,
+            OutOrder.customer,
+            func.coalesce(func.sum(OutOrderItem.quantity), 0),
+        ).group_by(OutOrderItem.material_id, OutOrder.customer).all():
+            party = (cust_name or '').strip() or '未设置客户'
+            q = _safe_float(qty_sum)
+            base_qty_map[('sales', mat_id, party)] = base_qty_map.get(('sales', mat_id, party), 0.0) + q
+            base_qty_map[('sales', mat_id)] = base_qty_map.get(('sales', mat_id), 0.0) + q
+
+    rows = aggregate_return_quality_rows(return_lines, base_qty_map, include_prices=include_prices)
+    summary = summarize_return_quality_rows(rows, include_prices=include_prices)
+    cols_out, rows_out = _hide_report_prices(cols, rows, include_prices)
+    return cols_out, rows_out, summary
+
 from services.report_material_category import parse_report_category, report_category_clause
 from services.inventory_turnover_report import (DEFINITION as _TURNOVER_DEFINITION,
                                                 build_inventory_turnover_report, turnover_filters)
@@ -34524,6 +34962,8 @@ REPORT_BUILDERS = {
     'material_movement': _build_material_movement_report,
     'inventory': _build_inventory_report,
     'inventory_analysis': _build_inventory_analysis_report,
+    'inventory_aging': _build_inventory_aging_report,
+    'return_quality_analysis': _build_return_quality_analysis_report,
     'in_detail': _build_in_detail_report,
     'purchase_in_detail': _build_purchase_in_detail_report,
     'supplier_reconciliation': _build_supplier_reconciliation_report,
@@ -36267,7 +36707,7 @@ def _build_report_payload(report_type, filters):
         raise ValueError('unsupported report type')
 
     if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
-            or report_type in _NEW_REPORT_TYPES
+            or report_type in _NEW_REPORT_TYPES or report_type == 'inventory_aging'
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})

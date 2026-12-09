@@ -153,7 +153,7 @@ fun InOutDetailReportScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // ── 日期范围导航（开始/结束各自前后翻；钳制逻辑在 ViewModel，
                         //    开始不越过结束、结束不超过今天——服务端 400 前置钳制）──
-                        val todayStr = remember { InOutDetailDateLogic.today() }
+                        val todayStr = InOutDetailDateLogic.today()
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -375,6 +375,15 @@ internal data class InOutDetailMovementDisplay(
 internal fun inOutDetailMovementDisplay(item: InOutDetailItem): InOutDetailMovementDisplay {
     val unitSuffix = item.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
     val dir = item.direction?.trim()?.lowercase().orEmpty()
+    val isZero = dir == "zero"
+    if (isZero) {
+        return InOutDetailMovementDisplay(
+            qtyText = "0$unitSuffix",
+            directionDescription = "无变动",
+            isActualOutbound = false,
+            isCorrection = false
+        )
+    }
     val isInCorrection = dir == "in" && item.quantity < 0
     val isOutCorrection = dir == "out" && item.quantity > 0
     val isActualOut = (dir == "out" && item.quantity <= 0) || (dir.isBlank() && item.quantity < 0)
@@ -403,9 +412,7 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
         ) {
             // 带符号数量：区分入库、实际出库与入库更正（不再把入库更正误标为出库方向）
             val movement = inOutDetailMovementDisplay(item)
-            val qtyText = (if (item.quantity < 0) "-" else "+") +
-                formatQty(kotlin.math.abs(item.quantity)) +
-                (item.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+            val qtyText = movement.qtyText
             val accentColor = when {
                 movement.isActualOutbound -> Error
                 movement.isCorrection -> MaterialTheme.colorScheme.tertiary

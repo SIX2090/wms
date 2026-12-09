@@ -137,8 +137,9 @@ class ReportViewModel internal constructor(
 
     /** 切换仓库：null 默认仓 / "all" 全部仓库 / 其余仓 id */
     fun selectWarehouse(warehouseId: String?) {
-        if (_uiState.value.selectedWarehouseId == warehouseId) return
-        _uiState.value = _uiState.value.copy(selectedWarehouseId = warehouseId)
+        val normalized = warehouseId?.trim()?.takeIf { it.isNotBlank() }
+        if (_uiState.value.selectedWarehouseId == normalized && _uiState.value.loadError == null) return
+        _uiState.value = _uiState.value.copy(selectedWarehouseId = normalized)
         load()
     }
 
@@ -151,7 +152,7 @@ class ReportViewModel internal constructor(
     /** 日期前后移动：offset=-1 前一天 / +1 后一天 */
     fun shiftDay(offset: Int) {
         val cal = Calendar.getInstance()
-        cal.time = apiDateFormat.parse(_uiState.value.date) ?: Date()
+        cal.time = runCatching { apiDateFormat.parse(_uiState.value.date) }.getOrNull() ?: Date()
         cal.add(Calendar.DAY_OF_YEAR, offset)
         val next = apiDateFormat.format(cal.time)
         // AI-APP-FIX-206：不允许翻到未来（服务端对未来日期 400，前置钳制，
