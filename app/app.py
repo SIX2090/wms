@@ -31152,7 +31152,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
-    print_snapshot = (report_type in ('in_detail', 'inventory_aging') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
+    print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type == 'inventory_aging' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
     if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
                                              'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount',
@@ -34576,7 +34576,7 @@ def _build_inventory_aging_report(filters):
     from services.aging_return_reports import (
         compute_fifo_aging_buckets, inventory_aging_columns, summarize_inventory_aging_rows,
     )
-    from services.stock_report_flow import is_inbound_transaction, is_opening_transaction
+    from services.stock_report_flow import is_opening_transaction, stock_report_flow
 
     include_prices = bool(filters.get('include_prices', True))
     cols = inventory_aging_columns()
@@ -34653,7 +34653,16 @@ def _build_inventory_aging_report(filters):
                     future_delta_by_mat[txn.material_id] = future_delta_by_mat.get(txn.material_id, 0.0) + qty
                     continue
                 t_type = (txn.transaction_type or '').strip().lower()
-                is_in_like = is_inbound_transaction(txn) or is_opening_transaction(txn) or t_type in ('revert_in', 'revert_transfer_in', 'revert_adjustment_in', 'revert_subcontract_receive')
+                incoming, _outgoing = stock_report_flow(txn, original_document_known=txn.id in dates)
+                is_in_like = (
+                    is_opening_transaction(txn)
+                    or incoming != 0
+                    or t_type in (
+                        'in', 'transfer_in', 'adjustment_in', 'check_in', 'subcontract_receive',
+                        'revert_in', 'revert_transfer_in', 'revert_adjustment_in', 'revert_subcontract_receive',
+                        'adjust_in_item', 'delete_in_item', 'add_in_item',
+                    )
+                )
                 if not is_in_like:
                     continue
                 ref_type = (txn.reference_type or '').strip()

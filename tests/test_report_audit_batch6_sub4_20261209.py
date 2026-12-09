@@ -277,6 +277,8 @@ def test_sub4_source_wiring_rbac_print_and_android_contracts():
     assert 'private var loaded: Boolean = false' in daily_vm and '!loaded || nextPage <= totalPages' in daily_vm
     assert 'private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)' in inout_vm
     assert 'price_dimension_enabled' in rpt_models and 'val amount: Double? = null' in rpt_models
+    assert 'from services.stock_report_flow import is_inbound_transaction' not in app_src
+    assert 'from services.stock_report_flow import is_opening_transaction, stock_report_flow' in app_src
 
 
 # ==============================================================================
