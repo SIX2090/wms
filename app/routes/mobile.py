@@ -1207,11 +1207,12 @@ def register_mobile_routes(app):
                 if not order.items:
                     db.session.rollback()
                     return jsonify({'status': 'error', 'success': False, 'msg': '入库草稿没有明细，无法确认'}), 400
-                from services.work_order_sync import check_work_order_allows_execution_change, sync_work_order_execution_from_db
-                wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='确认入库')
-                if not wo_ok:
-                    db.session.rollback()
-                    return jsonify({'status': 'error', 'success': False, 'msg': wo_msg}), 400
+                if getattr(order, 'source_work_order_id', None):
+                    from services.work_order_sync import check_work_order_allows_execution_change
+                    wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='确认入库')
+                    if not wo_ok:
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'success': False, 'msg': wo_msg}), 400
                 ownership_error = check_supplied_receipt_order(order)
                 if ownership_error:
                     db.session.rollback()
@@ -1256,7 +1257,9 @@ def register_mobile_routes(app):
                 order.status = 'completed'
                 order.total_amount = round_to_2_decimals(sum((item.amount or 0) for item in order.items))
                 sync_in_order_purchase_order_statuses(order)
-                sync_work_order_execution_from_db(order.source_work_order_id)
+                if getattr(order, 'source_work_order_id', None):
+                    from services.work_order_sync import sync_work_order_execution_from_db
+                    sync_work_order_execution_from_db(order.source_work_order_id)
                 if order.auto_push_requisition:
                     auto_requisition, req_err = execute_auto_push_requisition(
                         order, actor=actor, reason='手机确认入库自动完成领料',

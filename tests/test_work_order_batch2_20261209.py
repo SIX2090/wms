@@ -230,6 +230,13 @@ def test_a2_independent_production_module_menu_and_detail_contracts():
         assert 'check_work_order_allows_execution_change' in src
         assert 'sync_work_order_execution_from_db' in src
 
+    # 校验 ORM 反向关系存在，防止 joinedload(ProductionRequisition.work_order) 等报 AttributeError
+    from sqlalchemy.orm import configure_mappers
+    from models import InOrder, ProductionRequisition
+    configure_mappers()
+    assert hasattr(ProductionRequisition, 'work_order')
+    assert hasattr(InOrder, 'source_work_order')
+
 
 # ==============================================================================
 # Part B: 隔离内存库端到端全闭环测试（仅 Linux CI 执行）

@@ -1118,8 +1118,16 @@ class WorkOrder(db.Model):
     department = db.relationship('Department', foreign_keys=[department_id])
     operator = db.relationship('User', foreign_keys=[operator_id])
     materials = db.relationship('WorkOrderMaterial', backref='work_order', cascade='all, delete-orphan')
-    requisitions = db.relationship('ProductionRequisition', foreign_keys='[ProductionRequisition.work_order_id]')
-    in_orders = db.relationship('InOrder', foreign_keys='[InOrder.source_work_order_id]')
+    requisitions = db.relationship(
+        'ProductionRequisition',
+        foreign_keys='[ProductionRequisition.work_order_id]',
+        backref=db.backref('work_order', lazy='select'),
+    )
+    in_orders = db.relationship(
+        'InOrder',
+        foreign_keys='[InOrder.source_work_order_id]',
+        backref=db.backref('source_work_order', lazy='select'),
+    )
 
 
 class WorkOrderMaterial(db.Model):
