@@ -512,7 +512,7 @@ def _seed_sub3_dataset(w):
         w.db.session.add(
             w.InventoryCheckItem(
                 inventory_check_id=chk.id, material_id=m_motor.id, area='A1',
-                system_stock=100.0, actual_stock=102.0, has_actual_count=True, difference=2.0, reason='PC初盘盈',
+                system_stock=100.0, actual_stock=102.0, counted_by=u_wh.id, difference=2.0, reason='PC初盘盈',
             )
         )
         scan_ind = w.InventoryCheckScan(
