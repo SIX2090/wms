@@ -141,10 +141,10 @@ def test_purchase_in_detail_menus_permissions_and_print_contracts():
     assert '/report/view/purchase_in_detail' in purchase_block
     assert '采购入库明细表' in purchase_block
     assert '全部入库明细报表' not in purchase_block
-    # 库存管理菜单区仍保留「全部入库明细报表」（兼容既有契约）
+    # 库存管理菜单区仍保留「入库明细表」（兼容既有契约）
     stock_block = base_html.split('<div class="flyout-title">库存管理</div>', 1)[1].split('</li>', 1)[0]
     assert '/report/view/in_detail' in stock_block
-    assert '全部入库明细报表' in stock_block
+    assert '入库明细表' in stock_block
 
     pr_html = _read_text('app/templates/purchase_report.html')
     assert "report_type='purchase_in_detail'" in pr_html

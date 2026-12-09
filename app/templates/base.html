@@ -488,18 +488,15 @@
                             <div class="flyout-col-title">报表</div>
                             <a class="flyout-link" href="/supplier"><i class="bi bi-building"></i> 供应商管理</a>
                             <a class="flyout-link" href="/purchase_report"><i class="bi bi-clipboard-data"></i> 采购报表</a>
-                            <a class="flyout-link" href="/report/view/purchase_order_execution"><i class="bi bi-bag-check"></i> 采购订单执行统计表</a>
-                            <a class="flyout-link" href="/report/view/supplier_purchase_summary"><i class="bi bi-building"></i> 供应商采购汇总表</a>
-                            <a class="flyout-link" href="/report/view/material_purchase_summary"><i class="bi bi-box"></i> 物料采购汇总表</a>
+                            <a class="flyout-link" href="/report/view/purchase_order_execution"><i class="bi bi-bag-check"></i> 采购订单执行明细表</a>
                             {% if price_dimension_enabled %}
                             <a class="flyout-link" href="/report/view/purchase_price_analysis"><i class="bi bi-currency-yen"></i> 采购价格分析表</a>
                             {% endif %}
                             <a class="flyout-link" href="/report/view/purchase_in_detail"><i class="bi bi-box-arrow-in-down"></i> 采购入库明细表</a>
-                            <a class="flyout-link" href="/report/view/actual_purchase_in_by_supplier"><i class="bi bi-building-check"></i> 实际采购入库（按供应商）</a>
-                            <a class="flyout-link" href="/report/view/actual_purchase_in_by_material"><i class="bi bi-box-seam"></i> 实际采购入库（按物料）</a>
-                            <a class="flyout-link" href="/report/view/supplier_reconciliation"><i class="bi bi-journal-check"></i> 供应商月度采购对账单</a>
+                            <a class="flyout-link" href="/report/view/actual_purchase_in_by_supplier"><i class="bi bi-building-check"></i> 采购汇总表</a>
+                            <a class="flyout-link" href="/report/view/supplier_reconciliation"><i class="bi bi-journal-check"></i> 供应商往来对账单</a>
                             <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
-                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货质量分析表</a>
+                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
                         </div>
                         <div class="flyout-col">
                             <div class="flyout-col-title">AI功能</div>
@@ -533,17 +530,17 @@
                             <div class="flyout-col-title">报表</div>
                             <a class="flyout-link" href="/sales/dashboard"><i class="bi bi-speedometer2"></i> 销售工作台</a>
                             <a class="flyout-link" href="/sales/exceptions"><i class="bi bi-exclamation-triangle"></i> 销售异常工作台</a>
-                            <a class="flyout-link" href="/sales/outflow_report"><i class="bi bi-box-arrow-up-right"></i> 销售出库明细报表</a>
+                            <a class="flyout-link" href="/sales/outflow_report"><i class="bi bi-box-arrow-up-right"></i> 销售出库明细表</a>
                             <a class="flyout-link" href="/customer"><i class="bi bi-person-vcard"></i> 客户管理</a>
-                            <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售报表</a>
-                            <a class="flyout-link" href="/sales/trend_report"><i class="bi bi-graph-up"></i> 销售趋势分析</a>
-                            <a class="flyout-link" href="/sales/execution_report"><i class="bi bi-list-check"></i> 销售订单执行</a>
+                            <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售汇总表</a>
+                            <a class="flyout-link" href="/sales/trend_report"><i class="bi bi-graph-up"></i> 销售趋势分析表</a>
+                            <a class="flyout-link" href="/sales/execution_report"><i class="bi bi-list-check"></i> 销售订单执行明细表</a>
                             {% if price_dimension_enabled %}
-                            <a class="flyout-link" href="/sales/price_analysis"><i class="bi bi-tags"></i> 销售价格分析</a>
+                            <a class="flyout-link" href="/sales/price_analysis"><i class="bi bi-tags"></i> 销售价格分析表</a>
                             {% endif %}
-                            <a class="flyout-link" href="/sales/reconciliation"><i class="bi bi-clipboard2-check"></i> 销售对账</a>
-                            <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户月度销售对账单</a>
-                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货质量分析表</a>
+                            <a class="flyout-link" href="/sales/reconciliation"><i class="bi bi-clipboard2-check"></i> 销售三单对账表</a>
+                            <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户往来对账单</a>
+                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
                         </div>
                         <div class="flyout-col">
                             <div class="flyout-col-title">AI功能</div>
@@ -577,25 +574,23 @@
                         <div class="flyout-col">
                             <div class="flyout-col-title">报表</div>
                             <a class="flyout-link" href="/report/dashboard"><i class="bi bi-bar-chart-line"></i> 数据仪表盘</a>
-                            <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-card-list"></i> 全部入库明细报表</a>
-                            <a class="flyout-link" href="/report/view/in_detail?business_type={{ '其他入库'|urlencode }}"><i class="bi bi-card-list"></i> 其他入库明细报表</a>
-                            <a class="flyout-link" href="/report/view/other_out_detail"><i class="bi bi-card-list"></i> 其他出库明细报表</a>
                             <a class="flyout-link" href="/report/view/inventory"><i class="bi bi-box-seam"></i> 库存报表</a>
-                            <a class="flyout-link" href="/report/view/inventory_analysis"><i class="bi bi-hourglass-split"></i> 呆滞料分析报表</a>
-                            <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库存库龄分布表</a>
-                            <a class="flyout-link" href="/report/view/inventory_turnover"><i class="bi bi-arrow-repeat"></i> 库存周转率报表</a>
-                            <a class="flyout-link" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
-                            <a class="flyout-link" href="/report/view/out_detail"><i class="bi bi-box-arrow-up"></i> 全部出库明细报表</a>
-                            <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 全口径出库明细表</a>
-                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货质量分析表</a>
-                            <a class="flyout-link" href="/report/view/summary"><i class="bi bi-clipboard-data"></i> 出入库汇总报表</a>
-                            <a class="flyout-link" href="/report/view/check"><i class="bi bi-clipboard-check"></i> 盘点报表</a>
+                            <a class="flyout-link" href="/report/view/warehouse_monthly"><i class="bi bi-calendar3"></i> 收发存汇总表</a>
                             <a class="flyout-link" href="/report/view/ledger"><i class="bi bi-journal-text"></i> 库存台账</a>
-                            <a class="flyout-link" href="/report/view/warehouse_monthly"><i class="bi bi-calendar3"></i> 仓库月报表</a>
-                            <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料报表</a>
-                            <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单领退料与BOM超领分析</a>
-                            <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工报表</a>
+                            <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-card-list"></i> 入库明细表</a>
+                            <a class="flyout-link" href="/report/view/in_detail?business_type={{ '其他入库'|urlencode }}"><i class="bi bi-card-list"></i> 其他入库明细报表</a>
+                            <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 出库明细表</a>
+                            <a class="flyout-link" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
+                            <a class="flyout-link" href="/report/view/other_out_detail"><i class="bi bi-card-list"></i> 其他出库明细报表</a>
+                            <a class="flyout-link" href="/report/view/check"><i class="bi bi-clipboard-check"></i> 盘点报表</a>
+                            <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库龄分析表</a>
+                            <a class="flyout-link" href="/report/view/inventory_analysis"><i class="bi bi-hourglass-split"></i> 呆滞料分析报表</a>
+                            <a class="flyout-link" href="/report/view/inventory_turnover"><i class="bi bi-arrow-repeat"></i> 库存周转率报表</a>
+                            <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
+                            <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
+                            <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工执行表</a>
                             <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
+                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
                             {# AI-CI-GREEN-005-F03：/alert 是唯一能看 danger 档（低于安全库存）的页面，
                                 此前全仓零链接、只能手敲 URL，等于白做。开关关着时不展示入口，
                                 与首页「库存预警物料」卡片的显隐保持一致。 #}
@@ -656,25 +651,23 @@
                     <a class="flyout-link" href="/report"><i class="bi bi-graph-up"></i> 报表中心</a>
                     <a class="flyout-link" href="/report/dashboard"><i class="bi bi-speedometer2"></i> 数据仪表盘</a>
                     <div class="flyout-divider"></div>
-                    <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-box-arrow-in-down"></i> 入库明细报表</a>
+                    <a class="flyout-link" href="/report/view/inventory"><i class="bi bi-box-seam"></i> 库存报表</a>
+                    <a class="flyout-link" href="/report/view/warehouse_monthly"><i class="bi bi-calendar3"></i> 收发存汇总表</a>
+                    <a class="flyout-link" href="/report/view/ledger"><i class="bi bi-journal-text"></i> 库存台账</a>
+                    <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-box-arrow-in-down"></i> 入库明细表</a>
+                    <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 出库明细表</a>
                     <a class="flyout-link" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
                     <a class="flyout-link" href="/report/view/other_out_detail"><i class="bi bi-card-list"></i> 其他出库明细报表</a>
-                    <a class="flyout-link" href="/report/view/out_detail"><i class="bi bi-box-arrow-up"></i> 全部出库明细报表</a>
-                    <a class="flyout-link" href="/report/view/inventory"><i class="bi bi-box-seam"></i> 库存报表</a>
-                    <a class="flyout-link" href="/report/view/summary"><i class="bi bi-clipboard-data"></i> 出入库汇总报表</a>
-                    <a class="flyout-link" href="/report/view/ledger"><i class="bi bi-journal-text"></i> 库存台账</a>
-                    <a class="flyout-link" href="/report/view/warehouse_monthly"><i class="bi bi-calendar3"></i> 仓库月报表</a>
                     <a class="flyout-link" href="/report/view/check"><i class="bi bi-clipboard-check"></i> 盘点报表</a>
                     <div class="flyout-divider"></div>
                     <a class="flyout-link" href="/purchase_report"><i class="bi bi-clipboard-data"></i> 采购报表</a>
-                    <a class="flyout-link" href="/report/view/supplier_reconciliation"><i class="bi bi-journal-check"></i> 供应商月度采购对账单</a>
-                    <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户月度销售对账单</a>
-                    <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 全口径出库明细表</a>
-                    <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单领退料与BOM超领分析</a>
+                    <a class="flyout-link" href="/report/view/supplier_reconciliation"><i class="bi bi-journal-check"></i> 供应商往来对账单</a>
+                    <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户往来对账单</a>
+                    <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
                     <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
-                    <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库存库龄分布表</a>
-                    <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货质量分析表</a>
-                    <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售报表</a>
+                    <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库龄分析表</a>
+                    <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
+                    <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售汇总表</a>
                     <a class="flyout-link" href="/mobile/scan?mode=query"><i class="bi bi-search"></i> 查库存</a>
                 </div>
             </li>

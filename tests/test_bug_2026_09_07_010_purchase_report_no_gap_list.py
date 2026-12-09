@@ -60,7 +60,7 @@ class TestBug20260907010:
 
     def test_T2_available_reports_kept(self):
         html = self._page()
-        for text in ("采购订单执行统计表", "供应商采购汇总表", "采购价格分析表"):
+        for text in ("采购订单执行明细表", "采购汇总表", "采购价格分析表"):
             assert text in html, f"可用报表卡片不得受影响: {text}"
 
     def test_T3_route_no_longer_passes_missing_reports(self):

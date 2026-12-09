@@ -274,7 +274,7 @@ SALES_REPORT_PRINT_SPECS = {
         ('税率', 'tax_rate', 10), ('未税金额', 'untaxed_amount', 14), ('税额', 'tax_amount', 12),
         ('含税金额', 'amount', 14), ('合同编号', 'contract_no', 16), ('工程名称', 'project_name', 20),
         ('订单状态', 'status', 12), ('发货状态', 'shipment_status', 12)]),
-    'reconciliation': ('销售三单勾稽对账表', [
+    'reconciliation': ('销售三单对账表', [
         ('销售订单号', 'order_no', 18), ('仓库', 'warehouse', 16), ('订单已发货', 'shipped_qty', 12),
         ('出库已完成', 'completed_qty', 12), ('库存流水', 'inventory_qty', 12),
         ('数量差异', 'quantity_diff', 12), ('流水差异', 'inventory_diff', 12),

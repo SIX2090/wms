@@ -60,6 +60,14 @@ _RESTRICTED_REPORT_ROLES = {
     'return_quality_analysis': frozenset({'admin', 'warehouse', 'finance', 'purchase', 'sales'}),
 }
 _NEW_STATEMENT_REPORTS = frozenset(_RESTRICTED_REPORT_ROLES)
+# 报表中心卡片收口隐藏的次级视图（后端 URL 完整保留向后兼容，页内通过切换栏直达）
+_REPORT_CENTER_CONSOLIDATED_HIDDEN = frozenset({
+    'summary',
+    'out_detail',
+    'supplier_purchase_summary',
+    'material_purchase_summary',
+    'actual_purchase_in_by_material',
+})
 
 
 def _can_view_report(report_type):
@@ -128,13 +136,11 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report():
-        from app import REPORT_DEFINITIONS, REPORT_TYPE_ORDER, get_default_warehouse, _get_report_definition
+        from app import REPORT_DEFINITIONS, REPORT_TYPE_ORDER, get_default_warehouse
         report_cards = [
-            {'report_type': 'material_movement', **_get_report_definition('material_movement')}
-            if report_type == 'summary' else
             {'report_type': report_type, **REPORT_DEFINITIONS[report_type]}
             for report_type in REPORT_TYPE_ORDER
-            if _can_view_report(report_type)
+            if report_type not in _REPORT_CENTER_CONSOLIDATED_HIDDEN and _can_view_report(report_type)
         ]
         # BUG-2026-09-07-009：卡片「导出」需要默认仓库上下文——
         # 显式带 warehouse_id 导出（与报表仓库必填规则一致），
@@ -151,28 +157,10 @@ def register_report_routes(app):
     def purchase_report():
         core_reports = [
             {
-                'title': '采购订单执行统计表',
-                'description': '按采购单和物料查看采购数量、已入库、已退货、未入库和逾期情况。',
+                'title': '采购订单执行明细表',
+                'description': '按采购单和物料查看采购数量、已入库、已退货、未入库和逾期情况；页内可切换按供应商或按物料汇总。',
                 'url': url_for('report_view', report_type='purchase_order_execution', **{'from': 'purchase_report'}),
                 'icon': 'bi-bag-check',
-            },
-            {
-                'title': '供应商采购汇总表',
-                'description': '按供应商汇总采购单数、采购数量、已入库与逾期行数。',
-                'url': url_for('report_view', report_type='supplier_purchase_summary', **{'from': 'purchase_report'}),
-                'icon': 'bi-building',
-            },
-            {
-                'title': '物料采购汇总表',
-                'description': '按物料编码、名称和规格汇总采购数量、已入库与最近供应商。',
-                'url': url_for('report_view', report_type='material_purchase_summary', **{'from': 'purchase_report'}),
-                'icon': 'bi-box',
-            },
-            {
-                'title': '采购价格分析表',
-                'description': '对比物料、供应商、均价、最低价、最高价和最近采购价。',
-                'url': url_for('report_view', report_type='purchase_price_analysis', **{'from': 'purchase_report'}),
-                'icon': 'bi-currency-yen',
             },
             {
                 'title': '采购入库明细表',
@@ -181,22 +169,34 @@ def register_report_routes(app):
                 'icon': 'bi-box-arrow-in-down',
             },
             {
-                'title': '供应商月度采购对账单',
+                'title': '采购汇总表',
+                'description': '已完成采购入库减采购退货（含无采购订单的手工直接入库），页内可切换按供应商或按物料汇总。',
+                'url': url_for('report_view', report_type='actual_purchase_in_by_supplier', **{'from': 'purchase_report'}),
+                'icon': 'bi-building-check',
+            },
+            {
+                'title': '采购价格分析表',
+                'description': '对比物料、供应商、均价、最低价、最高价和最近采购价。',
+                'url': url_for('report_view', report_type='purchase_price_analysis', **{'from': 'purchase_report'}),
+                'icon': 'bi-currency-yen',
+            },
+            {
+                'title': '供应商往来对账单',
                 'description': '按供应商、期间与仓库汇总采购入库与红字退货，输出本期应结净额，可打印盖章。',
                 'url': url_for('report_view', report_type='supplier_reconciliation', **{'from': 'purchase_report'}),
                 'icon': 'bi-journal-check',
             },
             {
-                'title': '实际采购入库汇总表（按供应商）',
-                'description': '已完成采购入库减采购退货，纳入无采购订单的手工入库。',
-                'url': url_for('report_view', report_type='actual_purchase_in_by_supplier', **{'from': 'purchase_report'}),
-                'icon': 'bi-building-check',
+                'title': '委外加工费对账单',
+                'description': '按委外商、仓库与期间汇总已完成委外收货合格量、报废损耗与应付加工费。',
+                'url': url_for('report_view', report_type='subcontract_fee_reconciliation', **{'from': 'purchase_report'}),
+                'icon': 'bi-calculator',
             },
             {
-                'title': '实际采购入库汇总表（按物料）',
-                'description': '按物料查看实收、已退、净入库与加权均价（不含零价赠品）。',
-                'url': url_for('report_view', report_type='actual_purchase_in_by_material', **{'from': 'purchase_report'}),
-                'icon': 'bi-box-seam',
+                'title': '退货分析表',
+                'description': '按期间与仓库分项统计采购退货与销售退货的数量、金额、退货率及退货原因分布。',
+                'url': url_for('report_view', report_type='return_quality_analysis', **{'from': 'purchase_report'}),
+                'icon': 'bi-arrow-counterclockwise',
             },
         ]
         related_entries = [

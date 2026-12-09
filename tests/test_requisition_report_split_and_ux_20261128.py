@@ -103,7 +103,7 @@ def test_a1_dedicated_report_definitions_menu_and_csp_hashes():
         hrefs = {a.get("href"): a.get_text(strip=True) for a in soup.select("a[href]")}
         assert hrefs.get("/report/view/requisition_detail") == "领料明细报表", (role, hrefs)
         assert hrefs.get("/report/view/other_out_detail") == "其他出库明细报表", (role, hrefs)
-        assert "/report/view/out_detail" in hrefs
+        assert "/report/view/all_outbound_detail" in hrefs
 
     # CSP hash integrity on base.html
     sys.path.insert(0, str(ROOT / "app"))

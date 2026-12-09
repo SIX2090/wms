@@ -241,12 +241,20 @@ def test_batch6_sub2_registration_rbac_print_and_template_contracts():
         'actual_purchase_in_by_supplier',
         'actual_purchase_in_by_material',
     )
+    menu_primary_types = (
+        'supplier_reconciliation',
+        'customer_reconciliation',
+        'all_outbound_detail',
+        'actual_purchase_in_by_supplier',
+    )
     for rtype in new_types:
         assert f"'{rtype}'" in app_src
         assert rtype in doc_print_src
-        assert f'/report/view/{rtype}' in base_html
         assert rtype in report_html
         assert rtype in view_html
+    for rtype in menu_primary_types:
+        assert f'/report/view/{rtype}' in base_html
+    assert "report_type='actual_purchase_in_by_material'" in view_html
     assert 'customer_reconciliation' in preview_src and 'all_outbound_detail' in preview_src
     assert '/sales/reconciliation' in base_html  # 保留原销售三单勾稽入口
 

@@ -91,10 +91,26 @@
     </div>
 </div>
 
-{% if report_type in ('summary', 'material_movement') %}
+{% if report_type in ('warehouse_monthly', 'material_movement', 'summary') %}
 <div class="d-flex flex-wrap gap-2 mb-3" aria-label="汇总方式">
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_movement' else 'btn-outline-primary' }}" data-summary-view="material" href="{{ url_for('report_view', report_type='summary', summary_view='material') }}">按物料收发存</a>
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'summary' else 'btn-outline-primary' }}" data-summary-view="daily" href="{{ url_for('report_view', report_type='summary', summary_view='daily') }}">按日期汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'warehouse_monthly' else 'btn-outline-primary' }}" data-summary-view="monthly" href="{{ url_for('report_view', report_type='warehouse_monthly') }}">按月汇总（含金额）</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_movement' else 'btn-outline-primary' }}" data-summary-view="material" href="{{ url_for('report_view', report_type='summary', summary_view='material') }}">按任意日期（纯数量）</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'summary' else 'btn-outline-primary' }}" data-summary-view="daily" href="{{ url_for('report_view', report_type='summary', summary_view='daily') }}">按日出入库统计</a>
+</div>
+{% endif %}
+
+{% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary') %}
+<div class="d-flex flex-wrap gap-2 mb-3" aria-label="采购订单执行维度">
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'purchase_order_execution' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='purchase_order_execution', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按订单明细</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'supplier_purchase_summary' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='supplier_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_purchase_summary' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='material_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
+</div>
+{% endif %}
+
+{% if report_type in ('actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
+<div class="d-flex flex-wrap gap-2 mb-3" aria-label="采购汇总维度">
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_supplier' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='actual_purchase_in_by_supplier', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_material' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='actual_purchase_in_by_material', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
 </div>
 {% endif %}
 

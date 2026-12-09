@@ -71,8 +71,8 @@ def test_forms_existing_reports_and_master_data_still_have_entries(role, locatio
             '/other_out_order/add', '/sales/add', '/sales/outbound_selection', '/after_sale_out/add',
             '/transfer', '/check', '/requisition', '/subcontract', '/supplier', '/customer',
             '/contract'}.issubset(paths)
-    assert {'/report/view/in_detail', '/report/view/out_detail', '/report/view/inventory',
-            '/report/view/summary', '/report/view/check', '/report/view/ledger', '/report/view/inventory_analysis', '/report/view/inventory_turnover',
+    assert {'/report/view/in_detail', '/report/view/all_outbound_detail', '/report/view/inventory',
+            '/report/view/check', '/report/view/ledger', '/report/view/inventory_analysis', '/report/view/inventory_turnover',
             '/report/view/warehouse_monthly', '/report/view/requisition', '/report/view/subcontract',
             '/sales/outflow_report', '/sales/report', '/purchase_report'}.issubset(paths)
     assert links.count('/adjustment') == 2  # 库存管理菜单和旧版导航各有一个入口
@@ -90,7 +90,7 @@ def test_forms_existing_reports_and_master_data_still_have_entries(role, locatio
 
 def test_finance_and_viewer_keep_report_queries_without_form_or_admin_access():
     finance = {urlsplit(link).path for link in shell('finance').links}
-    assert {'/report', '/report/view/in_detail', '/report/view/out_detail', '/sales/report', '/purchase_report'}.issubset(finance)
+    assert {'/report', '/report/view/in_detail', '/report/view/all_outbound_detail', '/report/view/warehouse_monthly', '/sales/report', '/purchase_report'}.issubset(finance)
     assert not any(path.endswith('/add') for path in finance)
     for role in ['finance', 'viewer', 'purchase', 'sales', 'production', 'user']:
         paths = {urlsplit(link).path for link in shell(role).links}

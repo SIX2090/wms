@@ -2,13 +2,13 @@
 {% set uses_date_picker = true %}
 {% from "_report_toolbar.html" import report_toolbar %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar{% endblock %}
-{% block title %}销售订单执行{% endblock %}
+{% block title %}销售订单执行明细表{% endblock %}
 {% block content %}
 {% set show_price = price_dimension_enabled is not defined or price_dimension_enabled %}
 <div class="container-fluid py-3">
   <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-    <div><h4 class="mb-1"><i class="bi bi-list-check"></i> 销售订单执行</h4><div class="text-muted small">按订单查看已发货、已退货、待发货和执行率（已结案订单待发清零，按物料筛选仅统计命中行，零价单按数量算执行率）。</div></div>
-    <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_report') }}">销售报表</a>{% if price_dimension_enabled %}<a class="btn btn-outline-info btn-sm" href="{{ url_for('sales_price_analysis') }}">价格分析</a>{% endif %}</div>
+    <div><h4 class="mb-1"><i class="bi bi-list-check"></i> 销售订单执行明细表</h4><div class="text-muted small">按订单查看已发货、已退货、待发货和执行率（已结案订单待发清零，按物料筛选仅统计命中行，零价单按数量算执行率）。</div></div>
+    <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_report') }}">销售汇总表</a>{% if price_dimension_enabled %}<a class="btn btn-outline-info btn-sm" href="{{ url_for('sales_price_analysis') }}">价格分析</a>{% endif %}</div>
   </div>
   {{ report_toolbar('execution', export_action='exportReport', warehouse=filters.warehouse_id) }}
   {% if not filters.warehouse_id %}

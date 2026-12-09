@@ -30109,8 +30109,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'in_detail': {
-        'title': '全部入库明细报表',
-        'description': '按单据和物料查看入库明细。',
+        'title': '入库明细表',
+        'description': '按单据和物料查看全部入库明细（含采购入库、产品入库、其他入库、销售退货入库）。',
         'icon': 'bi-box-arrow-in-down',
         'accent': 'success',
         'summary_labels': {
@@ -30274,8 +30274,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'warehouse_monthly': {
-        'title': '仓库月报表',
-        'description': '按所选月份期间汇总，每种物料一行，核对期间期初、收发及期末结存。可追溯的出入库错单更正计入原业务期间及原方向。',
+        'title': '收发存汇总表',
+        'description': '按所选月份期间汇总，每种物料一行，核对期间期初、收发、期末结存及金额；页内可一键切换按任意日期纯数量收发存或按日出入库统计。',
         'icon': 'bi-calendar3',
         'accent': 'primary',
         'summary_labels': {
@@ -30299,7 +30299,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'subcontract': {
-        'title': '委外加工报表',
+        'title': '委外加工执行表',
         'description': '查看委外加工计划、发料、合格收货、报废损耗、余料退回与已完成加工费。',
         'icon': 'bi-tools',
         'accent': 'info',
@@ -30345,7 +30345,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'requisition': {
-        'title': '工单领料报表',
+        'title': '工单领退料明细表',
         'description': '查看工单领料单、生产工单号、领料人、生产退料冲减与净领用情况。',
         'icon': 'bi-box-arrow-up',
         'accent': 'warning',
@@ -30367,7 +30367,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'requisition_variance': {
-        'title': '工单领退料与BOM超领分析',
+        'title': '工单用料分析表',
         'description': '按仓库与期间对比多级BOM计划用量与工单实际净领用（实领减生产退料），分析超领与节料差异（不改写物料成本）。',
         'icon': 'bi-diagram-3',
         'accent': 'warning',
@@ -30390,8 +30390,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'purchase_order_execution': {
-        'title': '采购订单执行统计表',
-        'description': '按采购单和物料查看订购、已入库、未入库和逾期情况。',
+        'title': '采购订单执行明细表',
+        'description': '按采购单和物料查看订购、已入库、未入库和逾期情况；页内可切换按供应商汇总或按物料汇总。',
         'icon': 'bi-bag-check',
         'accent': 'primary',
         'summary_labels': {
@@ -30509,7 +30509,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'supplier_reconciliation': {
-        'title': '供应商月度采购对账单',
+        'title': '供应商往来对账单',
         'description': '按供应商、期间与仓库汇总已完成采购入库（正数）与已完成采购退货（红字负数），列示来源采购单、单价、金额及本期应结净额，可打印发给供应商盖章核对。',
         'icon': 'bi-journal-check',
         'accent': 'primary',
@@ -30532,8 +30532,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'customer_reconciliation': {
-        'title': '客户月度销售对账单',
-        'description': '按客户、期间与仓库汇总已完成销售出库（含无来源直接出库，正数）与已完成销售退货入库（红字负数），列示合同号、工程名称、税率、未税/税额/含税金额及本期对账净额。内部三单勾稽请使用销售对账。',
+        'title': '客户往来对账单',
+        'description': '按客户、期间与仓库汇总已完成销售出库（含无来源直接出库，正数）与已完成销售退货入库（红字负数），列示合同号、工程名称、税率、未税/税额/含税金额及本期对账净额。内部三单勾稽请使用销售三单对账表。',
         'icon': 'bi-receipt',
         'accent': 'success',
         'summary_labels': {
@@ -30555,8 +30555,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'all_outbound_detail': {
-        'title': '全口径出库明细表',
-        'description': '统一聚合普通出库单、工单领料、售后出库与委外发料四套已完成单据，按出库类别、仓库、期间、往来对象与物料查询，附分类小计与分单位汇总。',
+        'title': '出库明细表',
+        'description': '统一聚合销售出库、领料、工单领料、售后出库、委外发料、其他出库与采购退货全部已完成单据，按出库类别、仓库、期间、往来对象与物料查询。',
         'icon': 'bi-box-arrow-up',
         'accent': 'warning',
         'summary_labels': {
@@ -30578,8 +30578,8 @@ REPORT_DEFINITIONS = {
         },
     },
     'actual_purchase_in_by_supplier': {
-        'title': '实际采购入库汇总表（按供应商）',
-        'description': '以已完成采购入库单减已完成采购退货为数据源，纳入不走采购订单的手工直接入库，按供应商输出实收、已退、净入库数量金额与加权均价。',
+        'title': '采购汇总表',
+        'description': '按供应商汇总已完成采购入库减采购退货（含无采购订单的手工直接入库），输出实收、已退、净入库数量金额与加权均价；页内可切换按物料汇总。',
         'icon': 'bi-building-check',
         'accent': 'info',
         'summary_labels': {
@@ -30601,7 +30601,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'actual_purchase_in_by_material': {
-        'title': '实际采购入库汇总表（按物料）',
+        'title': '采购汇总表（按物料）',
         'description': '以已完成采购入库单减已完成采购退货为数据源，纳入不走采购订单的手工直接入库，按物料输出实收、已退、净入库数量金额与加权均价（均价与最低价不含零价赠品）。',
         'icon': 'bi-box-seam',
         'accent': 'info',
@@ -30624,7 +30624,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'inventory_aging': {
-        'title': '库存库龄分布表',
+        'title': '库龄分析表',
         'description': '按分仓库存与入库流水业务日期 FIFO 倒推 0-30/31-90/91-180/180 天以上库龄数量与资金占比，联动呆滞料预警。',
         'icon': 'bi-hourglass-bottom',
         'accent': 'warning',
@@ -30647,7 +30647,7 @@ REPORT_DEFINITIONS = {
         },
     },
     'return_quality_analysis': {
-        'title': '退货质量分析表',
+        'title': '退货分析表',
         'description': '按期间与仓库分项统计采购退货（供应商/物料）与销售退货（客户/物料）的退货次数、退货量、退货金额、退货率与退货原因分布。',
         'icon': 'bi-arrow-counterclockwise',
         'accent': 'danger',
