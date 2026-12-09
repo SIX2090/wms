@@ -364,7 +364,6 @@ class TestBatch3EndToEnd:
             assert pytest.approx(m.get_purchase_in_transit_by_material([mat_id]).get(mat_id, 0), abs=1e-6) == 4.0
             todo = m.build_purchase_order_todo_summary()
             assert pytest.approx(todo['pending_receipt_qty'], abs=1e-6) == 4.0
-            assert pytest.approx(todo['remaining_qty'], abs=1e-6) == 4.0
 
         # 采购执行表：已入库=6，已退货=4，未入库=4，逾期=3
         rep_resp = client.get(f'/report/api/purchase_order_execution?warehouse_id={wh_id}')

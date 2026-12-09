@@ -7274,18 +7274,25 @@ def _purchase_pending_draft_receipts_subquery(order_ids=None):
     return q.group_by(InOrderItem.source_purchase_order_item_id).subquery()
 
 
-def _purchase_pending_receipt_line_expr(completed_col, draft_col):
+def _purchase_pending_receipt_line_expr(completed_col, draft_col, returned_col=None):
     """行级采购待收表达式：有效采购订单尚未完成实收的数量（AUD-009a）。
 
     - 存在关联待完成入库草稿时，扣除草稿占用，只按已完成实收扣减订购量；
-    - 无关联入库单的历史直写数据（draft=0 且 completed=0）兼容沿用 received_quantity。
+    - 存在已完成采购退货冲减（returned > 0）时，直接以扣除退货后的真实净实收 completed 为准，
+      防止未同步扣减的 PurchaseOrderItem.received_quantity 把退货后的在途量顶回 0；
+    - 无退货且无关联入库单的历史直写数据（draft=0 且 completed=0）兼容沿用 received_quantity。
     """
     quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
     reserved = func.coalesce(PurchaseOrderItem.received_quantity, 0)
     completed = func.coalesce(completed_col, 0)
     draft = func.coalesce(draft_col, 0)
+    returned = func.coalesce(returned_col, 0) if returned_col is not None else 0
     net_without_draft = case((reserved > draft, reserved - draft), else_=0)
-    effective_received = case((completed >= net_without_draft, completed), else_=net_without_draft)
+    effective_received = case(
+        (returned > STOCK_COMPARE_EPSILON, completed),
+        (completed >= net_without_draft, completed),
+        else_=net_without_draft,
+    )
     return case((quantity <= effective_received, 0), else_=quantity - effective_received)
 
 
@@ -7316,7 +7323,7 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity, drafts.c.draft_quantity,
+            receipts.c.received_quantity, drafts.c.draft_quantity, receipts.c.returned_quantity,
         )
         query = db.session.query(
             func.coalesce(func.sum(line_expr), 0)
@@ -7357,7 +7364,7 @@ def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'part
         receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity, drafts.c.draft_quantity,
+            receipts.c.received_quantity, drafts.c.draft_quantity, receipts.c.returned_quantity,
         )
         rows = db.session.query(
             PurchaseOrderItem.material_id,
