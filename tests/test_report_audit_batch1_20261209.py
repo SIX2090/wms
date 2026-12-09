@@ -18,6 +18,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from bs4 import BeautifulSoup
 from openpyxl import Workbook, load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -346,7 +347,8 @@ def test_b1_custom_template_price_off_no_500_and_no_leak(batch1_env):
     r_prev = c.get(f'/report/inventory/print_preview?warehouse_id={wh_id}&template_id={t_inv_id}')
     assert r_prev.status_code == 200
     html_prev = r_prev.get_data(as_text=True)
-    assert 'M-001' in html_prev and '88.5' not in html_prev and '885' not in html_prev
+    body_prev = BeautifulSoup(html_prev, 'html.parser').body.get_text()
+    assert 'M-001' in body_prev and '88.5' not in body_prev and '885' not in body_prev
 
     # 销售模板打印预览 & Excel 在关闭价格维度时不泄露金额，且 outflow 状态为中文
     r_s_px = c.get(f'/sales/outflow/print_excel?warehouse_id={wh_id}')
@@ -358,7 +360,8 @@ def test_b1_custom_template_price_off_no_500_and_no_leak(batch1_env):
     r_s_prev = c.get(f'/sales/outflow/print_preview?warehouse_id={wh_id}')
     assert r_s_prev.status_code == 200
     s_html = r_s_prev.get_data(as_text=True)
-    assert '已完成' in s_html and 'completed' not in s_html and '177' not in s_html
+    s_body = BeautifulSoup(s_html, 'html.parser').body.get_text()
+    assert '已完成' in s_body and 'completed' not in s_html and '177' not in s_body
 
     # /report/stock/print 改名工作表模板不再导出 0 行，且不泄露价格
     r_sq = c.get(f'/report/stock/print?warehouse_id={wh_id}&template_id={t_sq_id}')

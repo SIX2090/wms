@@ -11,21 +11,22 @@ import pytest
 from tests.test_menu_document_regressions import menu_documents, soup
 
 
-@pytest.mark.parametrize('path, expected_title, menu_href', [
-    ('/in_order', '全部入库', '/report/view/in_detail'),
-    ('/in_order?type=product_in', '产品入库', '/in_order/add?type=product'),
-    ('/other_in_order', '其他入库', '/other_in_order/add'),
-    ('/out_order', '领料', '/out_order/add'),
-    ('/other_out_order', '其他出库', '/other_out_order/add'),
-    ('/after_sale_out', '售后出库', '/after_sale_out/add'),
+@pytest.mark.parametrize('path, expected_title, menu_href, expected_menu_label', [
+    ('/in_order', '全部入库', '/report/view/in_detail', '入库明细表'),
+    ('/in_order?type=product_in', '产品入库', '/in_order/add?type=product', '产品入库'),
+    ('/other_in_order', '其他入库', '/other_in_order/add', '其他入库'),
+    ('/out_order', '领料', '/out_order/add', '领料'),
+    ('/other_out_order', '其他出库', '/other_out_order/add', '其他出库'),
+    ('/after_sale_out', '售后出库', '/after_sale_out/add', '售后出库'),
 ])
-def test_hidden_document_lists_keep_their_normal_routes_and_menu_context(menu_documents, path, expected_title, menu_href):
+def test_hidden_document_lists_keep_their_normal_routes_and_menu_context(
+        menu_documents, path, expected_title, menu_href, expected_menu_label):
     clients, _ = menu_documents
     client = clients('warehouse')
     page = soup(client.get('/'))
     assert not page.select(f'#appSidebar a[href="{path}"]')
     menu_link = page.select_one(f'#appSidebar .module-menu a[href="{menu_href}"]')
-    assert menu_link and expected_title in menu_link.get_text(strip=True)
+    assert menu_link and expected_menu_label in menu_link.get_text(strip=True)
 
     listing = soup(client.get(path))
     assert expected_title in listing.title.get_text()

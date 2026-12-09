@@ -9,11 +9,17 @@ from tests.test_after_sale_entry_transport_runtime import function, run_node
 from tests.test_menu_document_regressions import menu_documents
 
 
-PURCHASE_TYPES = (
+PURCHASE_CARD_TYPES = (
     'purchase_order_execution',
+    'purchase_in_detail',
+    'actual_purchase_in_by_supplier',
+    'purchase_price_analysis',
+    'supplier_reconciliation',
+)
+PURCHASE_SECONDARY_TYPES = (
     'supplier_purchase_summary',
     'material_purchase_summary',
-    'purchase_price_analysis',
+    'actual_purchase_in_by_material',
 )
 
 
@@ -42,11 +48,24 @@ def test_purchase_report_cards_and_destinations_have_the_same_permission(role_ac
     assert '/report/view/inventory' in paths
 
     allowed = role in ('admin', 'warehouse', 'purchase', 'finance')
-    for name in PURCHASE_TYPES:
+    for name in PURCHASE_CARD_TYPES:
         preview = f'/report/view/{name}'
         export = f'/report/api/{name}'
         assert (preview in paths) == allowed
         assert (export in paths) == allowed
+        direct = client.get(preview)
+        assert direct.status_code == (200 if allowed else 302)
+        if not allowed:
+            assert urlsplit(direct.location).path == '/'
+            assert client.get(export, query_string={'export': 'excel'}).status_code == 403
+            assert client.get(f'/report/{name}/print_excel').status_code == 403
+            print_preview = client.get(f'/report/{name}/print_preview')
+            assert print_preview.status_code == 302 and urlsplit(print_preview.location).path == '/'
+    # 已收口次级视图不再在报表中心重复挂卡片，但直达路由/导出/打印的 RBAC 与主卡保持一致
+    for name in PURCHASE_SECONDARY_TYPES:
+        preview = f'/report/view/{name}'
+        export = f'/report/api/{name}'
+        assert preview not in paths
         direct = client.get(preview)
         assert direct.status_code == (200 if allowed else 302)
         if not allowed:

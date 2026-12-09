@@ -198,7 +198,7 @@ def test_a2_menu_dedup_report_view_switchers_and_csp_integrity():
     assert "report_type in ('warehouse_monthly', 'material_movement', 'summary')" in rv_html
     assert '按月汇总（含金额）' in rv_html
     assert '按任意日期（纯数量）' in rv_html
-    assert '按日出入库统计' in rv_html
+    assert '按日期汇总（普通出入库）' in rv_html
     assert "report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')" in rv_html
     assert "report_type in ('actual_purchase_in_by_supplier', 'actual_purchase_in_by_material')" in rv_html
     # 既有字面量锁保护
