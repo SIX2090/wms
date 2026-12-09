@@ -158,8 +158,8 @@ def compute_replenishment_metrics(
         else:
             suggestion_confidence = 0.5
     elif trend != 'stable' or (days_of_supply is not None and days_of_supply <= 7):
-        # 修正 30 天恒 0.3 全员标黄：30 天标准样本给 0.68，短周期(<20天)才触发待复核
-        suggestion_confidence = _r2(min(0.9, 0.45 + min(days, 60) / 60 * 0.45))
+        # 严格保持 AI-SUGG-CONF-001 折算公式：min(0.9, days/90*0.9)，样本不足60天标黄待复核
+        suggestion_confidence = _r2(min(0.9, days / 90 * 0.9))
     elif suggested_qty > epsilon:
         if safety_line > epsilon:
             gap_ratio = max(0.0, (safety_line - available_with_orders) / safety_line)

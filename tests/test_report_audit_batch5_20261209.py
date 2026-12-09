@@ -81,9 +81,22 @@ def test_compute_replenishment_metrics():
     assert shortage['suggested_qty'] == 230.0
     assert shortage['action_required'] is True
     assert shortage['trend'] == 'increasing'
-    # 30 天标准样本趋势建议不应再被 0.3 恒定标黄
-    assert shortage['suggestion_confidence'] >= 0.6
-    assert shortage['needs_review'] is False
+    # 严守 AI-SUGG-CONF-001 折算公式：30 天样本为 0.3（待复核），60 天样本为 0.6（不待复核）
+    assert shortage['suggestion_confidence'] == 0.3
+    assert shortage['needs_review'] is True
+    long_sample = compute_replenishment_metrics(
+        current_stock=100,
+        min_stock=80,
+        reorder_point=90,
+        max_stock=300,
+        outbound_qty=180,
+        days=60,
+        coverage_days=30,
+        recent_qty=60,
+        prior_qty=30,
+    )
+    assert long_sample['suggestion_confidence'] == 0.6
+    assert long_sample['needs_review'] is False
 
     # 3. 异常/负库存与零天数边界不崩溃
     neg = compute_replenishment_metrics(
@@ -318,13 +331,13 @@ def test_e2e_replenishment_and_health_unified_engine():
         w.db.session.flush()
 
         # 物料 A：一仓现存 100，销售占用 70，min_stock=50 -> 一仓净可用 30 < 50 必建议补货
-        mat_a = w.Material(code='B5-A', name='主料A', stock=100, min_stock=50, reorder_point=50, max_stock=200, price=10, unit_id=unit.id, category_id=cat.id, is_active=True)
+        mat_a = w.Material(code='B5-A', name='主料A', stock=100, min_stock=50, reorder_point=50, max_stock=200, price=10, unit_id=unit.id, category_id=cat.id, status='active')
         # 物料 B：刚入库的新货（近 5 天有 in 流水，无出库）-> 不应判呆滞
-        mat_b = w.Material(code='B5-B', name='新货B', stock=40, min_stock=5, reorder_point=10, max_stock=100, price=5, unit_id=unit.id, category_id=cat.id, is_active=True)
+        mat_b = w.Material(code='B5-B', name='新货B', stock=40, min_stock=5, reorder_point=10, max_stock=100, price=5, unit_id=unit.id, category_id=cat.id, status='active')
         # 物料 C：0 库存缺货物料 -> /api/ai/inventory_health 必须包含并判 critical
-        mat_c = w.Material(code='B5-C', name='断货C', stock=0, min_stock=20, reorder_point=20, max_stock=100, price=8, unit_id=unit.id, category_id=cat.id, is_active=True)
+        mat_c = w.Material(code='B5-C', name='断货C', stock=0, min_stock=20, reorder_point=20, max_stock=100, price=8, unit_id=unit.id, category_id=cat.id, status='active')
         # 物料 D：停用物料 -> 补货与健康度均须排除
-        mat_d = w.Material(code='B5-D', name='停用D', stock=0, min_stock=50, reorder_point=50, max_stock=100, price=8, unit_id=unit.id, category_id=cat.id, is_active=False)
+        mat_d = w.Material(code='B5-D', name='停用D', stock=0, min_stock=50, reorder_point=50, max_stock=100, price=8, unit_id=unit.id, category_id=cat.id, status='inactive')
         w.db.session.add_all([mat_a, mat_b, mat_c, mat_d])
         w.db.session.flush()
 
@@ -383,7 +396,7 @@ def test_e2e_supplier_eval_forecast_and_quality_fixes():
         w.db.session.add_all([admin, wh, unit, cat, sup])
         w.db.session.flush()
 
-        mat = w.Material(code='M-B5', name='轴承', stock=100, min_stock=10, price=10, unit_id=unit.id, category_id=cat.id, is_active=True)
+        mat = w.Material(code='M-B5', name='轴承', stock=100, min_stock=10, price=10, unit_id=unit.id, category_id=cat.id, status='active')
         w.db.session.add(mat)
         w.db.session.flush()
 

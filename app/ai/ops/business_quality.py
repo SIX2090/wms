@@ -403,10 +403,7 @@ def compare_versions(
     current_snapshot = compute_business_quality(current_samples, filter_=filter_, now=timestamp)
     baseline_snapshot = compute_business_quality(baseline_samples, filter_=filter_, now=timestamp)
 
-    try:
-        from app.services.ai_report_analytics import evaluate_quality_metric_regression
-    except ImportError:
-        from services.ai_report_analytics import evaluate_quality_metric_regression
+    from services.ai_report_analytics import evaluate_quality_metric_regression
 
     deltas: dict[str, float] = {}
     regressions: list[str] = []

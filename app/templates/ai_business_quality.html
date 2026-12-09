@@ -471,7 +471,7 @@ function renderVersionComparison(comparison) {
         const baseline = comparison.baseline_metrics[metric];
         const current = comparison.current_metrics[metric];
         const isRegression = comparison.regressions.includes(metric);
-        const hasSamples = (baseline.denominator || 0) > 0 && (current.denominator || 0) > 0;
+        const hasSamples = baseline.denominator !== 0 && current.denominator !== 0;
         const deltaStr = (delta * 100).toFixed(2);
         const isImprovement = hasSamples && (lowerBetterMetrics.has(metric) ? delta < 0 : delta > 0);
         const color = !hasSamples ? 'secondary' : (isRegression ? 'danger' : isImprovement ? 'success' : 'secondary');

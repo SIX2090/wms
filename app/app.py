@@ -11343,7 +11343,10 @@ def _ai_analysis_supplier(days=90, warehouse=None):
         .join(InOrder, InOrder.supplier_id == Supplier.id)
         .filter(
             InOrder.status == 'completed',
-            InOrder.business_type == '采购入库',
+            db.or_(
+                InOrder.business_type.is_(None),
+                InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
+            ),
             InOrder.date >= cutoff.date(),
         )
     )
@@ -11539,7 +11542,7 @@ def _ai_inventory_health_report(days=30, limit=200, risk_filter='all', warehouse
 
     # 仅统计启用物料（排除停用料干扰均分与风险计数）
     materials = Material.query.filter(
-        Material.is_active == True,
+        db.or_(Material.status.is_(None), Material.status != 'inactive'),
     ).options(
         joinedload(Material.unit),
         joinedload(Material.supplier),
@@ -21129,7 +21132,7 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
     include_prices = price_dimension_enabled()
 
     materials = Material.query.filter(
-        Material.is_active == True,
+        db.or_(Material.status.is_(None), Material.status != 'inactive'),
     ).options(
         joinedload(Material.unit),
         joinedload(Material.supplier),
@@ -37868,13 +37871,16 @@ def api_supplier_evaluation():
     evaluations = []
 
     for supplier in suppliers:
-        # 仅统计近 90 天已完成采购入库单（排除草稿、销售退货入库与其他入库）
+        # 仅统计近 90 天已完成采购入库单（排除草稿、产品入库、其他入库与销售退货入库；兼容历史空值与英文 purchase）
         recent_orders = InOrder.query.options(
             joinedload(InOrder.source_purchase_order),
             selectinload(InOrder.items),
         ).filter(
             InOrder.supplier_id == supplier.id,
-            InOrder.business_type == '采购入库',
+            db.or_(
+                InOrder.business_type.is_(None),
+                InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
+            ),
             InOrder.date >= ninety_days_ago,
             InOrder.status == 'completed',
         ).all()
@@ -37887,7 +37893,22 @@ def api_supplier_evaluation():
         days_span = (date.today() - min(order_dates)).days if order_dates else 30
         gross_amount = sum(float(o.total_amount or 0) for o in recent_orders)
 
+        # 单次批量查询该供应商近90天采购明细价格（消除 N+1 并按 material_id 去重算 CV 防平方加权）
+        hist_price_rows = InOrderItem.query.join(InOrder).filter(
+            InOrder.supplier_id == supplier.id,
+            db.or_(
+                InOrder.business_type.is_(None),
+                InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
+            ),
+            InOrder.status == 'completed',
+            InOrder.date >= ninety_days_ago,
+            InOrderItem.price > 0,
+        ).with_entities(InOrderItem.material_id, InOrderItem.price).all()
         material_price_groups = {}
+        for mid, unit_price in hist_price_rows:
+            if mid and unit_price and unit_price > 0:
+                material_price_groups.setdefault(mid, []).append(float(unit_price))
+
         material_ids = set()
         total_in_qty = 0.0
         on_time_count = 0
@@ -37903,8 +37924,6 @@ def api_supplier_evaluation():
                 if item.material_id:
                     material_ids.add(item.material_id)
                 total_in_qty += float(item.quantity or 0)
-                if item.price and item.price > 0 and item.material_id:
-                    material_price_groups.setdefault(item.material_id, []).append(float(item.price))
 
         ret_info = return_stats.get(supplier.id, {'amount': 0.0, 'qty': 0.0})
         metrics = compute_supplier_evaluation_metrics(
@@ -37927,9 +37946,9 @@ def api_supplier_evaluation():
             'phone': supplier.phone or '-',
             'order_count': order_count,
             'delivery_freq': metrics['delivery_freq'],
-            'gross_amount': metrics['gross_amount'] if include_prices else 0.0,
-            'return_amount': metrics['return_amount'] if include_prices else 0.0,
-            'total_amount': metrics['total_amount'] if include_prices else 0.0,
+            'gross_amount': metrics['gross_amount'],
+            'return_amount': metrics['return_amount'],
+            'total_amount': metrics['total_amount'],
             'return_rate': metrics['return_rate'],
             'on_time_rate': metrics['on_time_rate'],
             'material_count': len(material_ids),
@@ -37969,7 +37988,7 @@ def api_supplier_evaluation():
             'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考数据进行评估。',
             'summary': {
                 'total': len(evaluations),
-                'total_amount': round(sum(e['total_amount'] for e in evaluations), 2) if include_prices else 0.0,
+                'total_amount': round(sum(e['total_amount'] for e in evaluations), 2),
                 'price_unstable': len([e for e in evaluations if e['price_stability'] in ('波动', '剧烈波动')]),
             }
         })
@@ -38231,7 +38250,6 @@ def api_demand_forecast():
 
     # PC-P1-15：过滤停用物料并按编码稳定排序，汇总仓库级库存（A11/R2）
     materials_query = Material.query.filter(
-        Material.is_active == True,
         db.or_(Material.status.is_(None), Material.status != 'inactive'),
     )
     if category:

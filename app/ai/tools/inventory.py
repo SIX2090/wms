@@ -169,7 +169,7 @@ def all_warehouse_activity(days):
     stocks = get_all_warehouses_stock_quantities()
     for material in (
         Material.query
-        .filter(Material.is_active == True)
+        .filter(db.or_(Material.status.is_(None), Material.status != 'inactive'))
         .order_by(Material.id)
         .yield_per(500)
     ):
@@ -190,10 +190,7 @@ def inventory_health(days: int = 30, limit: int = 200) -> dict[str, Any]:
     Returns:
         包含 health_score / low_stock_count / negative_stock_count / slow_moving_count / materials 的字典
     """
-    try:
-        from app.services.ai_report_analytics import compute_portfolio_health_score
-    except ImportError:
-        from services.ai_report_analytics import compute_portfolio_health_score
+    from services.ai_report_analytics import compute_portfolio_health_score
 
     result = {
         'days': days,
