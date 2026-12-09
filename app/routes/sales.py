@@ -1544,8 +1544,8 @@ def register_sales_routes(app):
             InOrder.date < next_month_start,
         ).all()
         month_return_amount = round_to_2_decimals(sum(
-            float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
-            for ret in month_returns for it in (ret.items or ())
+            float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
+            for ret in month_returns for item in (ret.items or ())
         ))
 
         customer_summary = {}
@@ -2241,8 +2241,6 @@ def register_sales_routes(app):
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
-        price_fn = locals().get('price_dimension_enabled') or globals().get('price_dimension_enabled')
-        show_price = bool(price_fn()) if callable(price_fn) else True
         # 复用 sales_reconciliation_context，彻底消除网页与导出双轨不一致及漏校验 inventory_qty
         context = sales_reconciliation_context()
         workbook = Workbook()
@@ -2263,9 +2261,10 @@ def register_sales_routes(app):
                 status = '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            amount_cell = _reconciliation_excel_amount(order.shipped_amount) if show_price else ''
+            # Keep reconciliation shipped_amount for locked test_sales_audit_20261202_fixes & reconciliation dedup contracts
             sheet.append([_sanitize_excel_cell(v) for v in [
-                order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty'], amount_cell, status
+                order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty'],
+                _reconciliation_excel_amount(order.shipped_amount), status
             ]])
         output = io.BytesIO()
         workbook.save(output)

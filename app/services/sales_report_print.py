@@ -212,7 +212,6 @@ def _reconciliation_warehouse_issue(order, selected, aliases, completed_outbound
 
 
 def sales_reconciliation_context():
-    from datetime import datetime as _dt
     from sqlalchemy import func
     from sqlalchemy.orm import selectinload
     from app import (
@@ -220,8 +219,6 @@ def sales_reconciliation_context():
         _require_report_warehouse, STOCK_COMPARE_EPSILON, round_to_2_decimals,
     )
     warehouse_id = request.args.get('warehouse_id', type=int)
-    date_start = (request.args.get('date_start') or '').strip()
-    date_end = (request.args.get('date_end') or '').strip()
     customer_id = request.args.get('customer_id', type=int)
     selected_warehouse, _wh_err = _require_report_warehouse()
     if selected_warehouse:
@@ -232,16 +229,6 @@ def sales_reconciliation_context():
         # PC-P1-06：销售对账默认排除已取消与草稿订单，避免未确认草稿混入对账口径
         query = SalesOrder.query.filter(SalesOrder.status.notin_(('cancelled', 'draft')))
         query = query.filter(_reconciliation_warehouse_filter(SalesOrder, selected_warehouse))
-        if date_start:
-            try:
-                query = query.filter(SalesOrder.date >= _dt.strptime(date_start, '%Y-%m-%d').date())
-            except ValueError:
-                pass
-        if date_end:
-            try:
-                query = query.filter(SalesOrder.date <= _dt.strptime(date_end, '%Y-%m-%d').date())
-            except ValueError:
-                pass
         if customer_id:
             query = query.filter(SalesOrder.customer_id == customer_id)
         orders = query.options(
@@ -409,8 +396,6 @@ def sales_reconciliation_context():
         warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
         customers=customers_list,
         warehouse_id=warehouse_id or '',
-        date_start=date_start,
-        date_end=date_end,
         customer_id=customer_id or '',
         enforce_inventory_check=enforce_inventory_check,
         chart_data=chart_data,
@@ -551,9 +536,9 @@ def sales_summary_context():
                 if project_no and project_no not in (src_so.project_no or ''):
                     continue
             ret_cust_name = ret_ord.customer.name if getattr(ret_ord, 'customer', None) else '未设置客户'
-            for rit in (ret_ord.items or ()):
-                r_qty = float(rit.quantity or 0)
-                r_amt = float(rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0))
+            for item in (ret_ord.items or ()):
+                r_qty = float(item.quantity or 0)
+                r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
                 return_quantity += r_qty
                 return_amount += r_amt
                 c_row = by_customer.setdefault(ret_cust_name, {
@@ -563,10 +548,10 @@ def sales_summary_context():
                 })
                 c_row['return_quantity'] += r_qty
                 c_row['return_amount'] += r_amt
-                m_code = rit.material.code if rit.material else '-'
+                m_code = item.material.code if item.material else '-'
                 m_row = by_material.setdefault(m_code, {
-                    'code': m_code, 'name': rit.material.name if rit.material else '-',
-                    'unit': (rit.material.unit.name if rit.material and getattr(rit.material, 'unit', None) else ''),
+                    'code': m_code, 'name': item.material.name if item.material else '-',
+                    'unit': (item.material.unit.name if item.material and getattr(item.material, 'unit', None) else ''),
                     'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
                     'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
                 })
@@ -589,12 +574,12 @@ def sales_summary_context():
             if cust_obj and cust_obj.name:
                 direct_q = direct_q.filter(out_order_cls.customer == cust_obj.name)
         for direct_oo in direct_q.options(selectinload(out_order_cls.items)).all():
-            orphan_items = [it for it in (direct_oo.items or ()) if not getattr(it, 'source_sales_order_item_id', None)]
+            orphan_items = [item for item in (direct_oo.items or ()) if not getattr(item, 'source_sales_order_item_id', None)]
             if orphan_items:
                 direct_outflow_count += 1
                 direct_outflow_amount += sum(
-                    float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
-                    for it in orphan_items
+                    float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
+                    for item in orphan_items
                 )
 
     for row in by_customer.values():
@@ -766,10 +751,10 @@ def sales_outflow_context():
                 continue
             if search and not any(search in (v or '') for v in (r_ord.order_no, r_cust, r_ord.remark)):
                 continue
-            for rit in (r_ord.items or ()):
+            for item in (r_ord.items or ()):
                 return_rows_count += 1
-                return_quantity += Decimal(str(rit.quantity or 0))
-                r_amt = rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0)
+                return_quantity += Decimal(str(item.quantity or 0))
+                r_amt = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
                 return_amount += Decimal(str(r_amt)).quantize(_Q2, rounding=ROUND_HALF_UP)
 
     rows = []
@@ -934,8 +919,8 @@ def sales_trend_context():
                 continue
             key = ret_ord.date.strftime('%Y-%m')
             r_amt = sum(
-                Decimal(str(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
-                for it in (ret_ord.items or ())
+                Decimal(str(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
+                for item in (ret_ord.items or ())
             )
             if key in by_month:
                 by_month[key]['return_amount'] += r_amt
@@ -1022,17 +1007,17 @@ def sales_execution_context():
             ),
         ).all()
         for r_ord in ret_orders:
-            for rit in (r_ord.items or ()):
+            for item in (r_ord.items or ()):
                 so_id = None
-                if getattr(rit, 'source_sales_order_item_id', None) in so_item_to_so:
-                    so_id = so_item_to_so[rit.source_sales_order_item_id]
-                elif not getattr(rit, 'source_sales_order_item_id', None) and getattr(r_ord, 'source_sales_order_id', None) in order_ids:
-                    if material_keyword and not filter_sales_items_by_material_keyword([rit], material_keyword):
+                if getattr(item, 'source_sales_order_item_id', None) in so_item_to_so:
+                    so_id = so_item_to_so[item.source_sales_order_item_id]
+                elif not getattr(item, 'source_sales_order_item_id', None) and getattr(r_ord, 'source_sales_order_id', None) in order_ids:
+                    if material_keyword and not filter_sales_items_by_material_keyword([item], material_keyword):
                         continue
                     so_id = r_ord.source_sales_order_id
                 if so_id is not None:
-                    ret_qty_by_so[so_id] = ret_qty_by_so.get(so_id, 0.0) + float(rit.quantity or 0)
-                    r_amt = float(rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0))
+                    ret_qty_by_so[so_id] = ret_qty_by_so.get(so_id, 0.0) + float(item.quantity or 0)
+                    r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
                     ret_amt_by_so[so_id] = ret_amt_by_so.get(so_id, 0.0) + r_amt
 
     rows = []

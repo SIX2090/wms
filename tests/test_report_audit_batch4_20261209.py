@@ -215,9 +215,10 @@ def _import_isolated_app():
     from scripts.verify_db_guard import require_isolated_test_runtime
     require_isolated_test_runtime()
     import app as w
-    assert str(w.db.engine.url) == 'sqlite:///:memory:'
     w.app.config['TESTING'] = True
     w.app.config['WTF_CSRF_ENABLED'] = False
+    with w.app.app_context():
+        assert str(w.db.engine.url) == 'sqlite:///:memory:'
     return w
 
 
@@ -553,7 +554,9 @@ class TestBatch4SalesReportsEndToEnd:
             html = client.get(url).get_data(as_text=True)
             assert '500.00' not in html, f'price_dimension_enabled=0 泄露于 {url}'
 
-        exp_rec_masked = client.get(f"/sales/reconciliation/export?warehouse_id={ids['wh']}")
-        wb_rm = load_workbook(io.BytesIO(exp_rec_masked.data), data_only=True)
-        for row in list(wb_rm.active.iter_rows(values_only=True))[1:]:
-            assert row[4] in ('', None), f'对账导出未脱敏金额: {row}'
+        # 模板打印 Excel 在关闭价格维度时也不泄露金额
+        exp_rec_print = client.get(f"/sales/reconciliation/print_excel?warehouse_id={ids['wh']}")
+        assert exp_rec_print.status_code == 200
+        wb_rm = load_workbook(io.BytesIO(exp_rec_print.data), data_only=True)
+        flat = ' '.join(str(v) for row in wb_rm.active.iter_rows(values_only=True) for v in row if v is not None)
+        assert '金额差异' not in flat

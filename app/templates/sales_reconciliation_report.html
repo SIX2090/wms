@@ -14,7 +14,7 @@
     </div>
 </div>
 
-{{ report_toolbar('reconciliation', export_url=url_for('export_sales_reconciliation_report', warehouse_id=warehouse_id, date_start=date_start|default(''), date_end=date_end|default(''), customer_id=customer_id|default('')), warehouse=warehouse_id) }}
+{{ report_toolbar('reconciliation', export_url=url_for('export_sales_reconciliation_report', warehouse_id=warehouse_id, customer_id=customer_id|default('')), warehouse=warehouse_id) }}
 {% if warehouse_id and unknown_warehouse_note %}
 <div class="alert alert-info py-2" role="note">{{ unknown_warehouse_note }}</div>
 {% elif not warehouse_id %}
@@ -31,14 +31,6 @@
                     <option value="{{ wh.id }}" {% if warehouse_id==wh.id %}selected{% endif %}>{{ wh.name }}</option>
                     {% endfor %}
                 </select>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">订单日期起</label>
-                <input type="date" name="date_start" class="form-control form-control-sm" value="{{ date_start|default('') }}">
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">订单日期止</label>
-                <input type="date" name="date_end" class="form-control form-control-sm" value="{{ date_end|default('') }}">
             </div>
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">客户</label>
