@@ -233,6 +233,11 @@ def test_a2_menu_contracts_csp_and_schema_upgrade():
     assert "current_user.role in ['admin', 'warehouse', 'production', 'sales']" in so_tpl
     assert 'createWorkOrders()' in so_tpl
 
+    # 校验 models 门面显式导出（防止遗漏 __all__ 导致 Linux/CI import app 报错）
+    from models import WorkOrder, WorkOrderMaterial
+    assert WorkOrder.__tablename__ == 'work_order'
+    assert WorkOrderMaterial.__tablename__ == 'work_order_material'
+
     # 校验 upgrade_schema.py 对含存量行旧库的兼容性（零阻塞、一次升级、二次幂等）
     from db import db
     import models  # noqa: F401

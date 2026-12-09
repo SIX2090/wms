@@ -48,6 +48,8 @@ __all__ = [
     'SubcontractReceiveItem',
     'TransferOrder',
     'TransferOrderItem',
+    'WorkOrder',
+    'WorkOrderMaterial',
 ]
 
 
