@@ -33,7 +33,9 @@
                             <th>交货期限</th>
                             <th>发料进度</th>
                             <th>入库进度</th>
-                            <th>总金额</th>
+                            {% if include_prices|default(price_dimension_enabled) %}
+                            <th>已收加工费 / 计划参考货值</th>
+                            {% endif %}
                             <th>操作</th>
                         </tr>
                     </thead>
@@ -65,7 +67,12 @@
                                 <div>{{ material.code if material else '未知物料' }}：实收 {{ received|float|round(2) }} / 计划 {{ planned|float|round(2) }}</div>
                                 {% endfor %}
                             </td>
-                            <td class="text-end">¥{{ '%.2f'|format(item.order.total_amount or 0) }}</td>
+                            {% if include_prices|default(price_dimension_enabled) %}
+                            <td class="text-end">
+                                <div>加工费：¥{{ '%.2f'|format(item.completed_receive_fee|default(0)) }}</div>
+                                <small class="text-muted">计划参考：¥{{ '%.2f'|format(item.planned_ref_amount|default(item.order.total_amount or 0)) }}</small>
+                            </td>
+                            {% endif %}
                             <td>
                                 <a href="{{ url_for('subcontract_detail', id=item.order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
                                 {% if item.order.status == 'pending' %}
@@ -76,7 +83,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="10" class="text-center text-muted py-4">暂无委外加工进度记录</td></tr>
+                        <tr><td colspan="{{ 10 if include_prices|default(price_dimension_enabled) else 9 }}" class="text-center text-muted py-4">暂无委外加工进度记录</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
@@ -134,13 +141,15 @@
             </div>
         </div>
         
+        {% if include_prices|default(price_dimension_enabled) %}
         <div class="col-xl-3 col-md-6 mb-4">
             <div class="card border-left-info shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
-                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">总发料金额</div>
-                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ progress_data|sum(attribute='order.total_amount') or 0 }}</div>
+                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">已完成加工费合计</div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">¥{{ '%.2f'|format(total_receive_fee|default(0)) }}</div>
+                            <div class="small text-muted">计划委外参考货值：¥{{ '%.2f'|format(total_planned_ref_amount|default(0)) }}</div>
                         </div>
                         <div class="col-auto">
                             <i class="bi bi-currency-dollar fa-2x text-gray-300"></i>
@@ -149,6 +158,7 @@
                 </div>
             </div>
         </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

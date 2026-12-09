@@ -1780,6 +1780,8 @@ def register_out_order_routes(app):
                     return api_error(err or f'物料 {material_code} 库存不足')
             order.status = 'completed'
             sync_sales_order_shipment(order, quantity_sign=1)
+            from services.report_detail_summary import sync_purchase_orders_for_return_out_order
+            sync_purchase_orders_for_return_out_order(order)
             recalculate_order_total(order)
             audit_reason = '完成出库单'
             if force_submit:
@@ -1859,6 +1861,8 @@ def register_out_order_routes(app):
                     status='confirmed',
                 ).update({'status': 'reverted'}, synchronize_session=False)
             sync_sales_order_shipment(order, quantity_sign=-1)
+            from services.report_detail_summary import sync_purchase_orders_for_return_out_order
+            sync_purchase_orders_for_return_out_order(order)
             recalculate_order_total(order)
             stage_stock_document_snapshot(
                 order, deleting=False, operation='revert_out_order',
@@ -2171,6 +2175,8 @@ def register_out_order_routes(app):
                         raise ValueError(error_msg or f'物料 {item.material.code if item.material else ""} 库存不足')
                 order.status = 'completed'
                 sync_sales_order_shipment(order, quantity_sign=1)
+                from services.report_detail_summary import sync_purchase_orders_for_return_out_order
+                sync_purchase_orders_for_return_out_order(order)
                 recalculate_order_total(order)
                 # 每张单据独立 commit，保证单点失败仅回滚自身，不影响后续单据
                 stage_stock_document_snapshot(

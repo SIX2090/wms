@@ -6824,10 +6824,26 @@ def update_purchase_order_status(order):
     completed_by_item = {}
     item_ids = [item.id for item in items if item.id]
     if item_ids:
+        # 扣除已完成采购退货出库量，使全收后发生退货的采购单可自动回落至 partial/pending
+        returned_by_in_item = db.session.query(
+            OutOrderItem.source_in_order_item_id.label('in_item_id'),
+            func.coalesce(func.sum(OutOrderItem.quantity), 0).label('ret_qty'),
+        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
+            OutOrder.business_type == '采购退货出库',
+            OutOrder.status == 'completed',
+            OutOrderItem.source_in_order_item_id.isnot(None),
+        ).group_by(OutOrderItem.source_in_order_item_id).subquery()
+        net_in_qty = case(
+            (InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0) > 0,
+             InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0)),
+            else_=0,
+        )
         completed_rows = db.session.query(
             InOrderItem.source_purchase_order_item_id,
-            func.coalesce(func.sum(InOrderItem.quantity), 0),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
+            func.coalesce(func.sum(net_in_qty), 0),
+        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
+            returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
+        ).filter(
             InOrderItem.source_purchase_order_item_id.in_(item_ids),
             InOrder.status == 'completed',
         ).group_by(InOrderItem.source_purchase_order_item_id).all()
@@ -7284,7 +7300,7 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         )
     else:
         open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
-        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids)
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
             receipts.c.received_quantity, drafts.c.draft_quantity,
@@ -7325,7 +7341,7 @@ def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'part
         ).group_by(PurchaseOrderItem.material_id).all()
     else:
         open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
-        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids)
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
             receipts.c.received_quantity, drafts.c.draft_quantity,
@@ -7377,7 +7393,7 @@ def build_purchase_order_todo_summary():
     summary['pending_receipt_qty'] = 0
     if summary['pending_count'] + summary['partial_count']:
         open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
-        receipts = _purchase_completed_receipts_subquery(order_ids=open_orders)
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
         remaining = func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(receipts.c.received_quantity, 0)
         summary['pending_receipt_qty'] = float(db.session.query(
             func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0)
@@ -30650,6 +30666,8 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         if status not in ('', 'all', 'pending', 'completed'):
             raise ReportFilterError('单据状态无效，请重新选择状态')
         status = '' if status == 'all' else (status or 'completed')
+    elif report_type == 'requisition' and status == 'all':
+        status = ''
     warehouse_name = ''
     warehouse_code = ''
     if all_warehouses:
@@ -31314,6 +31332,7 @@ def _purchase_price_analysis_columns():
         {'field': 'material_code', 'title': '物料编码'},
         {'field': 'material_name', 'title': '物料名称'},
         {'field': 'spec', 'title': '规格型号'},
+        {'field': 'unit', 'title': '单位'},
         {'field': 'supplier', 'title': '供应商'},
         {'field': 'purchase_times', 'title': '采购次数'},
         {'field': 'quantity', 'title': '采购数量'},
@@ -32695,14 +32714,17 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             PurchaseOrderItem.purchase_order_id.label('order_id')).distinct().subquery()
         order_ids = select(allowed.c.order_id)
     if deduct_returns:
-        returned_by_in_item = select(
+        return_query = select(
             OutOrderItem.source_in_order_item_id.label('in_item_id'),
             func.sum(OutOrderItem.quantity).label('returned_quantity'),
         ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).where(
             OutOrder.business_type == '采购退货出库',
             OutOrder.status == 'completed',
             OutOrderItem.source_in_order_item_id.isnot(None),
-        ).group_by(OutOrderItem.source_in_order_item_id).cte()
+        )
+        if filters and filters.get('end_date'):
+            return_query = return_query.where(OutOrder.date <= filters['end_date'])
+        returned_by_in_item = return_query.group_by(OutOrderItem.source_in_order_item_id).cte()
         ret_col = func.coalesce(returned_by_in_item.c.returned_quantity, 0)
         net_in_qty = case(
             (InOrderItem.quantity - ret_col > 0, InOrderItem.quantity - ret_col),
@@ -32843,7 +32865,7 @@ def _purchase_execution_row(item, today_value, completed_quantity, returned_quan
     order_qty = _safe_float(item.quantity)
     received_qty = _safe_float(completed_quantity)
     returned_qty = _safe_float(returned_quantity)
-    remaining_qty = max(round_to_2_decimals(order_qty - received_qty), 0)
+    remaining_qty = 0 if order.status == 'closed' else max(round_to_2_decimals(order_qty - received_qty), 0)
     price = _safe_float(item.price)
     overdue_days = 0
     if order.expected_date and remaining_qty > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed') and order.expected_date < today_value:
@@ -32944,6 +32966,7 @@ def _build_supplier_purchase_summary_report(filters, exec_rows=None):
             'units': set(),
             'order_quantity': 0.0,
             'received_quantity': 0.0,
+            'returned_quantity': 0.0,
             'remaining_quantity': 0.0,
             'amount': 0.0,
             'received_amount': 0.0,
@@ -32958,6 +32981,7 @@ def _build_supplier_purchase_summary_report(filters, exec_rows=None):
         bucket['units'].add(row.get('unit') or '未设单位')
         bucket['order_quantity'] += _safe_float(row['order_quantity'])
         bucket['received_quantity'] += _safe_float(row['received_quantity'])
+        bucket['returned_quantity'] += _safe_float(row.get('returned_quantity'))
         bucket['remaining_quantity'] += _safe_float(row['remaining_quantity'])
         bucket['amount'] += _safe_float(row['amount'])
         bucket['received_amount'] += _safe_float(row['received_amount'])
@@ -32994,6 +33018,7 @@ def _build_material_purchase_summary_report(filters):
             'supplier_ids': set(),
             'order_quantity': 0.0,
             'received_quantity': 0.0,
+            'returned_quantity': 0.0,
             'remaining_quantity': 0.0,
             'amount': 0.0,
             'received_amount': 0.0,
@@ -33007,6 +33032,7 @@ def _build_material_purchase_summary_report(filters):
             bucket['supplier_ids'].add(row['supplier'])
         bucket['order_quantity'] += _safe_float(row['order_quantity'])
         bucket['received_quantity'] += _safe_float(row['received_quantity'])
+        bucket['returned_quantity'] += _safe_float(row.get('returned_quantity'))
         bucket['remaining_quantity'] += _safe_float(row['remaining_quantity'])
         bucket['amount'] += _safe_float(row['amount'])
         bucket['received_amount'] += _safe_float(row['received_amount'])
@@ -33026,10 +33052,13 @@ def _build_purchase_price_analysis_report(filters):
             'material_code': row['material_code'],
             'material_name': row['material_name'],
             'spec': row['spec'],
+            'unit': row.get('unit') or '',
             'supplier': row['supplier'] or '未指定供应商',
-            'purchase_times': 0,
+            'order_keys': set(),
             'quantity': 0.0,
             'amount': 0.0,
+            'priced_quantity': 0.0,
+            'priced_amount': 0.0,
             'min_price': None,
             'max_price': None,
             'last_price': 0.0,
@@ -33037,13 +33066,21 @@ def _build_purchase_price_analysis_report(filters):
             'last_order_no': '',
             'last_order_url': '',
         })
+        if not bucket['unit'] and row.get('unit'):
+            bucket['unit'] = row['unit']
         price = _safe_float(row['price'])
         quantity = _safe_float(row['order_quantity'])
-        bucket['purchase_times'] += 1
+        row_amount = _safe_float(row['amount'])
+        order_key = row.get('order_url') or row.get('order_no')
+        if order_key:
+            bucket['order_keys'].add(order_key)
         bucket['quantity'] += quantity
-        bucket['amount'] += _safe_float(row['amount'])
-        bucket['min_price'] = price if bucket['min_price'] is None else min(bucket['min_price'], price)
-        bucket['max_price'] = price if bucket['max_price'] is None else max(bucket['max_price'], price)
+        bucket['amount'] += row_amount
+        if price > 0:
+            bucket['priced_quantity'] += quantity
+            bucket['priced_amount'] += row_amount
+            bucket['min_price'] = price if bucket['min_price'] is None else min(bucket['min_price'], price)
+            bucket['max_price'] = price if bucket['max_price'] is None else max(bucket['max_price'], price)
         row_date = parse_date_value(row['date'])
         if row_date and (bucket['last_purchase_date'] is None or row_date > bucket['last_purchase_date']):
             bucket['last_purchase_date'] = row_date
@@ -33055,13 +33092,24 @@ def _build_purchase_price_analysis_report(filters):
     for bucket in rows_by_key.values():
         min_price = _safe_float(bucket['min_price'])
         max_price = _safe_float(bucket['max_price'])
+        priced_qty = bucket['priced_quantity']
         rows.append({
-            **bucket,
+            'material_code': bucket['material_code'],
+            'material_name': bucket['material_name'],
+            'spec': bucket['spec'],
+            'unit': bucket['unit'],
+            'supplier': bucket['supplier'],
+            'purchase_times': len(bucket['order_keys']),
+            'quantity': bucket['quantity'],
+            'amount': bucket['amount'],
+            'avg_price': round_to_2_decimals(bucket['priced_amount'] / priced_qty) if priced_qty else 0,
             'min_price': min_price,
             'max_price': max_price,
             'price_range': round_to_2_decimals(max_price - min_price),
-            'avg_price': round_to_2_decimals(bucket['amount'] / bucket['quantity']) if bucket['quantity'] else 0,
+            'last_price': bucket['last_price'],
             'last_purchase_date': bucket['last_purchase_date'].isoformat() if bucket.get('last_purchase_date') else '',
+            'last_order_no': bucket['last_order_no'],
+            'last_order_url': bucket['last_order_url'],
         })
     return rows
 
@@ -33260,11 +33308,15 @@ def _build_material_purchase_report(filters):
 
 def _build_purchase_price_report(filters):
     rows = _build_purchase_price_analysis_report(filters)
-    summary = {
+    unit_totals = {}
+    for row in rows:
+        unit_label = row.get('unit') or '未设单位'
+        unit_totals[unit_label] = unit_totals.get(unit_label, 0.0) + _safe_float(row['quantity'])
+    summary = _apply_mixed_unit_summary({
         'count': len(rows),
         'quantity': sum(row['quantity'] for row in rows),
         'amount': sum(row['amount'] for row in rows),
-    }
+    }, unit_totals)
     return _purchase_price_analysis_columns(), rows, summary
 
 def _subcontract_columns():
@@ -33417,6 +33469,12 @@ def _sql_paged_in_detail_report(filters):
         summary = {'count': total, 'quantity': 0, 'amount': 0}
     else:
         summary = _detail_unit_summary(base, InOrderItem)
+        from services.report_detail_summary import summarize_detail_by_business_type
+        bt_rows = base.with_entities(
+            InOrder.business_type, Unit.name, func.count(InOrderItem.id),
+            func.sum(InOrderItem.quantity), func.sum(InOrderItem.amount),
+        ).group_by(InOrder.business_type, Unit.id, Unit.name).all()
+        summary.update(summarize_detail_by_business_type(bt_rows))
         total = summary['count']
     query = _sql_order_by(
         base, _IN_DETAIL_SORT_MAP,
@@ -33445,6 +33503,9 @@ def _sql_paged_in_detail_report(filters):
         from services.report_print_preview import visible_report_data
         columns, rows = visible_report_data(columns, rows, include_prices=False)
         summary.pop('amount', None)
+        summary.pop('net_amount', None)
+        for bt_row in summary.get('by_business_type') or ():
+            bt_row.pop('amount', None)
     return columns, rows, summary, total
 
 
@@ -33470,6 +33531,12 @@ def _sql_paged_out_detail_report(filters, report_type='out_detail'):
         summary = {'count': total, 'quantity': 0, 'amount': 0}
     else:
         summary = _detail_unit_summary(base, OutOrderItem)
+        from services.report_detail_summary import summarize_detail_by_business_type
+        bt_rows = base.with_entities(
+            OutOrder.business_type, Unit.name, func.count(OutOrderItem.id),
+            func.sum(OutOrderItem.quantity), func.sum(OutOrderItem.amount),
+        ).group_by(OutOrder.business_type, Unit.id, Unit.name).all()
+        summary.update(summarize_detail_by_business_type(bt_rows))
         total = summary['count']
     query = _sql_order_by(
         base, _OUT_DETAIL_SORT_MAP,
@@ -33497,6 +33564,9 @@ def _sql_paged_out_detail_report(filters, report_type='out_detail'):
         from services.report_print_preview import visible_report_data
         columns, rows = visible_report_data(columns, rows, include_prices=False)
         summary.pop('amount', None)
+        summary.pop('net_amount', None)
+        for bt_row in summary.get('by_business_type') or ():
+            bt_row.pop('amount', None)
     return columns, rows, summary, total
 
 
@@ -33601,7 +33671,10 @@ def _sql_paged_purchase_execution_report(filters):
     received_quantity = func.coalesce(receipts.c.received_quantity, 0)
     returned_quantity = func.coalesce(receipts.c.returned_quantity, 0)
     remaining = PurchaseOrderItem.quantity - received_quantity
-    remaining_quantity = case((remaining > 0, remaining), else_=0)
+    remaining_quantity = case(
+        (db.and_(PurchaseOrder.status != 'closed', remaining > 0), remaining),
+        else_=0,
+    )
     base = _purchase_order_item_query(filters).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id)
     if filters.get('_skip_summary') and filters.get('_known_total') is not None:
         total = int(filters['_known_total'])
@@ -33630,11 +33703,22 @@ def _sql_paged_purchase_execution_report(filters):
             'quantity': sum(_safe_float(q) for _, _, q, _ in unit_rows),
             'amount': sum(_safe_float(a) for _, _, _, a in unit_rows),
         }, unit_totals)
+    today_value = date.today()
+    overdue_days_expr = case(
+        (db.and_(
+            PurchaseOrder.expected_date.isnot(None),
+            remaining_quantity > STOCK_COMPARE_EPSILON,
+            PurchaseOrder.status.notin_(('completed', 'closed')),
+            PurchaseOrder.expected_date < today_value,
+        ), func.julianday(today_value.isoformat()) - func.julianday(PurchaseOrder.expected_date)),
+        else_=0,
+    )
     sort_map = dict(_PURCHASE_EXECUTION_SORT_MAP, received_quantity=received_quantity,
                     returned_quantity=returned_quantity,
                     remaining_quantity=remaining_quantity,
                     received_amount=received_quantity * PurchaseOrderItem.price,
-                    remaining_amount=remaining_quantity * PurchaseOrderItem.price)
+                    remaining_amount=remaining_quantity * PurchaseOrderItem.price,
+                    overdue_days=overdue_days_expr)
     query = _sql_order_by(
         base, sort_map,
         filters.get('sort_field'), filters.get('sort_order'),
@@ -33652,7 +33736,6 @@ def _sql_paged_purchase_execution_report(filters):
         page_size = max(int(filters.get('page_size') or 20), 1)
         offset = (page - 1) * page_size
         items = query.offset(offset).limit(page_size).all() if offset < total else []
-    today_value = date.today()
     rows = []
     for item, rec_qty, ret_qty in items:
         row = _purchase_execution_row(item, today_value, rec_qty, ret_qty)
@@ -33773,6 +33856,7 @@ def _sql_paged_supplier_purchase_report(filters):
         PurchaseOrderItem.id.label('item_id'),
         PurchaseOrderItem.quantity.label('quantity'),
         func.coalesce(receipts.c.received_quantity, 0).label('received_quantity'),
+        func.coalesce(receipts.c.returned_quantity, 0).label('returned_quantity'),
         PurchaseOrderItem.price.label('price'),
         PurchaseOrderItem.amount.label('amount'),
         PurchaseOrder.id.label('order_id'),
@@ -33784,10 +33868,12 @@ def _sql_paged_supplier_purchase_report(filters):
         func.coalesce(func.nullif(Unit.name, ''), '未设单位').label('unit_name'),
     ).distinct().subquery()
 
-    # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0
+    # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0，已关闭单清零
     remaining_expr = case(
-        (sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
-         sub.c.quantity - sub.c.received_quantity),
+        (db.and_(
+            sub.c.order_status != 'closed',
+            sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
+        ), sub.c.quantity - sub.c.received_quantity),
         else_=0,
     )
     # 金额口径：明细金额为 0/NULL 时回退「数量 × 单价」（与 _purchase_execution_row 一致）
@@ -33833,6 +33919,7 @@ def _sql_paged_supplier_purchase_report(filters):
         func.count(func.distinct(sub.c.unit_name)).label('unit_count'),
         func.coalesce(func.sum(sub.c.quantity), 0).label('order_quantity'),
         func.coalesce(func.sum(sub.c.received_quantity), 0).label('received_quantity'),
+        func.coalesce(func.sum(sub.c.returned_quantity), 0).label('returned_quantity'),
         func.coalesce(func.sum(remaining_expr), 0).label('remaining_quantity'),
         func.coalesce(func.sum(amount_expr), 0).label('amount'),
         func.coalesce(func.sum(sub.c.received_quantity * sub.c.price), 0).label('received_amount'),
@@ -33861,6 +33948,7 @@ def _sql_paged_supplier_purchase_report(filters):
             'material_count': int(agg.material_count or 0),
             'order_quantity': order_quantity,
             'received_quantity': _safe_float(agg.received_quantity),
+            'returned_quantity': _safe_float(agg.returned_quantity),
             'remaining_quantity': round_to_2_decimals(_safe_float(agg.remaining_quantity)),
             'amount': amount,
             'received_amount': round_to_2_decimals(_safe_float(agg.received_amount)),
@@ -33922,9 +34010,11 @@ def _sql_paged_material_purchase_report(filters):
         PurchaseOrderItem.id.label('item_id'),
         PurchaseOrderItem.quantity.label('quantity'),
         func.coalesce(receipts.c.received_quantity, 0).label('received_quantity'),
+        func.coalesce(receipts.c.returned_quantity, 0).label('returned_quantity'),
         PurchaseOrderItem.price.label('price'),
         PurchaseOrderItem.amount.label('amount'),
         PurchaseOrder.id.label('order_id'),
+        PurchaseOrder.status.label('order_status'),
         func.coalesce(PurchaseOrder.order_no, '').label('order_no'),
         PurchaseOrder.date.label('order_date'),
         func.coalesce(Supplier.name, '').label('supplier_name'),
@@ -33935,10 +34025,12 @@ def _sql_paged_material_purchase_report(filters):
     ).distinct().subquery()
 
     group_key = (sub.c.material_code, sub.c.material_name, sub.c.material_spec)
-    # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0
+    # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0，已关闭单清零
     remaining_expr = case(
-        (sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
-         sub.c.quantity - sub.c.received_quantity),
+        (db.and_(
+            sub.c.order_status != 'closed',
+            sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
+        ), sub.c.quantity - sub.c.received_quantity),
         else_=0,
     )
     # 金额口径：明细金额为 0/NULL 时回退「数量 × 单价」（与 _purchase_execution_row 一致）
@@ -33980,6 +34072,7 @@ def _sql_paged_material_purchase_report(filters):
         func.count(func.distinct(sub.c.order_id)).label('order_count'),
         func.coalesce(func.sum(sub.c.quantity), 0).label('order_quantity'),
         func.coalesce(func.sum(sub.c.received_quantity), 0).label('received_quantity'),
+        func.coalesce(func.sum(sub.c.returned_quantity), 0).label('returned_quantity'),
         func.coalesce(func.sum(remaining_expr), 0).label('remaining_quantity'),
         func.coalesce(func.sum(amount_expr), 0).label('amount'),
         func.coalesce(func.sum(sub.c.received_quantity * sub.c.price), 0).label('received_amount'),
@@ -34044,6 +34137,7 @@ def _sql_paged_material_purchase_report(filters):
             'order_count': int(agg.order_count or 0),
             'order_quantity': order_quantity,
             'received_quantity': _safe_float(agg.received_quantity),
+            'returned_quantity': _safe_float(agg.returned_quantity),
             'remaining_quantity': round_to_2_decimals(_safe_float(agg.remaining_quantity)),
             'amount': amount,
             'received_amount': round_to_2_decimals(_safe_float(agg.received_amount)),
@@ -34085,13 +34179,15 @@ def _sql_paged_purchase_price_analysis_report(filters):
     sub = base.with_entities(
         PurchaseOrderItem.id.label('item_id'),
         PurchaseOrder.id.label('order_id'),
+        PurchaseOrder.status.label('order_status'),
         func.coalesce(PurchaseOrder.order_no, '').label('order_no'),
         PurchaseOrder.date.label('order_date'),
         func.coalesce(Supplier.name, '').label('supplier_name'),
         func.coalesce(Material.code, '').label('material_code'),
         func.coalesce(Material.name, '').label('material_name'),
         func.coalesce(Material.spec, '').label('material_spec'),
-        # price 列可空（默认 0）：与内存路径 _safe_float(row['price']) 一致按 0 处理
+        func.coalesce(Unit.name, '').label('unit_name'),
+        # price 列可空（默认 0）：统计价格极值/均价时排除 <= 0 的赠品或未定价行
         func.coalesce(PurchaseOrderItem.price, 0).label('price'),
         PurchaseOrderItem.quantity.label('quantity'),
         func.coalesce(PurchaseOrderItem.amount, 0).label('amount'),
@@ -34104,8 +34200,11 @@ def _sql_paged_purchase_price_analysis_report(filters):
         func.nullif(sub.c.amount, 0),
         sub.c.quantity * sub.c.price,
     )
+    positive_price_expr = case((sub.c.price > 0, sub.c.price), else_=None)
+    priced_qty_expr = case((sub.c.price > 0, sub.c.quantity), else_=0)
+    priced_amt_expr = case((sub.c.price > 0, amount_expr), else_=0)
 
-    # 汇总：SQL 全量聚合（R2 汇总 = 明细全集），不受分桶/分页/排序影响
+    # 汇总：SQL 全量聚合（R2 汇总 = 明细全集），不受分桶/分页/排序影响；并识别跨单位
     totals = db.session.query(
         func.coalesce(func.sum(sub.c.quantity), 0),
         func.coalesce(func.sum(amount_expr), 0),
@@ -34113,22 +34212,31 @@ def _sql_paged_purchase_price_analysis_report(filters):
     group_count = db.session.query(func.count()).select_from(
         db.session.query(*group_key).select_from(sub).distinct().subquery()
     ).scalar()
-    summary = {
+    unit_expr = func.coalesce(func.nullif(sub.c.unit_name, ''), '未设单位')
+    unit_rows = db.session.query(
+        unit_expr,
+        func.coalesce(func.sum(sub.c.quantity), 0),
+    ).select_from(sub).group_by(unit_expr).all()
+    unit_totals = {u or '未设单位': _safe_float(q) for u, q in unit_rows}
+    summary = _apply_mixed_unit_summary({
         'count': int(group_count or 0),
         'quantity': _safe_float(totals[0]),
         'amount': _safe_float(totals[1]),
-    }
+    }, unit_totals)
 
     aggregated = db.session.query(
         sub.c.material_code,
         sub.c.material_name,
         sub.c.material_spec,
         sub.c.supplier_name,
-        func.count().label('purchase_times'),
+        func.min(sub.c.unit_name).label('unit_name'),
+        func.count(func.distinct(sub.c.order_id)).label('purchase_times'),
         func.coalesce(func.sum(sub.c.quantity), 0).label('quantity'),
         func.coalesce(func.sum(amount_expr), 0).label('amount'),
-        func.min(sub.c.price).label('min_price'),
-        func.max(sub.c.price).label('max_price'),
+        func.coalesce(func.sum(priced_qty_expr), 0).label('priced_quantity'),
+        func.coalesce(func.sum(priced_amt_expr), 0).label('priced_amount'),
+        func.min(positive_price_expr).label('min_price'),
+        func.max(positive_price_expr).label('max_price'),
         func.max(sub.c.order_date).label('last_purchase_date'),
     ).select_from(sub).group_by(*group_key).all()
 
@@ -34182,17 +34290,20 @@ def _sql_paged_purchase_price_analysis_report(filters):
         max_price = _safe_float(agg.max_price)
         order_quantity = _safe_float(agg.quantity)
         amount = _safe_float(agg.amount)
+        priced_quantity = _safe_float(agg.priced_quantity)
+        priced_amount = _safe_float(agg.priced_amount)
         last_date = agg.last_purchase_date
         win_order_id, win_order_no, win_price = winner.get(item_id_by_group.get(key), (None, '', 0.0))
         all_rows.append({
             'material_code': agg.material_code,
             'material_name': agg.material_name,
             'spec': agg.material_spec,
+            'unit': agg.unit_name or '',
             'supplier': agg.supplier_name or '未指定供应商',
             'purchase_times': int(agg.purchase_times or 0),
             'quantity': order_quantity,
             'amount': amount,
-            'avg_price': round_to_2_decimals(amount / order_quantity) if order_quantity else 0,
+            'avg_price': round_to_2_decimals(priced_amount / priced_quantity) if priced_quantity else 0,
             'min_price': min_price,
             'max_price': max_price,
             'price_range': round_to_2_decimals(max_price - min_price),
@@ -34398,6 +34509,8 @@ def _sql_paged_subcontract_report(filters):
     if kw_clause is not None:
         issue_agg = issue_agg.filter(kw_clause)
     issue_source = issue_agg.filter(SubcontractIssue.status == 'completed')
+    if filters.get('end_date'):
+        issue_source = issue_source.filter(SubcontractIssue.date <= filters['end_date'])
     issue_agg = issue_source.group_by(SubcontractIssue.subcontract_order_id).subquery('sc_issue')
 
     # 收货：SubcontractReceiveItem.receive_id -> SubcontractReceive.subcontract_order_id
@@ -34410,6 +34523,8 @@ def _sql_paged_subcontract_report(filters):
     if kw_clause is not None:
         receive_agg = receive_agg.filter(kw_clause)
     receive_source = receive_agg.filter(SubcontractReceive.status == 'completed')
+    if filters.get('end_date'):
+        receive_source = receive_source.filter(SubcontractReceive.date <= filters['end_date'])
     receive_agg = receive_source.group_by(SubcontractReceive.subcontract_order_id).subquery('sc_receive')
 
     main = db.session.query(
@@ -34440,6 +34555,8 @@ def _sql_paged_subcontract_report(filters):
         main = main.filter(supplier_clause)
     if filters.get('status'):
         main = main.filter(SubcontractOrder.status == filters['status'])
+    else:
+        main = main.filter(SubcontractOrder.status != 'cancelled')
     if kw_clause is not None:
         # 任一表（需求/发料/收货）存在命中行即保留（与内存三集合联合判空一致）
         main = main.filter(db.or_(

@@ -207,22 +207,43 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_progress_page():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import SubcontractOrder, SubcontractItem, SubcontractReceive
+        from app import SubcontractOrder, SubcontractItem, SubcontractReceive, price_dimension_enabled
         orders = SubcontractOrder.query.options(
             joinedload(SubcontractOrder.supplier), selectinload(SubcontractOrder.issue_orders),
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material),
             selectinload(SubcontractOrder.receive_orders).selectinload(SubcontractReceive.items),
-        ).order_by(SubcontractOrder.created_at.desc()).all()
+        ).filter(SubcontractOrder.status != 'cancelled').order_by(SubcontractOrder.created_at.desc()).all()
+        include_prices = price_dimension_enabled()
         progress_data = []
+        total_receive_fee = 0.0
+        total_planned_ref_amount = 0.0
         for order in orders:
             balances = subcontract_receipt_balances(order)
             materials = {row.material_id: row.material for row in order.items}
+            completed_receive_fee = sum(
+                float(item.amount or 0)
+                for rec in (order.receive_orders or [])
+                if rec.status == 'completed'
+                for item in (rec.items or [])
+            )
+            planned_ref_amount = float(order.total_amount or 0)
+            total_receive_fee += completed_receive_fee
+            total_planned_ref_amount += planned_ref_amount
             progress_data.append({
-                'order': order, 'issue_count': sum(row.status == 'completed' for row in order.issue_orders),
+                'order': order,
+                'issue_count': sum(row.status == 'completed' for row in order.issue_orders),
                 'receive_count': sum(row.status == 'completed' for row in order.receive_orders),
                 'products': [(materials[mid], planned, received) for mid, (planned, received) in balances.items()],
+                'completed_receive_fee': round(completed_receive_fee, 2),
+                'planned_ref_amount': round(planned_ref_amount, 2),
             })
-        return render_template('subcontract_progress.html', progress_data=progress_data)
+        return render_template(
+            'subcontract_progress.html',
+            progress_data=progress_data,
+            include_prices=include_prices,
+            total_receive_fee=round(total_receive_fee, 2),
+            total_planned_ref_amount=round(total_planned_ref_amount, 2),
+        )
 
     @app.route('/subcontract/<int:id>')
     @login_required
