@@ -410,7 +410,7 @@ def sales_summary_context():
     from app import (
         Customer, Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
         SalesOrder, SalesOrderItem, Warehouse, _require_report_warehouse,
-        round_to_2_decimals, sales_status_label,
+        price_dimension_enabled, round_to_2_decimals, sales_status_label,
     )
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
@@ -420,6 +420,11 @@ def sales_summary_context():
     status = (request.args.get('status') or '').strip()
     shipment_status = (request.args.get('shipment_status') or '').strip()
     project_no = (request.args.get('project_no') or '').strip()
+    basis = (request.args.get('basis') or 'order').strip().lower()
+    if basis not in ('order', 'shipment'):
+        basis = 'order'
+    price_fn = locals().get('price_dimension_enabled') or globals().get('price_dimension_enabled')
+    show_price = bool(price_fn()) if callable(price_fn) else True
     warehouse_id = request.args.get('warehouse_id', type=int)
     warehouse = (request.args.get('warehouse') or '').strip()
     selected_warehouse, _wh_err = _require_report_warehouse()
@@ -500,15 +505,31 @@ def sales_summary_context():
             material_row['untaxed_amount'] += item.untaxed_amount or 0
             material_row['tax_amount'] += item.tax_amount or 0
 
-    # 批次 4：补充同期同仓已完成「销售退货入库」扣减与「无源直接销售出库」统计（兼容合成测试）
+    # 批次 4 + 子批 3：补充同期同仓已完成「销售退货入库」扣减与「无源直接销售出库」及实发净额口径统计（兼容合成测试）
     return_quantity = 0.0
     return_amount = 0.0
     direct_outflow_count = 0
     direct_outflow_amount = 0.0
+    shipment_summary = {
+        'by_customer': [], 'by_material': [], 'by_month': [],
+        'totals': {
+            'out_qty': 0.0, 'return_qty': 0.0, 'net_qty': 0.0, 'net_qty_text': '0',
+            'qty_by_unit': {}, 'mixed_units': False, 'units': [],
+            'mixed_currencies': False, 'currencies': [], 'amount_by_currency': {},
+            'out_order_count': 0, 'return_order_count': 0, 'direct_out_count': 0,
+            'cost_basis_note': '', 'out_amount': 0.0 if show_price else None,
+            'return_amount': 0.0 if show_price else None, 'net_amount': 0.0 if show_price else None,
+            'estimated_cost': 0.0 if show_price else None,
+            'estimated_gross_profit': 0.0 if show_price else None,
+            'net_amount_text': '¥0.00' if show_price else '',
+        },
+    }
     in_order_cls = locals().get('InOrder') or globals().get('InOrder')
     in_item_cls = locals().get('InOrderItem') or globals().get('InOrderItem')
     out_order_cls = locals().get('OutOrder') or globals().get('OutOrder')
     out_item_cls = locals().get('OutOrderItem') or globals().get('OutOrderItem')
+    ship_out_rows = []
+    ship_ret_rows = []
     if selected_warehouse and in_order_cls is not None and in_item_cls is not None and status != 'draft':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         ret_query = in_order_cls.query.filter(
@@ -527,8 +548,10 @@ def sales_summary_context():
         ).all()
         for ret_ord in ret_orders:
             # 按业务员或项目号筛选时，只纳入来源销售单符合过滤条件的退货
+            src_so = None
+            if getattr(ret_ord, 'source_sales_order_id', None):
+                src_so = db.session.get(SalesOrder, ret_ord.source_sales_order_id)
             if salesperson_id or project_no:
-                src_so = db.session.get(SalesOrder, ret_ord.source_sales_order_id) if getattr(ret_ord, 'source_sales_order_id', None) else None
                 if not src_so:
                     continue
                 if salesperson_id and src_so.salesperson_id != salesperson_id:
@@ -537,6 +560,9 @@ def sales_summary_context():
                     continue
             ret_cust_name = ret_ord.customer.name if getattr(ret_ord, 'customer', None) else '未设置客户'
             for item in (ret_ord.items or ()):
+                mat = item.material
+                if drill_material_id and item.material_id != drill_material_id:
+                    continue
                 r_qty = float(item.quantity or 0)
                 r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
                 return_quantity += r_qty
@@ -548,39 +574,110 @@ def sales_summary_context():
                 })
                 c_row['return_quantity'] += r_qty
                 c_row['return_amount'] += r_amt
-                m_code = item.material.code if item.material else '-'
+                m_code = mat.code if mat else '-'
+                m_unit = (mat.unit.name if mat and getattr(mat, 'unit', None) else '')
                 m_row = by_material.setdefault(m_code, {
-                    'code': m_code, 'name': item.material.name if item.material else '-',
-                    'unit': (item.material.unit.name if item.material and getattr(item.material, 'unit', None) else ''),
+                    'code': m_code, 'name': mat.name if mat else '-',
+                    'unit': m_unit,
                     'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
                     'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
                 })
                 m_row['return_quantity'] += r_qty
                 m_row['return_amount'] += r_amt
+                ship_ret_rows.append({
+                    'date': ret_ord.date.isoformat() if ret_ord.date else '',
+                    'order_no': ret_ord.order_no or '',
+                    'customer_id': getattr(ret_ord, 'customer_id', None),
+                    'customer_name': ret_cust_name,
+                    'material_id': item.material_id,
+                    'material_code': m_code,
+                    'material_name': mat.name if mat else '-',
+                    'unit': m_unit,
+                    'quantity': r_qty,
+                    'amount': r_amt,
+                    'currency': (getattr(src_so, 'currency', None) if src_so else None) or 'CNY',
+                    'ref_cost_price': float(getattr(mat, 'price', 0) or 0) if mat else 0.0,
+                    'is_direct': False,
+                })
 
-    if selected_warehouse and out_order_cls is not None and out_item_cls is not None and not salesperson_id and not project_no and status != 'draft':
+    if selected_warehouse and out_order_cls is not None and out_item_cls is not None and status != 'draft':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
-        direct_q = out_order_cls.query.filter(
+        out_q = out_order_cls.query.filter(
             out_order_cls.business_type == '销售出库',
             out_order_cls.status == 'completed',
             out_order_cls.date >= start,
             out_order_cls.date <= end,
-            out_order_cls.source_sales_order_id.is_(None),
         )
         if wh_tokens:
-            direct_q = direct_q.filter(out_order_cls.warehouse.in_(wh_tokens))
+            out_q = out_q.filter(out_order_cls.warehouse.in_(wh_tokens))
+        cust_filter_name = None
         if drill_customer_id:
             cust_obj = db.session.get(Customer, drill_customer_id)
-            if cust_obj and cust_obj.name:
-                direct_q = direct_q.filter(out_order_cls.customer == cust_obj.name)
-        for direct_oo in direct_q.options(selectinload(out_order_cls.items)).all():
-            orphan_items = [item for item in (direct_oo.items or ()) if not getattr(item, 'source_sales_order_item_id', None)]
-            if orphan_items:
-                direct_outflow_count += 1
-                direct_outflow_amount += sum(
-                    float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
-                    for item in orphan_items
-                )
+            cust_filter_name = cust_obj.name if cust_obj else None
+        all_out_orders = out_q.options(selectinload(out_order_cls.items).joinedload(out_item_cls.material)).all()
+        so_ids = {oo.source_sales_order_id for oo in all_out_orders if getattr(oo, 'source_sales_order_id', None)}
+        so_ids.update(
+            getattr(it, 'source_sales_order_item_id', None)
+            for oo in all_out_orders for it in (oo.items or ())
+            if getattr(it, 'source_sales_order_item_id', None)
+        )
+        so_item_map = {}
+        so_map = {}
+        if so_ids:
+            for soi in SalesOrderItem.query.filter(SalesOrderItem.id.in_(so_ids)).all():
+                so_item_map[soi.id] = soi
+                so_ids.add(soi.sales_order_id)
+            for so in SalesOrder.query.filter(SalesOrder.id.in_(so_ids)).options(joinedload(SalesOrder.customer)).all():
+                so_map[so.id] = so
+        cust_name_to_id = {c.name: c.id for c in Customer.query.all() if c.name}
+        for oo in all_out_orders:
+            hdr_so = so_map.get(getattr(oo, 'source_sales_order_id', None))
+            orphan_items = [it for it in (oo.items or ()) if not getattr(it, 'source_sales_order_item_id', None)]
+            if (not getattr(oo, 'source_sales_order_id', None)) and orphan_items and not salesperson_id and not project_no:
+                if not cust_filter_name or oo.customer == cust_filter_name:
+                    direct_outflow_count += 1
+                    direct_outflow_amount += sum(
+                        float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
+                        for it in orphan_items
+                    )
+            for item in (oo.items or ()):
+                if drill_material_id and item.material_id != drill_material_id:
+                    continue
+                src_soi = so_item_map.get(getattr(item, 'source_sales_order_item_id', None))
+                src_so = so_map.get(src_soi.sales_order_id) if src_soi else hdr_so
+                if salesperson_id and (not src_so or src_so.salesperson_id != salesperson_id):
+                    continue
+                if project_no and (not src_so or project_no not in (src_so.project_no or '')):
+                    continue
+                if drill_customer_id:
+                    cid = src_so.customer_id if src_so else cust_name_to_id.get(oo.customer or '')
+                    if cid != drill_customer_id and (not cust_filter_name or oo.customer != cust_filter_name):
+                        continue
+                mat = item.material
+                party_name = (oo.customer or (src_so.customer.name if src_so and src_so.customer else '') or '未设置客户')
+                party_id = (src_so.customer_id if src_so else cust_name_to_id.get(party_name))
+                qty = float(item.quantity or 0)
+                amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
+                ship_out_rows.append({
+                    'date': oo.date.isoformat() if oo.date else '',
+                    'order_no': oo.order_no or '',
+                    'customer_id': party_id,
+                    'customer_name': party_name,
+                    'material_id': item.material_id,
+                    'material_code': mat.code if mat else '-',
+                    'material_name': mat.name if mat else '-',
+                    'unit': (mat.unit.name if mat and getattr(mat, 'unit', None) else ''),
+                    'quantity': qty,
+                    'amount': amt,
+                    'currency': (getattr(src_so, 'currency', None) if src_so else None) or 'CNY',
+                    'ref_cost_price': float(getattr(mat, 'price', 0) or 0) if mat else 0.0,
+                    'is_direct': src_so is None and src_soi is None,
+                })
+        try:
+            from services.operations_reports import aggregate_sales_actual_shipment
+            shipment_summary = aggregate_sales_actual_shipment(ship_out_rows, ship_ret_rows, include_prices=show_price)
+        except ImportError:
+            pass
 
     for row in by_customer.values():
         row['return_quantity'] = round_to_2_decimals(row['return_quantity'])
@@ -656,6 +753,7 @@ def sales_summary_context():
         direct_outflow_count=direct_outflow_count, direct_outflow_amount=direct_outflow_amount,
         mixed_units=len(units) > 1, mixed_currencies=len(currencies) > 1,
         currencies=sorted(currencies), units=sorted(units),
+        basis=basis, shipment_summary=shipment_summary,
         status_label=sales_status_label, _drill_items_all=drill_items_all,
     )
 
@@ -1163,7 +1261,21 @@ def collect_sales_report_print(report_kind):
                         status=sales_status_label(order.status),
                         shipment_status=sales_shipment_status_label(order.shipment_status)))
         else:
-            rows = context['by_' + scope]
+            if context.get('basis') == 'shipment' and scope in ('customer', 'material'):
+                ship_rows = context['shipment_summary'].get('by_' + scope, [])
+                rows = []
+                for row in ship_rows:
+                    rows.append({
+                        'name': row.get('name', '-'),
+                        'code': row.get('code', '-'),
+                        'orders': row.get('out_count', 0),
+                        'quantity': row.get('net_qty') if row.get('net_qty') is not None else row.get('net_qty_text', '0'),
+                        'untaxed_amount': row.get('estimated_cost') or 0,
+                        'tax_amount': row.get('estimated_gross_profit') or 0,
+                        'amount': row.get('net_amount') or 0,
+                    })
+            else:
+                rows = context['by_' + scope]
     elif report_kind in ('execution', 'reconciliation'):
         rows = []
         for original in context['rows']:

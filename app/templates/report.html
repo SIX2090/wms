@@ -42,7 +42,7 @@
                        无默认仓库时禁用并提示——此前裸链接触发后端 400，浏览器下载 JSON 错误页。
                        批次1修正：库存台账须先选物料，禁用卡片直导；采购4表卡片导出改用 warehouse_id=0 与预览页公司全口径一致。 #}
                     {% set is_purchase_card = card.report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis', 'purchase_in_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'supplier_reconciliation') %}
-                    {% set is_all_warehouse_card = is_purchase_card or card.report_type in ('customer_reconciliation', 'all_outbound_detail') %}
+                    {% set is_all_warehouse_card = is_purchase_card or card.report_type in ('customer_reconciliation', 'all_outbound_detail', 'subcontract_fee_reconciliation', 'requisition_variance') %}
                     {% set is_purchase_order_card = card.report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
                     {% if card.report_type == 'ledger' %}
                     <button type="button" class="btn btn-primary flex-fill" disabled

@@ -1050,6 +1050,8 @@ _STATEMENT_PRINT_REPORT_TYPES = (
     'all_outbound_detail',
     'actual_purchase_in_by_supplier',
     'actual_purchase_in_by_material',
+    'subcontract_fee_reconciliation',
+    'requisition_variance',
 )
 
 
@@ -1064,7 +1066,7 @@ def _dynamic_report_template(report_type, template):
     if report_type in ('check', 'summary', 'requisition', 'subcontract'):
         return template.excel_template_path in {
             f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
-            for suffix in ('default', 'pallet_v2', 'units_v3')}
+            for suffix in ('default', 'pallet_v2', 'units_v3', 'v4_price', 'v4_quantity')}
     if report_type == 'inventory_turnover':
         return template.excel_template_path in {
             f'/static/uploads/print_templates/builtin_{target}_{variant}.xlsx'
@@ -1136,9 +1138,12 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
         filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('inventory', 'inventory_analysis') and not include_prices:
         filename = f'builtin_{target}_quantity.xlsx'
-    elif report_type in ('summary', 'requisition') and not include_prices:
+    elif report_type in ('check', 'requisition', 'subcontract'):
+        variant = 'v4_price' if any(col.get('type') == 'money' for col in columns) else 'v4_quantity'
+        filename = f'builtin_{target}_{variant}.xlsx'
+    elif report_type == 'summary' and not include_prices:
         filename = f'builtin_{target}_quantity.xlsx'
-    elif report_type in ('check', 'summary', 'requisition', 'subcontract'):
+    elif report_type == 'summary':
         filename = f'builtin_{target}_units_v3.xlsx'
     path = os.path.join(abs_dir, filename)
     if not os.path.exists(path):
@@ -1229,6 +1234,7 @@ def render_report_excel_print(report_type, title, columns, rows,
     total_qty = _report_print_quantity(rows) if report_type in (
         'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail',
         'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail',
+        'subcontract_fee_reconciliation',
     ) else None
     for ws in wb.worksheets:
         if not include_prices:

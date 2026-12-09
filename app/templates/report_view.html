@@ -24,11 +24,15 @@
             {% elif report_type == 'inventory_turnover' %}
             <div class="text-muted">按完整自然月统计。平均库存取期初、期末数量的平均值。周转率＝本期发出量÷平均库存，实际周转天数＝期间天数÷周转率。发出量含调拨出、调整减少等库存减少。差异为实际天数减标准天数，正数表示慢于标准。平均库存非正时周转率留空，无发出或平均库存非正时实际天数留空。{% if price_dimension_enabled %}期末库存金额按物料当前参考价估算。{% endif %}</div>
             {% elif report_type == 'subcontract' %}
-            <div class="text-muted">按委外订单的仓库和日期查询，默认不含已取消委外单，只累计已完成的发料和收货。</div>
+            <div class="text-muted">按委外订单的仓库和日期查询，默认不含已取消委外单，展示计划委外量、已完成发料、收货、报废/损耗、余料退回与已完成加工费。</div>
+            {% elif report_type == 'subcontract_fee_reconciliation' %}
+            <div class="text-muted">按委外厂商、期间与仓库（支持全部仓库/单仓）汇总已完成委外收货加工费与报废损耗，支持反提交自动冲减及单价金额开关脱敏。</div>
+            {% elif report_type == 'requisition_variance' %}
+            <div class="text-muted">按生产工单与物料对比多级 BOM 计划用量与已完成领料净领用（领料 − 生产退料），自动识别超领、节料与计划外领料，不改写物料成本。</div>
             {% elif report_type == 'summary' %}
             <div class="text-muted">按日期汇总普通入库单与普通出库单（不含独立工单领料、委外发料、售后出库与调拨）；全口径收发存请切换「按物料收发存」或查看「仓库月报」。</div>
             {% elif report_type == 'check' %}
-            <div class="text-muted">同一物料的卡板全部盘齐后显示净差异，账面数量只列一次。</div>
+            <div class="text-muted">同一物料的卡板全部盘齐后显示净差异，账面数量只列一次；同步纳入手机独立扫码盘点单（不含作废单）及关联库存调整单过账闭环状态。</div>
             {% elif report_type == 'supplier_reconciliation' %}
             <div class="text-muted">按供应商、期间与仓库汇总已完成采购入库（正数）与已完成采购退货（红字负数），支持导出与盖章打印核对；不同单位与币别分项统计。</div>
             {% elif report_type == 'customer_reconciliation' %}
@@ -143,7 +147,7 @@
             {# BUG-2026-08-02-014：报表仓库必填下拉框；采购订单类 4 表与出库/领料明细表支持显式全部仓库 #}
             {% set is_purchase_order_report = report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
             {% set is_purchase_in_detail = report_type == 'purchase_in_detail' %}
-            {% set is_all_warehouse_default = report_type in ('purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
+            {% set is_all_warehouse_default = report_type in ('purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance') %}
             {% set supports_all_warehouses = report_type in ('out_detail', 'requisition_detail', 'other_out_detail') %}
             <div class="col-md-3">
                 <label for="warehouse_id" class="form-label">{{ '入库仓库范围' if (is_purchase_order_report or is_purchase_in_detail) else '仓库' }} <span class="text-danger">*</span></label>
@@ -268,7 +272,7 @@
             {% endif %}
 
             {% if filters_config.material %}
-            {% set _extra_mat_id = report_type in ('purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
+            {% set _extra_mat_id = report_type in ('purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance') %}
             <div class="col-md-3">
                 <label for="material_code" class="form-label">物料搜索{% if report_type == 'ledger' %} <span class="text-danger">*</span>{% endif %}</label>
                 {# 统一走全局 quick-select（data-ks）：键盘导航 + 拼音/首字母匹配，大数据量远程搜索 #}
@@ -279,11 +283,18 @@
             {% endif %}
 
             {% if filters_config.supplier %}
-            {% set _has_ks_sup_id = report_type in ('in_detail', 'purchase_in_detail', 'supplier_reconciliation', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
+            {% set _has_ks_sup_id = report_type in ('in_detail', 'purchase_in_detail', 'supplier_reconciliation', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation') %}
             <div class="col-md-3">
                 <label for="supplier" class="form-label">供应商</label>
                 <input id="supplier" name="supplier" type="text" class="form-control" placeholder="输入供应商编码或名称" autocomplete="off" data-ks="supplier" data-ks-put="code"{% if _has_ks_sup_id %} data-ks-id="#detail_supplier_id"{% endif %}>
                 {% if _has_ks_sup_id %}<input type="hidden" id="detail_supplier_id" name="supplier_id">{% endif %}
+            </div>
+            {% endif %}
+
+            {% if filters_config.get('production_order') %}
+            <div class="col-md-3">
+                <label for="production_order" class="form-label">生产工单号</label>
+                <input id="production_order" name="production_order" type="text" class="form-control" placeholder="输入生产工单号关键字">
             </div>
             {% endif %}
 
@@ -471,7 +482,7 @@
             </div>
         </div>
     </div>
-    <div class="col-md-4" id="reportAmountCard"{% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition', 'inventory', 'inventory_analysis', 'summary', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') and not price_dimension_enabled %} hidden{% endif %}>
+    <div class="col-md-4" id="reportAmountCard"{% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition', 'inventory', 'inventory_analysis', 'summary', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation') and not price_dimension_enabled %} hidden{% endif %}>
         <div class="card border-0 shadow-sm summary-card">
             <div class="card-body">
                 <div class="summary-label">{{ summary_labels.amount }}</div>
@@ -532,7 +543,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if report_type in ('material_movement', 'warehouse_monthly', 'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
+{% if report_type in ('material_movement', 'warehouse_monthly', 'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance') %}
 <script src="{{ url_for('static', filename='js/material-movement-report.js') }}?v={{ STATIC_VERSION }}"></script>
 {% endif %}
 {% if report_type in ('warehouse_monthly', 'inventory_turnover') %}
@@ -748,7 +759,7 @@ printBtn.addEventListener('click', async () => {
         let truncated = false;
         const printContext = captureReportPrintContext();
         const params = printContext.params;
-        if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis', 'purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material'].includes(reportType)) params.set('web_print', '1');
+        if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis', 'purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance'].includes(reportType)) params.set('web_print', '1');
         do {
             params.set('page', String(page));
             params.set('page_size', '500');
@@ -1285,7 +1296,7 @@ async function loadData() {
         if (!response.ok || result.status !== 'success') {
             throw new Error(result.msg || '报表查询失败');
         }
-        const _statementReports = ['supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material'];
+        const _statementReports = ['supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance'];
         if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'].includes(reportType) || reportType === 'purchase_in_detail' || _statementReports.includes(reportType)) {
             const lastPage = result.total_pages || 1;
             if (currentPage > lastPage) {
@@ -1352,7 +1363,7 @@ function resetReportFilters() {
     const warehouse = filterForm.querySelector('#warehouse_id');
     const selectedWarehouse = warehouse ? warehouse.value : '';
     filterForm.reset();
-    if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material'].includes(reportType) || reportType === 'purchase_in_detail') filterForm.querySelectorAll('input[data-ks-id]').forEach(input => {
+    if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance'].includes(reportType) || reportType === 'purchase_in_detail') filterForm.querySelectorAll('input[data-ks-id]').forEach(input => {
         filterForm.querySelector(input.dataset.ksId).value = '';
     });
     ['start_date', 'end_date'].forEach(id => setReportDate(document.getElementById(id), ''));
@@ -1453,7 +1464,7 @@ if (reportType === 'ledger') {
     }
 }
 
-if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material'].includes(reportType) || reportType === 'purchase_in_detail') {
+if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance'].includes(reportType) || reportType === 'purchase_in_detail') {
     filterForm.querySelectorAll('input[data-ks-id]').forEach(input => {
         input.addEventListener('input', () => {
             filterForm.querySelector(input.dataset.ksId).value = '';

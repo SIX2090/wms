@@ -54,6 +54,8 @@ _RESTRICTED_REPORT_ROLES = {
     'actual_purchase_in_by_material': _PURCHASE_REPORT_ALLOWED_ROLES,
     'customer_reconciliation': frozenset({'admin', 'warehouse', 'finance', 'sales'}),
     'all_outbound_detail': frozenset({'admin', 'warehouse', 'finance'}),
+    'subcontract_fee_reconciliation': _PURCHASE_REPORT_ALLOWED_ROLES,
+    'requisition_variance': frozenset({'admin', 'warehouse', 'finance', 'production'}),
 }
 _NEW_STATEMENT_REPORTS = frozenset(_RESTRICTED_REPORT_ROLES)
 

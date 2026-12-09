@@ -2151,7 +2151,64 @@ def register_sales_routes(app):
             return jsonify({'status': 'error', 'msg': '日期格式不正确'}), 400
         # Reuse the page's applied customer/salesperson/status/project filters.
         # This legacy export remains a detail sheet, so material drill filters lines.
-        orders = sales_summary_context()['orders']
+        summary_ctx = sales_summary_context()
+        if summary_ctx.get('basis') == 'shipment':
+            ship = summary_ctx['shipment_summary']
+            from openpyxl import Workbook
+            try:
+                from utils import _sanitize_excel_cell
+            except ImportError:
+                def _sanitize_excel_cell(value):
+                    if isinstance(value, str) and value and value[0] in ('=', '+', '-', '@', '\t', '\r'):
+                        if value[0] in ('+', '-'):
+                            try:
+                                float(value)
+                                return value
+                            except ValueError:
+                                pass
+                        return "'" + value
+                    return value
+            workbook = Workbook()
+            sheets = (
+                ('按客户实发净额', 'by_customer', '客户', 'name', True),
+                ('按物料实发净额', 'by_material', '物料编码', 'code', True),
+                ('按月份实发净额', 'by_month', '月份', 'month', False),
+            )
+            for idx, (title_text, bucket_key, key_label, key_field, has_name) in enumerate(sheets):
+                sheet = workbook.active if idx == 0 else workbook.create_sheet(title=title_text)
+                sheet.title = title_text
+                headers = [key_label]
+                if bucket_key == 'by_material':
+                    headers.extend(['物料名称', '单位'])
+                headers.extend(['实发数量', '退货数量', '实发净量', '单位分项说明'])
+                if show_price:
+                    headers.extend(['实发金额', '退货金额', '实发净额', '发出参考成本(参考估值)', '参考毛利', '币别'])
+                sheet.append(headers)
+                for row in ship.get(bucket_key, []):
+                    vals = [row.get(key_field, '')]
+                    if bucket_key == 'by_material':
+                        vals.extend([row.get('name', ''), row.get('unit', '')])
+                    vals.extend([
+                        row.get('out_qty') if row.get('out_qty') is not None else '',
+                        row.get('return_qty') if row.get('return_qty') is not None else '',
+                        row.get('net_qty') if row.get('net_qty') is not None else '',
+                        row.get('net_qty_text', ''),
+                    ])
+                    if show_price:
+                        vals.extend([
+                            row.get('out_amount') if row.get('out_amount') is not None else '',
+                            row.get('return_amount') if row.get('return_amount') is not None else '',
+                            row.get('net_amount') if row.get('net_amount') is not None else '',
+                            row.get('estimated_cost') if row.get('estimated_cost') is not None else '',
+                            row.get('estimated_gross_profit') if row.get('estimated_gross_profit') is not None else '',
+                            ','.join(row.get('currencies') or []),
+                        ])
+                    sheet.append([_sanitize_excel_cell(v) for v in vals])
+            output = io.BytesIO()
+            workbook.save(output)
+            output.seek(0)
+            return send_file(output, download_name=f'sales_shipment_net_{start:%Y%m%d}_{end:%Y%m%d}.xlsx', as_attachment=True)
+        orders = summary_ctx['orders']
         material_code = (request.args.get('material_code') or '').strip()
         from openpyxl import Workbook
         try:

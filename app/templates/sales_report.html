@@ -6,8 +6,19 @@
 {% block content %}
 <div class="container-fluid py-3">
   <div class="d-flex justify-content-between align-items-center mb-3">
-    <div><h4 class="mb-0">销售报表</h4><div class="text-muted small">统计口径：销售订单含税金额；本页只读，可查询、导出和打印。</div></div>
+    <div>
+      <h4 class="mb-0">销售报表</h4>
+      <div class="text-muted small">
+        {% if basis|default('order') == 'shipment' %}
+        统计口径：实际发货净额（已完成销售出库 − 销售退货入库，含无源直接销售出库；发出成本为参考估值）；本页只读，可查询、导出和打印。
+        {% else %}
+        统计口径：销售订单含税金额；本页只读，可查询、导出和打印。
+        {% endif %}
+      </div>
+    </div>
     <div class="d-flex gap-2">
+      <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') != 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='order') }}">按订单接单</a>
+      <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') == 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='shipment') }}">按实发净额</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('sales_dashboard') }}">销售工作台</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('sales_order_list') }}">销售订单</a>
       <a class="btn btn-outline-info" href="{{ url_for('sales_outflow_report') }}">销售出库明细</a>
@@ -67,7 +78,13 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-md-6 d-flex gap-2 justify-content-end">
+      <div class="col-md-2"><label class="form-label small text-muted mb-1">统计口径</label>
+        <select class="form-select form-select-sm" name="basis">
+          <option value="order" {% if basis|default('order')!='shipment' %}selected{% endif %}>按销售订单接单</option>
+          <option value="shipment" {% if basis|default('order')=='shipment' %}selected{% endif %}>按实发净额（含无源）</option>
+        </select>
+      </div>
+      <div class="col-md-4 d-flex gap-2 justify-content-end">
         <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search"></i> 筛选</button>
 
         {% if drill_customer_id or drill_material_code or salesperson_id or status or shipment_status or project_no or warehouse_id %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_report') }}">清除筛选</a>{% endif %}
@@ -145,6 +162,100 @@
   </div>
   {% endif %}
 
+  {% if basis|default('order') == 'shipment' %}
+  {% set ship = shipment_summary|default({}) %}
+  {% set stot = ship.get('totals', {}) %}
+  {% if stot.get('mixed_currencies') or stot.get('mixed_units') %}
+  <div class="alert alert-warning py-2 small" role="note">
+    {% if stot.get('mixed_currencies') %}实发口径包含多币别（{{ (stot.get('currencies')|default([]))|join('、') }}）：{{ stot.get('net_amount_text', '') }}；{% endif %}
+    {% if stot.get('mixed_units') %}实发口径包含多计量单位：{{ stot.get('net_qty_text', '0') }}。{% endif %}
+  </div>
+  {% endif %}
+  <div class="row g-3 mb-3">
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">实发出库单</div><div class="fs-4">{{ stot.get('out_order_count', 0) }}</div><div class="small text-muted">无源直发 {{ stot.get('direct_out_count', 0) }} 单</div></div></div>
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">退货单 / 实发净量</div><div class="fs-5">{{ stot.get('return_order_count', 0) }} 单 / {{ stot.get('net_qty_text', '0') }}</div></div></div>
+    {% if show_price %}
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">实发金额</div><div class="fs-5">{{ ('¥ %.2f'|format(stot.get('out_amount'))) if stot.get('out_amount') is not none else '多币别分计' }}</div></div></div>
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">退货冲减</div><div class="fs-5 text-danger">{{ ('¥ %.2f'|format(stot.get('return_amount'))) if stot.get('return_amount') is not none else '多币别分计' }}</div></div></div>
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">实发净额</div><div class="fs-4 fw-bold">{{ ('¥ %.2f'|format(stot.get('net_amount'))) if stot.get('net_amount') is not none else stot.get('net_amount_text', '-') }}</div></div></div>
+    <div class="col-md-2"><div class="card card-body"><div class="text-muted">发出参考成本 <span class="badge bg-secondary-subtle text-secondary">参考估值</span></div><div class="fs-5">{{ ('¥ %.2f'|format(stot.get('estimated_cost'))) if stot.get('estimated_cost') is not none else '-' }}</div><div class="small text-muted">参考毛利 {{ ('¥ %.2f'|format(stot.get('estimated_gross_profit'))) if stot.get('estimated_gross_profit') is not none else '-' }}</div></div></div>
+    {% endif %}
+  </div>
+  <div class="row g-3 mb-3">
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-header">按客户实发净额汇总</div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0" id="salesShipmentCustomerTable">
+            <thead><tr><th>客户</th><th>净量</th>{% if show_price %}<th class="text-end">实发额</th><th class="text-end">退货</th><th class="text-end">实发净额</th>{% endif %}</tr></thead>
+            <tbody>
+              {% for row in ship.get('by_customer', []) %}
+              <tr>
+                <td>{{ row.name }}</td>
+                <td>{{ row.net_qty_text }}</td>
+                {% if show_price %}
+                <td class="text-end">{{ ('%.2f'|format(row.out_amount)) if row.out_amount is not none else '多币别' }}</td>
+                <td class="text-end text-danger">{{ ('%.2f'|format(row.return_amount)) if row.return_amount is not none else '多币别' }}</td>
+                <td class="text-end fw-semibold">{{ ('%.2f'|format(row.net_amount)) if row.net_amount is not none else '多币别' }}</td>
+                {% endif %}
+              </tr>
+              {% else %}
+              <tr><td colspan="{{ 5 if show_price else 2 }}" class="text-center text-muted">暂无实发记录</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-header">按物料实发净额汇总</div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0" id="salesShipmentMaterialTable">
+            <thead><tr><th>物料</th><th>净量</th>{% if show_price %}<th class="text-end">实发净额</th><th class="text-end">参考成本</th><th class="text-end">参考毛利</th>{% endif %}</tr></thead>
+            <tbody>
+              {% for row in ship.get('by_material', []) %}
+              <tr>
+                <td>{{ row.code }} {{ row.name }}</td>
+                <td>{{ row.net_qty_text }}</td>
+                {% if show_price %}
+                <td class="text-end fw-semibold">{{ ('%.2f'|format(row.net_amount)) if row.net_amount is not none else '多币别' }}</td>
+                <td class="text-end">{{ ('%.2f'|format(row.estimated_cost)) if row.estimated_cost is not none else '-' }}</td>
+                <td class="text-end">{{ ('%.2f'|format(row.estimated_gross_profit)) if row.estimated_gross_profit is not none else '-' }}</td>
+                {% endif %}
+              </tr>
+              {% else %}
+              <tr><td colspan="{{ 5 if show_price else 2 }}" class="text-center text-muted">暂无实发记录</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-header">按月份实发净额汇总</div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0" id="salesShipmentMonthTable">
+            <thead><tr><th>月份</th><th>出库/退货单</th><th>净量</th>{% if show_price %}<th class="text-end">实发净额</th>{% endif %}</tr></thead>
+            <tbody>
+              {% for row in ship.get('by_month', []) %}
+              <tr>
+                <td>{{ row.month }}</td>
+                <td>{{ row.out_count }} / {{ row.return_count }}</td>
+                <td>{{ row.net_qty_text }}</td>
+                {% if show_price %}<td class="text-end fw-semibold">{{ ('%.2f'|format(row.net_amount)) if row.net_amount is not none else '多币别' }}</td>{% endif %}
+              </tr>
+              {% else %}
+              <tr><td colspan="{{ 4 if show_price else 3 }}" class="text-center text-muted">暂无实发记录</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% else %}
   <div class="row g-3 mb-3">
     <div class="col-md-2"><div class="card card-body"><div class="text-muted">订单数</div><div class="fs-4">{{ total_orders }}</div></div></div>
     {% if show_price %}
@@ -251,6 +362,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 <script>
 function exportSalesReport() {

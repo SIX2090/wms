@@ -30229,7 +30229,7 @@ REPORT_DEFINITIONS = {
     },
     'check': {
         'title': '盘点报表',
-        'description': '查看盘点记录、实盘数量和差异。',
+        'description': '查看电脑盘点与手机独立扫码盘点记录、实盘差异、关联调整单及盈亏参考金额。',
         'icon': 'bi-clipboard-check',
         'accent': 'danger',
         'summary_labels': {
@@ -30300,7 +30300,7 @@ REPORT_DEFINITIONS = {
     },
     'subcontract': {
         'title': '委外加工报表',
-        'description': '查看委外加工单、发料和收货情况。',
+        'description': '查看委外加工计划、发料、合格收货、报废损耗、余料退回与已完成加工费。',
         'icon': 'bi-tools',
         'accent': 'info',
         'summary_labels': {
@@ -30321,9 +30321,32 @@ REPORT_DEFINITIONS = {
             'status': True,
         },
     },
+    'subcontract_fee_reconciliation': {
+        'title': '委外加工费对账单',
+        'description': '按委外商、仓库与期间汇总已完成委外收货的合格量、报废损耗与应付加工费（支持单价/金额开关与反提交冲减）。',
+        'icon': 'bi-receipt-cutoff',
+        'accent': 'primary',
+        'summary_labels': {
+            'count': '收货明细行',
+            'quantity': '合格收货量',
+            'amount': '应付加工费合计',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'money',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': True,
+            'customer': False,
+            'status': False,
+        },
+    },
     'requisition': {
         'title': '工单领料报表',
-        'description': '查看工单领料单和物料消耗情况。',
+        'description': '查看工单领料单、生产工单号、领料人、生产退料冲减与净领用情况。',
         'icon': 'bi-box-arrow-up',
         'accent': 'warning',
         'summary_labels': {
@@ -30341,6 +30364,29 @@ REPORT_DEFINITIONS = {
             'supplier': False,
             'customer': False,
             'status': True,
+        },
+    },
+    'requisition_variance': {
+        'title': '工单领退料与BOM超领分析',
+        'description': '按仓库与期间对比多级BOM计划用量与工单实际净领用（实领减生产退料），分析超领与节料差异（不改写物料成本）。',
+        'icon': 'bi-diagram-3',
+        'accent': 'warning',
+        'summary_labels': {
+            'count': '核销物料数',
+            'quantity': '实际净领用量',
+            'amount': '超领物料数',
+        },
+        'summary_types': {
+            'count': 'number',
+            'quantity': 'number',
+            'amount': 'number',
+        },
+        'filters': {
+            'date': True,
+            'material': True,
+            'supplier': False,
+            'customer': False,
+            'status': False,
         },
     },
     'purchase_order_execution': {
@@ -30592,7 +30638,9 @@ REPORT_TYPE_ORDER = [
     'ledger',
     'warehouse_monthly',
     'subcontract',
+    'subcontract_fee_reconciliation',
     'requisition',
+    'requisition_variance',
     'purchase_order_execution',
     'supplier_purchase_summary',
     'material_purchase_summary',
@@ -30973,15 +31021,17 @@ _OUT_DETAIL_REPORT_TYPES = frozenset({
     'other_out_detail',
 })
 
-# 子批 2（BUG-2026-12-09-007）：往来对账与全口径出库/实际采购入库新报表。
+# 子批 2/3：往来对账、出库汇总与委外/工单分析新报表。
 _STATEMENT_SUPPLIER_REPORT_TYPES = frozenset({
     'supplier_reconciliation',
     'actual_purchase_in_by_supplier',
     'actual_purchase_in_by_material',
+    'subcontract_fee_reconciliation',
 })
 _NEW_REPORT_TYPES = _STATEMENT_SUPPLIER_REPORT_TYPES | frozenset({
     'customer_reconciliation',
     'all_outbound_detail',
+    'requisition_variance',
 })
 
 
@@ -31042,13 +31092,15 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
             'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+            'subcontract', 'check',
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
     print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
     if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
-                                             'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount'):
+                                             'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount',
+                                             'fee_amount', 'diff_amount'):
         sort_field = ''
     raw_business_type = (request.args.get('business_type') or '').strip()
     # BUG-2026-08-18-004：入库明细报表此前硬编码只查"采购入库"，
@@ -31101,6 +31153,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'out_category': raw_out_category,
         'department_id': department_id,
         'picker': (request.args.get('picker') or '').strip(),
+        'production_order': (request.args.get('production_order') or '').strip(),
         'supplier_id': (selection_id('supplier_id', '供应商') if (inbound_detail or report_type in _STATEMENT_SUPPLIER_REPORT_TYPES) else
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
         'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation') else 0,
@@ -31568,6 +31621,7 @@ def _summary_columns():
 def _check_columns():
     return [
         {'field': 'date', 'title': '日期'},
+        {'field': 'source_label', 'title': '盘点来源'},
         {'field': 'check_no', 'title': '盘点单号', 'link_field': 'order_url'},
         {'field': 'material_code', 'title': '物料编码'},
         {'field': 'material_name', 'title': '物料名称'},
@@ -31577,6 +31631,9 @@ def _check_columns():
         {'field': 'system_stock', 'title': '系统库存'},
         {'field': 'actual_stock', 'title': '实盘库存'},
         {'field': 'difference', 'title': '差异数量'},
+        {'field': 'diff_amount', 'title': '差异参考金额', 'type': 'money'},
+        {'field': 'adjustment_no', 'title': '关联调整单号', 'link_field': 'adjustment_url'},
+        {'field': 'adjustment_status', 'title': '过账状态'},
         {'field': 'status', 'title': '状态', 'type': 'status'},
         {'field': 'operator', 'title': '操作人'},
         {'field': 'reason', 'title': '原因'},
@@ -32277,14 +32334,58 @@ def _collect_out_detail_rows(filters):
             rows.append(row)
     return rows
 
-def _check_row(item, book, difference):
+def _adjustment_status_label(adj, difference):
+    if adj is not None:
+        if adj.status == 'completed':
+            return '已过账'
+        if adj.status == 'pending':
+            return '草稿待过账'
+        if adj.status == 'cancelled':
+            return '已撤回'
+        return adj.status or ''
+    if difference is not None and abs(_safe_float(difference)) > STOCK_COMPARE_EPSILON:
+        return '未生成调整'
+    return '无需调整'
+
+
+def _check_adjustment_lookup(pc_ids, scan_ids):
+    """批量加载盘点单与独立扫码单关联的最新有效调整单，避免 N+1。"""
+    clauses = []
+    if pc_ids:
+        clauses.append(db.and_(AdjustmentOrder.source_type == 'check', AdjustmentOrder.source_id.in_(pc_ids)))
+    if scan_ids:
+        clauses.append(db.and_(AdjustmentOrder.source_type == 'check_scan', AdjustmentOrder.source_id.in_(scan_ids)))
+    if not clauses:
+        return {}
+    orders = (
+        AdjustmentOrder.query
+        .filter(db.or_(*clauses))
+        .order_by(AdjustmentOrder.id.desc())
+        .all()
+    )
+    mapping = {}
+    for adj in orders:
+        key = (adj.source_type, adj.source_id)
+        prev = mapping.get(key)
+        # 若同源存在已撤回单与有效单，优先保留未撤回的最新调整单
+        if prev is None or (prev.status == 'cancelled' and adj.status != 'cancelled'):
+            mapping[key] = adj
+    return mapping
+
+
+def _check_row(item, book, difference, adj=None):
     """盘点明细行映射（_collect_check_rows 与 SQL 分页 builder 共用，防两份映射漂移）。"""
     check_order = item.inventory_check
     material = item.material
     if material is None:
         return None
+    diff_amt = None
+    if difference is not None:
+        diff_amt = round(_safe_float(difference) * _safe_float(getattr(material, 'price', 0)), 2)
     return {
         'date': check_order.date.isoformat() if check_order.date else '',
+        'source_type': 'check',
+        'source_label': '电脑盘点',
         'check_no': check_order.check_no or '',
         'order_url': _report_detail_url('check_detail', check_order.id),
         'material_code': material.code or '',
@@ -32295,6 +32396,10 @@ def _check_row(item, book, difference):
         'system_stock': book,
         'actual_stock': _safe_float(item.actual_stock) if item.has_actual_count else None,
         'difference': difference,
+        'diff_amount': diff_amt,
+        'adjustment_no': adj.adjustment_no if adj is not None else '',
+        'adjustment_url': _report_detail_url('adjustment_detail', adj.id) if adj is not None else '',
+        'adjustment_status': _adjustment_status_label(adj, difference),
         'status': check_order.status or '',
         'operator': check_order.operator.username if check_order.operator else '',
         'reason': item.reason or '',
@@ -34112,29 +34217,295 @@ def _subcontract_columns():
         {'field': 'date', 'title': '日期'},
         {'field': 'supplier', 'title': '加工厂商'},
         {'field': 'status', 'title': '状态'},
+        {'field': 'plan_qty', 'title': '计划委外量'},
         {'field': 'issue_qty', 'title': '发料数量'},
         {'field': 'receive_qty', 'title': '收货数量'},
+        {'field': 'scrap_qty', 'title': '报废/损耗量'},
+        {'field': 'returned_qty', 'title': '余料退回量'},
+        {'field': 'fee_amount', 'title': '已完成加工费', 'type': 'money'},
         {'field': 'remark', 'title': '备注'},
     ]
+
 
 def _build_subcontract_report(filters):
     columns, rows, summary, _ = _sql_paged_subcontract_report(dict(filters, export='excel'))
     return columns, rows, summary
 
+
+def _subcontract_fee_rows(filters):
+    """委外加工费对账单只读行（仅已完成委外收货，支持反提交冲减与单价/金额开关）。"""
+    if not _statement_scope_ready(filters):
+        return []
+    query = (
+        SubcontractReceiveItem.query
+        .join(SubcontractReceive, SubcontractReceiveItem.receive_id == SubcontractReceive.id)
+        .outerjoin(SubcontractOrder, SubcontractReceive.subcontract_order_id == SubcontractOrder.id)
+        .join(Material, SubcontractReceiveItem.material_id == Material.id)
+        .outerjoin(Supplier, Supplier.id == func.coalesce(SubcontractReceive.supplier_id, SubcontractOrder.supplier_id))
+        .filter(
+            SubcontractReceive.status == 'completed',
+            db.or_(SubcontractOrder.id.is_(None), SubcontractOrder.status != 'cancelled'),
+        )
+    )
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(SubcontractReceive, filters)
+        if wh_clause is not None:
+            query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(SubcontractReceive.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(SubcontractReceive.date <= filters['end_date'])
+    if filters.get('supplier_id'):
+        query = query.filter(
+            func.coalesce(SubcontractReceive.supplier_id, SubcontractOrder.supplier_id) == filters['supplier_id']
+        )
+    sup_clause = _supplier_filter_clause(filters.get('supplier'))
+    if sup_clause is not None:
+        query = query.filter(sup_clause)
+    if filters.get('material_id'):
+        query = query.filter(SubcontractReceiveItem.material_id == filters['material_id'])
+    mat_clause = _material_filter_clause(filters.get('material_code'))
+    if mat_clause is not None:
+        query = query.filter(mat_clause)
+    items = (
+        query.options(
+            joinedload(SubcontractReceiveItem.receive).joinedload(SubcontractReceive.supplier),
+            joinedload(SubcontractReceiveItem.receive).joinedload(SubcontractReceive.subcontract_order).joinedload(SubcontractOrder.supplier),
+            joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
+            joinedload(SubcontractReceiveItem.unit),
+        )
+        .order_by(SubcontractReceive.date.desc(), SubcontractReceive.receive_no.desc(), SubcontractReceiveItem.id.desc())
+    )
+    rows = []
+    for item in _report_check_row_limit(items, REPORT_ROW_LIMIT, '委外加工费对账').all():
+        rec = item.receive
+        order = rec.subcontract_order if rec else None
+        mat = item.material
+        if rec is None or mat is None:
+            continue
+        supplier = rec.supplier or (order.supplier if order is not None else None)
+        unit_name = (item.unit.name if item.unit else '') or (mat.unit.name if mat.unit else '')
+        rows.append({
+            'date': rec.date.isoformat() if rec.date else '',
+            'receive_no': rec.receive_no or '',
+            'order_url': _report_detail_url('subcontract_receive_detail_fragment', rec.id),
+            'subcontract_no': order.order_no if order is not None else '',
+            'subcontract_url': _report_detail_url('subcontract_detail', order.id) if order is not None else '',
+            'supplier': supplier.name if supplier is not None else '',
+            'warehouse': rec.warehouse or '',
+            'material_code': mat.code or '',
+            'material_name': mat.name or '',
+            'spec': mat.spec or '',
+            'unit': unit_name,
+            'quantity': round_to_2_decimals(item.quantity or 0),
+            'scrap_quantity': round_to_2_decimals(item.scrap_quantity or 0),
+            'price': round(float(item.price or 0), 4),
+            'amount': round(float(item.amount or 0), 2),
+            'remark': item.remark or rec.remark or '',
+        })
+    return rows
+
+
+def _build_subcontract_fee_reconciliation_report(filters):
+    from services.operations_reports import subcontract_fee_columns, summarize_subcontract_fee_rows
+    include_prices = bool(filters.get('include_prices', True))
+    rows = _subcontract_fee_rows(filters)
+    summary = summarize_subcontract_fee_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(subcontract_fee_columns(), rows, include_prices)
+    return columns, rows, summary
+
+
 def _requisition_columns():
     return [
         {'field': 'req_no', 'title': '工单领料单号', 'link_field': 'order_url'},
         {'field': 'date', 'title': '日期'},
+        {'field': 'production_order', 'title': '生产工单号'},
         {'field': 'bom_no', 'title': 'BOM单号'},
+        {'field': 'picker', 'title': '领料人'},
         {'field': 'status', 'title': '状态'},
         {'field': 'quantity', 'title': '工单领料数量'},
+        {'field': 'return_quantity', 'title': '生产退料量'},
+        {'field': 'net_quantity', 'title': '净领用量'},
         {'field': 'amount', 'title': '工单领料金额', 'type': 'money'},
         {'field': 'operator', 'title': '操作人'},
         {'field': 'remark', 'title': '备注'},
     ]
 
+
 def _build_requisition_report(filters):
     columns, rows, summary, _ = _sql_paged_requisition_report(dict(filters, export='excel'))
+    return columns, rows, summary
+
+
+def _requisition_return_map(req_nos, filters, kw_clause=None):
+    """按精确领料单号前缀匹配汇总已完成「生产退料」入库数量（防 REQ-1 误吞 REQ-10）。"""
+    clean_nos = {no.strip() for no in (req_nos or ()) if no and no.strip()}
+    if not clean_nos:
+        return {}, {}
+    query = (
+        InOrderItem.query
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .filter(
+            InOrder.business_type == '其他入库',
+            InOrder.status == 'completed',
+            InOrder.purpose.like('生产退料：原领料单 %'),
+        )
+    )
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(InOrder, filters)
+        if wh_clause is not None:
+            query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(InOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InOrder.date <= filters['end_date'])
+    if filters.get('material_id'):
+        query = query.filter(InOrderItem.material_id == filters['material_id'])
+    if kw_clause is not None:
+        query = query.filter(kw_clause)
+    items = query.options(
+        joinedload(InOrderItem.in_order),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).all()
+
+    by_req_no = {}
+    by_material = {}
+    prefix = '生产退料：原领料单 '
+    for item in items:
+        purpose = (item.in_order.purpose or '').strip()
+        if not purpose.startswith(prefix):
+            continue
+        rest = purpose[len(prefix):].strip()
+        matched_no = rest.split()[0].split('/')[0].strip() if rest else ''
+        if matched_no not in clean_nos:
+            continue
+        qty = _safe_float(item.quantity)
+        by_req_no[matched_no] = round(by_req_no.get(matched_no, 0.0) + qty, 4)
+        mat = item.material
+        if mat is not None:
+            m_entry = by_material.setdefault(mat.id, {
+                'material_code': mat.code or '',
+                'material_name': mat.name or '',
+                'spec': mat.spec or '',
+                'unit': mat.unit.name if mat.unit else '',
+                'returned_qty': 0.0,
+            })
+            m_entry['returned_qty'] = round(m_entry['returned_qty'] + qty, 4)
+    return by_req_no, by_material
+
+
+def _build_requisition_variance_report(filters):
+    """《工单领退料与BOM超领分析》：对比多级 BOM 计划用量 vs 工单实际净领用。"""
+    from services.operations_reports import (
+        compute_requisition_variance, expand_bom_requirements, requisition_variance_columns,
+    )
+    columns = requisition_variance_columns()
+    if not _statement_scope_ready(filters):
+        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}
+
+    kw = (filters.get('material_code') or '').strip()
+    kw_clause = _material_filter_clause(kw)
+    po_kw = (filters.get('production_order') or '').strip()
+
+    req_query = ProductionRequisition.query.filter(ProductionRequisition.status == 'completed')
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(ProductionRequisition, filters)
+        if wh_clause is not None:
+            req_query = req_query.filter(wh_clause)
+    if filters.get('start_date'):
+        req_query = req_query.filter(ProductionRequisition.date >= filters['start_date'])
+    if filters.get('end_date'):
+        req_query = req_query.filter(ProductionRequisition.date <= filters['end_date'])
+    if po_kw:
+        req_query = req_query.filter(ProductionRequisition.production_order.icontains(po_kw, autoescape=True))
+    reqs = req_query.options(
+        selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
+        selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit),
+    ).all()
+    if not reqs:
+        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}
+
+    # 构建只读多级 BOM 树，绝不改写任何物料成本
+    bom_nodes = {}
+    for bom in BOM.query.filter(BOM.status == 'active').options(
+        selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+        selectinload(BOM.items).joinedload(BOMItem.unit),
+    ).all():
+        bom_nodes[bom.id] = {
+            'bom_no': bom.bom_no or '',
+            'product_code': bom.product_code or '',
+            'items': [
+                {
+                    'material_id': bi.material_id,
+                    'material_code': bi.material.code if bi.material else '',
+                    'material_name': bi.material.name if bi.material else '',
+                    'spec': bi.material.spec if bi.material else '',
+                    'unit': (bi.unit.name if bi.unit else '') or (bi.material.unit.name if bi.material and bi.material.unit else ''),
+                    'quantity': _safe_float(bi.quantity),
+                }
+                for bi in (bom.items or ())
+            ],
+        }
+    for bom in BOM.query.filter(BOM.status == 'active', BOM.parent_bom_id.isnot(None)).all():
+        parent_node = bom_nodes.get(bom.parent_bom_id)
+        if parent_node is not None:
+            for item_node in parent_node['items']:
+                if item_node['material_code'] and item_node['material_code'] == (bom.product_code or ''):
+                    item_node['child_bom_id'] = bom.id
+
+    planned_map = {}
+    issued_map = {}
+    seen_work_orders = set()
+    req_nos = []
+    for req in reqs:
+        req_nos.append(req.req_no)
+        # 同一生产工单号 + 同 BOM 分多次领料时，BOM 计划只计一次工单套数
+        if req.bom_id and req.bom_id in bom_nodes:
+            wo_key = ((req.production_order or '').strip() or f'__req__{req.id}', req.bom_id)
+            if wo_key not in seen_work_orders:
+                seen_work_orders.add(wo_key)
+                expanded = expand_bom_requirements(req.bom_id, bom_nodes, sets=1.0)
+                for mid, info in expanded['items'].items():
+                    if filters.get('material_id') and mid != filters['material_id']:
+                        continue
+                    entry = planned_map.setdefault(mid, {
+                        'material_code': info['material_code'],
+                        'material_name': info['material_name'],
+                        'spec': info['spec'],
+                        'unit': info['unit'],
+                        'planned_qty': 0.0,
+                    })
+                    entry['planned_qty'] = round(entry['planned_qty'] + info['planned_qty'], 4)
+        for item in (req.items or ()):
+            mat = item.material
+            if mat is None:
+                continue
+            if filters.get('material_id') and mat.id != filters['material_id']:
+                continue
+            entry = issued_map.setdefault(mat.id, {
+                'material_code': mat.code or '',
+                'material_name': mat.name or '',
+                'spec': mat.spec or '',
+                'unit': (item.unit.name if item.unit else '') or (mat.unit.name if mat.unit else ''),
+                'issued_qty': 0.0,
+            })
+            entry['issued_qty'] = round(entry['issued_qty'] + _safe_float(item.quantity), 4)
+
+    _, returned_map = _requisition_return_map(req_nos, filters, kw_clause=None)
+    if filters.get('material_id'):
+        returned_map = {k: v for k, v in returned_map.items() if k == filters['material_id']}
+    if kw:
+        tokens = [t.lower() for t in _keyword_tokens(kw)]
+        def _match_kw(row_dict):
+            blob = f"{row_dict.get('material_code', '')} {row_dict.get('material_name', '')} {row_dict.get('spec', '')}".lower()
+            return all(tok in blob for tok in tokens)
+        planned_map = {k: v for k, v in planned_map.items() if _match_kw(v)}
+        issued_map = {k: v for k, v in issued_map.items() if _match_kw(v)}
+        returned_map = {k: v for k, v in returned_map.items() if _match_kw(v)}
+
+    rows, summary = compute_requisition_variance(planned_map, issued_map, returned_map)
+    summary['amount'] = summary['over_count']
     return columns, rows, summary
 
 from services.report_material_category import parse_report_category, report_category_clause
@@ -34171,7 +34542,9 @@ REPORT_BUILDERS = {
     'material_purchase_summary': _build_material_purchase_report,
     'purchase_price_analysis': _build_purchase_price_report,
     'subcontract': _build_subcontract_report,
+    'subcontract_fee_reconciliation': _build_subcontract_fee_reconciliation_report,
     'requisition': _build_requisition_report,
+    'requisition_variance': _build_requisition_variance_report,
 }
 
 # BUG-2026-09-07-004：明细类报表 SQL 分页下沉。
@@ -34617,26 +34990,195 @@ _PURCHASE_EXECUTION_SORT_MAP = {
 }
 
 
+def _independent_check_scan_rows(filters):
+    """查询未挂钩电脑盘点批次的独立手机扫码盘点行（排除 void 作废单），附关联调整单。"""
+    query = (
+        InventoryCheckScanItem.query
+        .join(InventoryCheckScan, InventoryCheckScanItem.check_scan_id == InventoryCheckScan.id)
+        .join(Material, InventoryCheckScanItem.material_id == Material.id)
+        .outerjoin(User, InventoryCheckScan.operator_id == User.id)
+        .outerjoin(Unit, Material.unit_id == Unit.id)
+        .filter(InventoryCheckScan.check_id.is_(None), InventoryCheckScan.status != 'void')
+    )
+    wh_clause = _document_warehouse_scope(InventoryCheckScan, filters)
+    if wh_clause is not None:
+        query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(InventoryCheckScan.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InventoryCheckScan.date <= filters['end_date'])
+    if filters.get('status'):
+        query = query.filter(InventoryCheckScan.status == filters['status'])
+    mat_clause = _material_filter_clause(filters.get('material_code'))
+    if mat_clause is not None:
+        query = query.filter(mat_clause)
+    items = query.options(
+        joinedload(InventoryCheckScanItem.check_scan).joinedload(InventoryCheckScan.operator),
+        joinedload(InventoryCheckScanItem.material).joinedload(Material.unit),
+    ).order_by(InventoryCheckScan.date.desc(), InventoryCheckScan.check_no.desc(), InventoryCheckScanItem.id.desc()).all()
+    if not items:
+        return []
+    scan_ids = sorted({it.check_scan_id for it in items if it.check_scan_id})
+    adj_map = _check_adjustment_lookup([], scan_ids)
+    rows = []
+    for item in items:
+        scan = item.check_scan
+        mat = item.material
+        if scan is None or mat is None:
+            continue
+        adj = adj_map.get(('check_scan', scan.id))
+        book = round_to_2_decimals(_safe_float(item.system_stock))
+        actual = round_to_2_decimals(_safe_float(item.actual_stock))
+        diff = round_to_2_decimals(_safe_float(item.difference))
+        rows.append({
+            'date': scan.date.isoformat() if scan.date else '',
+            'source_type': 'check_scan',
+            'source_label': '手机扫码盘点',
+            'check_no': scan.check_no or '',
+            'order_url': '',
+            'material_code': mat.code or '',
+            'material_name': mat.name or '',
+            'spec': mat.spec or '',
+            'unit': mat.unit.name if mat.unit else '',
+            'area': item.area or '',
+            'system_stock': book,
+            'actual_stock': actual,
+            'difference': diff,
+            'diff_amount': round(diff * _safe_float(getattr(mat, 'price', 0)), 2),
+            'adjustment_no': adj.adjustment_no if adj is not None else '',
+            'adjustment_url': _report_detail_url('adjustment_detail', adj.id) if adj is not None else '',
+            'adjustment_status': _adjustment_status_label(adj, diff),
+            'status': scan.status or '',
+            'operator': scan.operator.username if scan.operator else '',
+            'reason': scan.remark or '手机独立扫码盘点',
+        })
+    return rows
+
+
 def _sql_paged_check_report(filters):
-    """盘点明细 SQL 分页 builder（BUG-2026-09-07-011）：返回 (columns, rows, summary, total)。"""
+    """盘点明细 SQL 分页 builder（BUG-2026-09-07-011 / 子批 3 闭环增强）：返回 (columns, rows, summary, total)。"""
+    from services.operations_reports import summarize_stocktake_rows
+    from services.report_quantity_units import format_quantities
     from services.stocktake import stocktake_report_totals
 
+    include_prices = bool(filters.get('include_prices', True))
     columns = _check_columns()
     # AGENTS.md 报表仓库必填，无仓库不返回数据
     if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+        cols_out, _ = _hide_report_prices(columns, [], include_prices)
+        return cols_out, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+
+    scan_rows = _independent_check_scan_rows(filters)
     base = _filtered_check_query(filters)
-    total = base.count()
+    pc_total = base.count()
+    total = pc_total + len(scan_rows)
+    if total == 0:
+        cols_out, _ = _hide_report_prices(columns, [], include_prices)
+        return cols_out, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+
+    if not scan_rows:
+        per_material = stocktake_report_totals(base).subquery()
+        groups = db.session.query(Unit.name, func.sum(per_material.c.actual), func.sum(func.abs(per_material.c.net)),
+            func.count(per_material.c.first_id) - func.count(per_material.c.net)).select_from(per_material).join(
+            Material, Material.id == per_material.c.material_id).outerjoin(Unit, Unit.id == Material.unit_id).group_by(Unit.name).all()
+        counted = {unit or '未设单位': _safe_float(actual) for unit, actual, _, _ in groups}
+        variances = {unit or '未设单位': _safe_float(net) for unit, _, net, _ in groups if net is not None}
+        pending = sum(row[3] for row in groups)
+        summary = {
+            'count': total,
+            'quantity': next(iter(counted.values()), 0) if len(counted) <= 1 else None,
+            'amount': next(iter(variances.values()), None if pending else 0) if len(variances) <= 1 else None,
+        }
+        if counted:
+            summary['quantity_text'] = format_quantities(counted)
+        if variances:
+            summary['amount_text'] = format_quantities(variances)
+        if pending:
+            summary['uncounted_groups'] = pending
+        base_q = base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id).add_columns(
+            per_material.c.book, per_material.c.net)
+
+        # 全集轻量化摘要（零 N+1）算盈亏闭环与参考金额
+        all_pc_meta = base_q.with_entities(
+            InventoryCheckItem.inventory_check_id,
+            per_material.c.net,
+            Material.price,
+            Unit.name,
+        ).all()
+        all_pc_ids = sorted({row[0] for row in all_pc_meta if row[0]})
+        all_adj_map = _check_adjustment_lookup(all_pc_ids, [])
+        summary_rows = [
+            {
+                'source_type': 'check',
+                'unit': u_name or '',
+                'difference': d_val,
+                'diff_amount': round(_safe_float(d_val) * _safe_float(m_price), 2) if d_val is not None else None,
+                'adjustment_status': _adjustment_status_label(all_adj_map.get(('check', cid)), d_val),
+            }
+            for cid, d_val, m_price, u_name in all_pc_meta
+        ]
+        summary.update(summarize_stocktake_rows(summary_rows, include_prices))
+
+        sort_map = dict(_CHECK_SORT_MAP, area=InventoryCheckItem.area, system_stock=per_material.c.book,
+                        difference=per_material.c.net)
+        query = _sql_order_by(
+            base_q, sort_map,
+            filters.get('sort_field'), filters.get('sort_order'),
+            (InventoryCheck.date.desc(), InventoryCheck.check_no.desc(), InventoryCheckItem.id.desc()),
+            InventoryCheckItem.id,
+        ).options(
+            joinedload(InventoryCheckItem.inventory_check).joinedload(InventoryCheck.operator),
+            joinedload(InventoryCheckItem.material).joinedload(Material.unit),
+        )
+        if filters.get('export') == 'excel':
+            items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '盘点明细导出').all()
+        else:
+            page = max(int(filters.get('page') or 1), 1)
+            page_size = max(int(filters.get('page_size') or 20), 1)
+            items = query.offset((page - 1) * page_size).limit(page_size).all()
+        page_pc_ids = sorted({it.inventory_check_id for it, _, _ in items if it.inventory_check_id})
+        page_adj_map = all_adj_map if page_pc_ids == all_pc_ids else _check_adjustment_lookup(page_pc_ids, [])
+        rows = []
+        for item, book, difference in items:
+            row = _check_row(item, book, difference, adj=page_adj_map.get(('check', item.inventory_check_id)))
+            if row is not None:
+                rows.append(row)
+        cols_out, rows = _hide_report_prices(columns, rows, include_prices)
+        return cols_out, rows, summary, total
+
+    # 存在独立手机扫码盘点单时：统一归并电脑盘点与独立扫码盘点，完整汇总并一致排序分页
     per_material = stocktake_report_totals(base).subquery()
-    from services.report_quantity_units import format_quantities
-    groups = db.session.query(Unit.name, func.sum(per_material.c.actual), func.sum(func.abs(per_material.c.net)),
-        func.count(per_material.c.first_id) - func.count(per_material.c.net)).select_from(per_material).join(
-        Material, Material.id == per_material.c.material_id).outerjoin(Unit, Unit.id == Material.unit_id).group_by(Unit.name).all()
-    counted = {unit or '未设单位': _safe_float(actual) for unit, actual, _, _ in groups}
-    variances = {unit or '未设单位': _safe_float(net) for unit, _, net, _ in groups if net is not None}
-    pending = sum(row[3] for row in groups)
+    pc_items = (
+        base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id)
+        .add_columns(per_material.c.book, per_material.c.net)
+        .options(
+            joinedload(InventoryCheckItem.inventory_check).joinedload(InventoryCheck.operator),
+            joinedload(InventoryCheckItem.material).joinedload(Material.unit),
+        )
+        .all()
+    )
+    pc_ids = sorted({it.inventory_check_id for it, _, _ in pc_items if it.inventory_check_id})
+    pc_adj_map = _check_adjustment_lookup(pc_ids, [])
+    all_rows = []
+    for item, book, difference in pc_items:
+        row = _check_row(item, book, difference, adj=pc_adj_map.get(('check', item.inventory_check_id)))
+        if row is not None:
+            all_rows.append(row)
+    all_rows.extend(scan_rows)
+
+    counted = {}
+    variances = {}
+    pending = 0
+    for r in all_rows:
+        u_key = (r.get('unit') or '').strip() or '未设单位'
+        if r.get('actual_stock') is not None:
+            counted[u_key] = counted.get(u_key, 0.0) + _safe_float(r['actual_stock'])
+        if r.get('difference') is not None:
+            variances[u_key] = variances.get(u_key, 0.0) + abs(_safe_float(r['difference']))
+        elif r.get('source_type') == 'check' and r.get('system_stock') is not None:
+            pending += 1
     summary = {
-        'count': total,
+        'count': len(all_rows),
         'quantity': next(iter(counted.values()), 0) if len(counted) <= 1 else None,
         'amount': next(iter(variances.values()), None if pending else 0) if len(variances) <= 1 else None,
     }
@@ -34646,31 +35188,21 @@ def _sql_paged_check_report(filters):
         summary['amount_text'] = format_quantities(variances)
     if pending:
         summary['uncounted_groups'] = pending
-    base = base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id).add_columns(
-        per_material.c.book, per_material.c.net)
-    sort_map = dict(_CHECK_SORT_MAP, area=InventoryCheckItem.area, system_stock=per_material.c.book,
-                    difference=per_material.c.net)
-    query = _sql_order_by(
-        base, sort_map,
-        filters.get('sort_field'), filters.get('sort_order'),
-        (InventoryCheck.date.desc(), InventoryCheck.check_no.desc(), InventoryCheckItem.id.desc()),
-        InventoryCheckItem.id,
-    ).options(
-        joinedload(InventoryCheckItem.inventory_check).joinedload(InventoryCheck.operator),
-        joinedload(InventoryCheckItem.material).joinedload(Material.unit),
-    )
+    summary.update(summarize_stocktake_rows(all_rows, include_prices))
+
+    sort_field = (filters.get('sort_field') or '').strip()
+    if sort_field:
+        all_rows = _sort_rows(all_rows, sort_field, filters.get('sort_order'))
+    else:
+        all_rows.sort(key=lambda r: (r['date'], r['check_no']), reverse=True)
     if filters.get('export') == 'excel':
-        items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '盘点明细导出').all()
+        paged = all_rows[:REPORT_ROW_LIMIT]
     else:
         page = max(int(filters.get('page') or 1), 1)
         page_size = max(int(filters.get('page_size') or 20), 1)
-        items = query.offset((page - 1) * page_size).limit(page_size).all()
-    rows = []
-    for item, book, difference in items:
-        row = _check_row(item, book, difference)
-        if row is not None:
-            rows.append(row)
-    return columns, rows, summary, total
+        paged = _paginate_rows(all_rows, page, page_size)
+    cols_out, paged = _hide_report_prices(columns, paged, include_prices)
+    return cols_out, paged, summary, len(all_rows)
 
 
 def _sql_paged_purchase_execution_report(filters):
@@ -35350,27 +35882,9 @@ def _quantity_report_page_ids(selected, filters, order):
 
 
 def _sql_paged_requisition_report(filters):
-    """工单领料报表 SQL 分页 builder（BUG-2026-09-07-017）。
+    """工单领料报表 SQL 分页 builder（BUG-2026-09-07-017 + 阶段 B 生产退料冲减增强）。
 
     返回 (columns, rows, summary, total)。
-    背景：领料报表行集 = 领料单，无 REPORT_ROW_LIMIT 截断（无 R2 失真），但
-    原内存路径每次查询/翻页都全量物化领料单 + selectinload 全部明细行再逐单
-    Python 求和（实测 15000 单 / 30000 明细 → 单次查询 1.85s / 31 条 SQL，
-    翻 3 页 4.99s，单页均摊 1.66s），翻一页重算一遍全量。
-
-    SQL 路径分工：
-      - 明细行先做「按领料单分组聚合」（命中子查询），只产出每单一行；
-      - 主查询 = 领料单 LEFT JOIN 聚合子查询 + BOM + 操作人，WHERE（仓库/
-        日期/状态）下沉 SQL，排序（默认 日期倒序 + ID 倒序 确定兜底）与
-        LIMIT/OFFSET 全部数据库层完成——默认路径只取当页 20 行；
-      - 物料关键词：仅**命中物料**的明细行参与聚合（与内存路径 matched_items
-        口径一致）；无任何命中明细的领料单不出现在结果（与 continue 一致）；
-        命中判定复用 `_material_filter_clause`（token 空格拆分后无跨界问题，
-        与 `_material_matches` 语义等价）；
-      - 汇总（单数/数量/金额）由 SQL 对筛选后全集聚合，与分页解耦；
-      - 非默认排序（点了表头）回退「全量取回 + Python _sort_rows + 切片」：
-        行数=领料单数、无明细 ORM 加载，语义与内存路径完全一致且仍比原路径快；
-      - 每行展示值（状态标签/金额四舍五入/日期格式化/详情链接）与内存路径一致。
     """
     columns = _requisition_columns()
     # AGENTS.md 报表仓库必填，无仓库不返回数据
@@ -35398,6 +35912,8 @@ def _sql_paged_requisition_report(filters):
         ProductionRequisition.id,
         ProductionRequisition.req_no,
         ProductionRequisition.date,
+        ProductionRequisition.production_order,
+        ProductionRequisition.picker,
         ProductionRequisition.status,
         ProductionRequisition.remark,
         func.coalesce(item_agg.c.row_quantity, 0).label('row_quantity'),
@@ -35407,9 +35923,6 @@ def _sql_paged_requisition_report(filters):
     ).outerjoin(item_agg, item_agg.c.requisition_id == ProductionRequisition.id) \
      .outerjoin(BOM, BOM.id == ProductionRequisition.bom_id) \
      .outerjoin(User, User.id == ProductionRequisition.operator_id)
-    # BUG-2026-08-05-008：按仓库实际过滤；名称/编号任一匹配
-    # R6 收口（2026-09-25）：改走唯一判据 document_warehouse_filter，
-    # 消除报表链路三种互斥仓库判据并存（见 services/warehouse_scope.py）。
     warehouse_clause = _document_warehouse_scope(ProductionRequisition, filters)
     if warehouse_clause is not None:
         main = main.filter(warehouse_clause)
@@ -35419,19 +35932,29 @@ def _sql_paged_requisition_report(filters):
         main = main.filter(ProductionRequisition.date <= filters['end_date'])
     if filters.get('status'):
         main = main.filter(ProductionRequisition.status == filters['status'])
+    po_kw = (filters.get('production_order') or '').strip()
+    if po_kw:
+        main = main.filter(ProductionRequisition.production_order.icontains(po_kw, autoescape=True))
     if kw_clause is not None:
         # 只保留至少有一条命中明细的领料单（与内存路径 continue 语义一致）
         main = main.filter(item_agg.c.requisition_id.isnot(None))
 
     total = main.count()
-    # 汇总：SQL 对筛选后全集聚合（行数=领料单数，数量/金额=命中明细行加总）
+    if total == 0:
+        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+
     qty_total, amt_total = main.with_entities(
         func.coalesce(func.sum(item_agg.c.row_quantity), 0),
         func.coalesce(func.sum(item_agg.c.row_amount), 0),
     ).first()
+    selected_req_nos = [r[0] for r in main.with_entities(ProductionRequisition.req_no).all() if r[0]]
+    by_req_no, _ = _requisition_return_map(selected_req_nos, filters, kw_clause=kw_clause)
+    return_total = round(sum(by_req_no.get(no, 0.0) for no in selected_req_nos), 4)
     summary = {
         'count': total,
         'quantity': _safe_float(qty_total),
+        'return_quantity': return_total,
+        'net_quantity': round(_safe_float(qty_total) - return_total, 4),
         'amount': round(_safe_float(amt_total), 2),
     }
 
@@ -35442,14 +35965,20 @@ def _sql_paged_requisition_report(filters):
         ProductionRequisitionItem, selected_ids, page_ids, columns, 'quantity', summary, 'quantity')
 
     def _to_row(item):
-        req_id, req_no, req_date, status_raw, remark, quantity, amount, bom_no, operator = item
+        req_id, req_no, req_date, prod_order, picker, status_raw, remark, quantity, amount, bom_no, operator = item
+        ret_qty = round(by_req_no.get(req_no or '', 0.0), 4)
+        net_qty = round(_safe_float(quantity) - ret_qty, 4)
         return {
             'req_no': req_no or '',
             'order_url': _report_detail_url('requisition_detail', req_id),
             'date': req_date.strftime('%Y-%m-%d') if req_date else '',
+            'production_order': prod_order or '',
             'bom_no': bom_no or '',
+            'picker': picker or '',
             'status': STATUS_LABELS.get(status_raw, status_raw),
             'quantity': quantities.get(req_id, '0') if quantities is not None else quantity,
+            'return_quantity': ret_qty,
+            'net_quantity': net_qty,
             'amount': round(amount, 2),
             'operator': operator or '',
             'remark': remark or '',
@@ -35479,37 +36008,69 @@ def _sql_paged_requisition_report(filters):
     return columns, [_to_row(row) for row in page_rows], summary, total
 
 
+def _subcontract_extra_return_map(order_nos, filters, kw_clause=None):
+    """按精确委外单号前缀匹配汇总已完成「委外余料退回」其他入库数量。"""
+    clean_nos = {no.strip() for no in (order_nos or ()) if no and no.strip()}
+    if not clean_nos:
+        return {}
+    query = (
+        InOrderItem.query
+        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
+        .join(Material, InOrderItem.material_id == Material.id)
+        .filter(
+            InOrder.business_type == '其他入库',
+            InOrder.status == 'completed',
+            InOrder.purpose.like('委外余料退回：原委外单 %'),
+        )
+    )
+    if not filters.get('all_warehouses'):
+        wh_clause = _document_warehouse_scope(InOrder, filters)
+        if wh_clause is not None:
+            query = query.filter(wh_clause)
+    if filters.get('start_date'):
+        query = query.filter(InOrder.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(InOrder.date <= filters['end_date'])
+    if kw_clause is not None:
+        query = query.filter(kw_clause)
+    by_order = {}
+    prefix = '委外余料退回：原委外单 '
+    for item in query.options(joinedload(InOrderItem.in_order)).all():
+        purpose = (item.in_order.purpose or '').strip()
+        if not purpose.startswith(prefix):
+            continue
+        rest = purpose[len(prefix):].strip()
+        matched_no = rest.split()[0].split('/')[0].strip() if rest else ''
+        if matched_no in clean_nos:
+            by_order[matched_no] = round(by_order.get(matched_no, 0.0) + _safe_float(item.quantity), 4)
+    return by_order
+
+
 def _sql_paged_subcontract_report(filters):
-    """委外加工报表 SQL 分页 builder（BUG-2026-09-07-018）。
+    """委外加工报表 SQL 分页 builder（BUG-2026-09-07-018 + 阶段 B 计划/损耗/退料/加工费补齐）。
 
     返回 (columns, rows, summary, total)。
-    背景：委外报表行集 = 委外单，无 REPORT_ROW_LIMIT 截断（无 R2 失真），但原
-    内存路径每次查询/翻页都把委外单连同 需求明细 + 发料单及其明细 + 收货单及
-    其明细 **全部物化** 再逐单 Python 匹配求和（实测 8000 单 / 40000 明细行 →
-    单次查询 2.52s / 81 条 SQL，翻 3 页 7.24s）——发料/收货两套子单使其比领料
-    报表更重。
-
-    SQL 路径分工：
-      - 发料/收货明细分别先做「按委外单分组聚合」命中子查询（物料关键词时仅
-        命中物料行参与，与内存逐表 matched_items 口径一致；无关键词时全部）；
-      - 主查询 = 委外单 LEFT JOIN 两个聚合子查询 + 加工厂商，WHERE（仓库/日期/
-        供应商/状态）与排序下沉 SQL，默认路径 ORDER BY 日期倒序 + ID 倒序
-        确定兜底并只取当页 LIMIT/OFFSET；
-      - 汇总由 SQL 对筛选后全集聚合，与分页解耦（count=委外单数，
-        quantity=发料数量总和，amount=收货数量总和，与内存 summary 一致）；
-      - 无发料/收货的委外单 LEFT JOIN 保留（数量 0，与内存一致）；
-      - 物料关键词：任一表（需求/发料/收货）存在命中行即保留委外单（与内存
-        三集合联合判空一致），各列只累计各自命中行；
-      - 表头排序（sort_field）回退「全量取回 + Python `_sort_rows` + 切片」：
-        行数=委外单数、无嵌套子表 ORM 加载，语义与内存一致。
     """
     columns = _subcontract_columns()
+    include_prices = bool(filters.get('include_prices', True))
     # AGENTS.md 报表仓库必填，无仓库不返回数据
     if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+        cols_empty, _ = _hide_report_prices(columns, [], include_prices)
+        return cols_empty, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
 
     kw = (filters.get('material_code') or '').strip()
     kw_clause = _material_filter_clause(kw)
+
+    # 计划委外需求：SubcontractItem
+    plan_source = db.session.query(
+        SubcontractItem.subcontract_order_id.label('order_id'),
+        func.coalesce(func.sum(SubcontractItem.quantity), 0).label('plan_qty'),
+        func.coalesce(func.sum(SubcontractItem.returned_quantity), 0).label('order_returned_qty'),
+        func.coalesce(func.sum(SubcontractItem.loss), 0).label('loss_qty'),
+    ).outerjoin(Material, SubcontractItem.material_id == Material.id)
+    if kw_clause is not None:
+        plan_source = plan_source.filter(kw_clause)
+    plan_agg = plan_source.group_by(SubcontractItem.subcontract_order_id).subquery('sc_plan')
 
     # 发料：SubcontractIssueItem.issue_id -> SubcontractIssue.subcontract_order_id
     issue_agg = db.session.query(
@@ -35521,6 +36082,8 @@ def _sql_paged_subcontract_report(filters):
     if kw_clause is not None:
         issue_agg = issue_agg.filter(kw_clause)
     issue_source = issue_agg.filter(SubcontractIssue.status == 'completed')
+    if filters.get('start_date'):
+        issue_source = issue_source.filter(SubcontractIssue.date >= filters['start_date'])
     if filters.get('end_date'):
         issue_source = issue_source.filter(SubcontractIssue.date <= filters['end_date'])
     issue_agg = issue_source.group_by(SubcontractIssue.subcontract_order_id).subquery('sc_issue')
@@ -35529,12 +36092,16 @@ def _sql_paged_subcontract_report(filters):
     receive_agg = db.session.query(
         SubcontractReceive.subcontract_order_id.label('order_id'),
         func.coalesce(func.sum(SubcontractReceiveItem.quantity), 0).label('receive_qty'),
+        func.coalesce(func.sum(SubcontractReceiveItem.scrap_quantity), 0).label('scrap_qty'),
+        func.coalesce(func.sum(SubcontractReceiveItem.amount), 0).label('fee_amount'),
     ).select_from(SubcontractReceiveItem)\
      .join(SubcontractReceive, SubcontractReceiveItem.receive_id == SubcontractReceive.id)\
      .outerjoin(Material, SubcontractReceiveItem.material_id == Material.id)
     if kw_clause is not None:
         receive_agg = receive_agg.filter(kw_clause)
     receive_source = receive_agg.filter(SubcontractReceive.status == 'completed')
+    if filters.get('start_date'):
+        receive_source = receive_source.filter(SubcontractReceive.date >= filters['start_date'])
     if filters.get('end_date'):
         receive_source = receive_source.filter(SubcontractReceive.date <= filters['end_date'])
     receive_agg = receive_source.group_by(SubcontractReceive.subcontract_order_id).subquery('sc_receive')
@@ -35546,13 +36113,17 @@ def _sql_paged_subcontract_report(filters):
         SubcontractOrder.status,
         SubcontractOrder.remark,
         Supplier.name,
+        func.coalesce(plan_agg.c.plan_qty, 0).label('plan_qty'),
         func.coalesce(issue_agg.c.issue_qty, 0).label('issue_qty'),
         func.coalesce(receive_agg.c.receive_qty, 0).label('receive_qty'),
-    ).outerjoin(issue_agg, issue_agg.c.order_id == SubcontractOrder.id)\
+        func.coalesce(receive_agg.c.scrap_qty, 0).label('scrap_qty'),
+        func.coalesce(plan_agg.c.loss_qty, 0).label('loss_qty'),
+        func.coalesce(plan_agg.c.order_returned_qty, 0).label('order_returned_qty'),
+        func.coalesce(receive_agg.c.fee_amount, 0).label('fee_amount'),
+    ).outerjoin(plan_agg, plan_agg.c.order_id == SubcontractOrder.id)\
+     .outerjoin(issue_agg, issue_agg.c.order_id == SubcontractOrder.id)\
      .outerjoin(receive_agg, receive_agg.c.order_id == SubcontractOrder.id)\
      .outerjoin(Supplier, Supplier.id == SubcontractOrder.supplier_id)
-    # R6 收口（2026-09-25）：改走唯一判据 document_warehouse_filter，
-    # 消除报表链路三种互斥仓库判据并存（见 services/warehouse_scope.py）。
     warehouse_clause = _document_warehouse_scope(SubcontractOrder, filters)
     if warehouse_clause is not None:
         main = main.filter(warehouse_clause)
@@ -35570,7 +36141,6 @@ def _sql_paged_subcontract_report(filters):
     else:
         main = main.filter(SubcontractOrder.status != 'cancelled')
     if kw_clause is not None:
-        # 任一表（需求/发料/收货）存在命中行即保留（与内存三集合联合判空一致）
         main = main.filter(db.or_(
             issue_agg.c.order_id.isnot(None),
             receive_agg.c.order_id.isnot(None),
@@ -35579,15 +36149,32 @@ def _sql_paged_subcontract_report(filters):
         ))
 
     total = main.count()
-    issue_total, receive_total = main.with_entities(
+    if total == 0:
+        cols_empty, _ = _hide_report_prices(columns, [], include_prices)
+        return cols_empty, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+
+    plan_total, issue_total, receive_total, scrap_rec_total, loss_total, order_ret_total, fee_total = main.with_entities(
+        func.coalesce(func.sum(plan_agg.c.plan_qty), 0),
         func.coalesce(func.sum(issue_agg.c.issue_qty), 0),
         func.coalesce(func.sum(receive_agg.c.receive_qty), 0),
+        func.coalesce(func.sum(receive_agg.c.scrap_qty), 0),
+        func.coalesce(func.sum(plan_agg.c.loss_qty), 0),
+        func.coalesce(func.sum(plan_agg.c.order_returned_qty), 0),
+        func.coalesce(func.sum(receive_agg.c.fee_amount), 0),
     ).first()
+    selected_order_nos = [r[0] for r in main.with_entities(SubcontractOrder.order_no).all() if r[0]]
+    extra_return_map = _subcontract_extra_return_map(selected_order_nos, filters, kw_clause=kw_clause)
+    extra_ret_sum = sum(extra_return_map.get(no, 0.0) for no in selected_order_nos)
     summary = {
         'count': total,
+        'plan_qty': round(_safe_float(plan_total), 4),
         'quantity': _safe_float(issue_total),
         'amount': _safe_float(receive_total),
+        'scrap_qty': round(_safe_float(scrap_rec_total) + _safe_float(loss_total), 4),
+        'returned_qty': round(_safe_float(order_ret_total) + extra_ret_sum, 4),
     }
+    if include_prices:
+        summary['fee_amount'] = round(_safe_float(fee_total), 2)
 
     from services.report_quantity_units import order_quantity_units
     selected_ids = main.with_entities(SubcontractOrder.id)
@@ -35598,18 +36185,25 @@ def _sql_paged_subcontract_report(filters):
         SubcontractReceiveItem, selected_ids, page_ids, columns, 'receive_qty', summary, 'amount')
 
     def _to_row(item):
-        order_id, order_no, order_date, status_raw, remark, supplier_name, \
-            issue_qty, receive_qty = item
-        return {
+        (
+            order_id, order_no, order_date, status_raw, remark, supplier_name,
+            plan_qty, issue_qty, receive_qty, scrap_qty, loss_qty, order_returned_qty, fee_amount,
+        ) = item
+        row = {
             'order_no': order_no or '',
             'order_url': _report_detail_url('subcontract_detail', order_id),
             'date': order_date.strftime('%Y-%m-%d') if order_date else '',
             'supplier': supplier_name or '',
             'status': _subcontract_status_label(status_raw),
+            'plan_qty': round(_safe_float(plan_qty), 4),
             'issue_qty': issued.get(order_id, '0') if issued is not None else issue_qty,
             'receive_qty': received.get(order_id, '0') if received is not None else receive_qty,
+            'scrap_qty': round(_safe_float(scrap_qty) + _safe_float(loss_qty), 4),
+            'returned_qty': round(max(_safe_float(order_returned_qty), 0.0) + extra_return_map.get(order_no or '', 0.0), 4),
+            'fee_amount': round(_safe_float(fee_amount), 2),
             'remark': remark or '',
         }
+        return row
 
     sort_field = (filters.get('sort_field') or '').strip()
     if sort_field:
@@ -35618,19 +36212,23 @@ def _sql_paged_subcontract_report(filters):
         total = len(all_rows)
         summary['count'] = total
         if filters.get('export') == 'excel':
-            return columns, all_rows, summary, total
+            cols_out, out_rows = _hide_report_prices(columns, all_rows, include_prices)
+            return cols_out, out_rows, summary, total
         page = max(int(filters.get('page') or 1), 1)
         page_size = max(int(filters.get('page_size') or 20), 1)
-        return columns, _paginate_rows(all_rows, page, page_size), summary, total
+        cols_out, out_rows = _hide_report_prices(columns, _paginate_rows(all_rows, page, page_size), include_prices)
+        return cols_out, out_rows, summary, total
 
     main = main.order_by(SubcontractOrder.date.desc(), SubcontractOrder.id.desc())
     if filters.get('export') == 'excel':
         rows = [_to_row(row) for row in main.all()]
-        return columns, rows, summary, total
+        cols_out, out_rows = _hide_report_prices(columns, rows, include_prices)
+        return cols_out, out_rows, summary, total
     page = max(int(filters.get('page') or 1), 1)
     page_size = max(int(filters.get('page_size') or 20), 1)
     page_rows = main.offset((page - 1) * page_size).limit(page_size).all()
-    return columns, [_to_row(row) for row in page_rows], summary, total
+    cols_out, out_rows = _hide_report_prices(columns, [_to_row(row) for row in page_rows], include_prices)
+    return cols_out, out_rows, summary, total
 
 
 def _sql_paged_requisition_detail_report(filters):
