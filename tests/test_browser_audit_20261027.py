@@ -106,10 +106,10 @@ def test_workstation_stale_heartbeat_display(case):
 
 def test_purchase_link_filter(case):
     from bs4 import BeautifulSoup
-    from urllib.parse import parse_qs, urlsplit
+    from urllib.parse import urlsplit
     soup = BeautifulSoup(case.get('/purchase_report').data, 'html.parser')
     link = next(a for a in soup.find_all('a') if '查看采购入库明细' in a.get_text())
-    assert parse_qs(urlsplit(link['href']).query)['business_type'] == ['采购入库']
+    assert urlsplit(link['href']).path == '/report/view/purchase_in_detail'
 
 
 def test_local_printer_unicode_output():

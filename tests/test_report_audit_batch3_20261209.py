@@ -325,7 +325,7 @@ class TestBatch3EndToEnd:
             ok, err = apply_stock_delta(
                 mat, 10.0, transaction_type='in',
                 reference_type='in_order', reference_id=in_order.id,
-                warehouse='主仓',
+                warehouse='主仓', operator_id=admin.id,
             )
             assert ok, err
 
@@ -346,44 +346,48 @@ class TestBatch3EndToEnd:
             )
             m.db.session.add(ret_item)
             m.db.session.commit()
-            client = self._login_client(m, 'b3_admin1', 'b3_pass1')
+            po_id, mat_id, wh_id, ret_out_id = po.id, mat.id, wh.id, ret_out.id
 
-            # 1. 完成采购退货出库单
-            resp = client.post(f'/out_order/{ret_out.id}/complete?force=1')
-            assert resp.status_code == 200
-            body = resp.get_json()
-            assert body and body.get('status') == 'success', body
+        client = self._login_client(m, 'b3_admin1', 'b3_pass1')
 
+        # 1. 完成采购退货出库单
+        resp = client.post(f'/out_order/{ret_out_id}/complete?force=1')
+        assert resp.status_code == 200
+        body = resp.get_json()
+        assert body and body.get('status') == 'success', body
+
+        with m.app.app_context():
             m.db.session.expire_all()
-            po_refreshed = m.db.session.get(m.PurchaseOrder, po.id)
+            po_refreshed = m.db.session.get(m.PurchaseOrder, po_id)
             assert po_refreshed.status == 'partial'
-            assert pytest.approx(m.get_purchase_in_transit(mat.id), abs=1e-6) == 4.0
-            assert pytest.approx(m.get_purchase_in_transit_by_material([mat.id]).get(mat.id, 0), abs=1e-6) == 4.0
+            assert pytest.approx(m.get_purchase_in_transit(mat_id), abs=1e-6) == 4.0
+            assert pytest.approx(m.get_purchase_in_transit_by_material([mat_id]).get(mat_id, 0), abs=1e-6) == 4.0
             todo = m.build_purchase_order_todo_summary()
             assert pytest.approx(todo['pending_receipt_qty'], abs=1e-6) == 4.0
             assert pytest.approx(todo['remaining_qty'], abs=1e-6) == 4.0
 
-            # 采购执行表：已入库=6，已退货=4，未入库=4，逾期=3
-            rep_resp = client.get(f'/report/api/purchase_order_execution?warehouse_id={wh.id}')
-            assert rep_resp.status_code == 200
-            rep = rep_resp.get_json()
-            assert len(rep['data']) == 1
-            row = rep['data'][0]
-            assert pytest.approx(row['received_quantity'], abs=1e-6) == 6.0
-            assert pytest.approx(row['returned_quantity'], abs=1e-6) == 4.0
-            assert pytest.approx(row['remaining_quantity'], abs=1e-6) == 4.0
-            assert row['overdue_days'] == 3
+        # 采购执行表：已入库=6，已退货=4，未入库=4，逾期=3
+        rep_resp = client.get(f'/report/api/purchase_order_execution?warehouse_id={wh_id}')
+        assert rep_resp.status_code == 200
+        rep = rep_resp.get_json()
+        assert len(rep['data']) == 1
+        row = rep['data'][0]
+        assert pytest.approx(row['received_quantity'], abs=1e-6) == 6.0
+        assert pytest.approx(row['returned_quantity'], abs=1e-6) == 4.0
+        assert pytest.approx(row['remaining_quantity'], abs=1e-6) == 4.0
+        assert row['overdue_days'] == 3
 
-            # 2. 反提交采购退货出库单 → PO 自动恢复 completed，在途清零
-            rev_resp = client.post(f'/out_order/{ret_out.id}/revert')
-            assert rev_resp.status_code == 200
-            rev_body = rev_resp.get_json()
-            assert rev_body and rev_body.get('status') == 'success', rev_body
+        # 2. 反提交采购退货出库单 → PO 自动恢复 completed，在途清零
+        rev_resp = client.post(f'/out_order/{ret_out_id}/revert')
+        assert rev_resp.status_code == 200
+        rev_body = rev_resp.get_json()
+        assert rev_body and rev_body.get('status') == 'success', rev_body
 
+        with m.app.app_context():
             m.db.session.expire_all()
-            po_after_rev = m.db.session.get(m.PurchaseOrder, po.id)
+            po_after_rev = m.db.session.get(m.PurchaseOrder, po_id)
             assert po_after_rev.status == 'completed'
-            assert pytest.approx(m.get_purchase_in_transit(mat.id), abs=1e-6) == 0.0
+            assert pytest.approx(m.get_purchase_in_transit(mat_id), abs=1e-6) == 0.0
 
     def test_e2e_purchase_closed_zero_remaining_overdue_sort_and_price_analysis(self):
         """端到端：closed 采购单三表未入库清零、逾期降序真 SQL 排序、价格分析按单去重且忽略 0 价行。"""
@@ -568,40 +572,44 @@ class TestBatch3EndToEnd:
                 price=15.43125, amount=123.45,
             ))
             m.db.session.commit()
-            client = self._login_client(m, 'b3_admin3', 'b3_pass3')
+            wh_id = wh.id
 
-            # 1. 委外进度页（开启价格维度）：不含 cancelled、展示真实加工费 123.45、不现「总发料金额」
-            resp_prog = client.get('/subcontract/progress')
-            assert resp_prog.status_code == 200
-            html_on = resp_prog.get_data(as_text=True)
-            assert 'SC-B3-ACTIVE' in html_on
-            assert 'SC-B3-CANCEL' not in html_on
-            assert '总发料金额' not in html_on
-            assert '已完成加工费合计' in html_on
-            assert '123.45' in html_on
+        client = self._login_client(m, 'b3_admin3', 'b3_pass3')
 
-            # 2. 委外进度页（关闭价格维度）：隐藏加工费金额
+        # 1. 委外进度页（开启价格维度）：不含 cancelled、展示真实加工费 123.45、不现「总发料金额」
+        resp_prog = client.get('/subcontract/progress')
+        assert resp_prog.status_code == 200
+        html_on = resp_prog.get_data(as_text=True)
+        assert 'SC-B3-ACTIVE' in html_on
+        assert 'SC-B3-CANCEL' not in html_on
+        assert '总发料金额' not in html_on
+        assert '已完成加工费合计' in html_on
+        assert '123.45' in html_on
+
+        # 2. 委外进度页（关闭价格维度）：隐藏加工费金额
+        with m.app.app_context():
             m.set_system_setting('price_dimension_enabled', '0')
-            resp_prog_off = client.get('/subcontract/progress')
-            assert resp_prog_off.status_code == 200
-            html_off = resp_prog_off.get_data(as_text=True)
-            assert 'SC-B3-ACTIVE' in html_off
-            assert '123.45' not in html_off
-            assert '已完成加工费合计' not in html_off
+            m.db.session.commit()
+        resp_prog_off = client.get('/subcontract/progress')
+        assert resp_prog_off.status_code == 200
+        html_off = resp_prog_off.get_data(as_text=True)
+        assert 'SC-B3-ACTIVE' in html_off
+        assert '123.45' not in html_off
+        assert '已完成加工费合计' not in html_off
 
-            # 3. 委外报表默认排除 cancelled；传 end_date 截断晚于截断日的 SI-B3-02
-            cutoff = (today - timedelta(days=1)).strftime('%Y-%m-%d')
-            resp_rep = client.get(f'/report/api/subcontract?warehouse_id={wh.id}&end_date={cutoff}')
-            assert resp_rep.status_code == 200
-            rep_data = resp_rep.get_json()['data']
-            assert [r['order_no'] for r in rep_data] == ['SC-B3-ACTIVE']
-            assert pytest.approx(rep_data[0]['issue_qty'], abs=1e-6) == 10.0
-            assert pytest.approx(rep_data[0]['receive_qty'], abs=1e-6) == 8.0
+        # 3. 委外报表默认排除 cancelled；传 end_date 截断晚于截断日的 SI-B3-02
+        cutoff = (today - timedelta(days=1)).strftime('%Y-%m-%d')
+        resp_rep = client.get(f'/report/api/subcontract?warehouse_id={wh_id}&end_date={cutoff}')
+        assert resp_rep.status_code == 200
+        rep_data = resp_rep.get_json()['data']
+        assert [r['order_no'] for r in rep_data] == ['SC-B3-ACTIVE']
+        assert pytest.approx(rep_data[0]['issue_qty'], abs=1e-6) == 10.0
+        assert pytest.approx(rep_data[0]['receive_qty'], abs=1e-6) == 8.0
 
-            # 显式筛选 cancelled 时可见
-            resp_cancel = client.get(f'/report/api/subcontract?warehouse_id={wh.id}&status=cancelled')
-            assert resp_cancel.status_code == 200
-            assert [r['order_no'] for r in resp_cancel.get_json()['data']] == ['SC-B3-CANCEL']
+        # 显式筛选 cancelled 时可见
+        resp_cancel = client.get(f'/report/api/subcontract?warehouse_id={wh_id}&status=cancelled')
+        assert resp_cancel.status_code == 200
+        assert [r['order_no'] for r in resp_cancel.get_json()['data']] == ['SC-B3-CANCEL']
 
     def test_e2e_in_out_detail_business_type_breakdown_and_requisition_filter(self):
         """端到端：入/出库明细按业务类型拆解与价格脱敏，工单领料 status=completed / status=all 筛选一致。"""
@@ -676,32 +684,36 @@ class TestBatch3EndToEnd:
                 ),
             ])
             m.db.session.commit()
-            client = self._login_client(m, 'b3_admin4', 'b3_pass4')
+            wh_id = wh.id
 
-            # 1. 入库明细（开价格）：包含分业务类型汇总与净额
-            r_in = client.get(f'/report/api/in_detail?warehouse_id={wh.id}&status=completed')
-            assert r_in.status_code == 200
-            in_sum = r_in.get_json()['summary']
-            assert in_sum['has_returns'] is True
-            assert pytest.approx(in_sum['net_quantity'], abs=1e-6) == 8.0
-            assert pytest.approx(in_sum['net_amount'], abs=1e-6) == 400.0
-            assert len(in_sum['by_business_type']) == 2
+        client = self._login_client(m, 'b3_admin4', 'b3_pass4')
 
-            # 2. 出库明细（关价格）：同步脱敏 net_amount 与 by_business_type[*]['amount']
+        # 1. 入库明细（开价格）：包含分业务类型汇总与净额
+        r_in = client.get(f'/report/api/in_detail?warehouse_id={wh_id}&status=completed')
+        assert r_in.status_code == 200
+        in_sum = r_in.get_json()['summary']
+        assert in_sum['has_returns'] is True
+        assert pytest.approx(in_sum['net_quantity'], abs=1e-6) == 8.0
+        assert pytest.approx(in_sum['net_amount'], abs=1e-6) == 400.0
+        assert len(in_sum['by_business_type']) == 2
+
+        # 2. 出库明细（关价格，显式 business_type=all 包含销售出库与采购退货出库）：同步脱敏 net_amount 与 by_business_type[*]['amount']
+        with m.app.app_context():
             m.set_system_setting('price_dimension_enabled', '0')
-            r_out = client.get(f'/report/api/out_detail?warehouse_id={wh.id}&status=completed')
-            assert r_out.status_code == 200
-            out_sum = r_out.get_json()['summary']
-            assert out_sum['has_returns'] is True
-            assert pytest.approx(out_sum['net_quantity'], abs=1e-6) == 5.0
-            assert 'net_amount' not in out_sum
-            assert all('amount' not in b for b in out_sum['by_business_type'])
+            m.db.session.commit()
+        r_out = client.get(f'/report/api/out_detail?warehouse_id={wh_id}&status=completed&business_type=all')
+        assert r_out.status_code == 200
+        out_sum = r_out.get_json()['summary']
+        assert out_sum['has_returns'] is True
+        assert pytest.approx(out_sum['net_quantity'], abs=1e-6) == 5.0
+        assert 'net_amount' not in out_sum
+        assert all('amount' not in b for b in out_sum['by_business_type'])
 
-            # 3. 工单领料报表：status=completed 仅返已完成；status=all 归一为空返回全部 2 条
-            r_req_done = client.get(f'/report/api/requisition?warehouse_id={wh.id}&status=completed')
-            assert r_req_done.status_code == 200
-            assert [r['req_no'] for r in r_req_done.get_json()['data']] == ['PRQ-B3-DONE']
+        # 3. 工单领料报表：status=completed 仅返已完成；status=all 归一为空返回全部 2 条
+        r_req_done = client.get(f'/report/api/requisition?warehouse_id={wh_id}&status=completed')
+        assert r_req_done.status_code == 200
+        assert [r['req_no'] for r in r_req_done.get_json()['data']] == ['PRQ-B3-DONE']
 
-            r_req_all = client.get(f'/report/api/requisition?warehouse_id={wh.id}&status=all')
-            assert r_req_all.status_code == 200
-            assert {r['req_no'] for r in r_req_all.get_json()['data']} == {'PRQ-B3-DONE', 'PRQ-B3-DRAFT'}
+        r_req_all = client.get(f'/report/api/requisition?warehouse_id={wh_id}&status=all')
+        assert r_req_all.status_code == 200
+        assert {r['req_no'] for r in r_req_all.get_json()['data']} == {'PRQ-B3-DONE', 'PRQ-B3-DRAFT'}

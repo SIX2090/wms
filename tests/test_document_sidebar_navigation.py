@@ -43,8 +43,10 @@ def test_purchase_inbound_list_stays_available_without_a_sidebar_entry(menu_docu
     page = soup(client.get('/'))
     assert not page.select('#appSidebar a[href="/in_order?type=purchase_in"]')
     assert page.select_one(f'#appSidebar .module-menu a[href="{menu_href}"]')
-    report_url = page.select_one('#appSidebar a[href="/report/view/in_detail"]')['href']
-    assert soup(client.get(report_url)).select_one('#business_type option[value="采购入库"]')
+    report_url = page.select_one('#appSidebar a[href="/report/view/purchase_in_detail"]')['href']
+    report_page = soup(client.get(report_url))
+    assert '采购入库明细表' in report_page.title.get_text()
+    assert report_page.select_one('#source_order_no') is not None
 
     warehouse_id = ids['warehouses'][0]
     order_id = ids['in_order']['采购入库'][0]

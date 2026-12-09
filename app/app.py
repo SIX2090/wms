@@ -30740,7 +30740,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     inbound_detail = report_type in ('in_detail', 'purchase_in_detail')
     include_prices = (
         report_type not in (
-            'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory_turnover', 'warehouse_monthly',
+            'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
             'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
         ) or price_dimension_enabled()
     )
@@ -34931,7 +34931,7 @@ def _build_report_payload(report_type, filters):
     if builder is None or definition is None:
         raise ValueError('unsupported report type')
 
-    if (report_type in ('in_detail', 'purchase_in_detail') or report_type in _OUT_DETAIL_REPORT_TYPES
+    if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})

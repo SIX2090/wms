@@ -320,71 +320,76 @@ class TestPurchaseInDetailEndToEnd:
                 m.OutOrderItem(out_order_id=ret2.id, material_id=mat1.id, source_in_order_item_id=in_linked_item.id, quantity=2.0, price=10.0, amount=20.0),
             ])
             m.db.session.commit()
+            po_id = po.id
+            wh2_id = wh2.id
 
-            # 1. 权限验证：sales 访问被拒绝（API 403 / 页面 302）
-            sales_client = self._login(m, 'pid_sales', 'pid_pass')
-            assert sales_client.get('/report/api/purchase_in_detail?warehouse_id=0').status_code == 403
-            assert sales_client.get('/report/view/purchase_in_detail').status_code == 302
+        # 退出建数 app_context，确保各请求各自拥有干净的 request/g 上下文（避免多角色切换串 g._login_user）
+        # 1. 权限验证：sales 访问被拒绝（API 403 / 页面 302）
+        sales_client = self._login(m, 'pid_sales', 'pid_pass')
+        assert sales_client.get('/report/api/purchase_in_detail?warehouse_id=0').status_code == 403
+        assert sales_client.get('/report/view/purchase_in_detail').status_code == 302
 
-            # 2. purchase 角色访问：全仓（warehouse_id=0）仅返回 2 条采购入库，绝无干扰单与机密客户
-            buyer_client = self._login(m, 'pid_buyer', 'pid_pass')
-            page_resp = buyer_client.get('/report/view/purchase_in_detail')
-            assert page_resp.status_code == 200
-            assert '采购入库明细表' in page_resp.get_data(as_text=True)
+        # 2. purchase 角色访问：全仓（warehouse_id=0）仅返回 2 条采购入库，绝无干扰单与机密客户
+        buyer_client = self._login(m, 'pid_buyer', 'pid_pass')
+        page_resp = buyer_client.get('/report/view/purchase_in_detail')
+        assert page_resp.status_code == 200
+        assert '采购入库明细表' in page_resp.get_data(as_text=True)
 
-            r_all = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0')
-            assert r_all.status_code == 200
-            payload = r_all.get_json()
-            order_nos = {row['order_no'] for row in payload['data']}
-            assert order_nos == {'IN-PID-LINKED', 'IN-PID-MANUAL'}
-            linked_row = next(r for r in payload['data'] if r['order_no'] == 'IN-PID-LINKED')
-            assert linked_row['source_purchase_order_no'] == 'PO-PID-202601'
-            assert f'/purchase_order/{po.id}' in linked_row['source_purchase_order_url']
-            assert pytest.approx(linked_row['returned_quantity'], abs=1e-6) == 5.0
-            assert pytest.approx(linked_row['net_quantity'], abs=1e-6) == 5.0
-            assert pytest.approx(linked_row['net_amount'], abs=1e-6) == 50.0
-            # 多单位保护：跨个/千克时 quantity / net_quantity 标量置 None，净总额 = 50 + 100 = 150
-            assert payload['summary']['quantity'] is None
-            assert payload['summary']['net_quantity'] is None
-            assert pytest.approx(payload['summary']['amount'], abs=1e-6) == 200.0
-            assert pytest.approx(payload['summary']['net_amount'], abs=1e-6) == 150.0
+        r_all = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0')
+        assert r_all.status_code == 200
+        payload = r_all.get_json()
+        order_nos = {row['order_no'] for row in payload['data']}
+        assert order_nos == {'IN-PID-LINKED', 'IN-PID-MANUAL'}
+        linked_row = next(r for r in payload['data'] if r['order_no'] == 'IN-PID-LINKED')
+        assert linked_row['source_purchase_order_no'] == 'PO-PID-202601'
+        assert f'/purchase_order/{po_id}' in linked_row['source_purchase_order_url']
+        assert pytest.approx(linked_row['returned_quantity'], abs=1e-6) == 5.0
+        assert pytest.approx(linked_row['net_quantity'], abs=1e-6) == 5.0
+        assert pytest.approx(linked_row['net_amount'], abs=1e-6) == 50.0
+        # 多单位保护：跨个/千克时 quantity / net_quantity 标量置 None，净总额 = 50 + 100 = 150
+        assert payload['summary']['quantity'] is None
+        assert payload['summary']['net_quantity'] is None
+        assert pytest.approx(payload['summary']['amount'], abs=1e-6) == 200.0
+        assert pytest.approx(payload['summary']['net_amount'], abs=1e-6) == 150.0
 
-            # 3. end_date 截断退货：截断至昨天 → 仅扣 ret1(3个)，净入 7 个、净额 70 元
-            cutoff = (today - timedelta(days=1)).strftime('%Y-%m-%d')
-            r_cut = buyer_client.get(f'/report/api/purchase_in_detail?warehouse_id=0&end_date={cutoff}&source_mode=linked')
-            assert r_cut.status_code == 200
-            cut_rows = r_cut.get_json()['data']
-            assert [r['order_no'] for r in cut_rows] == ['IN-PID-LINKED']
-            assert pytest.approx(cut_rows[0]['returned_quantity'], abs=1e-6) == 3.0
-            assert pytest.approx(cut_rows[0]['net_quantity'], abs=1e-6) == 7.0
-            assert pytest.approx(cut_rows[0]['net_amount'], abs=1e-6) == 70.0
+        # 3. end_date 截断退货：截断至昨天 → 仅扣 ret1(3个)，净入 7 个、净额 70 元
+        cutoff = (today - timedelta(days=1)).strftime('%Y-%m-%d')
+        r_cut = buyer_client.get(f'/report/api/purchase_in_detail?warehouse_id=0&end_date={cutoff}&source_mode=linked')
+        assert r_cut.status_code == 200
+        cut_rows = r_cut.get_json()['data']
+        assert [r['order_no'] for r in cut_rows] == ['IN-PID-LINKED']
+        assert pytest.approx(cut_rows[0]['returned_quantity'], abs=1e-6) == 3.0
+        assert pytest.approx(cut_rows[0]['net_quantity'], abs=1e-6) == 7.0
+        assert pytest.approx(cut_rows[0]['net_amount'], abs=1e-6) == 70.0
 
-            # 4. 专项筛选：source_mode=manual / source_order_no / has_return=1 / 单仓筛选
-            r_manual = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&source_mode=manual')
-            assert [r['order_no'] for r in r_manual.get_json()['data']] == ['IN-PID-MANUAL']
+        # 4. 专项筛选：source_mode=manual / source_order_no / has_return=1 / 单仓筛选
+        r_manual = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&source_mode=manual')
+        assert [r['order_no'] for r in r_manual.get_json()['data']] == ['IN-PID-MANUAL']
 
-            r_src = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&source_order_no=PO-PID-202601')
-            assert [r['order_no'] for r in r_src.get_json()['data']] == ['IN-PID-LINKED']
+        r_src = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&source_order_no=PO-PID-202601')
+        assert [r['order_no'] for r in r_src.get_json()['data']] == ['IN-PID-LINKED']
 
-            r_has_ret = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&has_return=1')
-            assert [r['order_no'] for r in r_has_ret.get_json()['data']] == ['IN-PID-LINKED']
+        r_has_ret = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0&has_return=1')
+        assert [r['order_no'] for r in r_has_ret.get_json()['data']] == ['IN-PID-LINKED']
 
-            r_wh2 = buyer_client.get(f'/report/api/purchase_in_detail?warehouse_id={wh2.id}')
-            assert [r['order_no'] for r in r_wh2.get_json()['data']] == ['IN-PID-MANUAL']
+        r_wh2 = buyer_client.get(f'/report/api/purchase_in_detail?warehouse_id={wh2_id}')
+        assert [r['order_no'] for r in r_wh2.get_json()['data']] == ['IN-PID-MANUAL']
 
-            # 5. 关闭价格维度：API / 打印预览 / Excel 导出均零金额字段
+        # 5. 关闭价格维度：API / 打印预览 / Excel 导出均零金额字段
+        with m.app.app_context():
             m.set_system_setting('price_dimension_enabled', '0')
-            r_noprice = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0')
-            assert r_noprice.status_code == 200
-            np_json = r_noprice.get_json()
-            col_fields = {c['field'] for c in np_json['columns']}
-            assert not ({'price', 'amount', 'net_amount'} & col_fields)
-            assert 'amount' not in np_json['summary']
-            assert 'net_amount' not in np_json['summary']
-            assert all('net_amount' not in row and 'price' not in row for row in np_json['data'])
+            m.db.session.commit()
+        r_noprice = buyer_client.get('/report/api/purchase_in_detail?warehouse_id=0')
+        assert r_noprice.status_code == 200
+        np_json = r_noprice.get_json()
+        col_fields = {c['field'] for c in np_json['columns']}
+        assert not ({'price', 'amount', 'net_amount'} & col_fields)
+        assert 'amount' not in np_json['summary']
+        assert 'net_amount' not in np_json['summary']
+        assert all('net_amount' not in row and 'price' not in row for row in np_json['data'])
 
-            prev_resp = buyer_client.get('/report/purchase_in_detail/print_preview?warehouse_id=0')
-            assert prev_resp.status_code == 200
-            prev_html = prev_resp.get_data(as_text=True)
-            assert 'IN-PID-LINKED' in prev_html
-            assert '净入库金额' not in prev_html
+        prev_resp = buyer_client.get('/report/purchase_in_detail/print_preview?warehouse_id=0')
+        assert prev_resp.status_code == 200
+        prev_html = prev_resp.get_data(as_text=True)
+        assert 'IN-PID-LINKED' in prev_html
+        assert '净入库金额' not in prev_html
