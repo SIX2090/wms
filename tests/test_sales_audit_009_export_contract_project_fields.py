@@ -136,15 +136,15 @@ def _seed_sales_order(order_no, customer, material, contract_no, project_name,
     return order, item
 
 
-def _seed_sales_outbound(order_no, sales_order, material, qty=5):
-    """创建一张销售出库单（草稿），关联到销售订单。"""
+def _seed_sales_outbound(order_no, sales_order, material, qty=5, status="pending"):
+    """创建一张销售出库单，关联到销售订单。"""
     outbound = OutOrder(
         order_no=order_no,
         warehouse="仓库A",
         business_type="销售出库",
         source_sales_order_id=sales_order.id,
         customer=sales_order.customer.name if sales_order.customer else "",
-        status="pending",
+        status=status,
         date=TODAY,
     )
     db.session.add(outbound)
@@ -303,7 +303,7 @@ class TestExportSalesOutflowReport:
                 "SO-OUTFLOW-001", seed["cust"], seed["mat"],
                 "HD260814005", "五号厂房改造",
             )
-            outbound = _seed_sales_outbound("OUT-OUTFLOW-001", order, seed["mat"])
+            outbound = _seed_sales_outbound("OUT-OUTFLOW-001", order, seed["mat"], status="completed")
             client = _make_client()
             resp = client.get("/sales/outflow_report/export")
             wb = _read_xlsx(resp)

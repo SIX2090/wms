@@ -7,30 +7,49 @@
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
-            <h2 class="mb-0"><i class="bi bi-shield-check"></i> 销售订单/出库/库存对账</h2>
-            <div class="text-muted small">只读核对订单已发货量、已完成销售出库量和库存流水；不自动修正任何数据。</div>
+            <h2 class="mb-0"><i class="bi bi-shield-check"></i> 销售三单勾稽对账（订单 / 出库 / 库存流水）</h2>
+            <div class="text-muted small">只读核对销售订单已发货量、已完成销售出库量与库存出库流水三方一致性（内部单据勾稽，区别于客户应收对账）；不自动修正任何数据。</div>
         </div>
 
     </div>
 </div>
 
-{{ report_toolbar('reconciliation', export_url=url_for('export_sales_reconciliation_report', warehouse_id=warehouse_id), warehouse=warehouse_id) }}
+{{ report_toolbar('reconciliation', export_url=url_for('export_sales_reconciliation_report', warehouse_id=warehouse_id, date_start=date_start|default(''), date_end=date_end|default(''), customer_id=customer_id|default('')), warehouse=warehouse_id) }}
 {% if warehouse_id and unknown_warehouse_note %}
 <div class="alert alert-info py-2" role="note">{{ unknown_warehouse_note }}</div>
+{% elif not warehouse_id %}
+<div class="alert alert-warning py-2" role="alert">请先选择查询仓库后再查看销售三单勾稽对账结果。</div>
 {% endif %}
   <div class="card mb-3">
     <div class="card-body py-2">
         <form method="get" class="row g-2 align-items-end">
             <div class="col-md-3">
-                <label class="form-label small text-muted mb-1">仓库</label>
+                <label class="form-label small text-muted mb-1">仓库（必选）</label>
                 <select name="warehouse_id" class="form-select form-select-sm" aria-label="选择仓库">
-                    <option value="" {% if not warehouse_id %}selected{% endif %}>全部仓库</option>
+                    <option value="" {% if not warehouse_id %}selected{% endif %}>默认仓库（必选仓库）</option>
                     {% for wh in warehouses %}
                     <option value="{{ wh.id }}" {% if warehouse_id==wh.id %}selected{% endif %}>{{ wh.name }}</option>
                     {% endfor %}
                 </select>
             </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">订单日期起</label>
+                <input type="date" name="date_start" class="form-control form-control-sm" value="{{ date_start|default('') }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">订单日期止</label>
+                <input type="date" name="date_end" class="form-control form-control-sm" value="{{ date_end|default('') }}">
+            </div>
             <div class="col-md-3">
+                <label class="form-label small text-muted mb-1">客户</label>
+                <select name="customer_id" class="form-select form-select-sm" aria-label="选择客户">
+                    <option value="">全部客户</option>
+                    {% for c in customers|default([]) %}
+                    <option value="{{ c.id }}" {% if customer_id|default('') == c.id %}selected{% endif %}>{{ c.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
                 <button type="submit" class="btn btn-primary btn-sm w-100"><i class="bi bi-search"></i> 查询</button>
             </div>
         </form>
@@ -116,7 +135,9 @@
                         <th scope="col">仓库</th>
                         <th class="text-end" scope="col">订单已发货</th>
                         <th class="text-end" scope="col">出库已完成</th>
+                        <th class="text-end" scope="col">库存流水</th>
                         <th class="text-end" scope="col">数量差异</th>
+                        <th class="text-end" scope="col">流水差异</th>
                         <th class="text-end" scope="col">金额差异</th>
                         <th scope="col">对账状态</th>
                     </tr>
@@ -128,20 +149,24 @@
                         <td>{{ row.order.warehouse or '-' }}</td>
                         <td class="text-end">{% if row.shipped_qty is none %}待核对{% else %}{{ (row.shipped_qty)|quantity }}{% endif %}</td>
                         <td class="text-end">{% if row.completed_qty is none %}待核对{% else %}{{ (row.completed_qty)|quantity }}{% endif %}</td>
+                        <td class="text-end">{% if row.inventory_qty is none %}待核对{% else %}{{ (row.inventory_qty)|quantity }}{% endif %}</td>
                         <td class="text-end {% if row.quantity_diff is none or row.quantity_diff != 0 %}text-danger fw-semibold{% endif %}">{% if row.quantity_diff is none %}待核对{% else %}{{ (row.quantity_diff)|quantity }}{% endif %}</td>
-                        <td class="text-end {% if row.amount_diff is none or row.amount_diff != 0 %}text-danger fw-semibold{% endif %}">{% if row.amount_diff is none %}待核对{% else %}¥{{ row.amount_diff }}{% endif %}</td>
+                        <td class="text-end {% if row.inventory_diff is none or (row.enforce_inventory_check|default(false) and not row.inventory_ok|default(true)) %}text-danger fw-semibold{% endif %}">{% if row.inventory_diff is none %}待核对{% else %}{{ (row.inventory_diff)|quantity }}{% endif %}</td>
+                        <td class="text-end {% if row.amount_diff is none or row.amount_diff != 0 %}text-danger fw-semibold{% endif %}">{% if price_dimension_enabled is defined and not price_dimension_enabled %}-{% elif row.amount_diff is none %}待核对{% else %}¥{{ row.amount_diff }}{% endif %}</td>
                         <td>
                             {% if row.amount_diff is none or row.quantity_diff is none %}
                             <span class="badge bg-warning text-dark">待人工核对{% if row.warehouse_reason %}：{{ row.warehouse_reason }}{% endif %}</span>
                             {% elif row.ok %}
                             <span class="badge bg-success">通过</span>
+                            {% elif row.enforce_inventory_check|default(false) and not row.inventory_ok|default(true) %}
+                            <span class="badge bg-danger">不一致（库存流水差异）</span>
                             {% else %}
                             <span class="badge bg-danger">不一致</span>
                             {% endif %}
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="7" class="text-center text-muted py-4">暂无对账数据</td></tr>
+                    <tr><td colspan="9" class="text-center text-muted py-4">暂无对账数据</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -190,11 +215,11 @@ document.addEventListener('DOMContentLoaded', function() {
             new Chart(barCtx, {
                 type: 'bar',
                 data: {
-                    labels: ['已发货', '已完成', '差异'],
+                    labels: ['已发货', '已完成', '库存流水', '差异'],
                     datasets: [{
                         label: '数量',
-                        data: [chartData.summary.total_shipped, chartData.summary.total_completed, chartData.summary.total_diff],
-                        backgroundColor: ['#3B82F6', '#22C55E', '#F59E0B'],
+                        data: [chartData.summary.total_shipped, chartData.summary.total_completed, chartData.summary.total_inventory, chartData.summary.total_diff],
+                        backgroundColor: ['#3B82F6', '#22C55E', '#6366F1', '#F59E0B'],
                         borderRadius: 6,
                         borderSkipped: false
                     }]

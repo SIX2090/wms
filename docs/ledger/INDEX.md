@@ -205,6 +205,7 @@
 | AI-MOB-H5-UI-20261115-001-FIX-001 | ai | completions-2026-11.md |
 | AI-MG-TRACEABILITY-FIX-20261116-001 | ai | completions-2026-11.md |
 | AI-C01-FIX-IDLE-20261119-001 | ai | completions-2026-11.md |
+| AI-C13-LOCATION-FIX-20261129-001 | ai | completions-2026-11.md |
 | AI-C02-FIX-REQUISITION-HELP-20261129-001 | ai | completions-2026-11.md |
 | AI-C02-FIX-OPS-LINK-20261129-001 | ai | completions-2026-11.md |
 | AI-C02-FIX-DOCUMENT-LINKS-20261129-001 | ai | completions-2026-11.md |
@@ -1145,6 +1146,7 @@
 | BUG-2026-12-09-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-09-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-09-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-09-005 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

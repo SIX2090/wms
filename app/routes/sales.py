@@ -398,33 +398,33 @@ def register_sales_routes(app):
             'month_amount': 0
         }
 
-        # 统计待发货单据和金额
-        pending_orders = SalesOrder.query.filter(SalesOrder.status.in_(['draft', 'confirmed']), SalesOrder.shipment_status == 'pending').all()
+        # 统计待发货单据和金额（仅统计已确认订单，排除草稿与已结案）
+        pending_orders = SalesOrder.query.filter(SalesOrder.status == 'confirmed', SalesOrder.shipment_status == 'pending').all()
         summary['pending_count'] = len(pending_orders)
         summary['pending_amount'] = sum(float(order.remaining_amount or 0) for order in pending_orders)
 
-        # 统计部分发货
-        partial_orders = SalesOrder.query.filter(SalesOrder.status.in_(['draft', 'confirmed']), SalesOrder.shipment_status == 'partial').all()
+        # 统计部分发货（仅统计已确认订单）
+        partial_orders = SalesOrder.query.filter(SalesOrder.status == 'confirmed', SalesOrder.shipment_status == 'partial').all()
         summary['partial_count'] = len(partial_orders)
         summary['partial_amount'] = sum(float(order.remaining_amount or 0) for order in partial_orders)
 
-        # 统计逾期未发货
+        # 统计逾期未发货（仅统计已确认且未发完订单，草稿与结案单不计逾期）
         today = date.today()
         overdue_orders = SalesOrder.query.filter(
-            SalesOrder.status.in_(['draft', 'confirmed']),
-            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
+            SalesOrder.status == 'confirmed',
+            SalesOrder.shipment_status.in_(('pending', 'partial')),
             SalesOrder.delivery_date < today,
             SalesOrder.delivery_date.isnot(None)
         ).all()
         summary['overdue_count'] = len(overdue_orders)
 
-        # 统计本月销售金额
+        # 统计本月销售金额（排除已取消与草稿订单）
         month_start = today.replace(day=1)
         next_month_start = _shift_month_start(month_start, 1)
         month_orders = SalesOrder.query.filter(
             SalesOrder.date >= month_start,
             SalesOrder.date < next_month_start,
-            SalesOrder.status != 'cancelled'
+            SalesOrder.status.notin_(['cancelled', 'draft'])
         ).all()
         summary['month_amount'] = sum(float(order.total_amount or 0) for order in month_orders)
 
@@ -1409,7 +1409,7 @@ def register_sales_routes(app):
         import io
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
-        from app import Material, OutOrder, OutOrderItem, _require_report_warehouse, price_dimension_enabled
+        from app import Material, OutOrder, OutOrderItem, SalesOrderItem, _require_report_warehouse, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
@@ -1417,6 +1417,7 @@ def register_sales_routes(app):
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
         warehouse = selected_warehouse.name
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         wb = Workbook()
         ws = wb.active
         ws.title = '销售出库'
@@ -1424,7 +1425,11 @@ def register_sales_routes(app):
         ws.append(['出库单号', '日期', '客户', '合同单号', '工程名称', '仓库', '来源销售订单', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态'])
         status = (request.args.get('status') or '').strip()
         search = (request.args.get('search') or '').strip()
-        query = OutOrder.query.filter(OutOrder.business_type == '销售出库', OutOrder.warehouse == warehouse)
+        query = OutOrder.query.filter(OutOrder.business_type == '销售出库')
+        if len(wh_tokens) > 1:
+            query = query.filter(OutOrder.warehouse.in_(wh_tokens))
+        else:
+            query = query.filter(OutOrder.warehouse == warehouse)
         if status in ('pending', 'completed'):
             query = query.filter(OutOrder.status == status)
         if search:
@@ -1433,20 +1438,24 @@ def register_sales_routes(app):
         orders = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
+            selectinload(OutOrder.items).joinedload(OutOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order),
         ).order_by(*_sales_outbound_sort(
             OutOrder, request.args.get('sort'), request.args.get('order', 'desc')
         )).all()
         for order in orders:
             if order.items:
                 for item in order.items:
+                    line_so = (item.source_sales_order_item.sales_order
+                               if item.source_sales_order_item and item.source_sales_order_item.sales_order
+                               else order.source_sales_order)
                     ws.append([_sanitize_excel_cell(v) for v in [
                         order.order_no,
                         order.date.strftime('%Y-%m-%d') if order.date else '',
                         order.customer or '',
-                        (order.source_sales_order.contract_no or '') if order.source_sales_order else '',
-                        (order.source_sales_order.project_name or '') if order.source_sales_order else '',
+                        (line_so.contract_no or '') if line_so else '',
+                        (line_so.project_name or '') if line_so else '',
                         order.warehouse or '',
-                        order.source_sales_order.order_no if order.source_sales_order else '',
+                        line_so.order_no if line_so else '',
                         item.material.code if item.material else '',
                         item.material.name if item.material else '',
                         item.material.spec if item.material else '',
@@ -1468,39 +1477,91 @@ def register_sales_routes(app):
     @login_required
     def sales_dashboard():
         from datetime import date
-        from app import (OutOrder, SalesOrder, STOCK_COMPARE_EPSILON, round_to_2_decimals,
-                         _shift_month_start, sales_shipment_status_label, sales_status_label)
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import (InOrder, OutOrder, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
+                         round_to_2_decimals, _shift_month_start,
+                         sales_shipment_status_label, sales_status_label)
+        from services.sales_report_analytics import compute_cumulative_shortage_items
         today = date.today()
         month_start = today.replace(day=1)
         next_month_start = _shift_month_start(month_start, 1)
-        active_orders = SalesOrder.query.filter(SalesOrder.status != 'cancelled').all()
-        month_orders = [order for order in active_orders if order.date and month_start <= order.date < next_month_start]
-        pending_orders = [order for order in active_orders if order.shipment_status != 'shipped']
+        active_orders = SalesOrder.query.options(
+            joinedload(SalesOrder.customer),
+            selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
+        ).filter(SalesOrder.status != 'cancelled').all()
+        # 批次 4：本月正式订单与金额排除草稿；待发货/逾期仅含已确认且未发完订单（排除草稿与已结案）
+        month_orders = [
+            order for order in active_orders
+            if order.status != 'draft' and order.date and month_start <= order.date < next_month_start
+        ]
         draft_orders = [order for order in active_orders if order.status == 'draft']
         ready_orders = [order for order in active_orders
                         if order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES]
+        pending_orders = list(ready_orders)
         overdue_orders = [order for order in pending_orders if order.delivery_date and order.delivery_date < today]
         pending_outbounds = OutOrder.query.filter_by(business_type='销售出库', status='pending').order_by(OutOrder.date.asc(), OutOrder.id.asc()).limit(12).all()
-        shortage_items = []
+
+        # 跨订单叠加缺货检测：按仓库 + 物料依交货日期累计占用可用库存
         stock_cache = {}
+        line_entries = []
         for order in ready_orders:
             warehouse_stock = _sales_analysis_stock(order, stock_cache)
             if warehouse_stock is None:
                 continue
+            wh_key = order.warehouse_id if order.warehouse_id is not None else (order.warehouse or '').strip()
             for item in order.items:
                 remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
                 stock = float(warehouse_stock.get(item.material_id, 0) or 0)
-                if remaining > STOCK_COMPARE_EPSILON and stock + STOCK_COMPARE_EPSILON < remaining:
-                    shortage_items.append({'order': order, 'item': item, 'remaining': remaining, 'stock': round_to_2_decimals(stock)})
-        shortage_items.sort(key=lambda row: (row['stock'] - row['remaining'], row['order'].delivery_date or date.max))
+                if remaining > STOCK_COMPARE_EPSILON:
+                    line_entries.append({
+                        'warehouse_key': wh_key,
+                        'material_id': item.material_id,
+                        'remaining': remaining,
+                        'stock': stock,
+                        'delivery_date': order.delivery_date,
+                        'order_id': order.id,
+                        'line_id': item.id,
+                        'payload': {'order': order, 'item': item},
+                    })
+        shortage_items = [
+            {
+                'order': row['payload']['order'],
+                'item': row['payload']['item'],
+                'remaining': row['remaining'],
+                'stock': row['stock'],
+                'cumulative_demand': row['cumulative_demand'],
+                'shortage_qty': row['shortage_qty'],
+                'is_cumulative_shortage': row['is_cumulative_shortage'],
+            }
+            for row in compute_cumulative_shortage_items(line_entries, STOCK_COMPARE_EPSILON)
+        ]
+
+        # 本月已完成销售退货入库金额
+        month_returns = InOrder.query.options(selectinload(InOrder.items)).filter(
+            InOrder.business_type == '销售退货入库',
+            InOrder.status == 'completed',
+            InOrder.date >= month_start,
+            InOrder.date < next_month_start,
+        ).all()
+        month_return_amount = round_to_2_decimals(sum(
+            float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
+            for ret in month_returns for it in (ret.items or ())
+        ))
+
         customer_summary = {}
         for order in month_orders:
             key = order.customer.name if order.customer else '未设置客户'
             row = customer_summary.setdefault(key, {'name': key, 'orders': 0, 'amount': 0, 'pending_amount': 0})
             row['orders'] += 1
-            row['amount'] += order.total_amount or 0
-            if order.shipment_status != 'shipped':
-                row['pending_amount'] += order.total_amount or 0
+            row['amount'] += float(order.total_amount or 0)
+            if order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES:
+                row['pending_amount'] += float(order.remaining_amount or 0)
+        for row in customer_summary.values():
+            row['amount'] = round_to_2_decimals(row['amount'])
+            row['pending_amount'] = round_to_2_decimals(row['pending_amount'])
+
+        month_amount = round_to_2_decimals(sum(float(order.total_amount or 0) for order in month_orders))
+        pending_amount = round_to_2_decimals(sum(float(order.remaining_amount or 0) for order in pending_orders))
         return render_template(
             'sales_dashboard.html',
             month_orders=month_orders,
@@ -1512,8 +1573,10 @@ def register_sales_routes(app):
             pending_outbounds=pending_outbounds,
             shortage_items=shortage_items[:12],
             stock_scope_incomplete=any(value is None for value in stock_cache.values()),
-            month_amount=round_to_2_decimals(sum(order.total_amount or 0 for order in month_orders)),
-            pending_amount=round_to_2_decimals(sum(order.total_amount or 0 for order in pending_orders)),
+            month_amount=month_amount,
+            month_return_amount=month_return_amount,
+            month_net_amount=round_to_2_decimals(month_amount - month_return_amount),
+            pending_amount=pending_amount,
             pending_count=len(pending_orders),
             overdue_count=len(overdue_orders),
             customer_summary=sorted(customer_summary.values(), key=lambda row: row['amount'], reverse=True)[:10],
@@ -1529,6 +1592,7 @@ def register_sales_routes(app):
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
         from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON)
+        from services.sales_report_analytics import compute_cumulative_shortage_items
         kind = (request.args.get('kind') or '').strip()
         today = date.today()
         exceptions = []
@@ -1537,9 +1601,12 @@ def register_sales_routes(app):
             selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
         ).order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.asc()).all()
         stock_cache = {}
+        shortage_entries = []
         for order in orders:
-            warehouse_stock = _sales_analysis_stock(order, stock_cache)
-            if order.delivery_date and order.delivery_date < today and order.shipment_status != 'shipped':
+            is_open_confirmed = (order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES)
+            warehouse_stock = _sales_analysis_stock(order, stock_cache) if is_open_confirmed else None
+            wh_key = order.warehouse_id if order.warehouse_id is not None else (order.warehouse or '').strip()
+            if is_open_confirmed and order.delivery_date and order.delivery_date < today:
                 exceptions.append({
                     'kind': 'overdue', 'label': '逾期未发货', 'severity': '高', 'order': order,
                     'item': None, 'outbound': None, 'detail': f'交货日期 {order.delivery_date}',
@@ -1554,18 +1621,35 @@ def register_sales_routes(app):
                         'item': item, 'outbound': None,
                         'detail': f'订单 {quantity:g}，已发货 {shipped:g}',
                     })
-                stock = float(warehouse_stock.get(item.material_id, 0) or 0) if warehouse_stock is not None else None
-                if remaining > STOCK_COMPARE_EPSILON and item.material and stock is not None and stock + STOCK_COMPARE_EPSILON < remaining:
-                    exceptions.append({
-                        'kind': 'shortage', 'label': '库存不足', 'severity': '高', 'order': order,
-                        'item': item, 'outbound': None,
-                        'detail': f'待发 {remaining:g}，本仓现存 {stock:g}',
+                if is_open_confirmed and remaining > STOCK_COMPARE_EPSILON and item.material and warehouse_stock is not None:
+                    stock = float(warehouse_stock.get(item.material_id, 0) or 0)
+                    shortage_entries.append({
+                        'warehouse_key': wh_key,
+                        'material_id': item.material_id,
+                        'remaining': remaining,
+                        'stock': stock,
+                        'delivery_date': order.delivery_date,
+                        'order_id': order.id,
+                        'line_id': item.id,
+                        'payload': {'order': order, 'item': item},
                     })
                 if float(item.price or 0) <= 0:
                     exceptions.append({
                         'kind': 'price', 'label': '销售价异常', 'severity': '中', 'order': order,
                         'item': item, 'outbound': None, 'detail': '含税单价为 0 或负数',
                     })
+
+        for row in compute_cumulative_shortage_items(shortage_entries, STOCK_COMPARE_EPSILON):
+            detail = (
+                f"待发 {row['remaining']:g}（多单累计待发 {row['cumulative_demand']:g}），本仓现存 {row['stock']:g}"
+                if row['is_cumulative_shortage']
+                else f"待发 {row['remaining']:g}，本仓现存 {row['stock']:g}"
+            )
+            exceptions.append({
+                'kind': 'shortage', 'label': '库存不足', 'severity': '高',
+                'order': row['payload']['order'], 'item': row['payload']['item'],
+                'outbound': None, 'detail': detail,
+            })
 
         outbound_items = OutOrderItem.query.join(OutOrder).filter(
             OutOrder.business_type == '销售出库',
@@ -2134,12 +2218,11 @@ def register_sales_routes(app):
     @login_required
     def export_sales_reconciliation_report():
         import io
-        from sqlalchemy.orm import selectinload
-        from app import SalesOrder, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON
-        from services.sales_report_print import (_reconciliation_amounts, _reconciliation_completed_items_by_order,
-            _reconciliation_excel_amount,
-            _reconciliation_quantities, _reconciliation_warehouse_filter, _reconciliation_warehouse_aliases,
-            _reconciliation_warehouse_issue, _RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE)
+        from app import _require_report_warehouse, price_dimension_enabled
+        from services.sales_report_print import (
+            _reconciliation_excel_amount, sales_reconciliation_context,
+            _RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE,
+        )
         from openpyxl import Workbook
         try:
             from utils import _sanitize_excel_cell
@@ -2158,31 +2241,35 @@ def register_sales_routes(app):
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
-        # PC-P1-06：与 sales_reconciliation_context 保持同口径，默认排除已取消与草稿订单
-        query = SalesOrder.query.filter(SalesOrder.status.notin_(('cancelled', 'draft')))
-        query = query.filter(_reconciliation_warehouse_filter(SalesOrder, selected_warehouse))
-        aliases = _reconciliation_warehouse_aliases(Warehouse.query.all())
-        workbook = Workbook(); sheet = workbook.active; sheet.title = '销售对账'; sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', '订单已发货金额', '对账状态'])
+        price_fn = locals().get('price_dimension_enabled') or globals().get('price_dimension_enabled')
+        show_price = bool(price_fn()) if callable(price_fn) else True
+        # 复用 sales_reconciliation_context，彻底消除网页与导出双轨不一致及漏校验 inventory_qty
+        context = sales_reconciliation_context()
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = '销售对账'
+        sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', '订单已发货金额', '对账状态'])
         workbook.create_sheet('归属说明').append([_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE])
-        orders = query.options(selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
-        items_by_order, outbounds_by_order = _reconciliation_completed_items_by_order(orders)
-        for order in orders:
-            matched_pairs = items_by_order.get(order.id, [])
-            completed_orders = outbounds_by_order.get(order.id, [])
-            completed_quantities = [item.quantity for _, item in matched_pairs]
-            shipped_qty, completed_qty, quantity_diff, quantity_ok = _reconciliation_quantities((item.shipped_quantity for item in order.items), completed_quantities, STOCK_COMPARE_EPSILON)
-            completed_amounts = [item.amount for _, item in matched_pairs]
-            amount_diff, amount_ok = _reconciliation_amounts(order.shipped_amount, completed_amounts)
-            warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases, completed_outbounds=completed_orders)
-            if warehouse_reason:
-                completed_qty, quantity_diff, amount_diff, quantity_ok, amount_ok = None, None, None, False, False
-            ok = amount_ok and quantity_ok
-            status = '待人工核对' if amount_diff is None or quantity_diff is None else '通过' if ok else '不一致'
+        for row in context['rows']:
+            order = row['order']
+            warehouse_reason = row['warehouse_reason']
+            if row['amount_diff'] is None or row['quantity_diff'] is None:
+                status = '待人工核对'
+            elif row['ok']:
+                status = '通过'
+            elif row.get('enforce_inventory_check') and not row.get('inventory_ok', True):
+                status = '不一致（库存流水差异）'
+            else:
+                status = '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            # Keep reconciliation shipped_amount for locked test_sales_audit_20261202_fixes & reconciliation dedup contracts
-            sheet.append([_sanitize_excel_cell(v) for v in [order.order_no, order.warehouse or '', shipped_qty, completed_qty, _reconciliation_excel_amount(order.shipped_amount), status]])
-        output = io.BytesIO(); workbook.save(output); output.seek(0)
+            amount_cell = _reconciliation_excel_amount(order.shipped_amount) if show_price else ''
+            sheet.append([_sanitize_excel_cell(v) for v in [
+                order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty'], amount_cell, status
+            ]])
+        output = io.BytesIO()
+        workbook.save(output)
+        output.seek(0)
         return send_file(output, download_name='sales_reconciliation.xlsx', as_attachment=True)
 
     @app.route('/sales/report')
@@ -2212,10 +2299,15 @@ def register_sales_routes(app):
     @login_required
     def export_sales_outflow_report():
         from datetime import date, datetime
+        from decimal import Decimal, ROUND_HALF_UP
         import io
         import re
         from openpyxl import Workbook
-        from app import (OutOrder, SalesOrder, _require_report_warehouse, price_dimension_enabled, round_to_2_decimals)
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import (
+            Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
+            _require_report_warehouse, price_dimension_enabled,
+        )
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
@@ -2223,9 +2315,11 @@ def register_sales_routes(app):
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
         warehouse = selected_warehouse.name
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         date_start = request.args.get('date_start') or (date.today().replace(day=1).isoformat())
         date_end = request.args.get('date_end') or date.today().isoformat()
         search = (request.args.get('search') or '').strip()
+        status_filter = (request.args.get('status') or '').strip().lower()
         customer_name = (request.args.get('customer') or '').strip()
         try:
             start = datetime.strptime(date_start, '%Y-%m-%d').date()
@@ -2233,41 +2327,75 @@ def register_sales_routes(app):
         except ValueError:
             return jsonify({'status': 'error', 'msg': '日期格式不正确'}), 400
         query = OutOrder.query.filter(OutOrder.business_type == '销售出库', OutOrder.date >= start, OutOrder.date <= end)
+        # 批次 4：与网页 sales_outflow_context 保持完全同口径——默认仅导出已完成出库单（显式 status=pending/all 放行）
+        if status_filter == 'pending':
+            query = query.filter(OutOrder.status == 'pending')
+        elif status_filter != 'all':
+            query = query.filter(OutOrder.status == 'completed')
         if search:
             like = f'%{search}%'
             query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like), OutOrder.remark.like(like)))
-        query = query.filter(OutOrder.warehouse == warehouse)
+        if len(wh_tokens) > 1:
+            query = query.filter(OutOrder.warehouse.in_(wh_tokens))
+        else:
+            query = query.filter(OutOrder.warehouse == warehouse)
         if customer_name:
             query = query.filter(OutOrder.customer.like(f'%{customer_name}%'))
-        out_orders = query.order_by(OutOrder.date.asc(), OutOrder.id.asc()).all()
+        out_orders = query.options(
+            joinedload(OutOrder.source_sales_order).selectinload(SalesOrder.items),
+            selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
+        ).order_by(OutOrder.date.asc(), OutOrder.id.asc()).all()
+
+        # 批量预载行级 source_sales_order_item_id（修复跨单合并出库税率、合同单号、工程名称丢失）
+        src_item_ids = {
+            item.source_sales_order_item_id
+            for oo in out_orders
+            for item in (oo.items or [])
+            if getattr(item, 'source_sales_order_item_id', None)
+        }
+        source_sales_item_by_id = {}
+        if src_item_ids:
+            for si in SalesOrderItem.query.options(joinedload(SalesOrderItem.sales_order)).filter(SalesOrderItem.id.in_(src_item_ids)).all():
+                source_sales_item_by_id[si.id] = si
+
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售出库明细'
-        # SALES-AUDIT-009：补齐合同单号与工程名称（来自关联销售订单）
+        # SALES-AUDIT-009：保持前 19 列顺序兼容历史测试契约
         sheet.append(['出库日期', '出库单号', '客户', '合同单号', '工程名称', '仓库', '物料编码', '物料名称', '规格', '单位', '数量', '含税单价', '税率', '未税金额', '税额', '含税金额', '状态', '来源', '备注'])
+        _Q2 = Decimal('0.01')
+        purpose_so_cache = {}
         for oo in out_orders:
-            # 关联销售订单获取税率
-            sales_order = None
-            if oo.source_sales_order_id:
-                sales_order = SalesOrder.query.get(oo.source_sales_order_id)
+            sales_order = oo.source_sales_order
             if not sales_order:
                 source_match = re.search(r'来源销售订单\s+([^\s]+)', oo.purpose or '')
                 if source_match:
-                    sales_order = SalesOrder.query.filter_by(order_no=source_match.group(1)).first()
+                    so_no = source_match.group(1)
+                    if so_no not in purpose_so_cache:
+                        purpose_so_cache[so_no] = SalesOrder.query.options(selectinload(SalesOrder.items)).filter_by(order_no=so_no).first()
+                    sales_order = purpose_so_cache[so_no]
             sales_item_map = {item.material_id: item for item in sales_order.items} if sales_order else {}
             for item in (oo.items or []):
                 material = item.material
                 line_amount = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
-                sales_item = sales_item_map.get(item.material_id) if sales_item_map else None
+                sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
+                line_sales_order = getattr(sales_item, 'sales_order', None) if sales_item is not None else None
+                if sales_item is None and sales_item_map:
+                    sales_item = sales_item_map.get(item.material_id)
+                effective_so = line_sales_order or sales_order
                 tax_rate = sales_item.tax_rate if sales_item is not None and sales_item.tax_rate is not None else 0.13
-                untaxed_amount = round_to_2_decimals(line_amount / (1 + tax_rate)) if (1 + tax_rate) > 0 else line_amount
-                tax_amount = round_to_2_decimals(line_amount - untaxed_amount)
+                line_amount_d = Decimal(str(line_amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
+                denom = Decimal('1') + Decimal(str(tax_rate))
+                untaxed_d = (line_amount_d / denom).quantize(_Q2, rounding=ROUND_HALF_UP) if denom > 0 else line_amount_d
+                tax_d = (line_amount_d - untaxed_d).quantize(_Q2, rounding=ROUND_HALF_UP)
+                untaxed_amount = float(untaxed_d)
+                tax_amount = float(tax_d)
                 sheet.append([_sanitize_excel_cell(v) for v in [
                     oo.date.isoformat() if oo.date else '',
                     oo.order_no,
                     oo.customer or '',
-                    (sales_order.contract_no or '') if sales_order else '',
-                    (sales_order.project_name or '') if sales_order else '',
+                    (effective_so.contract_no or '') if effective_so else '',
+                    (effective_so.project_name or '') if effective_so else '',
                     oo.warehouse or '',
                     material.code if material else '',
                     material.name if material else '',
@@ -2303,51 +2431,35 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_trend_report():
-        from datetime import date, timedelta
         import io
         from openpyxl import Workbook
-        from app import (SalesOrder, _require_report_warehouse, price_dimension_enabled, round_to_2_decimals)
+        from app import _require_report_warehouse, price_dimension_enabled
+        from services.sales_report_print import sales_trend_context
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
-        months_back = request.args.get('months', 12, type=int)
-        months_back = max(1, min(months_back, 60))
-        today = date.today()
-        start_month = (today.replace(day=1) - timedelta(days=months_back * 31)).replace(day=1)
-        orders = SalesOrder.query.filter(
-            SalesOrder.date >= start_month, SalesOrder.status != 'cancelled',
-            warehouse_id_or_legacy_text(SalesOrder, selected_warehouse),
-        ).all()
-        by_month = {}
-        for order in orders:
-            if not order.date:
-                continue
-            key = order.date.strftime('%Y-%m')
-            row = by_month.setdefault(key, {'month': key, 'orders': 0, 'untaxed_amount': 0, 'tax_amount': 0, 'amount': 0, 'quantity': 0, 'shipped_amount': 0, 'customers': set()})
-            row['orders'] += 1
-            row['untaxed_amount'] += order.untaxed_amount or 0
-            row['tax_amount'] += order.tax_amount or 0
-            row['amount'] += order.total_amount or 0
-            row['shipped_amount'] += order.shipped_amount or 0
-            if order.customer_id:
-                row['customers'].add(order.customer_id)
-            for item in order.items:
-                row['quantity'] += item.quantity or 0
+        # 批次 4：直接复用 sales_trend_context，彻底消灭草稿混入、31天漂移、未来日期和跳月误算环比
+        context = sales_trend_context()
+        months_back = context['months_back']
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售趋势分析'
-        sheet.append(['月份', '订单数', '客户数', '数量', '未税金额', '税额', '含税金额', '已发货金额', '环比增长%'])
-        prev_amount = None
-        for m in sorted(by_month.keys()):
-            row = by_month[m]
-            growth = ''
-            if prev_amount and prev_amount > 0:
-                growth = round_to_2_decimals((row['amount'] - prev_amount) / prev_amount * 100)
-            sheet.append([_sanitize_excel_cell(v) for v in [m, row['orders'], len(row['customers']), round_to_2_decimals(row['quantity']), round_to_2_decimals(row['untaxed_amount']) if show_price else '', round_to_2_decimals(row['tax_amount']) if show_price else '', round_to_2_decimals(row['amount']) if show_price else '', round_to_2_decimals(row['shipped_amount']) if show_price else '', growth if show_price else '']])
-            prev_amount = row['amount']
+        sheet.append(['月份', '订单数', '客户数', '数量', '未税金额', '税额', '含税金额', '已发货金额', '环比增长%', '退货金额', '净销售额'])
+        for row in context['rows']:
+            growth = '' if row['growth'] is None else row['growth']
+            sheet.append([_sanitize_excel_cell(v) for v in [
+                row['month'], row['orders'], row['customers'], row['quantity'],
+                row['untaxed_amount'] if show_price else '',
+                row['tax_amount'] if show_price else '',
+                row['amount'] if show_price else '',
+                row['shipped_amount'] if show_price else '',
+                growth if show_price else '',
+                row['return_amount'] if show_price else '',
+                row['net_amount'] if show_price else '',
+            ]])
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)
@@ -2370,33 +2482,36 @@ def register_sales_routes(app):
     def export_sales_execution_report():
         import io
         from openpyxl import Workbook
-        from app import _sales_report_orders, price_dimension_enabled, round_to_2_decimals, sales_status_label
+        from app import price_dimension_enabled, sales_status_label
+        from services.sales_report_print import sales_execution_context
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
-        rows = []
-        for order in _sales_report_orders():
-            total_qty = sum((item.quantity or 0) for item in order.items)
-            shipped_qty = sum((item.shipped_quantity or 0) for item in order.items)
-            amount = float(order.total_amount or 0)
-            shipped_amount = float(order.shipped_amount or 0)
-            # SALES-AUDIT-009：补齐合同单号与工程名称；SALES-DEF-05：状态统一使用中文映射
-            rows.append([
+        # 批次 4：直接复用 sales_execution_context（按物料行过滤、closed 清零、零价单数量执行率、退货净额）
+        context = sales_execution_context()
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = '销售订单执行'
+        sheet.append([
+            '销售订单号', '订单日期', '客户', '合同单号', '工程名称', '状态',
+            '订单数量', '已发货数量', '待发货数量', '订单金额', '已发货金额', '待发货金额',
+            '金额执行率%', '已退货数量', '净已发数量', '已退货金额', '净已发金额',
+        ])
+        for row in context['rows']:
+            order = row['order']
+            sheet.append([_sanitize_excel_cell(v) for v in [
                 order.order_no, order.date.strftime('%Y-%m-%d') if order.date else '',
                 order.customer.name if order.customer else '',
                 order.contract_no or '', order.project_name or '',
                 sales_status_label(order.status),
-                round_to_2_decimals(total_qty), round_to_2_decimals(shipped_qty),
-                round_to_2_decimals(max(total_qty - shipped_qty, 0)),
-                round_to_2_decimals(amount) if show_price else '', round_to_2_decimals(shipped_amount) if show_price else '',
-                round_to_2_decimals(max(amount - shipped_amount, 0)) if show_price else '',
-                (round_to_2_decimals(shipped_amount / amount * 100) if amount else 0) if show_price else '',
-            ])
-        workbook = Workbook()
-        sheet = workbook.active
-        sheet.title = '销售订单执行'
-        sheet.append(['销售订单号', '订单日期', '客户', '合同单号', '工程名称', '状态', '订单数量', '已发货数量', '待发货数量', '订单金额', '已发货金额', '待发货金额', '金额执行率%'])
-        for row in rows:
-            sheet.append([_sanitize_excel_cell(v) for v in row])
+                row['quantity'], row['shipped_quantity'], row['remaining_quantity'],
+                row['amount'] if show_price else '',
+                row['shipped_amount'] if show_price else '',
+                row['remaining_amount'] if show_price else '',
+                row['execution_rate'] if show_price else '',
+                row['returned_quantity'], row['net_shipped_quantity'],
+                row['returned_amount'] if show_price else '',
+                row['net_shipped_amount'] if show_price else '',
+            ]])
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)
@@ -2419,30 +2534,25 @@ def register_sales_routes(app):
     def export_sales_price_analysis():
         import io
         from openpyxl import Workbook
-        from app import _sales_report_orders, price_dimension_enabled, round_to_2_decimals
+        from app import price_dimension_enabled
+        from services.sales_report_print import sales_price_context
         from utils import _sanitize_excel_cell
         if not price_dimension_enabled():
             flash('价格维度未启用，销售价格分析导出已下线。', 'warning')
             return redirect(url_for('sales_report'))
-        rows = []
-        for order in _sales_report_orders():
-            for item in order.items:
-                material = item.material
-                if material:
-                    rows.append((material.code, material.name, material.spec or '', float(item.quantity or 0), float(item.price or 0), float(item.tax_included_amount or item.amount or 0)))
-        grouped = {}
-        for code, name, spec, quantity, price, amount in rows:
-            row = grouped.setdefault(code, {'code': code, 'name': name, 'spec': spec, 'quantity': 0, 'amount': 0, 'prices': []})
-            row['quantity'] += quantity
-            row['amount'] += amount
-            row['prices'].append(price)
+        # 批次 4：直接复用 sales_price_context（彻底统一加权均价、排除 0 价拉低最低价、按物料行精准过滤、补单位与币别）
+        context = sales_price_context()
+        if not isinstance(context, dict):
+            return context
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售价格分析'
-        sheet.append(['物料编码', '物料名称', '规格', '销售数量', '平均成交价', '最低成交价', '最高成交价', '含税金额'])
-        for row in sorted(grouped.values(), key=lambda value: value['amount'], reverse=True):
-            prices = row['prices']
-            sheet.append([_sanitize_excel_cell(v) for v in [row['code'], row['name'], row['spec'], round_to_2_decimals(row['quantity']), round_to_2_decimals(sum(prices) / len(prices)), round_to_2_decimals(min(prices)), round_to_2_decimals(max(prices)), round_to_2_decimals(row['amount'])]])
+        sheet.append(['物料编码', '物料名称', '规格', '单位', '币别', '销售数量', '平均成交价', '最低成交价', '最高成交价', '含税金额'])
+        for row in context['rows']:
+            sheet.append([_sanitize_excel_cell(v) for v in [
+                row['code'], row['name'], row['spec'], row.get('unit', ''), row.get('currency', 'CNY'),
+                row['quantity'], row['avg_price'], row['min_price'], row['max_price'], row['amount'],
+            ]])
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)

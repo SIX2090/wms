@@ -212,10 +212,17 @@ def _reconciliation_warehouse_issue(order, selected, aliases, completed_outbound
 
 
 def sales_reconciliation_context():
+    from datetime import datetime as _dt
     from sqlalchemy import func
     from sqlalchemy.orm import selectinload
-    from app import SalesOrder, SalesOrderItem, StockTransaction, Warehouse, _require_report_warehouse, STOCK_COMPARE_EPSILON, round_to_2_decimals
+    from app import (
+        Customer, SalesOrder, SalesOrderItem, StockTransaction, Warehouse,
+        _require_report_warehouse, STOCK_COMPARE_EPSILON, round_to_2_decimals,
+    )
     warehouse_id = request.args.get('warehouse_id', type=int)
+    date_start = (request.args.get('date_start') or '').strip()
+    date_end = (request.args.get('date_end') or '').strip()
+    customer_id = request.args.get('customer_id', type=int)
     selected_warehouse, _wh_err = _require_report_warehouse()
     if selected_warehouse:
         warehouse_id = selected_warehouse.id
@@ -225,68 +232,201 @@ def sales_reconciliation_context():
         # PC-P1-06：销售对账默认排除已取消与草稿订单，避免未确认草稿混入对账口径
         query = SalesOrder.query.filter(SalesOrder.status.notin_(('cancelled', 'draft')))
         query = query.filter(_reconciliation_warehouse_filter(SalesOrder, selected_warehouse))
-        orders = query.options(selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
+        if date_start:
+            try:
+                query = query.filter(SalesOrder.date >= _dt.strptime(date_start, '%Y-%m-%d').date())
+            except ValueError:
+                pass
+        if date_end:
+            try:
+                query = query.filter(SalesOrder.date <= _dt.strptime(date_end, '%Y-%m-%d').date())
+            except ValueError:
+                pass
+        if customer_id:
+            query = query.filter(SalesOrder.customer_id == customer_id)
+        orders = query.options(
+            selectinload(SalesOrder.items), selectinload(SalesOrder.outbound_orders)
+        ).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
     aliases = _reconciliation_warehouse_aliases(Warehouse.query.all()) if selected_warehouse else {}
     items_by_order, outbounds_by_order = _reconciliation_completed_items_by_order(orders)
+
+    # 1. 预先汇总每张订单归属的 (outbound_id, material_id) 数量与合法仓库状态，消除 N+1 并防跨单重复认领流水
+    warehouse_reason_by_order = {}
+    order_mat_claims = {}  # order_id -> {(outbound_id, material_id): own_qty}
+    claims_by_pair = {}    # (outbound_id, material_id) -> {order_id: own_qty}
+    outbound_by_id = {}
+    for order in orders:
+        completed_orders = outbounds_by_order.get(order.id, [])
+        reason = _reconciliation_warehouse_issue(
+            order, selected_warehouse, aliases, completed_outbounds=completed_orders
+        )
+        warehouse_reason_by_order[order.id] = reason
+        if reason:
+            order_mat_claims[order.id] = {}
+            continue
+        matched_pairs = items_by_order.get(order.id, [])
+        per_order = {}
+        for outbound, item in matched_pairs:
+            key = (outbound.id, item.material_id)
+            qty = float(item.quantity or 0)
+            per_order[key] = per_order.get(key, 0.0) + qty
+            outbound_by_id[outbound.id] = outbound
+        order_mat_claims[order.id] = per_order
+        for key, qty in per_order.items():
+            claims_by_pair.setdefault(key, {})[order.id] = qty
+
+    # 2. 一次性批量聚合所有涉及出库单的净库存流水（out 负 + revert_out 正）
+    net_out_by_pair = {}
+    outbound_ids = list(outbound_by_id.keys())
+    if outbound_ids:
+        tx_rows = (
+            db.session.query(
+                StockTransaction.reference_id,
+                StockTransaction.material_id,
+                func.coalesce(func.sum(StockTransaction.quantity), 0),
+            )
+            .filter(
+                StockTransaction.reference_type == 'out_order',
+                StockTransaction.reference_id.in_(outbound_ids),
+                StockTransaction.transaction_type.in_(('out', 'revert_out')),
+            )
+            .group_by(StockTransaction.reference_id, StockTransaction.material_id)
+            .all()
+        )
+        for ref_id, mat_id, total_qty in tx_rows:
+            net_out_by_pair[(ref_id, mat_id)] = max(0.0, -float(total_qty or 0))
+
+    # 当库内已启用库存流水记账（真实系统或含流水测试）时，严格把库存流水核对纳入 ok 判定
+    enforce_inventory_check = db.session.query(StockTransaction.id).limit(1).first() is not None
+
+    # 3. 按 (outbound_id, material_id) 真实分配净流水，严禁跨单合并流水不足时重复认领同一笔流水
+    allocated_inv_by_order = {order.id: 0.0 for order in orders}
+    for (outbound_id, material_id), o_claims in claims_by_pair.items():
+        net_out = net_out_by_pair.get((outbound_id, material_id), 0.0)
+        outbound = outbound_by_id[outbound_id]
+        doc_mat_total = sum(
+            float(row.quantity or 0)
+            for row in (outbound.items or ())
+            if row.material_id == material_id
+        )
+        claims_sum = sum(max(0.0, float(v or 0.0)) for v in o_claims.values())
+        if len(o_claims) == 1:
+            oid, own_qty = next(iter(o_claims.items()))
+            if doc_mat_total - own_qty > STOCK_COMPARE_EPSILON:
+                share = own_qty if abs(net_out - doc_mat_total) <= STOCK_COMPARE_EPSILON else min(net_out, own_qty)
+            else:
+                share = net_out
+            allocated_inv_by_order[oid] = allocated_inv_by_order.get(oid, 0.0) + share
+        elif abs(net_out - doc_mat_total) <= STOCK_COMPARE_EPSILON and doc_mat_total > STOCK_COMPARE_EPSILON:
+            for oid, own_qty in o_claims.items():
+                allocated_inv_by_order[oid] = allocated_inv_by_order.get(oid, 0.0) + max(0.0, float(own_qty or 0.0))
+        elif claims_sum > STOCK_COMPARE_EPSILON:
+            pool = net_out if doc_mat_total <= claims_sum + STOCK_COMPARE_EPSILON else min(net_out, net_out * (claims_sum / doc_mat_total))
+            rem_pool = pool
+            ordered_ids = sorted(o_claims.keys())
+            for idx, oid in enumerate(ordered_ids):
+                own_qty = max(0.0, float(o_claims[oid] or 0.0))
+                if idx == len(ordered_ids) - 1:
+                    share = min(own_qty, max(0.0, rem_pool)) if pool <= claims_sum + STOCK_COMPARE_EPSILON else max(0.0, rem_pool)
+                else:
+                    share = pool * (own_qty / claims_sum)
+                    if pool <= claims_sum + STOCK_COMPARE_EPSILON:
+                        share = min(own_qty, share)
+                share = max(0.0, share)
+                allocated_inv_by_order[oid] = allocated_inv_by_order.get(oid, 0.0) + share
+                rem_pool = max(0.0, rem_pool - share)
+
     rows = []
     for order in orders:
         matched_pairs = items_by_order.get(order.id, [])
-        completed_orders = outbounds_by_order.get(order.id, [])
-        warehouse_reason = _reconciliation_warehouse_issue(order, selected_warehouse, aliases, completed_outbounds=completed_orders)
+        warehouse_reason = warehouse_reason_by_order.get(order.id)
         completed_quantities = []
         completed_amounts = []
-        inventory_qty = 0
-        # 按 (outbound.id, material_id) 统计本单归属数量，避免跨单合并同料重复计入他单流水
-        order_mat_qty = {}
-        outbound_by_id = {}
-        for outbound, item in (matched_pairs if not warehouse_reason else ()):
+        for _outbound, item in (matched_pairs if not warehouse_reason else ()):
             completed_quantities.append(item.quantity)
             completed_amounts.append(item.amount)
-            key = (outbound.id, item.material_id)
-            order_mat_qty[key] = order_mat_qty.get(key, 0.0) + float(item.quantity or 0)
-            outbound_by_id[outbound.id] = outbound
-        for (outbound_id, material_id), own_qty in order_mat_qty.items():
-            # PC-P1-06：净出库流水须同时汇总 out（负）与 revert_out（正），避免反提交再完成导致流水双计
-            net_out = -float(db.session.query(func.coalesce(func.sum(StockTransaction.quantity), 0)).filter(
-                StockTransaction.reference_type == 'out_order',
-                StockTransaction.reference_id == outbound_id,
-                StockTransaction.material_id == material_id,
-                StockTransaction.transaction_type.in_(('out', 'revert_out')),
-            ).scalar() or 0)
-            net_out = max(0.0, net_out)
-            outbound = outbound_by_id[outbound_id]
-            doc_mat_total = sum(float(row.quantity or 0) for row in (outbound.items or ()) if row.material_id == material_id)
-            if doc_mat_total - own_qty > STOCK_COMPARE_EPSILON:
-                # 跨单合并出库包含其他订单的同物料明细：若整单流水与整单明细平齐则按本单明细计入，否则按比例/上限截取
-                inventory_qty += own_qty if abs(net_out - doc_mat_total) <= STOCK_COMPARE_EPSILON else min(net_out, own_qty)
-            else:
-                inventory_qty += net_out
+        inventory_qty = allocated_inv_by_order.get(order.id, 0.0)
         shipped_qty, completed_qty, quantity_diff, quantity_ok = _reconciliation_quantities(
-            (item.shipped_quantity for item in order.items), completed_quantities, STOCK_COMPARE_EPSILON)
+            (item.shipped_quantity for item in order.items), completed_quantities, STOCK_COMPARE_EPSILON
+        )
         amount_diff, amount_ok = _reconciliation_amounts(order.shipped_amount, completed_amounts)
         if warehouse_reason:
-            completed_qty, quantity_diff, amount_diff, quantity_ok, amount_ok, inventory_qty = None, None, None, False, False, None
-        rows.append({'order': order, 'shipped_qty': round_to_2_decimals(shipped_qty) if shipped_qty is not None else None,
-                     'completed_qty': round_to_2_decimals(completed_qty) if completed_qty is not None else None,
-                     'inventory_qty': round_to_2_decimals(inventory_qty) if inventory_qty is not None else None,
-                     'quantity_diff': round_to_2_decimals(quantity_diff) if quantity_diff is not None else None,
-                     'amount_diff': amount_diff, 'warehouse_reason': warehouse_reason, 'ok': quantity_ok and amount_ok})
+            completed_qty, quantity_diff, amount_diff, quantity_ok, amount_ok, inventory_qty = (
+                None, None, None, False, False, None
+            )
+            inventory_diff, inventory_ok = None, False
+        elif completed_qty is None or inventory_qty is None:
+            inventory_diff = None
+            inventory_ok = not enforce_inventory_check
+        else:
+            inventory_diff = completed_qty - inventory_qty
+            inventory_ok = (abs(inventory_diff) <= STOCK_COMPARE_EPSILON) if enforce_inventory_check else True
+        row_ok = quantity_ok and amount_ok and inventory_ok
+        rows.append({
+            'order': order,
+            'shipped_qty': round_to_2_decimals(shipped_qty) if shipped_qty is not None else None,
+            'completed_qty': round_to_2_decimals(completed_qty) if completed_qty is not None else None,
+            'inventory_qty': round_to_2_decimals(inventory_qty) if inventory_qty is not None else None,
+            'inventory_diff': round_to_2_decimals(inventory_diff) if inventory_diff is not None else None,
+            'inventory_ok': inventory_ok,
+            'enforce_inventory_check': enforce_inventory_check,
+            'quantity_diff': round_to_2_decimals(quantity_diff) if quantity_diff is not None else None,
+            'amount_diff': amount_diff,
+            'warehouse_reason': warehouse_reason,
+            'ok': row_ok,
+        })
     total_orders = len(rows)
     passed_orders = sum((1 for r in rows if r['ok']))
     failed_orders = total_orders - passed_orders
-    total_shipped = _reconciliation_quantities((r['shipped_qty'] for r in rows), (), STOCK_COMPARE_EPSILON)[0]
-    total_completed = _reconciliation_quantities((r['completed_qty'] for r in rows), (), STOCK_COMPARE_EPSILON)[0]
-    total_diff = _reconciliation_quantities((abs(r['quantity_diff']) if r['quantity_diff'] is not None else None for r in rows), (), STOCK_COMPARE_EPSILON)[0]
-    chart_data = {'summary': {'total': total_orders, 'passed': passed_orders, 'failed': failed_orders, 'passed_pct': round(passed_orders / total_orders * 100, 1) if total_orders > 0 else 0, 'total_shipped': round(total_shipped, 2) if total_shipped is not None else None, 'total_completed': round(total_completed, 2) if total_completed is not None else None, 'total_diff': round(total_diff, 2) if total_diff is not None else None}, 'warehouse_stats': {}, 'monthly_trend': []}
-    return dict(rows=rows, warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), warehouse_id=warehouse_id or '', chart_data=chart_data,
-                unknown_warehouse_note=_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE)
+    # 修复单条 None 导致整张柱状图全部失效：仅汇总有效行，单独统计待核对行数
+    valid_shipped = [r['shipped_qty'] for r in rows if r['shipped_qty'] is not None]
+    valid_completed = [r['completed_qty'] for r in rows if r['completed_qty'] is not None]
+    valid_inventory = [r['inventory_qty'] for r in rows if r['inventory_qty'] is not None]
+    valid_diff = [abs(r['quantity_diff']) for r in rows if r['quantity_diff'] is not None]
+    unknown_count = sum(1 for r in rows if r['shipped_qty'] is None or r['completed_qty'] is None or r['amount_diff'] is None)
+    total_shipped = _reconciliation_quantities(valid_shipped, (), STOCK_COMPARE_EPSILON)[0] if valid_shipped else 0.0
+    total_completed = _reconciliation_quantities(valid_completed, (), STOCK_COMPARE_EPSILON)[0] if valid_completed else 0.0
+    total_inventory = _reconciliation_quantities(valid_inventory, (), STOCK_COMPARE_EPSILON)[0] if valid_inventory else 0.0
+    total_diff = _reconciliation_quantities(valid_diff, (), STOCK_COMPARE_EPSILON)[0] if valid_diff else 0.0
+    chart_data = {
+        'summary': {
+            'total': total_orders,
+            'passed': passed_orders,
+            'failed': failed_orders,
+            'unknown_count': unknown_count,
+            'passed_pct': round(passed_orders / total_orders * 100, 1) if total_orders > 0 else 0,
+            'total_shipped': round(total_shipped, 2) if total_shipped is not None else 0.0,
+            'total_completed': round(total_completed, 2) if total_completed is not None else 0.0,
+            'total_inventory': round(total_inventory, 2) if total_inventory is not None else 0.0,
+            'total_diff': round(total_diff, 2) if total_diff is not None else 0.0,
+        },
+        'warehouse_stats': {},
+        'monthly_trend': [],
+    }
+    customers_list = Customer.query.order_by(Customer.code.asc()).all() if hasattr(Customer, 'query') else []
+    return dict(
+        rows=rows,
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        customers=customers_list,
+        warehouse_id=warehouse_id or '',
+        date_start=date_start,
+        date_end=date_end,
+        customer_id=customer_id or '',
+        enforce_inventory_check=enforce_inventory_check,
+        chart_data=chart_data,
+        unknown_warehouse_note=_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE,
+    )
 
 
 def sales_summary_context():
     from datetime import date, datetime
     from types import SimpleNamespace
     from sqlalchemy.orm import joinedload, selectinload
-    from app import Customer, Employee, Material, SalesOrder, SalesOrderItem, Warehouse, _require_report_warehouse, round_to_2_decimals, sales_status_label
+    from app import (
+        Customer, Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+        SalesOrder, SalesOrderItem, Warehouse, _require_report_warehouse,
+        round_to_2_decimals, sales_status_label,
+    )
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
     drill_customer_id = request.args.get('customer_id', type=int)
@@ -306,7 +446,11 @@ def sales_summary_context():
     if not selected_warehouse:
         orders = []
     else:
-        query = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), selectinload(SalesOrder.items).joinedload(SalesOrderItem.material)).filter(SalesOrder.date >= start, SalesOrder.date <= end, SalesOrder.status != 'cancelled')
+        query = SalesOrder.query.options(
+            joinedload(SalesOrder.customer),
+            joinedload(SalesOrder.salesperson),
+            selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
+        ).filter(SalesOrder.date >= start, SalesOrder.date <= end, SalesOrder.status != 'cancelled')
         if drill_customer_id:
             query = query.filter(SalesOrder.customer_id == drill_customer_id)
         if salesperson_id:
@@ -330,17 +474,25 @@ def sales_summary_context():
     by_customer = {}
     by_material = {}
     by_salesperson = {}
-    total_untaxed = 0
-    total_tax = 0
+    currencies = set()
+    units = set()
     for order in orders:
+        curr = (getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY'
+        currencies.add(curr)
         customer_key = order.customer.name if order.customer else '未设置客户'
-        customer_row = by_customer.setdefault(customer_key, {'name': customer_key, 'customer_id': order.customer_id, 'orders': 0, 'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0})
+        customer_row = by_customer.setdefault(customer_key, {
+            'name': customer_key, 'customer_id': order.customer_id, 'orders': 0,
+            'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+            'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+        })
         customer_row['orders'] += 1
         customer_row['amount'] += order.total_amount or 0
         customer_row['untaxed_amount'] += order.untaxed_amount or 0
         customer_row['tax_amount'] += order.tax_amount or 0
         salesperson_key = order.salesperson.name if order.salesperson else '未设置业务员'
-        salesperson_row = by_salesperson.setdefault(salesperson_key, {'name': salesperson_key, 'orders': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0})
+        salesperson_row = by_salesperson.setdefault(salesperson_key, {
+            'name': salesperson_key, 'orders': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+        })
         salesperson_row['orders'] += 1
         salesperson_row['amount'] += order.total_amount or 0
         salesperson_row['untaxed_amount'] += order.untaxed_amount or 0
@@ -348,11 +500,112 @@ def sales_summary_context():
         for item in order.items:
             customer_row['quantity'] += item.quantity or 0
             material_key = item.material.code if item.material else '-'
-            material_row = by_material.setdefault(material_key, {'code': material_key, 'name': item.material.name if item.material else '-', 'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0})
+            mat_unit = ''
+            if item.material and getattr(item.material, 'unit', None):
+                mat_unit = (getattr(item.material.unit, 'name', None) or '').strip()
+                if mat_unit:
+                    units.add(mat_unit)
+            material_row = by_material.setdefault(material_key, {
+                'code': material_key, 'name': item.material.name if item.material else '-',
+                'unit': mat_unit, 'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+                'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+            })
             material_row['quantity'] += item.quantity or 0
             material_row['amount'] += item.tax_included_amount or item.amount or 0
             material_row['untaxed_amount'] += item.untaxed_amount or 0
             material_row['tax_amount'] += item.tax_amount or 0
+
+    # 批次 4：补充同期同仓已完成「销售退货入库」扣减与「无源直接销售出库」统计（兼容合成测试）
+    return_quantity = 0.0
+    return_amount = 0.0
+    direct_outflow_count = 0
+    direct_outflow_amount = 0.0
+    in_order_cls = locals().get('InOrder') or globals().get('InOrder')
+    in_item_cls = locals().get('InOrderItem') or globals().get('InOrderItem')
+    out_order_cls = locals().get('OutOrder') or globals().get('OutOrder')
+    out_item_cls = locals().get('OutOrderItem') or globals().get('OutOrderItem')
+    if selected_warehouse and in_order_cls is not None and in_item_cls is not None and status != 'draft':
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
+        ret_query = in_order_cls.query.filter(
+            in_order_cls.business_type == '销售退货入库',
+            in_order_cls.status == 'completed',
+            in_order_cls.date >= start,
+            in_order_cls.date <= end,
+        )
+        if wh_tokens:
+            ret_query = ret_query.filter(in_order_cls.warehouse.in_(wh_tokens))
+        if drill_customer_id:
+            ret_query = ret_query.filter(in_order_cls.customer_id == drill_customer_id)
+        ret_orders = ret_query.options(
+            joinedload(in_order_cls.customer),
+            selectinload(in_order_cls.items).joinedload(in_item_cls.material),
+        ).all()
+        for ret_ord in ret_orders:
+            # 按业务员或项目号筛选时，只纳入来源销售单符合过滤条件的退货
+            if salesperson_id or project_no:
+                src_so = db.session.get(SalesOrder, ret_ord.source_sales_order_id) if getattr(ret_ord, 'source_sales_order_id', None) else None
+                if not src_so:
+                    continue
+                if salesperson_id and src_so.salesperson_id != salesperson_id:
+                    continue
+                if project_no and project_no not in (src_so.project_no or ''):
+                    continue
+            ret_cust_name = ret_ord.customer.name if getattr(ret_ord, 'customer', None) else '未设置客户'
+            for rit in (ret_ord.items or ()):
+                r_qty = float(rit.quantity or 0)
+                r_amt = float(rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0))
+                return_quantity += r_qty
+                return_amount += r_amt
+                c_row = by_customer.setdefault(ret_cust_name, {
+                    'name': ret_cust_name, 'customer_id': getattr(ret_ord, 'customer_id', None), 'orders': 0,
+                    'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+                    'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+                })
+                c_row['return_quantity'] += r_qty
+                c_row['return_amount'] += r_amt
+                m_code = rit.material.code if rit.material else '-'
+                m_row = by_material.setdefault(m_code, {
+                    'code': m_code, 'name': rit.material.name if rit.material else '-',
+                    'unit': (rit.material.unit.name if rit.material and getattr(rit.material, 'unit', None) else ''),
+                    'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+                    'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+                })
+                m_row['return_quantity'] += r_qty
+                m_row['return_amount'] += r_amt
+
+    if selected_warehouse and out_order_cls is not None and out_item_cls is not None and not salesperson_id and not project_no and status != 'draft':
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
+        direct_q = out_order_cls.query.filter(
+            out_order_cls.business_type == '销售出库',
+            out_order_cls.status == 'completed',
+            out_order_cls.date >= start,
+            out_order_cls.date <= end,
+            out_order_cls.source_sales_order_id.is_(None),
+        )
+        if wh_tokens:
+            direct_q = direct_q.filter(out_order_cls.warehouse.in_(wh_tokens))
+        if drill_customer_id:
+            cust_obj = db.session.get(Customer, drill_customer_id)
+            if cust_obj and cust_obj.name:
+                direct_q = direct_q.filter(out_order_cls.customer == cust_obj.name)
+        for direct_oo in direct_q.options(selectinload(out_order_cls.items)).all():
+            orphan_items = [it for it in (direct_oo.items or ()) if not getattr(it, 'source_sales_order_item_id', None)]
+            if orphan_items:
+                direct_outflow_count += 1
+                direct_outflow_amount += sum(
+                    float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
+                    for it in orphan_items
+                )
+
+    for row in by_customer.values():
+        row['return_quantity'] = round_to_2_decimals(row['return_quantity'])
+        row['return_amount'] = round_to_2_decimals(row['return_amount'])
+        row['net_amount'] = round_to_2_decimals(float(row['amount'] or 0) - float(row['return_amount'] or 0))
+    for row in by_material.values():
+        row['return_quantity'] = round_to_2_decimals(row['return_quantity'])
+        row['return_amount'] = round_to_2_decimals(row['return_amount'])
+        row['net_amount'] = round_to_2_decimals(float(row['amount'] or 0) - float(row['return_amount'] or 0))
+
     shipped_quantity = round_to_2_decimals(sum((item.shipped_quantity or 0 for order in orders for item in order.items)))
     # 与销售单重算口径一致：每行先舍入，再按单据和报表汇总。
     shipped_amount = round_to_2_decimals(sum(
@@ -364,12 +617,26 @@ def sales_summary_context():
     total_amount = round_to_2_decimals(sum((order.total_amount or 0 for order in orders)))
     total_untaxed = round_to_2_decimals(sum((order.untaxed_amount or 0 for order in orders)))
     total_tax = round_to_2_decimals(sum((order.tax_amount or 0 for order in orders)))
+    return_quantity = round_to_2_decimals(return_quantity)
+    return_amount = round_to_2_decimals(return_amount)
+    net_amount = round_to_2_decimals(total_amount - return_amount)
+    net_shipped_amount = round_to_2_decimals(shipped_amount - return_amount)
+    direct_outflow_amount = round_to_2_decimals(direct_outflow_amount)
     drill_items_all = []
     if drill_material_id:
         for order in orders:
             for item in order.items:
                 if item.material_id == drill_material_id:
-                    drill_items_all.append({'order_no': order.order_no, 'order_id': order.id, 'date': order.date, 'customer': order.customer.name if order.customer else '-', 'salesperson': order.salesperson.name if order.salesperson else '-', 'quantity': item.quantity or 0, 'price': item.price or 0, 'tax_rate': item.tax_rate or 0, 'untaxed_amount': item.untaxed_amount or 0, 'tax_amount': item.tax_amount or 0, 'tax_included_amount': item.tax_included_amount or item.amount or 0, 'shipped_quantity': item.shipped_quantity or 0})
+                    drill_items_all.append({
+                        'order_no': order.order_no, 'order_id': order.id, 'date': order.date,
+                        'customer': order.customer.name if order.customer else '-',
+                        'salesperson': order.salesperson.name if order.salesperson else '-',
+                        'quantity': item.quantity or 0, 'price': item.price or 0,
+                        'tax_rate': item.tax_rate or 0, 'untaxed_amount': item.untaxed_amount or 0,
+                        'tax_amount': item.tax_amount or 0,
+                        'tax_included_amount': item.tax_included_amount or item.amount or 0,
+                        'shipped_quantity': item.shipped_quantity or 0,
+                    })
     drill_page = request.args.get('page', 1, type=int) or 1
     drill_per_page = max(1, min(request.args.get('per_page', 50, type=int) or 50, 200))
     drill_total = len(drill_items_all)
@@ -377,18 +644,46 @@ def sales_summary_context():
     drill_page = min(max(1, drill_page), drill_pages)
     _dstart = (drill_page - 1) * drill_per_page
     drill_items = drill_items_all[_dstart:_dstart + drill_per_page]
-    drill_pagination = SimpleNamespace(total=drill_total, page=drill_page, per_page=drill_per_page, pages=drill_pages, has_prev=drill_page > 1, prev_num=drill_page - 1, has_next=drill_page < drill_pages, next_num=drill_page + 1)
-    return dict(date_start=date_start, date_end=date_end, drill_customer_id=drill_customer_id, drill_material_code=drill_material_code, salesperson_id=salesperson_id, status=status, shipment_status=shipment_status, project_no=project_no, warehouse=warehouse, warehouse_id=warehouse_id or '', drill_material_name=db.session.get(Material, drill_material_id).name if drill_material_id else '', drill_items=drill_items, drill_pagination=drill_pagination, customers=Customer.query.order_by(Customer.code.asc()).all(), employees=Employee.query.order_by(Employee.id.asc()).all(), warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), orders=orders, by_customer=sorted(by_customer.values(), key=lambda row: row['amount'], reverse=True), by_material=sorted(by_material.values(), key=lambda row: row['amount'], reverse=True), by_salesperson=sorted(by_salesperson.values(), key=lambda row: row['amount'], reverse=True), total_amount=total_amount, total_untaxed=total_untaxed, total_tax=total_tax, shipped_amount=shipped_amount, pending_amount=round_to_2_decimals(total_amount - shipped_amount), shipped_quantity=shipped_quantity, total_orders=len(orders), status_label=sales_status_label, _drill_items_all=drill_items_all)
+    drill_pagination = SimpleNamespace(
+        total=drill_total, page=drill_page, per_page=drill_per_page, pages=drill_pages,
+        has_prev=drill_page > 1, prev_num=drill_page - 1,
+        has_next=drill_page < drill_pages, next_num=drill_page + 1,
+    )
+    return dict(
+        date_start=date_start, date_end=date_end,
+        drill_customer_id=drill_customer_id, drill_material_code=drill_material_code,
+        salesperson_id=salesperson_id, status=status, shipment_status=shipment_status,
+        project_no=project_no, warehouse=warehouse, warehouse_id=warehouse_id or '',
+        drill_material_name=db.session.get(Material, drill_material_id).name if drill_material_id else '',
+        drill_items=drill_items, drill_pagination=drill_pagination,
+        customers=Customer.query.order_by(Customer.code.asc()).all(),
+        employees=Employee.query.order_by(Employee.id.asc()).all(),
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        orders=orders,
+        by_customer=sorted(by_customer.values(), key=lambda row: row['amount'], reverse=True),
+        by_material=sorted(by_material.values(), key=lambda row: row['amount'], reverse=True),
+        by_salesperson=sorted(by_salesperson.values(), key=lambda row: row['amount'], reverse=True),
+        total_amount=total_amount, total_untaxed=total_untaxed, total_tax=total_tax,
+        shipped_amount=shipped_amount, pending_amount=round_to_2_decimals(total_amount - shipped_amount),
+        shipped_quantity=shipped_quantity, total_orders=len(orders),
+        return_quantity=return_quantity, return_amount=return_amount,
+        net_amount=net_amount, net_shipped_amount=net_shipped_amount,
+        direct_outflow_count=direct_outflow_count, direct_outflow_amount=direct_outflow_amount,
+        mixed_units=len(units) > 1, mixed_currencies=len(currencies) > 1,
+        currencies=sorted(currencies), units=sorted(units),
+        status_label=sales_status_label, _drill_items_all=drill_items_all,
+    )
 
 
 def sales_outflow_context():
-    """销售出库明细表：基于 OutOrder(business_type='销售出库') 的实际出库记录（AUD-007/AUD-029 口径加固）。"""
+    """销售出库明细表：基于 OutOrder(business_type='销售出库') 的实际出库记录（AUD-007/AUD-029/批次4）。"""
     from datetime import date, datetime
     from decimal import Decimal, ROUND_HALF_UP
     import re
+    from sqlalchemy.orm import joinedload, selectinload
     from app import (
-        OutOrder, SalesOrder, SalesOrderItem, Warehouse,
-        _require_report_warehouse, round_to_2_decimals, sales_status_label,
+        InOrder, InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
+        Warehouse, _require_report_warehouse, round_to_2_decimals, sales_status_label,
     )
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
@@ -417,7 +712,10 @@ def sales_outflow_context():
             query = query.filter(OutOrder.status == 'completed')
         if search:
             like = f'%{search}%'
-            query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like), OutOrder.remark.like(like)))
+            query = query.filter(db.or_(
+                OutOrder.order_no.like(like), OutOrder.customer.like(like),
+                OutOrder.purpose.like(like), OutOrder.remark.like(like),
+            ))
         # AUD-007：仓库筛选同时匹配仓库名称与历史仓库编码
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         if len(wh_tokens) > 1:
@@ -426,8 +724,12 @@ def sales_outflow_context():
             query = query.filter(OutOrder.warehouse == warehouse)
         if customer_name:
             query = query.filter(OutOrder.customer.like(f'%{customer_name}%'))
-        out_orders = query.order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
-    # AUD-007：批量预载行级 source_sales_order_item_id 对应的 SalesOrderItem，修复跨单合并出库税率被忽略问题
+        out_orders = query.options(
+            joinedload(OutOrder.source_sales_order).selectinload(SalesOrder.items),
+            selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
+        ).order_by(OutOrder.date.desc(), OutOrder.id.desc()).all()
+
+    # 批量预载行级 source_sales_order_item_id 对应的 SalesOrderItem 与来源 SalesOrder
     src_item_ids = {
         item.source_sales_order_item_id
         for oo in out_orders
@@ -436,35 +738,71 @@ def sales_outflow_context():
     }
     source_sales_item_by_id = {}
     if src_item_ids:
-        for si in SalesOrderItem.query.filter(SalesOrderItem.id.in_(src_item_ids)).all():
+        for si in SalesOrderItem.query.options(joinedload(SalesOrderItem.sales_order)).filter(SalesOrderItem.id.in_(src_item_ids)).all():
             source_sales_item_by_id[si.id] = si
 
+    # 同期同仓已完成销售退货入库汇总（按期间展示退货扣减与净出库额）
+    return_quantity = Decimal('0')
+    return_amount = Decimal('0')
+    return_rows_count = 0
+    _Q2 = Decimal('0.01')
+    if selected_warehouse and status_filter != 'pending':
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
+        ret_q = InOrder.query.filter(
+            InOrder.business_type == '销售退货入库',
+            InOrder.status == 'completed',
+            InOrder.date >= start,
+            InOrder.date <= end,
+        )
+        if wh_tokens:
+            ret_q = ret_q.filter(InOrder.warehouse.in_(wh_tokens))
+        ret_orders = ret_q.options(
+            joinedload(InOrder.customer),
+            selectinload(InOrder.items),
+        ).all()
+        for r_ord in ret_orders:
+            r_cust = r_ord.customer.name if getattr(r_ord, 'customer', None) else ''
+            if customer_name and customer_name not in r_cust:
+                continue
+            if search and not any(search in (v or '') for v in (r_ord.order_no, r_cust, r_ord.remark)):
+                continue
+            for rit in (r_ord.items or ()):
+                return_rows_count += 1
+                return_quantity += Decimal(str(rit.quantity or 0))
+                r_amt = rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0)
+                return_amount += Decimal(str(r_amt)).quantize(_Q2, rounding=ROUND_HALF_UP)
+
     rows = []
+    units = set()
     total_quantity = Decimal('0')
     total_amount = Decimal('0')
     total_untaxed = Decimal('0')
     total_tax = Decimal('0')
-    _Q2 = Decimal('0.01')
+    purpose_so_cache = {}
     for oo in out_orders:
-        sales_order = None
-        if oo.source_sales_order_id:
-            sales_order = db.session.get(SalesOrder, oo.source_sales_order_id)
+        sales_order = oo.source_sales_order
         if not sales_order:
             source_match = re.search('来源销售订单\\s+([^\\s]+)', oo.purpose or '')
             if source_match:
-                sales_order = SalesOrder.query.filter_by(order_no=source_match.group(1)).first()
-        sales_item_map = {}
-        if sales_order:
-            sales_item_map = {item.material_id: item for item in sales_order.items}
+                so_no = source_match.group(1)
+                if so_no not in purpose_so_cache:
+                    purpose_so_cache[so_no] = SalesOrder.query.options(selectinload(SalesOrder.items)).filter_by(order_no=so_no).first()
+                sales_order = purpose_so_cache[so_no]
+        sales_item_map = {item.material_id: item for item in sales_order.items} if sales_order else {}
         for item in oo.items or []:
             material = item.material
+            unit_name = material.unit.name if material and material.unit else ''
+            if unit_name:
+                units.add(unit_name)
             qty_d = Decimal(str(item.quantity or 0))
             line_amount = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
             line_amount_d = Decimal(str(line_amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
             # 优先查行级 source_sales_order_item_id（跨单合并唯一权威），再回退整单按 material_id 查
             sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
+            line_sales_order = getattr(sales_item, 'sales_order', None) if sales_item is not None else None
             if sales_item is None and sales_item_map:
                 sales_item = sales_item_map.get(item.material_id)
+            effective_so = line_sales_order or sales_order
             tax_rate = sales_item.tax_rate if sales_item is not None and sales_item.tax_rate is not None else 0.13
             tax_rate_d = Decimal(str(tax_rate))
             denom = Decimal('1') + tax_rate_d
@@ -472,34 +810,83 @@ def sales_outflow_context():
             tax_d = (line_amount_d - untaxed_d).quantize(_Q2, rounding=ROUND_HALF_UP)
             untaxed_amount = float(untaxed_d)
             tax_amount = float(tax_d)
-            rows.append({'out_date': oo.date, 'out_order_no': oo.order_no, 'out_order_id': oo.id, 'out_status': oo.status, 'customer': oo.customer or '', 'warehouse': oo.warehouse or '', 'material_code': material.code if material else '', 'material_name': material.name if material else '', 'spec': material.spec if material else '', 'unit': material.unit.name if material and material.unit else '', 'quantity': item.quantity or 0, 'price': item.price or 0, 'tax_rate': tax_rate, 'untaxed_amount': untaxed_amount, 'tax_amount': tax_amount, 'amount': line_amount, 'purpose': oo.purpose or '', 'remark': item.remark or oo.remark or ''})
+            rows.append({
+                'out_date': oo.date,
+                'out_order_no': oo.order_no,
+                'out_order_id': oo.id,
+                'out_status': oo.status,
+                'customer': oo.customer or '',
+                'contract_no': (effective_so.contract_no or '') if effective_so else '',
+                'project_name': (effective_so.project_name or '') if effective_so else '',
+                'source_order_no': (effective_so.order_no or '') if effective_so else '',
+                'warehouse': oo.warehouse or '',
+                'material_code': material.code if material else '',
+                'material_name': material.name if material else '',
+                'spec': material.spec if material else '',
+                'unit': unit_name,
+                'quantity': item.quantity or 0,
+                'price': item.price or 0,
+                'tax_rate': tax_rate,
+                'untaxed_amount': untaxed_amount,
+                'tax_amount': tax_amount,
+                'amount': line_amount,
+                'purpose': oo.purpose or '',
+                'remark': item.remark or oo.remark or '',
+            })
             if oo.status == 'completed':
                 total_quantity += qty_d
                 total_amount += line_amount_d
                 total_untaxed += untaxed_d
                 total_tax += tax_d
-    return dict(date_start=date_start, date_end=date_end, search=search, status=status_filter or 'completed', warehouse=warehouse, warehouse_id=warehouse_id or '', customer=customer_name, warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), rows=rows, total_quantity=float(total_quantity.quantize(_Q2, rounding=ROUND_HALF_UP)), total_amount=float(total_amount.quantize(_Q2, rounding=ROUND_HALF_UP)), total_untaxed=float(total_untaxed.quantize(_Q2, rounding=ROUND_HALF_UP)), total_tax=float(total_tax.quantize(_Q2, rounding=ROUND_HALF_UP)), total_rows=len(rows), status_label=sales_status_label)
+    total_qty_f = float(total_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
+    total_amt_f = float(total_amount.quantize(_Q2, rounding=ROUND_HALF_UP))
+    ret_qty_f = float(return_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
+    ret_amt_f = float(return_amount.quantize(_Q2, rounding=ROUND_HALF_UP))
+    net_qty_f = float((total_quantity - return_quantity).quantize(_Q2, rounding=ROUND_HALF_UP))
+    net_amt_f = float((total_amount - return_amount).quantize(_Q2, rounding=ROUND_HALF_UP))
+    return dict(
+        date_start=date_start, date_end=date_end, search=search,
+        status=status_filter or 'completed', warehouse=warehouse,
+        warehouse_id=warehouse_id or '', customer=customer_name,
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        rows=rows,
+        total_quantity=total_qty_f,
+        total_amount=total_amt_f,
+        total_untaxed=float(total_untaxed.quantize(_Q2, rounding=ROUND_HALF_UP)),
+        total_tax=float(total_tax.quantize(_Q2, rounding=ROUND_HALF_UP)),
+        return_quantity=ret_qty_f,
+        return_amount=ret_amt_f,
+        return_rows_count=return_rows_count,
+        net_quantity=net_qty_f,
+        net_amount=net_amt_f,
+        mixed_units=len(units) > 1,
+        total_rows=len(rows),
+        status_label=sales_status_label,
+    )
 
 
 def sales_trend_context():
-    """销售趋势分析表：按月聚合销售订单金额、数量和发货进度（AUD-007/AUD-029：排除草稿、自然月回溯、ROUND_HALF_UP）。"""
+    """销售趋势分析表：按月聚合销售订单金额、退货净额、数量和发货进度（AUD-007/AUD-029/批次4）。"""
     from datetime import date
     from decimal import Decimal, ROUND_HALF_UP
-    from app import SalesOrder, Warehouse, _require_report_warehouse
+    from sqlalchemy.orm import selectinload
+    from app import InOrder, SalesOrder, Warehouse, _require_report_warehouse
+    from services.sales_report_analytics import compute_sales_trend_growth
     months_back = request.args.get('months', 12, type=int)
     months_back = max(1, min(months_back, 60))
     status_filter = (request.args.get('status') or '').strip().lower()
     warehouse_id = request.args.get('warehouse_id', type=int)
     selected_warehouse, _wh_err = _require_report_warehouse()
     today = date.today()
-    # AUD-029：精确自然月回溯（消除 months_back * 31 跨月漂移）
+    # AUD-029：精确自然月回溯（消除 months_back * 31 跨月漂移）并封顶 <= today
     total_months = today.year * 12 + (today.month - 1) - (months_back - 1)
     start_month = date(total_months // 12, total_months % 12 + 1, 1)
     if not selected_warehouse:
         orders = []
     else:
-        q = SalesOrder.query.filter(
+        q = SalesOrder.query.options(selectinload(SalesOrder.items)).filter(
             SalesOrder.date >= start_month,
+            SalesOrder.date <= today,
             SalesOrder.status != 'cancelled',
             warehouse_id_or_legacy_text(SalesOrder, selected_warehouse),
         )
@@ -510,11 +897,17 @@ def sales_trend_context():
         orders = q.order_by(SalesOrder.date.asc()).all()
     _Q2 = Decimal('0.01')
     by_month = {}
+    currencies = set()
     for order in orders:
         if not order.date:
             continue
+        currencies.add((getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY')
         key = order.date.strftime('%Y-%m')
-        row = by_month.setdefault(key, {'month': key, 'orders': 0, 'untaxed_amount': Decimal('0'), 'tax_amount': Decimal('0'), 'amount': Decimal('0'), 'quantity': Decimal('0'), 'shipped_amount': Decimal('0'), 'customers': set()})
+        row = by_month.setdefault(key, {
+            'month': key, 'orders': 0, 'untaxed_amount': Decimal('0'), 'tax_amount': Decimal('0'),
+            'amount': Decimal('0'), 'quantity': Decimal('0'), 'shipped_amount': Decimal('0'),
+            'return_amount': Decimal('0'), 'customers': set(),
+        })
         row['orders'] += 1
         row['untaxed_amount'] += Decimal(str(order.untaxed_amount or 0))
         row['tax_amount'] += Decimal(str(order.tax_amount or 0))
@@ -524,82 +917,214 @@ def sales_trend_context():
             row['customers'].add(order.customer_id)
         for item in order.items:
             row['quantity'] += Decimal(str(item.quantity or 0))
+
+    # 同期同仓已完成「销售退货入库」按月归集扣减净额
+    if selected_warehouse and status_filter != 'draft':
+        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
+        ret_q = InOrder.query.options(selectinload(InOrder.items)).filter(
+            InOrder.business_type == '销售退货入库',
+            InOrder.status == 'completed',
+            InOrder.date >= start_month,
+            InOrder.date <= today,
+        )
+        if wh_tokens:
+            ret_q = ret_q.filter(InOrder.warehouse.in_(wh_tokens))
+        for ret_ord in ret_q.all():
+            if not ret_ord.date:
+                continue
+            key = ret_ord.date.strftime('%Y-%m')
+            r_amt = sum(
+                Decimal(str(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
+                for it in (ret_ord.items or ())
+            )
+            if key in by_month:
+                by_month[key]['return_amount'] += r_amt
+
     months = sorted(by_month.keys())
-    rows = []
-    prev_amount = None
+    raw_rows = []
     for m in months:
         row = by_month[m]
-        row['customers'] = len(row['customers'])
-        row['untaxed_amount'] = float(row['untaxed_amount'].quantize(_Q2, rounding=ROUND_HALF_UP))
-        row['tax_amount'] = float(row['tax_amount'].quantize(_Q2, rounding=ROUND_HALF_UP))
         amt_d = row['amount'].quantize(_Q2, rounding=ROUND_HALF_UP)
-        row['amount'] = float(amt_d)
-        row['quantity'] = float(row['quantity'].quantize(_Q2, rounding=ROUND_HALF_UP))
-        row['shipped_amount'] = float(row['shipped_amount'].quantize(_Q2, rounding=ROUND_HALF_UP))
-        if prev_amount and prev_amount > 0:
-            row['growth'] = float(((amt_d - prev_amount) / prev_amount * Decimal('100')).quantize(_Q2, rounding=ROUND_HALF_UP))
-        else:
-            row['growth'] = None
-        rows.append(row)
-        prev_amount = amt_d
-    return dict(months_back=months_back, period_start=start_month.isoformat(), warehouse_id=selected_warehouse.id if selected_warehouse else '', warehouse=selected_warehouse.name if selected_warehouse else '', warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), rows=rows, total_orders=sum((r['orders'] for r in rows)), total_amount=float(sum((Decimal(str(r['amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)), total_untaxed=float(sum((Decimal(str(r['untaxed_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)), total_tax=float(sum((Decimal(str(r['tax_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)), total_shipped=float(sum((Decimal(str(r['shipped_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)))
+        ret_d = row['return_amount'].quantize(_Q2, rounding=ROUND_HALF_UP)
+        raw_rows.append({
+            'month': m,
+            'orders': row['orders'],
+            'customers': len(row['customers']),
+            'untaxed_amount': float(row['untaxed_amount'].quantize(_Q2, rounding=ROUND_HALF_UP)),
+            'tax_amount': float(row['tax_amount'].quantize(_Q2, rounding=ROUND_HALF_UP)),
+            'amount': float(amt_d),
+            'return_amount': float(ret_d),
+            'net_amount': float((amt_d - ret_d).quantize(_Q2, rounding=ROUND_HALF_UP)),
+            'quantity': float(row['quantity'].quantize(_Q2, rounding=ROUND_HALF_UP)),
+            'shipped_amount': float(row['shipped_amount'].quantize(_Q2, rounding=ROUND_HALF_UP)),
+        })
+    # 按自然月连续性计算环比（空月中断置 None，不跳月误算）
+    rows = compute_sales_trend_growth(raw_rows)
+    total_amount = float(sum((Decimal(str(r['amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP))
+    total_return = float(sum((Decimal(str(r['return_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP))
+    total_net = float((Decimal(str(total_amount)) - Decimal(str(total_return))).quantize(_Q2, rounding=ROUND_HALF_UP))
+    return dict(
+        months_back=months_back,
+        period_start=start_month.isoformat(),
+        warehouse_id=selected_warehouse.id if selected_warehouse else '',
+        warehouse=selected_warehouse.name if selected_warehouse else '',
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        rows=rows,
+        total_orders=sum((r['orders'] for r in rows)),
+        total_amount=total_amount,
+        total_return=total_return,
+        total_net_amount=total_net,
+        total_untaxed=float(sum((Decimal(str(r['untaxed_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)),
+        total_tax=float(sum((Decimal(str(r['tax_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)),
+        total_shipped=float(sum((Decimal(str(r['shipped_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)),
+        mixed_currencies=len(currencies) > 1,
+    )
 
 
 def sales_execution_context():
-    from app import Customer, SalesOrder, Warehouse, _sales_report_filters_context, _sales_report_orders, round_to_2_decimals, sales_status_label
+    from sqlalchemy.orm import selectinload
+    from app import (
+        Customer, InOrder, InOrderItem, SalesOrder, Warehouse,
+        _sales_report_filters_context, _sales_report_orders,
+        round_to_2_decimals, sales_status_label,
+    )
+    from services.sales_report_analytics import (
+        compute_sales_execution_metrics, filter_sales_items_by_material_keyword,
+    )
+    filters = _sales_report_filters_context()
+    material_keyword = (filters.get('material_code') or '').strip()
     orders = _sales_report_orders()
+    order_ids = [o.id for o in orders if o.id]
+
+    # 批量聚合关联已完成销售退货（按行级来源归属销售订单，无行级来源则回退单头 source_sales_order_id）
+    ret_qty_by_so = {}
+    ret_amt_by_so = {}
+    if order_ids:
+        so_item_to_so = {}
+        matched_so_item_ids = set()
+        for o in orders:
+            scoped_items = filter_sales_items_by_material_keyword(o.items, material_keyword)
+            for it in scoped_items:
+                so_item_to_so[it.id] = o.id
+                matched_so_item_ids.add(it.id)
+        ret_orders = InOrder.query.options(
+            selectinload(InOrder.items).joinedload(InOrderItem.material)
+        ).filter(
+            InOrder.business_type == '销售退货入库',
+            InOrder.status == 'completed',
+            db.or_(
+                InOrder.source_sales_order_id.in_(order_ids),
+                InOrder.id.in_(
+                    db.session.query(InOrderItem.in_order_id).filter(
+                        InOrderItem.source_sales_order_item_id.in_(matched_so_item_ids)
+                    )
+                ) if matched_so_item_ids else False,
+            ),
+        ).all()
+        for r_ord in ret_orders:
+            for rit in (r_ord.items or ()):
+                so_id = None
+                if getattr(rit, 'source_sales_order_item_id', None) in so_item_to_so:
+                    so_id = so_item_to_so[rit.source_sales_order_item_id]
+                elif not getattr(rit, 'source_sales_order_item_id', None) and getattr(r_ord, 'source_sales_order_id', None) in order_ids:
+                    if material_keyword and not filter_sales_items_by_material_keyword([rit], material_keyword):
+                        continue
+                    so_id = r_ord.source_sales_order_id
+                if so_id is not None:
+                    ret_qty_by_so[so_id] = ret_qty_by_so.get(so_id, 0.0) + float(rit.quantity or 0)
+                    r_amt = float(rit.amount if rit.amount is not None else round_money_product(rit.quantity or 0, rit.price or 0))
+                    ret_amt_by_so[so_id] = ret_amt_by_so.get(so_id, 0.0) + r_amt
+
     rows = []
+    currencies = set()
     for order in orders:
-        total_qty = sum((item.quantity or 0 for item in order.items))
-        shipped_qty = sum((item.shipped_quantity or 0 for item in order.items))
-        remaining_qty = max(total_qty - shipped_qty, 0)
-        amount = float(order.total_amount or 0)
-        shipped_amount = float(order.shipped_amount or 0)
-        rows.append({'order': order, 'quantity': round_to_2_decimals(total_qty), 'shipped_quantity': round_to_2_decimals(shipped_qty), 'remaining_quantity': round_to_2_decimals(remaining_qty), 'amount': round_to_2_decimals(amount), 'shipped_amount': round_to_2_decimals(shipped_amount), 'remaining_amount': round_to_2_decimals(max(amount - shipped_amount, 0)), 'execution_rate': round_to_2_decimals(shipped_amount / amount * 100) if amount else 0})
-    return dict(rows=rows, filters=_sales_report_filters_context(), customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(), warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), status_label=sales_status_label, total_orders=len(rows), total_amount=round_to_2_decimals(sum((row['amount'] for row in rows))), shipped_amount=round_to_2_decimals(sum((row['shipped_amount'] for row in rows))), remaining_amount=round_to_2_decimals(sum((row['remaining_amount'] for row in rows))))
+        currencies.add((getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY')
+        scoped_items = filter_sales_items_by_material_keyword(order.items, material_keyword)
+        if material_keyword and not scoped_items:
+            continue
+        total_qty = sum((item.quantity or 0 for item in scoped_items))
+        shipped_qty = sum((item.shipped_quantity or 0 for item in scoped_items))
+        if material_keyword:
+            amount = sum(float(item.tax_included_amount or item.amount or 0) for item in scoped_items)
+            shipped_amount = sum(round_money_product(item.shipped_quantity or 0, item.price or 0) for item in scoped_items)
+        else:
+            amount = float(order.total_amount or 0)
+            shipped_amount = float(order.shipped_amount or 0)
+        metrics = compute_sales_execution_metrics(
+            order.status,
+            total_qty,
+            shipped_qty,
+            amount,
+            shipped_amount,
+            returned_qty=ret_qty_by_so.get(order.id, 0.0),
+            returned_amount=ret_amt_by_so.get(order.id, 0.0),
+        )
+        rows.append({'order': order, **metrics})
+    return dict(
+        rows=rows,
+        filters=filters,
+        customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(),
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        status_label=sales_status_label,
+        total_orders=len(rows),
+        total_amount=round_to_2_decimals(sum((row['amount'] for row in rows))),
+        shipped_amount=round_to_2_decimals(sum((row['shipped_amount'] for row in rows))),
+        remaining_amount=round_to_2_decimals(sum((row['remaining_amount'] for row in rows))),
+        total_returned_amount=round_to_2_decimals(sum((row['returned_amount'] for row in rows))),
+        net_shipped_amount=round_to_2_decimals(sum((row['net_shipped_amount'] for row in rows))),
+        mixed_currencies=len(currencies) > 1,
+    )
 
 
 def sales_price_context():
-    from app import Customer, SalesOrder, Warehouse, _sales_report_filters_context, _sales_report_orders, price_dimension_enabled, round_to_2_decimals
+    from app import (
+        Customer, SalesOrder, Warehouse, _sales_report_filters_context,
+        _sales_report_orders, price_dimension_enabled,
+    )
+    from services.sales_report_analytics import (
+        compute_sales_price_analysis_rows, filter_sales_items_by_material_keyword,
+    )
     if not price_dimension_enabled():
         flash('价格维度未启用，销售价格分析已下线；如需启用请把系统设置 price_dimension_enabled 设为 1。', 'warning')
         return redirect(url_for('sales_report'))
-    aggregates = {}
+    filters = _sales_report_filters_context()
+    material_keyword = (filters.get('material_code') or '').strip()
+    line_records = []
     for order in _sales_report_orders():
         customer_id = order.customer_id
-        for item in order.items:
+        currency = (getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY'
+        scoped_items = filter_sales_items_by_material_keyword(order.items, material_keyword)
+        for item in scoped_items:
             material = item.material
             if not material:
                 continue
-            key = material.id
-            row = aggregates.setdefault(key, {'code': material.code, 'name': material.name, 'spec': material.spec or '', 'quantity': 0, 'amount': 0, 'prices': [], 'customers': set(), 'lines': 0})
-            quantity = float(item.quantity or 0)
-            price = float(item.price or 0)
-            row['quantity'] += quantity
-            row['amount'] += float(item.tax_included_amount or item.amount or 0)
-            row['prices'].append(price)
-            row['customers'].add(customer_id)
-            row['lines'] += 1
-    from decimal import Decimal, ROUND_HALF_UP
-    _Q2 = Decimal('0.01')
-    rows = []
-    for row in aggregates.values():
-        prices = row.pop('prices')
-        qty_d = Decimal(str(row['quantity'] or 0))
-        amt_d = Decimal(str(row['amount'] or 0))
-        # AUD-007 & AUD-029：销售均价改为按数量加权均价（与采购价格分析同口径），统一 ROUND_HALF_UP
-        if qty_d > 0:
-            row['avg_price'] = float((amt_d / qty_d).quantize(_Q2, rounding=ROUND_HALF_UP))
-        else:
-            row['avg_price'] = float((sum((Decimal(str(p)) for p in prices), Decimal('0')) / Decimal(len(prices))).quantize(_Q2, rounding=ROUND_HALF_UP)) if prices else 0
-        row['min_price'] = float(Decimal(str(min(prices))).quantize(_Q2, rounding=ROUND_HALF_UP)) if prices else 0
-        row['max_price'] = float(Decimal(str(max(prices))).quantize(_Q2, rounding=ROUND_HALF_UP)) if prices else 0
-        row['quantity'] = float(qty_d.quantize(_Q2, rounding=ROUND_HALF_UP))
-        row['amount'] = float(amt_d.quantize(_Q2, rounding=ROUND_HALF_UP))
-        row['customers'] = len({value for value in row['customers'] if value})
-        rows.append(row)
-    rows.sort(key=lambda row: row['amount'], reverse=True)
-    return dict(rows=rows, filters=_sales_report_filters_context(), customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(), warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(), total_quantity=round_to_2_decimals(sum((row['quantity'] for row in rows))), total_amount=round_to_2_decimals(sum((row['amount'] for row in rows))))
+            unit_name = material.unit.name if getattr(material, 'unit', None) else ''
+            line_records.append({
+                'material_id': material.id,
+                'code': material.code,
+                'name': material.name,
+                'spec': material.spec or '',
+                'unit': unit_name,
+                'currency': currency,
+                'tax_rate': item.tax_rate,
+                'quantity': float(item.quantity or 0),
+                'price': float(item.price or 0),
+                'amount': float(item.tax_included_amount or item.amount or 0),
+                'customer_id': customer_id,
+            })
+    result = compute_sales_price_analysis_rows(line_records)
+    return dict(
+        rows=result['rows'],
+        filters=filters,
+        customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(),
+        warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
+        total_quantity=result['total_quantity'],
+        total_amount=result['total_amount'],
+        mixed_units=result['mixed_units'],
+        mixed_currencies=result['mixed_currencies'],
+        units=result['units'],
+        currencies=result['currencies'],
+    )
 
 
 SALES_CONTEXT_BUILDERS = {
@@ -664,8 +1189,14 @@ def collect_sales_report_print(report_kind):
                 contract_no=order.contract_no or '', project_name=order.project_name or '',
                 status=sales_status_label(order.status))
             if report_kind == 'reconciliation':
-                row['result'] = ('待人工核对' if row['amount_diff'] is None or row['quantity_diff'] is None else
-                                 '通过' if row['ok'] else '不一致')
+                if row['amount_diff'] is None or row['quantity_diff'] is None:
+                    row['result'] = '待人工核对'
+                elif row['ok']:
+                    row['result'] = '通过'
+                elif row.get('enforce_inventory_check') and not row.get('inventory_ok', True):
+                    row['result'] = '不一致（库存流水差异）'
+                else:
+                    row['result'] = '不一致'
                 if row['warehouse_reason']:
                     row['result'] += '：' + row['warehouse_reason']
                 row['amount_diff'] = _reconciliation_excel_amount(row['amount_diff'])

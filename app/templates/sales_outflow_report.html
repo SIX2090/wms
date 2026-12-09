@@ -32,11 +32,19 @@
                 <input type="date" name="date_end" class="form-control form-control-sm" value="{{ date_end }}">
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">仓库</label>
+                <label class="form-label small text-muted mb-1">仓库（必选）</label>
                 <select name="warehouse_id" class="form-select form-select-sm">
-                    <option value="">全部仓库</option>
+                    <option value="">默认仓库（必选仓库）</option>
                     {% for wh in warehouses %}<option value="{{ wh.id }}" {% if warehouse_id==wh.id %}selected{% endif %}>{{ wh.name }}</option>
                     {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-1">
+                <label class="form-label small text-muted mb-1">状态</label>
+                <select name="status" class="form-select form-select-sm">
+                    <option value="completed" {% if status|default('completed') == 'completed' %}selected{% endif %}>已完成</option>
+                    <option value="pending" {% if status|default('completed') == 'pending' %}selected{% endif %}>待完成</option>
+                    <option value="all" {% if status|default('completed') == 'all' %}selected{% endif %}>全部</option>
                 </select>
             </div>
             <div class="col-md-2">
@@ -47,14 +55,27 @@
                 <label class="form-label small text-muted mb-1">关键词</label>
                 <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="单号/来源/备注">
             </div>
-            <div class="col-md-2 d-flex gap-2">
+            <div class="col-md-1 d-flex gap-1">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 筛选</button>
-                {% if search or date_start or date_end or warehouse_id or customer %}<a href="{{ url_for('sales_outflow_report') }}" class="btn btn-outline-secondary btn-sm">清除</a>{% endif %}
             </div>
         </form>
     </div>
 </div>
 
+{% set show_price = price_dimension_enabled is not defined or price_dimension_enabled %}
+{% if not warehouse_id %}
+<div class="alert alert-warning py-2" role="alert">请先选择查询仓库后再查看销售出库明细。</div>
+{% endif %}
+{% if (return_rows_count|default(0) > 0) or mixed_units|default(false) %}
+<div class="alert alert-info py-2 small d-flex flex-wrap gap-3 align-items-center" role="note">
+    {% if return_rows_count|default(0) > 0 %}
+    <span><strong>同期销售退货入库：</strong>{{ return_rows_count }} 条，退货量 {{ '%.2f'|format(return_quantity|default(0)) }}，净出库量 {{ '%.2f'|format(net_quantity|default(total_quantity)) }}{% if show_price %}，退货额 ¥{{ '%.2f'|format(return_amount|default(0)) }}，净出库额 ¥{{ '%.2f'|format(net_amount|default(total_amount)) }}{% endif %}</span>
+    {% endif %}
+    {% if mixed_units|default(false) %}
+    <span>当前明细含多种计量单位，数量合计仅供参考。</span>
+    {% endif %}
+</div>
+{% endif %}
 <div class="card">
     <div class="card-header py-2 d-flex justify-content-between align-items-center">
         <span class="small text-muted">查询明细</span>
@@ -69,17 +90,21 @@
                     <th>出库日期</th>
                     <th>出库单号</th>
                     <th>客户</th>
+                    <th>合同单号</th>
+                    <th>工程名称</th>
                     <th>仓库</th>
                     <th>物料编码</th>
                     <th>物料名称</th>
                     <th>规格</th>
                     <th>单位</th>
                     <th class="text-end">数量</th>
+                    {% if show_price %}
                     <th class="text-end">含税单价</th>
                     <th class="text-end">税率</th>
                     <th class="text-end">未税金额</th>
                     <th class="text-end">税额</th>
                     <th class="text-end">含税金额</th>
+                    {% endif %}
                     <th>状态</th>
                     <th>来源</th>
                     <th>备注</th>
@@ -92,17 +117,21 @@
                     <td>{{ r.out_date.strftime('%Y-%m-%d') if r.out_date else '-' }}</td>
                     <td><a href="{{ url_for('out_order_detail', id=r.out_order_id) }}" target="_blank" rel="noopener">{{ r.out_order_no }}</a></td>
                     <td>{{ r.customer or '-' }}</td>
+                    <td>{{ r.contract_no or '-' }}</td>
+                    <td>{{ r.project_name or '-' }}</td>
                     <td>{{ r.warehouse or '-' }}</td>
                     <td>{{ r.material_code or '-' }}</td>
                     <td>{{ r.material_name or '-' }}</td>
                     <td>{{ r.spec or '-' }}</td>
                     <td>{{ r.unit or '-' }}</td>
                     <td class="text-end">{{ '%.2f'|format(r.quantity) }}</td>
+                    {% if show_price %}
                     <td class="text-end">¥{{ '%.2f'|format(r.price) }}</td>
                     <td class="text-end">{{ (r.tax_rate * 100)|round(0) }}%</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.untaxed_amount) }}</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.tax_amount) }}</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.amount) }}</td>
+                    {% endif %}
                     <td>
                         {% if r.out_status == 'completed' %}
                         <span class="badge bg-success">已完成</span>
@@ -116,18 +145,20 @@
                     <td>{{ r.remark or '-' }}</td>
                 </tr>
                 {% else %}
-                <tr><td colspan="18" class="text-center text-muted">所选区间暂无销售出库明细</td></tr>
+                <tr><td colspan="{{ 20 if show_price else 15 }}" class="text-center text-muted">所选区间暂无销售出库明细</td></tr>
                 {% endfor %}
             </tbody>
             {% if rows %}
             <tfoot>
                 <tr class="table-light">
-                    <td colspan="9" class="text-end"><strong>合计（仅含已完成）</strong></td>
+                    <td colspan="11" class="text-end"><strong>合计（仅含已完成）</strong></td>
                     <td class="text-end"><strong>{{ '%.2f'|format(total_quantity) }}</strong></td>
+                    {% if show_price %}
                     <td colspan="2"></td>
                     <td class="text-end"><strong>¥{{ '%.2f'|format(total_untaxed) }}</strong></td>
                     <td class="text-end"><strong>¥{{ '%.2f'|format(total_tax) }}</strong></td>
                     <td class="text-end"><strong>¥{{ '%.2f'|format(total_amount) }}</strong></td>
+                    {% endif %}
                     <td colspan="3"></td>
                 </tr>
             </tfoot>
