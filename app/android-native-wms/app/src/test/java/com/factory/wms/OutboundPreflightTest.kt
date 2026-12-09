@@ -1,5 +1,6 @@
 package com.factory.wms
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.factory.wms.data.model.OutboundRequest
@@ -45,7 +46,7 @@ import org.robolectric.annotation.Config
  * 台账状态保持「待真机验收」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31])
+@Config(sdk = [31], application = Application::class)
 class OutboundPreflightTest {
 
     private lateinit var server: MockWebServer

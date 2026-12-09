@@ -83,8 +83,9 @@ android {
         //           系统「减少动态效果」。
         // 3.9.85(109)→3.9.86(110)：递增 versionCode 解除 android-apk-digest-v109 哈希占位冲突，保持 Android APK Build 与 Windows Portable Release 全绿。
         // 3.9.86(110)→3.9.87(111)：BUG-2026-12-09-008 区分 schedule 定时体检与新版本发布，根治已占位版本定时复检必报 SHA-256 冲突并递增发布新包。
-        versionCode = 111
-        versionName = "3.9.87"
+        // 3.9.87(111)→3.9.88(112)：BUG-2026-12-09-008 补齐剩余 6 个 Robolectric 测试的 Application 隔离并清理 ScanFeedbackTest 协程，根治 unit-test 跨用例竞态并完成五工作流全绿。
+        versionCode = 112
+        versionName = "3.9.88"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

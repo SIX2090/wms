@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
  * 仍是台账登记的"下一阶段增强"。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31])
+@Config(sdk = [31], application = Application::class)
 class LocationSelectionTest {
     @get:org.junit.Rule(order = Int.MIN_VALUE) val wmsSettings = WmsSettingsDataStoreRule()
 

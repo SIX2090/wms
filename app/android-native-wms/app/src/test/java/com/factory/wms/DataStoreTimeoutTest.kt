@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
  * withTimeout 把挂起转换为可处理结果。0ms 注入只验证超时链路，不代表真实磁盘故障。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31])
+@Config(sdk = [31], application = Application::class)
 class DataStoreTimeoutTest {
     @get:org.junit.Rule(order = Int.MIN_VALUE) val wmsSettings = WmsSettingsDataStoreRule()
 

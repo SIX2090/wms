@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
+import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,7 +41,7 @@ import org.robolectric.annotation.Config
  * 台账状态保持「待真机验收」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31]) // 与现场设备 HUAWEI LIO-AN00（Android 12 / sdk 31）对齐
+@Config(sdk = [31], application = Application::class) // 与现场设备 HUAWEI LIO-AN00（Android 12 / sdk 31）对齐
 class ScanFeedbackTest {
 
     private lateinit var viewModel: ScanViewModel
@@ -52,6 +53,11 @@ class ScanFeedbackTest {
         // 无真机环境下，"ScanViewModel 可以在 Robolectric 沙箱里完整构造出来"
         // 本身就是对三层兜底的运行时证据。
         viewModel = ScanViewModel(ApplicationProvider.getApplicationContext<Application>())
+    }
+
+    @After
+    fun tearDown() {
+        if (::viewModel.isInitialized) closeWmsTestViewModels(listOf(viewModel))
     }
 
     // ---------------------------------------------------------------

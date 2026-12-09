@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
  * 台账状态保持「待真机验收」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31])
+@Config(sdk = [31], application = Application::class)
 class EditDraftPersistenceTest {
     @get:org.junit.Rule(order = Int.MIN_VALUE) val wmsSettings = WmsSettingsDataStoreRule()
 

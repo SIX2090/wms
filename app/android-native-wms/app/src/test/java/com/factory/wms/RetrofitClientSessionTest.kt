@@ -1,5 +1,6 @@
 package com.factory.wms
 
+import android.app.Application
 import com.factory.wms.data.api.RetrofitClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,7 +35,7 @@ import org.robolectric.annotation.Config
  * 运行方式：`./gradlew testReleaseUnitTest`（CI 已配置该步骤）。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31]) // 与现场设备 HUAWEI LIO-AN00（Android 12 / sdk 31）对齐
+@Config(sdk = [31], application = Application::class) // 与现场设备 HUAWEI LIO-AN00（Android 12 / sdk 31）对齐
 class RetrofitClientSessionTest {
 
     @Before
