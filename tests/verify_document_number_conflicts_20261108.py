@@ -130,6 +130,7 @@ def main():
             'BOM': 'bom_no', 'ProductionRequisition': 'req_no',
             'TransferOrder': 'transfer_no', 'AdjustmentOrder': 'adjustment_no',
             'OpeningStockDoc': 'doc_no', 'WorkOrder': 'work_order_no',
+            'MrpRun': 'run_no',
         }.items()
     }
 

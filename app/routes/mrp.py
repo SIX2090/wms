@@ -1142,6 +1142,8 @@ def register_mrp_routes(app):
 
         show_price = bool(price_dimension_enabled())
         only_shortage = (request.args.get('only_shortage', '1') or '1').strip() == '1'
+        supply_filter = (request.args.get('supply_type') or '').strip()
+        search = (request.args.get('search') or '').strip().lower()
         wb = Workbook()
         ws = wb.active
         ws.title = '轻MRP物料需求计划'
@@ -1160,7 +1162,15 @@ def register_mrp_routes(app):
             net_q = float(it.net_requirement or 0)
             if only_shortage and net_q <= 1e-6:
                 continue
+            if supply_filter in MRP_SUPPLY_TYPE_LABELS and it.supply_type != supply_filter:
+                continue
             mat = it.material
+            if search:
+                code_l = ((mat.code if mat else '') or '').lower()
+                name_l = ((mat.name if mat else '') or '').lower()
+                spec_l = ((mat.spec if mat else '') or '').lower()
+                if search not in code_l and search not in name_l and search not in spec_l:
+                    continue
             unit_name = it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')
             sug_q = float(it.suggested_qty or 0)
             pushed_q = float(it.pushed_qty or 0)

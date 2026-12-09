@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set uses_date_picker = true %}
 {% set can_push_pr = current_user.role in ['admin', 'warehouse', 'production', 'purchase'] %}
 {% set can_push_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
 {% block title %}轻 MRP 算料详情 {{ run.run_no }}{% endblock %}
@@ -26,7 +27,7 @@
       </div>
       <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
         <a href="{{ url_for('mrp_workbench') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回工作台</a>
-        <a href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0') }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+        <a href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0', supply_type=supply_filter, search=search) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
         {% if can_push_pr %}
         <button type="button" class="btn btn-primary btn-sm" onclick="openMrpPushModal('purchase_request')"><i class="bi bi-cart-plus"></i> 下推采购申请</button>
         {% endif %}
@@ -72,7 +73,7 @@
       </div>
       <div class="col-md-2">
         <button type="submit" class="btn btn-outline-primary btn-sm">筛选</button>
-        <a href="{{ url_for('mrp_detail', id=run.id) }}" class="btn btn-outline-secondary btn-sm">重置</a>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.href='{{ url_for('mrp_detail', id=run.id) }}'">重置</button>
       </div>
     </div>
   </form>

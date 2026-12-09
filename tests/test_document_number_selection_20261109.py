@@ -51,6 +51,7 @@ def main():
         'BOM': 'bom_no', 'ProductionRequisition': 'req_no',
         'TransferOrder': 'transfer_no', 'AdjustmentOrder': 'adjustment_no',
         'OpeningStockDoc': 'doc_no', 'WorkOrder': 'work_order_no',
+        'MrpRun': 'run_no',
     }
     models = {
         name: type(name, (Base,), {'__tablename__': 'synth_' + name.lower(),
@@ -124,7 +125,7 @@ def main():
         'ASO': ('AfterSaleOutOrder', 'order_no'), 'BOM': ('BOM', 'bom_no'),
         'REQ': ('ProductionRequisition', 'req_no'), 'TF': ('TransferOrder', 'transfer_no'),
         'ADJ': ('AdjustmentOrder', 'adjustment_no'), 'QS': ('OpeningStockDoc', 'doc_no'),
-        'WO': ('WorkOrder', 'work_order_no'),
+        'WO': ('WorkOrder', 'work_order_no'), 'MRP': ('MrpRun', 'run_no'),
     }
     class Selection(unittest.TestCase):
         def setUp(self):

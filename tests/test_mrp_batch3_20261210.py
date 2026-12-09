@@ -443,6 +443,7 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
 
         assert prod_c.get(f'/mrp/{run_id}').status_code == 200
         assert prod_c.get(f'/mrp/{run_id}/export').status_code == 200
+        assert prod_c.get(f'/mrp/{run_id}/export?only_shortage=1&supply_type=purchase&search=RM-1').status_code == 200
 
         with w.app.app_context():
             run = w.db.session.get(w.MrpRun, run_id)
