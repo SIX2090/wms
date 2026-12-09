@@ -52,7 +52,7 @@ def render(doc, role='admin', completed=False):
 def test_actual_template_roles_match_existing_backend_and_preserve_print_view(doc, role, completed):
     html = render(doc, role, completed)
     nodes = Controls(html).nodes
-    allowed = role in (['admin','production'] if doc in ('bom','requisition') else ['admin','warehouse'])
+    allowed = role in (['admin','production'] if doc=='bom' else (['admin','production','warehouse'] if doc=='requisition' else ['admin','warehouse']))
     actions = [attrs.get('onclick','') for tag,attrs in nodes if tag=='button']
     assert any(tag=='a' and attrs.get('href')==f'/{doc}/7/print_options'
                and 'data-wms-document-print' in attrs for tag,attrs in nodes)

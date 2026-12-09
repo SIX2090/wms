@@ -15,7 +15,9 @@
         {% if can_manage_wo %}
         <a href="{{ url_for('work_order_add_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新建生产工单</a>
         {% endif %}
+        {% if current_user.role != 'sales' %}
         <a href="{{ url_for('work_order_export', search=filters.search, status=filters.status, warehouse_id=filters.warehouse_id or '', overdue=filters.overdue) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+        {% endif %}
       </div>
     </div>
   </div>

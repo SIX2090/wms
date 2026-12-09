@@ -127,7 +127,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/save_table', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_idempotent
     def save_requisition_table():
@@ -224,6 +224,9 @@ def register_requisition_routes(app):
             requisition.warehouse = warehouse
             requisition.location = location
             requisition.remark = (header.get('remark') or '').strip()
+            if 'over_issue_reason' in header or 'over_issue_reason' in data:
+                raw_over_reason = header.get('over_issue_reason') if 'over_issue_reason' in header else data.get('over_issue_reason')
+                requisition.over_issue_reason = (str(raw_over_reason or '').strip()[:200]) or None
             if not requisition.operator_id:
                 requisition.operator_id = current_user.id
             db.session.flush()
@@ -265,6 +268,15 @@ def register_requisition_routes(app):
                 ))
 
             db.session.flush()
+            db.session.expire(requisition, ['items'])
+            if getattr(requisition, 'work_order_id', None):
+                from services.work_order_sync import check_work_order_requisition_over_issue
+                wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
+                if not wo_ok:
+                    db.session.rollback()
+                    return api_error(wo_msg, 400)
+                if is_over:
+                    requisition.requisition_kind = 'supplement'
             stage_document_response({'status':'success','msg':'保存成功','id':requisition.id,'order_no':requisition.req_no})
             db.session.commit()
             log_operation('保存工单领料单', f'工单领料单：{requisition.req_no}', 'requisition', requisition.id)
@@ -276,7 +288,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_idempotent
     def add_requisition():
@@ -342,7 +354,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/update', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def update_requisition(id):
         from app import (BOM, ProductionRequisition, allow_negative_stock, api_error,
@@ -413,7 +425,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/item/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def add_requisition_item(id):
         from app import (Material, ProductionRequisition,
@@ -458,6 +470,16 @@ def register_requisition_routes(app):
                 unit_id=unit_id
             )
             db.session.add(item)
+            db.session.flush()
+            db.session.expire(requisition, ['items'])
+            if getattr(requisition, 'work_order_id', None):
+                from services.work_order_sync import check_work_order_requisition_over_issue
+                wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
+                if not wo_ok:
+                    db.session.rollback()
+                    return api_error(wo_msg, 400)
+                if is_over:
+                    requisition.requisition_kind = 'supplement'
             try:
                 db.session.commit()
             except Exception as e:
@@ -471,7 +493,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/item/<int:item_id>/update', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def update_requisition_item(id, item_id):
         from app import (ProductionRequisition, ProductionRequisitionItem,
@@ -507,6 +529,16 @@ def register_requisition_routes(app):
                 return api_error(f'物料 {item.material.code} 库存不足，当前仓库库存：{available}，本单合计需求：{required}')
 
             item.quantity = quantity
+            db.session.flush()
+            db.session.expire(requisition, ['items'])
+            if getattr(requisition, 'work_order_id', None):
+                from services.work_order_sync import check_work_order_requisition_over_issue
+                wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
+                if not wo_ok:
+                    db.session.rollback()
+                    return api_error(wo_msg, 400)
+                if is_over:
+                    requisition.requisition_kind = 'supplement'
             db.session.commit()
             return jsonify({'status': 'success', 'msg': '修改成功'})
         except Exception as e:
@@ -516,7 +548,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/item/<int:item_id>/delete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def delete_requisition_item(id, item_id):
         from app import (ProductionRequisition, ProductionRequisitionItem,
@@ -538,7 +570,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/batch_delete_items', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def batch_delete_requisition_items(id):
         from app import (ProductionRequisition, ProductionRequisitionItem,
@@ -570,7 +602,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/batch_add_items', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def batch_add_requisition_items(id):
         from app import (Material, ProductionRequisition,
@@ -629,6 +661,16 @@ def register_requisition_routes(app):
                 added += 1
             if added == 0:
                 return api_error(errors[0] if errors else '未添加任何明细')
+            db.session.flush()
+            db.session.expire(requisition, ['items'])
+            if getattr(requisition, 'work_order_id', None):
+                from services.work_order_sync import check_work_order_requisition_over_issue
+                wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
+                if not wo_ok:
+                    db.session.rollback()
+                    return api_error(wo_msg, 400)
+                if is_over:
+                    requisition.requisition_kind = 'supplement'
             db.session.commit()
             msg = f'成功添加 {added} 条'
             if errors:
@@ -641,7 +683,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/complete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def complete_requisition(id):
         from sqlalchemy.orm import selectinload
@@ -661,11 +703,20 @@ def register_requisition_routes(app):
                 return api_error('当前工单领料单状态不可完结')
             requisition = locked
             if getattr(requisition, 'work_order_id', None):
-                from services.work_order_sync import check_work_order_allows_execution_change
+                from services.work_order_sync import (
+                    check_work_order_allows_execution_change,
+                    check_work_order_requisition_over_issue,
+                )
                 wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='完成领料')
                 if not wo_ok:
                     db.session.rollback()
                     return api_error(wo_msg, 400)
+                over_ok, is_over, over_msg = check_work_order_requisition_over_issue(requisition)
+                if not over_ok:
+                    db.session.rollback()
+                    return api_error(over_msg, 400)
+                if is_over:
+                    requisition.requisition_kind = 'supplement'
             from datetime import date as _today_date
             if requisition.date and requisition.date > _today_date.today():
                 db.session.rollback()
@@ -752,7 +803,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/revert', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def revert_requisition(id):
         """工单领料单撤销"""
@@ -778,6 +829,11 @@ def register_requisition_routes(app):
                 if not wo_ok:
                     db.session.rollback()
                     return api_error(wo_msg, 400)
+            from services.work_order_sync import check_work_order_requisition_revert_allowed
+            rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
+            if not rev_ok:
+                db.session.rollback()
+                return api_error(rev_msg, 400)
             audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
             # 恢复库存（走 add_stock 写流水+归一化，与 complete_requisition 对称）
             recorded_result = _reverse_recorded_order_stock(requisition)
@@ -826,7 +882,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/<int:id>/delete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def delete_requisition(id):
         from app import (ProductionRequisition, ProductionRequisitionItem,
@@ -868,7 +924,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/batch_delete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def batch_delete_requisition():
         from app import (ProductionRequisition, ProductionRequisitionItem,
@@ -996,7 +1052,7 @@ def register_requisition_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/requisition/import', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def import_requisition():
         from flask_login import current_user

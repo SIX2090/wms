@@ -63,8 +63,8 @@ def _parse_optional_fk(raw_val, label):
 def _material_edit_revision(material):
     """Fingerprint fields replaced by the archive editor, independent of stock movements."""
     fields = ('id', 'code', 'name', 'status', 'category_id', 'unit_id', 'supplier_id',
-              'brand', 'spec', 'storage_location', 'purpose', 'min_stock', 'max_stock',
-              'reorder_point', 'expiry_date', 'alert_days', 'price', 'remark')
+              'brand', 'spec', 'storage_location', 'purpose', 'supply_type', 'lead_time_days',
+              'min_stock', 'max_stock', 'reorder_point', 'expiry_date', 'alert_days', 'price', 'remark')
     values = [getattr(material, field) for field in fields]
     return hashlib.sha256(json.dumps(values, default=str).encode()).hexdigest()
 
@@ -82,8 +82,8 @@ def build_material_import_template_stream():
     wb = Workbook()
     ws = wb.active
     ws.title = '物料导入模板'
-    headers = ['物料编码', '物料名称', '品牌', '规格', '库位', '单位', '分类', '供应商', '单价']
-    example = ['MAT-001', '示例物料', 'ABB', '示例规格', 'A-01-01', '个', '原材料', '示例供应商', 0]
+    headers = ['物料编码', '物料名称', '品牌', '规格', '库位', '单位', '分类', '供应商', '单价', '供应属性', '提前期(天)']
+    example = ['MAT-001', '示例物料', 'ABB', '示例规格', 'A-01-01', '个', '原材料', '示例供应商', 0, '外购', 0]
     if inventory_alert_enabled():
         headers.extend(['最低库存', '安全库存'])
         example.extend([0, 0])
@@ -93,6 +93,68 @@ def build_material_import_template_stream():
     wb.save(output)
     output.seek(0)
     return output
+
+
+_SUPPLY_TYPE_ALIASES = {
+    '': None,
+    'auto': None,
+    '自动': None,
+    '自动推导': None,
+    '默认': None,
+    'purchase': 'purchase',
+    '外购': 'purchase',
+    '采购': 'purchase',
+    'manufacture': 'manufacture',
+    '自制': 'manufacture',
+    '生产': 'manufacture',
+    '自产': 'manufacture',
+    'subcontract': 'subcontract',
+    '委外': 'subcontract',
+    '外协': 'subcontract',
+    '委外加工': 'subcontract',
+}
+
+_SUPPLY_TYPE_LABELS = {
+    'purchase': '外购',
+    'manufacture': '自制',
+    'subcontract': '委外',
+}
+
+
+def _normalize_supply_type(raw):
+    text = str(raw or '').strip()
+    if not text:
+        return None, None
+    key = text.lower()
+    if key in _SUPPLY_TYPE_ALIASES:
+        return _SUPPLY_TYPE_ALIASES[key], None
+    return None, '供应属性仅支持：自动推导（留空）、外购、自制、委外'
+
+
+def _supply_type_label(val):
+    key = str(val or '').strip().lower()
+    return _SUPPLY_TYPE_LABELS.get(key, '自动')
+
+
+def _parse_lead_time_days(raw):
+    if raw is None:
+        return 0, None
+    if isinstance(raw, bool):
+        return None, '提前期(天)必须是 0 至 3650 的整数'
+    if isinstance(raw, int):
+        if 0 <= raw <= 3650:
+            return int(raw), None
+        return None, '提前期(天)必须是 0 至 3650 的整数'
+    text = str(raw).strip()
+    if not text:
+        return 0, None
+    try:
+        num = float(text)
+    except (TypeError, ValueError):
+        return None, '提前期(天)必须是 0 至 3650 的整数'
+    if not math.isfinite(num) or num < 0 or num > 3650 or int(num) != num:
+        return None, '提前期(天)必须是 0 至 3650 的整数'
+    return int(num), None
 
 
 # no-test:reason=路由注册辅助函数，能力由 material_* 各路由测试覆盖
@@ -441,6 +503,12 @@ def register_material_routes(app):
         sup_id, sup_err = _parse_optional_fk(request.form.get('supplier_id'), '默认供应商')
         if sup_err:
             return api_error(sup_err)
+        supply_type_val, supply_type_err = _normalize_supply_type(request.form.get('supply_type'))
+        if supply_type_err:
+            return api_error(supply_type_err)
+        lead_time_val, lead_time_err = _parse_lead_time_days(request.form.get('lead_time_days'))
+        if lead_time_err:
+            return api_error(lead_time_err)
 
         # 所有字段校验通过后再保存图片，避免校验失败留下磁盘孤儿文件
         image_file = request.files.get('image')
@@ -474,6 +542,8 @@ def register_material_routes(app):
             storage_location=storage_location or None,
             stock=initial_stock,
             purpose=purpose or None,
+            supply_type=supply_type_val,
+            lead_time_days=lead_time_val,
             min_stock=min_stock_val,
             max_stock=parse_float_value(request.form.get('max_stock'), 0),
             reorder_point=reorder_point_val,
@@ -549,6 +619,8 @@ def register_material_routes(app):
                 'supplier_id': material.supplier_id,
                 'price': material.price or 0,
                 'stock': material.stock or 0,
+                'supply_type': material.supply_type or '',
+                'lead_time_days': int(material.lead_time_days or 0),
                 'remark': material.remark or '',
             },
         )
@@ -578,6 +650,8 @@ def register_material_routes(app):
                 'spec': material.spec or '',
                 'storage_location': material.storage_location or '',
                 'purpose': material.purpose or '',
+                'supply_type': material.supply_type or '',
+                'lead_time_days': int(material.lead_time_days or 0),
                 'min_stock': material.min_stock or 0,
                 'max_stock': material.max_stock or 0,
                 'reorder_point': material.reorder_point or 0,
@@ -711,6 +785,8 @@ def register_material_routes(app):
                     'spec': source.spec or '',
                     'storage_location': source.storage_location or '',
                     'purpose': source.purpose or '',
+                    'supply_type': source.supply_type or '',
+                    'lead_time_days': int(source.lead_time_days or 0),
                     'min_stock': source.min_stock or 0,
                     'max_stock': source.max_stock or 0,
                     'reorder_point': source.reorder_point or 0,
@@ -836,6 +912,8 @@ def register_material_routes(app):
             'brand': material.brand or '', 'storage_location': material.storage_location or '',
             'category_id': material.category_id,
             'unit_id': material.unit_id, 'supplier_id': material.supplier_id,
+            'supply_type': material.supply_type or '',
+            'lead_time_days': int(material.lead_time_days or 0),
             'price': material.price or 0, 'min_stock': material.min_stock or 0,
             'max_stock': material.max_stock or 0, 'remark': material.remark or '',
         }
@@ -876,6 +954,20 @@ def register_material_routes(app):
         if parsed_price is None:
             return _reject(f'参考价格必须是 0 至 {MAX_REASONABLE_PRICE:,.2f} 的有限数字')
 
+        if 'supply_type' in request.form:
+            supply_type_val, supply_type_err = _normalize_supply_type(request.form.get('supply_type'))
+            if supply_type_err:
+                return _reject(supply_type_err)
+        else:
+            supply_type_val = material.supply_type
+
+        if 'lead_time_days' in request.form:
+            lead_time_val, lead_time_err = _parse_lead_time_days(request.form.get('lead_time_days'))
+            if lead_time_err:
+                return _reject(lead_time_err)
+        else:
+            lead_time_val = int(material.lead_time_days or 0)
+
         # 所有字段与阈值校验通过后再处理图片上传与上限检查，避免孤儿文件与突破 5 张上限
         image_file = request.files.get('image')
         new_image_path = None
@@ -899,6 +991,8 @@ def register_material_routes(app):
         material.storage_location = new_storage_location
         material.status = new_status
         material.purpose = new_purpose or None
+        material.supply_type = supply_type_val
+        material.lead_time_days = lead_time_val
         max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
         if max_stock_val is None:
             return _reject(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
@@ -996,6 +1090,8 @@ def register_material_routes(app):
                 'brand': material.brand or '', 'storage_location': material.storage_location or '',
                 'category_id': material.category_id,
                 'unit_id': material.unit_id, 'supplier_id': material.supplier_id,
+                'supply_type': material.supply_type or '',
+                'lead_time_days': int(material.lead_time_days or 0),
                 'price': material.price or 0, 'min_stock': material.min_stock or 0,
                 'max_stock': material.max_stock or 0, 'remark': material.remark or '',
             },
@@ -1631,6 +1727,7 @@ def register_material_routes(app):
             headers.append('单价')
         if inventory_alert_enabled():
             headers.extend(['最低库存', '安全库存'])
+        headers.extend(['供应属性', '提前期(天)'])
         ws.append(headers)
         import unicodedata
         search = unicodedata.normalize('NFKC', request.args.get('search', '') or '').strip()
@@ -1712,6 +1809,7 @@ def register_material_routes(app):
             if inventory_alert_enabled():
                 safety_stock = max(m.reorder_point or 0, m.min_stock or 0)
                 row.extend([m.min_stock or 0, safety_stock])
+            row.extend([_supply_type_label(getattr(m, 'supply_type', None)), int(getattr(m, 'lead_time_days', 0) or 0)])
             ws.append([_sanitize_excel_cell(v) for v in row])
         output = io.BytesIO()
         wb.save(output)
@@ -1783,6 +1881,8 @@ def register_material_routes(app):
                 'category': ('分类', '类别', '物料分类', '分类名称', '分类编码', '分类代码', '类别名称', '类别编码', '物料分类编码', '物料分类名称'),
                 'supplier': ('供应商', '供应商名称', '供应商编码', '供应商代码'),
                 'price': ('单价', '参考单价', '参考价', '参考价格', '价格'),
+                'supply_type': ('供应属性', '物料属性', '供应类型', 'supply_type'),
+                'lead_time_days': ('提前期(天)', '提前期', '采购提前期', 'lead_time_days'),
                 'safety_stock': ('安全库存', '再订购点', '再订货点'),
                 'min_stock': ('最低库存', '最小库存'),
             }
@@ -1871,6 +1971,18 @@ def register_material_routes(app):
                     skip_details.append(f'第{row_idx}行：参考价格必须是 0 至 {MAX_REASONABLE_PRICE:,.2f} 的有限数字')
                     continue
                 price_val = _price_check
+                raw_supply_type = row[col_map['supply_type']] if 'supply_type' in col_map and len(row) > col_map['supply_type'] else None
+                supply_type_val, supply_type_err = _normalize_supply_type(raw_supply_type)
+                if supply_type_err:
+                    skip += 1
+                    skip_details.append(f'第{row_idx}行：{supply_type_err}')
+                    continue
+                raw_lead_time = row[col_map['lead_time_days']] if 'lead_time_days' in col_map and len(row) > col_map['lead_time_days'] else None
+                lead_time_val, lead_time_err = _parse_lead_time_days(raw_lead_time)
+                if lead_time_err:
+                    skip += 1
+                    skip_details.append(f'第{row_idx}行：{lead_time_err}')
+                    continue
                 # 物料判重（2026-09-25）：Excel 导入此前**只查 code 重复**，完全没做
                 # 「名称+规格+品牌」判重 —— 全库 8 个建物料入口里它是最常用的批量口子，
                 # 生产库 6 条疑似一物多码中 4 条由此进来（created_at 相差 0~3 毫秒）。
@@ -1998,6 +2110,8 @@ def register_material_routes(app):
                     storage_location=storage_location or None,
                     stock=0,
                     price=price_val,
+                    supply_type=supply_type_val,
+                    lead_time_days=lead_time_val,
                     min_stock=min_stock_val,
                     reorder_point=safety_stock_val,
                     unit_id=unit.id if unit else None,

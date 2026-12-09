@@ -900,6 +900,8 @@ document.addEventListener('DOMContentLoaded', function() {
             setInputValueIfExists('edit_reorder_point', mat.reorder_point || 0);
             setWmsDateInputValue(document.getElementById('edit_expiry_date'), mat.expiry_date || '');
             setInputValueIfExists('edit_alert_days', mat.alert_days || 30);
+            setInputValueIfExists('edit_supply_type', mat.supply_type || '');
+            setInputValueIfExists('edit_lead_time_days', mat.lead_time_days || 0);
             setInputValueIfExists('edit_remark', mat.remark || '');
             var imageInput = document.getElementById('edit_image_upload');
             if (imageInput) imageInput.value = '';
@@ -1060,6 +1062,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         setInputValueIfExists('add_reorder_point', mat.reorder_point || 0);
                         setInputValueIfExists('add_alert_days', mat.alert_days || 30);
                         setWmsDateInputValue(document.getElementById('add_expiry_date'), mat.expiry_date || '');
+                        setInputValueIfExists('add_supply_type', mat.supply_type || '');
+                        setInputValueIfExists('add_lead_time_days', mat.lead_time_days || 0);
                         setInputValueIfExists('add_remark', mat.remark || '');
                         modal.show();
                     }, 150);

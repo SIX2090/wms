@@ -644,7 +644,7 @@ def register_subcontract_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/<int:id>/issue', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_command_idempotent
     def quick_issue_subcontract(id):
@@ -755,7 +755,7 @@ def register_subcontract_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/<int:id>/receive', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_command_idempotent
     def quick_receive_subcontract(id):
@@ -1538,7 +1538,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/add', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_idempotent
     def add_subcontract_issue():
@@ -1723,7 +1723,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/<int:id>/item/add', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/<int:id>/item/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def add_subcontract_issue_item(id):
         """添加委外发料明细"""
@@ -1786,7 +1786,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/<int:id>/complete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/<int:id>/complete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def complete_subcontract_issue(id):
         """完成委外发料"""
@@ -1894,7 +1894,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/<int:id>/revert', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/<int:id>/revert', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def revert_subcontract_issue(id):
         """反提交委外发料"""
@@ -1958,7 +1958,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract/issue/<int:id>/delete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/delete/<int:id>', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def delete_subcontract_issue(id):
         """删除委外发料单"""
@@ -2000,7 +2000,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/batch_delete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/batch_delete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def batch_delete_subcontract_issue():
         from app import (SubcontractIssue, SubcontractIssueItem, StockTransaction,
@@ -2105,7 +2105,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/import', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/issue/import', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def import_subcontract_issue():
         from flask_login import current_user
@@ -2281,7 +2281,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/add', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_idempotent
     def add_subcontract_receive():
@@ -2514,7 +2514,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/<int:id>/item/add', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/<int:id>/item/add', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def add_subcontract_receive_item(id):
         """添加委外收货明细"""
@@ -2583,7 +2583,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/<int:id>/complete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/<int:id>/complete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def complete_subcontract_receive(id):
         """完成委外收货"""
@@ -2682,7 +2682,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/<int:id>/revert', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/<int:id>/revert', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def revert_subcontract_receive(id):
         """反提交委外收货"""
@@ -2742,7 +2742,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract/receive/<int:id>/delete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/delete/<int:id>', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def delete_subcontract_receive(id):
         """删除委外收货单"""
@@ -2786,7 +2786,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/batch_delete', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/batch_delete', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def batch_delete_subcontract_receive():
         from app import (SubcontractReceive, SubcontractReceiveItem, StockTransaction,
@@ -2895,7 +2895,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/import', methods=['POST'])
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/subcontract/receive/import', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     def import_subcontract_receive():
         from flask_login import current_user

@@ -25,8 +25,11 @@ from services.mrp_engine import (
     run_mrp_calculation,
     validate_mrp_push_items,
 )
-from services.work_order_service import build_work_order_material_snapshot
 from utils import require_role
+from services.web_document_idempotency import (
+    stage_document_response,
+    web_document_command_idempotent,
+)
 
 
 class MrpManualDemandItem(BaseModel):
@@ -213,13 +216,11 @@ def register_mrp_routes(app):
     def mrp_workbench():
         from sqlalchemy.orm import joinedload
         from app import (
-            Material,
             MrpRun,
             SalesOrder,
             SalesOrderItem,
             WorkOrder,
             get_active_warehouses,
-            material_selectable_filter,
         )
 
         page = max(1, request.args.get('page', 1, type=int))
@@ -242,7 +243,7 @@ def register_mrp_routes(app):
                 SalesOrder.shipment_status != 'shipped',
             )
             .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.desc())
-            .limit(200)
+            .limit(1000)
             .all()
         )
         work_orders = (
@@ -252,14 +253,7 @@ def register_mrp_routes(app):
             )
             .filter(WorkOrder.status.in_(['draft', 'released', 'in_progress']))
             .order_by(WorkOrder.planned_end_date.asc(), WorkOrder.id.desc())
-            .limit(200)
-            .all()
-        )
-        materials = (
-            Material.query.options(joinedload(Material.unit))
-            .filter(material_selectable_filter(False))
-            .order_by(Material.code.asc())
-            .limit(600)
+            .limit(1000)
             .all()
         )
         warehouses = get_active_warehouses()
@@ -268,7 +262,6 @@ def register_mrp_routes(app):
             runs_page=runs_page,
             sales_orders=sales_orders,
             work_orders=work_orders,
-            materials=materials,
             warehouses=warehouses,
             scope_labels=MRP_SCOPE_LABELS,
             status_labels=MRP_STATUS_LABELS,
@@ -416,18 +409,24 @@ def register_mrp_routes(app):
             source_meta['work_order_ids'] = selected_ids
 
         elif scope_type == 'mixed':
-            # 防重复算料：先计算各销售订单行已被未结案工单承接的剩余量，销售单仅对尚未排产余量展开；所有未结案工单按实际未领/余量参与算料
+            # 防重复算料与 R2 跨仓隔离：
+            # 1) 销售订单未发需求由「入库仓==target_wh」的已关联工单（source_sales_order_item_id）以及无来源关联的在制 MRP 工单按成品逐阶抵扣；
+            # 2) MRP 下推后尚处于 draft 的草稿工单尚未下达冻结，不与源销售单重复计入需求；
+            # 3) 工单子件领料需求在指定单仓时严格按 issue_warehouse_id == target_wh.id 归属。
             wo_cover_by_so_item = {}
+            mrp_wo_cover_by_mat = {}
             for wo in all_open_wos:
-                if target_wh is not None and (
-                    wo.issue_warehouse_id != target_wh.id and wo.receipt_warehouse_id != target_wh.id
-                ):
+                if target_wh is not None and wo.receipt_warehouse_id != target_wh.id:
+                    continue
+                rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
+                if rem_fg <= 1e-6:
                     continue
                 if wo.source_sales_order_item_id:
-                    rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
                     wo_cover_by_so_item[wo.source_sales_order_item_id] = (
                         wo_cover_by_so_item.get(wo.source_sales_order_item_id, 0.0) + rem_fg
                     )
+                elif wo.source_type == 'mrp' and wo.status in ('released', 'in_progress'):
+                    mrp_wo_cover_by_mat[wo.material_id] = mrp_wo_cover_by_mat.get(wo.material_id, 0.0) + rem_fg
 
             for so in all_confirmed_sos:
                 if not _sales_order_matches_warehouse(so, target_wh):
@@ -437,6 +436,11 @@ def register_mrp_routes(app):
                     unshipped = max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0))
                     covered_by_wo = wo_cover_by_so_item.get(it.id, 0.0)
                     rem = round(max(0.0, unshipped - covered_by_wo), 4)
+                    if rem > 1e-6 and mrp_wo_cover_by_mat.get(it.material_id, 0.0) > 1e-6:
+                        avail_mrp_cover = mrp_wo_cover_by_mat[it.material_id]
+                        deduct = min(rem, avail_mrp_cover)
+                        rem = round(max(0.0, rem - deduct), 4)
+                        mrp_wo_cover_by_mat[it.material_id] = round(max(0.0, avail_mrp_cover - deduct), 4)
                     if rem <= 1e-6:
                         continue
                     demands.append({
@@ -450,9 +454,9 @@ def register_mrp_routes(app):
                     })
 
             for wo in all_open_wos:
-                if target_wh is not None and (
-                    wo.issue_warehouse_id != target_wh.id and wo.receipt_warehouse_id != target_wh.id
-                ):
+                if wo.status == 'draft' and wo.source_type == 'mrp':
+                    continue
+                if target_wh is not None and wo.issue_warehouse_id != target_wh.id:
                     continue
                 demand_wo_ids.add(wo.id)
                 if wo.materials:
@@ -523,16 +527,17 @@ def register_mrp_routes(app):
         else:
             stock_map = {mid: float(m.stock or 0) for mid, m in mat_by_id.items()}
 
-        # 2. 在途供给：PO + PR（复用 replenishment 服务）+ 未结案其他在制工单产出 + 未完成委外产出
+        # 2. 在途供给：全仓算料计入 PO + PR（无仓库字段），单仓算料仅计入该仓正式在制工单（released/in_progress）与该仓委外产出（严守 R2 多仓隔离）
         in_transit_map = {}
         if req.include_in_transit:
-            raw_transit = get_material_in_transit_quantities()
-            for mid, info in raw_transit.items():
-                val = float((info or {}).get('total', 0) or 0)
-                if val > 0:
-                    in_transit_map[int(mid)] = val
+            if target_wh is None:
+                raw_transit = get_material_in_transit_quantities()
+                for mid, info in raw_transit.items():
+                    val = float((info or {}).get('total', 0) or 0)
+                    if val > 0:
+                        in_transit_map[int(mid)] = val
             for wo in all_open_wos:
-                if wo.id in demand_wo_ids:
+                if wo.id in demand_wo_ids or wo.status not in ('released', 'in_progress'):
                     continue
                 if target_wh is not None and wo.receipt_warehouse_id != target_wh.id:
                     continue
@@ -763,6 +768,7 @@ def register_mrp_routes(app):
     @app.route('/mrp/<int:id>/push_purchase_request', methods=['POST'])
     @require_role('admin', 'warehouse', 'production', 'purchase')
     @login_required
+    @web_document_command_idempotent
     def mrp_push_purchase_request(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
@@ -772,6 +778,7 @@ def register_mrp_routes(app):
             MrpRunItem,
             PurchaseRequest,
             PurchaseRequestItem,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -795,6 +802,19 @@ def register_mrp_routes(app):
         except ValueError as exc:
             return api_error(str(exc), 400)
 
+        if run.status not in ('computed', 'partial_pushed'):
+            return api_error('该算料批次已全部下推或状态不可下推', 400)
+
+        run, locked = _acquire_order_write_lock(
+            MrpRun,
+            id,
+            ('computed', 'partial_pushed'),
+            [joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
+             joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.supplier)],
+        )
+        if not locked:
+            return api_error('算料批次状态已变化或正在被并发下推，请刷新后重试', 409)
+
         urgency = (req.urgency or 'normal').strip() or 'normal'
         if urgency not in {'normal', 'urgent', 'emergency'}:
             urgency = 'normal'
@@ -807,6 +827,7 @@ def register_mrp_routes(app):
             'purchase_request',
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         if expected_d is None:
@@ -878,14 +899,16 @@ def register_mrp_routes(app):
                 'push_purchase_request', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'request_no': req_no, 'line_count': len(normalized)},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成待审采购申请草稿 {req_no}（共 {len(normalized)} 项物料）',
                 'request_id': pr.id,
                 'request_no': req_no,
                 'detail_url': url_for('purchase_request_detail', id=pr.id),
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推采购申请失败: {exc}', 500)
@@ -893,6 +916,7 @@ def register_mrp_routes(app):
     @app.route('/mrp/<int:id>/push_work_order', methods=['POST'])
     @require_role('admin', 'warehouse', 'production')
     @login_required
+    @web_document_command_idempotent
     def mrp_push_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
@@ -903,7 +927,7 @@ def register_mrp_routes(app):
             MrpRunItem,
             Warehouse,
             WorkOrder,
-            WorkOrderMaterial,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -919,15 +943,30 @@ def register_mrp_routes(app):
         except ValidationError as exc:
             return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
 
+        if run.status not in ('computed', 'partial_pushed'):
+            return api_error('该算料批次已全部下推或状态不可下推', 400)
+
+        run, locked = _acquire_order_write_lock(
+            MrpRun,
+            id,
+            ('computed', 'partial_pushed'),
+            [joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit)],
+        )
+        if not locked:
+            return api_error('算料批次状态已变化或正在被并发下推，请刷新后重试', 409)
+
         issue_wh = db.session.get(Warehouse, req.issue_warehouse_id)
         receipt_wh = db.session.get(Warehouse, req.receipt_warehouse_id)
         if not issue_wh or issue_wh.status != 'active':
+            db.session.rollback()
             return api_error('发料仓库不存在或已停用', 400)
         if not receipt_wh or receipt_wh.status != 'active':
+            db.session.rollback()
             return api_error('入库仓库不存在或已停用', 400)
         if req.department_id is not None:
             dept = db.session.get(Department, req.department_id)
             if not dept or dept.status != 'active':
+                db.session.rollback()
                 return api_error('生产部门不存在或已停用', 400)
 
         items_map = {it.id: it for it in (run.items or ())}
@@ -938,9 +977,10 @@ def register_mrp_routes(app):
             'work_order',
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
-        bom_nodes, default_bom_by_code = _load_active_bom_nodes()
+        _bom_nodes, default_bom_by_code = _load_active_bom_nodes()
         created = []
         try:
             for row in normalized:
@@ -965,21 +1005,6 @@ def register_mrp_routes(app):
                 )
                 db.session.add(wo)
                 db.session.flush()
-
-                if bom_id:
-                    snap = build_work_order_material_snapshot(bom_id, bom_nodes, wo.planned_quantity)
-                    if not snap['cycle_detected']:
-                        for srow in snap['lines']:
-                            if srow.get('material_id'):
-                                wo.materials.append(WorkOrderMaterial(
-                                    material_id=srow['material_id'],
-                                    unit_id=srow.get('unit_id'),
-                                    per_unit_qty=srow['per_unit_qty'],
-                                    scrap_rate=srow['scrap_rate'],
-                                    planned_qty=srow['planned_qty'],
-                                    issued_qty=0.0,
-                                    returned_qty=0.0,
-                                ))
 
                 mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
                 mrp_it.pushed_doc_type = 'work_order'
@@ -1006,12 +1031,14 @@ def register_mrp_routes(app):
                 'push_work_order', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'work_orders': [c['work_order_no'] for c in created]},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成 {len(created)} 张生产工单草稿（{", ".join(c["work_order_no"] for c in created)}）',
                 'created': created,
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推生产工单失败: {exc}', 500)
@@ -1019,6 +1046,7 @@ def register_mrp_routes(app):
     @app.route('/mrp/<int:id>/push_subcontract', methods=['POST'])
     @require_role('admin', 'warehouse', 'production')
     @login_required
+    @web_document_command_idempotent
     def mrp_push_subcontract(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
@@ -1030,6 +1058,7 @@ def register_mrp_routes(app):
             SubcontractOrder,
             Supplier,
             Warehouse,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -1045,15 +1074,30 @@ def register_mrp_routes(app):
         except ValidationError as exc:
             return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
 
+        if run.status not in ('computed', 'partial_pushed'):
+            return api_error('该算料批次已全部下推或状态不可下推', 400)
+
+        run, locked = _acquire_order_write_lock(
+            MrpRun,
+            id,
+            ('computed', 'partial_pushed'),
+            [joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit)],
+        )
+        if not locked:
+            return api_error('算料批次状态已变化或正在被并发下推，请刷新后重试', 409)
+
         supplier = db.session.get(Supplier, req.supplier_id)
         if not supplier:
+            db.session.rollback()
             return api_error('所选委外供应商不存在', 400)
         wh = db.session.get(Warehouse, req.warehouse_id)
         if not wh or wh.status != 'active':
+            db.session.rollback()
             return api_error('所选仓库不存在或已停用', 400)
         try:
             deadline_d = _parse_optional_date(req.deadline, '要求交期')
         except ValueError as exc:
+            db.session.rollback()
             return api_error(str(exc), 400)
 
         items_map = {it.id: it for it in (run.items or ())}
@@ -1064,6 +1108,7 @@ def register_mrp_routes(app):
             'subcontract_order',
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         if deadline_d is None:
@@ -1115,14 +1160,16 @@ def register_mrp_routes(app):
                 'push_subcontract', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'order_no': sc_no, 'line_count': len(normalized)},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成委外加工订单草稿 {sc_no}（共 {len(normalized)} 项）',
                 'order_id': sc.id,
                 'order_no': sc_no,
                 'detail_url': url_for('subcontract_detail', id=sc.id),
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推委外订单失败: {exc}', 500)
@@ -1219,7 +1266,7 @@ def register_mrp_routes(app):
     def mrp_delete(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import MrpRun, api_error, log_audit, log_operation
+        from app import MrpRun, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             MrpActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1229,6 +1276,11 @@ def register_mrp_routes(app):
         run = MrpRun.query.options(joinedload(MrpRun.items)).get_or_404(id)
         if any(float(it.pushed_qty or 0) > 1e-6 or it.pushed_doc_id for it in (run.items or ())):
             return api_error('该算料批次已下推生成关联单据，禁止删除', 400)
+
+        run, locked = _acquire_order_write_lock(MrpRun, id, 'computed', [joinedload(MrpRun.items)])
+        if not locked or any(float(it.pushed_qty or 0) > 1e-6 or it.pushed_doc_id for it in (run.items or ())):
+            db.session.rollback()
+            return api_error('该算料批次已下推或正在被并发处理，禁止删除', 409)
 
         run_no = run.run_no
         try:

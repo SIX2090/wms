@@ -54,9 +54,9 @@ def register_export_routes(app):
         wb = Workbook()
         ws = wb.active
         ws.title = 'BOM导入模板'
-        ws.append(['产品编码', '产品名称', '版本', '物料编码', '物料名称', '规格', '单位', '数量', '用途', '备注'])
-        ws.append(['PROD001', '示例产品', '1.0', 'MAT001', '示例材料A', '规格A', '个', 2, '主料', ''])
-        ws.append(['PROD001', '示例产品', '1.0', 'MAT002', '示例材料B', '规格B', '个', 1, '辅料', ''])
+        ws.append(['产品编码', '产品名称', '版本', '物料编码', '物料名称', '规格', '单位', '数量', '损耗率', '用途', '备注'])
+        ws.append(['PROD001', '示例产品', '1.0', 'MAT001', '示例材料A', '规格A', '个', 2, 0, '主料', ''])
+        ws.append(['PROD001', '示例产品', '1.0', 'MAT002', '示例材料B', '规格B', '个', 1, 0.02, '辅料', ''])
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)

@@ -8050,6 +8050,8 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
         'brand': material.brand or '',
         'spec': material.spec or '',
         'storage_location': getattr(material, 'storage_location', None) or '',
+        'supply_type': getattr(material, 'supply_type', None) or '',
+        'lead_time_days': int(getattr(material, 'lead_time_days', 0) or 0),
         'unit': material.unit.name if material.unit else '',
         'unit_id': material.unit.id if material.unit else None,
         'price': float(material.price or 0),
@@ -29149,6 +29151,7 @@ def _render_bom_form(bom=None):
                 'recorded_unit_cost': item.unit_cost,
                 'recorded_total_cost': item.total_cost,
                 'total_cost': float(item.total_cost or 0),
+                'scrap_rate': float(getattr(item, 'scrap_rate', 0) or 0),
                 'usage': item.usage or '',
             }) for item in (bom.items if bom else [])
         ],
@@ -29161,7 +29164,7 @@ def _render_bom_form(bom=None):
     )
 
 def _render_requisition_form(requisition=None):
-    can_edit = current_user.role in ('admin', 'production') and (not requisition or requisition.status == 'pending')
+    can_edit = current_user.role in ('admin', 'production', 'warehouse') and (not requisition or requisition.status == 'pending')
     boms = BOM.query.order_by(BOM.bom_no.asc()).all()
     # UI-REQUISITION-CONTINUE-001-F01（2026-10-19）：连续录单——完成领料后可
     # 「完成并新增」，列表页把本单表头作为 query 参数带到新建页，这里白名单
@@ -31167,7 +31170,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
             'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
-            'subcontract', 'check',
+            'requisition', 'subcontract', 'check',
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
@@ -31482,7 +31485,7 @@ def _build_report_excel_download(report_type, filters):
     raw_sheet_title = (definition.get('title') if definition else '') or '报表'
     sheet_title = re.sub(r'[\\/*?:\[\]]', '_', str(raw_sheet_title))[:31] or '报表'
     hide_money_columns = (
-        report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')
+        report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition')
         and not filters.get('include_prices', True)
     )
     workbook = Workbook(write_only=True)
@@ -36432,9 +36435,14 @@ def _sql_paged_requisition_report(filters):
     返回 (columns, rows, summary, total)。
     """
     columns = _requisition_columns()
+    include_prices = bool(filters.get('include_prices', True))
     # AGENTS.md 报表仓库必填，无仓库不返回数据
     if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+        columns, empty_rows = _hide_report_prices(columns, [], include_prices)
+        empty_summary = {'count': 0, 'quantity': 0}
+        if include_prices:
+            empty_summary['amount'] = 0
+        return columns, empty_rows, empty_summary, 0
 
     kw = (filters.get('material_code') or '').strip()
     kw_clause = _material_filter_clause(kw)
@@ -36494,7 +36502,11 @@ def _sql_paged_requisition_report(filters):
 
     total = main.count()
     if total == 0:
-        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+        columns, empty_rows = _hide_report_prices(columns, [], include_prices)
+        empty_summary = {'count': 0, 'quantity': 0}
+        if include_prices:
+            empty_summary['amount'] = 0
+        return columns, empty_rows, empty_summary, 0
 
     qty_total, amt_total = main.with_entities(
         func.coalesce(func.sum(item_agg.c.row_quantity), 0),
@@ -36508,8 +36520,9 @@ def _sql_paged_requisition_report(filters):
         'quantity': _safe_float(qty_total),
         'return_quantity': return_total,
         'net_quantity': round(_safe_float(qty_total) - return_total, 4),
-        'amount': round(_safe_float(amt_total), 2),
     }
+    if include_prices:
+        summary['amount'] = round(_safe_float(amt_total), 2)
 
     from services.report_quantity_units import order_quantity_units
     selected_ids = main.with_entities(ProductionRequisition.id)
@@ -36547,20 +36560,24 @@ def _sql_paged_requisition_report(filters):
         total = len(all_rows)
         summary['count'] = total
         if filters.get('export') == 'excel':
-            return columns, all_rows, summary, total
+            vis_cols, vis_rows = _hide_report_prices(columns, all_rows, include_prices)
+            return vis_cols, vis_rows, summary, total
         page = max(int(filters.get('page') or 1), 1)
         page_size = max(int(filters.get('page_size') or 20), 1)
-        return columns, _paginate_rows(all_rows, page, page_size), summary, total
+        vis_cols, vis_rows = _hide_report_prices(columns, _paginate_rows(all_rows, page, page_size), include_prices)
+        return vis_cols, vis_rows, summary, total
 
     # 默认路径：SQL 排序 + 只取当页（确定性排序 日期倒序 + ID 倒序）
     main = main.order_by(ProductionRequisition.date.desc(), ProductionRequisition.id.desc())
     if filters.get('export') == 'excel':
         rows = [_to_row(row) for row in main.all()]
-        return columns, rows, summary, total
+        vis_cols, vis_rows = _hide_report_prices(columns, rows, include_prices)
+        return vis_cols, vis_rows, summary, total
     page = max(int(filters.get('page') or 1), 1)
     page_size = max(int(filters.get('page_size') or 20), 1)
     page_rows = main.offset((page - 1) * page_size).limit(page_size).all()
-    return columns, [_to_row(row) for row in page_rows], summary, total
+    vis_cols, vis_rows = _hide_report_prices(columns, [_to_row(row) for row in page_rows], include_prices)
+    return vis_cols, vis_rows, summary, total
 
 
 def _subcontract_extra_return_map(order_nos, filters, kw_clause=None):
@@ -36820,7 +36837,7 @@ def _build_report_payload(report_type, filters):
         raise ValueError('unsupported report type')
 
     if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
-            or report_type in _NEW_REPORT_TYPES or report_type == 'inventory_aging'
+            or report_type in _NEW_REPORT_TYPES or report_type in ('inventory_aging', 'requisition')
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})

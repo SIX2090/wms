@@ -281,13 +281,12 @@
         </div>
         <div class="row g-2 mb-2">
           <div class="col-md-5">
-            <label class="form-label small">计划外补充物料（可选）</label>
-            <select id="woExtraMatSelect" class="form-select form-select-sm">
-              <option value="">仅按下方子件补料</option>
-              {% for m in extra_materials %}
-              <option value="{{ m.id }}">{{ m.code }} - {{ m.name }}</option>
-              {% endfor %}
-            </select>
+            <label class="form-label small" for="woExtraMatSearch">计划外补充物料（可选）</label>
+            <div class="position-relative">
+              <input type="hidden" id="woExtraMatId">
+              <input type="text" id="woExtraMatSearch" class="form-control form-control-sm" autocomplete="off" placeholder="输入编码/名称搜索计划外物料...">
+              <div id="woExtraMatDropdown" class="material-dropdown" style="position:absolute;left:0;right:0;top:100%;z-index:1060;max-height:220px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;display:none;"></div>
+            </div>
           </div>
           <div class="col-md-3">
             <label class="form-label small">计划外数量</label>
@@ -314,7 +313,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-sm btn-warning" onclick="submitSupplementReq()">生成超领草稿</button>
+        <button type="button" id="btnWoSubmitSupp" class="btn btn-sm btn-warning" onclick="submitSupplementReq()">生成超领草稿</button>
       </div>
     </div>
   </div>
@@ -347,7 +346,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-sm btn-info text-white" onclick="submitWoReturnIn()">生成退料草稿</button>
+        <button type="button" id="btnWoSubmitRet" class="btn btn-sm btn-info text-white" onclick="submitWoReturnIn()">生成退料草稿</button>
       </div>
     </div>
   </div>
@@ -370,7 +369,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-sm btn-success" onclick="submitFinishedIn()">生成产品入库草稿</button>
+        <button type="button" id="btnWoSubmitFin" class="btn btn-sm btn-success" onclick="submitFinishedIn()">生成产品入库草稿</button>
       </div>
     </div>
   </div>
@@ -379,7 +378,26 @@
 
 {% block extra_js %}
 {{ super() }}
+<script src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
+document.addEventListener('DOMContentLoaded', function() {
+  const extraInput = document.getElementById('woExtraMatSearch');
+  const extraDropdown = document.getElementById('woExtraMatDropdown');
+  const extraIdInput = document.getElementById('woExtraMatId');
+  if (extraInput && extraDropdown && window.WMS && window.WMS.MaterialPicker) {
+    window.WMS.MaterialPicker.create({
+      input: extraInput,
+      dropdown: extraDropdown,
+      onSelect: function(mat) {
+        if (extraIdInput) extraIdInput.value = String(mat.id || '');
+        extraInput.value = (mat.code || '') + ' - ' + (mat.name || '') + (mat.spec ? ' (' + mat.spec + ')' : '');
+      },
+      onClear: function() {
+        if (extraIdInput) extraIdInput.value = '';
+      }
+    });
+  }
+});
 function woPostAction(url, confirmMsg, payload) {
   showConfirm(confirmMsg, { title: '生产工单操作' }).then(function(ok) {
     if (!ok) return;
@@ -432,6 +450,9 @@ function openSupplementModal() {
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitSupplementReq() {
+  const btn = document.getElementById('btnWoSubmitSupp');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const reason = (document.getElementById('woSupplementReason')?.value || '').trim();
   const items = [];
   document.querySelectorAll('.wo-supp-qty').forEach(function(inp) {
@@ -439,7 +460,7 @@ function submitSupplementReq() {
     const mid = Number(inp.dataset.materialId || 0);
     if (mid > 0 && q > 0) items.push({ material_id: mid, quantity: q });
   });
-  const extraMid = Number(document.getElementById('woExtraMatSelect')?.value || 0);
+  const extraMid = Number(document.getElementById('woExtraMatId')?.value || 0);
   const extraQty = Number(document.getElementById('woExtraMatQty')?.value || 0);
   if (extraMid > 0 && extraQty > 0) items.push({ material_id: extraMid, quantity: extraQty });
   WMS.api.postRaw('{{ url_for("create_requisition_from_work_order", id=order.id) }}', {
@@ -452,8 +473,12 @@ function submitSupplementReq() {
       if (res.redirect_url) location.href = res.redirect_url;
       else location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '生成超领失败', 'danger', 4000);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '生成超领失败', 'danger', 4000);
   });
 }
 function openWoReturnModal() {
@@ -461,6 +486,9 @@ function openWoReturnModal() {
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitWoReturnIn() {
+  const btn = document.getElementById('btnWoSubmitRet');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const remark = (document.getElementById('woReturnRemark')?.value || '').trim();
   const items = [];
   document.querySelectorAll('.wo-ret-qty').forEach(function(inp) {
@@ -477,8 +505,12 @@ function submitWoReturnIn() {
       if (res.redirect_url) location.href = res.redirect_url;
       else location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '生成退料失败', 'danger', 4000);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '生成退料失败', 'danger', 4000);
   });
 }
 function openFinishedInModal() {
@@ -486,6 +518,9 @@ function openFinishedInModal() {
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitFinishedIn() {
+  const btn = document.getElementById('btnWoSubmitFin');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const qty = Number(document.getElementById('woFinishedQtyInput')?.value || 0);
   const remark = (document.getElementById('woFinishedRemarkInput')?.value || '').trim();
   WMS.api.postRaw('{{ url_for("create_finished_in_from_work_order", id=order.id) }}', {
@@ -497,8 +532,12 @@ function submitFinishedIn() {
       if (res.redirect_url) location.href = res.redirect_url;
       else location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '生成产品入库失败', 'danger', 4000);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '生成产品入库失败', 'danger', 4000);
   });
 }
 const editForm = document.getElementById('workOrderEditForm');

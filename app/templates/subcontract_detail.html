@@ -4,9 +4,10 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as ui %}
 {% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
+{% set can_execute_subcontract = current_user.role in ['admin', 'production', 'warehouse'] %}
 {% set can_edit_products = can_manage_subcontract and order.status == 'pending' %}
 {% block title %}委外单详情 - {{ order.order_no }}{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_execute_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
@@ -89,40 +90,52 @@
                 <button class="btn-order btn-order-info btn-order-sm" onclick="copyOrder({{ order.id }})">
                     <i class="bi bi-files"></i> 复制单据
                 </button>
+                {% endif %}
                 {% if order.status == 'pending' %}
+                {% if can_manage_subcontract %}
                 <button class="btn-order btn-order-secondary btn-order-sm" data-bs-toggle="modal" data-bs-target="#editHeaderModal">
                     <i class="bi bi-pencil-square"></i> 编辑
                 </button>
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="submitOrder({{ order.id }})">
                     <i class="bi bi-send"></i> 提交
                 </button>
+                {% endif %}
+                {% if can_execute_subcontract %}
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="issueMaterial()">
                     <i class="bi bi-box-arrow-up"></i> 发料
                 </button>
+                {% endif %}
+                {% if can_manage_subcontract %}
                 <button class="btn-order btn-order-danger btn-order-sm" onclick="deleteOrder({{ order.id }})">
                     <i class="bi bi-trash"></i> 删除
                 </button>
+                {% endif %}
                 {% elif order.status == 'processing' %}
+                {% if can_manage_subcontract %}
                 <button class="btn-order btn-order-warning btn-order-sm" onclick="revertToPending({{ order.id }})">
                     <i class="bi bi-arrow-counterclockwise"></i> 反提交
                 </button>
+                {% endif %}
+                {% if can_execute_subcontract %}
                 <button class="btn-order btn-order-success btn-order-sm" onclick="receiveProduct()">
                     <i class="bi bi-box-arrow-in-down"></i> 收货
                 </button>
+                {% endif %}
+                {% if can_manage_subcontract %}
                 <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="d-inline" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
                     {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
                     <button type="submit" class="btn-order btn-order-primary btn-order-sm">
                         <i class="bi bi-check2-circle"></i> 完结
                     </button>
                 </form>
-                {% elif order.status == 'completed' %}
+                {% endif %}
+                {% elif order.status == 'completed' and can_manage_subcontract %}
                 <form action="{{ url_for('revert_subcontract_order', id=order.id) }}" method="post" class="d-inline" data-wms-confirm="确认反完结该委外单？反完结后单据将回到加工中或草稿状态。" data-wms-confirm-title="反完结委外单">
                     {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
                     <button type="submit" class="btn-order btn-order-warning btn-order-sm">
                         <i class="bi bi-arrow-counterclockwise"></i> 反完结
                     </button>
                 </form>
-                {% endif %}
                 {% endif %}
                 <a data-wms-back href="{{ filtered_list_return('/subcontract') }}" class="btn-order btn-order-secondary btn-order-sm">
                     <i class="bi bi-arrow-left"></i> 返回

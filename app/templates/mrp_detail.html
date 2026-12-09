@@ -252,7 +252,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushPurchaseRequest()">确认生成采购申请草稿</button>
+        <button type="button" id="btnConfirmPushPr" class="btn btn-primary btn-sm" onclick="submitPushPurchaseRequest()">确认生成采购申请草稿</button>
       </div>
     </div>
   </div>
@@ -296,7 +296,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushWorkOrder()">确认生成生产工单草稿</button>
+        <button type="button" id="btnConfirmPushWo" class="btn btn-primary btn-sm" onclick="submitPushWorkOrder()">确认生成生产工单草稿</button>
       </div>
     </div>
   </div>
@@ -337,7 +337,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="submitPushSubcontract()">确认生成委外订单草稿</button>
+        <button type="button" id="btnConfirmPushSc" class="btn btn-primary btn-sm" onclick="submitPushSubcontract()">确认生成委外订单草稿</button>
       </div>
     </div>
   </div>
@@ -381,6 +381,9 @@ function openMrpPushModal(docType) {
   if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
 function submitPushPurchaseRequest() {
+  const btn = document.getElementById('btnConfirmPushPr');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const lines = collectSelectedLines('purchase').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
   WMS.api.postRaw('{{ url_for("mrp_push_purchase_request", id=run.id) }}', {
     applicant: (document.getElementById('prApplicant')?.value || '').trim(),
@@ -394,11 +397,18 @@ function submitPushPurchaseRequest() {
       showToast(res.msg || '已生成采购申请草稿', 'success');
       location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '下推失败', 'danger', 4500);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '下推失败', 'danger', 4500);
   });
 }
 function submitPushWorkOrder() {
+  const btn = document.getElementById('btnConfirmPushWo');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const lines = collectSelectedLines('manufacture').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
   const deptVal = document.getElementById('woDeptId')?.value || '';
   WMS.api.postRaw('{{ url_for("mrp_push_work_order", id=run.id) }}', {
@@ -412,11 +422,18 @@ function submitPushWorkOrder() {
       showToast(res.msg || '已生成生产工单草稿', 'success');
       location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '下推失败', 'danger', 4500);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '下推失败', 'danger', 4500);
   });
 }
 function submitPushSubcontract() {
+  const btn = document.getElementById('btnConfirmPushSc');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const lines = collectSelectedLines('subcontract').map(function(x) { return { item_id: x.item_id, quantity: x.quantity }; });
   WMS.api.postRaw('{{ url_for("mrp_push_subcontract", id=run.id) }}', {
     supplier_id: Number(document.getElementById('scSupplierId')?.value || 0),
@@ -429,8 +446,12 @@ function submitPushSubcontract() {
       showToast(res.msg || '已生成委外订单草稿', 'success');
       location.reload();
     } else {
+      if (btn) btn.disabled = false;
       showToast((res && res.msg) || '下推失败', 'danger', 4500);
     }
+  }).catch(function(err) {
+    if (btn) btn.disabled = false;
+    showToast((err && err.message) || '下推失败', 'danger', 4500);
   });
 }
 function showPeggingModal(btn) {

@@ -53,7 +53,7 @@
           <div class="d-flex flex-wrap gap-3 pt-1">
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeInTransit" checked>
-              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（PO/PR/在制/委外）</label>
+              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（单仓仅计本仓在制/委外，全仓含PO/PR）</label>
             </div>
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeAllocations" checked>
@@ -68,11 +68,14 @@
       </div>
 
       <div id="panelSalesOrder" class="mb-3">
-        <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
           <span class="small fw-bold">选择已确认待发货销售订单（{{ sales_orders|length }} 张可选）</span>
-          <div class="btn-group btn-group-sm">
-            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选</button>
-            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', false)">清空</button>
+          <div class="d-flex align-items-center gap-2">
+            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤销售单号/客户..." oninput="filterMrpTableRows('#panelSalesOrder tbody tr', this.value)">
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选</button>
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', false)">清空</button>
+            </div>
           </div>
         </div>
         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
@@ -99,11 +102,14 @@
       </div>
 
       <div id="panelWorkOrder" class="mb-3 d-none">
-        <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
           <span class="small fw-bold">选择未结案生产工单（{{ work_orders|length }} 张可选）</span>
-          <div class="btn-group btn-group-sm">
-            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选</button>
-            <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', false)">清空</button>
+          <div class="d-flex align-items-center gap-2">
+            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤工单号/物料..." oninput="filterMrpTableRows('#panelWorkOrder tbody tr', this.value)">
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选</button>
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', false)">清空</button>
+            </div>
           </div>
         </div>
         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
@@ -232,14 +238,19 @@
   </div>
 </div>
 
-<template id="manualMaterialOptions">
-  <option value="">请选择物料...</option>
-  {% for m in materials %}
-  <option value="{{ m.id }}">{{ m.code }} - {{ m.name }}{% if m.spec %} ({{ m.spec }}){% endif %}</option>
-  {% endfor %}
-</template>
-
+<script src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
+function filterMrpTableRows(selector, keyword) {
+  const kw = String(keyword || '').trim().toLowerCase();
+  document.querySelectorAll(selector).forEach(function(tr) {
+    if (!kw) {
+      tr.classList.remove('d-none');
+      return;
+    }
+    const text = (tr.textContent || '').toLowerCase();
+    tr.classList.toggle('d-none', !text.includes(kw));
+  });
+}
 function toggleMrpScope() {
   const val = document.querySelector('input[name="mrpScope"]:checked')?.value || 'sales_order';
   document.getElementById('panelSalesOrder')?.classList.toggle('d-none', val !== 'sales_order');
@@ -251,19 +262,47 @@ function toggleMrpScope() {
   }
 }
 function selectAllBoxes(sel, checked) {
-  document.querySelectorAll(sel).forEach(function(cb) { cb.checked = checked; });
+  document.querySelectorAll(sel).forEach(function(cb) {
+    if (cb.closest('tr')?.classList.contains('d-none')) return;
+    cb.checked = checked;
+  });
 }
 function addManualRow() {
   const tbody = document.getElementById('manualDemandBody');
-  const tpl = document.getElementById('manualMaterialOptions');
-  if (!tbody || !tpl) return;
+  if (!tbody) return;
   const tr = document.createElement('tr');
 
   const tdMat = document.createElement('td');
-  const sel = document.createElement('select');
-  sel.className = 'form-select form-select-sm manual-mat';
-  sel.appendChild(tpl.content.cloneNode(true));
-  tdMat.appendChild(sel);
+  const wrap = document.createElement('div');
+  wrap.className = 'position-relative';
+  const hiddenId = document.createElement('input');
+  hiddenId.type = 'hidden';
+  hiddenId.className = 'manual-mat';
+  const searchInp = document.createElement('input');
+  searchInp.type = 'text';
+  searchInp.className = 'form-control form-control-sm manual-mat-search';
+  searchInp.placeholder = '输入编码、名称或规格异步搜索物料...';
+  searchInp.autocomplete = 'off';
+  const dropdown = document.createElement('div');
+  dropdown.className = 'material-dropdown';
+  dropdown.style.cssText = 'position:absolute;left:0;right:0;top:100%;z-index:1060;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;display:none;';
+  wrap.appendChild(hiddenId);
+  wrap.appendChild(searchInp);
+  wrap.appendChild(dropdown);
+  tdMat.appendChild(wrap);
+  if (window.WMS && window.WMS.MaterialPicker) {
+    window.WMS.MaterialPicker.create({
+      input: searchInp,
+      dropdown: dropdown,
+      onSelect: function(mat) {
+        hiddenId.value = String(mat.id || '');
+        searchInp.value = (mat.code || '') + ' - ' + (mat.name || '') + (mat.spec ? ' (' + mat.spec + ')' : '');
+      },
+      onClear: function() {
+        hiddenId.value = '';
+      }
+    });
+  }
 
   const tdQty = document.createElement('td');
   const inpQty = document.createElement('input');

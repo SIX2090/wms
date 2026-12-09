@@ -40,7 +40,13 @@ def sync_work_order_execution_from_db(work_order_id):
         WorkOrderMaterial,
     )
 
-    wo = WorkOrder.query.options(selectinload(WorkOrder.materials)).filter_by(id=int(work_order_id)).first()
+    db.session.flush()
+    wo = (
+        WorkOrder.query.options(selectinload(WorkOrder.materials))
+        .filter_by(id=int(work_order_id))
+        .populate_existing()
+        .first()
+    )
     if wo is None or wo.status == 'draft':
         return wo
 
@@ -48,6 +54,7 @@ def sync_work_order_execution_from_db(work_order_id):
     requisitions = (
         ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
         .filter_by(work_order_id=wo.id)
+        .populate_existing()
         .all()
     )
     issued_by_mat = {}
@@ -72,6 +79,7 @@ def sync_work_order_execution_from_db(work_order_id):
             InOrder.source_work_order_id == wo.id,
             InOrder.status == 'completed',
         )
+        .populate_existing()
         .all()
     )
     returned_by_mat = {}
@@ -152,3 +160,300 @@ def sync_work_order_execution_from_db(work_order_id):
 
     db.session.flush()
     return wo
+
+
+def check_work_order_requisition_over_issue(requisition, candidate_items=None, *, over_issue_reason=None):
+    """工单关联领料单保存/过账真闸：超计划或计划外领料必须填写超领原因，返回 (ok, is_over_issue, msg)。"""
+    work_order_id = getattr(requisition, 'work_order_id', None) if requisition is not None else None
+    if not work_order_id:
+        return True, False, ''
+
+    ok_status, status_msg = check_work_order_allows_execution_change(work_order_id, action_label='保存或完成领料')
+    if not ok_status:
+        return False, False, status_msg
+
+    from sqlalchemy.orm import selectinload
+    from models import Material, ProductionRequisition, WorkOrder
+    from services.work_order_service import validate_work_order_issue_request
+
+    db.session.flush()
+    wo = (
+        WorkOrder.query.options(selectinload(WorkOrder.materials))
+        .filter_by(id=int(work_order_id))
+        .populate_existing()
+        .first()
+    )
+    if wo is None:
+        return True, False, ''
+
+    if candidate_items is None:
+        req_items = [
+            {'material_id': item.material_id, 'quantity': float(item.quantity or 0)}
+            for item in (getattr(requisition, 'items', None) or ())
+            if getattr(item, 'material_id', None)
+        ]
+    else:
+        req_items = [
+            {'material_id': row.get('material_id'), 'quantity': float(row.get('quantity') or 0)}
+            for row in candidate_items
+            if row.get('material_id')
+        ]
+
+    # 聚合工单最新已完成实领/实退（兼容单据增删行后实绩口径）
+    completed_reqs = (
+        ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
+        .filter(
+            ProductionRequisition.work_order_id == wo.id,
+            ProductionRequisition.status == 'completed',
+            ProductionRequisition.id != getattr(requisition, 'id', 0),
+        )
+        .populate_existing()
+        .all()
+    )
+    issued_by_mat = {}
+    for pr in completed_reqs:
+        for item in (pr.items or ()):
+            if item.material_id and float(item.quantity or 0) > 0:
+                issued_by_mat[item.material_id] = issued_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0)
+
+    pending_reqs = (
+        ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
+        .filter(
+            ProductionRequisition.work_order_id == wo.id,
+            ProductionRequisition.status == 'pending',
+            ProductionRequisition.id != getattr(requisition, 'id', 0),
+        )
+        .populate_existing()
+        .all()
+    )
+    pending_by_mat = {}
+    for pr in pending_reqs:
+        for item in (pr.items or ()):
+            if item.material_id and float(item.quantity or 0) > 0:
+                pending_by_mat[item.material_id] = pending_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0)
+
+    material_map = {
+        line.material_id: {
+            'material_id': line.material_id,
+            'planned_qty': float(line.planned_qty or 0),
+            'issued_qty': issued_by_mat.get(line.material_id, float(line.issued_qty or 0)),
+            'returned_qty': float(line.returned_qty or 0),
+        }
+        for line in (wo.materials or ())
+    }
+    reason_val = over_issue_reason if over_issue_reason is not None else getattr(requisition, 'over_issue_reason', '')
+    ok, is_over_issue, msg = validate_work_order_issue_request(
+        req_items,
+        material_map,
+        pending_by_mat,
+        requisition_kind=getattr(requisition, 'requisition_kind', 'standard') or 'standard',
+        over_issue_reason=reason_val or '',
+    )
+    if not ok:
+        # 把物料编码拼进报错便于人工定位
+        for row in req_items:
+            mid = row.get('material_id')
+            line = material_map.get(mid)
+            if line is None or (
+                max(0.0, line['issued_qty'] - line['returned_qty'])
+                + pending_by_mat.get(mid, 0.0)
+                + sum(r['quantity'] for r in req_items if r['material_id'] == mid)
+                > line['planned_qty'] + _QTY_EPS
+            ):
+                mat = db.session.get(Material, mid) if mid else None
+                code = mat.code if mat else str(mid)
+                return False, is_over_issue, f'物料 {code} 触发超领或计划外领料：{msg}'
+        return False, is_over_issue, msg
+    return True, is_over_issue, ''
+
+
+def check_work_order_return_remaining(in_order):
+    """生产退料防超退真闸：关联工单退料与领料单直推退料均不得超过已实领净余量，返回 (ok, msg)。"""
+    if in_order is None:
+        return True, ''
+    from sqlalchemy.orm import selectinload
+    from models import InOrder, Material, ProductionRequisition
+
+    wo_id = getattr(in_order, 'source_work_order_id', None)
+    kind = (getattr(in_order, 'work_order_in_kind', None) or '').strip()
+    purpose = (getattr(in_order, 'purpose', None) or '').strip()
+
+    db.session.flush()
+    current_by_mat = {}
+    for item in (getattr(in_order, 'items', None) or ()):
+        qty = float(getattr(item, 'quantity', 0) or 0)
+        mid = getattr(item, 'material_id', None)
+        if mid and qty > 0:
+            current_by_mat[mid] = round(current_by_mat.get(mid, 0.0) + qty, 4)
+    if not current_by_mat:
+        return True, ''
+
+    # 分支 1：关联生产工单的退料入库（work_order_in_kind == 'production_return'）
+    if wo_id and kind == 'production_return':
+        issued_by_mat = {}
+        completed_reqs = (
+            ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
+            .filter(
+                ProductionRequisition.work_order_id == int(wo_id),
+                ProductionRequisition.status == 'completed',
+            )
+            .populate_existing()
+            .all()
+        )
+        for pr in completed_reqs:
+            for item in (pr.items or ()):
+                qty = float(item.quantity or 0)
+                if item.material_id and qty > 0:
+                    issued_by_mat[item.material_id] = round(issued_by_mat.get(item.material_id, 0.0) + qty, 4)
+
+        other_returned = {}
+        other_returns = (
+            InOrder.query.options(selectinload(InOrder.items))
+            .filter(
+                InOrder.source_work_order_id == int(wo_id),
+                InOrder.work_order_in_kind == 'production_return',
+                InOrder.status == 'completed',
+                InOrder.id != getattr(in_order, 'id', 0),
+            )
+            .populate_existing()
+            .all()
+        )
+        for doc in other_returns:
+            for item in (doc.items or ()):
+                qty = float(item.quantity or 0)
+                if item.material_id and qty > 0:
+                    other_returned[item.material_id] = round(other_returned.get(item.material_id, 0.0) + qty, 4)
+
+        for mid, req_qty in current_by_mat.items():
+            remain = max(0.0, round(issued_by_mat.get(mid, 0.0) - other_returned.get(mid, 0.0), 4))
+            if req_qty > remain + _QTY_EPS:
+                mat = db.session.get(Material, mid)
+                code = mat.code if mat else str(mid)
+                return False, f'物料 {code} 退料数量({req_qty:g})超过关联工单剩余可退数量({remain:g})'
+        return True, ''
+
+    # 分支 2：由领料单直接下推的生产退料（purpose == '生产退料：原领料单 <req_no>'）
+    prefix = '生产退料：原领料单 '
+    if purpose.startswith(prefix):
+        orig_req_no = purpose[len(prefix):].strip()
+        if orig_req_no:
+            orig_req = (
+                ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
+                .filter(ProductionRequisition.req_no == orig_req_no)
+                .populate_existing()
+                .first()
+            )
+            if orig_req is not None:
+                if orig_req.status != 'completed':
+                    return False, f'原领料单 {orig_req_no} 未处于已完成状态，不能完成生产退料'
+                orig_issued = {}
+                for item in (orig_req.items or ()):
+                    qty = float(item.quantity or 0)
+                    if item.material_id and qty > 0:
+                        orig_issued[item.material_id] = round(orig_issued.get(item.material_id, 0.0) + qty, 4)
+                other_returned = {}
+                other_returns = (
+                    InOrder.query.options(selectinload(InOrder.items))
+                    .filter(
+                        InOrder.purpose == purpose,
+                        InOrder.status == 'completed',
+                        InOrder.id != getattr(in_order, 'id', 0),
+                    )
+                    .populate_existing()
+                    .all()
+                )
+                for doc in other_returns:
+                    for item in (doc.items or ()):
+                        qty = float(item.quantity or 0)
+                        if item.material_id and qty > 0:
+                            other_returned[item.material_id] = round(other_returned.get(item.material_id, 0.0) + qty, 4)
+                for mid, req_qty in current_by_mat.items():
+                    remain = max(0.0, round(orig_issued.get(mid, 0.0) - other_returned.get(mid, 0.0), 4))
+                    if req_qty > remain + _QTY_EPS:
+                        mat = db.session.get(Material, mid)
+                        code = mat.code if mat else str(mid)
+                        return False, f'物料 {code} 退料数量({req_qty:g})超过原领料单 {orig_req_no} 剩余可退数量({remain:g})'
+
+    return True, ''
+
+
+def check_work_order_requisition_revert_allowed(requisition):
+    """反提交领料单对称防呆：扣除本单实领后不得低于关联工单或原领料单已完成退料量，返回 (ok, msg)。"""
+    if requisition is None:
+        return True, ''
+    from sqlalchemy.orm import selectinload
+    from models import InOrder, Material, ProductionRequisition
+
+    db.session.flush()
+    this_by_mat = {}
+    for item in (getattr(requisition, 'items', None) or ()):
+        qty = float(getattr(item, 'quantity', 0) or 0)
+        mid = getattr(item, 'material_id', None)
+        if mid and qty > 0:
+            this_by_mat[mid] = round(this_by_mat.get(mid, 0.0) + qty, 4)
+    if not this_by_mat:
+        return True, ''
+
+    # 1) 检查直接以本领料单作为退料来源的已完成退料单
+    req_purpose = f'生产退料：原领料单 {requisition.req_no}'
+    direct_returns = (
+        InOrder.query.options(selectinload(InOrder.items))
+        .filter(
+            InOrder.purpose == req_purpose,
+            InOrder.status == 'completed',
+        )
+        .populate_existing()
+        .all()
+    )
+    if direct_returns:
+        has_qty = any(
+            float(it.quantity or 0) > _QTY_EPS
+            for doc in direct_returns
+            for it in (doc.items or ())
+        )
+        if has_qty:
+            return False, f'领料单 {requisition.req_no} 存在已完成的生产退料单，请先反提交退料单后再撤销领料'
+
+    # 2) 若关联生产工单，确保扣除本单实领后 剩余实领 >= 累计已完成退料
+    wo_id = getattr(requisition, 'work_order_id', None)
+    if wo_id:
+        other_issued = {}
+        other_reqs = (
+            ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
+            .filter(
+                ProductionRequisition.work_order_id == int(wo_id),
+                ProductionRequisition.status == 'completed',
+                ProductionRequisition.id != getattr(requisition, 'id', 0),
+            )
+            .populate_existing()
+            .all()
+        )
+        for pr in other_reqs:
+            for item in (pr.items or ()):
+                qty = float(item.quantity or 0)
+                if item.material_id and qty > 0:
+                    other_issued[item.material_id] = round(other_issued.get(item.material_id, 0.0) + qty, 4)
+
+        wo_returned = {}
+        wo_ret_docs = (
+            InOrder.query.options(selectinload(InOrder.items))
+            .filter(
+                InOrder.source_work_order_id == int(wo_id),
+                InOrder.work_order_in_kind == 'production_return',
+                InOrder.status == 'completed',
+            )
+            .populate_existing()
+            .all()
+        )
+        for doc in wo_ret_docs:
+            for item in (doc.items or ()):
+                qty = float(item.quantity or 0)
+                if item.material_id and qty > 0:
+                    wo_returned[item.material_id] = round(wo_returned.get(item.material_id, 0.0) + qty, 4)
+
+        for mid, ret_qty in wo_returned.items():
+            if ret_qty > other_issued.get(mid, 0.0) + _QTY_EPS:
+                mat = db.session.get(Material, mid)
+                code = mat.code if mat else str(mid)
+                return False, f'物料 {code} 已退料 {ret_qty:g}，反提交本领料单后将导致剩余实领({other_issued.get(mid, 0.0):g})小于已退料，请先反提交对应退料单'
+    return True, ''

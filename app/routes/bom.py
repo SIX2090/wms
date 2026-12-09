@@ -66,11 +66,13 @@ class BomHeaderRequest(BaseModel):
 
 
 def _bom_deletion_error(bom):
-    from app import BOM, ProductionRequisition
+    from app import BOM, ProductionRequisition, WorkOrder
     if ProductionRequisition.query.filter_by(bom_id=bom.id).first():
         return f'BOM {bom.bom_no} 已被领料单引用，不能删除，请停用'
     if BOM.query.filter_by(parent_bom_id=bom.id).first():
         return f'BOM {bom.bom_no} 已被子BOM引用，不能删除，请停用'
+    if WorkOrder.query.filter_by(bom_id=bom.id).first():
+        return f'BOM {bom.bom_no} 已被生产工单引用，不能删除，请停用'
     return None
 
 
@@ -112,6 +114,72 @@ def _bom_begin_batch_write():
         db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
 
 
+def _parse_bom_scrap_rate(raw):
+    """解析 BOM 明细计划损耗率，支持 0.02 或 2% 口径，返回 [0, 1) 浮点值。"""
+    if raw is None or raw == '':
+        return 0.0
+    if isinstance(raw, bool):
+        raise ValueError('损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+    text = str(raw).strip()
+    if not text:
+        return 0.0
+    is_percent = text.endswith('%')
+    if is_percent:
+        text = text[:-1].strip()
+    try:
+        val = float(text)
+    except (TypeError, ValueError):
+        raise ValueError('损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+    if not math.isfinite(val):
+        raise ValueError('损耗率必须是 0 至 99.99%（即 0 到 1 之间）的有效数字')
+    if is_percent:
+        val = val / 100.0
+    if val < 0 or val >= 1.0:
+        raise ValueError('损耗率必须大于等于 0 且小于 1（如 0.02 或 2%）')
+    return round(val, 4)
+
+
+def _check_bom_cycle_for_product(product_code, direct_child_codes, *, exclude_bom_id=None):
+    """检测 product_code -> direct_child_codes 是否经由已有启用 BOM 形成跨级环路。"""
+    norm_product = (product_code or '').strip().lower()
+    if not norm_product:
+        return
+    clean_children = [(c or '').strip().lower() for c in (direct_child_codes or ()) if (c or '').strip()]
+    for child_code in clean_children:
+        if child_code == norm_product:
+            raise ValueError(f'物料 {child_code} 不能引用成品自身')
+    from app import BOM
+    if not hasattr(BOM.query, 'all'):
+        return
+    active_boms = BOM.query.filter(db.or_(BOM.status == 'active', BOM.status.is_(None))).all()
+    if not active_boms:
+        return
+    adj = {}
+    for b in active_boms:
+        if exclude_bom_id is not None and getattr(b, 'id', None) == exclude_bom_id:
+            continue
+        pcode = (getattr(b, 'product_code', '') or '').strip().lower()
+        if not pcode:
+            continue
+        edges = adj.setdefault(pcode, set())
+        for item in (getattr(b, 'items', None) or ()):
+            mat = getattr(item, 'material', None)
+            ccode = (getattr(mat, 'code', '') or '').strip().lower()
+            if ccode:
+                edges.add(ccode)
+    adj[norm_product] = set(clean_children)
+    visited = set()
+    stack = list(adj.get(norm_product, ()))
+    while stack:
+        curr = stack.pop()
+        if curr == norm_product:
+            raise ValueError(f'BOM 结构存在循环依赖（{product_code} 经由子件回指自身），请检查子件物料')
+        if curr in visited:
+            continue
+        visited.add(curr)
+        stack.extend(adj.get(curr, ()))
+
+
 def _prepare_bom_items(items, *, existing_items=None, product_code=None):
     from app import Unit, _material_from_payload, round_to_2_decimals
     norm_product = (product_code or '').strip().lower()
@@ -129,8 +197,12 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
                     if existing_items is not None else None)
         if original is not None and original.material_id != material.id:
             raise ValueError('原BOM明细不能更换物料，请新增明细后移除原行')
-        if original is None and getattr(material, 'status', None) == 'inactive':
+        if original is None and getattr(material, 'status', 'active') == 'inactive':
             raise ValueError(f'第{index}行物料 {material.code} 已停用，不能添加到 BOM')
+        try:
+            scrap_rate = _parse_bom_scrap_rate(raw.get('scrap_rate'))
+        except ValueError as exc:
+            raise ValueError(f'第{index}行{exc}')
         raw_qty = raw.get('quantity')
         cost_value = raw.get('price')
         if isinstance(raw_qty, bool) or isinstance(cost_value, bool):
@@ -168,6 +240,7 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
         prepared.append(dict(material=material, quantity=quantity, unit_id=unit_id,
                              unit_cost=cost, total_cost=amount, original=original,
                              financial_change=financial_change,
+                             scrap_rate=scrap_rate,
                              usage=str(raw.get('usage') or '').strip(),
                              remark=str(raw.get('remark') or '').strip()))
     if not math.isfinite(sum(row['quantity'] * row['unit_cost'] for row in prepared)):
@@ -371,6 +444,12 @@ def register_bom_routes(app):
                 db.session.rollback()
                 return api_error('编辑状态已失效，请重新打开BOM后重试', 409)
             prepared = _prepare_bom_items(items_data, existing_items=originals if identified else None, product_code=product_code)
+            if status == 'active':
+                _check_bom_cycle_for_product(
+                    product_code,
+                    [row['material'].code for row in prepared],
+                    exclude_bom_id=order_id,
+                )
             financial_change = (not order_id or not identified or set(retained) != set(originals)
                                 or any(row['financial_change'] for row in prepared))
             if not order_id:
@@ -405,6 +484,7 @@ def register_bom_routes(app):
                     unit_id=unit_id,
                     unit_cost=unit_cost,
                     total_cost=item_data['total_cost'],
+                    scrap_rate=float(item_data.get('scrap_rate') or 0.0),
                     usage=(item_data.get('usage') or '').strip(),
                     remark=(item_data.get('remark') or '').strip()
                 )
@@ -495,6 +575,12 @@ def register_bom_routes(app):
             bom.version = (data.get('version') or bom.version or 'V1.0').strip()
             bom.status = data.get('status') or bom.status or 'active'
             bom.remark = data.get('remark', bom.remark or '').strip()
+            if bom.status == 'active':
+                child_codes = [
+                    (getattr(getattr(it, 'material', None), 'code', '') or '').strip()
+                    for it in (getattr(bom, 'items', None) or ())
+                ]
+                _check_bom_cycle_for_product(product_code, child_codes, exclude_bom_id=bom.id)
             try:
                 db.session.commit()
             except Exception as e:
@@ -502,6 +588,9 @@ def register_bom_routes(app):
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败'}), 500
             return jsonify({'status': 'success'})
+        except ValueError as e:
+            db.session.rollback()
+            return api_error(str(e))
         except ValidationError:
             db.session.rollback()
             return api_error('BOM表头格式不正确，状态必须为启用或停用')
@@ -523,6 +612,7 @@ def register_bom_routes(app):
             # 触发下方 quantity <= 0 检查返回明确错误，避免 ValueError 500
             quantity = parse_float_value(request.form.get('quantity'), 0)
             unit_id = request.form.get('unit_id')
+            scrap_rate_raw = request.form.get('scrap_rate')
             usage = (request.form.get('usage') or '').strip()
             remark = (request.form.get('remark') or '').strip()
 
@@ -532,7 +622,16 @@ def register_bom_routes(app):
             if quantity <= 0:
                 return api_error('用量必须大于 0')
 
-            prepared = _prepare_bom_items([dict(code=material_code, quantity=quantity, unit_id=unit_id)], product_code=bom.product_code)[0]
+            prepared = _prepare_bom_items(
+                [dict(code=material_code, quantity=quantity, unit_id=unit_id, scrap_rate=scrap_rate_raw)],
+                product_code=bom.product_code,
+            )[0]
+            if (bom.status or 'active') == 'active':
+                existing_codes = [
+                    (getattr(getattr(it, 'material', None), 'code', '') or '').strip()
+                    for it in (getattr(bom, 'items', None) or ())
+                ]
+                _check_bom_cycle_for_product(bom.product_code, existing_codes + [material.code], exclude_bom_id=bom.id)
             unit_cost = material.price or 0
             item = BOMItem(
                 bom_id=id,
@@ -541,6 +640,7 @@ def register_bom_routes(app):
                 unit_id=prepared['unit_id'],
                 unit_cost=unit_cost,
                 total_cost=round_money_product(prepared['quantity'], unit_cost),
+                scrap_rate=float(prepared.get('scrap_rate') or 0.0),
                 usage=usage,
                 remark=remark
             )
@@ -754,6 +854,8 @@ def register_bom_routes(app):
                     col_map['unit'] = idx
                 elif '数量' in header or '用量' in header or 'quantity' in header.lower():
                     col_map['quantity'] = idx
+                elif '损耗' in header or 'scrap_rate' in header.lower():
+                    col_map['scrap_rate'] = idx
                 elif '用途' in header or 'usage' in header.lower():
                     col_map['usage'] = idx
                 elif '备注' in header or 'remark' in header.lower():
@@ -818,6 +920,16 @@ def register_bom_routes(app):
                 material = None
                 unit_name = get_val(row, 'unit')
                 if material_code:
+                    if material_code.strip().lower() == product_code.strip().lower():
+                        skip += 1
+                        skip_details.append(f'第{row_idx}行：子件 {material_code} 不能引用成品自身')
+                        continue
+                    try:
+                        row_scrap_rate = _parse_bom_scrap_rate(get_val(row, 'scrap_rate'))
+                    except ValueError as exc:
+                        skip += 1
+                        skip_details.append(f'第{row_idx}行：{exc}')
+                        continue
                     if not math.isfinite(quantity) or quantity <= 0:
                         skip += 1
                         skip_details.append(f'第{row_idx}行：数量必须为大于0的有效数字')
@@ -827,6 +939,12 @@ def register_bom_routes(app):
                         material = reuse_material_by_name_spec(
                             material_code, get_val(row, 'material_name'),
                             get_val(row, 'spec'), warnings=warnings)
+                    if material and getattr(material, 'status', 'active') == 'inactive':
+                        skip += 1
+                        skip_details.append(f'第{row_idx}行：物料 {material.code} 已停用，不能添加到 BOM')
+                        continue
+                else:
+                    row_scrap_rate = 0.0
                     if not unit_name and not (material and material.unit):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：物料 {material_code} 缺少单位')
@@ -903,6 +1021,7 @@ def register_bom_routes(app):
                     existing_item.unit_id = unit.id
                     existing_item.unit_cost = unit_cost
                     existing_item.total_cost = round_money_product(quantity, unit_cost)
+                    existing_item.scrap_rate = row_scrap_rate
                     existing_item.usage = get_val(row, 'usage')
                     existing_item.remark = get_val(row, 'remark')
                     updated_items += 1
@@ -910,6 +1029,7 @@ def register_bom_routes(app):
                     db.session.add(BOMItem(bom_id=bom.id, material_id=material.id, quantity=quantity,
                                            unit_id=unit.id, unit_cost=unit_cost,
                                            total_cost=round_money_product(quantity, unit_cost),
+                                           scrap_rate=row_scrap_rate,
                                            usage=get_val(row, 'usage'), remark=get_val(row, 'remark')))
                     item_count += 1
             if not boms_by_key:
@@ -918,6 +1038,12 @@ def register_bom_routes(app):
             for bom in boms_by_key.values():
                 db.session.flush()
                 db.session.expire(bom, ['items'])
+                if (bom.status or 'active') == 'active':
+                    child_codes = [
+                        (getattr(getattr(it, 'material', None), 'code', '') or '').strip()
+                        for it in (bom.items or ())
+                    ]
+                    _check_bom_cycle_for_product(bom.product_code, child_codes, exclude_bom_id=bom.id)
                 calculate_bom_cost_value(bom, refresh_unit_cost=False, preserve_recorded_costs=True)
                 if not math.isfinite(bom.total_cost):
                     raise ValueError('BOM成本计算超出允许范围，请检查数量和单价')
@@ -937,6 +1063,9 @@ def register_bom_routes(app):
             if warnings:
                 resp['warnings'] = '；'.join(warnings)
             return jsonify(resp)
+        except ValueError as e:
+            db.session.rollback()
+            return api_error(str(e))
         except BadZipFile:
             db.session.rollback()
             return api_error('文件不是有效的.xlsx表格；旧版.xls请用Excel另存为.xlsx后导入')

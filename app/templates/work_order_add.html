@@ -16,21 +16,18 @@
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-6">
-          <label class="form-label">生产成品物料 <span class="text-danger">*</span></label>
-          <select id="woMaterialSelect" name="material_id" class="form-select" required>
-            <option value="">请选择成品物料...</option>
-            {% for mat in materials %}
-            <option value="{{ mat.id }}" data-code="{{ mat.code }}">{{ mat.code }} - {{ mat.name }}{% if mat.spec %} ({{ mat.spec }}){% endif %}</option>
-            {% endfor %}
-          </select>
+          <label class="form-label" for="woMaterialSearch">生产成品物料 <span class="text-danger">*</span></label>
+          <div class="position-relative">
+            <input type="hidden" id="woMaterialId" name="material_id" required>
+            <input type="text" id="woMaterialSearch" class="form-control" autocomplete="off" placeholder="输入成品编码、名称或规格异步搜索...">
+            <div id="woMaterialDropdown" class="material-dropdown" style="position:absolute;left:0;right:0;top:100%;z-index:1060;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;display:none;"></div>
+          </div>
+          <div class="form-text text-muted small" id="woMaterialHint">支持全部物料检索，请从下拉列表点击确认成品。</div>
         </div>
         <div class="col-md-4">
-          <label class="form-label">采用 BOM（选填，下达时按 BOM 冻结计划用料）</label>
+          <label class="form-label" for="woBomSelect">采用 BOM（选填，下达时按 BOM 冻结计划用料）</label>
           <select id="woBomSelect" name="bom_id" class="form-select">
             <option value="">不使用 BOM（仅控成品完工）</option>
-            {% for b in boms %}
-            <option value="{{ b.id }}" data-product-code="{{ b.product_code }}">{{ b.bom_no }} - {{ b.product_code }} {{ b.product_name }} (v{{ b.version or '1.0' }})</option>
-            {% endfor %}
           </select>
         </div>
         <div class="col-md-2">
@@ -87,19 +84,57 @@
 
 {% block extra_js %}
 {{ super() }}
+<script src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script>
 (function() {
-  const matSelect = document.getElementById('woMaterialSelect');
+  const activeBoms = [
+    {% for b in boms %}
+    { id: {{ b.id }}, bom_no: {{ (b.bom_no or '')|tojson }}, product_code: {{ (b.product_code or '')|tojson }}, product_name: {{ (b.product_name or '')|tojson }}, version: {{ (b.version or '1.0')|tojson }} }{{ ',' if not loop.last else '' }}
+    {% endfor %}
+  ];
+  const matIdInput = document.getElementById('woMaterialId');
+  const matSearchInput = document.getElementById('woMaterialSearch');
+  const matDropdown = document.getElementById('woMaterialDropdown');
   const bomSelect = document.getElementById('woBomSelect');
-  if (matSelect && bomSelect) {
-    matSelect.addEventListener('change', function() {
-      const code = matSelect.options[matSelect.selectedIndex]?.dataset?.code || '';
-      if (!code) return;
-      for (const opt of bomSelect.options) {
-        if (opt.dataset && opt.dataset.productCode === code) {
-          bomSelect.value = opt.value;
-          break;
-        }
+
+  function rebuildBomOptionsForCode(productCode) {
+    if (!bomSelect) return;
+    bomSelect.innerHTML = '';
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = '不使用 BOM（仅控成品完工）';
+    bomSelect.appendChild(emptyOpt);
+    const code = String(productCode || '').trim();
+    if (!code) {
+      bomSelect.value = '';
+      return;
+    }
+    const matched = activeBoms.filter(function(b) { return String(b.product_code || '').trim() === code; });
+    matched.forEach(function(b) {
+      const opt = document.createElement('option');
+      opt.value = String(b.id);
+      opt.textContent = b.bom_no + ' - ' + b.product_code + ' ' + b.product_name + ' (v' + b.version + ')';
+      bomSelect.appendChild(opt);
+    });
+    if (matched.length > 0) {
+      bomSelect.value = String(matched[matched.length - 1].id);
+    } else {
+      bomSelect.value = '';
+    }
+  }
+
+  if (matSearchInput && matDropdown && window.WMS && window.WMS.MaterialPicker) {
+    window.WMS.MaterialPicker.create({
+      input: matSearchInput,
+      dropdown: matDropdown,
+      onSelect: function(mat) {
+        if (matIdInput) matIdInput.value = String(mat.id || '');
+        matSearchInput.value = (mat.code || '') + ' - ' + (mat.name || '') + (mat.spec ? ' (' + mat.spec + ')' : '');
+        rebuildBomOptionsForCode(mat.code || '');
+      },
+      onClear: function() {
+        if (matIdInput) matIdInput.value = '';
+        rebuildBomOptionsForCode('');
       }
     });
   }
@@ -108,8 +143,13 @@
     form.addEventListener('submit', function(e) {
       e.preventDefault();
       const fd = new FormData(form);
+      const mid = Number(fd.get('material_id') || 0);
+      if (!mid) {
+        showToast('请先搜索并点击选定成品物料', 'warning', 3500);
+        return;
+      }
       const payload = {
-        material_id: Number(fd.get('material_id')),
+        material_id: mid,
         bom_id: fd.get('bom_id') ? Number(fd.get('bom_id')) : null,
         planned_quantity: Number(fd.get('planned_quantity')),
         issue_warehouse_id: Number(fd.get('issue_warehouse_id')),

@@ -1236,6 +1236,12 @@ def register_mobile_routes(app):
                     if not valid:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400
+                if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+                    from services.work_order_sync import check_work_order_return_remaining
+                    wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
+                    if not wo_ret_ok:
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'success': False, 'msg': wo_ret_msg}), 400
                 last_movement_id = db.session.query(db.func.max(StockTransaction.id)).filter(
                     StockTransaction.reference_type == 'in_order', StockTransaction.reference_id == order.id,
                 ).scalar() or 0

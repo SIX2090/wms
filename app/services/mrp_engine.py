@@ -120,8 +120,6 @@ def compute_mrp_low_level_codes(demands, bom_nodes, *, material_profiles=None, m
                 c_bid = cprof.get('default_bom_id')
             if c_bid == bid or cmid in next_mat_stack or (c_bid is not None and c_bid in next_bom_stack):
                 cycle_warning = True
-                if depth + 1 > level_map.get(cmid, -1):
-                    level_map[cmid] = depth + 1
                 continue
             _walk(cmid, c_bid, depth + 1, next_bom_stack, next_mat_stack, allow_explode=True)
 
@@ -308,6 +306,10 @@ def run_mrp_calculation(
                     if not cmid or per_qty <= 0:
                         continue
                     if cmid == mid:
+                        cycle_warning = True
+                        continue
+                    target_lvl = level_map.get(cmid, lvl + 1)
+                    if target_lvl <= lvl:
                         cycle_warning = True
                         continue
                     scrap = max(0.0, _num(raw_item.get('scrap_rate')))

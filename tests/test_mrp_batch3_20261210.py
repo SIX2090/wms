@@ -424,12 +424,12 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
         assert fin_c.get('/mrp').status_code == 200
         assert fin_c.post('/mrp/run', json={'scope_type': 'sales_order', 'sales_order_ids': [ids['so']]}).status_code == 403
 
-        # 1. 按主仓 (wh1) 运行轻 MRP 算料（备仓 100 个 RM-1 不得计入！）
-        # 预期：
+        # 1. 按主仓 (wh1) 运行轻 MRP 算料（备仓 100 个 RM-1 与无仓库归属的 PO 在途均不得串入单仓！）
+        # 预期（单仓 wh1）：
         # FG-1: gross 10, stock 2 -> net 8
         # SA-1: gross 8, stock 1 -> net 7
         # SUB-1: gross 8, stock 0 -> net 8
-        # RM-1: gross 8*2(from FG-1) + 7*2(from SA-1) = 30, stock 5, transit 3 -> net 22
+        # RM-1: gross 8*2(from FG-1) + 7*2(from SA-1) = 30, stock 5, transit 0 -> net 25
         run_r = prod_c.post('/mrp/run', json={
             'scope_type': 'sales_order',
             'sales_order_ids': [ids['so']],
@@ -453,8 +453,8 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
             assert by_mid[ids['sub']].net_requirement == 8.0
             assert by_mid[ids['rm']].gross_requirement == 30.0
             assert by_mid[ids['rm']].on_hand_qty == 5.0
-            assert by_mid[ids['rm']].in_transit_qty == 3.0
-            assert by_mid[ids['rm']].net_requirement == 22.0
+            assert by_mid[ids['rm']].in_transit_qty == 0.0
+            assert by_mid[ids['rm']].net_requirement == 25.0
             item_ids = {
                 'fg': by_mid[ids['fg']].id,
                 'sa': by_mid[ids['sa']].id,
@@ -462,12 +462,29 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
                 'rm': by_mid[ids['rm']].id,
             }
 
+        # 全仓模式应扣减全公司无仓 PO 在途（RM-1 = 3），且按两仓合计库存（FG=2, SA=1, RM=105）扣减
+        global_run_r = prod_c.post('/mrp/run', json={
+            'scope_type': 'sales_order',
+            'sales_order_ids': [ids['so']],
+            'warehouse_id': None,
+            'include_in_transit': True,
+            'include_safety_stock': False,
+            'include_allocations': True,
+        })
+        assert global_run_r.status_code == 200, global_run_r.get_json()
+        g_run_id = global_run_r.get_json()['id']
+        with w.app.app_context():
+            g_run = w.db.session.get(w.MrpRun, g_run_id)
+            g_by_mid = {it.material_id: it for it in g_run.items}
+            assert g_by_mid[ids['rm']].in_transit_qty == 3.0
+        assert prod_c.post(f'/mrp/{g_run_id}/delete', json={}).status_code == 200
+
         # 2. 错推拦截：把自制 SA-1 推给采购申请应返回 400
         assert prod_c.post(f'/mrp/{run_id}/push_purchase_request', json={
             'items': [{'item_id': item_ids['sa'], 'quantity': 2}],
         }).status_code == 400
 
-        # 3. 分别下推 PR（先推 10 个 RM-1 -> partial_pushed -> 再推 12 个 RM-1）、WO（SA-1=7）、SC（SUB-1=8）
+        # 3. 分别下推 PR（先推 10 个 RM-1 -> partial_pushed -> 再推 15 个 RM-1）、WO（SA-1=7）、SC（SUB-1=8）
         pr1 = prod_c.post(f'/mrp/{run_id}/push_purchase_request', json={
             'items': [{'item_id': item_ids['rm'], 'quantity': 10}],
         })
@@ -475,12 +492,12 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
         with w.app.app_context():
             assert w.db.session.get(w.MrpRun, run_id).status == 'partial_pushed'
 
-        # 超推 13（剩 12）应返回 400
+        # 超推 16（剩 15）应返回 400
         assert prod_c.post(f'/mrp/{run_id}/push_purchase_request', json={
-            'items': [{'item_id': item_ids['rm'], 'quantity': 13}],
+            'items': [{'item_id': item_ids['rm'], 'quantity': 16}],
         }).status_code == 400
         assert prod_c.post(f'/mrp/{run_id}/push_purchase_request', json={
-            'items': [{'item_id': item_ids['rm'], 'quantity': 12}],
+            'items': [{'item_id': item_ids['rm'], 'quantity': 15}],
         }).status_code == 200
 
         wo_r = prod_c.post(f'/mrp/{run_id}/push_work_order', json={

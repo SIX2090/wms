@@ -4,7 +4,7 @@
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as list_macros %}
-{% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
+{% set can_manage_subcontract = current_user.role in ['admin', 'production', 'warehouse'] %}
 
 {% block title %}委外发料单{% endblock %}
 {% block extra_css %}

@@ -15,7 +15,7 @@ def test_transfer_list_actions_and_draft_titles_match_the_reader(menu_documents,
     clients, ids = menu_documents
     client = clients(role)
     maintains_stock = role in ('admin', 'warehouse')
-    manages_production = role in ('admin', 'production')
+    manages_execution = role in ('admin', 'production', 'warehouse')
     with w.app.app_context():
         source, destination = [w.db.session.get(w.Warehouse, i).name for i in ids['warehouses']]
         draft, completed = [
@@ -43,7 +43,7 @@ def test_transfer_list_actions_and_draft_titles_match_the_reader(menu_documents,
         assert bool(row.select_one('.delBtn')) == (pending and maintains_stock)
     for path, name, writer in [(f'/transfer/{draft_id}', '库存调拨单', maintains_stock),
                                (f'/check/{check_id}', '库存盘点单', maintains_stock),
-                               (f'/requisition/{issue_id}', '工单领料单', manages_production)]:
+                               (f'/requisition/{issue_id}', '工单领料单', manages_execution)]:
         detail = soup(client.get(path + '?embedded=1'))
         expected = ('编辑' if writer else '查看') + name
         assert expected in detail.title.get_text()
@@ -101,29 +101,33 @@ def test_inbound_list_and_details_show_only_authorized_actions(menu_documents, r
 def test_work_order_and_subcontract_entry_actions_follow_production_write_access(menu_documents, role):
     clients, ids = menu_documents
     client = clients(role)
-    can_write = role in ('admin', 'production')
+    can_manage_subcontract_header = role in ('admin', 'production')
+    can_execute = role in ('admin', 'production', 'warehouse')
 
     requisitions = soup(client.get('/requisition?embedded=1'))
-    assert ('wms-read-only-actionbar' in requisitions.body['class']) == (not can_write)
-    assert bool(requisitions.select_one('a[href="/requisition/add"]')) == can_write
-    assert bool(requisitions.select_one('#openBomRequisition')) == can_write
+    assert ('wms-read-only-actionbar' in requisitions.body['class']) == (not can_execute)
+    assert bool(requisitions.select_one('a[href="/requisition/add"]')) == can_execute
+    assert bool(requisitions.select_one('#openBomRequisition')) == can_execute
 
     subcontract = soup(client.get('/subcontract?embedded=1'))
-    assert ('wms-read-only-actionbar' in subcontract.body['class']) == (not can_write)
-    assert bool(subcontract.select_one('button[data-bs-target="#addModal"]')) == can_write
-    assert bool(subcontract.select_one('#subcontractImportFileButton')) == can_write
+    assert ('wms-read-only-actionbar' in subcontract.body['class']) == (not can_manage_subcontract_header)
+    assert bool(subcontract.select_one('button[data-bs-target="#addModal"]')) == can_manage_subcontract_header
+    assert bool(subcontract.select_one('#subcontractImportFileButton')) == can_manage_subcontract_header
     assert subcontract.select_one('a[href^="/subcontract/export?"]')
     for path in ('/subcontract/issue', '/subcontract/receive'):
         page = soup(client.get(path + '?embedded=1'))
-        assert ('wms-read-only-actionbar' in page.body['class']) == (not can_write)
+        assert ('wms-read-only-actionbar' in page.body['class']) == (not can_execute)
 
-    for path, model in (('/requisition/add', w.ProductionRequisition), ('/subcontract/add', w.SubcontractOrder)):
+    for path, model, expected_write in (
+        ('/requisition/add', w.ProductionRequisition, can_execute),
+        ('/subcontract/add', w.SubcontractOrder, can_manage_subcontract_header),
+    ):
         response = client.post(path, data={'warehouse_id': ids['warehouses'][0]}, headers=XHR)
-        assert response.status_code == (200 if can_write else 403)
-        if can_write:
+        assert response.status_code == (200 if expected_write else 403)
+        if expected_write:
             assert response.json['status'] == 'success'
         with w.app.app_context():
-            assert model.query.count() == int(can_write)
+            assert model.query.count() == int(expected_write)
 
 
 @pytest.mark.parametrize('role', ['admin', 'warehouse', 'production', 'finance', 'purchase', 'sales'])

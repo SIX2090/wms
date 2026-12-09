@@ -146,6 +146,26 @@
             </div>
 
             <div class="row">
+                <div class="col-md-3">
+                    <div class="mb-3">
+                        <label class="form-label" for="material-add-supply_type">供应属性</label>
+                        <select class="form-select" name="supply_type" id="material-add-supply_type">
+                            <option value="">自动推导（有启用BOM自制 / 否则外购）</option>
+                            <option value="purchase">外购</option>
+                            <option value="manufacture">自制</option>
+                            <option value="subcontract">委外</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="mb-3">
+                        <label class="form-label" for="material-add-lead_time_days">提前期(天)</label>
+                        <input type="number" class="form-control" name="lead_time_days" value="0" min="0" max="3650" step="1" id="material-add-lead_time_days">
+                    </div>
+                </div>
+            </div>
+
+            <div class="row">
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label class="form-label" for="material-add-image">物料图片</label>

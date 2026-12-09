@@ -2641,6 +2641,12 @@ def register_in_order_routes(app):
                 if not ret_ok:
                     db.session.rollback()
                     return api_error(ret_msg)
+            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+                from services.work_order_sync import check_work_order_return_remaining
+                wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
+                if not wo_ret_ok:
+                    db.session.rollback()
+                    return api_error(wo_ret_msg)
             from services.in_order_completion import (
                 check_purchase_order_not_closed_for_inbound,
                 check_purchase_over_receive_for_order,
@@ -3143,12 +3149,19 @@ def register_in_order_routes(app):
                                 return fail(_e_err)
                             item.expiry_date = _e_date
 
+            db.session.flush()
+            db.session.expire(order, ['items'])
             # BUG-2026-09-22-006: completed-edit was a missing return-gate consumer.
             if order.business_type == '销售退货入库':
                 from services.document_return_guard import completed_sales_return_check
                 valid, message = completed_sales_return_check(order)
                 if not valid:
                     return fail(message)
+            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+                from services.work_order_sync import check_work_order_return_remaining
+                wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
+                if not wo_ret_ok:
+                    return fail(wo_ret_msg)
             if financial_change or order.total_amount is None:
                 recalculate_order_total(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
@@ -3871,6 +3884,13 @@ def register_in_order_routes(app):
                 ret_ok, ret_msg = sales_return_remaining_check(order)
                 if not ret_ok:
                     skipped.append(f'{order.order_no}({ret_msg})')
+                    db.session.rollback()
+                    continue
+            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+                from services.work_order_sync import check_work_order_return_remaining
+                wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
+                if not wo_ret_ok:
+                    skipped.append(f'{order.order_no}({wo_ret_msg})')
                     db.session.rollback()
                     continue
             # ④ 异常检测：批量无 force 交互通道，异常单一律跳过转人工单独审核

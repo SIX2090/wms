@@ -29,6 +29,11 @@ from services.work_order_service import (
     work_order_status_label,
 )
 from utils import require_role
+from services.web_document_idempotency import (
+    stage_document_response,
+    web_document_command_idempotent,
+    web_document_idempotent,
+)
 
 
 class WorkOrderSaveRequest(BaseModel):
@@ -252,7 +257,7 @@ def _build_filtered_work_orders(args):
 # no-test:reason=路由注册辅助函数，能力由 work_order_* 各路由测试覆盖
 def register_work_order_routes(app):
     @app.route('/work_order')
-    @require_role('warehouse', 'production', 'finance')
+    @require_role('warehouse', 'production', 'finance', 'sales')
     @login_required
     def work_order_list():
         from app import get_active_warehouses
@@ -332,24 +337,14 @@ def register_work_order_routes(app):
     @require_role('warehouse', 'production')
     @login_required
     def work_order_add_page():
-        from sqlalchemy.orm import joinedload
-        from app import (BOM, Department, Material, get_active_warehouses,
-                         get_default_warehouse, material_selectable_filter)
+        from app import BOM, Department, get_active_warehouses, get_default_warehouse
 
-        materials = (
-            Material.query.options(joinedload(Material.unit))
-            .filter(material_selectable_filter(False))
-            .order_by(Material.code.asc())
-            .limit(800)
-            .all()
-        )
         boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
         warehouses = get_active_warehouses()
         default_wh = get_default_warehouse()
         departments = Department.query.filter(Department.status == 'active').order_by(Department.name.asc()).all()
         return render_template(
             'work_order_add.html',
-            materials=materials,
             boms=boms,
             warehouses=warehouses,
             default_warehouse=default_wh,
@@ -359,6 +354,7 @@ def register_work_order_routes(app):
     @app.route('/work_order/add', methods=['POST'])
     @require_role('warehouse', 'production')
     @login_required
+    @web_document_idempotent
     def work_order_add():
         from pydantic import ValidationError
         from app import (BOM, Department, Material, Warehouse, WorkOrder, api_error,
@@ -399,6 +395,8 @@ def register_work_order_routes(app):
             bom = db.session.get(BOM, req.bom_id)
             if not bom or bom.status != 'active':
                 return api_error('所选 BOM 不存在或已停用', 400)
+            if (bom.product_code or '').strip() != (material.code or '').strip():
+                return api_error('所选 BOM 的成品编码与工单成品物料不一致，请重新选择', 400)
 
         if req.department_id is not None:
             dept = db.session.get(Department, req.department_id)
@@ -429,20 +427,22 @@ def register_work_order_routes(app):
                 'create', 'work_order', wo.id, target_name=wo_no,
                 new_data={'work_order_no': wo_no, 'material_id': material.id, 'planned_quantity': wo.planned_quantity},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已创建生产工单草稿 {wo_no}',
                 'id': wo.id,
                 'work_order_no': wo_no,
                 'redirect_url': url_for('work_order_detail', id=wo.id),
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'保存生产工单失败: {exc}', 500)
 
     @app.route('/work_order/<int:id>')
-    @require_role('warehouse', 'production', 'finance')
+    @require_role('warehouse', 'production', 'finance', 'sales')
     @login_required
     def work_order_detail(id):
         from sqlalchemy.orm import joinedload
@@ -560,9 +560,21 @@ def register_work_order_routes(app):
             progress['lines'], pending_return_qty_by_mat,
         )
         default_finished_qty = round(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty), 4)
-        extra_materials = Material.query.filter(Material.status == 'active').order_by(Material.code.asc()).limit(500).all()
 
-        boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
+        wo_mat_code = (wo.material.code or '').strip() if wo.material else ''
+        if wo_mat_code:
+            boms = (
+                BOM.query.filter(
+                    db.or_(
+                        db.and_(BOM.status == 'active', BOM.product_code == wo_mat_code),
+                        BOM.id == wo.bom_id,
+                    )
+                )
+                .order_by(BOM.bom_no.asc())
+                .all()
+            )
+        else:
+            boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
         warehouses = get_active_warehouses()
         departments = Department.query.filter(Department.status == 'active').order_by(Department.name.asc()).all()
         has_linked = bool(linked_requisitions or linked_in_orders)
@@ -582,7 +594,6 @@ def register_work_order_routes(app):
             pending_req_count=pending_req_count,
             pending_fg_qty=pending_fg_qty,
             default_finished_qty=default_finished_qty,
-            extra_materials=extra_materials,
             boms=boms,
             warehouses=warehouses,
             departments=departments,
@@ -595,7 +606,8 @@ def register_work_order_routes(app):
     @login_required
     def work_order_update(id):
         from pydantic import ValidationError
-        from app import BOM, Department, Warehouse, WorkOrder, api_error, log_audit, log_operation
+        from sqlalchemy.orm import joinedload
+        from app import BOM, Department, SalesOrderItem, Warehouse, WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         wo = WorkOrder.query.get_or_404(id)
         if wo.status != 'draft':
@@ -610,12 +622,22 @@ def register_work_order_routes(app):
         except ValidationError as exc:
             return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
 
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            'draft',
+            [joinedload(WorkOrder.material)],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
+
         issue_wh = db.session.get(Warehouse, req.issue_warehouse_id)
         receipt_wh = db.session.get(Warehouse, req.receipt_warehouse_id)
         try:
             start_d = _parse_optional_date(req.planned_start_date, '计划开工日期')
             end_d = _parse_optional_date(req.planned_end_date, '计划完工日期')
         except ValueError as exc:
+            db.session.rollback()
             return api_error(str(exc), 400)
 
         ok, msg = validate_work_order_draft_input(
@@ -627,16 +649,43 @@ def register_work_order_routes(app):
             planned_end_date=end_d,
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         if req.bom_id is not None:
             bom = db.session.get(BOM, req.bom_id)
             if not bom or bom.status != 'active':
+                db.session.rollback()
                 return api_error('所选 BOM 不存在或已停用', 400)
+            wo_mat_code = (wo.material.code or '').strip() if wo.material else ''
+            if wo_mat_code and (bom.product_code or '').strip() != wo_mat_code:
+                db.session.rollback()
+                return api_error('所选 BOM 的成品编码与工单成品物料不一致，请重新选择', 400)
         if req.department_id is not None:
             dept = db.session.get(Department, req.department_id)
             if not dept or dept.status != 'active':
+                db.session.rollback()
                 return api_error('所选生产部门不存在或已停用', 400)
+
+        if getattr(wo, 'source_sales_order_item_id', None):
+            so_item = db.session.get(SalesOrderItem, wo.source_sales_order_item_id)
+            if so_item is not None:
+                unshipped = max(0.0, float(so_item.quantity or 0) - float(so_item.shipped_quantity or 0))
+                other_wos = WorkOrder.query.filter(
+                    WorkOrder.source_sales_order_item_id == wo.source_sales_order_item_id,
+                    WorkOrder.id != wo.id,
+                ).all()
+                other_used = sum(
+                    float(w.completed_quantity or 0) if w.status == 'closed' else float(w.planned_quantity or 0)
+                    for w in other_wos
+                )
+                max_pushable = round(max(0.0, unshipped - other_used), 4)
+                if float(req.planned_quantity) > max_pushable + 1e-6:
+                    db.session.rollback()
+                    return api_error(
+                        f'计划数量({req.planned_quantity})超过来源销售订单行剩余可下推量({max_pushable})',
+                        400,
+                    )
 
         old_data = {
             'planned_quantity': wo.planned_quantity,
@@ -672,7 +721,8 @@ def register_work_order_routes(app):
     @login_required
     def work_order_release(id):
         from pydantic import ValidationError
-        from app import WorkOrder, WorkOrderMaterial, api_error, log_audit, log_operation
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import WorkOrder, WorkOrderMaterial, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -684,6 +734,21 @@ def register_work_order_routes(app):
         if not ok:
             return api_error(msg, 400)
 
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            'draft',
+            [
+                joinedload(WorkOrder.material),
+                joinedload(WorkOrder.bom),
+                joinedload(WorkOrder.issue_warehouse),
+                joinedload(WorkOrder.receipt_warehouse),
+                selectinload(WorkOrder.materials),
+            ],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发下达，请刷新后重试', 409)
+
         ok_input, msg_input = validate_work_order_draft_input(
             wo.material.status if wo.material else 'inactive',
             wo.planned_quantity,
@@ -693,15 +758,18 @@ def register_work_order_routes(app):
             planned_end_date=wo.planned_end_date,
         )
         if not ok_input:
+            db.session.rollback()
             return api_error(msg_input, 400)
 
         snapshot_rows = []
         if wo.bom_id:
             if not wo.bom or wo.bom.status != 'active':
+                db.session.rollback()
                 return api_error('所选 BOM 已停用，请先更换有效 BOM 后下达', 400)
             bom_nodes, _ = _load_active_bom_nodes()
             snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
             if snap['cycle_detected']:
+                db.session.rollback()
                 return api_error('所选 BOM 存在循环依赖，禁止下达工单', 400)
             snapshot_rows = snap['lines']
 
@@ -732,7 +800,8 @@ def register_work_order_routes(app):
     @login_required
     def work_order_unrelease(id):
         from pydantic import ValidationError
-        from app import WorkOrder, api_error, log_audit, log_operation
+        from sqlalchemy.orm import selectinload
+        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -740,9 +809,15 @@ def register_work_order_routes(app):
             return api_error(f'参数无效: {exc.errors()[0].get("msg", "")}', 400)
 
         wo = WorkOrder.query.get_or_404(id)
+        if wo.status != 'released':
+            return api_error('仅已下达状态允许撤回为草稿', 400)
+        wo, locked = _acquire_order_write_lock(WorkOrder, id, 'released', [selectinload(WorkOrder.materials)])
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         has_linked = _work_order_has_linked_docs(wo.id)
         ok, next_status, msg = can_transition_work_order(wo.status, 'unrelease', has_linked_docs=has_linked)
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         wo.materials.clear()
@@ -757,7 +832,7 @@ def register_work_order_routes(app):
     @login_required
     def work_order_close(id):
         from pydantic import ValidationError
-        from app import WorkOrder, api_error, log_audit, log_operation
+        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             req = WorkOrderActionRequest.model_validate(request.get_json(silent=True) or request.form.to_dict() or {})
@@ -765,6 +840,11 @@ def register_work_order_routes(app):
             return api_error(f'参数无效: {exc.errors()[0].get("msg", "")}', 400)
 
         wo = WorkOrder.query.get_or_404(id)
+        if wo.status not in ('released', 'in_progress', 'completed'):
+            return api_error('仅已下达、生产中或已完工工单允许结案', 400)
+        wo, locked = _acquire_order_write_lock(WorkOrder, id, ('released', 'in_progress', 'completed'))
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         old_status = wo.status
         ok, next_status, msg = can_transition_work_order(
             wo.status,
@@ -774,6 +854,7 @@ def register_work_order_routes(app):
             close_reason=req.reason,
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         wo.status = next_status
@@ -793,7 +874,7 @@ def register_work_order_routes(app):
     @login_required
     def work_order_reopen(id):
         from pydantic import ValidationError
-        from app import WorkOrder, api_error, log_audit, log_operation
+        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -801,6 +882,11 @@ def register_work_order_routes(app):
             return api_error(f'参数无效: {exc.errors()[0].get("msg", "")}', 400)
 
         wo = WorkOrder.query.get_or_404(id)
+        if wo.status != 'closed':
+            return api_error('仅已结案工单允许反结案', 400)
+        wo, locked = _acquire_order_write_lock(WorkOrder, id, 'closed')
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         has_linked = _work_order_has_linked_docs(wo.id)
         ok, next_status, msg = can_transition_work_order(
             wo.status,
@@ -810,6 +896,7 @@ def register_work_order_routes(app):
             planned_qty=wo.planned_quantity or 0.0,
         )
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         wo.status = next_status
@@ -826,7 +913,7 @@ def register_work_order_routes(app):
     @login_required
     def work_order_delete(id):
         from pydantic import ValidationError
-        from app import WorkOrder, api_error, log_audit, log_operation
+        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -834,9 +921,15 @@ def register_work_order_routes(app):
             return api_error(f'参数无效: {exc.errors()[0].get("msg", "")}', 400)
 
         wo = WorkOrder.query.get_or_404(id)
+        if wo.status != 'draft':
+            return api_error('仅草稿状态的生产工单允许删除', 400)
+        wo, locked = _acquire_order_write_lock(WorkOrder, id, 'draft')
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         has_linked = _work_order_has_linked_docs(wo.id)
         ok, _, msg = can_transition_work_order(wo.status, 'delete', has_linked_docs=has_linked)
         if not ok:
+            db.session.rollback()
             return api_error(msg, 400)
 
         wo_no = wo.work_order_no
@@ -849,12 +942,13 @@ def register_work_order_routes(app):
     @app.route('/sales/<int:id>/create_work_order', methods=['POST'])
     @require_role('warehouse', 'production', 'sales')
     @login_required
+    @web_document_command_idempotent
     def create_work_order_from_sales(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
         from app import (BOM, Department, Material, SalesOrder, SalesOrderItem, Warehouse,
-                         WorkOrder, api_error, generate_order_no, get_default_warehouse,
-                         log_audit, log_operation)
+                         WorkOrder, _acquire_order_write_lock, api_error, generate_order_no,
+                         get_default_warehouse, log_audit, log_operation)
 
         raw_payload = request.get_json(silent=True) or {}
         try:
@@ -867,6 +961,16 @@ def register_work_order_routes(app):
         ).get_or_404(id)
         if order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
             return api_error('仅已确认且尚有未发货余量的销售订单可下推生产工单', 400)
+
+        order, locked = _acquire_order_write_lock(
+            SalesOrder,
+            id,
+            'confirmed',
+            [joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)],
+        )
+        if not locked or order.shipment_status in ('shipped', 'closed'):
+            db.session.rollback()
+            return api_error('销售订单状态已变化或正在被并发处理，请刷新后重试', 409)
 
         # 解析默认发料/入库仓（优先请求参数 → 销售订单仓库 → 系统默认启用仓）
         fallback_wh = get_default_warehouse()
@@ -958,7 +1062,11 @@ def register_work_order_routes(app):
                 if bom_id is not None:
                     bom = db.session.get(BOM, bom_id)
                     if not bom or bom.status != 'active':
+                        db.session.rollback()
                         return api_error('所选 BOM 不存在或已停用', 400)
+                    if mat and (bom.product_code or '').strip() != (mat.code or '').strip():
+                        db.session.rollback()
+                        return api_error('所选 BOM 的成品编码与工单成品物料不一致，请重新选择', 400)
                 wo_no = generate_order_no('WO')
                 wo = WorkOrder(
                     work_order_no=wo_no,
@@ -991,13 +1099,15 @@ def register_work_order_routes(app):
                 'sales_order',
                 order.id,
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成 {len(created)} 张生产工单草稿',
                 'work_orders': created,
                 'redirect_url': url_for('work_order_detail', id=created[0]['id']) if len(created) == 1 else url_for('work_order_list', search=order.order_no),
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推生产工单失败: {exc}', 500)
@@ -1005,6 +1115,7 @@ def register_work_order_routes(app):
     @app.route('/work_order/<int:id>/create_requisition', methods=['POST'])
     @require_role('warehouse', 'production')
     @login_required
+    @web_document_command_idempotent
     def create_requisition_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
@@ -1013,6 +1124,7 @@ def register_work_order_routes(app):
             ProductionRequisition,
             ProductionRequisitionItem,
             WorkOrder,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -1031,11 +1143,21 @@ def register_work_order_routes(app):
         ).get_or_404(id)
         if wo.status not in ('released', 'in_progress'):
             return api_error('仅已下达或生产中的工单允许下推工单领料', 400)
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            ('released', 'in_progress'),
+            [selectinload(WorkOrder.materials), selectinload(WorkOrder.issue_warehouse)],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         if not wo.issue_warehouse or wo.issue_warehouse.status != 'active':
+            db.session.rollback()
             return api_error('工单发料仓库不存在或已停用，无法生成领料草稿', 400)
 
         req_kind = (req_payload.requisition_kind or 'standard').strip().lower()
         if req_kind not in ('standard', 'supplement'):
+            db.session.rollback()
             return api_error('不支持的领料类别', 400)
 
         # 统计该工单既有待处理领料单占用，避免重复下推标准领料
@@ -1044,7 +1166,7 @@ def register_work_order_routes(app):
         ).filter(
             ProductionRequisition.work_order_id == wo.id,
             ProductionRequisition.status == 'pending',
-        ).all()
+        ).populate_existing().all()
         pending_req_qty_by_mat = {}
         for pr in pending_reqs:
             for item in (pr.items or ()):
@@ -1079,6 +1201,7 @@ def register_work_order_routes(app):
                 if round_to_2_decimals(row['remaining_to_issue']) > 0
             ]
             if not requested_items:
+                db.session.rollback()
                 return api_error('当前工单无待领计划用料（如需超领请使用超领补料并填写原因）', 400)
 
         ok, is_over_issue, err_msg = validate_work_order_issue_request(
@@ -1089,6 +1212,7 @@ def register_work_order_routes(app):
             over_issue_reason=req_payload.over_issue_reason,
         )
         if not ok:
+            db.session.rollback()
             return api_error(err_msg, 400)
 
         merged_lines = {}
@@ -1096,6 +1220,7 @@ def register_work_order_routes(app):
             mid = row['material_id']
             qty = round_to_2_decimals(row['quantity'])
             if qty <= 0:
+                db.session.rollback()
                 return api_error('领料数量必须大于 0', 400)
             merged_lines[mid] = round_to_2_decimals(merged_lines.get(mid, 0.0) + qty)
 
@@ -1103,8 +1228,10 @@ def register_work_order_routes(app):
         for mid in merged_lines:
             mat = db.session.get(Material, mid)
             if not mat:
+                db.session.rollback()
                 return api_error(f'物料 {mid} 不存在', 400)
             if mat.status != 'active':
+                db.session.rollback()
                 return api_error(f'物料 {mat.code} 已停用，不能新建领料单', 400)
             mat_objs[mid] = mat
 
@@ -1162,15 +1289,17 @@ def register_work_order_routes(app):
                 new_data={'req_no': req_no, 'requisition_kind': final_kind, 'over_issue_reason': reason_text},
                 reason=reason_text or None,
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成工单领料草稿 {req_no}，请核对仓库实发后完成过账',
                 'id': req_doc.id,
                 'req_no': req_no,
                 'requisition_kind': final_kind,
                 'redirect_url': url_for('requisition_detail', id=req_doc.id),
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推工单领料失败: {exc}', 500)
@@ -1178,6 +1307,7 @@ def register_work_order_routes(app):
     @app.route('/work_order/<int:id>/create_return_in', methods=['POST'])
     @require_role('warehouse', 'production')
     @login_required
+    @web_document_command_idempotent
     def create_return_in_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
@@ -1186,6 +1316,7 @@ def register_work_order_routes(app):
             InOrderItem,
             Material,
             WorkOrder,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -1204,7 +1335,16 @@ def register_work_order_routes(app):
         ).get_or_404(id)
         if wo.status not in ('in_progress', 'completed'):
             return api_error('仅生产中或已完工的生产工单允许下推生产退料', 400)
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            ('in_progress', 'completed'),
+            [selectinload(WorkOrder.materials), selectinload(WorkOrder.issue_warehouse)],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         if not wo.issue_warehouse or wo.issue_warehouse.status != 'active':
+            db.session.rollback()
             return api_error('工单发料仓库不存在或已停用，无法生成退料草稿', 400)
 
         pending_returns = InOrder.query.options(
@@ -1213,7 +1353,7 @@ def register_work_order_routes(app):
             InOrder.source_work_order_id == wo.id,
             InOrder.work_order_in_kind == 'production_return',
             InOrder.status == 'pending',
-        ).all()
+        ).populate_existing().all()
         pending_return_qty_by_mat = {}
         for indoc in pending_returns:
             for item in (indoc.items or ()):
@@ -1234,6 +1374,7 @@ def register_work_order_routes(app):
         returnable_rows = compute_work_order_pushable_return_lines(mat_lines, pending_return_qty_by_mat)
         returnable_map = {r['material_id']: r['returnable_qty'] for r in returnable_rows}
         if not returnable_map:
+            db.session.rollback()
             return api_error('当前工单无可退领用余量（或退料数量已在待处理草稿中）', 400)
 
         draft_lines = {}
@@ -1241,6 +1382,7 @@ def register_work_order_routes(app):
             for row in req_payload.items:
                 qty = round_to_2_decimals(row.quantity)
                 if qty <= 0:
+                    db.session.rollback()
                     return api_error('退料数量必须大于 0', 400)
                 draft_lines[row.material_id] = round_to_2_decimals(draft_lines.get(row.material_id, 0.0) + qty)
             for mid, qty in draft_lines.items():
@@ -1248,6 +1390,7 @@ def register_work_order_routes(app):
                 if qty > max_ret + 1e-6:
                     mat = db.session.get(Material, mid)
                     code = mat.code if mat else str(mid)
+                    db.session.rollback()
                     return api_error(f'物料 {code} 退料数量 {qty:.2f} 超过剩余可退数量 {max_ret:.2f}', 400)
         else:
             for r in returnable_rows:
@@ -1255,6 +1398,7 @@ def register_work_order_routes(app):
                 if q > 0:
                     draft_lines[r['material_id']] = q
             if not draft_lines:
+                db.session.rollback()
                 return api_error('当前工单无可退领用余量', 400)
 
         try:
@@ -1301,14 +1445,16 @@ def register_work_order_routes(app):
                 target_name=wo.work_order_no,
                 new_data={'order_no': order_no, 'line_count': len(draft_lines)},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成生产退料入库草稿 {order_no}，请核对实退数量后人工完成入库',
                 'id': in_order.id,
                 'order_no': order_no,
                 'redirect_url': f'/in_order/add?order_id={in_order.id}&type=other_in',
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推生产退料失败: {exc}', 500)
@@ -1316,6 +1462,7 @@ def register_work_order_routes(app):
     @app.route('/work_order/<int:id>/create_finished_in', methods=['POST'])
     @require_role('warehouse', 'production')
     @login_required
+    @web_document_command_idempotent
     def create_finished_in_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
@@ -1323,6 +1470,7 @@ def register_work_order_routes(app):
             InOrder,
             InOrderItem,
             WorkOrder,
+            _acquire_order_write_lock,
             api_error,
             generate_order_no,
             log_audit,
@@ -1342,9 +1490,19 @@ def register_work_order_routes(app):
         ).get_or_404(id)
         if wo.status not in ('released', 'in_progress', 'completed'):
             return api_error('仅已下达、生产中或已完工工单允许生成完工产品入库草稿', 400)
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            ('released', 'in_progress', 'completed'),
+            [selectinload(WorkOrder.material), selectinload(WorkOrder.receipt_warehouse)],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
         if not wo.material or wo.material.status != 'active':
+            db.session.rollback()
             return api_error('成品物料不存在或已停用，不能生成产品入库草稿', 400)
         if not wo.receipt_warehouse or wo.receipt_warehouse.status != 'active':
+            db.session.rollback()
             return api_error('工单入库仓库不存在或已停用，不能生成产品入库草稿', 400)
 
         pending_fg_docs = InOrder.query.options(
@@ -1353,7 +1511,7 @@ def register_work_order_routes(app):
             InOrder.source_work_order_id == wo.id,
             InOrder.work_order_in_kind == 'finished_goods',
             InOrder.status == 'pending',
-        ).all()
+        ).populate_existing().all()
         pending_fg_qty = sum(
             float(it.quantity or 0)
             for doc in pending_fg_docs
@@ -1365,10 +1523,12 @@ def register_work_order_routes(app):
         if qty is None:
             qty = round_to_2_decimals(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty))
             if qty <= 0:
+                db.session.rollback()
                 return api_error('当前工单无待完工入库余量（或已全部包含在待入库草稿中）', 400)
         else:
             qty = round_to_2_decimals(qty)
             if qty <= 0:
+                db.session.rollback()
                 return api_error('完工入库数量必须大于 0', 400)
 
         price_val = req_payload.price if req_payload.price is not None else float(getattr(wo.material, 'price', 0) or 0)
@@ -1412,14 +1572,16 @@ def register_work_order_routes(app):
                 target_name=wo.work_order_no,
                 new_data={'order_no': order_no, 'quantity': qty},
             )
-            db.session.commit()
-            return jsonify({
+            resp_payload = {
                 'status': 'success',
                 'msg': f'已生成完工产品入库草稿 {order_no}，请核对库位/实物后完成入库',
                 'id': in_order.id,
                 'order_no': order_no,
                 'redirect_url': f'/in_order/add?order_id={in_order.id}&type=product',
-            })
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推完工入库失败: {exc}', 500)

@@ -2,7 +2,7 @@
 {% set uses_date_picker = true %}
 {% set uses_list_cache = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
-{% set document_role_allowed = current_user.role in (['admin', 'production'] if doc_type in ['bom', 'requisition'] else ['admin', 'warehouse']) %}
+{% set document_role_allowed = current_user.role in (['admin', 'production'] if doc_type == 'bom' else (['admin', 'production', 'warehouse'] if doc_type == 'requisition' else ['admin', 'warehouse'])) %}
 {% set readonly = readonly or not document_role_allowed %}
 {% set can_save = can_save and document_role_allowed %}
 {% set can_complete = can_complete and document_role_allowed %}
@@ -358,6 +358,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             {% if order_id %}<th style="width:150px;" data-column-key="counted_by">盘点人 / 时间<span class="col-resize"></span></th>{% endif %}
                             {% elif doc_type == 'bom' %}
                             <th style="width:100px;" data-column-key="usage">用量<span class="col-resize"></span></th>
+                            <th style="width:90px;" data-column-key="scrap_rate">损耗率<span class="col-resize"></span></th>
                             <th style="width:100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width:110px;" data-column-key="amount">成本<span class="col-resize"></span></th>
                             <th style="width:140px;" data-column-key="line_usage">用途<span class="col-resize"></span></th>
@@ -388,6 +389,10 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             <td colspan="7" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
                             <td colspan="1"></td>
+                            {% elif doc_type == 'bom' %}
+                            <td colspan="5" class="text-end">合计：</td>
+                            <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
+                            <td colspan="5"></td>
                             {% else %}
                             <td colspan="5" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
@@ -558,6 +563,7 @@ function rowCells(item) {
     } else if (docType === 'bom') {
         html += `
             <td class="num-col" data-column-key="usage"><input type="number" class="line-qty" min="0" step="0.01" ${readonlyAttr}></td>
+            <td class="num-col" data-column-key="scrap_rate"><input type="text" class="line-scrap-rate" placeholder="0 或 2%" ${readonlyAttr}></td>
             <td class="num-col" data-column-key="price"><input type="number" class="line-price" min="0" step="0.01" ${readonlyAttr}></td>
             <td class="num-col" data-column-key="amount"><input type="text" class="line-amount" readonly></td>
             <td data-column-key="line_usage"><input type="text" class="line-usage" ${readonlyAttr}></td>
@@ -627,6 +633,11 @@ function createRow(item) {
         } else {
             const recorded = row._bomOriginal;
             row.querySelector('.line-qty').value = recorded && recorded.known ? String(recorded.quantity) : (item.quantity ? formatQty(item.quantity) : '');
+            const scrapEl = row.querySelector('.line-scrap-rate');
+            if (scrapEl) {
+                const scrapVal = Number(item.scrap_rate || 0);
+                scrapEl.value = scrapVal > 0 ? String(scrapVal) : '';
+            }
             row.querySelector('.line-price') && (row.querySelector('.line-price').value = recorded && recorded.known ? String(recorded.unit_cost) : formatQty(item.price));
             row.querySelector('.line-usage') && (row.querySelector('.line-usage').value = item.usage || '');
             row.querySelector('.line-remark') && (row.querySelector('.line-remark').value = item.remark || '');
@@ -737,6 +748,8 @@ function copyRowAfter(row) {
         calcTotal();
     } else {
         target.querySelector('.line-qty') && (target.querySelector('.line-qty').value = row.querySelector('.line-qty')?.value || '');
+        const targetScrapEl = target.querySelector('.line-scrap-rate');
+        if (targetScrapEl) targetScrapEl.value = row.querySelector('.line-scrap-rate')?.value || '';
         target.querySelector('.line-price') && (target.querySelector('.line-price').value = row.querySelector('.line-price')?.value || '');
         target.querySelector('.line-usage') && (target.querySelector('.line-usage').value = row.querySelector('.line-usage')?.value || '');
         target.querySelector('.line-remark') && (target.querySelector('.line-remark').value = row.querySelector('.line-remark')?.value || '');
@@ -856,7 +869,7 @@ function hideDropdown() {
 }
 function rowHasEnteredDetails(row) {
     const selectors = docType === 'check' ? ['.actual-stock', '.line-area', '.line-reason']
-        : ['.line-qty', '.line-price', '.line-usage', '.line-remark'];
+        : ['.line-qty', '.line-scrap-rate', '.line-price', '.line-usage', '.line-remark'];
     return selectors.some(selector => {
         const field = row.querySelector(selector);
         return field && (field.value.trim() !== '' || field.validity?.badInput);
@@ -918,8 +931,10 @@ function collectItems() {
             return;
         }
         qtyInput.style.borderColor = '';
+        const scrapRaw = docType === 'bom' ? (row.querySelector('.line-scrap-rate')?.value.trim() || '') : '';
         items.push({
             ...(docType === 'bom' && row._bomOriginal ? {line_id: row._bomOriginal.line_id} : {}),
+            ...(docType === 'bom' && scrapRaw !== '' ? {scrap_rate: scrapRaw} : (docType === 'bom' ? {scrap_rate: 0} : {})),
             material_id: material.id,
             code: material.code,
             unit_id: unitId,
@@ -1420,6 +1435,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 diff: 80,
                 reason: 140,
                 usage: 80,
+                scrap_rate: 90,
                 line_usage: 120,
                 remark: 140
             }
@@ -1449,6 +1465,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 { key: 'reason', selector: '.line-reason', label: '差异原因', headerAliases: ['原因'], maxLength: 200 },
                 { key: 'counted_by', label: '盘点人 / 时间', readonly: true },
                 { key: 'usage', selector: '.line-qty', label: '用量', headerAliases: ['数量'], type: 'number', numberRule: 'positive', allowFormula: true },
+                { key: 'scrap_rate', selector: '.line-scrap-rate', label: '损耗率', headerAliases: ['计划损耗率', '损耗'], maxLength: 20 },
                 { key: 'quantity', selector: '.line-qty', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
                 { key: 'price', selector: '.line-price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
                 { key: 'amount', label: '金额', headerAliases: ['成本'], readonly: true },

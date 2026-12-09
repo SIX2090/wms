@@ -744,6 +744,23 @@
                                 <input type="date" class="form-control" name="expiry_date" id="add_expiry_date">
                             </div>
                         </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label class="form-label" for="add_supply_type">供应属性</label>
+                                <select class="form-select" name="supply_type" id="add_supply_type">
+                                    <option value="">自动推导（有BOM自制/无BOM外购）</option>
+                                    <option value="purchase">外购</option>
+                                    <option value="manufacture">自制</option>
+                                    <option value="subcontract">委外</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label class="form-label" for="add_lead_time_days">提前期(天)</label>
+                                <input type="number" class="form-control" name="lead_time_days" id="add_lead_time_days" value="0" min="0" max="3650" step="1">
+                            </div>
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="material-image-15">物料图片</label>
@@ -902,6 +919,25 @@
                             </div>
                         </div>
                         {% endif %}
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="edit_supply_type">供应属性</label>
+                                <select class="form-select" name="supply_type" id="edit_supply_type">
+                                    <option value="">自动推导（有BOM自制/无BOM外购）</option>
+                                    <option value="purchase">外购</option>
+                                    <option value="manufacture">自制</option>
+                                    <option value="subcontract">委外</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="edit_lead_time_days">提前期(天)</label>
+                                <input type="number" class="form-control" name="lead_time_days" id="edit_lead_time_days" value="0" min="0" max="3650" step="1">
+                            </div>
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="edit_image_upload">物料图片（最多5张，手机/电脑统一）</label>
