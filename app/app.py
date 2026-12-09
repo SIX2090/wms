@@ -21140,7 +21140,11 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
     ).order_by(Material.code.asc()).all()
     material_ids = [material.id for material in materials]
     wh_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse is not None else None
-    out_qty = _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+    out_qty = (
+        _ai_replenishment_out_qty_by_material(days)
+        if warehouse is None
+        else _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+    )
     trend_half = max(min(days // 2, 15), 3)
     recent_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=0, warehouse=warehouse)
     prior_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=trend_half, warehouse=warehouse)

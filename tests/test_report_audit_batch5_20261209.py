@@ -425,8 +425,8 @@ def test_e2e_supplier_eval_forecast_and_quality_fixes():
 
         # 幂等草稿记录：1 条已存在单据 + 1 条指向已删除单据(id=999999)
         w.db.session.add_all([
-            w.AIDraftIdempotency(idempotency_key='k1', user_id=admin.id, source='web', draft_type='in_order', draft_id=in_ord.id, status='completed'),
-            w.AIDraftIdempotency(idempotency_key='k2', user_id=admin.id, source='web', draft_type='in_order', draft_id=999999, status='completed'),
+            w.AIDraftIdempotency(idempotency_key='k1', user_id=admin.id, capability='in_order_draft', source='web', draft_type='in_order', draft_id=in_ord.id, status='completed'),
+            w.AIDraftIdempotency(idempotency_key='k2', user_id=admin.id, capability='in_order_draft', source='web', draft_type='in_order', draft_id=999999, status='completed'),
         ])
         w.set_system_setting('ai_feature_rollout_mode', 'all')
         w.set_system_setting('price_dimension_enabled', '1')

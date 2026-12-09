@@ -257,7 +257,7 @@ function renderMetricsCards(metrics) {
         if (!m) continue;
         const rate = (m.rate * 100).toFixed(2);
         const hasSample = (m.denominator || 0) > 0;
-        const qualityRate = lowerBetterMetrics.has(key) ? 1 - m.rate : m.rate;
+        const qualityRate = key === 'duplicate_interception_rate' ? 1 - m.rate : (key === 'human_correction_rate' ? 1 - m.rate : m.rate);
         const color = !hasSample ? 'secondary' : (qualityRate >= 0.8 ? 'success' : qualityRate >= 0.6 ? 'warning' : 'danger');
         const textClass = `text-${color}`;
         const bgClass = `bg-${color}`;
