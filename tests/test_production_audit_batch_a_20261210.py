@@ -576,71 +576,68 @@ def test_part_b_mrp_isolation_mixed_dedup_and_no_pre_snapshot_http():
             w.db.drop_all()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
-def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
-    from document_revision_client import document_post
-    from openpyxl import load_workbook
+def _seed_execution_env(w):
     from werkzeug.security import generate_password_hash
+    with w.app.app_context():
+        w.db.drop_all()
+        w.db.create_all()
+        pwd = generate_password_hash('Pass123!')
+        for uname, role in (('admin', 'admin'), ('wh1', 'warehouse'), ('prod1', 'production'), ('sales1', 'sales')):
+            w.db.session.add(w.User(username=uname, password_hash=pwd, role=role, must_change_password=False))
+        wh = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
+        unit = w.Unit(code='PCS', name='个')
+        cust = w.Customer(code='C1', name='客户A')
+        sup = w.Supplier(code='S1', name='外协厂A')
+        w.db.session.add_all([wh, unit, cust, sup])
+        w.db.session.flush()
+
+        fg = w.Material(code='FG-G', name='成品G', unit_id=unit.id, stock=0, price=100, status='active')
+        rm = w.Material(code='RM-G', name='原料G', unit_id=unit.id, stock=100, price=25, status='active')
+        other = w.Material(code='FG-OTHER', name='别家成品', unit_id=unit.id, stock=0, price=50, status='active')
+        w.db.session.add_all([fg, rm, other])
+        w.db.session.flush()
+        w.db.session.add(w.StockTransaction(
+            material_id=rm.id, warehouse_id=wh.id, location=wh.name,
+            quantity=100, transaction_type='opening', reference_type='opening_stock', reference_id=1,
+        ))
+
+        bom_fg = w.BOM(bom_no='BOM-FG-G', product_code='FG-G', product_name='成品G', version='1.0', status='active')
+        bom_other = w.BOM(bom_no='BOM-OTHER', product_code='FG-OTHER', product_name='别家成品', version='1.0', status='active')
+        w.db.session.add_all([bom_fg, bom_other])
+        w.db.session.flush()
+        w.db.session.add(w.BOMItem(bom_id=bom_fg.id, material_id=rm.id, quantity=2, unit_id=unit.id))
+
+        so = w.SalesOrder(
+            order_no='SO-G1', customer_id=cust.id, warehouse=wh.name, warehouse_id=wh.id,
+            delivery_date=date.today() + timedelta(days=5), status='confirmed', shipment_status='pending',
+        )
+        w.db.session.add(so)
+        w.db.session.flush()
+        w.db.session.add(w.SalesOrderItem(sales_order_id=so.id, material_id=fg.id, quantity=5, shipped_quantity=0, price=100))
+
+        sc = w.SubcontractOrder(order_no='SC-G1', supplier_id=sup.id, warehouse=wh.name, status='pending', total_amount=0)
+        w.db.session.add(sc)
+        w.db.session.flush()
+        w.db.session.add(w.SubcontractItem(subcontract_order_id=sc.id, material_id=fg.id, unit_id=unit.id, quantity=2))
+        w.db.session.commit()
+        return {'wh': wh.id, 'unit': unit.id, 'fg': fg.id, 'rm': rm.id, 'other': other.id,
+                'bom_fg': bom_fg.id, 'bom_other': bom_other.id, 'so': so.id, 'sc': sc.id}
+
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_execution_true_gates_and_cache_http():
+    from document_revision_client import document_post
     w = _import_isolated_app()
     try:
-        with w.app.app_context():
-            w.db.drop_all()
-            w.db.create_all()
-            pwd = generate_password_hash('Pass123!')
-            for uname, role in (('admin', 'admin'), ('wh1', 'warehouse'), ('prod1', 'production'), ('sales1', 'sales')):
-                w.db.session.add(w.User(username=uname, password_hash=pwd, role=role, must_change_password=False))
-            wh = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
-            unit = w.Unit(code='PCS', name='个')
-            cust = w.Customer(code='C1', name='客户A')
-            sup = w.Supplier(code='S1', name='外协厂A')
-            w.db.session.add_all([wh, unit, cust, sup])
-            w.db.session.flush()
+        ids = _seed_execution_env(w)
+        sales_c, wh_c, prod_c = _login(w, 'sales1', 'Pass123!'), _login(w, 'wh1', 'Pass123!'), _login(w, 'prod1', 'Pass123!')
 
-            fg = w.Material(code='FG-G', name='成品G', unit_id=unit.id, stock=0, price=100, status='active')
-            rm = w.Material(code='RM-G', name='原料G', unit_id=unit.id, stock=100, price=25, status='active')
-            other = w.Material(code='FG-OTHER', name='别家成品', unit_id=unit.id, stock=0, price=50, status='active')
-            w.db.session.add_all([fg, rm, other])
-            w.db.session.flush()
-            w.db.session.add(w.StockTransaction(
-                material_id=rm.id, warehouse_id=wh.id, location=wh.name,
-                quantity=100, transaction_type='opening', reference_type='opening_stock', reference_id=1,
-            ))
-
-            bom_fg = w.BOM(bom_no='BOM-FG-G', product_code='FG-G', product_name='成品G', version='1.0', status='active')
-            bom_other = w.BOM(bom_no='BOM-OTHER', product_code='FG-OTHER', product_name='别家成品', version='1.0', status='active')
-            w.db.session.add_all([bom_fg, bom_other])
-            w.db.session.flush()
-            w.db.session.add(w.BOMItem(bom_id=bom_fg.id, material_id=rm.id, quantity=2, unit_id=unit.id))
-
-            so = w.SalesOrder(
-                order_no='SO-G1', customer_id=cust.id, warehouse=wh.name, warehouse_id=wh.id,
-                delivery_date=date.today() + timedelta(days=5), status='confirmed', shipment_status='pending',
-            )
-            w.db.session.add(so)
-            w.db.session.flush()
-            w.db.session.add(w.SalesOrderItem(sales_order_id=so.id, material_id=fg.id, quantity=5, shipped_quantity=0, price=100))
-
-            sc = w.SubcontractOrder(order_no='SC-G1', supplier_id=sup.id, warehouse=wh.name, status='pending', total_amount=0)
-            w.db.session.add(sc)
-            w.db.session.flush()
-            w.db.session.add(w.SubcontractItem(subcontract_order_id=sc.id, material_id=fg.id, unit_id=unit.id, quantity=2))
-            w.db.session.commit()
-            ids = {'wh': wh.id, 'unit': unit.id, 'fg': fg.id, 'rm': rm.id, 'other': other.id,
-                   'bom_fg': bom_fg.id, 'bom_other': bom_other.id, 'so': so.id, 'sc': sc.id}
-
-        sales_c = _login(w, 'sales1', 'Pass123!')
-        wh_c = _login(w, 'wh1', 'Pass123!')
-        prod_c = _login(w, 'prod1', 'Pass123!')
-        admin_c = _login(w, 'admin', 'Pass123!')
-
-        # 1. RBAC：sales 下推生产工单后只读打开 /work_order 与 /work_order/<id> 必须 200
         r_so_wo = sales_c.post(f"/sales/{ids['so']}/create_work_order", json={})
-        assert r_so_wo.status_code == 200
+        assert r_so_wo.status_code == 200, r_so_wo.get_data(as_text=True)
         wo_id = r_so_wo.get_json()['work_orders'][0]['id']
         assert sales_c.get('/work_order').status_code == 200
         assert sales_c.get(f'/work_order/{wo_id}').status_code == 200
 
-        # 2. 新建与编辑工单拦截错绑 BOM，且编辑销售来源工单复核可推余量
         assert prod_c.post('/work_order/add', json={
             'material_id': ids['fg'], 'bom_id': ids['bom_other'], 'planned_quantity': 2,
             'issue_warehouse_id': ids['wh'], 'receipt_warehouse_id': ids['wh'],
@@ -649,98 +646,95 @@ def test_part_b_execution_true_gates_cache_rbac_and_price_mask_http():
             'bom_id': ids['bom_fg'], 'planned_quantity': 9,
             'issue_warehouse_id': ids['wh'], 'receipt_warehouse_id': ids['wh'],
         }).status_code == 400
+        r_rel = wh_c.post(f'/work_order/{wo_id}/release', json={})
+        assert r_rel.status_code == 200, r_rel.get_data(as_text=True)
 
-        # 下达工单（计划 FG-G=5, 计划用料 RM-G=10）
-        assert wh_c.post(f'/work_order/{wo_id}/release', json={}).status_code == 200
-
-        # 3. 仓管 wh1 下推领料 4 个，改大到 15（超计划 10）但无原因 -> 保存与过账拦截；填原因后成功过账
         req_push = wh_c.post(f'/work_order/{wo_id}/create_requisition', json={
             'requisition_kind': 'standard', 'items': [{'material_id': ids['rm'], 'quantity': 4}],
         })
-        assert req_push.status_code == 200
+        assert req_push.status_code == 200, req_push.get_data(as_text=True)
         req_id = req_push.get_json()['id']
 
         bad_save = document_post(wh_c, '/requisition/save_table', json={
             'order_id': req_id, 'header': {'warehouse_id': ids['wh']},
             'items': [{'material_id': ids['rm'], 'code': 'RM-G', 'quantity': 15, 'unit_id': ids['unit']}],
         })
-        assert bad_save.status_code == 400
-
+        assert bad_save.status_code == 400, bad_save.get_data(as_text=True)
         ok_save = document_post(wh_c, '/requisition/save_table', json={
             'order_id': req_id, 'header': {'warehouse_id': ids['wh'], 'over_issue_reason': '损耗补领'},
             'items': [{'material_id': ids['rm'], 'code': 'RM-G', 'quantity': 12, 'unit_id': ids['unit']}],
         })
-        assert ok_save.status_code == 200
-        assert wh_c.post(f'/requisition/{req_id}/complete', json={}).status_code == 200
+        assert ok_save.status_code == 200, ok_save.get_data(as_text=True)
+        r_req_comp = wh_c.post(f'/requisition/{req_id}/complete', json={})
+        assert r_req_comp.status_code == 200, r_req_comp.get_data(as_text=True)
 
-        # 4. 下推退料 2 个，改大为 20（超实领 12）过账必须被防超退拦截；改回 2 过账成功后领料不可直接撤销
         ret_push = wh_c.post(f'/work_order/{wo_id}/create_return_in', json={'items': [{'material_id': ids['rm'], 'quantity': 2}]})
-        assert ret_push.status_code == 200
+        assert ret_push.status_code == 200, ret_push.get_data(as_text=True)
         ret_in_id = ret_push.get_json()['id']
-        with w.app.app_context():
-            ri = w.InOrderItem.query.filter_by(in_order_id=ret_in_id).one()
-            ri.quantity = 20
-            w.db.session.commit()
-        assert wh_c.post(f'/in_order/{ret_in_id}/complete', json={}).status_code == 400
-
-        with w.app.app_context():
-            ri = w.InOrderItem.query.filter_by(in_order_id=ret_in_id).one()
-            ri.quantity = 2
-            w.db.session.commit()
-        assert wh_c.post(f'/in_order/{ret_in_id}/complete', json={}).status_code == 200
+        for qty_val, exp_code in ((20, 400), (2, 200)):
+            with w.app.app_context():
+                ri = w.InOrderItem.query.filter_by(in_order_id=ret_in_id).one()
+                ri.quantity = qty_val
+                w.db.session.commit()
+            r_ret = wh_c.post(f'/in_order/{ret_in_id}/complete', json={})
+            assert r_ret.status_code == exp_code, r_ret.get_data(as_text=True)
         assert wh_c.post(f'/requisition/{req_id}/revert', json={}).status_code == 400
 
-        # 5. 完工入库草稿完成 2 个，随后通过 update_completed_in_order 增行 +3 -> 工单 completed_quantity 必须为 5
         fin_push = wh_c.post(f'/work_order/{wo_id}/create_finished_in', json={'quantity': 2})
-        assert fin_push.status_code == 200
+        assert fin_push.status_code == 200, fin_push.get_data(as_text=True)
         fin_in_id = fin_push.get_json()['id']
         assert wh_c.post(f'/in_order/{fin_in_id}/complete', json={}).status_code == 200
         with w.app.app_context():
             it_id = w.InOrderItem.query.filter_by(in_order_id=fin_in_id).one().id
-
         up_comp = document_post(wh_c, f'/in_order/{fin_in_id}/update_completed', json={
             'reason': '补录第二箱完工',
-            'items': [
-                {'id': it_id, 'quantity': 2, 'price': 100},
-                {'is_new': True, 'code': 'FG-G', 'quantity': 3, 'price': 100},
-            ],
+            'items': [{'id': it_id, 'quantity': 2, 'price': 100}, {'is_new': True, 'code': 'FG-G', 'quantity': 3, 'price': 100}],
         })
-        assert up_comp.status_code == 200
+        assert up_comp.status_code == 200, up_comp.get_data(as_text=True)
         with w.app.app_context():
             wo_obj = w.db.session.get(w.WorkOrder, wo_id)
-            assert wo_obj.completed_quantity == 5.0
-            assert wo_obj.status == 'completed'
+            assert wo_obj.completed_quantity == 5.0 and wo_obj.status == 'completed'
             assert w.db.session.get(w.Material, ids['fg']).stock == 5.0
+    finally:
+        with w.app.app_context():
+            w.db.session.remove()
+            w.db.drop_all()
 
-        # 6. 仓管 wh1 可执行委外发料与收货
-        sc_iss = wh_c.post(f"/subcontract/{ids['sc']}/issue", data={
-            'material_code': 'RM-G', 'quantity': '2',
-        })
-        assert sc_iss.status_code == 200 and sc_iss.get_json()['status'] == 'success'
-        sc_rec = wh_c.post(f"/subcontract/{ids['sc']}/receive", data={
-            'material_code': 'FG-G', 'quantity': '2', 'price': '15',
-        })
-        assert sc_rec.status_code == 200 and sc_rec.get_json()['status'] == 'success'
 
-        # 7. price_dimension_enabled=0 时，《工单领退料明细表》网页/API/Excel 导出全链路隐藏金额
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_warehouse_subcontract_and_requisition_price_mask_http():
+    from bs4 import BeautifulSoup
+    from openpyxl import load_workbook
+    w = _import_isolated_app()
+    try:
+        ids = _seed_execution_env(w)
+        wh_c, admin_c = _login(w, 'wh1', 'Pass123!'), _login(w, 'admin', 'Pass123!')
+
+        sc_iss = wh_c.post(f"/subcontract/{ids['sc']}/issue", data={'material_code': 'RM-G', 'quantity': '2'})
+        assert sc_iss.status_code == 200 and sc_iss.get_json()['status'] == 'success', sc_iss.get_data(as_text=True)
+        sc_rec = wh_c.post(f"/subcontract/{ids['sc']}/receive", data={'material_code': 'FG-G', 'quantity': '2', 'price': '15'})
+        assert sc_rec.status_code == 200 and sc_rec.get_json()['status'] == 'success', sc_rec.get_data(as_text=True)
+
         with w.app.app_context():
             w.set_system_setting('price_dimension_enabled', '0')
             w.db.session.commit()
         api_res = admin_c.get(f"/report/api/requisition?warehouse_id={ids['wh']}")
-        assert api_res.status_code == 200
+        assert api_res.status_code == 200, api_res.get_data(as_text=True)
         payload = api_res.get_json()
-        col_fields = [c['field'] for c in payload['columns']]
-        assert 'amount' not in col_fields
+        assert 'amount' not in [c['field'] for c in payload['columns']]
         assert 'amount' not in payload.get('summary', {})
         for row in payload.get('data', []):
             assert 'amount' not in row
+
         exp_res = admin_c.get(f"/report/api/requisition?warehouse_id={ids['wh']}&export=excel")
         assert exp_res.status_code == 200
         wb_req = load_workbook(io.BytesIO(exp_res.data))
         req_headers = [c for c in next(wb_req.active.iter_rows(min_row=1, max_row=1, values_only=True)) if c]
         assert not any('金额' in str(h) for h in req_headers)
+
         view_html = admin_c.get(f"/report/view/requisition?warehouse_id={ids['wh']}").get_data(as_text=True)
-        assert '工单领料金额' not in view_html
+        amount_card = BeautifulSoup(view_html, 'html.parser').select_one('#reportAmountCard')
+        assert amount_card is not None and amount_card.has_attr('hidden')
     finally:
         with w.app.app_context():
             w.db.session.remove()
