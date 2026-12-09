@@ -447,7 +447,7 @@ def test_e2e_supplier_eval_forecast_and_quality_fixes():
 
     # 2. 质量看板：草稿采用率按实体存在性统计为 1/2 = 0.5（被删草稿不再虚计 100%）
     with w.app.app_context():
-        samples = w._build_quality_samples({})
+        samples = w._ai_bq_query_samples({})
         di_samples = [s for s in samples if s.draft_total > 0]
         assert di_samples and di_samples[0].draft_total == 2 and di_samples[0].draft_adopted == 1
 
