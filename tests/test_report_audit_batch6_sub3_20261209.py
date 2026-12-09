@@ -412,12 +412,12 @@ def _seed_sub3_dataset(w):
         w.set_system_setting('price_dimension_enabled', '1')
         out_direct = w.OutOrder(
             order_no='OUT-DIR-S3', date=date(2026, 12, 2), warehouse=wh1.name,
-            customer_id=cust.id, customer=cust.name, business_type='销售出库',
+            customer=cust.name, business_type='销售出库',
             status='completed', operator_id=u_wh.id, total_amount=1000.0,
         )
         in_sret = w.InOrder(
             order_no='IN-RET-S3', date=date(2026, 12, 4), warehouse=wh1.name,
-            customer=cust.name, business_type='销售退货入库',
+            customer_id=cust.id, business_type='销售退货入库',
             status='completed', operator_id=u_wh.id, total_amount=200.0,
         )
         w.db.session.add_all([out_direct, in_sret])

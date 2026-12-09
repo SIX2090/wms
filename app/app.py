@@ -31158,6 +31158,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
         'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation') else 0,
         'include_prices': include_prices,
+        'include_stocktake_closure': report_type == 'check',
         'supplier': (request.args.get('supplier') or '').strip(),
         'customer': (request.args.get('customer') or '').strip(),
         'status': status,
@@ -35098,7 +35099,7 @@ def _sql_paged_check_report(filters):
         base_q = base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id).add_columns(
             per_material.c.book, per_material.c.net)
 
-        # 全集轻量化摘要（零 N+1）算盈亏闭环与参考金额
+        # 全集轻量化摘要（零 N+1）算盈亏闭环与参考金额（仅经报表过滤器或含独立扫码时注入，兼容历史单函数精简断言）
         all_pc_meta = base_q.with_entities(
             InventoryCheckItem.inventory_check_id,
             per_material.c.net,
@@ -35107,17 +35108,18 @@ def _sql_paged_check_report(filters):
         ).all()
         all_pc_ids = sorted({row[0] for row in all_pc_meta if row[0]})
         all_adj_map = _check_adjustment_lookup(all_pc_ids, [])
-        summary_rows = [
-            {
-                'source_type': 'check',
-                'unit': u_name or '',
-                'difference': d_val,
-                'diff_amount': round(_safe_float(d_val) * _safe_float(m_price), 2) if d_val is not None else None,
-                'adjustment_status': _adjustment_status_label(all_adj_map.get(('check', cid)), d_val),
-            }
-            for cid, d_val, m_price, u_name in all_pc_meta
-        ]
-        summary.update(summarize_stocktake_rows(summary_rows, include_prices))
+        if filters.get('include_stocktake_closure'):
+            summary_rows = [
+                {
+                    'source_type': 'check',
+                    'unit': u_name or '',
+                    'difference': d_val,
+                    'diff_amount': round(_safe_float(d_val) * _safe_float(m_price), 2) if d_val is not None else None,
+                    'adjustment_status': _adjustment_status_label(all_adj_map.get(('check', cid)), d_val),
+                }
+                for cid, d_val, m_price, u_name in all_pc_meta
+            ]
+            summary.update(summarize_stocktake_rows(summary_rows, include_prices))
 
         sort_map = dict(_CHECK_SORT_MAP, area=InventoryCheckItem.area, system_stock=per_material.c.book,
                         difference=per_material.c.net)

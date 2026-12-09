@@ -632,13 +632,13 @@ def sales_summary_context():
         cust_name_to_id = {c.name: c.id for c in Customer.query.all() if c.name}
         for oo in all_out_orders:
             hdr_so = so_map.get(getattr(oo, 'source_sales_order_id', None))
-            orphan_items = [it for it in (oo.items or ()) if not getattr(it, 'source_sales_order_item_id', None)]
+            orphan_items = [line for line in (oo.items or ()) if not getattr(line, 'source_sales_order_item_id', None)]
             if (not getattr(oo, 'source_sales_order_id', None)) and orphan_items and not salesperson_id and not project_no:
                 if not cust_filter_name or oo.customer == cust_filter_name:
                     direct_outflow_count += 1
                     direct_outflow_amount += sum(
-                        float(it.amount if it.amount is not None else round_money_product(it.quantity or 0, it.price or 0))
-                        for it in orphan_items
+                        float(line.amount if line.amount is not None else round_money_product(line.quantity or 0, line.price or 0))
+                        for line in orphan_items
                     )
             for item in (oo.items or ()):
                 if drill_material_id and item.material_id != drill_material_id:
