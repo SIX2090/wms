@@ -181,7 +181,17 @@ def test_a2_independent_production_module_menu_and_detail_contracts():
             for m in soup.select('li.nav-item.module-menu')
             if m.select_one('.module-title')
         }
+        module_titles = [
+            m.select_one('.module-title').get_text(strip=True)
+            for m in soup.select('li.nav-item.module-menu')
+            if m.select_one('.module-title')
+        ]
         assert '生产管理' in modules, f'{role} 必须有独立「生产管理」一级菜单'
+        if role in ('admin', 'warehouse'):
+            assert [
+                t for t in module_titles
+                if t in ('销售管理', '采购管理', '库存管理', '生产管理')
+            ] == ['销售管理', '采购管理', '库存管理', '生产管理']
         prod_hrefs = modules['生产管理']
         for expected in ('/work_order', '/requisition', '/subcontract',
                          '/report/view/requisition', '/report/view/requisition_variance', '/report/view/subcontract'):

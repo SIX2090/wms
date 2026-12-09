@@ -461,6 +461,48 @@
                     <a class="flyout-link" href="{{ url_for('mobile_scan', mode='query') }}"><i class="bi bi-search"></i> 查库存</a>
                 </div>
             </li>
+            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+            <li class="nav-item module-menu">
+                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
+                    <span class="module-title"><i class="bi bi-receipt-cutoff"></i> 销售管理</span>
+                    <i class="bi bi-chevron-right module-arrow"></i>
+                </button>
+                <div class="module-flyout flyout-3col">
+                    <div class="flyout-title">销售管理</div>
+                    <div class="flyout-grid-3col">
+                        <div class="flyout-col">
+                            <div class="flyout-col-title">单据</div>
+                            <a class="flyout-link" href="/sales/add"><i class="bi bi-plus-square"></i> 新建销售订单</a>
+                            <a class="flyout-link" href="/sales/outbound_selection"><i class="bi bi-ui-checks-grid"></i> 销售出库选单</a>
+                            {% if current_user.role in ['admin', 'warehouse'] %}
+                            <a class="flyout-link" href="/out_order/add?type=sale"><i class="bi bi-box-arrow-up"></i> 直接销售出库</a>
+                            <a class="flyout-link" href="/after_sale_out/add"><i class="bi bi-arrow-return-left"></i> 售后出库</a>
+                            {% endif %}
+                        </div>
+                        <div class="flyout-col">
+                            <div class="flyout-col-title">报表</div>
+                            <a class="flyout-link" href="/sales/dashboard"><i class="bi bi-speedometer2"></i> 销售工作台</a>
+                            <a class="flyout-link" href="/sales/exceptions"><i class="bi bi-exclamation-triangle"></i> 销售异常工作台</a>
+                            <a class="flyout-link" href="/sales/outflow_report"><i class="bi bi-box-arrow-up-right"></i> 销售出库明细表</a>
+                            <a class="flyout-link" href="/customer"><i class="bi bi-person-vcard"></i> 客户管理</a>
+                            <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售汇总表</a>
+                            <a class="flyout-link" href="/sales/trend_report"><i class="bi bi-graph-up"></i> 销售趋势分析表</a>
+                            <a class="flyout-link" href="/sales/execution_report"><i class="bi bi-list-check"></i> 销售订单执行明细表</a>
+                            {% if price_dimension_enabled %}
+                            <a class="flyout-link" href="/sales/price_analysis"><i class="bi bi-tags"></i> 销售价格分析表</a>
+                            {% endif %}
+                            <a class="flyout-link" href="/sales/reconciliation"><i class="bi bi-clipboard2-check"></i> 销售三单对账表</a>
+                            <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户往来对账单</a>
+                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
+                        </div>
+                        <div class="flyout-col">
+                            <div class="flyout-col-title">AI功能</div>
+                            <a class="flyout-link" href="/ai/sales_workbench"><i class="bi bi-graph-up-arrow"></i> AI销售工作台</a>
+                        </div>
+                    </div>
+                </div>
+            </li>
+            {% endif %}
             {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
             <li class="nav-item module-menu">
                 <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
@@ -505,69 +547,6 @@
                             {% endif %}
                         </div>
                     </div>
-                </div>
-            </li>
-            {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-            <li class="nav-item module-menu">
-                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
-                    <span class="module-title"><i class="bi bi-receipt-cutoff"></i> 销售管理</span>
-                    <i class="bi bi-chevron-right module-arrow"></i>
-                </button>
-                <div class="module-flyout flyout-3col">
-                    <div class="flyout-title">销售管理</div>
-                    <div class="flyout-grid-3col">
-                        <div class="flyout-col">
-                            <div class="flyout-col-title">单据</div>
-                            <a class="flyout-link" href="/sales/add"><i class="bi bi-plus-square"></i> 新建销售订单</a>
-                            <a class="flyout-link" href="/sales/outbound_selection"><i class="bi bi-ui-checks-grid"></i> 销售出库选单</a>
-                            {% if current_user.role in ['admin', 'warehouse'] %}
-                            <a class="flyout-link" href="/out_order/add?type=sale"><i class="bi bi-box-arrow-up"></i> 直接销售出库</a>
-                            <a class="flyout-link" href="/after_sale_out/add"><i class="bi bi-arrow-return-left"></i> 售后出库</a>
-                            {% endif %}
-                        </div>
-                        <div class="flyout-col">
-                            <div class="flyout-col-title">报表</div>
-                            <a class="flyout-link" href="/sales/dashboard"><i class="bi bi-speedometer2"></i> 销售工作台</a>
-                            <a class="flyout-link" href="/sales/exceptions"><i class="bi bi-exclamation-triangle"></i> 销售异常工作台</a>
-                            <a class="flyout-link" href="/sales/outflow_report"><i class="bi bi-box-arrow-up-right"></i> 销售出库明细表</a>
-                            <a class="flyout-link" href="/customer"><i class="bi bi-person-vcard"></i> 客户管理</a>
-                            <a class="flyout-link" href="/sales/report"><i class="bi bi-bar-chart-line"></i> 销售汇总表</a>
-                            <a class="flyout-link" href="/sales/trend_report"><i class="bi bi-graph-up"></i> 销售趋势分析表</a>
-                            <a class="flyout-link" href="/sales/execution_report"><i class="bi bi-list-check"></i> 销售订单执行明细表</a>
-                            {% if price_dimension_enabled %}
-                            <a class="flyout-link" href="/sales/price_analysis"><i class="bi bi-tags"></i> 销售价格分析表</a>
-                            {% endif %}
-                            <a class="flyout-link" href="/sales/reconciliation"><i class="bi bi-clipboard2-check"></i> 销售三单对账表</a>
-                            <a class="flyout-link" href="/report/view/customer_reconciliation"><i class="bi bi-receipt"></i> 客户往来对账单</a>
-                            <a class="flyout-link" href="/report/view/return_quality_analysis"><i class="bi bi-arrow-counterclockwise"></i> 退货分析表</a>
-                        </div>
-                        <div class="flyout-col">
-                            <div class="flyout-col-title">AI功能</div>
-                            <a class="flyout-link" href="/ai/sales_workbench"><i class="bi bi-graph-up-arrow"></i> AI销售工作台</a>
-                        </div>
-                    </div>
-                </div>
-            </li>
-            {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'production'] %}
-            <li class="nav-item module-menu">
-                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
-                    <span class="module-title"><i class="bi bi-gear-wide-connected"></i> 生产管理</span>
-                    <i class="bi bi-chevron-right module-arrow"></i>
-                </button>
-                <div class="module-flyout">
-                    <div class="flyout-title">生产管理</div>
-                    <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
-                    <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
-                    <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
-                    <div class="flyout-divider"></div>
-                    <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
-                    <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
-                    <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工执行表</a>
-                    {% if current_user.role in ['admin', 'warehouse'] %}
-                    <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
-                    {% endif %}
                 </div>
             </li>
             {% endif %}
@@ -636,6 +615,27 @@
                             {% endif %}
                         </div>
                     </div>
+                </div>
+            </li>
+            {% endif %}
+            {% if current_user.role in ['admin', 'warehouse', 'production'] %}
+            <li class="nav-item module-menu">
+                <button type="button" class="nav-link module-toggle" {% if inline_shell_actions %}onclick="toggleModuleMenu(this)"{% else %}data-material-shell-action="toggleModuleMenu"{% endif %} aria-expanded="false">
+                    <span class="module-title"><i class="bi bi-gear-wide-connected"></i> 生产管理</span>
+                    <i class="bi bi-chevron-right module-arrow"></i>
+                </button>
+                <div class="module-flyout">
+                    <div class="flyout-title">生产管理</div>
+                    <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
+                    <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
+                    <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
+                    <div class="flyout-divider"></div>
+                    <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
+                    <a class="flyout-link" href="/report/view/requisition_variance"><i class="bi bi-clipboard2-data"></i> 工单用料分析表</a>
+                    <a class="flyout-link" href="/report/view/subcontract"><i class="bi bi-tools"></i> 委外加工执行表</a>
+                    {% if current_user.role in ['admin', 'warehouse'] %}
+                    <a class="flyout-link" href="/report/view/subcontract_fee_reconciliation"><i class="bi bi-calculator"></i> 委外加工费对账单</a>
+                    {% endif %}
                 </div>
             </li>
             {% endif %}
