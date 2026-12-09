@@ -130,3 +130,86 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
             self.assertIn("if: steps.candidate.outputs.publish == 'true'", step)
             self.assertLess(workflow.index('--github-output'), workflow.index(step))
         self.assertLess(workflow.index('run: ./gradlew assembleRelease'), workflow.index('--github-output'))
+
+    def test_scheduled_build_skips_duplicate_release_when_version_already_reserved(self):
+        meta = dict(_ReleaseApi().meta, versionCode=110, sha256='c' * 64)
+        tag = 'android-apk-digest-v110'
+        tag_sha = 'd' * 40
+        calls = []
+
+        def api(path, *, method='GET', data=None):
+            calls.append((path, method))
+            if path == '/git/ref/tags/' + tag and method == 'GET':
+                return dict(object=dict(type='tag', sha=tag_sha))
+            if path == '/git/tags/' + tag_sha and method == 'GET':
+                return dict(tag=tag, message='a' * 64)
+            self.fail(f'unexpected write or extra API call: {method} {path}')
+
+        self.assertFalse(_MODULE._candidate_distributable(meta, api, event='schedule'))
+        self.assertEqual([('/git/ref/tags/' + tag, 'GET'), ('/git/tags/' + tag_sha, 'GET')], calls)
+
+        with self.assertRaisesRegex(ValueError, r'versionCode 110.*SHA-256'):
+            _MODULE._candidate_distributable(meta, api, event='push')
+
+    def test_scheduled_build_publishes_unreserved_version_and_rejects_corrupt_tag(self):
+        meta = dict(_ReleaseApi().meta, versionCode=111)
+        tag = 'android-apk-digest-v111'
+        calls = []
+
+        def api_unreserved(path, *, method='GET', data=None):
+            calls.append((path, method))
+            if path == '/git/ref/tags/' + tag and method == 'GET':
+                raise HTTPError(path, 404, 'not reserved yet', {}, None)
+            if path.startswith('/releases?') and method == 'GET':
+                return []
+            if (path, method) == ('/git/tags', 'POST'):
+                return dict(sha='e' * 40)
+            if (path, method) == ('/git/refs', 'POST'):
+                return dict(ref='refs/tags/' + tag)
+            self.fail(f'unexpected API call: {method} {path}')
+
+        self.assertTrue(_MODULE._candidate_distributable(meta, api_unreserved, event='schedule'))
+        self.assertIn(('/git/refs', 'POST'), calls)
+
+        def api_corrupt(path, *, method='GET', data=None):
+            if path == '/git/ref/tags/' + tag:
+                return dict(object=dict(type='tag', sha='e' * 40))
+            if path == '/git/tags/' + ('e' * 40):
+                return dict(tag=tag, message='not-a-sha256')
+            self.fail(path)
+
+        with self.assertRaisesRegex(ValueError, r'invalid APK digest record for versionCode 111'):
+            _MODULE._candidate_distributable(meta, api_corrupt, event='schedule')
+
+    def test_promote_skips_scheduled_health_check_without_candidate_release(self):
+        api = _ReleaseApi()
+        api.runs['android-build.yml']['event'] = 'schedule'
+        tag = 'android-apk-digest-v110'
+        tag_sha = 'd' * 40
+        base_call = api.__call__
+
+        def scheduled_api(path, *, method='GET', data=None):
+            if path == '/releases/tags/' + _MODULE._candidate_tag(900, 1):
+                raise HTTPError(path, 404, 'scheduled build skipped duplicate candidate', {}, None)
+            if path == '/git/ref/tags/' + tag:
+                return dict(object=dict(type='tag', sha=tag_sha))
+            if path == '/git/tags/' + tag_sha:
+                return dict(tag=tag, message='b' * 64)
+            return base_call(path, method=method, data=data)
+
+        self.assertEqual('already_stable_or_older',
+                         _MODULE._promote(api.sha, scheduled_api, checkout_version_code=110))
+        self.assertFalse(api.posts)
+
+        with self.assertRaises(HTTPError):
+            _MODULE._promote(api.sha, scheduled_api, checkout_version_code=None)
+
+        api.runs['android-build.yml']['event'] = 'push'
+        with self.assertRaises(HTTPError):
+            _MODULE._promote(api.sha, scheduled_api, checkout_version_code=110)
+
+    def test_workflow_passes_event_name_to_candidate_verifier(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/android-build.yml').read_text('utf-8')
+        self.assertIn('EVENT_NAME: ${{ github.event_name }}', workflow)
+        self.assertIn('--event "$EVENT_NAME"', workflow)

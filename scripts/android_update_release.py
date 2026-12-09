@@ -164,28 +164,34 @@ def _check_published_history(meta, api):
         page += 1
 
 
+def _read_reserved_digest(code, api):
+    tag = f"android-apk-digest-v{code}"
+    ref_path = f"/git/ref/tags/{tag}"
+    try:
+        ref = api(ref_path)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    target = ref.get('object', {}) if isinstance(ref, dict) else {}
+    if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', str(target.get('sha', ''))):
+        raise ValueError(f"invalid APK digest ref for versionCode {code}")
+    record = api('/git/tags/' + target['sha'])
+    if not isinstance(record, dict) or record.get('tag') != tag:
+        raise ValueError(f"invalid APK digest record for versionCode {code}")
+    digest = (record.get('message') or '').strip()
+    if not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError(f"invalid APK digest record for versionCode {code}")
+    return tag, digest
+
+
 def _reserve_version(meta, api):
     """Only the first APK may claim this code. Parallel publishers reread the winner."""
     code = meta['versionCode']
     tag = f"android-apk-digest-v{code}"
-    ref_path = f"/git/ref/tags/{tag}"
-
-    def verify(ref):
-        target = ref['object']
-        if target['type'] != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target['sha']):
-            raise ValueError(f"invalid APK digest ref for versionCode {code}")
-        record = api('/git/tags/' + target['sha'])
-        if record['tag'] != tag:
-            raise ValueError(f"invalid APK digest record for versionCode {code}")
-        _check_digest(code, meta['sha256'], record['message'].strip(), tag)
-
-    try:
-        ref = api(ref_path)
-    except HTTPError as error:
-        if error.code != 404:
-            raise
-    else:
-        verify(ref)
+    existing = _read_reserved_digest(code, api)
+    if existing is not None:
+        _check_digest(code, meta['sha256'], existing[1], existing[0])
         return
     _check_published_history(meta, api)
     obj = api('/git/tags', method='POST', data=dict(tag=tag, message=meta['sha256'],
@@ -195,17 +201,22 @@ def _reserve_version(meta, api):
     except HTTPError as error:
         if error.code not in (409, 422):
             raise
-        verify(api(ref_path))
+        reread = _read_reserved_digest(code, api)
+        if reread is None:
+            raise ValueError(f"invalid APK digest ref for versionCode {code}")
+        _check_digest(code, meta['sha256'], reread[1], reread[0])
 
 
-def _candidate_distributable(meta, api=_api):
+def _candidate_distributable(meta, api=_api, event=None):
     if meta['versionCode'] in HELD_VERSION_CODES:
+        return False
+    if event == 'schedule' and _read_reserved_digest(meta['versionCode'], api) is not None:
         return False
     _reserve_version(meta, api)
     return True
 
 
-def _promote(sha, api=_api):
+def _promote(sha, api=_api, checkout_version_code=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full SHA required")
     runs = _green_runs(sha, api)
@@ -217,7 +228,14 @@ def _promote(sha, api=_api):
         raise ValueError("target is not an ancestor of main")
     number = runs["android-build.yml"]["run_number"]
     attempt = runs["android-build.yml"].get("run_attempt", 1)
-    candidate = api("/releases/tags/" + _candidate_tag(number, attempt))
+    try:
+        candidate = api("/releases/tags/" + _candidate_tag(number, attempt))
+    except HTTPError as error:
+        if (error.code == 404 and runs["android-build.yml"].get("event") == "schedule"
+                and type(checkout_version_code) is int and checkout_version_code >= 1
+                and _read_reserved_digest(checkout_version_code, api) is not None):
+            return "already_stable_or_older"
+        raise
     if candidate.get("draft") or candidate.get("target_commitish") != sha:
         raise ValueError("APK candidate provenance mismatch")
     meta = json.loads(candidate["body"])
@@ -265,6 +283,7 @@ def _main():
     for option in ("apk", "aapt", "apksigner", "sha", "run-number", "output"):
         candidate.add_argument("--" + option, required=True)
     candidate.add_argument("--run-attempt", type=int, default=1)
+    candidate.add_argument("--event", default="")
     candidate.add_argument("--github-output", type=Path)
     promote = sub.add_parser("promote")
     promote.add_argument("--sha", required=True)
@@ -272,11 +291,14 @@ def _main():
     if args.command == "candidate":
         meta = _candidate(Path(args.apk), args.aapt, args.apksigner, args.sha, args.run_number, args.run_attempt)
         if args.github_output:
-            publish = _candidate_distributable(meta)
+            publish = _candidate_distributable(meta, event=args.event)
             with args.github_output.open('a', encoding='utf-8') as output:
                 print('publish=' + str(publish).lower(), file=output)
             if not publish:
-                print(f"Distribution held for versionCode {meta['versionCode']}")
+                if meta['versionCode'] in HELD_VERSION_CODES:
+                    print(f"Distribution held for versionCode {meta['versionCode']}")
+                else:
+                    print(f"Scheduled health check passed for already-published versionCode {meta['versionCode']}; skipping duplicate release")
                 return
         else:
             # A metadata-only invocation reads prior release evidence without creating a tag.
@@ -291,10 +313,11 @@ def _main():
         codes = re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle.read_text('utf-8'), re.M)
         if len(codes) != 1:
             raise ValueError('cannot identify checkout Android versionCode')
-        if int(codes[0]) in HELD_VERSION_CODES:
+        code = int(codes[0])
+        if code in HELD_VERSION_CODES:
             print('distribution_held')
             return
-        print(_promote(args.sha))
+        print(_promote(args.sha, checkout_version_code=code))
 
 
 if __name__ == "__main__":

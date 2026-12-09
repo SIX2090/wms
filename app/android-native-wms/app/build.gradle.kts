@@ -82,8 +82,9 @@ android {
         //           （底栏 Tab 仅淡入、其余微滑动）；「我的」页队列状态仅待同步/失败时占位；骨架屏微光尊重
         //           系统「减少动态效果」。
         // 3.9.85(109)→3.9.86(110)：递增 versionCode 解除 android-apk-digest-v109 哈希占位冲突，保持 Android APK Build 与 Windows Portable Release 全绿。
-        versionCode = 110
-        versionName = "3.9.86"
+        // 3.9.86(110)→3.9.87(111)：BUG-2026-12-09-008 区分 schedule 定时体检与新版本发布，根治已占位版本定时复检必报 SHA-256 冲突并递增发布新包。
+        versionCode = 111
+        versionName = "3.9.87"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

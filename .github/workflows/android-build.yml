@@ -132,13 +132,15 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
         run: >-
           python scripts/android_update_release.py candidate
           --apk app/android-native-wms/app/build/outputs/apk/release/app-release.apk
           --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt"
           --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
           --sha "$TARGET_SHA" --run-number "$RUN_NUMBER" --run-attempt "$RUN_ATTEMPT"
-          --output android-update-candidate.json --github-output "$GITHUB_OUTPUT"
+          --event "$EVENT_NAME" --output android-update-candidate.json
+          --github-output "$GITHUB_OUTPUT"
 
       - name: Upload APK
         if: steps.candidate.outputs.publish == 'true'
