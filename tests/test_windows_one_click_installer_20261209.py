@@ -59,6 +59,10 @@ def test_desktop_launcher_contracts_and_security():
     assert "一键备份数据" in src
     assert "WMSWarehouseLauncher" in src
     assert "--minimized" in src
+    # 冷启动动态进度条与实时耗时提示
+    assert "ProgressBarStyle.Marquee" in src
+    assert "正在安全校验并启动服务" in src
+    assert "正在启动服务，请稍候..." in src
 
 
 def test_inno_setup_installer_chinese_wizard_and_data_safety():

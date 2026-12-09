@@ -681,6 +681,7 @@ namespace WmsDesktopLauncher
         private readonly bool _startMinimized;
         private readonly Label _statusDot;
         private readonly Label _statusText;
+        private readonly ProgressBar _startupProgress;
         private readonly Label _localUrlValue;
         private readonly Label _lanUrlValue;
         private readonly Button _openBrowserBtn;
@@ -737,11 +738,18 @@ namespace WmsDesktopLauncher
             header.Controls.Add(_statusDot);
 
             _statusText = new Label();
-            _statusText.Text = "正在启动服务，请稍候...";
+            _statusText.Text = "正在安全校验并启动服务（约需 5-15 秒，请稍候）...";
             _statusText.ForeColor = Color.FromArgb(64, 78, 92);
             _statusText.AutoSize = true;
             _statusText.Location = new Point(40, 41);
             header.Controls.Add(_statusText);
+
+            _startupProgress = new ProgressBar();
+            _startupProgress.Style = ProgressBarStyle.Marquee;
+            _startupProgress.MarqueeAnimationSpeed = 28;
+            _startupProgress.Bounds = new Rectangle(0, 64, 464, 4);
+            _startupProgress.Visible = true;
+            header.Controls.Add(_startupProgress);
 
             Label localLabel = new Label();
             localLabel.Text = "本机登录地址：";
@@ -779,14 +787,14 @@ namespace WmsDesktopLauncher
             Controls.Add(accountHint);
 
             _openBrowserBtn = new Button();
-            _openBrowserBtn.Text = "打开系统（浏览器）";
+            _openBrowserBtn.Text = "正在启动服务，请稍候...";
             _openBrowserBtn.BackColor = Color.FromArgb(13, 110, 253);
             _openBrowserBtn.ForeColor = Color.White;
             _openBrowserBtn.FlatStyle = FlatStyle.Flat;
             _openBrowserBtn.FlatAppearance.BorderSize = 0;
             _openBrowserBtn.Enabled = false;
             _openBrowserBtn.Bounds = new Rectangle(24, 200, 202, 38);
-            _openBrowserBtn.Click += delegate { LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl); };
+            _openBrowserBtn.Click += OnOpenBrowserClick;
             Controls.Add(_openBrowserBtn);
 
             _mobileQrBtn = new Button();
@@ -850,6 +858,26 @@ namespace WmsDesktopLauncher
                 Hide();
             }
             BeginStartServer();
+        }
+
+        private void OnOpenBrowserClick(object sender, EventArgs e)
+        {
+            _openBrowserBtn.Enabled = false;
+            _openBrowserBtn.Text = "正在打开浏览器...";
+            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+            System.Windows.Forms.Timer restoreTimer = new System.Windows.Forms.Timer();
+            restoreTimer.Interval = 2000;
+            restoreTimer.Tick += delegate
+            {
+                restoreTimer.Stop();
+                restoreTimer.Dispose();
+                if (!IsDisposed && !_stopping)
+                {
+                    _openBrowserBtn.Text = "打开系统（浏览器）";
+                    _openBrowserBtn.Enabled = true;
+                }
+            };
+            restoreTimer.Start();
         }
 
         private void OnAutoStartChanged(object sender, EventArgs e)
@@ -1075,15 +1103,22 @@ namespace WmsDesktopLauncher
 
         private void UpdateStatus(Color dotColor, string text, bool ready)
         {
+            UpdateStatus(dotColor, text, ready, false);
+        }
+
+        private void UpdateStatus(Color dotColor, string text, bool ready, bool starting)
+        {
             if (InvokeRequired)
             {
-                BeginInvoke(new Action(delegate() { UpdateStatus(dotColor, text, ready); }));
+                BeginInvoke(new Action(delegate() { UpdateStatus(dotColor, text, ready, starting); }));
                 return;
             }
             _statusDot.ForeColor = dotColor;
             _statusText.Text = text;
+            _startupProgress.Visible = starting;
             _openBrowserBtn.Enabled = ready;
-            _trayIcon.Text = ready ? "WMS仓库管理系统（运行中）" : "WMS仓库管理系统";
+            _openBrowserBtn.Text = starting ? "正在启动服务，请稍候..." : "打开系统（浏览器）";
+            _trayIcon.Text = ready ? "WMS仓库管理系统（运行中）" : (starting ? "WMS仓库管理系统（启动中）" : "WMS仓库管理系统");
         }
 
         private void AppendLog(string line)
@@ -1187,7 +1222,8 @@ namespace WmsDesktopLauncher
                 proc.BeginErrorReadLine();
                 _serverProcess = proc;
 
-                DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+                DateTime startedAt = DateTime.UtcNow;
+                DateTime deadline = startedAt.AddSeconds(60);
                 while (DateTime.UtcNow < deadline)
                 {
                     if (_stopping)
@@ -1200,6 +1236,11 @@ namespace WmsDesktopLauncher
                         ShowStartupFailure("WMS 服务未能正常启动（退出代码 " + proc.ExitCode + "）。\n\n最近日志：\n" + GetRecentLogTail());
                         return;
                     }
+                    int elapsedSec = Math.Max(1, (int)(DateTime.UtcNow - startedAt).TotalSeconds);
+                    string progressMsg = elapsedSec < 5
+                        ? "正在安全校验并启动服务（已用 " + elapsedSec + " 秒，约需 5-15 秒）..."
+                        : "正在加载数据库与服务引擎（已用 " + elapsedSec + " 秒，就绪后自动打开）...";
+                    UpdateStatus(Color.FromArgb(13, 110, 253), progressMsg, false, true);
                     if (LauncherHelpers.ProbeLoginEndpoint(1200) == EndpointProbeState.WmsReady)
                     {
                         UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（端口 8080 已就绪）", true);
