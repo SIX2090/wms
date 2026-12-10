@@ -359,6 +359,9 @@ private fun InOutSummaryCell(
         )
         Text(
             label,
+            modifier = Modifier.fillMaxWidth(),
+            softWrap = true,
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
