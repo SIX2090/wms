@@ -514,6 +514,7 @@ def test_sales_acceptance_return_review_and_cross_warehouse_period(sales_fix_env
     warehouse = _login(ids, 'warehouse')
     with app_module.app.app_context():
         app_module.set_system_setting('price_dimension_enabled', '1')
+        db.session.commit()
     sale = sales.post('/sales/add', json={
         'date': '2026-11-20', 'customer_id': ids['cus_a'], 'warehouse_id': ids['wh_a'],
         'items': [{'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13}],
@@ -638,6 +639,7 @@ def test_sales_execution_currency_page_and_exports(sales_fix_env):
 
     with app_module.app.app_context():
         app_module.set_system_setting('price_dimension_enabled', '0')
+        db.session.commit()
     export = client.get(f'/sales/execution_report/export{scope}')
     workbook = openpyxl.load_workbook(io.BytesIO(export.data), data_only=True)
     headers = next(workbook.active.values)
