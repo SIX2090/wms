@@ -530,6 +530,13 @@ def register_mrp_routes(app):
         if not demands:
             return api_error('当前所选范围内无有效未满足需求数量，无需生成算料批次', 400)
 
+        from services.project_bom_supply import project_mrp_scope
+
+        scope = project_mrp_scope(source_meta.get('sales_order_ids', []), source_meta.get('work_order_ids', []))
+        if scope:
+            return jsonify(status='error', msg='此范围包含工程 BOM，请从合同工程 BOM 统一核算缺料',
+                           url=url_for('project_bom_page', id=scope.contract_id)), 409
+
         # 1. 现存数量：指定仓库走多仓精准统计，全仓用 Material.stock
         if target_wh is not None:
             stock_map = {int(k): float(v or 0) for k, v in get_warehouse_stock_quantities(target_wh).items()}
@@ -830,6 +837,20 @@ def register_mrp_routes(app):
         )
         if not locked:
             return api_error('算料批次状态已变化或正在被并发下推，请刷新后重试', 409)
+
+        from services.project_bom_supply import project_mrp_scope
+
+        try:
+            source = json.loads(run.source_ids_json or '{}')
+        except (TypeError, ValueError):
+            source = {}
+        if not isinstance(source, dict):
+            source = {}
+        scope = project_mrp_scope(source.get('sales_order_ids', []), source.get('work_order_ids', []))
+        if scope:
+            db.session.rollback()
+            return jsonify(status='error', msg='该工程已使用工程 BOM，请按当前工程缺口生成请购',
+                           url=url_for('project_bom_page', id=scope.contract_id)), 409
 
         urgency = (req.urgency or 'normal').strip() or 'normal'
         if urgency not in {'normal', 'urgent', 'emergency'}:

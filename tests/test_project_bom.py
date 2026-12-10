@@ -123,3 +123,103 @@ def test_save_project_bom_revision(project):
         connection.commit()
         assert apply_schema_upgrade(connection, db.metadata)
         assert plan_schema_upgrade(connection, db.metadata) == {'statements': [], 'blocked': []}
+
+def test_project_work_order_contract():
+    from types import SimpleNamespace
+    from services.project_bom_supply import project_work_order_contract
+
+    line = SimpleNamespace(contract_id=7, sales_order=None)
+    order = SimpleNamespace(contract_id=3)
+    assert project_work_order_contract(SimpleNamespace(source_sales_order_item=line, source_sales_order=order)) == 7
+    assert project_work_order_contract(SimpleNamespace(source_sales_order_item=None, source_sales_order=order)) == 3
+
+
+def test_project_issue_quantities(project):
+    from services.project_bom_supply import project_issue_quantities
+
+    contract, user = project
+    first = _save(contract, user, None, [_line('A', 100)])
+    material = models.Material.query.filter_by(code='A').one()
+    req = models.ProductionRequisition(req_no='PROJECT-REQ', warehouse='甲仓', status='completed',
+                                       project_bom_revision_id=first.id)
+    db.session.add(req)
+    db.session.flush()
+    db.session.add(models.StockTransaction(material_id=material.id, quantity=-60,
+                                           transaction_type='out', reference_type='requisition', reference_id=req.id))
+    db.session.commit()
+    second = _save(contract, user, first, [_line('A', 50)])
+    usage = project_issue_quantities(second)[material.id]
+    assert usage['surplus'] == 10 and usage['available_to_issue'] == 0
+    receipt = models.InOrder(order_no='PROJECT-RET', warehouse='甲仓', status='completed',
+                             business_type='其他入库', source_project_requisition_id=req.id)
+    db.session.add(receipt)
+    db.session.flush()
+    db.session.add(models.StockTransaction(material_id=material.id, quantity=10,
+                                           transaction_type='in', reference_type='in_order', reference_id=receipt.id))
+    db.session.commit()
+    assert project_issue_quantities(second)[material.id]['net'] == 50
+
+
+def test_calculate_project_shortages(project, monkeypatch):
+    from datetime import date
+    from types import SimpleNamespace
+    from services import project_bom_supply as supply
+
+    contract, user = project
+    material = models.Material.query.filter_by(code='A').one()
+    mid = material.id
+    first = _save(contract, user, None, [_line('A', 100)])
+    second = _save(contract, user, first, [_line('A', 108)])
+    stock = {mid: 25}
+    covered = {mid: dict(unordered=5, inbound=10, received=0, other_supply=0)}
+    monkeypatch.setitem(sys.modules, 'app', SimpleNamespace(
+        get_committed_quantities=lambda _: {},
+        get_warehouse_stock_quantities_for_materials=lambda _, **kw: stock,
+    ))
+    monkeypatch.setattr(supply, '_net_issued', lambda _: ({mid: 60}, {}))
+    monkeypatch.setattr(supply, '_purchase_coverage', lambda *args: covered)
+    warehouse = SimpleNamespace(id=1)
+    assert supply.calculate_project_shortages(first, warehouse, date.today())[mid]['requestable'] == 0
+    assert supply.calculate_project_shortages(second, warehouse, date.today())[mid]['requestable'] == 8
+    stock[mid] = 35
+    covered[mid].update(inbound=0, received=10)
+    assert supply.calculate_project_shortages(second, warehouse, date.today())[mid]['requestable'] == 8
+
+
+def test_project_requested_quantities():
+    from types import SimpleNamespace
+    from services.project_bom_supply import project_requested_quantities
+
+    row = SimpleNamespace(material_id=3, quantity=2)
+    assert project_requested_quantities([row], {3: {'requestable': 2}}, field='requestable') == {3: 2}
+    with pytest.raises(ValueError):
+        project_requested_quantities([row, row], {3: {'requestable': 20}}, field='requestable')
+    with pytest.raises(ValueError):
+        project_requested_quantities([row], {3: {'requestable': 1}}, field='requestable')
+
+
+def test_validate_project_requisition(project):
+    from services.project_bom_supply import validate_project_requisition
+
+    contract, user = project
+    old = _save(contract, user, None, [_line('A', 100)])
+    req = models.ProductionRequisition(req_no='DRAFT', warehouse='甲仓', project_bom_revision_id=old.id)
+    db.session.add(req)
+    db.session.commit()
+    _save(contract, user, old, [_line('A', 95)])
+    assert '已更新' in validate_project_requisition(req)
+
+
+def test_project_mrp_scope(project):
+    from services.project_bom_supply import project_mrp_scope
+
+    contract, user = project
+    _save(contract, user, None, [_line('A', 100)])
+    customer = models.Customer(code='MRP-CLIENT', name='客户')
+    db.session.add(customer)
+    db.session.flush()
+    order = models.SalesOrder(order_no='MRP-SALES', contract_id=contract.id, warehouse='甲仓', customer_id=customer.id)
+    db.session.add(order)
+    db.session.commit()
+    assert project_mrp_scope([order.id], []).contract_id == contract.id
+    assert project_mrp_scope([], []) is None

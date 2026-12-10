@@ -119,6 +119,15 @@ def complete_requisition_in_tx(
                         item.quantity = updates[item.id]
                 db.session.flush()
 
+        project_revision_id = getattr(requisition, 'project_bom_revision_id', None)
+        if project_revision_id:
+            from services.project_bom_supply import validate_project_requisition
+
+            project_error = validate_project_requisition(requisition)
+            if project_error:
+                db.session.rollback()
+                return False, {}, project_error, 409
+
         if getattr(requisition, 'work_order_id', None):
             from services.work_order_sync import (
                 check_work_order_allows_execution_change,
@@ -133,7 +142,9 @@ def complete_requisition_in_tx(
                 db.session.rollback()
                 return False, {}, wo_msg, 400
 
-            over_ok, is_over, over_msg = check_work_order_requisition_over_issue(requisition)
+            over_ok, is_over, over_msg = (True, False, '') if project_revision_id else (
+                check_work_order_requisition_over_issue(requisition)
+            )
             if not over_ok:
                 db.session.rollback()
                 return False, {}, over_msg, 400

@@ -174,6 +174,7 @@ class InOrder(db.Model):
     source_sales_order_id = db.Column(db.Integer, db.ForeignKey('sales_order.id'))
     source_sales_order_no = db.Column(db.String(50))  # 冗余销售订单号（原单变更后历史单据不变）
     source_work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=True)
+    source_project_requisition_id = db.Column(db.Integer, db.ForeignKey('production_requisition.id'), index=True)
     work_order_in_kind = db.Column(db.String(20), nullable=True)  # completion / production_return
     auto_push_requisition = db.Column(db.Boolean, nullable=False, default=False)
     remark = db.Column(db.String(200))  # Remark
@@ -594,6 +595,7 @@ class ProductionRequisition(db.Model):
     req_no = db.Column(db.String(50), unique=True, nullable=False)  # Requisition order number
     date = db.Column(db.Date, default=date.today)  # Requisition date
     bom_id = db.Column(db.Integer, db.ForeignKey('bom.id'))  # BOM ID
+    project_bom_revision_id = db.Column(db.Integer, db.ForeignKey('project_bom_revision.id'), index=True)
     work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=True)  # 关联生产工单
     production_order = db.Column(db.String(50))  # Production
     requisition_kind = db.Column(db.String(20), nullable=True, default='standard')  # standard / supplement
@@ -857,6 +859,8 @@ class PurchaseRequestItem(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     purchase_request_id = db.Column(db.Integer, db.ForeignKey('purchase_request.id'), nullable=False)  # Purchase request ID
+    project_bom_revision_id = db.Column(db.Integer, db.ForeignKey('project_bom_revision.id'), index=True)
+    project_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'))  # Material ID
     material_name = db.Column(db.String(100))  # Name
     material_code = db.Column(db.String(50))  # Code

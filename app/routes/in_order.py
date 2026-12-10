@@ -2715,7 +2715,8 @@ def register_in_order_routes(app):
                 if not ret_ok:
                     db.session.rollback()
                     return api_error(ret_msg)
-            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+            if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
                 from services.work_order_sync import check_work_order_return_remaining
                 wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
                 if not wo_ret_ok:
@@ -3235,7 +3236,8 @@ def register_in_order_routes(app):
                 valid, message = completed_sales_return_check(order)
                 if not valid:
                     return fail(message)
-            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+            if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
                 from services.work_order_sync import check_work_order_return_remaining
                 wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
                 if not wo_ret_ok:
@@ -3980,7 +3982,8 @@ def register_in_order_routes(app):
                     skipped.append(f'{order.order_no}({ret_msg})')
                     db.session.rollback()
                     continue
-            if getattr(order, 'source_work_order_id', None) or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 '):
+            if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
                 from services.work_order_sync import check_work_order_return_remaining
                 wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
                 if not wo_ret_ok:

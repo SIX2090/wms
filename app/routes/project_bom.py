@@ -89,10 +89,22 @@ def _xlsx_rows(file):
 
 # no-test:reason=覆盖由合同工程 BOM 页面和版本保存的隔离 HTTP 测试提供
 def register_project_bom_routes(app):
+    from routes.project_bom_operations import register_project_bom_operations
+
+    register_project_bom_operations(app)
+
     @app.route('/contract/<int:id>/project-bom')
     @login_required
     def project_bom_page(id):
+        from app import get_active_warehouses, location_management_enabled
+        from models.documents import WorkOrder
+        from services.project_bom_supply import project_work_order_contract
+
         contract = Contract.query.get_or_404(id)
+        issue_work_order_id = request.args.get('work_order', type=int)
+        work_order = db.session.get(WorkOrder, issue_work_order_id) if issue_work_order_id else None
+        if work_order and project_work_order_contract(work_order) != contract.id:
+            return _error('工单不属于此合同工程', 409)
         current = latest_project_bom(id)
         revision_id = request.args.get('version', type=int)
         selected = (ProjectBOMRevision.query.filter_by(id=revision_id, contract_id=id).first_or_404()
@@ -104,6 +116,8 @@ def register_project_bom_routes(app):
             'project_bom.html', contract=contract, current=current, selected=selected,
             versions=versions, items=[_project_bom_row(row) for row in selected.items] if selected else [],
             sales_changed=current and current.sales_quantities != project_sales_quantities(id),
+            warehouses=get_active_warehouses(), work_order=work_order,
+            location_enabled=location_management_enabled(),
         )
 
     @app.route('/contract/<int:id>/project-bom/preview', methods=['POST'])

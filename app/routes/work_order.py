@@ -663,9 +663,14 @@ def register_work_order_routes(app):
                 existing_child_qty,
             )
 
+        from services.project_bom import latest_project_bom
+        from services.project_bom_supply import project_work_order_contract
+
+        contract_id = project_work_order_contract(wo)
         return render_template(
             'work_order_detail.html',
             order=wo,
+            project_contract_id=contract_id if contract_id and latest_project_bom(contract_id) else None,
             progress=progress,
             material_lines=progress['lines'],
             bom_warning=bom_warning,

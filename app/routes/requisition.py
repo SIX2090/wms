@@ -114,6 +114,7 @@ def register_requisition_routes(app):
     @app.route('/requisition/<int:id>')
     @login_required
     def requisition_detail(id):
+        from flask import g
         from app import (Material, ProductionRequisition,
                          ProductionRequisitionItem, _render_requisition_form)
         from sqlalchemy.orm import joinedload, selectinload
@@ -123,6 +124,13 @@ def register_requisition_routes(app):
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit)
         ).get_or_404(id)
+        if getattr(requisition, 'project_bom_revision_id', None):
+            from models.project_bom import ProjectBOMRevision
+            from services.project_bom import latest_project_bom
+
+            saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)
+            g.project_requisition_saved = saved
+            g.project_requisition_latest = latest_project_bom(saved.contract_id) if saved else None
         return _render_requisition_form(requisition)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -719,6 +727,11 @@ def register_requisition_routes(app):
                 return api_error('该工单领料单已撤销，不能重复操作')
             requisition = locked
             has_wo_link = bool(getattr(requisition, 'work_order_id', None))
+            if getattr(requisition, 'project_bom_revision_id', None) and InOrder.query.filter_by(
+                source_project_requisition_id=requisition.id,
+            ).first():
+                db.session.rollback()
+                return api_error('请先处理原领料单的工程退料单，再反提交领料', 409)
             has_direct_return = False
             if not has_wo_link and getattr(requisition, 'req_no', None):
                 has_direct_return = (
@@ -1259,6 +1272,7 @@ def register_requisition_routes(app):
             location=(order.location or '').strip(),
             source_work_order_id=order.work_order_id,
             work_order_in_kind='production_return' if order.work_order_id else None,
+            source_project_requisition_id=order.id if order.project_bom_revision_id else None,
             purpose=purpose_text,
             remark=remark_text[:200],
             status='pending',

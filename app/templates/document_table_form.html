@@ -181,6 +181,16 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                     </div>
                 </div>
                 {% elif doc_type == 'requisition' %}
+                {% if g is defined and g.project_requisition_saved %}
+                <div class="col-12 mb-2">
+                    <a href="{{ url_for('project_bom_page', id=g.project_requisition_saved.contract_id, version=g.project_requisition_saved.id) }}">工程 BOM 版本 {{ g.project_requisition_saved.number }}</a>
+                    {% if status == 'pending' and can_save and g.project_requisition_latest and g.project_requisition_latest.id != g.project_requisition_saved.id %}
+                    <a href="{{ url_for('project_bom_page', id=g.project_requisition_saved.contract_id) }}" class="ms-2">查看新版 {{ g.project_requisition_latest.number }}</a>
+                    <button type="button" class="btn btn-sm btn-outline-warning ms-2" data-project-review="{{ url_for('review_project_requisition', id=order_id) }}" data-revision="{{ g.project_requisition_latest.id }}">已核对新版</button>
+                    <span id="projectReviewStatus" role="status"></span>
+                    {% endif %}
+                </div>
+                {% endif %}
                 {# BUG-2026-08-05-008：工单领料单仓库必填，新建时预选默认仓库 #}
                 {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID)，与后端 validate_inventory_warehouse 的 ID 优先解析对齐 #}
                 <div class="col-md-3">
@@ -417,6 +427,9 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 {% endblock %}
 
 {% block extra_js %}
+{% if doc_type == 'requisition' and g is defined and g.project_requisition_saved %}
+<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
+{% endif %}
 {% if doc_type in ['check', 'requisition'] and can_save and not readonly %}
 <script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}

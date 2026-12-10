@@ -277,6 +277,7 @@ def check_work_order_return_remaining(in_order):
     wo_id = getattr(in_order, 'source_work_order_id', None)
     kind = (getattr(in_order, 'work_order_in_kind', None) or '').strip()
     purpose = (getattr(in_order, 'purpose', None) or '').strip()
+    project_request_id = getattr(in_order, 'source_project_requisition_id', None)
 
     db.session.flush()
     current_by_mat = {}
@@ -289,7 +290,7 @@ def check_work_order_return_remaining(in_order):
         return True, ''
 
     # 分支 1：关联生产工单的退料入库（work_order_in_kind == 'production_return'）
-    if wo_id and kind == 'production_return':
+    if wo_id and kind == 'production_return' and not project_request_id:
         issued_by_mat = {}
         completed_reqs = (
             ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
@@ -334,16 +335,22 @@ def check_work_order_return_remaining(in_order):
 
     # 分支 2：由领料单直接下推的生产退料（purpose == '生产退料：原领料单 <req_no>'）
     prefix = '生产退料：原领料单 '
-    if purpose.startswith(prefix):
-        orig_req_no = purpose[len(prefix):].strip()
-        if orig_req_no:
+    if project_request_id or purpose.startswith(prefix):
+        orig_req_no = purpose[len(prefix):].strip() if purpose.startswith(prefix) else ''
+        if project_request_id or orig_req_no:
+            req_condition = (ProductionRequisition.id == project_request_id if project_request_id
+                             else ProductionRequisition.req_no == orig_req_no)
             orig_req = (
                 ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
-                .filter(ProductionRequisition.req_no == orig_req_no)
+                .filter(req_condition)
                 .populate_existing()
                 .first()
             )
+            if project_request_id and (orig_req is None or orig_req.warehouse != in_order.warehouse
+                                       or orig_req.location != in_order.location):
+                return False, '工程退料必须使用原领料单的仓库及库位'
             if orig_req is not None:
+                orig_req_no = orig_req.req_no
                 if orig_req.status != 'completed':
                     return False, f'原领料单 {orig_req_no} 未处于已完成状态，不能完成生产退料'
                 orig_issued = {}
@@ -355,7 +362,8 @@ def check_work_order_return_remaining(in_order):
                 other_returns = (
                     InOrder.query.options(selectinload(InOrder.items))
                     .filter(
-                        InOrder.purpose == purpose,
+                        InOrder.source_project_requisition_id == project_request_id if project_request_id
+                        else InOrder.purpose == purpose,
                         InOrder.status == 'completed',
                         InOrder.id != getattr(in_order, 'id', 0),
                     )

@@ -67,7 +67,45 @@
     </div>
     {% endif %}
 </div>
+{% if current and not viewing_history %}
+<section id="projectOperations" class="container-fluid py-3" data-shortage="{{ url_for('project_bom_shortage', id=contract.id) }}"
+         data-work-order="{{ work_order.id if work_order else '' }}">
+    <h2 class="h5">工程缺料和领料</h2>
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+        <div><label for="projectWarehouse" class="form-label">领料仓</label>
+            <select id="projectWarehouse" class="form-select" required>
+                <option value="">请选择仓库</option>
+                {% for wh in warehouses %}
+                <option value="{{ wh.id }}"{% if work_order and work_order.issue_warehouse_id == wh.id %} selected{% endif %}>{{ wh.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div><label for="projectDue" class="form-label">需料日期</label><input class="form-control" id="projectDue" type="date" value="{{ (work_order.planned_start_date or work_order.planned_end_date or '') if work_order else '' }}"></div>
+        {% if location_enabled %}<div><label for="projectLocation" class="form-label">发料库位</label><input class="form-control" id="projectLocation" maxlength="50"></div>{% endif %}
+        <button id="projectCalculate" type="button" class="btn btn-outline-primary">核算缺料</button>
+    </div>
+    <div class="table-responsive mt-3">
+        <table class="table table-sm">
+            <thead><tr><th>选</th><th>物料</th><th>需求</th><th>已领</th><th>已退</th><th>本仓可用</th><th>请购未转</th><th>有效在途</th><th>其他待到</th><th>已收</th><th>缺口</th><th>可请购</th><th>可领</th><th>多领</th><th>本次数量</th></tr></thead>
+            <tbody id="projectQuantities"></tbody>
+        </table>
+    </div>
+    {% if contract.status == 'active' %}
+    <div class="d-flex gap-2">
+        {% if current_user.role in ('admin', 'production', 'purchase', 'warehouse') %}
+        <button type="button" class="btn btn-outline-primary" data-project-draft="{{ url_for('create_project_purchase_request', id=contract.id) }}">生成采购申请草稿</button>
+        {% endif %}
+        {% if current_user.role in ('admin', 'production', 'warehouse') %}
+        <button type="button" class="btn btn-outline-primary" data-project-draft="{{ url_for('create_project_requisition', id=contract.id) }}">按工程 BOM 领料</button>
+        {% endif %}
+    </div>
+    {% endif %}
+    <div class="my-2" id="projectDocuments" aria-label="相关采购单据"></div>
+    <p class="mt-2" role="status" id="projectOperationStatus"></p>
+</section>
+{% endif %}
 {% endblock %}
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/pages/project-bom.js', v=config.STATIC_VERSION) }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
 {% endblock %}

@@ -1,0 +1,234 @@
+"""Purchase and requisition entry points for the effective project material list."""
+from datetime import date
+
+from flask import jsonify, request, url_for
+from flask_login import current_user, login_required
+from pydantic import BaseModel, Field, PositiveInt
+
+from db import db
+from models.documents import (
+    ProductionRequisition, ProductionRequisitionItem, PurchaseRequest, PurchaseRequestItem, PurchaseOrder,
+    PurchaseOrderItem, WorkOrder,
+)
+from models.master_data import Contract, Material
+from models.project_bom import ProjectBOMRevision
+from services.document_stock_audit import stage_order_audit
+from services.project_bom import latest_project_bom
+from services.project_bom_supply import (
+    calculate_project_shortages, project_issue_quantities, project_requested_quantities,
+    project_work_order_contract,
+)
+from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
+from utils import require_role
+
+
+class MaterialQuantity(BaseModel):
+    material_id: PositiveInt
+    quantity: float = Field(gt=0, le=999999999, allow_inf_nan=False)
+
+
+class ProjectDocumentInput(BaseModel):
+    revision_id: PositiveInt
+    warehouse_id: PositiveInt
+    expected_date: date | None = None
+    work_order_id: PositiveInt | None = None
+    location: str = Field(default='', max_length=50)
+    items: list[MaterialQuantity] = Field(min_length=1)
+
+
+class ProjectReviewInput(BaseModel):
+    revision_id: PositiveInt
+
+
+def _error(message, status=400):
+    return jsonify(status='error', msg=message), status
+
+
+def _project_document_context(contract_id, payload):
+    from app import _acquire_order_write_lock, validate_inventory_warehouse
+
+    contract, locked = _acquire_order_write_lock(Contract, contract_id, 'active')
+    if not locked:
+        raise ValueError('合同工程未启用或正在修改')
+    revision = latest_project_bom(contract.id)
+    if not revision or revision.id != payload.revision_id:
+        raise ValueError('工程 BOM 已更新，请重新核对')
+    warehouse, error = validate_inventory_warehouse(None, payload.warehouse_id)
+    if error:
+        raise ValueError(error)
+    work_order = db.session.get(WorkOrder, payload.work_order_id) if payload.work_order_id else None
+    if payload.work_order_id and (
+        work_order is None or project_work_order_contract(work_order) != contract.id
+        or work_order.issue_warehouse_id != warehouse.id
+        or work_order.status not in ('released', 'in_progress')
+    ):
+        raise ValueError('工单的合同工程、状态或领料仓与当前操作不一致')
+    return contract, revision, warehouse, work_order
+
+
+def _purchase_items(order, revision, contract, warehouse, selected):
+    from utils import round_money_product, round_to_2_decimals
+
+    materials = {entry.material_id: entry for entry in revision.items}
+    for material_id, quantity in selected.items():
+        row = materials[material_id]
+        material = db.session.get(Material, material_id)
+        if not material or material.status != 'active' or material.unit_id != row.unit_id:
+            raise ValueError(f'{row.code} 已停用或库存单位已变更，请更新工程 BOM')
+        price = round_to_2_decimals(material.price or 0)
+        amount = round_money_product(quantity, price)
+        db.session.add(PurchaseRequestItem(
+            purchase_request_id=order.id, project_bom_revision_id=revision.id,
+            project_warehouse_id=warehouse.id, material_id=material_id, material_code=row.code,
+            material_name=row.name, spec=row.spec, unit_id=row.unit_id, quantity=quantity,
+            estimated_price=price, estimated_amount=amount, supplier_id=material.supplier_id,
+            contract_no=contract.contract_no, project_name=contract.project_name,
+        ))
+        order.total_amount += amount
+    order.total_amount = round_to_2_decimals(order.total_amount)
+
+
+# no-test:reason=请购和领料入口由真实 HTTP 业务回归覆盖
+def register_project_bom_operations(app):
+    @app.route('/contract/<int:id>/project-bom/shortage')
+    @login_required
+    def project_bom_shortage(id):
+        from app import validate_inventory_warehouse
+
+        contract = Contract.query.get_or_404(id)
+        revision = latest_project_bom(contract.id)
+        if not revision:
+            return _error('请先保存工程 BOM')
+        warehouse, error = validate_inventory_warehouse(None, request.args.get('warehouse_id', type=int))
+        if error:
+            return _error(error)
+        try:
+            due = date.fromisoformat(request.args.get('expected_date') or date.today().isoformat())
+        except ValueError:
+            return _error('需料日期无效')
+        balances = calculate_project_shortages(revision, warehouse, due)
+        materials = Material.query.filter(Material.id.in_(balances)).order_by(Material.code).all()
+        request_query = PurchaseRequest.query.join(PurchaseRequestItem).join(
+            ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
+        ).filter(ProjectBOMRevision.contract_id == id)
+        purchases = PurchaseOrder.query.join(PurchaseOrderItem).join(
+            PurchaseRequestItem, PurchaseRequestItem.id == PurchaseOrderItem.purchase_request_item_id,
+        ).join(
+            ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
+        ).filter(ProjectBOMRevision.contract_id == id)
+        documents = [dict(number=doc.request_no, status=doc.status, url=url_for('purchase_request_detail', id=doc.id))
+                     for doc in request_query.order_by(PurchaseRequest.id.desc()).limit(30).all()]
+        documents += [dict(number=doc.order_no, status=doc.status, url=url_for('purchase_order_detail', id=doc.id))
+                      for doc in purchases.order_by(PurchaseOrder.id.desc()).limit(30).all()]
+        return jsonify(status='success', revision_id=revision.id, version=revision.number, documents=documents,
+                       rows=[dict(material_id=row.id, code=row.code, name=row.name, **balances[row.id])
+                             for row in materials])
+
+    @app.route('/contract/<int:id>/project-bom/purchase-request', methods=['POST'])
+    @require_role('production', 'purchase', 'warehouse')
+    @login_required
+    @web_document_command_idempotent
+    def create_project_purchase_request(id):
+        from app import generate_order_no
+        from pydantic import ValidationError
+
+        try:
+            payload = ProjectDocumentInput.model_validate(request.get_json(silent=True) or {})
+            contract, revision, warehouse, _ = _project_document_context(id, payload)
+            balances = calculate_project_shortages(revision, warehouse, payload.expected_date or date.today())
+            selected = project_requested_quantities(payload.items, balances, field='requestable')
+            order = PurchaseRequest(
+                request_no=generate_order_no('PR'), applicant=current_user.username, status='pending',
+                expected_date=payload.expected_date, operator_id=current_user.id, total_amount=0,
+                reason=f'{contract.contract_no} {contract.project_name} 工程 BOM 版本 {revision.number}',
+            )
+            db.session.add(order)
+            db.session.flush()
+            _purchase_items(order, revision, contract, warehouse, selected)
+        except (ValidationError, ValueError) as error:
+            db.session.rollback()
+            return _error(str(error), 409)
+        stage_order_audit('create_project_purchase_request', order, target_name=order.request_no,
+                          new={'contract_id': id, 'revision_id': revision.id, 'warehouse': warehouse.name,
+                               'materials': selected})
+        result = dict(status='success', id=order.id, order_no=order.request_no, msg='已生成工程采购申请草稿',
+                      url=url_for('purchase_request_detail', id=order.id))
+        stage_document_response(result)
+        db.session.commit()
+        return jsonify(result)
+
+    @app.route('/contract/<int:id>/project-bom/requisition', methods=['POST'])
+    @require_role('production', 'warehouse')
+    @login_required
+    @web_document_command_idempotent
+    def create_project_requisition(id):
+        from app import generate_order_no, location_management_enabled
+        from pydantic import ValidationError
+
+        try:
+            payload = ProjectDocumentInput.model_validate(request.get_json(silent=True) or {})
+            contract, revision, warehouse, work_order = _project_document_context(id, payload)
+            if location_management_enabled() and not payload.location.strip():
+                raise ValueError('库位管理已启用，请填写发料库位')
+            selected = project_requested_quantities(payload.items, project_issue_quantities(revision),
+                                                    field='available_to_issue')
+            order = ProductionRequisition(
+                req_no=generate_order_no('REQ'), status='pending', warehouse=warehouse.name,
+                location=payload.location.strip(), operator_id=current_user.id,
+                project_bom_revision_id=revision.id, work_order_id=work_order.id if work_order else None,
+                production_order=work_order.work_order_no if work_order else None,
+                purpose=f'{contract.contract_no} {contract.project_name} 工程领料',
+            )
+            db.session.add(order)
+            db.session.flush()
+            material_by_id = {row.id: row for row in Material.query.filter(Material.id.in_(selected)).all()}
+            for row in revision.items:
+                if row.material_id not in selected:
+                    continue
+                material = material_by_id.get(row.material_id)
+                if not material or material.status != 'active' or material.unit_id != row.unit_id:
+                    raise ValueError(f'{row.code} 已停用或库存单位已变更，请更新工程 BOM')
+                db.session.add(ProductionRequisitionItem(
+                    requisition_id=order.id, material_id=row.material_id, unit_id=row.unit_id,
+                    quantity=selected[row.material_id],
+                ))
+        except (ValidationError, ValueError) as error:
+            db.session.rollback()
+            return _error(str(error), 409)
+        stage_order_audit('create_project_requisition', order, target_name=order.req_no,
+                          new={'contract_id': id, 'revision_id': revision.id, 'warehouse': warehouse.name,
+                               'materials': selected})
+        result = dict(status='success', id=order.id, order_no=order.req_no, msg='已生成工程领料草稿',
+                      url=url_for('requisition_detail', id=order.id))
+        stage_document_response(result)
+        db.session.commit()
+        return jsonify(result)
+
+    @app.route('/requisition/<int:id>/project-bom/review', methods=['POST'])
+    @require_role('production', 'warehouse')
+    @login_required
+    @web_document_command_idempotent
+    def review_project_requisition(id):
+        from app import _acquire_order_write_lock
+        from pydantic import ValidationError
+
+        try:
+            payload = ProjectReviewInput.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as error:
+            return _error(str(error))
+        requisition, locked = _acquire_order_write_lock(ProductionRequisition, id, 'pending')
+        if not locked or not requisition.project_bom_revision_id:
+            return _error('领料单状态已变化或缺少工程 BOM', 409)
+        saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)
+        contract = Contract.query.filter_by(id=saved.contract_id).with_for_update().first() if saved else None
+        latest = latest_project_bom(contract.id) if contract and contract.status == 'active' else None
+        if not latest or latest.id != payload.revision_id:
+            db.session.rollback()
+            return _error('工程 BOM 版本已变化，请重新核对', 409)
+        requisition.project_bom_revision_id = latest.id
+        stage_order_audit('review_project_bom', requisition, target_name=requisition.req_no,
+                          old={'version': saved.number}, new={'version': latest.number})
+        result = dict(status='success', msg='已核对当前工程 BOM，用料数量保持原填写值')
+        stage_document_response(result)
+        db.session.commit()
+        return jsonify(result)
