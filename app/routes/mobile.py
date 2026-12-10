@@ -1338,6 +1338,13 @@ def register_mobile_routes(app):
                     if not wo_ret_ok:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': wo_ret_msg}), 400
+                if getattr(order, 'source_work_order_id', None):
+                    from services.work_order_sync import check_work_order_finished_receipt
+
+                    finish_error = check_work_order_finished_receipt(order)
+                    if finish_error:
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'success': False, 'msg': finish_error}), 400
                 last_movement_id = db.session.query(db.func.max(StockTransaction.id)).filter(
                     StockTransaction.reference_type == 'in_order', StockTransaction.reference_id == order.id,
                 ).scalar() or 0

@@ -34580,7 +34580,14 @@ def _build_requisition_report(filters):
     return columns, rows, summary
 
 
-def _requisition_return_map(req_nos, filters, kw_clause=None):
+def _requisition_no_from_return_purpose(purpose):
+    prefix = '生产退料：原领料单 '
+    text = (purpose or '').strip()
+    rest = text[len(prefix):].strip() if text.startswith(prefix) else ''
+    return rest.split()[0].split('/')[0].strip() if rest else ''
+
+
+def _requisition_return_map(req_nos, filters, kw_clause=None, *, scopes=None, scoped_returns=None):
     """按精确领料单号前缀匹配汇总已完成「生产退料」入库数量（防 REQ-1 误吞 REQ-10）。"""
     clean_nos = {no.strip() for no in (req_nos or ()) if no and no.strip()}
     if not clean_nos:
@@ -34614,19 +34621,17 @@ def _requisition_return_map(req_nos, filters, kw_clause=None):
 
     by_req_no = {}
     by_material = {}
-    prefix = '生产退料：原领料单 '
     for item in items:
-        purpose = (item.in_order.purpose or '').strip()
-        if not purpose.startswith(prefix):
-            continue
-        rest = purpose[len(prefix):].strip()
-        matched_no = rest.split()[0].split('/')[0].strip() if rest else ''
+        matched_no = _requisition_no_from_return_purpose(item.in_order.purpose)
         if matched_no not in clean_nos:
             continue
         qty = _safe_float(item.quantity)
         by_req_no[matched_no] = round(by_req_no.get(matched_no, 0.0) + qty, 4)
         mat = item.material
         if mat is not None:
+            if scoped_returns is not None:
+                key = scopes.get(matched_no), mat.id
+                scoped_returns[key] = scoped_returns.get(key, 0.0) + qty
             m_entry = by_material.setdefault(mat.id, {
                 'material_code': mat.code or '',
                 'material_name': mat.name or '',
@@ -34676,7 +34681,7 @@ def _work_order_return_totals_by_wo_id(work_order_ids, filters, kw_clause=None):
     }
 
 
-def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
+def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None, *, scopes=None, scoped_returns=None):
     """按关联生产工单 ID 汇总已完成「生产退料」入库（避免与按原领料单匹配重复累加）。"""
     clean_ids = {int(wid) for wid in (work_order_ids or ()) if wid}
     if not clean_ids:
@@ -34706,6 +34711,7 @@ def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
         query = query.filter(kw_clause)
     items = query.options(
         joinedload(InOrderItem.material).joinedload(Material.unit),
+        joinedload(InOrderItem.in_order),
     ).all()
     by_material = {}
     for item in items:
@@ -34713,6 +34719,9 @@ def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
         if mat is None:
             continue
         qty = _safe_float(item.quantity)
+        if scoped_returns is not None:
+            key = scopes.get(item.in_order.source_work_order_id), mat.id
+            scoped_returns[key] = scoped_returns.get(key, 0.0) + qty
         m_entry = by_material.setdefault(mat.id, {
             'material_code': mat.code or '',
             'material_name': mat.name or '',
@@ -34726,6 +34735,7 @@ def _collect_work_order_return_map(work_order_ids, filters, kw_clause=None):
 
 def _build_requisition_variance_report(filters):
     """《工单领退料与BOM超领分析》：对比多级 BOM 计划用量 vs 工单实际净领用。"""
+    from models.documents import ProjectBOMRevision
     from services.operations_reports import (
         compute_requisition_variance, expand_bom_requirements, requisition_variance_columns,
     )
@@ -34734,7 +34744,6 @@ def _build_requisition_variance_report(filters):
         return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}
 
     kw = (filters.get('material_code') or '').strip()
-    kw_clause = _material_filter_clause(kw)
     po_kw = (filters.get('production_order') or '').strip()
 
     req_query = ProductionRequisition.query.filter(ProductionRequisition.status == 'completed')
@@ -34742,12 +34751,43 @@ def _build_requisition_variance_report(filters):
         wh_clause = _document_warehouse_scope(ProductionRequisition, filters)
         if wh_clause is not None:
             req_query = req_query.filter(wh_clause)
-    if filters.get('start_date'):
-        req_query = req_query.filter(ProductionRequisition.date >= filters['start_date'])
+    start_date = filters.get('start_date')
+    if start_date:
+        return_headers = db.session.query(InOrder.purpose, InOrder.source_work_order_id).filter(
+            InOrder.status == 'completed', InOrder.date >= start_date,
+            db.or_(InOrder.purpose.like('生产退料：原领料单 %'),
+                   InOrder.work_order_in_kind == 'production_return'),
+        )
+        if filters.get('end_date'):
+            return_headers = return_headers.filter(InOrder.date <= filters['end_date'])
+        if not filters.get('all_warehouses'):
+            return_warehouse = _document_warehouse_scope(InOrder, filters)
+            if return_warehouse is not None:
+                return_headers = return_headers.filter(return_warehouse)
+        origin_numbers = set()
+        origin_work_ids = set()
+        for purpose, source_work_id in return_headers:
+            req_no = _requisition_no_from_return_purpose(purpose)
+            if req_no:
+                origin_numbers.add(req_no)
+            elif source_work_id:
+                origin_work_ids.add(source_work_id)
+        req_query = req_query.filter(db.or_(
+            ProductionRequisition.date >= start_date,
+            ProductionRequisition.req_no.in_(origin_numbers),
+            ProductionRequisition.work_order_id.in_(origin_work_ids),
+        ))
     if filters.get('end_date'):
         req_query = req_query.filter(ProductionRequisition.date <= filters['end_date'])
     if po_kw:
-        req_query = req_query.filter(ProductionRequisition.production_order.icontains(po_kw, autoescape=True))
+        project_revisions = db.session.query(ProjectBOMRevision.id).join(
+            Contract, Contract.id == ProjectBOMRevision.contract_id,
+        ).filter(db.or_(Contract.contract_no.icontains(po_kw, autoescape=True),
+                        Contract.project_name.icontains(po_kw, autoescape=True)))
+        req_query = req_query.filter(db.or_(
+            ProductionRequisition.production_order.icontains(po_kw, autoescape=True),
+            ProductionRequisition.project_bom_revision_id.in_(project_revisions),
+        ))
     reqs = req_query.options(
         joinedload(ProductionRequisition.work_order).selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),
         joinedload(ProductionRequisition.work_order).selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
@@ -34756,6 +34796,17 @@ def _build_requisition_variance_report(filters):
     ).all()
     if not reqs:
         return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}
+
+    project_revision_ids = {req.project_bom_revision_id for req in reqs if req.project_bom_revision_id}
+    revisions = {
+        revision.id: revision for revision in ProjectBOMRevision.query.options(selectinload(ProjectBOMRevision.items))
+        .filter(ProjectBOMRevision.id.in_(project_revision_ids)).all()
+    } if project_revision_ids else {}
+    project_plans = {}
+    for revision in revisions.values():
+        current = project_plans.get(revision.contract_id)
+        if current is None or revision.number > current.number:
+            project_plans[revision.contract_id] = revision
 
     # 构建只读多级 BOM 树，绝不改写任何物料成本
     bom_nodes = {}
@@ -34787,14 +34838,48 @@ def _build_requisition_variance_report(filters):
 
     planned_map = {}
     issued_map = {}
+    project_material_versions = {}
+    scoped_plans = {}
+    scoped_issues = {}
+    scoped_returns = {}
+    scopes_by_req = {}
+    scopes_by_work = {}
+    source_labels = {
+        ('project', cid): contract_no for cid, contract_no in db.session.query(Contract.id, Contract.contract_no)
+        .filter(Contract.id.in_(project_plans)).all()
+    } if project_plans else {}
+    for revision in project_plans.values():
+        for item in revision.items:
+            if filters.get('material_id') and item.material_id != filters['material_id']:
+                continue
+            entry = planned_map.setdefault(item.material_id, {
+                'material_code': item.code, 'material_name': item.name, 'spec': item.spec,
+                'unit': item.unit_name, 'planned_qty': 0.0,
+            })
+            entry['planned_qty'] = round(entry['planned_qty'] + _safe_float(item.quantity), 4)
+            project_material_versions.setdefault(item.code, set()).add(revision.number)
+            scoped_plans[('project', revision.contract_id), item.material_id] = _safe_float(item.quantity)
     seen_work_orders = set()
     seen_mo_ids = set()
     req_nos = []
     for req in reqs:
         req_nos.append(req.req_no)
+        project_revision = revisions.get(req.project_bom_revision_id)
+        if project_revision:
+            source_scope = ('project', project_revision.contract_id)
+        elif req.work_order_id:
+            source_scope = ('mo', req.work_order_id)
+            source_labels[source_scope] = req.work_order.work_order_no if req.work_order else req.req_no
+        else:
+            source_scope = ('legacy', req.production_order or req.req_no, req.bom_id)
+            source_labels[source_scope] = req.production_order or req.req_no
+        scopes_by_req[req.req_no] = source_scope
+        if req.work_order_id:
+            scopes_by_work[req.work_order_id] = source_scope
         # 优先采用生产工单冻结的 BOM 用料快照（含工单计划套数与损耗率），同一工单多次领料仅计一次
-        if req.work_order_id and req.work_order:
+        if req.work_order_id:
             seen_mo_ids.add(req.work_order_id)
+        if not req.project_bom_revision_id and req.work_order_id and req.work_order:
             mo_key = ('mo', req.work_order_id)
             if mo_key not in seen_work_orders:
                 seen_work_orders.add(mo_key)
@@ -34810,8 +34895,10 @@ def _build_requisition_variance_report(filters):
                         'unit': w_unit,
                         'planned_qty': 0.0,
                     })
-                    entry['planned_qty'] = round(entry['planned_qty'] + _safe_float(wm.planned_qty), 4)
-        elif req.bom_id and req.bom_id in bom_nodes:
+                    quantity = _safe_float(wm.planned_qty)
+                    entry['planned_qty'] = round(entry['planned_qty'] + quantity, 4)
+                    scoped_plans[source_scope, wm.material_id] = quantity
+        elif not req.project_bom_revision_id and req.bom_id and req.bom_id in bom_nodes:
             wo_key = ((req.production_order or '').strip() or f'__req__{req.id}', req.bom_id)
             if wo_key not in seen_work_orders:
                 seen_work_orders.add(wo_key)
@@ -34827,6 +34914,9 @@ def _build_requisition_variance_report(filters):
                         'planned_qty': 0.0,
                     })
                     entry['planned_qty'] = round(entry['planned_qty'] + info['planned_qty'], 4)
+                    scoped_plans[source_scope, mid] = info['planned_qty']
+        if start_date and req.date and req.date < start_date:
+            continue
         for item in (req.items or ()):
             mat = item.material
             if mat is None:
@@ -34840,10 +34930,13 @@ def _build_requisition_variance_report(filters):
                 'unit': (item.unit.name if item.unit else '') or (mat.unit.name if mat.unit else ''),
                 'issued_qty': 0.0,
             })
-            entry['issued_qty'] = round(entry['issued_qty'] + _safe_float(item.quantity), 4)
+            quantity = _safe_float(item.quantity)
+            entry['issued_qty'] = round(entry['issued_qty'] + quantity, 4)
+            key = source_scope, mat.id
+            scoped_issues[key] = scoped_issues.get(key, 0.0) + quantity
 
-    _, returned_map = _requisition_return_map(req_nos, filters, kw_clause=None)
-    wo_returned = _collect_work_order_return_map(seen_mo_ids, filters, kw_clause=None)
+    _, returned_map = _requisition_return_map(req_nos, filters, scopes=scopes_by_req, scoped_returns=scoped_returns)
+    wo_returned = _collect_work_order_return_map(seen_mo_ids, filters, scopes=scopes_by_work, scoped_returns=scoped_returns)
     for mid, wrow in wo_returned.items():
         if mid in returned_map:
             returned_map[mid]['returned_qty'] = round(returned_map[mid]['returned_qty'] + wrow['returned_qty'], 4)
@@ -34861,6 +34954,25 @@ def _build_requisition_variance_report(filters):
         returned_map = {k: v for k, v in returned_map.items() if _match_kw(v)}
 
     rows, summary = compute_requisition_variance(planned_map, issued_map, returned_map)
+    source_overruns = {}
+    for (scope, mid), issued_qty in scoped_issues.items():
+        difference = round(issued_qty - scoped_returns.get((scope, mid), 0) - scoped_plans.get((scope, mid), 0), 4)
+        if difference > 0 and scope in source_labels and mid in issued_map:
+            code = issued_map[mid]['material_code']
+            source_overruns.setdefault(code, []).append(f'{source_labels[scope]} +{difference:g}')
+    for row in rows:
+        overruns = source_overruns.get(row['material_code'])
+        if overruns:
+            row['remark'] = '；'.join(filter(None, (row['remark'], '超领来源 ' + '、'.join(sorted(overruns)))))
+        versions = project_material_versions.get(row['material_code'])
+        if versions:
+            versions_text = '、'.join(str(number) for number in sorted(versions))
+            note = f'工程计划按本次关联版本 {versions_text} 的工程总量计，实绩按所选期间和仓库'
+            row['remark'] = '；'.join(filter(None, (row['remark'], note)))
+            if row['variance_status'] == '节料':
+                row['variance_status'] = '低于计划'
+    if project_material_versions:
+        summary['breakdown_text'] = summary['breakdown_text'].replace('节料 ', '低于计划 ')
     summary['amount'] = summary['over_count']
     return columns, rows, summary
 

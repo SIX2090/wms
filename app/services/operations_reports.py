@@ -485,9 +485,9 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
             rate_pct = _round((variance / planned) * 100.0, 2)
             remark = ''
         elif variance < -_EPS:
-            status = '节料'
-            saving_count += 1
-            rate_pct = _round((variance / planned) * 100.0, 2)
+            status = '节料' if planned > _EPS else '退料冲减'
+            saving_count += planned > _EPS
+            rate_pct = _round((variance / planned) * 100.0, 2) if planned > _EPS else None
             remark = ''
         else:
             status = '持平'

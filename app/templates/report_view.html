@@ -324,8 +324,9 @@
 
             {% if filters_config.get('production_order') %}
             <div class="col-md-3">
-                <label for="production_order" class="form-label">生产工单号</label>
-                <input id="production_order" name="production_order" type="text" class="form-control" placeholder="输入生产工单号关键字">
+                {% set production_filter_label = '工单号或合同工程' if report_type == 'requisition_variance' else '生产工单号' %}
+                <label for="production_order" class="form-label">{{ production_filter_label }}</label>
+                <input id="production_order" name="production_order" type="text" class="form-control" placeholder="输入{{ production_filter_label }}关键字">
             </div>
             {% endif %}
 

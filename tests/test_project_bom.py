@@ -304,3 +304,233 @@ def test_validate_equipment_outbound(project):
     assert validate_equipment_outbound(SimpleNamespace(items=[item])) == ''
     item.quantity = 2
     assert '每行' in validate_equipment_outbound(SimpleNamespace(items=[item]))
+
+
+def test_resolve_project_requisition(project, monkeypatch):
+    from types import ModuleType, SimpleNamespace
+
+    from routes.mobile_requisition import _create_requisition_from_work_order_tx
+    from services.project_bom_supply import project_issue_quantities, resolve_project_requisition, validate_project_requisition
+    from utils import round_to_2_decimals
+
+    contract, user = project
+    version = _save(contract, user, None, [_line('A', 2)])
+    material = models.Material.query.filter_by(code='A').one()
+    customer = models.Customer(code='MOBILE-C', name='customer')
+    warehouse = models.Warehouse(code='MOBILE-W', name='warehouse')
+    db.session.add_all([customer, warehouse])
+    db.session.flush()
+    sales = models.SalesOrder(order_no='MOBILE-SO', contract_id=contract.id, customer_id=customer.id)
+    db.session.add(sales)
+    db.session.flush()
+    work = models.WorkOrder(work_order_no='MOBILE-WO', source_sales_order_id=sales.id, material_id=material.id,
+                            planned_quantity=10, issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id,
+                            status='released')
+    db.session.add(work)
+    db.session.flush()
+    db.session.add(models.WorkOrderMaterial(work_order_id=work.id, material_id=material.id,
+                                           planned_qty=10, per_unit_qty=1))
+    db.session.commit()
+    fake_app = ModuleType('app')
+    for name in ('Material', 'ProductionRequisition', 'ProductionRequisitionItem', 'WorkOrder'):
+        setattr(fake_app, name, getattr(models, name))
+    fake_app._acquire_order_write_lock = lambda *args: (work, True)
+    fake_app.generate_order_no = lambda _: 'MOBILE-REQ'
+    fake_app.log_operation = lambda *args: None
+    fake_app.round_to_2_decimals = round_to_2_decimals
+    monkeypatch.setitem(sys.modules, 'app', fake_app)
+    payload = SimpleNamespace(requisition_kind='standard', items=[SimpleNamespace(material_id=material.id, quantity=8)],
+                              over_issue_reason='', remark='', picker='', location='')
+    result = _create_requisition_from_work_order_tx(work.id, payload, actor=user)
+    assert result[0] is False and result[3] == 409
+    assert '工程 BOM' in result[2]
+    assert models.ProductionRequisition.query.count() == 0
+    assert project_issue_quantities(version)[material.id]['available_to_issue'] == 2
+
+    draft = models.ProductionRequisition(req_no='LEGACY-PROJECT', warehouse=warehouse.name, work_order_id=work.id)
+    db.session.add(draft)
+    db.session.flush()
+    db.session.add(models.ProductionRequisitionItem(requisition_id=draft.id, material_id=material.id, quantity=2))
+    db.session.flush()
+    assert resolve_project_requisition(draft) == (None, contract.id)
+    assert '核对' in validate_project_requisition(draft)
+    draft.project_bom_revision_id = version.id
+    assert resolve_project_requisition(draft) == (version, contract.id)
+    assert validate_project_requisition(draft) == ''
+    draft.items[0].quantity = 8
+    assert '可办理量为 2' in validate_project_requisition(draft)
+
+
+def test_kitting_includes_work_order_scrap_rate(monkeypatch):
+    from types import ModuleType, SimpleNamespace
+
+    from services.production_reconciliation import calculate_bom_kitting
+
+    fake_app = ModuleType('app')
+    fake_app.get_warehouse_stock_quantities = lambda _: {1: 10}
+    fake_app.get_committed_quantities = lambda _: {}
+    monkeypatch.setitem(sys.modules, 'app', fake_app)
+    material = SimpleNamespace(code='A', name='material', spec='', unit=None, status='active')
+    item = SimpleNamespace(material_id=1, material=material, quantity=1, scrap_rate=0.1, unit=None, usage='')
+    bom = SimpleNamespace(id=1, bom_no='B', product_code='P', product_name='product', version='1', items=[item])
+    result = calculate_bom_kitting(bom, SimpleNamespace(id=1, name='warehouse'), sets=10)
+    assert result['max_producible_sets'] == 9
+    assert not result['is_kitted']
+    assert result['items'][0]['required_qty'] == 11
+    assert result['items'][0]['shortage_qty'] == 1
+
+
+
+def test_check_work_order_finished_receipt(project):
+    from services.work_order_sync import check_work_order_finished_receipt, work_order_finished_receipt_remaining
+
+    _, user = project
+    material = models.Material.query.filter_by(code='A').one()
+    wrong_material = models.Material.query.filter_by(code='B').one()
+    warehouse = models.Warehouse(code='FIN-W', name='finished warehouse')
+    db.session.add(warehouse)
+    db.session.flush()
+    work = models.WorkOrder(work_order_no='FIN-WO', material_id=material.id, planned_quantity=10,
+                            issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id, status='in_progress')
+    db.session.add(work)
+    db.session.flush()
+    first = models.InOrder(order_no='FIN-DONE', warehouse=warehouse.name, business_type='产品入库', status='completed',
+                           work_order_in_kind='finished_goods', source_work_order_id=work.id, operator_id=user.id)
+    first.items.append(models.InOrderItem(material_id=material.id, quantity=8, price=0, amount=0))
+    draft = models.InOrder(order_no='FIN-PENDING', warehouse=warehouse.name, business_type='产品入库', status='pending',
+                           work_order_in_kind='finished_goods', source_work_order_id=work.id, operator_id=user.id)
+    draft.items.append(models.InOrderItem(material_id=material.id, quantity=1, price=0, amount=0))
+    db.session.add_all([first, draft])
+    db.session.flush()
+    assert work_order_finished_receipt_remaining(work) == 1
+    assert work_order_finished_receipt_remaining(work, include_pending=False) == 2
+    draft.items[0].quantity = 2
+    assert check_work_order_finished_receipt(draft, include_pending=True) == ''
+    draft.items[0].quantity = 5
+    assert '2' in check_work_order_finished_receipt(draft)
+    draft.items[0].material_id = wrong_material.id
+    assert '成品物料' in check_work_order_finished_receipt(draft)
+    draft.items[0].material_id = material.id
+    draft.items[0].quantity = 2
+    first.status = 'pending'
+    assert work_order_finished_receipt_remaining(work, include_pending=False) == 10
+    assert work_order_finished_receipt_remaining(work) == 0
+
+
+
+def test_use_variance_reads_versioned_engineering_plan_once(project):
+    import ast
+
+    from sqlalchemy.orm import joinedload, selectinload
+
+    contract, user = project
+    version = _save(contract, user, None, [_line('A', 100)])
+    material = models.Material.query.filter_by(code='A').one()
+    for number, quantity in ((1, 25), (2, 15)):
+        req = models.ProductionRequisition(req_no=f'VAR-{number}', status='completed', warehouse='warehouse',
+                                           project_bom_revision_id=version.id)
+        db.session.add(req)
+        db.session.flush()
+        db.session.add(models.ProductionRequisitionItem(requisition_id=req.id, material_id=material.id, quantity=quantity))
+    db.session.flush()
+    module = ast.parse((Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8'))
+    functions = [node for node in module.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ('_safe_float', '_build_requisition_variance_report')]
+    scope = dict(db=db, joinedload=joinedload, selectinload=selectinload,
+                 _statement_scope_ready=lambda _: True, _requisition_return_map=lambda *args, **kw: ({}, {}),
+                 _collect_work_order_return_map=lambda *args, **kw: {})
+    scope.update({name: getattr(models, name) for name in ('Contract', 'Material', 'BOM', 'BOMItem', 'WorkOrder',
+                  'WorkOrderMaterial', 'ProductionRequisition', 'ProductionRequisitionItem')})
+    exec(compile(ast.Module(body=functions, type_ignores=[]), 'isolated-report', 'exec'), scope)
+    _, rows, summary = scope['_build_requisition_variance_report']({
+        'all_warehouses': True, 'production_order': contract.contract_no,
+    })
+    assert len(rows) == 1
+    assert (rows[0]['planned_qty'], rows[0]['net_issued_qty']) == (100, 40)
+    assert rows[0]['variance_status'] == '低于计划'
+    assert '工程总量' in rows[0]['remark']
+    assert summary['unplanned_count'] == 0
+
+    warehouse = models.Warehouse(code='VAR-WH', name='warehouse')
+    db.session.add(warehouse)
+    db.session.flush()
+    for name, quantity in (('GROUP-FIRST', 12), ('GROUP-SECOND', 8)):
+        order = models.WorkOrder(work_order_no=name, material_id=material.id, status='in_progress', planned_quantity=10,
+                                 issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id)
+        db.session.add(order)
+        db.session.flush()
+        db.session.add(models.WorkOrderMaterial(work_order_id=order.id, material_id=material.id,
+                                               planned_qty=10, per_unit_qty=1))
+        req = models.ProductionRequisition(req_no=f'REQ-{name}', status='completed', warehouse=warehouse.name,
+                                           work_order_id=order.id, production_order=name)
+        db.session.add(req)
+        db.session.flush()
+        db.session.add(models.ProductionRequisitionItem(requisition_id=req.id, material_id=material.id, quantity=quantity))
+    db.session.flush()
+    _, rows, _ = scope['_build_requisition_variance_report']({'all_warehouses': True, 'production_order': 'GROUP-'})
+    assert rows[0]['variance_qty'] == 0
+    assert 'GROUP-FIRST +2' in rows[0]['remark'] and 'GROUP-SECOND' not in rows[0]['remark']
+
+
+
+def test_freeze_subcontract_bom(project, monkeypatch):
+    from types import ModuleType
+
+    from services.production_reconciliation import build_subcontract_reconciliation, freeze_subcontract_bom
+
+    _, user = project
+    finished = models.Material.query.filter_by(code='A').one()
+    raw = models.Material.query.filter_by(code='B').one()
+    nodes = {10: {'product_code': 'A', 'bom_no': 'A1', 'items': [
+        {'material_id': raw.id, 'material_code': 'B', 'quantity': 2, 'scrap_rate': 0.1},
+    ]}}
+    snapshot = freeze_subcontract_bom([{'material_id': finished.id, 'material_code': 'A'}], nodes, {'A': 10})
+    order = models.SubcontractOrder(order_no='SUB-RECON', warehouse='warehouse', operator_id=user.id,
+                                    bom_snapshot=snapshot)
+    order.items.append(models.SubcontractItem(material_id=finished.id, quantity=10))
+    issue = models.SubcontractIssue(issue_no='SF-RECON', status='completed', warehouse='warehouse')
+    issue.items.append(models.SubcontractIssueItem(material_id=raw.id, quantity=20))
+    receipt = models.SubcontractReceive(receive_no='SR-RECON', status='completed', warehouse='warehouse')
+    receipt.items.append(models.SubcontractReceiveItem(material_id=finished.id, quantity=6, scrap_quantity=1))
+    order.issue_orders.append(issue)
+    order.receive_orders.append(receipt)
+    db.session.add(order)
+    db.session.commit()
+    db.session.expire(order, ['bom_snapshot'])
+    nodes[10]['items'][0]['quantity'] = 99
+    fake_app = ModuleType('app')
+    for name in ('InOrder', 'InOrderItem', 'Material'):
+        setattr(fake_app, name, getattr(models, name))
+    monkeypatch.setitem(sys.modules, 'app', fake_app)
+    calculated = build_subcontract_reconciliation(order)
+    result = calculated['materials'][0]
+    assert calculated['products'][0]['bom_no'] == 'A1'
+    assert (result['theoretical_consumed_qty'], result['vendor_remaining_qty']) == (15.4, 4.6)
+    assert result['vendor_remaining_verified']
+    order.bom_snapshot = None
+    result = build_subcontract_reconciliation(order)['materials'][0]
+    assert result['theoretical_consumed_qty'] is None and not result['vendor_remaining_verified']
+    assert (result['issued_qty'], result['returned_qty']) == (20, 0)
+
+
+def test_work_order_finished_receipt_remaining(project):
+    from services.work_order_sync import work_order_finished_receipt_remaining
+
+    material = models.Material.query.filter_by(code='A').one()
+    warehouse = models.Warehouse(code='WO-REM-WH', name='warehouse')
+    db.session.add(warehouse)
+    db.session.flush()
+    work = models.WorkOrder(work_order_no='WO-REM', material_id=material.id, planned_quantity=3,
+                            issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id)
+    db.session.add(work)
+    db.session.flush()
+    receipt = models.InOrder(order_no='WO-REM-RETURN', status='completed', warehouse=warehouse.name,
+                             business_type='其他入库', source_work_order_id=work.id,
+                             work_order_in_kind='production_return')
+    receipt.items.append(models.InOrderItem(material_id=material.id, quantity=2, price=0, amount=0))
+    db.session.add(receipt)
+    db.session.flush()
+    assert work_order_finished_receipt_remaining(work) == 3
+    receipt.work_order_in_kind = None
+    receipt.business_type = '产品入库'
+    assert work_order_finished_receipt_remaining(work) == 1

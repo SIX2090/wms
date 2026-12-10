@@ -197,11 +197,29 @@ def project_requested_quantities(items, balances, *, field):
     return requested
 
 
+def resolve_project_requisition(requisition):
+    revision_id = getattr(requisition, 'project_bom_revision_id', None)
+    saved = db.session.get(ProjectBOMRevision, revision_id) if revision_id else None
+    work_order = getattr(requisition, 'work_order', None)
+    work_contract_id = project_work_order_contract(work_order) if work_order else None
+    return saved, work_contract_id or (saved.contract_id if saved else None)
+
+
 def validate_project_requisition(requisition):
-    saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)
-    if saved is None:
+    saved, contract_id = resolve_project_requisition(requisition)
+    if getattr(requisition, 'project_bom_revision_id', None) and saved is None:
         return '工程 BOM 版本不存在'
-    contract = Contract.query.filter_by(id=saved.contract_id).with_for_update().first()
+    if saved is None and (not contract_id or latest_project_bom(contract_id) is None):
+        return ''
+    if saved is None:
+        return '关联工单已有工程 BOM，请在领料详情核对当前版本后再完成'
+    if saved.contract_id != contract_id:
+        return '工程 BOM 与工单所属合同不一致'
+    work_order = getattr(requisition, 'work_order', None)
+    if work_order and (not work_order.issue_warehouse
+                       or work_order.issue_warehouse.name != requisition.warehouse):
+        return '领料仓与工单发料仓不一致'
+    contract = Contract.query.filter_by(id=contract_id).with_for_update().first()
     if not contract or contract.status != 'active':
         return '合同工程未启用'
     latest = latest_project_bom(contract.id)

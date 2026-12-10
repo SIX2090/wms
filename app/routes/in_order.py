@@ -1251,6 +1251,12 @@ def register_in_order_routes(app):
         order.warehouse = warehouse
         order.location = location
         order.remark = (data.get('remark') or '').strip()
+        if getattr(order, 'source_work_order_id', None):
+            from services.work_order_sync import check_work_order_finished_receipt
+
+            finish_error = check_work_order_finished_receipt(order, include_pending=True)
+            if finish_error:
+                return fail(finish_error)
         recalculate_order_total(order)
 
         try:
@@ -1837,6 +1843,14 @@ def register_in_order_routes(app):
                         source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
 
             recalculate_order_total(order)
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                db.session.flush()
+                db.session.expire(order, ['items'])
+                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+                if finish_error:
+                    return fail(finish_error)
             if business_type == '其他入库' and items_data and purpose in (
                     '', '其他入库', '客供料入库', '含客供料的其他入库'):
                 supplied = [item.is_customer_supplied for item in order.items]
@@ -2025,6 +2039,14 @@ def register_in_order_routes(app):
             if source_item:
                 source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
                 update_purchase_order_status(source_item.purchase_order)
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                db.session.flush()
+                db.session.expire(order, ['items'])
+                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+                if finish_error:
+                    return fail(finish_error)
             recalculate_order_total(order)
             try:
                 db.session.commit()
@@ -2170,6 +2192,15 @@ def register_in_order_routes(app):
             if added == 0:
                 db.session.rollback()
                 return api_error(errors[0] if errors else '未添加任何明细')
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                db.session.flush()
+                db.session.expire(order, ['items'])
+                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+                if finish_error:
+                    db.session.rollback()
+                    return api_error(finish_error)
             recalculate_order_total(order)
             db.session.commit()
             log_operation('编辑入库单', f'批量添加入库单明细：{order.order_no}', 'in_order', id)
@@ -2331,6 +2362,14 @@ def register_in_order_routes(app):
             source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) - old_quantity + new_quantity)
             update_purchase_order_status(source_item.purchase_order)
         item.quantity = new_quantity
+        if quantity_changed and getattr(locked, 'source_work_order_id', None):
+            from services.work_order_sync import check_work_order_finished_receipt
+
+            db.session.flush()
+            db.session.expire(locked, ['items'])
+            finish_error = check_work_order_finished_receipt(locked, include_pending=True)
+            if finish_error:
+                return fail(finish_error)
         item.price = new_price
         if quantity_changed or price_changed:
             item.amount = new_amount
@@ -2722,6 +2761,13 @@ def register_in_order_routes(app):
                 if not wo_ret_ok:
                     db.session.rollback()
                     return api_error(wo_ret_msg)
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                finish_error = check_work_order_finished_receipt(order)
+                if finish_error:
+                    db.session.rollback()
+                    return api_error(finish_error)
             from services.in_order_completion import (
                 check_purchase_order_not_closed_for_inbound,
                 check_purchase_over_receive_for_order,
@@ -3242,6 +3288,12 @@ def register_in_order_routes(app):
                 wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
                 if not wo_ret_ok:
                     return fail(wo_ret_msg)
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                finish_error = check_work_order_finished_receipt(order)
+                if finish_error:
+                    return fail(finish_error)
             if financial_change or order.total_amount is None:
                 recalculate_order_total(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
@@ -3988,6 +4040,14 @@ def register_in_order_routes(app):
                 wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
                 if not wo_ret_ok:
                     skipped.append(f'{order.order_no}({wo_ret_msg})')
+                    db.session.rollback()
+                    continue
+            if getattr(order, 'source_work_order_id', None):
+                from services.work_order_sync import check_work_order_finished_receipt
+
+                finish_error = check_work_order_finished_receipt(order)
+                if finish_error:
+                    skipped.append(f'{order.order_no}({finish_error})')
                     db.session.rollback()
                     continue
             # ④ 异常检测：批量无 force 交互通道，异常单一律跳过转人工单独审核

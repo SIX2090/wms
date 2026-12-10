@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from db import db
 from services.mrp_engine import (
+    allocate_mrp_work_order_push,
     MRP_PUSH_DOC_LABELS,
     MRP_SCOPE_LABELS,
     MRP_STATUS_LABELS,
@@ -1028,53 +1029,60 @@ def register_mrp_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
-        _bom_nodes, default_bom_by_code = _load_active_bom_nodes()
+        bom_nodes, default_bom_by_code = _load_active_bom_nodes()
         created = []
         meta_obj = run.source_ids_json
         try:
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
                 mat = mrp_it.material
-                bom_id = default_bom_by_code.get((mat.code or '').strip())
-                wo_no = generate_order_no('WO')
-                wo = WorkOrder(
-                    work_order_no=wo_no,
-                    source_type='mrp',
-                    material_id=mat.id,
-                    bom_id=bom_id,
-                    planned_quantity=round(float(row['quantity']), 4),
-                    issue_warehouse_id=issue_wh.id,
-                    receipt_warehouse_id=receipt_wh.id,
-                    department_id=req.department_id,
-                    planned_start_date=mrp_it.suggested_order_date,
-                    planned_end_date=mrp_it.required_date,
-                    status='draft',
-                    operator_id=current_user.id,
-                    remark=((req.remark or '').strip() or f'来源于轻MRP算料批次 {run.run_no}')[:500],
+                plans = allocate_mrp_work_order_push(
+                    mrp_it.source_breakdown_json, float(mrp_it.pushed_qty or 0), float(row['quantity']),
+                    default_bom_by_code.get((mat.code or '').strip()),
                 )
-                db.session.add(wo)
-                db.session.flush()
+                for bom_id, quantity in plans:
+                    if bom_id is not None and bom_id not in bom_nodes:
+                        raise ValueError('本批算料的 BOM 已停用，请重新算料后下推')
+                    wo_no = generate_order_no('WO')
+                    wo = WorkOrder(
+                        work_order_no=wo_no,
+                        source_type='mrp',
+                        material_id=mat.id,
+                        bom_id=bom_id,
+                        planned_quantity=quantity,
+                        issue_warehouse_id=issue_wh.id,
+                        receipt_warehouse_id=receipt_wh.id,
+                        department_id=req.department_id,
+                        planned_start_date=mrp_it.suggested_order_date,
+                        planned_end_date=mrp_it.required_date,
+                        status='draft',
+                        operator_id=current_user.id,
+                        remark=((req.remark or '').strip() or f'来源于轻MRP算料批次 {run.run_no}')[:500],
+                    )
+                    db.session.add(wo)
+                    db.session.flush()
+
+                    mrp_it.pushed_doc_type = 'work_order'
+                    mrp_it.pushed_doc_id = wo.id
+                    mrp_it.pushed_doc_no = wo_no
+                    meta_obj = append_mrp_push_history(
+                        meta_obj,
+                        mrp_it.id,
+                        doc_type='work_order',
+                        doc_id=wo.id,
+                        doc_no=wo_no,
+                        qty=quantity,
+                        supply_type=mrp_it.supply_type,
+                    )
+                    created.append({
+                        'id': wo.id,
+                        'work_order_no': wo_no,
+                        'material_code': mat.code,
+                        'quantity': wo.planned_quantity,
+                        'detail_url': url_for('work_order_detail', id=wo.id),
+                    })
 
                 mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
-                mrp_it.pushed_doc_type = 'work_order'
-                mrp_it.pushed_doc_id = wo.id
-                mrp_it.pushed_doc_no = wo_no
-                meta_obj = append_mrp_push_history(
-                    meta_obj,
-                    mrp_it.id,
-                    doc_type='work_order',
-                    doc_id=wo.id,
-                    doc_no=wo_no,
-                    qty=float(row['quantity']),
-                    supply_type=mrp_it.supply_type,
-                )
-                created.append({
-                    'id': wo.id,
-                    'work_order_no': wo_no,
-                    'material_code': mat.code,
-                    'quantity': wo.planned_quantity,
-                    'detail_url': url_for('work_order_detail', id=wo.id),
-                })
 
             run.source_ids_json = json.dumps(meta_obj, ensure_ascii=False)
             run.status = compute_mrp_run_status(
@@ -1098,6 +1106,9 @@ def register_mrp_routes(app):
             stage_document_response(resp_payload)
             db.session.commit()
             return jsonify(resp_payload)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 400)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'下推生产工单失败: {exc}', 500)

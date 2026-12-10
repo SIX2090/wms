@@ -78,13 +78,18 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
         validate_inventory_warehouse,
     )
     from routes.mrp import _load_active_bom_nodes
+    from services.production_reconciliation import freeze_subcontract_bom
     from services.work_order_service import compute_subcontract_bom_issue_plan
 
     wh_obj = target_warehouse
     wh_err = ''
     if wh_obj is None:
         wh_obj, wh_err = validate_inventory_warehouse(order.warehouse or '')
-    bom_nodes, _ = _load_active_bom_nodes()
+    bom_basis = getattr(order, 'bom_snapshot', None)
+    bom_nodes = {}
+    defaults = {}
+    if bom_basis is None:
+        bom_nodes, defaults = _load_active_bom_nodes()
 
     issued_by_mat = {}
     pending_by_mat = {}
@@ -109,6 +114,18 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
             'quantity': float(item.quantity or 0),
         })
 
+    freeze_basis = None
+    if bom_basis is None:
+        if not order.issue_orders and not order.receive_orders:
+            freeze_basis = freeze_subcontract_bom(product_lines, bom_nodes, defaults)
+    else:
+        for product in product_lines:
+            product_basis = bom_basis.get(str(product['material_id']))
+            if product_basis:
+                product['bom_id'] = product_basis['bom_id']
+                bom_nodes[product['bom_id']] = {
+                    'items': [{**line, 'quantity': line['per_unit_qty'], 'scrap_rate': 0} for line in product_basis['lines']],
+                }
     active_ids = {
         mid for (mid,) in db.session.query(Material.id).filter(material_selectable_filter(False)).all()
     }
@@ -119,6 +136,7 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
         pending_issued_by_mat=pending_by_mat,
         active_material_ids=active_ids,
     )
+    plan['freeze_basis'] = freeze_basis
     stock_map = get_warehouse_stock_quantities(wh_obj) if wh_obj is not None else {}
     for row in plan['items']:
         mid = row['material_id']
@@ -449,23 +467,14 @@ def register_subcontract_routes(app):
                     )
                 draft_lines.append((mid, qty))
         else:
-            # 优先按计算出的外协在手余料（>0）且不超过剩余可退量带出；否则按剩余可退量带出
             for row in reconciliation['materials']:
-                mid = row['material_id']
-                max_returnable = returnable_by_mat.get(mid, 0.0)
-                if max_returnable <= 1e-6:
-                    continue
-                rem = min(float(row['vendor_remaining_qty']), max_returnable)
-                if rem > 1e-6:
-                    draft_lines.append((mid, round_to_2_decimals(rem)))
+                if row['vendor_remaining_verified']:
+                    max_returnable = returnable_by_mat.get(row['material_id'], 0.0)
+                    remaining = min(float(row['vendor_remaining_qty']), max_returnable)
+                    if remaining > 1e-6:
+                        draft_lines.append((row['material_id'], round_to_2_decimals(remaining)))
             if not draft_lines:
-                draft_lines = [
-                    (mid, round_to_2_decimals(rem))
-                    for mid, rem in returnable_by_mat.items()
-                    if rem > 1e-6
-                ]
-            if not draft_lines:
-                return api_error('该委外单已发料已全部生成退料单，无剩余可退数量')
+                return api_error('未算出可退余料，请核对供应商实物后填写实际退回数量')
 
         order_no = generate_order_no('OI')
         purpose_text = f'委外余料退回：原委外单 {order.order_no}'[:200]
@@ -663,6 +672,9 @@ def register_subcontract_routes(app):
                 return api_error('当前委外单 BOM 原料已全部发料或已包含在待发草稿中', 400)
 
         try:
+            freeze_basis = plan.get('freeze_basis')
+            if freeze_basis:
+                order.bom_snapshot = freeze_basis
             issue_no = generate_order_no('SF')
             issue = SubcontractIssue(
                 issue_no=issue_no,

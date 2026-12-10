@@ -6,6 +6,10 @@
 {% block body_class %}{{ super() }}{% if not can_push_pr %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
+{% if not run.warehouse_id and run.include_in_transit %}
+<div class="alert alert-warning py-2">全仓算料未抵扣按仓确认的采购到货。核对采购在途时，请按实际需求仓分别算料。</div>
+{% endif %}
+
 <div class="container-fluid py-3">
   <div class="page-header mb-3">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">

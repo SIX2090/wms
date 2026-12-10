@@ -181,11 +181,13 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                     </div>
                 </div>
                 {% elif doc_type == 'requisition' %}
-                {% if g is defined and g.project_requisition_saved %}
+                {% if g is defined and (g.project_requisition_saved or g.project_requisition_latest) %}
                 <div class="col-12 mb-2">
+                    {% if g.project_requisition_saved %}
                     <a href="{{ url_for('project_bom_page', id=g.project_requisition_saved.contract_id, version=g.project_requisition_saved.id) }}">工程 BOM 版本 {{ g.project_requisition_saved.number }}</a>
+                    {% endif %}
                     {% if status == 'pending' and can_save and g.project_requisition_latest and g.project_requisition_latest.id != g.project_requisition_saved.id %}
-                    <a href="{{ url_for('project_bom_page', id=g.project_requisition_saved.contract_id) }}" class="ms-2">查看新版 {{ g.project_requisition_latest.number }}</a>
+                    <a href="{{ url_for('project_bom_page', id=g.project_requisition_latest.contract_id) }}" class="ms-2">查看当前工程 BOM 版本 {{ g.project_requisition_latest.number }}</a>
                     <button type="button" class="btn btn-sm btn-outline-warning ms-2" data-project-review="{{ url_for('review_project_requisition', id=order_id) }}" data-revision="{{ g.project_requisition_latest.id }}">已核对新版</button>
                     <span id="projectReviewStatus" role="status"></span>
                     {% endif %}
@@ -427,7 +429,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 {% endblock %}
 
 {% block extra_js %}
-{% if doc_type == 'requisition' and g is defined and g.project_requisition_saved %}
+{% if doc_type == 'requisition' and g is defined and (g.project_requisition_saved or g.project_requisition_latest) %}
 <script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
 {% endif %}
 {% if doc_type in ['check', 'requisition'] and can_save and not readonly %}

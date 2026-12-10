@@ -6,6 +6,7 @@ import json
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
 
+from services.purchase_followup import allocate_purchase_supply
 from services.work_order_service import infer_material_supply_type
 
 MRP_SCOPE_LABELS = {
@@ -189,19 +190,15 @@ def run_mrp_calculation(
                 'material_id': mid,
                 'gross': 0.0,
                 'earliest_date': req_date,
-                'explicit_bom_id': explicit_bom_id,
-                'allow_explode': allow_explode,
                 'sources': [],
             }
             buckets[mid] = b
         else:
             if req_date is not None and (b['earliest_date'] is None or req_date < b['earliest_date']):
                 b['earliest_date'] = req_date
-            if b['explicit_bom_id'] is None and explicit_bom_id is not None:
-                b['explicit_bom_id'] = explicit_bom_id
-            b['allow_explode'] = bool(b['allow_explode'] or allow_explode)
         b['gross'] += qty
-        b['sources'].append(source_entry)
+        bom_id = _resolve_bom_id(mid, explicit_bom_id, nodes, profiles, code_to_bom) if allow_explode else None
+        b['sources'].append({**source_entry, 'bom_id': bom_id})
 
     for dem in (demands or ()):
         mid = dem.get('material_id')
@@ -245,27 +242,36 @@ def run_mrp_calculation(
             in_transit = _round(max(0.0, _num(transits.get(mid, 0.0))), 4) if include_in_transit else 0.0
             safety = _round(max(0.0, _num(prof.get('safety_stock', 0.0))), 4) if include_safety_stock else 0.0
 
-            if include_in_transit and mid in plans_by_material:
-                from services.purchase_followup import allocate_purchase_supply
-                dated_demands = [
-                    {'id': index, 'material_id': mid, 'quantity': source['qty'],
-                     'required_date': date.fromisoformat(source['required_date']) if source['required_date'] else None}
-                    for index, source in enumerate(b['sources'])
-                ]
-                available = max(0, on_hand_raw + in_transit - allocated - safety)
-                assigned = allocate_purchase_supply(dated_demands, {mid: available}, plans_by_material[mid], today=ref_today)
-                in_transit += sum(row['arrival_quantity'] for row in assigned)
+            dated_demands = [
+                {'id': index, 'material_id': mid, 'quantity': source['qty'],
+                 'required_date': date.fromisoformat(source['required_date']) if source['required_date'] else None}
+                for index, source in enumerate(b['sources'])
+            ]
+            available = on_hand_raw + in_transit - allocated - safety
+            eligible_plans = plans_by_material.get(mid, ()) if include_in_transit else ()
+            assigned = allocate_purchase_supply(dated_demands, {mid: available}, eligible_plans, today=ref_today)
+            in_transit = _round(in_transit + sum(row['arrival_quantity'] for row in assigned), 4)
+            net_req = _round(max(0.0, gross + allocated + safety - on_hand_raw - in_transit), 4)
+            assigned_shortage = sum(row['shortage'] for row in assigned)
+            # Preserve deficits from allocation, safety stock and negative balance.
+            # Attribute the balance once, to the first dated requirement.
+            deficit = _round(net_req - assigned_shortage, 4)
+            if assigned and deficit > 0:
+                assigned[0]['shortage'] = _round(assigned[0]['shortage'] + deficit, 4)
 
-            raw_net = gross + allocated + safety - on_hand_raw - in_transit
-            net_req = _round(max(0.0, raw_net), 4)
+            work_quantities = {}
+            for assignment in assigned:
+                source = b['sources'][assignment['id']]
+                source['net_qty'] = assignment['shortage']
+                bom_id = source['bom_id']
+                if bom_id is None or source['net_qty'] <= _QTY_EPS:
+                    continue
+                key = bom_id, assignment['required_date']
+                work_quantities[key] = _round(work_quantities.get(key, 0) + source['net_qty'], 4)
+            bom_ids = {source['bom_id'] for source in b['sources'] if source['bom_id'] is not None}
+            resolved_bom_id = next(iter(bom_ids)) if len(bom_ids) == 1 else None
+            supply_type = infer_material_supply_type(prof.get('supply_type'), bool(bom_ids))
             suggested_qty = net_req
-
-            resolved_bom_id = (
-                _resolve_bom_id(mid, b['explicit_bom_id'], nodes, profiles, code_to_bom)
-                if b['allow_explode'] else None
-            )
-            has_bom = resolved_bom_id is not None
-            supply_type = infer_material_supply_type(prof.get('supply_type'), has_bom)
 
             req_date = b['earliest_date']
             lead_days = max(0, int(_num(prof.get('lead_time_days', 0))))
@@ -307,32 +313,26 @@ def run_mrp_calculation(
                 'remark': '；'.join(remark_parts),
             })
 
-            # 鼎捷 LRP 核心：仅净缺口 > 0 的自制/委外件按净需求向下一阶子件展开（半成品现存抵扣不再重复展开）
-            if (
-                net_req > _QTY_EPS
-                and has_bom
-                and supply_type in ('manufacture', 'subcontract')
-                and lvl < max_depth
-            ):
-                child_req_date = sug_order_date
-                node = nodes[resolved_bom_id]
-                for raw_item in (node.get('items') or ()):
+            # Each net requirement retains its own recipe and date. Stock and
+            # purchase promises are allocated once before any recipe is expanded.
+            if supply_type not in ('manufacture', 'subcontract') or lvl >= max_depth:
+                continue
+            for (parent_bom_id, parent_date), parent_net in work_quantities.items():
+                child_req_date = parent_date - timedelta(days=lead_days) if parent_date is not None else None
+                for raw_item in (nodes[parent_bom_id].get('items') or ()):
                     cmid = raw_item.get('material_id')
                     per_qty = _num(raw_item.get('quantity'))
                     if not cmid or per_qty <= 0:
                         continue
-                    if cmid == mid:
-                        cycle_warning = True
-                        continue
                     target_lvl = level_map.get(cmid, lvl + 1)
-                    if target_lvl <= lvl:
+                    if cmid == mid or target_lvl <= lvl:
                         cycle_warning = True
                         continue
                     scrap = max(0.0, _num(raw_item.get('scrap_rate')))
-                    child_gross = net_req * per_qty * (1.0 + scrap)
+                    effective_qty = per_qty * (1.0 + scrap)
+                    child_gross = _round(parent_net * effective_qty, 4)
                     if child_gross <= _QTY_EPS:
                         continue
-                    c_bom_id = raw_item.get('child_bom_id')
                     _add_gross(
                         cmid,
                         child_gross,
@@ -340,15 +340,15 @@ def run_mrp_calculation(
                         {
                             'source_type': 'bom_explosion',
                             'parent_material_id': mid,
+                            'parent_bom_id': parent_bom_id,
                             'parent_code': prof.get('code') or '',
                             'parent_name': prof.get('name') or '',
-                            'parent_net_qty': net_req,
-                            'per_unit_qty': _round(per_qty * (1.0 + scrap), 6),
-                            'qty': _round(child_gross, 4),
+                            'parent_net_qty': parent_net,
+                            'per_unit_qty': _round(effective_qty, 6),
+                            'qty': child_gross,
                             'required_date': child_req_date.isoformat() if child_req_date is not None else None,
                         },
-                        explicit_bom_id=c_bom_id,
-                        allow_explode=True,
+                        explicit_bom_id=raw_item.get('child_bom_id'),
                     )
 
     shortage_items = [it for it in result_items if it['net_requirement'] > _QTY_EPS]
@@ -366,6 +366,35 @@ def run_mrp_calculation(
         'summary': summary,
         'cycle_warning': cycle_warning,
     }
+
+
+def allocate_mrp_work_order_push(source_json, already_pushed, quantity, default_bom_id):
+    """Apply partial pushes to the saved net requirements in their dated order."""
+    try:
+        sources = json.loads(source_json or '[]')
+    except (TypeError, ValueError):
+        sources = []
+    if not isinstance(sources, list) or not any('net_qty' in row for row in sources if isinstance(row, dict)):
+        return [(default_bom_id, quantity)]
+    sorted_sources = sorted(
+        (row for row in sources if isinstance(row, dict) and _num(row.get('net_qty')) > _QTY_EPS),
+        key=lambda row: row.get('required_date') or date.max.isoformat(),
+    )
+    by_bom = {}
+    for source in sorted_sources:
+        available = _num(source.get('net_qty'))
+        consumed = min(already_pushed, available)
+        already_pushed = _round(already_pushed - consumed, 4)
+        to_push = _round(min(quantity, available - consumed), 4)
+        if to_push > _QTY_EPS:
+            bom_id = source.get('bom_id') or default_bom_id
+            by_bom[bom_id] = _round(by_bom.get(bom_id, 0) + to_push, 4)
+            quantity = _round(quantity - to_push, 4)
+        if quantity <= _QTY_EPS:
+            break
+    if quantity > _QTY_EPS:
+        raise ValueError('此算料明细的 BOM 余量不足，请重新算料后下推')
+    return list(by_bom.items())
 
 
 def validate_mrp_push_items(

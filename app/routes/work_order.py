@@ -1926,23 +1926,13 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error('工单入库仓库不存在或已停用，不能生成产品入库草稿', 400)
 
-        pending_fg_docs = InOrder.query.options(
-            selectinload(InOrder.items),
-        ).filter(
-            InOrder.source_work_order_id == wo.id,
-            InOrder.work_order_in_kind == 'finished_goods',
-            InOrder.status == 'pending',
-        ).populate_existing().all()
-        pending_fg_qty = sum(
-            float(it.quantity or 0)
-            for doc in pending_fg_docs
-            for it in (doc.items or ())
-            if it.material_id == wo.material_id
-        )
+        from decimal import Decimal, ROUND_DOWN
+        from services.work_order_sync import work_order_finished_receipt_remaining
 
+        remaining = work_order_finished_receipt_remaining(wo)
         qty = req_payload.quantity
         if qty is None:
-            qty = round_to_2_decimals(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty))
+            qty = float(Decimal(str(remaining)).quantize(Decimal('0.01'), rounding=ROUND_DOWN))
             if qty <= 0:
                 db.session.rollback()
                 return api_error('当前工单无待完工入库余量（或已全部包含在待入库草稿中）', 400)
@@ -1951,6 +1941,9 @@ def register_work_order_routes(app):
             if qty <= 0:
                 db.session.rollback()
                 return api_error('完工入库数量必须大于 0', 400)
+        if qty - remaining > 1e-6:
+            db.session.rollback()
+            return api_error(f'本次完工入库 {qty:g} 超过工单剩余可入库量 {remaining:g}', 400)
 
         price_val = req_payload.price if req_payload.price is not None else float(getattr(wo.material, 'price', 0) or 0)
         price = round_to_2_decimals(max(0.0, price_val))

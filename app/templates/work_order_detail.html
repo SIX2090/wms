@@ -41,7 +41,9 @@
             {% if child_wo_candidates %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openChildWoModal()"><i class="bi bi-diagram-3"></i> 下推子工单</button>
             {% endif %}
+            {% if default_finished_qty > 0 %}
             <button type="button" class="btn btn-outline-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
+            {% endif %}
             {% if not has_linked_docs %}
             <button type="button" class="btn btn-outline-secondary btn-sm" onclick="woPostAction('{{ url_for('work_order_unrelease', id=order.id) }}', '撤回下达至草稿状态并清空用料快照？')"><i class="bi bi-arrow-counterclockwise"></i> 反下达</button>
             {% endif %}
@@ -57,13 +59,17 @@
             {% if pushable_return_lines and not project_contract_id %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
             {% endif %}
+            {% if default_finished_qty > 0 %}
             <button type="button" class="btn btn-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
+            {% endif %}
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
           {% elif order.status == 'completed' %}
             {% if pushable_return_lines and not project_contract_id %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
             {% endif %}
+            {% if default_finished_qty > 0 %}
             <button type="button" class="btn btn-outline-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
+            {% endif %}
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
           {% elif order.status == 'closed' and can_reopen_wo %}
           <button type="button" class="btn btn-outline-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_reopen', id=order.id) }}', '确认反结案并按实绩恢复生产工单状态？')"><i class="bi bi-unlock"></i> 反结案</button>
@@ -448,7 +454,7 @@
         <p class="small text-muted mb-2">仅生成「产品入库」待处理草稿，仍需仓库核对库位/数量后人工确认入账。</p>
         <div class="mb-2">
           <label class="form-label small">本次完工入库数量</label>
-          <input id="woFinishedQtyInput" type="number" min="0.0001" step="any" class="form-control form-control-sm" value="{{ default_finished_qty if default_finished_qty > 0 else 1 }}">
+          <input id="woFinishedQtyInput" type="number" min="0.0001" step="any" class="form-control form-control-sm" max="{{ default_finished_qty }}" value="{{ default_finished_qty or '' }}">
         </div>
         <div class="mb-2">
           <label class="form-label small">入库备注</label>

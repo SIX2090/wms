@@ -558,3 +558,47 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
         with w.app.app_context():
             w.db.session.remove()
             w.db.drop_all()
+
+
+
+def test_mrp_preserves_two_bom_recipes_and_consumes_supply_once():
+    earlier, later = date(2026, 12, 11), date(2026, 12, 12)
+    demands = [
+        {'material_id': 1, 'quantity': 5, 'bom_id': 10, 'required_date': earlier, 'source_no': 'WO-A'},
+        {'material_id': 1, 'quantity': 5, 'bom_id': 20, 'required_date': later, 'source_no': 'WO-B'},
+    ]
+    boms = {
+        10: {'product_code': 'FG', 'items': [{'material_id': 2, 'quantity': 1, 'scrap_rate': 0.1}]},
+        20: {'product_code': 'FG', 'items': [{'material_id': 3, 'quantity': 1}]},
+    }
+    profiles = {1: {'code': 'FG', 'supply_type': 'manufacture'}, 2: {'code': 'A'}, 3: {'code': 'B'}}
+
+    def calculate(stock, plans=None):
+        return {row['material_id']: row for row in run_mrp_calculation(
+            demands, boms, profiles, stock, today=date(2026, 12, 10), confirmed_purchase_plans=plans,
+        )['items']}
+
+    result = calculate({})
+    assert (result[2]['gross_requirement'], result[3]['gross_requirement']) == (5.5, 5)
+    assert result[2]['source_breakdown'][0]['parent_bom_id'] == 10
+    assert result[3]['source_breakdown'][0]['parent_bom_id'] == 20
+    result = calculate({1: 2}, [{'item_id': 1, 'material_id': 1, 'receipt_date': later, 'quantity': 1}])
+    assert (result[2]['gross_requirement'], result[3]['gross_requirement']) == (3.3, 4)
+    assert result[1]['in_transit_qty'] == 1
+    assert [(row['bom_id'], row['net_qty']) for row in result[1]['source_breakdown']] == [(10, 3), (20, 4)]
+
+
+
+def test_allocate_mrp_work_order_push():
+    import json
+
+    from services.mrp_engine import allocate_mrp_work_order_push
+
+    sources = json.dumps([
+        {'bom_id': 20, 'net_qty': 5, 'required_date': '2026-12-12'},
+        {'bom_id': 10, 'net_qty': 5, 'required_date': '2026-12-11'},
+    ])
+    assert allocate_mrp_work_order_push(sources, 0, 3, 90) == [(10, 3)]
+    assert allocate_mrp_work_order_push(sources, 3, 6, 90) == [(10, 2), (20, 4)]
+    assert allocate_mrp_work_order_push(sources, 9, 1, 90) == [(20, 1)]
+    assert allocate_mrp_work_order_push('[]', 2, 3, 90) == [(90, 3)]

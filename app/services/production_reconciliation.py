@@ -4,8 +4,8 @@
 业务口径参考台湾鼎捷 ERP（易飞 / T100《BOM 物料清单》《工单齐套模拟》《委外加工核销》）：
 1. BOM 齐套试算：可用库存 = max(0, 仓库当前库存 − 销售订单已确认未发占用)，
    最大可产齐套数 = min(floor(可用库存 / 单套用量))；
-2. 委外核销：按已完成收货数量（含不良报废）结合对应委外产品的启用 BOM 折算理论耗料；
-   若委外产品未配置启用 BOM，则仅如实列示实发与退料汇总，不推算耗料；
+2. 委外核销：按已完成收货数量（含不良报废）结合办单时保存的 BOM 用量折算理论耗料；
+   依据缺失时仅列实发与退料，不推算实际在手余料；
 3. 委外余料退回：复用其他入库单（purpose 含原委外单号前缀）追溯已退回余料。
 """
 from __future__ import annotations
@@ -47,7 +47,8 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0):
         mid = item.material_id
         if not mid:
             continue
-        per_set = _to_dec(item.quantity)
+        base_quantity = _to_dec(item.quantity)
+        per_set = base_quantity * (1 + max(Decimal(0), _to_dec(getattr(item, 'scrap_rate', 0))))
         if per_set <= 0:
             continue
         entry = grouped.get(mid)
@@ -179,10 +180,28 @@ def find_boms_using_material(*, material_id=None, keyword='', limit=100):
     return rows
 
 
+def freeze_subcontract_bom(product_lines, bom_nodes, default_bom_by_code):
+    """Capture per-product unit requirements before the first BOM issue draft."""
+    from services.work_order_service import build_work_order_material_snapshot
+
+    basis = {}
+    for product in product_lines:
+        bom_id = product.get('bom_id') or default_bom_by_code.get(product['material_code'])
+        if not bom_id:
+            continue
+        expanded = build_work_order_material_snapshot(bom_id, bom_nodes, 1)
+        if not expanded['lines'] or expanded['cycle_detected'] or expanded['max_depth_reached']:
+            continue
+        basis[str(product['material_id'])] = {
+            'bom_id': bom_id, 'bom_no': bom_nodes[bom_id]['bom_no'], 'lines': expanded['lines'],
+        }
+    return basis
+
+
 def build_subcontract_reconciliation(order):
     """构建委外订单详情页「委外核销汇总」（产品收货/报废/加工费 + 原材料实发/BOM耗料/余料）。"""
     from sqlalchemy.orm import joinedload, selectinload
-    from app import BOM, BOMItem, InOrder, InOrderItem, Material
+    from app import InOrder, InOrderItem, Material
 
     # 1. 产品级计划、已收、待收、报废、加工费汇总
     product_map = OrderedDict()
@@ -245,25 +264,16 @@ def build_subcontract_reconciliation(order):
             elif rec.status == 'pending':
                 entry['pending_receive_qty'] += qty
 
-    # 查找每个委外产品编码对应的启用 BOM（存在多个时取最新版本/最新 ID）
-    product_codes = [p['code'] for p in product_map.values() if p['code']]
-    bom_by_product_code = {}
-    if product_codes:
-        active_boms = (
-            BOM.query
-            .options(selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit))
-            .filter(BOM.status == 'active', BOM.product_code.in_(product_codes))
-            .order_by(BOM.id.desc())
-            .all()
-        )
-        for bom in active_boms:
-            if bom.product_code not in bom_by_product_code and bom.items:
-                bom_by_product_code[bom.product_code] = bom
+    bom_basis = getattr(order, 'bom_snapshot', None) or {}
+    snapshot_ids = {line['material_id'] for bom in bom_basis.values() for line in bom['lines'] if line['material_id']}
+    materials_by_id = {
+        mat.id: mat for mat in Material.query.filter(Material.id.in_(snapshot_ids)).all()
+    } if snapshot_ids else {}
 
     products = []
     bom_complete = bool(product_map)
     for entry in product_map.values():
-        bom = bom_by_product_code.get(entry['code'])
+        bom = bom_basis.get(str(entry['material_id']))
         entry['bom'] = bom
         if bom is None:
             bom_complete = False
@@ -280,8 +290,8 @@ def build_subcontract_reconciliation(order):
             'remaining_qty': _round2(remaining),
             'scrap_qty': _round2(entry['scrap_qty']),
             'processing_amount': _round2(entry['processing_amount']),
-            'bom_id': bom.id if bom else None,
-            'bom_no': bom.bom_no if bom else '',
+            'bom_id': bom['bom_id'] if bom else None,
+            'bom_no': bom['bom_no'] if bom else '',
         })
 
     # 2. 原材料实发汇总 + 理论耗料（仅对已配置启用 BOM 的委外产品折算）
@@ -327,13 +337,13 @@ def build_subcontract_reconciliation(order):
         if bom is None:
             continue
         consumed_sets = entry['received_qty'] + entry['scrap_qty']
-        for bitem in (bom.items or ()):
-            if not bitem.material_id:
+        for line in bom['lines']:
+            material_id = line['material_id']
+            if not material_id:
                 continue
-            row = _ensure_mat(bitem.material, bitem.material_id, getattr(bitem, 'unit', None))
+            row = _ensure_mat(materials_by_id.get(material_id), material_id)
             row['has_theoretical'] = True
-            if consumed_sets > 0:
-                row['theoretical_consumed_qty'] += consumed_sets * _to_dec(bitem.quantity)
+            row['theoretical_consumed_qty'] += consumed_sets * _to_dec(line['per_unit_qty'])
 
     # 3. 追溯关联的「委外余料退回」其他入库单（精确匹配或分隔符前缀匹配，防 SC-1 误吞 SC-10）
     from sqlalchemy import or_ as sa_or
@@ -390,6 +400,7 @@ def build_subcontract_reconciliation(order):
             'theoretical_consumed_qty': theo,
             'returned_qty': _round2(row['returned_qty']),
             'vendor_remaining_qty': vendor_rem,
+            'vendor_remaining_verified': bom_complete,
         })
 
     has_completed_issue = any(iss.status == 'completed' for iss in (order.issue_orders or ()))

@@ -477,6 +477,8 @@ class SubcontractOrder(db.Model):
     remark = db.Column(db.String(500))  # Remark
     created_at = db.Column(db.DateTime, default=datetime.now)  # Created time
 
+    bom_snapshot = db.Column(db.JSON, nullable=True)
+
     supplier = db.relationship('Supplier', backref='subcontract_orders')  # Related supplier
     operator = db.relationship('User', backref='subcontract_orders')  # Operator
 

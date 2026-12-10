@@ -16,7 +16,7 @@ from services.document_stock_audit import stage_order_audit
 from services.project_bom import latest_project_bom
 from services.project_bom_supply import (
     calculate_project_shortages, project_issue_quantities, project_requested_quantities,
-    project_work_order_contract,
+    project_work_order_contract, resolve_project_requisition,
 )
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role
@@ -217,17 +217,20 @@ def register_project_bom_operations(app):
         except ValidationError as error:
             return _error(str(error))
         requisition, locked = _acquire_order_write_lock(ProductionRequisition, id, 'pending')
-        if not locked or not requisition.project_bom_revision_id:
-            return _error('领料单状态已变化或缺少工程 BOM', 409)
-        saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)
-        contract = Contract.query.filter_by(id=saved.contract_id).with_for_update().first() if saved else None
+        if not locked:
+            return _error('领料单状态已变化', 409)
+        saved, contract_id = resolve_project_requisition(requisition)
+        if not contract_id or (saved and saved.contract_id != contract_id):
+            db.session.rollback()
+            return _error('领料单缺少有效的工程 BOM 归属', 409)
+        contract = Contract.query.filter_by(id=contract_id).with_for_update().first()
         latest = latest_project_bom(contract.id) if contract and contract.status == 'active' else None
         if not latest or latest.id != payload.revision_id:
             db.session.rollback()
             return _error('工程 BOM 版本已变化，请重新核对', 409)
         requisition.project_bom_revision_id = latest.id
         stage_order_audit('review_project_bom', requisition, target_name=requisition.req_no,
-                          old={'version': saved.number}, new={'version': latest.number})
+                          old={'version': saved.number if saved else None}, new={'version': latest.number})
         result = dict(status='success', msg='已核对当前工程 BOM，用料数量保持原填写值')
         stage_document_response(result)
         db.session.commit()

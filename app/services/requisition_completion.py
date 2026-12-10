@@ -120,7 +120,7 @@ def complete_requisition_in_tx(
                 db.session.flush()
 
         project_revision_id = getattr(requisition, 'project_bom_revision_id', None)
-        if project_revision_id:
+        if project_revision_id or getattr(requisition, 'work_order_id', None):
             from services.project_bom_supply import validate_project_requisition
 
             project_error = validate_project_requisition(requisition)

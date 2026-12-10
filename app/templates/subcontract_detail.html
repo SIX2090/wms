@@ -286,7 +286,7 @@
                             {% if price_dimension_enabled %}
                             <th class="text-end">已收加工费</th>
                             {% endif %}
-                            <th class="text-center">关联启用BOM</th>
+                            <th class="text-center">核销 BOM 依据</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -321,9 +321,9 @@
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
                 <span class="small fw-semibold text-muted">二、原材料实发、理论耗料与外协在手余料</span>
                 {% if not reconciliation.summary.bom_complete %}
-                <span class="small text-muted">说明：部分或全部委外产品未配置启用BOM，未配置产品仅列实发与已退，不推算理论耗料。</span>
+                <span class="small text-muted">说明：部分或全部产品缺少可追溯的 BOM。实发减已退是核对上限，实际余料请核实。</span>
                 {% else %}
-                <span class="small text-muted">说明：理论耗料 = (已完成收货 + 累计报废) × 启用BOM用量；外协余料 = 累计实发 − 理论耗料 − 已退余料。</span>
+                <span class="small text-muted">说明：理论耗料 = (已完成收货 + 累计报废) × 办单时保存的 BOM 用量；外协余料 = 累计实发 − 理论耗料 − 已退余料。</span>
                 {% endif %}
             </div>
             <div class="table-responsive mb-2">
@@ -350,7 +350,17 @@
                             <td class="text-end text-muted">{{ "%.2f"|format(m.pending_issued_qty) }}</td>
                             <td class="text-end">{% if m.theoretical_consumed_qty is not none %}{{ "%.2f"|format(m.theoretical_consumed_qty) }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
                             <td class="text-end text-info">{{ "%.2f"|format(m.returned_qty) }}</td>
-                            <td class="text-end fw-semibold {% if m.vendor_remaining_qty > 0 %}text-success{% elif m.vendor_remaining_qty < 0 %}text-danger{% else %}text-muted{% endif %}">{{ "%.2f"|format(m.vendor_remaining_qty) }}</td>
+                            <td class="text-end">
+                                {% if m.vendor_remaining_verified %}
+                                {{ "%.2f"|format(m.vendor_remaining_qty) }}
+                                {% elif (can_manage_subcontract or current_user.role == 'warehouse') and m.issued_qty > m.returned_qty %}
+                                <input type="number" class="form-control form-control-sm text-end" min="0" step="0.01"
+                                       data-subcontract-return-material="{{ m.material_id }}"
+                                       aria-label="{{ m.code }} 实际退回数量" placeholder="填写实退量">
+                                {% else %}
+                                <span class="text-muted">待核对</span>
+                                {% endif %}
+                            </td>
                         </tr>
                         {% else %}
                         <tr><td colspan="8" class="text-center text-muted py-2">暂无发料或耗料核销记录</td></tr>
@@ -1317,13 +1327,22 @@ function revertToPending(id, btn) {
 
 // 委外余料退回入库草稿
 function createSubcontractReturnDraft(id) {
-    showConfirm('将根据当前委外单的外协余料（或已发料明细）生成一张「委外余料退回」其他入库草稿，不直接改库存，请在入库单核对实退数量后人工完成。', {
+    const manualInputs = Array.from(document.querySelectorAll('[data-subcontract-return-material]'));
+    const items = manualInputs.filter(input => Number(input.value) > 0).map(input => ({
+        material_id: Number(input.dataset.subcontractReturnMaterial),
+        quantity: Number(input.value)
+    }));
+    if (manualInputs.length && !items.length) {
+        showToast('请填写核实后的实际退回数量', 'warning');
+        return;
+    }
+    showConfirm('生成委外余料退回入库草稿。请在入库单核对实退数量后完成人工过账。', {
         title: '生成委外余料退回入库草稿', okText: '生成退回草稿'
     }).then(function(confirmed) {
         if (!confirmed) return;
         const btn = document.getElementById('createSubcontractReturnDraftBtn');
         if (btn) btn.disabled = true;
-        WMS.api.post('/subcontract/' + encodeURIComponent(id) + '/create_return_draft', {})
+        WMS.api.post('/subcontract/' + encodeURIComponent(id) + '/create_return_draft', {items: items})
         .then(res => {
             if (res.status === 'success') {
                 showToast(res.msg || '已生成委外余料退回入库草稿', 'success');

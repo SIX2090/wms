@@ -26,6 +26,45 @@ def check_work_order_allows_execution_change(work_order_id, *, action_label='完
     return True, ''
 
 
+def work_order_finished_receipt_remaining(work_order, *, exclude_id=None, include_pending=True):
+    from models import InOrder, InOrderItem
+
+    states = ('pending', 'completed') if include_pending else ('completed',)
+    receipts = db.session.query(db.func.coalesce(db.func.sum(InOrderItem.quantity), 0)).join(InOrder).filter(
+        InOrder.source_work_order_id == work_order.id,
+        InOrder.status.in_(states),
+        InOrderItem.material_id == work_order.material_id,
+        db.or_(InOrder.work_order_in_kind == 'finished_goods',
+               db.and_(db.func.coalesce(InOrder.work_order_in_kind, '') == '',
+                       InOrder.business_type == '产品入库')),
+    )
+    if exclude_id is not None:
+        receipts = receipts.filter(InOrder.id != exclude_id)
+    return max(0, round(float(work_order.planned_quantity or 0) - float(receipts.scalar() or 0), 4))
+
+
+def check_work_order_finished_receipt(order, *, include_pending=False):
+    """Check a linked receipt inside the caller's locked transaction."""
+    work_order_id = getattr(order, 'source_work_order_id', None)
+    kind = getattr(order, 'work_order_in_kind', None)
+    if not work_order_id or (kind != 'finished_goods' and (kind or order.business_type != '产品入库')):
+        return ''
+    from models import WorkOrder
+
+    work_order = db.session.get(WorkOrder, work_order_id, with_for_update=True, populate_existing=True)
+    if work_order is None:
+        return '来源生产工单不存在'
+    if order.business_type != '产品入库' or any(item.material_id != work_order.material_id for item in order.items):
+        return '工单完工入库只允许登记该工单的成品物料'
+    remaining = work_order_finished_receipt_remaining(
+        work_order, exclude_id=order.id, include_pending=include_pending,
+    )
+    quantity = sum(float(item.quantity or 0) for item in order.items)
+    if quantity - remaining > _QTY_EPS:
+        return f'本次完工入库 {quantity:g} 超过工单剩余可入库量 {remaining:g}'
+    return ''
+
+
 def sync_work_order_execution_from_db(work_order_id):
     """在当前事务内从已完成关联单据重新聚合工单用料实绩、完工量及状态（只 flush 不 commit）。"""
     if not work_order_id:

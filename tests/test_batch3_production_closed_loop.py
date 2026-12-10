@@ -181,7 +181,8 @@ def test_build_subcontract_reconciliation(bom_case):
     from app import (BOM, InOrder, Material, OperationAudit, SubcontractIssue,
                      SubcontractIssueItem, SubcontractItem, SubcontractOrder,
                      SubcontractReceive, SubcontractReceiveItem, Supplier, Warehouse, db)
-    from services.production_reconciliation import build_subcontract_reconciliation
+    from routes.mrp import _load_active_bom_nodes
+    from services.production_reconciliation import build_subcontract_reconciliation, freeze_subcontract_bom
 
     wh = Warehouse(code='W-SC-REC', name='委外核销仓', status='active', is_default=True)
     sup = Supplier(code='S-SC-REC', name='核销测试外协厂')
@@ -196,6 +197,8 @@ def test_build_subcontract_reconciliation(bom_case):
     db.session.add(sc)
     db.session.flush()
     db.session.add(SubcontractItem(subcontract_order_id=sc.id, material_id=prod_mat.id, quantity=10.0, unit_id=ids['unit']))
+    nodes, defaults = _load_active_bom_nodes()
+    sc.bom_snapshot = freeze_subcontract_bom([{'material_id': prod_mat.id, 'material_code': prod_mat.code}], nodes, defaults)
 
     issue = SubcontractIssue(issue_no='SI-REC-001', date=date.today(), subcontract_order_id=sc.id,
                              supplier_id=sup.id, warehouse=wh.name, status='completed', operator_id=ids['user'])
@@ -222,6 +225,11 @@ def test_build_subcontract_reconciliation(bom_case):
     assert mat_row['issued_qty'] == 25.0
     assert mat_row['theoretical_consumed_qty'] == 14.0
     assert mat_row['vendor_remaining_qty'] == 11.0
+    active_bom = BOM.query.filter_by(bom_no='BOM-AUDIT').one()
+    active_bom.items[0].quantity = 99
+    active_bom.status = 'inactive'
+    db.session.commit()
+    assert build_subcontract_reconciliation(sc)['materials'][0]['theoretical_consumed_qty'] == 14.0
 
     # 详情页渲染核销看板与余料退回按钮
     detail_html = client.get(f'/subcontract/{sc.id}').get_data(as_text=True)

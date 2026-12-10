@@ -124,13 +124,15 @@ def register_requisition_routes(app):
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit)
         ).get_or_404(id)
-        if getattr(requisition, 'project_bom_revision_id', None):
-            from models.documents import ProjectBOMRevision
+        if getattr(requisition, 'project_bom_revision_id', None) or (
+            requisition.status == 'pending' and getattr(requisition, 'work_order_id', None)
+        ):
             from services.project_bom import latest_project_bom
+            from services.project_bom_supply import resolve_project_requisition
 
-            saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)
+            saved, contract_id = resolve_project_requisition(requisition)
             g.project_requisition_saved = saved
-            g.project_requisition_latest = latest_project_bom(saved.contract_id) if saved else None
+            g.project_requisition_latest = latest_project_bom(contract_id) if contract_id else None
         return _render_requisition_form(requisition)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

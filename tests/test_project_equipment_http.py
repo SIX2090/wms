@@ -171,3 +171,39 @@ def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantitie
         sale = w.db.session.get(w.SalesOrder, order_id)
         assert sum(item.shipped_quantity for item in sale.items) == (38 if split else 0)
         assert w.OutOrder.query.filter_by(status='pending').one().items[0].box_no
+
+
+
+def test_finished_product_receipts_never_exceed_work_order(engineering_case):
+    client, (_, _, warehouse_id, material_id) = engineering_case
+    with w.app.app_context():
+        work_order = w.WorkOrder(work_order_no='FINISHED-CAP-WO', status='released', planned_quantity=10,
+                                 material_id=material_id, issue_warehouse_id=warehouse_id,
+                                 receipt_warehouse_id=warehouse_id)
+        w.db.session.add(work_order)
+        w.db.session.flush()
+        work_id = work_order.id
+        w.db.session.commit()
+    path = f'/work_order/{work_id}/create_finished_in'
+    first = _post(client, path, {'quantity': 8}, 'cap-first')
+    assert client.post(f"/in_order/{first['id']}/complete", json={'force': True}).status_code == 200
+    rejected = client.post(path, json={'quantity': 5}, headers={'X-Idempotency-Key': 'cap-exceed'})
+    assert rejected.status_code == 400 and '剩余可入库量 2' in rejected.json['msg']
+    final = _post(client, path, {'quantity': 2}, 'cap-final')
+    blocked = client.post(path, json={'quantity': 1}, headers={'X-Idempotency-Key': 'cap-pending'})
+    assert blocked.status_code == 400 and '剩余可入库量 0' in blocked.json['msg']
+    with w.app.app_context():
+        item = w.InOrderItem.query.filter_by(in_order_id=final['id']).one()
+        item.quantity = 5
+        w.db.session.commit()
+    rejected = client.post(f"/in_order/{final['id']}/complete", json={'force': True})
+    assert rejected.status_code == 400 and '剩余可入库量 2' in rejected.json['msg']
+    with w.app.app_context():
+        assert w.db.session.get(w.WorkOrder, work_id).completed_quantity == 8
+        assert w.db.session.get(w.InOrder, final['id']).status == 'pending'
+        assert w.StockTransaction.query.filter_by(reference_type='in_order', reference_id=final['id']).count() == 0
+        w.InOrderItem.query.filter_by(in_order_id=final['id']).one().quantity = 2
+        w.db.session.commit()
+    assert client.post(f"/in_order/{final['id']}/complete", json={'force': True}).status_code == 200
+    with w.app.app_context():
+        assert w.db.session.get(w.WorkOrder, work_id).completed_quantity == 10
