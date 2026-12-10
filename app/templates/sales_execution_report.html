@@ -51,7 +51,7 @@
           {% if line_view %}<th>原出库与退货</th>{% endif %}<th>待核事项</th>
         </tr></thead>
         <tbody>{% for row in rows %}<tr>
-          <td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}{% if line_view %}#sales-item-{{ row.line_id }}{% endif %}">{{ row.order.order_no }}</a></td>
+          <td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}{% if line_view %}#sales-item-{{ row.line_id }}{% endif %}" target="_blank" rel="noopener">{{ row.order.order_no }}</a></td>
           <td>{{ row.order.date or '-' }}</td><td>{{ row.order.customer.name if row.order.customer else '-' }}</td>
           <td>{{ status_label(row.order.status) }}</td><td>{{ row.contract_no or '—' }}</td>
           {% if line_view %}<td>{{ row.line_id }}</td><td>{{ row.material_name }}</td><td>{{ row.unit }}</td><td>{{ row.delivery_date or '—' }}</td><td>{{ row.held|quantity }}</td>{% endif %}
@@ -61,8 +61,8 @@
           {% if show_price %}<td>{{ '%.2f'|format(row.amount) }}</td><td>{{ '%.2f'|format(row.shipped_amount) }}</td><td>{{ '%.2f'|format(row.net_shipped_amount) }}</td>{% endif %}
           <td>{{ '%.2f'|format(row.execution_rate if show_price else row.quantity_execution_rate) }}%</td>
           {% if line_view %}
-          <td>{% for id, number, warehouse in row.shipments %}<div><a href="{{ url_for('out_order_detail', id=id) }}">{{ number }}</a></div>{% endfor %}
-              {% for id, number, warehouse in row.returns %}<div><a href="{{ url_for('in_order_detail', id=id) }}">{{ number }}</a></div>{% endfor %}</td>
+          <td>{% for id, number, warehouse in row.shipments %}<div><a href="{{ url_for('out_order_detail', id=id) }}" target="_blank" rel="noopener">{{ number }}</a></div>{% endfor %}
+              {% for id, number, warehouse in row.returns %}<div><a href="{{ url_for('in_order_detail', id=id) }}" target="_blank" rel="noopener">{{ number }}</a></div>{% endfor %}</td>
           {% endif %}<td>{{ row.review }}</td>
         </tr>{% else %}<tr><td colspan="{{ 13 + (6 if line_view else 0) + (3 if show_price else 0) }}" class="text-center text-muted py-4">暂无数据</td></tr>{% endfor %}</tbody>
       </table>

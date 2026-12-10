@@ -2588,15 +2588,27 @@ def register_sales_routes(app):
         rows = []
         for original in context['rows']:
             order = original['order']
-            rows.append(dict(original, order_no=order.order_no, date=order.date,
+            rows.append(dict(original, order_no=order.order_no,
+                             date=order.date.isoformat() if order.date else '',
                              customer=order.customer.name if order.customer else '',
                              status=sales_status_label(order.status)))
-        columns = [dict(title=label, field=field) for label, field, _ in SALES_REPORT_PRINT_SPECS['execution'][1]]
+        # Keep the original spreadsheet columns in place for existing consumers.
+        existing_fields = (
+            'order_no', 'date', 'customer', 'contract_no', 'project_name', 'status',
+            'quantity', 'shipped_quantity', 'remaining_quantity', 'amount', 'shipped_amount', 'remaining_amount',
+            'execution_rate', 'returned_quantity', 'net_shipped_quantity', 'returned_amount', 'net_shipped_amount',
+        )
+        labels = {field: label for label, field, _ in SALES_REPORT_PRINT_SPECS['execution'][1]}
+        labels.update(contract_no='合同单号', execution_rate='金额执行率%',
+                      net_shipped_quantity='净已发数量', returned_amount='已退货金额', net_shipped_amount='净已发金额')
+        columns = [dict(title=labels[field], field=field) for field in (
+            *existing_fields, *(field for field in labels if field not in existing_fields),
+        )]
         show_price = price_dimension_enabled()
+        _, rows = visible_report_data(columns, rows, show_price)
         if not show_price:
             for row in rows:
-                row['execution_rate'] = row['quantity_execution_rate']
-        columns, rows = visible_report_data(columns, rows, show_price)
+                row.pop('execution_rate', None)
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售订单执行'

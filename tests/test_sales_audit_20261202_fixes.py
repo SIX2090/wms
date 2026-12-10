@@ -642,5 +642,10 @@ def test_sales_execution_currency_page_and_exports(sales_fix_env):
         db.session.commit()
     export = client.get(f'/sales/execution_report/export{scope}')
     workbook = openpyxl.load_workbook(io.BytesIO(export.data), data_only=True)
-    headers = next(workbook.active.values)
-    assert '币别' in headers and '订单金额' not in headers
+    headers, *values = workbook.active.values
+    assert headers[:9] == ('销售订单号', '日期', '客户', '合同单号', '工程名称',
+                            '状态', '订单数量', '已发货数量', '待发货数量')
+    assert headers[9:12] == ('订单金额', '已发货金额', '待发货金额')
+    assert headers[15:17] == ('已退货金额', '净已发金额')
+    assert {row[headers.index('币别')] for row in values} == {'CNY', 'USD'}
+    assert all(row[index] is None for row in values for index in (9, 10, 11, 12, 15, 16))
