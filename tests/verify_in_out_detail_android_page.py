@@ -119,9 +119,13 @@ check("T4b 方向三 chips（全部/入库/出库）",
 check("T4c 开始后翻禁越结束、结束后翻禁越今天",
       "nextEnabled = uiState.startDate < uiState.endDate" in screen
       and "nextEnabled = uiState.endDate < todayStr" in screen)
-check("T4d 汇总卡三格（笔数/入库合计/出库合计）",
+check("T4d 汇总卡三格（笔数/入库合计/出库合计）并按筛选方向隐藏反向合计",
       'InOutSummaryCell("笔数"' in screen and 'InOutSummaryCell("入库合计"' in screen
-      and 'InOutSummaryCell("出库合计"' in screen)
+      and 'InOutSummaryCell("出库合计"' in screen
+      and 'InOutSummaryContent(summary, uiState.direction)' in screen
+      and 'when (direction)' in screen
+      and 'InOutDirection.IN ->' in screen
+      and 'InOutDirection.OUT ->' in screen)
 check("T4e 空态区分过滤/无流水两种文案",
       "该范围内无出入库流水" in screen and "未找到匹配流水" in screen)
 check("T4f 数量带符号着色（出库 -红 / 入库 +绿 / 区分入库更正）",

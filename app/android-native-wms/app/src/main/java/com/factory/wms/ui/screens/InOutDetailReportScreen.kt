@@ -269,7 +269,7 @@ fun InOutDetailReportScreen(
                                 ),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                             ) {
-                                InOutSummaryContent(summary)
+                                InOutSummaryContent(summary, uiState.direction)
                             }
                         }
                     }
@@ -487,17 +487,36 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
 // AI-APP-FIX-403：数量格式化统一为 ui/util/Format.kt 的 formatQty（千分位）
 
 @Composable
-internal fun InOutSummaryContent(summary: InOutDetailSummary) {
+internal fun InOutSummaryContent(
+    summary: InOutDetailSummary,
+    direction: InOutDirection = InOutDirection.ALL
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
-            InOutSummaryCell("入库合计", formatQty(summary.totalInQuantity), Success, modifier = Modifier.weight(1f))
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InOutSummaryCell("出库合计", formatQty(summary.totalOutQuantity), Error, modifier = Modifier.weight(1f))
+        when (direction) {
+            InOutDirection.ALL -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
+                    InOutSummaryCell("入库合计", formatQty(summary.totalInQuantity), Success, modifier = Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InOutSummaryCell("出库合计", formatQty(summary.totalOutQuantity), Error, modifier = Modifier.weight(1f))
+                }
+            }
+            InOutDirection.IN -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
+                    InOutSummaryCell("入库合计", formatQty(summary.totalInQuantity), Success, modifier = Modifier.weight(1f))
+                }
+            }
+            InOutDirection.OUT -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
+                    InOutSummaryCell("出库合计", formatQty(summary.totalOutQuantity), Error, modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }

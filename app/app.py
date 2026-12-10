@@ -35097,7 +35097,7 @@ def _build_return_quality_analysis_report(filters):
             base_qty_map[('sales', mat_id)] = base_qty_map.get(('sales', mat_id), 0.0) + q
 
     rows = aggregate_return_quality_rows(return_lines, base_qty_map, include_prices=include_prices)
-    summary = summarize_return_quality_rows(rows, include_prices=include_prices)
+    summary = summarize_return_quality_rows(rows, include_prices=include_prices, return_direction=ret_dir)
     cols_out, rows_out = _hide_report_prices(cols, rows, include_prices)
     return cols_out, rows_out, summary
 

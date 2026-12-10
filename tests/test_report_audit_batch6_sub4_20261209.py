@@ -184,6 +184,16 @@ def test_summarize_return_quality_rows():
     s_closed = summarize_return_quality_rows(rows, include_prices=False)
     assert 'amount' not in s_closed and '价格维度未启用' in s_closed['breakdown_text']
 
+    s_purchase = summarize_return_quality_rows([rows[0]], include_prices=True, return_direction='purchase')
+    assert '采购退货 2 次' in s_purchase['breakdown_text']
+    assert '销售退货' not in s_purchase['breakdown_text']
+    assert '采购退货 ¥100.00' in s_purchase['breakdown_text']
+
+    s_sales = summarize_return_quality_rows([rows[1]], include_prices=True, return_direction='sales')
+    assert '销售退货 1 次' in s_sales['breakdown_text']
+    assert '采购退货' not in s_sales['breakdown_text']
+    assert '销售退货 ¥80.00' in s_sales['breakdown_text']
+
 
 def test_format_mobile_unit_totals():
     items_empty, text_empty, mixed_empty = format_mobile_unit_totals({})
@@ -471,6 +481,7 @@ def test_e2e_sub4_inventory_aging_and_return_quality():
     assert s_row['return_quantity'] == 4.0 and s_row['return_rate_pct'] == 20.0 and '表面划伤' in s_row['reason_summary']
     ret_sal = wh.get(f'/report/api/return_quality_analysis?warehouse_id=0&return_direction=sales&start_date={ids["today"]}&end_date={ids["today"]}').get_json()
     assert len(ret_sal['data']) == 1 and ret_sal['data'][0]['direction'] == 'sales'
+    assert '销售退货' in ret_sal['summary']['breakdown_text'] and '采购退货' not in ret_sal['summary']['breakdown_text']
     assert wh.get('/report/return_quality_analysis/print_excel?warehouse_id=0').status_code == 200
 
     # 4. 价格开关关闭后隐藏全部单价/金额并支持打印

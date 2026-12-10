@@ -408,8 +408,12 @@ def aggregate_return_quality_rows(return_lines, base_qty_map, *, include_prices=
     return rows
 
 
-def summarize_return_quality_rows(rows, *, include_prices=True):
+def summarize_return_quality_rows(rows, *, include_prices=True, return_direction='all'):
     """汇总退货质量分析表（分单位退货量、采/销退货笔数及高频退货原因）。"""
+    ret_dir = (return_direction or 'all').strip().lower()
+    if ret_dir not in ('all', 'purchase', 'sales'):
+        ret_dir = 'all'
+
     unit_totals = {}
     pur_count = 0
     sal_count = 0
@@ -452,8 +456,14 @@ def summarize_return_quality_rows(rows, *, include_prices=True):
         'purchase_return_count': pur_count,
         'sales_return_count': sal_count,
     }
+    if ret_dir == 'purchase':
+        count_part = f'采购退货 {pur_count} 次'
+    elif ret_dir == 'sales':
+        count_part = f'销售退货 {sal_count} 次'
+    else:
+        count_part = f'采购退货 {pur_count} 次 · 销售退货 {sal_count} 次'
     parts = [
-        f'采购退货 {pur_count} 次 · 销售退货 {sal_count} 次',
+        count_part,
         f'退货总量：{qty_text}',
         f'主因分布：{reason_text}',
     ]
@@ -462,7 +472,13 @@ def summarize_return_quality_rows(rows, *, include_prices=True):
         summary['amount'] = total_amt
         summary['purchase_return_amount'] = _round(pur_amt, 2)
         summary['sales_return_amount'] = _round(sal_amt, 2)
-        parts.append(f'采购退货 ¥{_round(pur_amt, 2):,.2f} · 销售退货 ¥{_round(sal_amt, 2):,.2f}')
+        if ret_dir == 'purchase':
+            amt_part = f'采购退货 ¥{_round(pur_amt, 2):,.2f}'
+        elif ret_dir == 'sales':
+            amt_part = f'销售退货 ¥{_round(sal_amt, 2):,.2f}'
+        else:
+            amt_part = f'采购退货 ¥{_round(pur_amt, 2):,.2f} · 销售退货 ¥{_round(sal_amt, 2):,.2f}'
+        parts.append(amt_part)
     else:
         parts.append('价格维度未启用，已隐藏退货金额')
 
