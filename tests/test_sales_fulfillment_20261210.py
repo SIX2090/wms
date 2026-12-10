@@ -269,7 +269,7 @@ def test_sales_execution_context_groups_money_and_filters_order_lines(fulfillmen
             assert (row['amount'], row['shipped_amount'], row['returned_amount'], row['net_shipped_amount']) == (
                 1130, 678, 226, 452,
             )
-            assert row['return_numbers'] == 'RETURN-2'
+            assert row['return_numbers'] == 'RETURN-2' and row['material_name'] == 'M1 物料'
 
 
 def test_statement_return_links(fulfillment_component):

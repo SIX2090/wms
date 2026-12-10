@@ -54,7 +54,7 @@
           <td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}{% if line_view %}#sales-item-{{ row.line_id }}{% endif %}">{{ row.order.order_no }}</a></td>
           <td>{{ row.order.date or '-' }}</td><td>{{ row.order.customer.name if row.order.customer else '-' }}</td>
           <td>{{ status_label(row.order.status) }}</td><td>{{ row.contract_no or '—' }}</td>
-          {% if line_view %}<td>{{ row.line_id }}</td><td>{{ row.material }}</td><td>{{ row.unit }}</td><td>{{ row.delivery_date or '—' }}</td><td>{{ row.held|quantity }}</td>{% endif %}
+          {% if line_view %}<td>{{ row.line_id }}</td><td>{{ row.material_name }}</td><td>{{ row.unit }}</td><td>{{ row.delivery_date or '—' }}</td><td>{{ row.held|quantity }}</td>{% endif %}
           <td>{{ row.quantity|quantity }}</td><td>{{ row.shipped_quantity|quantity }}</td><td>{{ row.returned_quantity|quantity }}</td>
           <td>{{ row.net_shipped_quantity|quantity }}</td><td>{{ row.remaining_quantity|quantity }}</td>
           <td>{{ row.currency or '待核' }}</td>

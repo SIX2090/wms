@@ -300,7 +300,7 @@ SALES_REPORT_PRINT_SPECS = {
         ('待发货金额', 'remaining_amount', 14),
         ('执行率（%）', 'execution_rate', 12), ('合同编号', 'contract_no', 16), ('工程名称', 'project_name', 20),
         ('币别', 'currency', 9), ('净实发量', 'net_shipped_quantity', 12), ('已退金额', 'returned_amount', 14),
-        ('净实发金额', 'net_shipped_amount', 14), ('订单行', 'line_id', 12), ('物料', 'material', 25),
+        ('净实发金额', 'net_shipped_amount', 14), ('订单行', 'line_id', 12), ('物料', 'material_name', 25),
         ('单位', 'unit', 8), ('承诺交期', 'delivery_date', 14), ('草稿占用', 'held', 12),
         ('销售出库单', 'shipment_numbers', 20), ('销售退货单', 'return_numbers', 20), ('待核原因', 'review', 28)]),
     'price_analysis': ('销售价格分析表', [

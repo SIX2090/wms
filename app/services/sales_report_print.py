@@ -1088,7 +1088,7 @@ def sales_execution_context():
                 references = line['references']
                 rows.append(dict(metrics, order=order, currency=line['currency'],
                                  contract_no=line['contract'], project_name=line['project'],
-                                 line_id=line['line_id'], material=line['material'], unit=line['unit'],
+                                 line_id=line['line_id'], material_name=line['material'], unit=line['unit'],
                                  delivery_date=line['delivery_date'], held=line['held'], review=line['review'],
                                  quantity=line['ordered'], net_shipped_quantity=line['net'],
                                  shipments=sorted(references.get('shipped', ())),
