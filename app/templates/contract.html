@@ -105,7 +105,7 @@
                     <tr>
                         {% if can_manage_contract %}<td><input type="checkbox" class="check-item" value="{{ c.id }}"></td>{% endif %}
                         <td>
-                            <span class="copy-text">{{ c.contract_no }}</span>
+                            <a class="copy-text" href="{{ url_for('project_bom_page', id=c.id) }}">{{ c.contract_no }}</a>
                             <button type="button" class="btn-copy-icon" onclick="copyCellValue(this)" title="复制合同编号" data-copy="{{ c.contract_no }}">
                                 <i class="bi bi-clipboard"></i>
                             </button>

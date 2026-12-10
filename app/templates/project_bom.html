@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% block title %}工程 BOM - {{ contract.contract_no }}{% endblock %}
+{% block content %}
+<div id="projectBom" class="container-fluid py-3"
+     data-preview="{{ url_for('preview_project_bom', id=contract.id) }}"
+     data-save="{{ url_for('save_project_bom', id=contract.id) }}"
+     data-current="{{ current.id if current else '' }}" data-items="{{ items|tojson|forceescape }}">
+    {% set can_edit = contract.status == 'active' and current_user.role in ('admin', 'production') %}
+    {% set viewing_history = selected and current and selected.id != current.id %}
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div><h1 class="h4">工程 BOM</h1><p class="mb-1">{{ contract.contract_no }} · {{ contract.project_name }}</p>
+        {% if selected %}<p class="text-muted small mb-0">版本 {{ selected.number }} · {{ selected.operator.username if selected.operator else '—' }} · {{ selected.created_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}</div>
+        <div class="d-flex gap-2">
+            <a class="btn btn-outline-secondary" href="{{ url_for('contract_list') }}">合同工程</a>
+            <a class="btn btn-outline-primary" href="{{ url_for('export_project_bom', id=contract.id, version=selected.id if selected else None) }}">导出 Excel</a>
+        </div>
+    </div>
+    {% if sales_changed %}<div class="alert alert-warning">销售数量已变化，待技术核对。当前生效 BOM 仍为版本 {{ current.number }}。</div>{% endif %}
+    {% if versions %}
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3" aria-label="工程 BOM 版本">
+        {% for version in versions %}
+        <a class="btn btn-sm {{ 'btn-primary' if selected and selected.id == version.id else 'btn-outline-secondary' }}"
+           href="{{ url_for('project_bom_page', id=contract.id, version=version.id) }}">版本 {{ version.number }}{% if version.id == current.id %} · 当前{% endif %}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if selected and (selected.note or selected.source_name) %}<p class="small">{{ selected.source_name }} {{ selected.note }}</p>{% endif %}
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if can_edit and not viewing_history %}<th>移除</th>{% endif %}</tr></thead>
+            <tbody id="projectBomRows">
+            {% for item in items %}
+            <tr data-code="{{ item.code }}">
+                <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec }}</td>
+                <td>{{ item.unit_name }}</td>
+                {% if can_edit and not viewing_history %}
+                <td><input type="number" step="0.01" min="0.01" class="form-control form-control-sm bom-quantity" aria-label="{{ item.code }}工程用量" value="{{ item.quantity|quantity }}"></td>
+                <td><button type="button" class="btn btn-sm btn-outline-danger bom-remove" aria-label="移除 {{ item.code }}">移除</button></td>
+                {% else %}<td>{{ item.quantity|quantity }}</td>{% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_edit and not viewing_history %}
+    <div class="d-flex flex-wrap gap-3 mb-3">
+        <div><label for="bomPaste" class="form-label">追加或修改物料</label>
+            <textarea class="form-control" id="bomPaste" rows="3" placeholder="粘贴 Excel：物料编码、库存单位、工程用量"></textarea>
+            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="bomPasteApply">填入表格</button>
+        </div>
+        <div><label for="bomFile" class="form-label">完整新版 Excel</label>
+            <input id="bomFile" class="form-control" type="file" accept=".xlsx">
+            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="bomImport">预览整表更新</button>
+        </div>
+    </div>
+    <label class="form-label" for="bomNote">变更说明</label>
+    <input id="bomNote" class="form-control mb-2" maxlength="500">
+    <button type="button" id="bomPreview" class="btn btn-primary">核对变更</button>
+    {% elif can_edit and viewing_history %}
+    <button type="button" id="bomRestore" data-id="{{ selected.id }}" class="btn btn-outline-primary">以此版生成新版</button>
+    {% endif %}
+    {% if can_edit %}
+    <div id="bomStatus" class="my-3" role="status"></div>
+    <div id="bomDiff" class="card card-body my-3" hidden>
+        <h2 class="h6">变更明细</h2><ul id="bomChanges"></ul>
+        <div><button type="button" id="bomSave" class="btn btn-primary">确认保存新版</button></div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/project-bom.js', v=config.STATIC_VERSION) }}" defer></script>
+{% endblock %}

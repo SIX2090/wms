@@ -137,7 +137,7 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ order.project_name or '-' }}</span>
+                    <span class="info-value">{{ order.project_name or '-' }}{% if order.contract_id %} <a href="{{ url_for('project_bom_page', id=order.contract_id) }}">工程 BOM</a>{% endif %}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">币别</span>

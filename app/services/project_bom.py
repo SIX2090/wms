@@ -1,0 +1,122 @@
+"""Project material totals and immutable version snapshots."""
+from decimal import Decimal, InvalidOperation
+
+from sqlalchemy.orm import joinedload
+
+from db import db
+from models.documents import SalesOrder, SalesOrderItem
+from models.master_data import Material
+from models.project_bom import ProjectBOMItem, ProjectBOMRevision
+
+
+def latest_project_bom(contract_id):
+    return ProjectBOMRevision.query.filter_by(contract_id=contract_id).order_by(
+        ProjectBOMRevision.number.desc(),
+    ).first()
+
+
+def project_sales_quantities(contract_id):
+    """Snapshots support technical review after a sales amendment."""
+    rows = db.session.query(SalesOrderItem.id, SalesOrderItem.quantity).join(SalesOrder).filter(
+        db.or_(SalesOrderItem.contract_id == contract_id,
+               db.and_(SalesOrderItem.contract_id.is_(None), SalesOrder.contract_id == contract_id)),
+        SalesOrder.status.in_(('confirmed', 'closed')),
+    ).all()
+    return {str(row.id): row.quantity for row in rows}
+
+
+def _quantity(value):
+    try:
+        quantity = Decimal(str(value))
+        if quantity.is_finite() and 0 < quantity <= 999999999 and quantity == quantity.quantize(Decimal('0.01')):
+            return float(quantity)
+    except (InvalidOperation, ValueError):
+        pass
+    raise ValueError('用量须为大于零且最多两位小数的有效数量')
+
+
+def _original_rows(revision):
+    if revision is None:
+        return {}
+    return {row.material_id: _project_bom_row(row) for row in revision.items}
+
+
+def _project_bom_row(item):
+    return {
+        'material_id': item.material_id, 'code': item.code, 'name': item.name, 'spec': item.spec,
+        'unit_id': item.unit_id, 'unit_name': item.unit_name, 'quantity': item.quantity,
+    }
+
+
+def prepare_project_bom_rows(revision, submitted, *, replace):
+    """Validate an absolute replacement or the explicitly edited rows."""
+    before = _original_rows(revision)
+    after = {} if replace else before.copy()
+    seen = set()
+    codes = {str(row.code or '').strip() for row in submitted}
+    materials = {
+        row.code: row for row in Material.query.options(joinedload(Material.unit))
+        .filter(Material.code.in_(codes - {''})).all()
+    }
+    previous_codes = {row['code']: mid for mid, row in before.items()}
+    for index, row in enumerate(submitted, 1):
+        code = str(row.code or '').strip()
+        label = f'第 {index} 行（{code or "无编码"}）'
+        if not code:
+            raise ValueError(f'{label} 请填写物料编码')
+        if row.remove:
+            mid = previous_codes.get(code)
+            if mid is None:
+                raise ValueError(f'{label} 当前总表没有此物料')
+        else:
+            material = materials.get(code)
+            if material is None or material.status != 'active':
+                raise ValueError(f'{label} 物料不存在或已停用')
+            if not material.unit or (row.unit and row.unit.strip() not in
+                                     (material.unit.name, material.unit.code)):
+                raise ValueError(f'{label} 请使用该物料的库存单位')
+            mid = material.id
+        if mid in seen:
+            raise ValueError(f'{label} 物料重复，请合并后录入')
+        seen.add(mid)
+        if row.remove:
+            after.pop(mid, None)
+            continue
+        try:
+            quantity = _quantity(row.quantity)
+        except ValueError as error:
+            raise ValueError(f'{label} {error}') from error
+        after[mid] = {
+            'material_id': mid, 'code': material.code, 'name': material.name, 'spec': material.spec or '',
+            'unit_id': material.unit_id, 'unit_name': material.unit.name, 'quantity': quantity,
+        }
+    return after
+
+
+def project_bom_difference(revision, candidate):
+    before = _original_rows(revision)
+    changes = []
+    for material_id in sorted(before.keys() | candidate.keys(),
+                              key=lambda mid: (candidate.get(mid) or before[mid])['code']):
+        old, new = before.get(material_id), candidate.get(material_id)
+        old_quantity = old['quantity'] if old else 0
+        new_quantity = new['quantity'] if new else 0
+        if old_quantity != new_quantity or (old and new and old['unit_id'] != new['unit_id']):
+            changes.append({
+                'code': (new or old)['code'], 'name': (new or old)['name'],
+                'unit': (new or old)['unit_name'], 'before': old_quantity, 'after': new_quantity,
+                'change': round(new_quantity - old_quantity, 2),
+            })
+    return changes
+
+
+def save_project_bom_revision(contract, current, candidate, *, operator_id, source_name, note):
+    revision = ProjectBOMRevision(
+        contract_id=contract.id, number=(current.number if current else 0) + 1,
+        operator_id=operator_id, source_name=source_name, note=note,
+        sales_quantities=project_sales_quantities(contract.id),
+    )
+    db.session.add(revision)
+    db.session.flush()
+    db.session.add_all(ProjectBOMItem(revision_id=revision.id, **row) for row in candidate.values())
+    return revision

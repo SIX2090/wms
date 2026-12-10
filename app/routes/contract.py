@@ -53,6 +53,10 @@ def _contract_listing_query(search, status, sort_by, sort_order):
 
 # no-test:reason=路由注册辅助函数，能力由 contract_* 各路由测试覆盖
 def register_contract_routes(app):
+    from routes.project_bom import register_project_bom_routes
+
+    register_project_bom_routes(app)
+
     @app.route('/contract')
     @login_required
     def contract_list():
@@ -184,6 +188,9 @@ def register_contract_routes(app):
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
         blockers = _contract_delete_blockers(contract)
+        from models.project_bom import ProjectBOMRevision
+        if ProjectBOMRevision.query.filter_by(contract_id=contract.id).first():
+            return api_error('该合同已有工程 BOM 版本，不能删除')
         if blockers:
             return api_error('该合同已有业务数据，不能删除：' + _format_delete_blockers(blockers))
         try:

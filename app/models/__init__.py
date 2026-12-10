@@ -19,6 +19,7 @@ from models.core import *  # noqa: F401,F403
 from models.master_data import *  # noqa: F401,F403
 from models.print import *  # noqa: F401,F403
 from models.documents import *  # noqa: F401,F403
+from models.project_bom import *  # noqa: F401,F403
 from models.inventory import *  # noqa: F401,F403
 from models.wechat import *  # noqa: F401,F403
 from models.ai import *  # noqa: F401,F403
