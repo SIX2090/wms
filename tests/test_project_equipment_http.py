@@ -1,0 +1,136 @@
+"""Production and delivery acceptance on the isolated full WMS application."""
+from datetime import date, timedelta
+from io import BytesIO
+
+from openpyxl import load_workbook
+import pytest
+
+import app as w
+from models.sales_equipment import SalesEquipment
+from tests.test_document_edit_conflicts import revision
+from tests.test_web_document_idempotency import receipt_case
+
+
+def _post(client, path, payload, key):
+    result = client.post(path, json=payload, headers={'X-Idempotency-Key': key})
+    assert result.status_code == 200 and result.json['status'] == 'success', (path, result.status_code, result.json)
+    return result.json
+
+
+@pytest.fixture
+def engineering_case(receipt_case):
+    client, _payload = receipt_case
+    with w.app.app_context():
+        project = w.Contract(contract_no='ENGINEERING-SYN', project_name='非标验收工程')
+        customer = w.Customer(code='ENG-C', name='验收客户')
+        w.db.session.add_all([project, customer])
+        w.db.session.flush()
+        warehouse = w.Warehouse.query.filter_by(code='RETRY').one()
+        raw = w.Material.query.filter_by(code='RETRY').one()
+        keys = (project.id, customer.id, warehouse.id, raw.id)
+        w.db.session.commit()
+    return client, keys
+
+
+def test_engineering_project_revision_request_and_requisition(engineering_case):
+    client, (contract_id, _, warehouse_id, raw_id) = engineering_case
+    root = f'/contract/{contract_id}/project-bom'
+    first = _post(client, root+'/save', {'mode': 'replace', 'items': [{'code': 'RETRY', 'quantity': 100}]}, 'first')
+    assert _post(client, root+'/save', {'mode': 'replace', 'items': [{'code': 'RETRY', 'quantity': 100}]}, 'first') == first
+    args = {'revision_id': first['id'], 'warehouse_id': warehouse_id,
+            'expected_date': (date.today()+timedelta(days=5)).isoformat(),
+            'items': [{'material_id': raw_id, 'quantity': 5}]}
+    purchase = _post(client, root+'/purchase-request', args, 'purchase')
+    assert _post(client, root+'/purchase-request', args, 'purchase') == purchase
+    requisition = _post(client, root+'/requisition', args, 'issue')
+    revised = _post(client, root+'/save', {'mode': 'patch', 'revision_id': first['id'],
+                                           'items': [{'code': 'RETRY', 'quantity': 108}]}, 'second')
+    with w.app.app_context():
+        pr = w.PurchaseRequest.query.filter_by(id=purchase['id']).one()
+        req = w.ProductionRequisition.query.filter_by(id=requisition['id']).one()
+        assert pr.items[0].project_bom_revision_id == req.project_bom_revision_id == first['id']
+    assert client.get(root).status_code == 200
+    report = client.get(root+f'/shortage?warehouse_id={warehouse_id}')
+    assert report.status_code == 200, report.json
+    assert report.json['revision_id'] == revised['id']
+    assert report.json['rows'][0]['unordered'] == 5
+    review = _post(client, f"/requisition/{req_id(requisition)}/project-bom/review",
+                   {'revision_id': revised['id']}, 'review')
+    assert review['status'] == 'success'
+
+
+def req_id(payload):
+    return payload['id']
+
+
+def _sales_fixture(keys, quantities):
+    contract_id, customer_id, warehouse_id, material_id = keys
+    with w.app.app_context():
+        warehouse = w.db.session.get(w.Warehouse, warehouse_id)
+        raw = w.db.session.get(w.Material, material_id)
+        order = w.SalesOrder(order_no='CABINET-SO', customer_id=customer_id, contract_id=contract_id,
+                             warehouse=warehouse.name, warehouse_id=warehouse.id, status='confirmed',
+                             shipment_status='pending', date=date.today())
+        w.db.session.add(order)
+        w.db.session.flush()
+        line_ids = []
+        movements = []
+        for number, quantity in enumerate(quantities, 1):
+            box = w.Material(code=f'CAB-{number}', name='设备', unit_id=raw.unit_id, stock=quantity)
+            w.db.session.add(box)
+            w.db.session.flush()
+            line = w.SalesOrderItem(sales_order_id=order.id, material_id=box.id, quantity=quantity, price=10)
+            w.db.session.add(line)
+            w.db.session.flush()
+            line_ids.append(line.id)
+            movements.append(w.StockTransaction(material_id=box.id, warehouse_id=warehouse.id,
+                                                quantity=quantity, transaction_type='in', reference_type='opening_stock'))
+        w.db.session.add_all(movements)
+        order_id = order.id
+        w.db.session.commit()
+        return order_id, line_ids
+
+
+def _equipment_lines(line_ids, quantities):
+    devices = []
+    for line_id, quantity in zip(line_ids, quantities):
+        for _ in range(quantity):
+            n = len(devices) + 1
+            devices.append({'line_id': line_id, 'box_no': f'{n:03}-A', 'name': f'设备 {n}', 'spec': f'型号 {n}'})
+    return devices
+
+
+@pytest.mark.parametrize('quantities,prepared', [((24, 97), False), ((1,) * 121, True)])
+def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantities, prepared):
+    client, keys = engineering_case
+    order_id, line_ids = _sales_fixture(keys, quantities)
+    route = f'/sales/{order_id}/equipment'
+    devices = _equipment_lines(line_ids, quantities)
+    if prepared:
+        _post(client, route+'/save', {'devices': devices}, 'preload')
+        with w.app.app_context():
+            devices = [{'id': item.id, 'line_id': item.sales_order_item_id}
+                       for item in SalesEquipment.query.order_by(SalesEquipment.id)]
+    batch_a = devices[:8] + devices[24:54]
+    batch_b = devices[8:24] + devices[54:]
+    for index, batch in enumerate((batch_a, batch_b), 1):
+        shipment = _post(client, route+'/draft', {'devices': batch}, f'ship-{index}')
+        path = f"/out_order/{shipment['id']}"
+        sheet_response = client.get(path+'/print_excel')
+        assert sheet_response.status_code == 200
+        workbook = load_workbook(BytesIO(sheet_response.data), read_only=True)
+        found = [values for values in workbook.active.values if values[0] and str(values[0]).endswith('-A')]
+        assert len(found) == len(batch) and all(isinstance(row[0], str) for row in found)
+        assert len({row[0] for row in found}) == len(batch)
+        assert '箱体编号' in client.get(path+'/print?format=html').text
+        result = client.post(path+'/complete?force=1', headers={'X-WMS-Document-Revision': revision(client, path)})
+        assert result.status_code == 200 and result.json['status'] == 'success', result.json
+    with w.app.app_context():
+        sale = w.db.session.get(w.SalesOrder, order_id)
+        assert sum(item.shipped_quantity for item in sale.items) == 121
+    reverted = client.post(path+'/revert', headers={'X-WMS-Document-Revision': revision(client, path)})
+    assert reverted.status_code == 200 and reverted.json['status'] == 'success', reverted.json
+    with w.app.app_context():
+        sale = w.db.session.get(w.SalesOrder, order_id)
+        assert sum(item.shipped_quantity for item in sale.items) == 38
+        assert w.OutOrder.query.filter_by(status='pending').one().items[0].box_no

@@ -4,7 +4,7 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% set warehouse_stock = warehouse_stock|default(none) %}
 {% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
-{% set editable_lines = order.status == 'pending' and not push_source and can_edit_out %}
+{% set editable_lines = order.status == 'pending' and not push_source and can_edit_out and not equipment_order %}
 {% set out_document_label = {'销售出库':'销售出库单', '其他出库':'其他出库单', '采购退货出库':'采购退货单'}.get(order.business_type, '领料单') %}
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
@@ -184,7 +184,9 @@
                 </a>
                 {% endif %}
                 {% if order.status == 'pending' %}
-                {% if editable_lines %}
+                {% if equipment_order and order.status == 'pending' %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_equipment_page', id=order.source_sales_order_id) }}">编辑逐台出库</a>
+                {% elif editable_lines %}
                 <a class="btn btn-sm btn-outline-primary" href="/out_order/add?order_id={{ order.id }}">
                     <i class="bi bi-pencil-square"></i> 编辑明细
                 </a>
@@ -212,6 +214,9 @@
                 {% endif %}
                 {% endif %}
                 {{ document_print_menu('out_order', order.id) }}
+                {% if equipment_order and box_numbers %}
+                <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('print_out_order', id=order.id, format='html', show_box=0) }}">送货单（隐藏箱号）</a>
+                {% endif %}
                 {% if can_edit_out %}
                 {% if is_issue %}
                 <div class="dropdown">
@@ -409,8 +414,8 @@
                         {% if box_numbers %}<td data-column-key="box_no">{{ box_numbers.get(item.id, '') or '-' }}</td>{% endif %}
                         <td data-column-key="material_code" class="fw-medium">{{ item.material.code }}</td>
                         <td data-column-key="brand">{{ item.material.brand or '-' }}</td>
-                        <td data-column-key="material_name">{{ item.material.name }}</td>
-                        <td data-column-key="spec">{{ item.material.spec or '-' }}</td>
+                        <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}</td>
+                        <td data-column-key="spec">{{ item.equipment_spec or item.material.spec or '-' }}</td>
                         <td data-column-key="contract_no">{{ item.contract_no or order.contract_no or '-' }}</td>
                         <td data-column-key="project_name">{{ item.project_name or order.project_name or '-' }}</td>
                         <td data-column-key="unit" class="text-center">{{ item.material.unit.name if item.material.unit else '-' }}</td>

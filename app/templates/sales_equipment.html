@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% block title %}逐台设备与发货 - {{ order.order_no }}{% endblock %}
+{% block content %}
+<div class="container-fluid py-3" id="salesEquipment"
+     data-save="{{ url_for('save_sales_equipment_list', id=order.id) }}"
+     data-draft="{{ url_for('create_sales_equipment_draft', id=order.id) }}"
+     data-remove="{{ url_for('remove_sales_equipment', id=order.id) }}"
+     data-lines="{{ lines|tojson|forceescape }}"
+     data-devices="{{ prepared|tojson|forceescape }}"
+     data-receipts="{{ receipts|tojson|forceescape }}">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+        <div><h1 class="h4">逐台设备与发货</h1><p class="mb-0">{{ order.order_no }} · {{ order.customer.name if order.customer else '—' }} · {{ order.warehouse }}</p></div>
+        <a class="btn btn-outline-secondary" href="{{ url_for('sales_order_detail', id=order.id) }}">返回销售订单</a>
+    </div>
+    <details class="mb-3">
+        <summary>订单明细（粘贴时可使用行 ID）</summary>
+        <ul class="my-2">{% for line in lines %}<li>{{ line.id }} · {{ line.code }} {{ line.name }} · 订购 {{ line.quantity|quantity }} / 实发 {{ line.shipped|quantity }}</li>{% endfor %}</ul>
+    </details>
+    {% if draft %}
+    <p>已有 <a href="{{ url_for('out_order_detail', id=draft.id) }}">出库草稿 {{ draft.order_no }}</a>。逐台草稿按本页勾选内容保存。</p>
+    {% endif %}
+    <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+        <div>
+            <label for="equipmentPaste" class="form-label">批量粘贴设备</label>
+            <textarea class="form-control" id="equipmentPaste" rows="2" placeholder="销售行 ID 或成品编码、箱体编号、设备名称、型号"></textarea>
+        </div>
+        <button type="button" class="btn btn-outline-secondary" id="pasteEquipment">填入表格</button>
+        <button type="button" class="btn btn-outline-secondary" id="addEquipment">添加一台</button>
+    </div>
+    {% if receipts %}
+    <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+        <label for="equipmentReceipt">完工入库箱号</label>
+        <select id="equipmentReceipt" class="form-select w-auto">
+            {% for receipt in receipts %}<option value="{{ receipt.id }}"{% if receipt.preferred %} selected{% endif %}>{{ receipt.order_no }} · {{ receipt.box_no }}</option>{% endfor %}
+        </select>
+        <button type="button" class="btn btn-outline-secondary" id="addReceiptEquipment">添加此箱</button>
+    </div>
+    {% endif %}
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead><tr><th><input type="checkbox" id="selectEquipment" aria-label="全选可操作设备"></th><th>原销售行及物料编码</th><th>箱体编号</th><th>设备名称</th><th>型号</th><th>数量</th><th>状态</th></tr></thead>
+            <tbody id="equipmentRows"></tbody>
+        </table>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        {% if order.status in ('draft', 'confirmed') and order.shipment_status not in ('closed', 'shipped') %}
+        <button type="button" class="btn btn-outline-primary" id="saveEquipment">登记勾选设备</button>
+        {% endif %}
+        {% if order.status == 'confirmed' and order.shipment_status not in ('closed', 'shipped') %}
+        <button type="button" class="btn btn-primary" id="draftEquipment">下推勾选设备</button>
+        {% endif %}
+    </div>
+    <p role="status" class="mt-2" id="equipmentStatus"></p>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/sales-equipment.js', v=config.STATIC_VERSION) }}" defer></script>
+{% endblock %}

@@ -41,6 +41,12 @@ def check_work_order_receipt_outbound(outbound):
     """Keep legacy independent conversions usable and stop unlinked job shipments."""
     if not getattr(outbound, 'id', None):
         return ''
+    if any(getattr(item, 'sales_equipment_id', None) for item in outbound.items):
+        from services.sales_equipment import validate_equipment_outbound
+
+        error = validate_equipment_outbound(outbound)
+        if error:
+            return error
     product_links = db.session.query(DocumentPushLine.target_item_id, InOrder).select_from(DocumentPushLine).join(
         InOrder, InOrder.id == DocumentPushLine.source_document_id,
     ).filter(

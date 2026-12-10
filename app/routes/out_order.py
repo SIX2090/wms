@@ -246,8 +246,8 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
         vals = [
             (material.code if material is not None and getattr(material, 'code', None) else '') or '',
             (material.brand if material is not None and getattr(material, 'brand', None) else '') or '',
-            (material.name if material is not None and getattr(material, 'name', None) else '') or '',
-            (material.spec if material is not None and getattr(material, 'spec', None) else '') or '',
+            getattr(item, 'equipment_name', None) or (material.name if material is not None and getattr(material, 'name', None) else ''),
+            getattr(item, 'equipment_spec', None) or (material.spec if material is not None and getattr(material, 'spec', None) else ''),
         ]
         unit = ''
         if material is not None and getattr(material, 'unit', None):
@@ -610,6 +610,7 @@ def register_out_order_routes(app):
                                confirm_info=confirm_info,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order', '/sales/outbound')),
+                               equipment_order=any(item.sales_equipment_id for item in order.items),
                                box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), suppliers=suppliers, warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1102,6 +1103,8 @@ def register_out_order_routes(app):
                 order_no = order.order_no
                 if order.status != 'pending':
                     return api_error('已完成的领料单不能修改')
+                if any(item.sales_equipment_id for item in order.items):
+                    return api_error('请从出库详情使用「编辑逐台出库」修改此单', 409)
                 if _active_outbound_allocations(order).first():
                     return api_error(_PUSH_EDIT_MESSAGE, 409)
                 if order.business_type == '销售出库' and business_type != order.business_type and (
@@ -1490,6 +1493,9 @@ def register_out_order_routes(app):
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
         order = locked
+        if any(row.sales_equipment_id for row in order.items):
+            db.session.rollback()
+            return api_error('请通过「编辑逐台出库」取消本台设备', 409)
         if _active_outbound_allocations(order).first():
             db.session.rollback()
             return api_error(_PUSH_EDIT_MESSAGE, 409)
@@ -1528,6 +1534,8 @@ def register_out_order_routes(app):
 
         item = OutOrderItem.query.get_or_404(item_id)
         order = item.out_order
+        if getattr(item, 'sales_equipment_id', None):
+            return api_error('请通过「编辑逐台出库」修改此设备', 409)
         if order.status != 'pending':
             return api_error('只有待处理的领料单可以修改明细')
         locked, ok = _acquire_order_write_lock(OutOrder, item.out_order_id, 'pending')
@@ -2288,7 +2296,7 @@ def register_out_order_routes(app):
         # 避免直接调用带 @login_required 的视图函数导致 ptoken 通过外层仍被内层重定向。
         from app import OutOrderPrintTemplate
         order = _load_out_order_for_print(id)
-        box_numbers = get_out_order_box_numbers(order)
+        box_numbers = {} if request.args.get('show_box') == '0' else get_out_order_box_numbers(order)
         template = None if box_numbers else get_default_print_template(OutOrderPrintTemplate)
         from services.outbound_qr_confirm import load_out_order_confirm_map
         confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
@@ -2317,7 +2325,7 @@ def register_out_order_routes(app):
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
         order = _load_out_order_for_print(id)
-        box_numbers = get_out_order_box_numbers(order)
+        box_numbers = {} if request.args.get('show_box') == '0' else get_out_order_box_numbers(order)
         template_id = request.args.get('template_id', type=int)
         template = None if box_numbers and not template_id else resolve_print_template(OutOrderPrintTemplate, template_id)
         if template and template.excel_template_path:
@@ -2329,7 +2337,10 @@ def register_out_order_routes(app):
                 from flask import g
                 fields = _field_paths('item')
                 try:
-                    display_items = [_project(item, fields, {'box_no': box_numbers.get(item.id, '')})
+                    display_items = [_project(item, fields, {
+                        'box_no': box_numbers.get(item.id, ''),
+                        **({'name': item.equipment_name, 'spec': item.equipment_spec} if item.equipment_name else {}),
+                    })
                                      for item in order.items]
                     output = build_filled_print_excel(
                         template_path, order, items=display_items,

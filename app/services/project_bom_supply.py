@@ -96,11 +96,15 @@ def _purchase_coverage(contract_id, warehouse_id, required_date):
     ).all()
     order_ids = {order.id for _, order in lines}
     received = {}
+    terminated = {}
     if order_ids:
-        receipts = _purchase_completed_receipts_subquery(order_ids=order_ids)
-        received = dict(db.session.query(
+        receipts = _purchase_completed_receipts_subquery(order_ids=order_ids, deduct_returns=True)
+        for item_id, quantity, ended in db.session.query(
             receipts.c.item_id, db.func.sum(receipts.c.received_quantity),
-        ).group_by(receipts.c.item_id).all())
+            db.func.sum(receipts.c.terminated_quantity),
+        ).group_by(receipts.c.item_id):
+            received[item_id] = quantity
+            terminated[item_id] = ended or 0
 
     converted = defaultdict(float)
     coverage = defaultdict(lambda: dict(unordered=0, inbound=0, other_supply=0, received=0))
@@ -112,7 +116,7 @@ def _purchase_coverage(contract_id, warehouse_id, required_date):
         covered['received'] += posted
         if order.status not in ('pending', 'partial'):
             continue
-        outstanding = max(0, round(line.quantity - posted, 2))
+        outstanding = max(0, round(line.quantity - posted - terminated.get(line.id, 0), 2))
         arrival_date = getattr(line, 'confirmed_receipt_date', None) or order.expected_date
         target = getattr(line, 'confirmed_warehouse_id', None) or request.project_warehouse_id
         if target == warehouse_id and order.supplier_id and arrival_date and date.today() <= arrival_date <= required_date:

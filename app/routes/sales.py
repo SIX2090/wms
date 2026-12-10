@@ -198,6 +198,10 @@ def _sales_outbound_documents(query, status, search):
 
 
 def register_sales_routes(app):
+    from routes.sales_equipment import register_sales_equipment_routes
+
+    register_sales_equipment_routes(app)
+
     from routes.sales_fulfillment import register_sales_fulfillment_routes
 
     register_sales_fulfillment_routes(app)
@@ -1058,6 +1062,9 @@ def register_sales_routes(app):
             legacy_batches = Counter((item.material_id, item.batch_no) for item in original_rows
                                      if not identified and item.batch_no)
             if not identified:
+                if any(getattr(line, 'equipment', ()) for line in original_rows):
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'msg': '订单已有逐台设备，请重新打开订单编辑页保留原明细行'}), 409
                 SalesOrderItem.query.filter_by(sales_order_id=order.id).delete()
                 db.session.flush()
             final_rows = []
@@ -1071,6 +1078,9 @@ def register_sales_routes(app):
                     db.session.rollback()
                     return jsonify({'status': 'error', 'msg': '物料编码不存在或数量无效'}), 400
                 same_material = old_line is not None and old_line.material_id == material.id
+                if old_line is not None and not same_material and getattr(old_line, 'equipment', ()):
+                    db.session.rollback()
+                    return jsonify({'status': 'error', 'msg': '请先处理此销售行登记的逐台设备，再更换成品编码'}), 409
                 if (material.status or 'active') != 'active':
                     if (identified and not same_material) or (not identified and historical_material_rows[material.id] <= 0):
                         db.session.rollback()

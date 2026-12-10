@@ -293,6 +293,10 @@ class OutOrderItem(db.Model):
     out_order_id = db.Column(db.Integer, db.ForeignKey('out_order.id'), nullable=False)  # Outbound order ID
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)  # Material ID
     source_sales_order_item_id = db.Column(db.Integer, db.ForeignKey('sales_order_item.id'))  # 来源销售订单明细
+    sales_equipment_id = db.Column(db.Integer, db.ForeignKey('sales_equipment.id'), unique=True)
+    box_no = db.Column(db.String(100))
+    equipment_name = db.Column(db.String(100))
+    equipment_spec = db.Column(db.String(100))
     # P1-7 采购退货出库：原采购入库行（退货限额 = 行 quantity − 已退量聚合）
     source_in_order_item_id = db.Column(db.Integer, db.ForeignKey('in_order_item.id'))
     quantity = db.Column(db.Float, nullable=False)  # Quantity
@@ -1021,6 +1025,7 @@ class SalesOrderItem(db.Model):
     project_name = db.Column(db.String(200))
 
     sales_order = db.relationship('SalesOrder', backref='items')
+    equipment = db.relationship('SalesEquipment', cascade='all, delete-orphan')
     material = db.relationship('Material', backref='sales_order_items')
     contract = db.relationship('Contract', foreign_keys=[contract_id])
 

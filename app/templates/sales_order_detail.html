@@ -42,6 +42,9 @@
                 </div>
             </div>
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+                {% if current_user.role in ('admin', 'warehouse', 'sales') %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_equipment_page', id=order.id, from_product_receipt=receipt_handoff.receipt.id if receipt_handoff else None) }}">逐台设备与发货</a>
+                {% endif %}
                 {{ document_print_menu('sales_order', order.id) }}
                 {% if current_user.role in ['admin', 'warehouse'] and order.shipment_status in ['partial', 'shipped', 'closed'] %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_return_new', sales_id=order.id) }}">发起销售退货</a>

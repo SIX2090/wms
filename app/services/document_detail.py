@@ -34,6 +34,11 @@ def get_out_order_box_numbers(order):
     target_items = {item.id: item.material_id for item in order.items}
     if not target_items:
         return {}
+    registered = {item.id: item.box_no for item in order.items if getattr(item, 'box_no', None)}
+    target_items = {item_id: material_id for item_id, material_id in target_items.items()
+                    if item_id not in registered}
+    if not target_items:
+        return registered
     links = (db.session.query(DocumentPushLine, InOrderItem, InOrder)
              .outerjoin(InOrderItem, DocumentPushLine.source_item_id == InOrderItem.id)
              .outerjoin(InOrder, DocumentPushLine.source_document_id == InOrder.id)
@@ -52,4 +57,4 @@ def get_out_order_box_numbers(order):
         values = boxes.setdefault(link.target_item_id, [])
         if source_item.box_no and source_item.box_no not in values:
             values.append(source_item.box_no)
-    return {item_id: '、'.join(values) for item_id, values in boxes.items()}
+    return {**registered, **{item_id: '、'.join(values) for item_id, values in boxes.items()}}
