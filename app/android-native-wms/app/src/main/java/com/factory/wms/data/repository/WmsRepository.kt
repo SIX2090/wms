@@ -197,6 +197,32 @@ class WmsRepository(
          * “清单未保存到本机”分支。这里必须在仓库层完成类型转换；普通取消仍透传。
          */
         class DataStoreTimeoutException(message: String) : Exception(message)
+
+        internal fun formatNetworkFailureMessage(error: Throwable, label: String): String {
+            val hasCertError = generateSequence(error) { it.cause }
+                .take(10)
+                .any {
+                    it is javax.net.ssl.SSLHandshakeException ||
+                        it is java.security.cert.CertPathValidatorException ||
+                        it is java.security.cert.CertificateException
+                }
+            if (hasCertError) {
+                return "HTTPS 证书不受信任：如使用内网自签证书请在手机系统设置中安装 CA 证书，或局域网改用 http://电脑IP:8080（或8081）"
+            }
+            return when (error) {
+                is IllegalArgumentException ->
+                    error.message?.takeIf { it.isNotBlank() } ?: "$label: 服务器地址无效"
+                is java.net.UnknownHostException -> "无法找到服务器，请检查网络和服务器地址"
+                is java.net.ConnectException ->
+                    "无法连接服务器，请检查电脑服务端是否已启动、防火墙是否放行端口（8080/8081）"
+                is java.net.SocketTimeoutException -> "等待服务器响应超时，请检查网络"
+                else -> if (error.message == RetrofitClient.PUBLIC_HTTP_REJECTED_MESSAGE) {
+                    RetrofitClient.PUBLIC_HTTP_REJECTED_MESSAGE
+                } else {
+                    "$label: ${error.message}"
+                }
+            }
+        }
         private const val KEY_TOKEN = "auth_token"
         private const val SECURE_PREFS_NAME = "wms_secure_prefs"
         private val KEY_BASE_URL = stringPreferencesKey("base_url")
@@ -655,14 +681,18 @@ class WmsRepository(
 
     suspend fun login(username: String, password: String, baseUrl: String): Result<LoginData> {
         return try {
-            RetrofitClient.setBaseUrl(baseUrl)
+            val normalizedUrl = RetrofitClient.normalizeAndValidateServerUrl(baseUrl)
+            if (normalizedUrl.isBlank()) {
+                return Result.failure(IllegalArgumentException("请填写服务器地址"))
+            }
+            RetrofitClient.setBaseUrl(normalizedUrl)
             val response = api.login(LoginRequest(username, password))
             if (response.isSuccessful) {
                 val envelope = response.body()
                 if (envelope != null && envelope.isOk() && envelope.data != null) {
                     saveLoginInfo(
                         envelope.data.token,
-                        baseUrl,
+                        normalizedUrl,
                         envelope.data.user.username,
                         envelope.data.user.role ?: "",
                         envelope.data.user.id,
@@ -1837,13 +1867,7 @@ class WmsRepository(
     }
 
     private fun networkFailure(error: Exception, label: String): Exception {
-        val message = when (error) {
-            is java.net.UnknownHostException -> "无法找到服务器，请检查网络和服务器地址"
-            is java.net.ConnectException -> "无法连接服务器，请检查网络后重试"
-            is java.net.SocketTimeoutException -> "等待服务器响应超时，请检查网络"
-            else -> "$label: ${error.message}"
-        }
-        return Exception(message, error)
+        return Exception(formatNetworkFailureMessage(error, label), error)
     }
 
     private inline fun <reified T> handleResponse(response: Response<ApiEnvelope<T>>): Result<T> {

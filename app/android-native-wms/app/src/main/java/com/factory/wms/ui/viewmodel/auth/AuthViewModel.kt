@@ -156,7 +156,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             isLoading = false,
                             username = username,
                             role = data.user.role ?: "",
-                            baseUrl = baseUrl,
+                            baseUrl = RetrofitClient.getBaseUrl().ifBlank { baseUrl },
                             capabilities = data.capabilities,
                             error = null,
                             isRestoringSession = false

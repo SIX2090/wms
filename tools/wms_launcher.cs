@@ -24,8 +24,13 @@ namespace WmsDesktopLauncher
 
     internal static class LauncherPaths
     {
+        public const int DefaultPort = 8080;
+        public const int FallbackPort = 8081;
         public const string AutoStartRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string AutoStartValueName = "WMSWarehouseLauncher";
+
+        private static readonly object _portLock = new object();
+        private static int _activePort = ResolveInitialPort();
 
         public static string BaseDir
         {
@@ -67,6 +72,90 @@ namespace WmsDesktopLauncher
             get { return Path.Combine(AppDir, "instance", "inventory.db"); }
         }
 
+        public static string PortConfigFile
+        {
+            get { return Path.Combine(AppDir, "instance", "wms_port.txt"); }
+        }
+
+        public static bool HasExplicitEnvPort()
+        {
+            string raw = Environment.GetEnvironmentVariable("WMS_PORT");
+            int parsed;
+            return !string.IsNullOrWhiteSpace(raw) && int.TryParse(raw.Trim(), out parsed) && parsed >= 1 && parsed <= 65535;
+        }
+
+        private static int ResolveInitialPort()
+        {
+            string rawEnv = Environment.GetEnvironmentVariable("WMS_PORT");
+            int parsed;
+            if (!string.IsNullOrWhiteSpace(rawEnv) && int.TryParse(rawEnv.Trim(), out parsed) && parsed >= 1 && parsed <= 65535)
+            {
+                return parsed;
+            }
+            try
+            {
+                string file = PortConfigFile;
+                if (File.Exists(file))
+                {
+                    string rawFile = File.ReadAllText(file, Encoding.UTF8);
+                    if (!string.IsNullOrWhiteSpace(rawFile) && int.TryParse(rawFile.Trim(), out parsed) && parsed >= 1 && parsed <= 65535)
+                    {
+                        return parsed;
+                    }
+                }
+            }
+            catch
+            {
+                // 读取端口配置失败时回退默认端口
+            }
+            return DefaultPort;
+        }
+
+        public static int ActivePort
+        {
+            get
+            {
+                lock (_portLock)
+                {
+                    return _activePort;
+                }
+            }
+        }
+
+        public static void SetActivePort(int port, bool persist)
+        {
+            if (port < 1 || port > 65535)
+            {
+                return;
+            }
+            lock (_portLock)
+            {
+                _activePort = port;
+            }
+            if (persist)
+            {
+                try
+                {
+                    string file = PortConfigFile;
+                    string dir = Path.GetDirectoryName(file);
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+                    File.WriteAllText(file, port.ToString() + "\n", Encoding.ASCII);
+                }
+                catch
+                {
+                    // 持久化失败不阻断启动
+                }
+            }
+        }
+
+        public static string BuildLoginUrl(int port)
+        {
+            return "http://127.0.0.1:" + port + "/login";
+        }
+
         public static string LogsDir
         {
             get { return Path.Combine(AppDir, "logs"); }
@@ -84,7 +173,7 @@ namespace WmsDesktopLauncher
 
         public static string LoginUrl
         {
-            get { return "http://127.0.0.1:8080/login"; }
+            get { return BuildLoginUrl(ActivePort); }
         }
 
         public static string BuildMutexName()
@@ -126,21 +215,36 @@ namespace WmsDesktopLauncher
         {
             try
             {
-                using (TcpClient client = new TcpClient())
+                IPEndPoint[] listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+                foreach (IPEndPoint ep in listeners)
                 {
-                    IAsyncResult ar = client.BeginConnect("127.0.0.1", port, null, null);
-                    bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
-                    if (!ok)
+                    if (ep.Port == port)
                     {
-                        return false;
+                        return true;
                     }
-                    client.EndConnect(ar);
-                    return true;
                 }
+                return false;
             }
             catch
             {
-                return false;
+                try
+                {
+                    using (TcpClient client = new TcpClient())
+                    {
+                        IAsyncResult ar = client.BeginConnect("127.0.0.1", port, null, null);
+                        bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
+                        if (!ok)
+                        {
+                            return false;
+                        }
+                        client.EndConnect(ar);
+                        return true;
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
             }
         }
 
@@ -168,9 +272,18 @@ namespace WmsDesktopLauncher
 
         public static EndpointProbeState ProbeLoginEndpoint(int timeoutMs)
         {
+            return ProbeLoginEndpoint(LauncherPaths.ActivePort, timeoutMs);
+        }
+
+        public static EndpointProbeState ProbeLoginEndpoint(int port, int timeoutMs)
+        {
+            if (!IsTcpPortOpen(port, 300))
+            {
+                return EndpointProbeState.NotListening;
+            }
             try
             {
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(LauncherPaths.LoginUrl);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(LauncherPaths.BuildLoginUrl(port));
                 req.Method = "GET";
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
@@ -209,11 +322,11 @@ namespace WmsDesktopLauncher
                     try { wex.Response.Close(); } catch { }
                     return EndpointProbeState.OccupiedByOther;
                 }
-                return IsTcpPortOpen(8080, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
+                return IsTcpPortOpen(port, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
             }
             catch
             {
-                return IsTcpPortOpen(8080, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
+                return IsTcpPortOpen(port, 300) ? EndpointProbeState.OccupiedByOther : EndpointProbeState.NotListening;
             }
         }
 
@@ -333,7 +446,7 @@ namespace WmsDesktopLauncher
             return bytes + " B";
         }
 
-        public static string DetectLanLoginUrl()
+        public static string DetectLanBaseUrl(int port)
         {
             try
             {
@@ -371,7 +484,7 @@ namespace WmsDesktopLauncher
                         {
                             continue;
                         }
-                        return "http://" + ip + ":8080/login";
+                        return "http://" + ip + ":" + port;
                     }
                 }
             }
@@ -381,6 +494,17 @@ namespace WmsDesktopLauncher
             }
             return string.Empty;
         }
+
+        public static string DetectLanLoginUrl()
+        {
+            return DetectLanLoginUrl(LauncherPaths.ActivePort);
+        }
+
+        public static string DetectLanLoginUrl(int port)
+        {
+            string baseUrl = DetectLanBaseUrl(port);
+            return string.IsNullOrEmpty(baseUrl) ? string.Empty : baseUrl + "/login";
+        }
     }
 
     internal sealed class MobileQrForm : Form
@@ -388,31 +512,31 @@ namespace WmsDesktopLauncher
         private readonly string _tempPngPath;
         private readonly PictureBox _qrBox;
 
-        public MobileQrForm(string lanUrl, string qrPngPath, Icon appIcon)
+        public MobileQrForm(string lanLoginUrl, string lanAppUrl, int port, string qrPngPath, Icon appIcon)
         {
             _tempPngPath = qrPngPath;
-            Text = "手机扫码访问 WMS";
+            Text = "手机扫码 / 局域网访问 WMS";
             Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(360, 415);
+            ClientSize = new Size(392, 470);
             Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular);
             BackColor = Color.White;
 
             Label title = new Label();
-            title.Text = "手机微信 / 相机扫一扫即可登录";
+            title.Text = "手机浏览器扫码登录，或 App 填写服务器地址";
             title.Font = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.AutoSize = false;
-            title.Bounds = new Rectangle(16, 16, 328, 24);
+            title.Bounds = new Rectangle(16, 16, 360, 24);
             Controls.Add(title);
 
             _qrBox = new PictureBox();
             _qrBox.SizeMode = PictureBoxSizeMode.Zoom;
             _qrBox.BorderStyle = BorderStyle.FixedSingle;
-            _qrBox.Bounds = new Rectangle(65, 50, 230, 230);
+            _qrBox.Bounds = new Rectangle(81, 48, 230, 230);
             if (!string.IsNullOrEmpty(qrPngPath) && File.Exists(qrPngPath))
             {
                 byte[] bytes = File.ReadAllBytes(qrPngPath);
@@ -423,49 +547,81 @@ namespace WmsDesktopLauncher
             }
             Controls.Add(_qrBox);
 
-            Label urlLabel = new Label();
-            urlLabel.Text = lanUrl;
-            urlLabel.Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
-            urlLabel.ForeColor = Color.FromArgb(13, 110, 253);
-            urlLabel.TextAlign = ContentAlignment.MiddleCenter;
-            urlLabel.AutoSize = false;
-            urlLabel.Bounds = new Rectangle(16, 290, 328, 22);
-            Controls.Add(urlLabel);
+            Label h5Label = new Label();
+            h5Label.Text = "H5 手机网页：" + lanLoginUrl;
+            h5Label.Font = new Font("Microsoft YaHei UI", 9.0F, FontStyle.Bold);
+            h5Label.ForeColor = Color.FromArgb(13, 110, 253);
+            h5Label.TextAlign = ContentAlignment.MiddleCenter;
+            h5Label.AutoSize = false;
+            h5Label.Bounds = new Rectangle(16, 286, 360, 22);
+            Controls.Add(h5Label);
+
+            Label appLabel = new Label();
+            appLabel.Text = "原生 App 地址（连接设置）：" + lanAppUrl;
+            appLabel.Font = new Font("Microsoft YaHei UI", 9.0F, FontStyle.Bold);
+            appLabel.ForeColor = Color.FromArgb(25, 135, 84);
+            appLabel.TextAlign = ContentAlignment.MiddleCenter;
+            appLabel.AutoSize = false;
+            appLabel.Bounds = new Rectangle(16, 312, 360, 22);
+            Controls.Add(appLabel);
 
             Label tip = new Label();
-            tip.Text = "要求：手机与本电脑连接同一个 Wi-Fi / 局域网。\n若手机打不开，请在 Windows 防火墙允许 python.exe 放行 8080 端口。";
+            tip.Text = "要求：手机与本电脑连接同一个 Wi-Fi / 局域网。\n若手机打不开，请在 Windows 防火墙允许 python.exe 放行 " + port + " 端口。\n（H5 局域网 HTTP 仅手工录入，摄像头扫码请使用原生 App）";
             tip.ForeColor = Color.FromArgb(108, 117, 125);
             tip.TextAlign = ContentAlignment.MiddleCenter;
             tip.AutoSize = false;
-            tip.Bounds = new Rectangle(16, 316, 328, 42);
+            tip.Bounds = new Rectangle(16, 340, 360, 60);
             Controls.Add(tip);
 
-            Button copyBtn = new Button();
-            copyBtn.Text = "复制链接";
-            copyBtn.BackColor = Color.FromArgb(13, 110, 253);
-            copyBtn.ForeColor = Color.White;
-            copyBtn.FlatStyle = FlatStyle.Flat;
-            copyBtn.FlatAppearance.BorderSize = 0;
-            copyBtn.Bounds = new Rectangle(58, 366, 114, 34);
-            copyBtn.Click += delegate
+            Button copyH5Btn = new Button();
+            copyH5Btn.Text = "复制H5链接";
+            copyH5Btn.BackColor = Color.FromArgb(13, 110, 253);
+            copyH5Btn.ForeColor = Color.White;
+            copyH5Btn.FlatStyle = FlatStyle.Flat;
+            copyH5Btn.FlatAppearance.BorderSize = 0;
+            copyH5Btn.Bounds = new Rectangle(18, 414, 114, 34);
+            copyH5Btn.Click += delegate
             {
                 try
                 {
-                    Clipboard.SetText(lanUrl);
-                    MessageBox.Show("已复制访问地址：\n" + lanUrl, "WMS仓库管理系统",
+                    Clipboard.SetText(lanLoginUrl);
+                    MessageBox.Show("已复制 H5 访问地址：\n" + lanLoginUrl, "WMS仓库管理系统",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch
                 {
-                    MessageBox.Show("访问地址：" + lanUrl, "WMS仓库管理系统",
+                    MessageBox.Show("H5 访问地址：" + lanLoginUrl, "WMS仓库管理系统",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
-            Controls.Add(copyBtn);
+            Controls.Add(copyH5Btn);
+
+            Button copyAppBtn = new Button();
+            copyAppBtn.Text = "复制App地址";
+            copyAppBtn.BackColor = Color.FromArgb(25, 135, 84);
+            copyAppBtn.ForeColor = Color.White;
+            copyAppBtn.FlatStyle = FlatStyle.Flat;
+            copyAppBtn.FlatAppearance.BorderSize = 0;
+            copyAppBtn.Bounds = new Rectangle(140, 414, 114, 34);
+            copyAppBtn.Click += delegate
+            {
+                try
+                {
+                    Clipboard.SetText(lanAppUrl);
+                    MessageBox.Show("已复制原生 App 服务器地址：\n" + lanAppUrl + "\n\n请在 App 登录页点「连接设置」填入。",
+                        "WMS仓库管理系统", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch
+                {
+                    MessageBox.Show("原生 App 服务器地址：" + lanAppUrl, "WMS仓库管理系统",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
+            Controls.Add(copyAppBtn);
 
             Button closeBtn = new Button();
             closeBtn.Text = "关闭";
-            closeBtn.Bounds = new Rectangle(188, 366, 114, 34);
+            closeBtn.Bounds = new Rectangle(262, 414, 112, 34);
             closeBtn.DialogResult = DialogResult.OK;
             Controls.Add(closeBtn);
 
@@ -900,16 +1056,20 @@ namespace WmsDesktopLauncher
 
         private void OnShowMobileQrClick(object sender, EventArgs e)
         {
-            string url = LauncherHelpers.DetectLanLoginUrl();
+            int port = LauncherPaths.ActivePort;
+            string url = LauncherHelpers.DetectLanLoginUrl(port);
+            string appUrl = LauncherHelpers.DetectLanBaseUrl(port);
             if (string.IsNullOrEmpty(url))
             {
                 url = _lanUrl;
+                if (!string.IsNullOrEmpty(url) && url.EndsWith("/login", StringComparison.OrdinalIgnoreCase))
+                {
+                    appUrl = url.Substring(0, url.Length - "/login".Length);
+                }
             }
             else
             {
-                _lanUrl = url;
-                _lanUrlValue.Text = url;
-                _mobileQrBtn.Enabled = true;
+                RefreshEndpointLabels(port);
             }
             if (string.IsNullOrEmpty(url))
             {
@@ -943,7 +1103,7 @@ namespace WmsDesktopLauncher
 
             if (File.Exists(pngPath))
             {
-                using (MobileQrForm qrForm = new MobileQrForm(url, pngPath, _appIcon))
+                using (MobileQrForm qrForm = new MobileQrForm(url, appUrl, port, pngPath, _appIcon))
                 {
                     qrForm.ShowDialog(this);
                 }
@@ -951,7 +1111,7 @@ namespace WmsDesktopLauncher
             else
             {
                 try { Clipboard.SetText(url); } catch { }
-                MessageBox.Show("已复制手机访问地址：\n" + url + "\n\n手机连接同一 Wi-Fi 后用浏览器打开即可。",
+                MessageBox.Show("已复制手机访问地址：\n" + url + "\n原生 App 服务器地址：\n" + appUrl + "\n\n手机连接同一 Wi-Fi 后使用。",
                     "手机访问地址", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
@@ -1101,6 +1261,21 @@ namespace WmsDesktopLauncher
             }
         }
 
+        private void RefreshEndpointLabels(int port)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(delegate() { RefreshEndpointLabels(port); }));
+                return;
+            }
+            _localUrlValue.Text = LauncherPaths.BuildLoginUrl(port);
+            _lanUrl = LauncherHelpers.DetectLanLoginUrl(port);
+            _lanUrlValue.Text = string.IsNullOrEmpty(_lanUrl)
+                ? "未检测到局域网连接（仅本机可用）"
+                : _lanUrl;
+            _mobileQrBtn.Enabled = !string.IsNullOrEmpty(_lanUrl);
+        }
+
         private void UpdateStatus(Color dotColor, string text, bool ready)
         {
             UpdateStatus(dotColor, text, ready, false);
@@ -1169,25 +1344,67 @@ namespace WmsDesktopLauncher
 
         private void StartServerWorker()
         {
-            EndpointProbeState initial = LauncherHelpers.ProbeLoginEndpoint(1500);
-            if (initial == EndpointProbeState.WmsReady)
+            List<int> candidates = new List<int>();
+            bool explicitEnvPort = LauncherPaths.HasExplicitEnvPort();
+            if (explicitEnvPort)
             {
-                _externalRunning = true;
-                UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（已连接到现有 8080 WMS 服务）", true);
-                if (!_startMinimized)
+                candidates.Add(LauncherPaths.ActivePort);
+            }
+            else
+            {
+                int preferred = LauncherPaths.ActivePort;
+                candidates.Add(preferred);
+                if (preferred != LauncherPaths.DefaultPort)
                 {
-                    LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                    candidates.Add(LauncherPaths.DefaultPort);
                 }
-                return;
+                if (preferred != LauncherPaths.FallbackPort)
+                {
+                    candidates.Add(LauncherPaths.FallbackPort);
+                }
             }
-            if (initial == EndpointProbeState.OccupiedByOther)
+
+            int selectedPort = 0;
+            bool fallbackUsed = false;
+            foreach (int candidate in candidates)
             {
-                UpdateStatus(Color.FromArgb(192, 57, 43), "8080 端口被其他软件占用", false);
+                EndpointProbeState state = LauncherHelpers.ProbeLoginEndpoint(candidate, 1500);
+                if (state == EndpointProbeState.WmsReady)
+                {
+                    LauncherPaths.SetActivePort(candidate, !explicitEnvPort);
+                    RefreshEndpointLabels(candidate);
+                    _externalRunning = true;
+                    UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（已连接到现有 " + candidate + " WMS 服务）", true);
+                    if (!_startMinimized)
+                    {
+                        LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                    }
+                    return;
+                }
+                if (state == EndpointProbeState.OccupiedByOther)
+                {
+                    continue;
+                }
+                if (state == EndpointProbeState.NotListening)
+                {
+                    selectedPort = candidate;
+                    fallbackUsed = !explicitEnvPort && candidate != LauncherPaths.DefaultPort;
+                    break;
+                }
+            }
+
+            if (selectedPort == 0)
+            {
+                string portText = explicitEnvPort ? LauncherPaths.ActivePort.ToString() : "8080 与 8081";
+                UpdateStatus(Color.FromArgb(192, 57, 43), portText + " 端口被其他软件占用", false);
                 ShowStartupFailure(
-                    "检测到本机 8080 端口已被其他非 WMS 软件占用，WMS 无法启动。\n\n" +
-                    "解决方法：请先关闭占用 8080 端口的其他程序（如本地 Web 服务、代理软件等），然后重新双击桌面「WMS仓库管理系统」图标。");
+                    "检测到本机 " + portText + " 端口已被其他非 WMS 软件占用，WMS 无法启动。\n\n" +
+                    "解决方法：请先关闭占用该端口的其他程序（如本地 Web 服务、代理软件等），然后重新双击桌面「WMS仓库管理系统」图标。");
                 return;
             }
+
+            LauncherPaths.SetActivePort(selectedPort, !explicitEnvPort);
+            RefreshEndpointLabels(selectedPort);
 
             try
             {
@@ -1210,6 +1427,11 @@ namespace WmsDesktopLauncher
                 psi.EnvironmentVariables["WMS_ALLOW_INSECURE_COOKIE"] = "1";
                 psi.EnvironmentVariables["WMS_SKIP_AUTO_UPDATE"] = "1";
                 psi.EnvironmentVariables["WMS_LOCAL_PRINT_AGENT"] = "0";
+                psi.EnvironmentVariables["WMS_PORT"] = selectedPort.ToString();
+                if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WMS_HOST")))
+                {
+                    psi.EnvironmentVariables["WMS_HOST"] = "0.0.0.0";
+                }
                 psi.EnvironmentVariables["LOG_FILE"] = LauncherPaths.AppLogFile;
                 psi.EnvironmentVariables["PYTHONPATH"] = LauncherPaths.AppDir;
 
@@ -1237,18 +1459,22 @@ namespace WmsDesktopLauncher
                         return;
                     }
                     int elapsedSec = Math.Max(1, (int)(DateTime.UtcNow - startedAt).TotalSeconds);
+                    string prefix = fallbackUsed ? "8080 被占用，已改用 " + selectedPort + " 端口：" : string.Empty;
                     string progressMsg = elapsedSec < 5
-                        ? "正在安全校验并启动服务（已用 " + elapsedSec + " 秒，约需 5-15 秒）..."
-                        : "正在加载数据库与服务引擎（已用 " + elapsedSec + " 秒，就绪后自动打开）...";
+                        ? prefix + "正在安全校验并启动服务（已用 " + elapsedSec + " 秒，约需 5-15 秒）..."
+                        : prefix + "正在加载数据库与服务引擎（已用 " + elapsedSec + " 秒，就绪后自动打开）...";
                     UpdateStatus(Color.FromArgb(13, 110, 253), progressMsg, false, true);
-                    if (LauncherHelpers.ProbeLoginEndpoint(1200) == EndpointProbeState.WmsReady)
+                    if (LauncherHelpers.ProbeLoginEndpoint(selectedPort, 1200) == EndpointProbeState.WmsReady)
                     {
-                        UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（端口 8080 已就绪）", true);
+                        string readyText = fallbackUsed
+                            ? "运行中（8080 被占用，已改用 " + selectedPort + " 端口）"
+                            : "运行中（端口 " + selectedPort + " 已就绪，支持局域网访问）";
+                        UpdateStatus(Color.FromArgb(25, 135, 84), readyText, true);
                         if (_startMinimized)
                         {
                             BeginInvoke(new Action(delegate()
                             {
-                                _trayIcon.ShowBalloonTip(2500, "WMS 已随开机启动", "端口 8080 已就绪，双击托盘图标可打开管理面板。", ToolTipIcon.Info);
+                                _trayIcon.ShowBalloonTip(2500, "WMS 已随开机启动", "端口 " + selectedPort + " 已就绪，双击托盘图标可打开管理面板。", ToolTipIcon.Info);
                             }));
                         }
                         else
@@ -1261,7 +1487,7 @@ namespace WmsDesktopLauncher
                 }
 
                 UpdateStatus(Color.FromArgb(192, 57, 43), "启动超时，请查看日志", false);
-                ShowStartupFailure("等待 WMS 服务就绪超时（60 秒）。请检查 8080 端口是否被其他软件占用。\n\n最近日志：\n" + GetRecentLogTail());
+                ShowStartupFailure("等待 WMS 服务就绪超时（60 秒）。请检查 " + selectedPort + " 端口是否被其他软件占用。\n\n最近日志：\n" + GetRecentLogTail());
             }
             catch (Exception ex)
             {
@@ -1301,13 +1527,15 @@ namespace WmsDesktopLauncher
                 {
                     if (!_externalRunning && File.Exists(LauncherPaths.ServiceControlPy))
                     {
+                        int activePort = LauncherPaths.ActivePort;
                         ProcessStartInfo stopPsi = new ProcessStartInfo();
                         stopPsi.FileName = LauncherPaths.PythonExe;
-                        stopPsi.Arguments = "\"" + LauncherPaths.ServiceControlPy + "\" stop";
+                        stopPsi.Arguments = "\"" + LauncherPaths.ServiceControlPy + "\" stop --port " + activePort;
                         stopPsi.WorkingDirectory = LauncherPaths.AppDir;
                         stopPsi.UseShellExecute = false;
                         stopPsi.CreateNoWindow = true;
                         stopPsi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                        stopPsi.EnvironmentVariables["WMS_PORT"] = activePort.ToString();
                         using (Process sp = Process.Start(stopPsi))
                         {
                             sp.WaitForExit(8000);
@@ -1382,11 +1610,21 @@ namespace WmsDesktopLauncher
             {
                 if (!createdNew)
                 {
-                    if (LauncherHelpers.ProbeLoginEndpoint(1500) == EndpointProbeState.WmsReady)
+                    int[] checkPorts = LauncherPaths.ActivePort == LauncherPaths.FallbackPort
+                        ? new int[] { LauncherPaths.FallbackPort, LauncherPaths.DefaultPort }
+                        : new int[] { LauncherPaths.ActivePort, LauncherPaths.FallbackPort };
+                    bool opened = false;
+                    foreach (int p in checkPorts)
                     {
-                        LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                        if (LauncherHelpers.ProbeLoginEndpoint(p, 1500) == EndpointProbeState.WmsReady)
+                        {
+                            LauncherPaths.SetActivePort(p, false);
+                            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                            opened = true;
+                            break;
+                        }
                     }
-                    else
+                    if (!opened)
                     {
                         MessageBox.Show(
                             "WMS 仓库管理系统已在运行或正在启动中，请查看右下角系统托盘图标。",

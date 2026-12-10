@@ -96,7 +96,9 @@ internal fun LoginForm(initialBaseUrl: String, isLoading: Boolean, modifier: Mod
                 // 保留服务器可配置能力，收起不清空地址，也不保存或更改真实账号凭据。
                 if (showConnection) {
                     OutlinedTextField(baseUrl, { baseUrl = it.filterNot { ch -> ch == '\n' || ch == '\r' } },
-                        label = { Text("服务器地址") }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                        label = { Text("服务器地址") },
+                        placeholder = { Text("https://域名 或 http://局域网IP:8080") },
+                        modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }))
                 }

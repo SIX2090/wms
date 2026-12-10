@@ -51,11 +51,74 @@ object RetrofitClient {
         return url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
     }
 
+    internal const val PUBLIC_HTTP_REJECTED_MESSAGE =
+        "公网地址仅支持 HTTPS，请使用 https:// 开头；仅局域网 IP 允许使用 http://"
+
+    internal fun isPrivateOrLoopbackHost(host: String): Boolean {
+        val normalized = host.trim().trimStart('[').trimEnd(']').lowercase()
+        if (normalized.isEmpty()) return false
+        if (normalized == "localhost" || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
+            return true
+        }
+        val parts = normalized.split('.')
+        if (parts.size != 4) return false
+        val octets = IntArray(4)
+        for (i in 0 until 4) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) {
+                return false
+            }
+            if (part.length > 1 && part[0] == '0') {
+                return false
+            }
+            val value = part.toIntOrNull() ?: return false
+            if (value !in 0..255) return false
+            octets[i] = value
+        }
+        val first = octets[0]
+        val second = octets[1]
+        return first == 127 ||
+            first == 10 ||
+            (first == 172 && second in 16..31) ||
+            (first == 192 && second == 168)
+    }
+
+    internal fun ensureAllowedTransport(url: HttpUrl) {
+        if (url.scheme.equals("https", ignoreCase = true)) return
+        if (url.scheme.equals("http", ignoreCase = true) && isPrivateOrLoopbackHost(url.host)) return
+        throw IOException(PUBLIC_HTTP_REJECTED_MESSAGE)
+    }
+
+    internal fun normalizeAndValidateServerUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val hasScheme = trimmed.contains("://")
+        if (hasScheme && !trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            throw IllegalArgumentException("仅支持 http://（局域网）或 https:// 服务器地址")
+        }
+        val parsed = trimmed.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("服务器地址格式不正确，请填写如 https://域名 或 http://局域网IP:8080")
+        if (parsed.scheme.equals("http", ignoreCase = true) && !isPrivateOrLoopbackHost(parsed.host)) {
+            throw IllegalArgumentException(PUBLIC_HTTP_REJECTED_MESSAGE)
+        }
+        if ((parsed.encodedPath == "/login" || parsed.encodedPath == "/login/") &&
+            parsed.query == null && parsed.fragment == null
+        ) {
+            return trimmed.replaceFirst(Regex("/login/?$", RegexOption.IGNORE_CASE), "")
+        }
+        return trimmed
+    }
+
     internal fun guardRequest(request: Request, session: SessionSnapshot, apiRequest: Boolean): Request {
         val trusted = sameOrigin(request.url, session.server)
         val current = synchronized(lock) { generation == session.generation }
         if (apiRequest && (!trusted || !current)) {
             throw IOException("登录状态或服务器已变化，请保留原请求并重新核对")
+        }
+        if (apiRequest) {
+            ensureAllowedTransport(request.url)
         }
         return request.newBuilder().removeHeader("Authorization").apply {
             if (trusted && current && !request.url.encodedPath.endsWith("/api/login")) {
@@ -143,7 +206,9 @@ object RetrofitClient {
             val request = chain.request()
             val session = checkNotNull(request.tag(SessionSnapshot::class.java))
             val apiRequest = request.tag(retrofit2.Invocation::class.java) != null
-            chain.proceed(guardRequest(request, session, apiRequest))
+            val guarded = guardRequest(request, session, apiRequest)
+            ensureAllowedTransport(guarded.url)
+            chain.proceed(guarded)
         }
         .addNetworkInterceptor { chain ->
             val request = chain.request()
@@ -160,15 +225,18 @@ object RetrofitClient {
     @Volatile
     private var retrofit: Retrofit = buildRetrofit("")
 
-    private fun buildRetrofit(url: String): Retrofit = Retrofit.Builder()
-        // baseUrl 未配置时用不可达占位地址（127.0.0.1:9 discard 端口）：
-        // apiService getter 会在 baseUrl 为空时先抛错，该占位永远不会真正收到请求
-        // （更不会携带 Authorization token）。绝不静默 fallback 到任何真实域名，
-        // 避免 baseUrl 未配置时 token 被发往非预期服务器。
-        .baseUrl(if (url.isBlank()) "http://127.0.0.1:9/" else if (url.endsWith("/")) url else "$url/")
-        .client(okHttpClient)
-        .addConverterFactory(GsonConverterFactory.create())
-        .build()
+    private fun buildRetrofit(url: String): Retrofit {
+        val normalized = normalizeAndValidateServerUrl(url)
+        return Retrofit.Builder()
+            // baseUrl 未配置时用不可达占位地址（127.0.0.1:9 discard 端口）：
+            // apiService getter 会在 baseUrl 为空时先抛错，该占位永远不会真正收到请求
+            // （更不会携带 Authorization token）。绝不静默 fallback 到任何真实域名，
+            // 避免 baseUrl 未配置时 token 被发往非预期服务器。
+            .baseUrl(if (normalized.isBlank()) "http://127.0.0.1:9/" else if (normalized.endsWith("/")) normalized else "$normalized/")
+            .client(okHttpClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+    }
 
     val apiService: WmsApiService
         get() {
@@ -191,13 +259,14 @@ object RetrofitClient {
     }
 
     fun setBaseUrl(url: String) {
+        val normalized = normalizeAndValidateServerUrl(url)
         synchronized(lock) {
             // 先构建新实例再发布引用，避免读到"新 baseUrl + 旧 retrofit"中间态
-            retrofit = buildRetrofit(url)
-            if (baseUrl != url) authToken = null
-            if (baseUrl != url) userId = null
-            if (baseUrl != url) accountScope = null
-            baseUrl = url
+            retrofit = buildRetrofit(normalized)
+            if (baseUrl != normalized) authToken = null
+            if (baseUrl != normalized) userId = null
+            if (baseUrl != normalized) accountScope = null
+            baseUrl = normalized
             generation++
         }
     }
@@ -214,10 +283,11 @@ object RetrofitClient {
     fun setSession(url: String, token: String?, accountId: Int? = null) = setSession(url, token, accountId, null)
 
     internal fun setSession(url: String, token: String?, accountId: Int?, localScope: String?) {
+        val normalized = normalizeAndValidateServerUrl(url)
         synchronized(lock) {
-            val next = buildRetrofit(url)
+            val next = buildRetrofit(normalized)
             retrofit = next
-            baseUrl = url
+            baseUrl = normalized
             authToken = token
             userId = accountId?.takeIf { it > 0 && !token.isNullOrBlank() }
             accountScope = localScope?.takeIf { !token.isNullOrBlank() }

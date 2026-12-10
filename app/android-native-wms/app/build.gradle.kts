@@ -86,8 +86,9 @@ android {
         // 3.9.87(111)→3.9.88(112)：BUG-2026-12-09-008 补齐剩余 6 个 Robolectric 测试的 Application 隔离并清理 ScanFeedbackTest 协程，根治 unit-test 跨用例竞态并完成五工作流全绿。
         // 3.9.88(112)→3.9.89(113)：BUG-2026-12-09-011 子批 4 修复原生台账期初建账行显示、库存日报空集 hasMore、出入库零数量与跨天日期安全、每日报表可空金额脱敏适配并递增版本。
         // 3.9.89(113)→3.9.90(114)：BUG-2026-12-09-011 修复 InOutDetailItemRow 保留 formatQty( 契约并递增防 APK 摘要占位冲突。
-        versionCode = 114
-        versionName = "3.9.90"
+        // 3.9.90(114)→3.9.91(115)：放行局域网私网 HTTP 直连与用户自签 CA（公网仍强制 HTTPS），优化证书与端口错误提示。
+        versionCode = 115
+        versionName = "3.9.91"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

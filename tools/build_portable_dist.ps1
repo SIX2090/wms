@@ -187,11 +187,21 @@ Write-BatFile (Join-Path $dist 'setup_first_run.bat') @(
 
 Write-BatFile (Join-Path $dist 'open_login.bat') @(
     '@echo off',
-    'start "" "http://127.0.0.1:8080/login"'
+    'setlocal EnableExtensions',
+    'set "WMS_PORT=8080"',
+    'if exist "%~dp0app\instance\wms_port.txt" (',
+    '  for /f "usebackq delims=" %%P in ("%~dp0app\instance\wms_port.txt") do if not "%%P"=="" set "WMS_PORT=%%P"',
+    ')',
+    'start "" "http://127.0.0.1:%WMS_PORT%/login"'
 )
 
 Write-BatFile (Join-Path $dist 'stop_wms.bat') @(
     '@echo off',
+    'setlocal EnableExtensions',
+    'set "WMS_PORT=8080"',
+    'if exist "%~dp0app\instance\wms_port.txt" (',
+    '  for /f "usebackq delims=" %%P in ("%~dp0app\instance\wms_port.txt") do if not "%%P"=="" set "WMS_PORT=%%P"',
+    ')',
     'call "%~dp0app\stop_wms_offline.bat" %*'
 )
 

@@ -217,11 +217,20 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  PythonExe, InitScript, Pwd: string;
+  PythonExe, InitScript, HelperScript, Pwd: string;
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
+    if not WizardSilent then
+    begin
+      PythonExe := ExpandConstant('{app}\python\python.exe');
+      HelperScript := ExpandConstant('{app}\tools\launcher_helpers.py');
+      if FileExists(PythonExe) and FileExists(HelperScript) then
+      begin
+        Exec(PythonExe, '"' + HelperScript + '" choose-port --root "' + ExpandConstant('{app}') + '" --preferred 8080 --fallback 8081', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      end;
+    end;
     if WizardSilent or TargetDatabaseExists() then
       Exit;
     Pwd := AdminPwdPage.Values[0];

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
 
@@ -59,6 +61,13 @@ def test_desktop_launcher_contracts_and_security():
     assert "一键备份数据" in src
     assert "WMSWarehouseLauncher" in src
     assert "--minimized" in src
+    # 局域网访问与 8080→8081 自动端口回退契约
+    assert 'psi.EnvironmentVariables["WMS_HOST"] = "0.0.0.0";' in src
+    assert 'psi.EnvironmentVariables["WMS_PORT"] = selectedPort.ToString();' in src
+    assert "FallbackPort = 8081" in src
+    assert "wms_port.txt" in src
+    assert 'stop --port " + activePort' in src
+    assert "DetectLanBaseUrl" in src
     # 冷启动动态进度条与实时耗时提示
     assert "ProgressBarStyle.Marquee" in src
     assert "正在安全校验并启动服务" in src
@@ -92,6 +101,8 @@ def test_inno_setup_installer_chinese_wizard_and_data_safety():
     assert 'ValueName: "WMSWarehouseLauncher"' in iss and "uninsdeletevalue" in iss
     assert "RegDeleteValue(HKCU, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'WMSWarehouseLauncher')" in iss
     assert 'Filename: "{app}\\WMS.exe"' in iss and "postinstall skipifsilent" in iss
+    assert "if not WizardSilent then" in iss
+    assert "choose-port" in iss and "--fallback 8081" in iss
 
 
 def test_portable_builder_and_workflow_wire_one_click_exe():
@@ -102,6 +113,7 @@ def test_portable_builder_and_workflow_wire_one_click_exe():
     assert "Microsoft.CSharp.CSharpCodeProvider" in portable_ps1
     assert "CompileAssemblyFromSource" in portable_ps1
     assert "Add-Type -TypeDefinition $exeSource -CompilerParameters" not in portable_ps1
+    assert "wms_port.txt" in portable_ps1
 
     installer_ps1 = BUILD_INSTALLER_PS1.read_text(encoding="utf-8")
     assert "Refusing to build installer from a package containing inventory.db" in installer_ps1
@@ -181,3 +193,68 @@ def test_desktop_launcher_compiles_with_custom_icon_on_windows(tmp_path):
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert out_exe.is_file() and out_exe.stat().st_size > 20000
+
+
+def _free_local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_launcher_helpers_choose_install_port(tmp_path):
+    mod = _load_launcher_helpers()
+
+    # 1. 首选端口空闲时选中 preferred 并写入 app/instance/wms_port.txt
+    root1 = tmp_path / "inst_free"
+    p_pref = _free_local_port()
+    p_fall = _free_local_port()
+    while p_fall == p_pref:
+        p_fall = _free_local_port()
+
+    res1 = mod.choose_install_port(root1, preferred=p_pref, fallback=p_fall)
+    assert res1["ok"] is True
+    assert res1["port"] == p_pref
+    assert res1["fallback_used"] is False
+    assert (root1 / "app" / "instance" / "wms_port.txt").read_text(encoding="ascii").strip() == str(p_pref)
+
+    # 2. 首选端口被非 WMS 程序占用时自动切换至 fallback
+    root2 = tmp_path / "inst_fallback"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(32)
+        busy_port = blocker.getsockname()[1]
+        free_port = _free_local_port()
+        while free_port == busy_port:
+            free_port = _free_local_port()
+
+        res2 = mod.choose_install_port(root2, preferred=busy_port, fallback=free_port)
+        assert res2["ok"] is True
+        assert res2["port"] == free_port
+        assert res2["fallback_used"] is True
+        assert (root2 / "app" / "instance" / "wms_port.txt").read_text(encoding="ascii").strip() == str(free_port)
+
+        # 再次调用时沿用已配置的可用端口
+        res2_reuse = mod.choose_install_port(root2, preferred=busy_port, fallback=free_port)
+        assert res2_reuse["ok"] is True
+        assert res2_reuse["port"] == free_port
+        assert res2_reuse["reused"] is True
+
+        # 3. 两个端口均被占用时返回失败
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker2:
+            blocker2.bind(("127.0.0.1", 0))
+            blocker2.listen(32)
+            busy_port2 = blocker2.getsockname()[1]
+            root3 = tmp_path / "inst_both_busy"
+            res3 = mod.choose_install_port(root3, preferred=busy_port, fallback=busy_port2)
+            assert res3["ok"] is False
+            assert str(busy_port) in res3["error"] and str(busy_port2) in res3["error"]
+
+    # 4. CLI choose-port 子命令返回 0 与有效 JSON
+    root4 = tmp_path / "inst_cli"
+    cli_pref = _free_local_port()
+    cli_fall = _free_local_port()
+    while cli_fall == cli_pref:
+        cli_fall = _free_local_port()
+    rc = mod.main(["choose-port", "--root", str(root4), "--preferred", str(cli_pref), "--fallback", str(cli_fall)])
+    assert rc == 0
+    assert mod.read_configured_port(root4) == cli_pref
