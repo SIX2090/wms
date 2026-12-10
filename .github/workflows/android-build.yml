@@ -299,6 +299,32 @@ jobs:
         working-directory: app/android-native-wms
         run: ./gradlew testReleaseUnitTest --no-daemon --stacktrace
 
+      - name: Print failed unit test summary
+        if: failure()
+        shell: python3 {0}
+        run: |
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/android-native-wms/app/build/test-results/testReleaseUnitTest/TEST-*.xml"))
+          found = 0
+          for path in files:
+              root = ET.parse(path).getroot()
+              for tc in root.findall("testcase"):
+                  fail = tc.find("failure")
+                  err = tc.find("error")
+                  node = fail if fail is not None else err
+                  if node is None:
+                      continue
+                  found += 1
+                  msg = (node.attrib.get("message") or (node.text or "")).strip().splitlines()
+                  first = msg[0][:240] if msg else "failed"
+                  print(f"::error::{tc.attrib.get('classname')}.{tc.attrib.get('name')}: {first}")
+                  if found >= 20:
+                      break
+              if found >= 20:
+                  break
+          if found == 0:
+              print("::warning::No JUnit XML failure nodes found under testReleaseUnitTest (likely compile/setup failure)")
+
       # BUG-2026-09-22-001 偶发诊断：testReleaseUnitTest 失败时上传 JUnit 报告。
       # 控制台只打印一行 "AssertionError at XxxTest.kt:N"，拿不到 expected vs actual，
       # 也看不到 backupPendingOperations/restorePendingOperations 被 runCatching 吞掉的

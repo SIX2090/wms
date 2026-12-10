@@ -89,8 +89,9 @@ android {
         // 3.9.90(114)→3.9.91(115)：放行局域网私网 HTTP 直连与用户自签 CA（公网仍强制 HTTPS），优化证书与端口错误提示。
         // 3.9.91(115)→3.9.92(116)：BUG-2026-12-10-006 修复手机端出入库明细按入库/出库单向筛选时仍显示反向合计的问题。
         // 3.9.92(116)→3.9.93(117)：BUG-2026-12-10-006 补齐 InOutSummaryDirectionTest 导入并拆分大字体用例，同步版本基线防 APK 摘要占位冲突。
-        versionCode = 117
-        versionName = "3.9.93"
+        // 3.9.93(117)→3.9.94(118)：BUG-2026-12-10-008 收口 f21a4f8af 遗留 RetrofitClient 契约与回环主机名兼容并补齐单测失败摘要。
+        versionCode = 118
+        versionName = "3.9.94"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

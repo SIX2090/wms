@@ -57,7 +57,10 @@ object RetrofitClient {
     internal fun isPrivateOrLoopbackHost(host: String): Boolean {
         val normalized = host.trim().trimStart('[').trimEnd(']').lowercase()
         if (normalized.isEmpty()) return false
-        if (normalized == "localhost" || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
+        if (normalized == "localhost" || normalized == "localhost.localdomain" ||
+            normalized == "ip6-localhost" || normalized == "ip6-loopback" ||
+            normalized == "::1" || normalized == "0:0:0:0:0:0:0:1"
+        ) {
             return true
         }
         val parts = normalized.split('.')
@@ -206,9 +209,7 @@ object RetrofitClient {
             val request = chain.request()
             val session = checkNotNull(request.tag(SessionSnapshot::class.java))
             val apiRequest = request.tag(retrofit2.Invocation::class.java) != null
-            val guarded = guardRequest(request, session, apiRequest)
-            ensureAllowedTransport(guarded.url)
-            chain.proceed(guarded)
+            chain.proceed(guardRequest(request, session, apiRequest))
         }
         .addNetworkInterceptor { chain ->
             val request = chain.request()
@@ -258,15 +259,15 @@ object RetrofitClient {
         retrofit.newBuilder().client(boundClient).build().create(WmsApiService::class.java)
     }
 
-    fun setBaseUrl(url: String) {
-        val normalized = normalizeAndValidateServerUrl(url)
+    fun setBaseUrl(rawUrl: String) {
+        val url = normalizeAndValidateServerUrl(rawUrl)
         synchronized(lock) {
             // 先构建新实例再发布引用，避免读到"新 baseUrl + 旧 retrofit"中间态
-            retrofit = buildRetrofit(normalized)
-            if (baseUrl != normalized) authToken = null
-            if (baseUrl != normalized) userId = null
-            if (baseUrl != normalized) accountScope = null
-            baseUrl = normalized
+            retrofit = buildRetrofit(url)
+            if (baseUrl != url) authToken = null
+            if (baseUrl != url) userId = null
+            if (baseUrl != url) accountScope = null
+            baseUrl = url
             generation++
         }
     }
@@ -282,12 +283,12 @@ object RetrofitClient {
 
     fun setSession(url: String, token: String?, accountId: Int? = null) = setSession(url, token, accountId, null)
 
-    internal fun setSession(url: String, token: String?, accountId: Int?, localScope: String?) {
-        val normalized = normalizeAndValidateServerUrl(url)
+    internal fun setSession(rawUrl: String, token: String?, accountId: Int?, localScope: String?) {
+        val url = normalizeAndValidateServerUrl(rawUrl)
         synchronized(lock) {
-            val next = buildRetrofit(normalized)
+            val next = buildRetrofit(url)
             retrofit = next
-            baseUrl = normalized
+            baseUrl = url
             authToken = token
             userId = accountId?.takeIf { it > 0 && !token.isNullOrBlank() }
             accountScope = localScope?.takeIf { !token.isNullOrBlank() }

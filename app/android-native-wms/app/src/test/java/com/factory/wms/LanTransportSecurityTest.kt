@@ -38,6 +38,8 @@ class LanTransportSecurityTest {
     fun `private and loopback hosts allow http while public hosts do not`() {
         for (host in listOf(
             "localhost",
+            "localhost.localdomain",
+            "ip6-localhost",
             "127.0.0.1",
             "::1",
             "10.0.2.2",
