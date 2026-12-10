@@ -491,7 +491,10 @@ def test_part_b_mobile_requisition_rbac_and_page_entry():
         prod_c = _login(w, 'prod1', 'Pass123!')
 
         r_view = view_c.get('/mobile/requisition?mobile=1')
-        assert r_view.status_code == 403, f'viewer expected 403 got {r_view.status_code}'
+        assert r_view.status_code == 302, f'viewer HTML expected 302 redirect got {r_view.status_code}'
+        r_view_json = view_c.get('/mobile/requisition?mobile=1', headers={'Accept': 'application/json'})
+        assert r_view_json.status_code == 403, f'viewer JSON expected 403 got {r_view_json.status_code}'
+        assert view_c.get('/mobile/api/requisition/tasks').status_code == 403
         r_fin_page = fin_c.get('/mobile/requisition?mobile=1')
         assert r_fin_page.status_code == 403, f'finance page expected 403 got {r_fin_page.status_code}'
         r_fin_api = fin_c.get('/mobile/api/requisition/tasks')
