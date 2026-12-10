@@ -13,10 +13,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -129,7 +127,7 @@ class InOutSummaryDirectionTest {
         compose.onNodeWithText("入库合计").assertDoesNotExist()
     }
 
-    @Test fun singleDirectionSummaryFitsWithoutOverflowAtLargeFont() {
+    @Test fun inboundDirectionFitsWithoutOverflowAtLargeFont() {
         val bigQty = 12345678.5
         renderSummary(fontScale = 2f) {
             InOutSummaryContent(
@@ -140,7 +138,10 @@ class InOutSummaryDirectionTest {
         assertTextNoOverflow("入库合计")
         assertTextNoOverflow(formatQty(bigQty))
         compose.onNodeWithText("出库合计").assertDoesNotExist()
+    }
 
+    @Test fun outboundDirectionFitsWithoutOverflowAtLargeFont() {
+        val bigQty = 12345678.5
         renderSummary(fontScale = 2f) {
             InOutSummaryContent(
                 summary = InOutDetailSummary(totalCount = 88, totalInQuantity = 0.0, totalOutQuantity = bigQty),
