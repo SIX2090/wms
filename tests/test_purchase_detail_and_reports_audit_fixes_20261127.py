@@ -161,7 +161,7 @@ def test_p0_d1_r1_rbac_and_template_role_gating_ast():
 
     out_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
     assert "{% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}" in out_html
-    assert "{% set editable_lines = order.status == 'pending' and not push_source and can_edit_out %}" in out_html
+    assert "{% set editable_lines = order.status == 'pending' and not push_source and can_edit_out and not equipment_order %}" in out_html
 
 
 def test_p0_d2_locks_copy_to_out_and_backend_guards_ast():
