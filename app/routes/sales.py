@@ -198,6 +198,10 @@ def _sales_outbound_documents(query, status, search):
 
 
 def register_sales_routes(app):
+    from routes.sales_fulfillment import register_sales_fulfillment_routes
+
+    register_sales_fulfillment_routes(app)
+
     @app.route('/sales/download_template')
     @require_role('warehouse', 'sales')
     @login_required

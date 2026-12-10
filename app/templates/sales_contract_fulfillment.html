@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set uses_date_picker = true %}
+{% block title %}合同履约明细{% endblock %}
+{% block content %}
+<style>@media print { .contract-screen-only { display: none !important; } }</style>
+<div class="container-fluid py-3">
+  <h2>合同履约明细</h2>
+  <p>日期和仓库按销售订单筛选。实发、实退和补发为关联单据截至当前的累计完成量，联查中列出实际发生仓。待发含草稿占用，普通退货不恢复待发量。关联有效订单量取已确认或已结案订单明细。</p>
+  {% if error %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% endif %}
+  {% if printing %}
+    <p>{{ filters.start or '不限起始日期' }} 至 {{ filters.end or '不限截止日期' }}{% if filters.contract %} · 合同 {{ filters.contract }}{% endif %}{% if filters.project %} · 工程 {{ filters.project }}{% endif %}</p>
+    {% if not error %}<button type="button" class="btn btn-outline-primary contract-screen-only" onclick="window.print()">打印</button>{% endif %}
+  {% else %}
+  <form method="get" class="row g-2 align-items-end mb-3 contract-screen-only">
+    <div class="col-md-3"><label class="form-label" for="contractWarehouse">订单发货仓</label>
+      <select id="contractWarehouse" class="form-select" name="warehouse_id" required>
+        <option value="">请选择仓库</option>
+        {% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if filters.warehouse_id == warehouse.id|string %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3"><label class="form-label" for="contractCustomer">客户</label>
+      <select id="contractCustomer" class="form-select" name="customer_id"><option value="">全部客户</option>
+        {% for customer in customers %}<option value="{{ customer.id }}"{% if filters.customer_id == customer.id|string %} selected{% endif %}>{{ customer.name }}{% if customer.code %} · {{ customer.code }}{% endif %}</option>{% endfor %}
+      </select>
+    </div>
+    {% for key, label in [('contract', '合同编号'), ('project', '工程'), ('material', '物料编码/名称'), ('start', '下单开始日期'), ('end', '下单结束日期')] %}
+    <div class="col-md-2"><label class="form-label" for="contract-{{ key }}">{{ label }}</label><input id="contract-{{ key }}" class="form-control" name="{{ key }}" value="{{ filters[key] }}" type="{{ 'date' if key in ('start', 'end') else 'text' }}"></div>
+    {% endfor %}
+    <div class="col-auto form-check ms-2"><input class="form-check-input" type="checkbox" id="contractReview" name="unresolved" value="1"{% if filters.unresolved == '1' %} checked{% endif %}><label class="form-check-label" for="contractReview">只看待核</label></div>
+    <div class="col-auto d-flex gap-2">
+      <button class="btn btn-primary">查询</button>
+      <button class="btn btn-outline-secondary" name="format" value="xlsx">导出 Excel</button>
+      <button class="btn btn-outline-secondary" name="format" value="print" formtarget="_blank">打印预览</button>
+    </div>
+  </form>
+  {% endif %}
+  {% if filters.warehouse_id and not error %}
+  {% if summary %}
+  <h3 class="h5 mt-3">合同汇总</h3>
+  <div class="table-responsive">
+    <table class="table table-sm">
+      <thead><tr>{% for key, label in summary_columns %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in summary %}
+      <tr>{% for key, label in summary_columns %}<td>{% if key == 'contract' %}<a href="#contract-line-{{ row.first_line }}">{{ row.contract or '待核' }}</a>{% else %}{{ row[key] }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <h3 class="h5 mt-3">订单行明细</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr>{% for key, label in columns %}<th>{{ label }}</th>{% endfor %}<th>关联单据 / 实际仓</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+      <tr id="contract-line-{{ row.line_id }}">
+        {% for key, label in columns %}
+        <td>{% if key == 'order_no' %}<a href="{{ url_for('sales_order_detail', id=row.order_id) }}#sales-item-{{ row.line_id }}">{{ row[key] }}</a>{% else %}{{ row[key] if row[key] is not none else '—' }}{% endif %}</td>
+        {% endfor %}
+        <td>
+          {% for key, label, endpoint in references %}
+            {% for identity, number, warehouse in row.references.get(key, ())|sort %}
+              <div>{{ label }} <a href="{{ url_for(endpoint, id=identity) }}">{{ number }}</a> / {{ warehouse or '待核' }}</div>
+            {% endfor %}
+          {% endfor %}
+        </td>
+      </tr>
+      {% else %}<tr><td colspan="{{ columns|length + 1 }}" class="text-center text-muted">没有符合条件的订单明细</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

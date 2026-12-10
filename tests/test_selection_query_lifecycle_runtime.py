@@ -23,6 +23,7 @@ def payload(page, mode):
         code = source[source.index('let selectable ='):source.index('function toggleAll')]
         code += '\n'+function(source, 'updateSummary')
         code = re.sub(r'{{\s*url_for\("api_sales_order_selectable"\)\s*}}', '/api/sales_order/selectable', code)
+        code = code.replace('{{ url_for("sales_selection_availability") }}', '/sales/availability/selection')
     elif page == 'purchase':
         code = 'let purchaseOrderSearchSeq=0; const purchaseOrderSelectableMap=new Map(); const sourcePurchaseOrderId="";\n'
         code += '\n'.join(function(source, n) for n in ['formatPurchaseQty', 'loadPurchaseOrderSelectable', 'renderPurchaseOrderSelectableRows', 'updatePurchaseOrderSelectionSummary'])
@@ -32,7 +33,7 @@ def payload(page, mode):
 
 
 SCRIPT = r'''
-const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(process.argv[1]);
+const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const fields={},pending=[],timers=[],events={};
 function element(id){return {id,value:'',innerHTML:'',textContent:'',style:{display:'none'},dataset:{},checked:false,
  offsetTop:0,offsetLeft:0,offsetHeight:20,getBoundingClientRect:()=>({width:100}),
@@ -43,6 +44,8 @@ function element(id){return {id,value:'',innerHTML:'',textContent:'',style:{disp
 const key=p.page==='sales'?'searchFilter':p.page==='purchase'?'purchaseOrderSelectSearch':'sourceInOrderNo';
 const bodyKey=p.page==='sales'?'itemsBody':p.page==='purchase'?'purchaseOrderSelectBody':'sourceInOrderDropdown';
 const body=fields[bodyKey],input=fields[key]; input.value='old';
+const stockCell={dataset:{selectionStock:'1'},appendChild(node){this.hint=node.innerHTML;}};
+if(p.mode==='availability')body.querySelectorAll=()=>[stockCell];
 const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const doc={getElementById:id=>fields[id],querySelector:s=>s==='meta[name="csrf-token"]'?{content:'fixture'}:s==='[name="customer"]'?fields.supplier:null,
  querySelectorAll:()=>[],createElement(){const e={};Object.defineProperty(e,'textContent',{set(v){e.innerHTML=esc(v);}});return e;},
@@ -66,6 +69,14 @@ function rendered(name){return body.innerHTML.includes(name)&&(p.page!=='return'
 (async()=>{
  if(p.page==='return')ctx.setupSourceInOrderSearch();
  run();assert.equal(pending.length,1);
+ if(p.mode==='availability'){
+  reply(0,'current');await tick();assert(rendered('current'));
+  assert.equal(pending[1].url,'/sales/availability/selection?order_id=1');
+  pending[1].resolve({ok:true,status:200,json:()=>Promise.resolve({status:'success',items:{
+   1:{physical:12,other_committed:8,available:4,pushable:0,open_draft:'DRAFT-3'}
+  }})});await tick();
+  assert.equal(Number(stockCell.textContent),4);assert(stockCell.hint.includes('DRAFT-3'));return;
+ }
  if(p.mode==='success'){
   reply(0,'current');await tick();assert(rendered('current'));
   assert.equal(pending[0].options.credentials,'same-origin');assert.equal(pending[0].options.headers['X-Requested-With'],'XMLHttpRequest');return;
@@ -107,11 +118,11 @@ function rendered(name){return body.innerHTML.includes(name)&&(p.page!=='return'
 @pytest.mark.parametrize('page', ['sales','purchase','return'])
 @pytest.mark.parametrize('mode', ['success','http','business','html','null','shape','auth','network','late-success','late-error','changed-context','replaced-dom','filter-race','changed-filter'])
 def test_selector_query_lifecycle(page, mode):
-    result = subprocess.run([shutil.which('node'), '-e', SCRIPT, json.dumps(payload(page, mode))], capture_output=True, text=True, encoding='utf-8', timeout=15)
+    result = subprocess.run([shutil.which('node'), '-e', SCRIPT], input=json.dumps(payload(page, mode)), capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('page,mode', [('sales','cleared-summary'),('purchase','cleared-summary'), *[('return',m) for m in ['pick','escape','outside','input']]])
+@pytest.mark.parametrize('page,mode', [('sales','cleared-summary'),('sales','availability'),('purchase','cleared-summary'), *[('return',m) for m in ['pick','escape','outside','input']]])
 def test_selector_loading_and_dismissal(page, mode):
-    result = subprocess.run([shutil.which('node'), '-e', SCRIPT, json.dumps(payload(page, mode))], capture_output=True, text=True, encoding='utf-8', timeout=15)
+    result = subprocess.run([shutil.which('node'), '-e', SCRIPT], input=json.dumps(payload(page, mode)), capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% set uses_date_picker = true %}
+{% block title %}销售订单变更{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <h2>销售订单变更</h2>
+  <p><a href="{{ url_for('sales_order_detail', id=order.id) }}">{{ order.order_no }}</a> · {{ order.customer.name if order.customer else '' }}</p>
+  {% if order.status == 'confirmed' and order.shipment_status not in ('shipped', 'closed') %}
+  <p class="text-muted">已有出库草稿时，请先处理冲突单据。部分发货后改价，已发部分保留原订单行和单价，未发部分新增同合同明细行。</p>
+  <form id="salesAmendment" data-url="{{ url_for('sales_order_amend', id=order.id) }}">
+    <div class="row g-3 mb-3">
+      <div class="col-md-3"><label for="amendDelivery" class="form-label">承诺交期</label>
+        <input id="amendDelivery" type="date" class="form-control" value="{{ order.delivery_date or '' }}">
+      </div>
+      <div class="col-md-9"><label for="amendReason" class="form-label">变更原因</label>
+        <input id="amendReason" class="form-control" maxlength="200" required>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead><tr><th>订单行</th><th>物料</th><th>合同</th><th>已实发</th><th>变更后订单量</th>{% if allow_price %}<th>含税单价</th>{% endif %}</tr></thead>
+        <tbody>
+        {% for line in order.items|sort(attribute='id') %}
+          <tr data-line="{{ line.id }}">
+            <td>{{ line.id }}</td><td>{{ line.material.code }} {{ line.material.name }}</td>
+            <td>{{ line.contract_no or order.contract_no or '待核' }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td>
+            <td><input aria-label="明细 {{ line.id }} 变更后订单量" class="form-control" type="number" step="any" min="0.01" required data-amend-qty value="{{ line.quantity }}"></td>
+            {% if allow_price %}<td><input aria-label="明细 {{ line.id }} 含税单价" class="form-control" type="number" step="any" min="0" required data-amend-price value="{{ line.price or 0 }}"></td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <button class="btn btn-primary" type="submit">保存变更</button>
+    <span id="salesAmendStatus" class="ms-2 text-danger" role="status"></span>
+  </form>
+  {% endif %}
+  <h3 class="h5 mt-4">变更记录</h3>
+  {% for audit, old, new in history %}
+  <details class="border rounded p-2 mb-2">
+    <summary>{{ audit.operation_time }} · {{ audit.username }} · {{ audit.reason }}</summary>
+    <div class="mt-2">承诺交期 {{ old.delivery_date or '未指定' }} → {{ new.delivery_date or '未指定' }}</div>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead><tr><th>版本</th><th>行号</th><th>合同</th><th>订单量</th><th>当时已发</th>{% if allow_price %}<th>含税单价</th><th>含税金额</th>{% endif %}</tr></thead>
+        <tbody>
+        {% for label, snapshot in [('变更前', old), ('变更后', new)] %}
+          {% for line in snapshot['items'] %}
+          <tr><td>{{ label }}</td><td>{{ line.id }}</td><td>{{ line.contract_no or '待核' }}</td><td>{{ line.quantity|quantity }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td>{% if allow_price %}<td>{{ line.price }}</td><td>{{ line.amount }}</td>{% endif %}</tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% else %}<p class="text-muted">暂无变更记录。</p>{% endfor %}
+</div>
+<script>
+document.getElementById('salesAmendment')?.addEventListener('submit', async function(event) {
+    event.preventDefault();
+    const status = document.getElementById('salesAmendStatus');
+    const button = this.querySelector('button[type="submit"]');
+    const items = Array.from(this.querySelectorAll('[data-line]')).flatMap(row => {
+        const qty = row.querySelector('[data-amend-qty]');
+        const price = row.querySelector('[data-amend-price]');
+        if (qty.value === qty.defaultValue && (!price || price.value === price.defaultValue)) return [];
+        const payload = {id: row.dataset.line, quantity: qty.value};
+        if (price && price.value !== price.defaultValue) payload.price = price.value;
+        return [payload];
+    });
+    button.disabled = true;
+    status.textContent = '';
+    try {
+        const result = await WMS.api.postRaw(this.dataset.url, {
+            reason: document.getElementById('amendReason').value,
+            delivery_date: document.getElementById('amendDelivery').value || null,
+            items: items
+        });
+        if (result.status !== 'success') throw new Error(result.msg);
+        window.location.assign(result.url);
+    } catch (error) {
+        status.textContent = error.data?.msg || error.message || '保存失败，请稍后重试';
+        button.disabled = false;
+    }
+});
+</script>
+{% endblock %}

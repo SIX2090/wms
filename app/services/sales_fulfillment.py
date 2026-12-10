@@ -1,0 +1,279 @@
+"""Sales fulfillment queries and changes against the original document lines."""
+from collections import defaultdict
+from decimal import Decimal
+
+from sqlalchemy import or_
+from sqlalchemy.orm import joinedload
+
+from db import db
+from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine, InOrder,
+                    InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem)
+from services.sales_returns import RETURN_KIND
+from services.warehouse_identity import warehouse_aliases
+from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
+
+
+def _shipment_lines(order_query):
+    return (OutOrderItem.query.join(OutOrder).join(
+        SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id
+    ).filter(OutOrder.business_type == '销售出库', OutOrder.status.in_(('pending', 'completed')),
+             SalesOrderItem.material_id == OutOrderItem.material_id,
+             SalesOrderItem.sales_order_id.in_(order_query)))
+
+
+def _order_shipments(order):
+    """Use line identity first, and identify older header-only documents for review."""
+    rows = (OutOrderItem.query.join(OutOrder).options(joinedload(OutOrderItem.out_order))
+            .filter(OutOrder.business_type == '销售出库', OutOrder.status.in_(('pending', 'completed')),
+                    or_(OutOrderItem.source_sales_order_item_id.in_([item.id for item in order.items]),
+                        OutOrder.source_sales_order_id == order.id,
+                        OutOrder.purpose == f'来源销售订单 {order.order_no}')).all())
+    by_line = defaultdict(list)
+    missing = defaultdict(list)
+    own_ids = {item.id for item in order.items}
+    for row in rows:
+        if row.source_sales_order_item_id in own_ids:
+            by_line[row.source_sales_order_item_id].append(row)
+        elif not row.source_sales_order_item_id:
+            missing[row.material_id].append(row.out_order.order_no)
+    return by_line, missing
+
+
+def _amendment_snapshot(order):
+    return {
+        'delivery_date': order.delivery_date,
+        'status': order.status,
+        'shipment_status': order.shipment_status,
+        'total_amount': order.total_amount,
+        'items': [{
+            'id': line.id, 'material_id': line.material_id, 'quantity': line.quantity,
+            'shipped_quantity': line.shipped_quantity, 'price': line.price,
+            'contract_no': line.contract_no or order.contract_no, 'amount': line.amount,
+            'untaxed_amount': line.untaxed_amount, 'tax_amount': line.tax_amount,
+        } for line in sorted(order.items, key=lambda item: item.id)],
+    }
+
+
+def _amount_value(line, field):
+    value = getattr(line, field)
+    if field == 'tax_included_amount' and not value and line.amount is not None:
+        value = line.amount
+    return Decimal(str(value or 0))
+
+
+def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
+    """Amend in the caller's locked transaction and return the audit snapshots."""
+    from app import recalculate_sales_order
+    from routes.sales import _sales_edit_financial_values
+
+    if order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
+        raise ValueError('只可变更仍有待发货的已确认销售订单')
+    if not order.items:
+        raise ValueError('销售订单没有明细，请先核对原单')
+    by_line, missing = _order_shipments(order)
+    original = _amendment_snapshot(order)
+    lines = {item.id: item for item in order.items}
+    if set(requested) - lines.keys():
+        raise ValueError('销售订单明细已变化，请刷新后核对')
+    if delivery_date != order.delivery_date and delivery_date and order.date and delivery_date < order.date:
+        raise ValueError('交付日期不能早于销售订单日期')
+    planned = []
+    for line_id, (quantity, price) in requested.items():
+        line = lines[line_id]
+        change_price = price is not None and price != float(line.price or 0)
+        if change_price and not price_enabled:
+            raise ValueError('当前未启用销售价格变更')
+        if quantity == line.quantity and not change_price:
+            continue
+        if missing[line.material_id]:
+            raise ValueError(f'历史出库明细缺少来源行，请核对单据 {"、".join(sorted(set(missing[line.material_id])))}')
+        related = by_line[line_id]
+        if any(row.material_id != line.material_id for row in related):
+            raise ValueError(f'明细 #{line_id} 的原出库物料不一致，请先核对')
+        shipped = round_to_2_decimals(sum(row.quantity for row in related if row.out_order.status == 'completed'))
+        if abs(shipped - (line.shipped_quantity or 0)) > STOCK_COMPARE_EPSILON:
+            raise ValueError(f'明细 #{line_id} 的实发量与原出库不一致，请先核对')
+        if shipped - quantity > STOCK_COMPARE_EPSILON:
+            raise ValueError(f'明细 #{line_id} 已实发 {shipped:g}，新数量不能低于已实发量')
+        drafts = defaultdict(float)
+        for row in related:
+            if row.out_order.status == 'pending':
+                drafts[row.out_order.order_no] += row.quantity
+        held = round_to_2_decimals(sum(drafts.values()))
+        if drafts and (change_price or shipped + held - quantity > STOCK_COMPARE_EPSILON):
+            documents = '、'.join(f'{number}（{qty:g}）' for number, qty in sorted(drafts.items()))
+            raise ValueError(f'明细 #{line_id} 的出库草稿占用 {held:g}，请先处理 {documents}')
+        if change_price and quantity - shipped <= STOCK_COMPARE_EPSILON:
+            raise ValueError(f'明细 #{line_id} 没有可改价的未发数量')
+        if quantity <= STOCK_COMPARE_EPSILON and not shipped:
+            raise ValueError(f'明细 #{line_id} 变更后的数量必须大于零')
+        planned.append((line, quantity, price if change_price else None, shipped))
+    if not planned and delivery_date == order.delivery_date:
+        raise ValueError('交付日期、数量及单价均无变更')
+
+    order.delivery_date = delivery_date
+    totals = {'total_amount': 'tax_included_amount', 'untaxed_amount': 'untaxed_amount', 'tax_amount': 'tax_amount'}
+    for line, quantity, price, shipped in planned:
+        previous = {field: _amount_value(line, field) for field in totals.values()}
+        updated = [line]
+        if price is not None and shipped:
+            future = SalesOrderItem(
+                sales_order=order, material_id=line.material_id,
+                quantity=round_to_2_decimals(quantity - shipped), shipped_quantity=0, price=price,
+                tax_rate=line.tax_rate, batch_no=line.batch_no, serial_no=line.serial_no,
+                remark=line.remark, contract_id=line.contract_id, contract_no=line.contract_no,
+                project_name=line.project_name,
+            )
+            db.session.add(future)
+            updated.append(future)
+            line.quantity = shipped
+        else:
+            line.quantity = quantity
+            if price is not None:
+                line.price = price
+        for item in updated:
+            for key, value in _sales_edit_financial_values(item.quantity, item.price, item.tax_rate).items():
+                setattr(item, key, value)
+        for header, field in totals.items():
+            current = getattr(order, header)
+            if current is not None:
+                setattr(order, header, Decimal(str(current)) - previous[field]
+                        + sum(_amount_value(item, field) for item in updated))
+    if planned:
+        recalculate_sales_order(order, recalculate_amounts=False)
+    return original, _amendment_snapshot(order)
+
+
+def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=None, committed=None):
+    """Compute per-material quantities in the chosen warehouse, with an optional own order."""
+    from app import get_committed_quantities, get_warehouse_stock_quantities
+
+    if stock is None:
+        stock = get_warehouse_stock_quantities(warehouse)
+    if committed is None:
+        committed = get_committed_quantities(warehouse.id)
+    own = defaultdict(float)
+    if (order is not None and order.status == 'confirmed' and order.shipment_status not in ('closed', 'shipped')
+            and (order.warehouse_id == warehouse.id or
+                 (not order.warehouse_id and (order.warehouse or '').strip() in warehouse_aliases(warehouse)))):
+        for item in order.items:
+            own[item.material_id] += max(0, (item.quantity or 0) - (item.shipped_quantity or 0))
+    result = {}
+    for material_id in material_ids:
+        physical = round_to_2_decimals(stock.get(material_id, 0))
+        reserved = max(0, round_to_2_decimals(committed.get(material_id, 0) - own[material_id]))
+        result[material_id] = {
+            'physical': physical, 'other_committed': reserved,
+            'available': round_to_2_decimals(physical - reserved),
+        }
+    return result
+
+
+def contract_fulfillment_rows(query, warehouse, *, contract='', project='', material='', unresolved=False):
+    """Return line-level fulfillment. The warehouse filter applies to the source order."""
+    order_ids = query.with_entities(SalesOrder.id).order_by(None)
+    lines = (SalesOrderItem.query.filter(SalesOrderItem.sales_order_id.in_(order_ids)).options(
+        joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
+        joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.contract),
+        joinedload(SalesOrderItem.contract),
+        joinedload(SalesOrderItem.material).joinedload(Material.unit),
+    ).order_by(SalesOrderItem.sales_order_id.desc(), SalesOrderItem.id).all())
+    totals = defaultdict(lambda: defaultdict(float))
+    references = defaultdict(lambda: defaultdict(set))
+    for row in _shipment_lines(order_ids).options(joinedload(OutOrderItem.out_order)):
+        key = 'shipped' if row.out_order.status == 'completed' else 'held'
+        totals[row.source_sales_order_item_id][key] += row.quantity
+        references[row.source_sales_order_item_id][key].add(
+            (row.out_order.id, row.out_order.order_no, row.out_order.warehouse))
+
+    return_rows = (InOrderItem.query.join(InOrder).options(joinedload(InOrderItem.in_order))
+                   .join(SalesOrderItem, SalesOrderItem.id == InOrderItem.source_sales_order_item_id)
+                   .filter(InOrder.business_type.in_(('销售退货入库', '销售退货')), InOrder.status == 'completed',
+                           SalesOrderItem.sales_order_id.in_(order_ids)).all())
+    return_ids = {row.id: row.source_sales_order_item_id for row in return_rows}
+    for row in return_rows:
+        totals[row.source_sales_order_item_id]['returned'] += row.quantity
+        references[row.source_sales_order_item_id]['returned'].add(
+            (row.in_order.id, row.in_order.order_no, row.in_order.warehouse))
+    if return_ids:
+        replacements = (db.session.query(DocumentPushLine.source_item_id, DocumentPushLine.pushed_quantity,
+                                         AfterSaleOutOrderItem.id, AfterSaleOutOrder)
+            .select_from(DocumentPushLine)
+            .join(InOrderItem, InOrderItem.id == DocumentPushLine.source_item_id)
+            .join(InOrder, db.and_(InOrder.id == InOrderItem.in_order_id,
+                                  InOrder.id == DocumentPushLine.source_document_id,
+                                  InOrder.order_no == DocumentPushLine.source_document_no))
+            .join(AfterSaleOutOrder, db.and_(AfterSaleOutOrder.id == DocumentPushLine.target_document_id,
+                                           AfterSaleOutOrder.order_no == DocumentPushLine.target_document_no))
+            .join(AfterSaleOutOrderItem, db.and_(AfterSaleOutOrderItem.id == DocumentPushLine.target_item_id,
+                  AfterSaleOutOrderItem.after_sale_out_order_id == AfterSaleOutOrder.id))
+            .join(SalesOrderItem, SalesOrderItem.id == InOrderItem.source_sales_order_item_id)
+            .filter(DocumentPushLine.source_document_type == RETURN_KIND,
+                    DocumentPushLine.target_document_type == 'after_sale_out',
+                    DocumentPushLine.status == 'active', AfterSaleOutOrder.status == 'completed',
+                    InOrder.business_type == '销售退货入库', InOrder.status == 'completed',
+                    SalesOrderItem.sales_order_id.in_(order_ids)).distinct())
+        for source_id, quantity, _, document in replacements:
+            line_id = return_ids[source_id]
+            totals[line_id]['replacement'] += quantity
+            references[line_id]['replacement'].add((document.id, document.order_no, document.warehouse))
+
+    legacy_refs = defaultdict(set)
+    for model, row_model, parent_id, source_id, kind, types in (
+        (OutOrder, OutOrderItem, OutOrderItem.out_order_id, OutOrderItem.source_sales_order_item_id,
+         'unlinked_out', ('销售出库',)),
+        (InOrder, InOrderItem, InOrderItem.in_order_id, InOrderItem.source_sales_order_item_id,
+         'unlinked_return', ('销售退货入库', '销售退货')),
+    ):
+        documents = (db.session.query(model.id, model.source_sales_order_id, model.order_no, model.warehouse,
+                                      row_model.material_id).join(row_model, parent_id == model.id)
+                     .filter(model.source_sales_order_id.in_(order_ids), model.business_type.in_(types),
+                             model.status.in_(('pending', 'completed')), source_id.is_(None)).distinct())
+        for identity, order_id, number, actual_warehouse, material_id in documents:
+            legacy_refs[order_id, material_id, kind].add((identity, number, actual_warehouse))
+
+    rows = []
+    for line in lines:
+        order = line.sales_order
+        anchor = line.contract or (order.contract if not line.contract_id and not line.contract_no else None)
+        number = (line.contract_no or (anchor.contract_no if anchor else '') or
+                  (order.contract_no if not line.contract_id else '') or '')
+        name = line.project_name or (anchor.project_name if anchor else '') or order.project_name or ''
+        item = line.material
+        item_text = f'{item.code} {item.name}' if item else ''
+        if contract.casefold() not in number.casefold() or project.casefold() not in name.casefold():
+            continue
+        if material.casefold() not in item_text.casefold():
+            continue
+        amounts = {key: round_to_2_decimals(totals[line.id][key])
+                   for key in ('shipped', 'held', 'returned', 'replacement')}
+        pending = max(0, round_to_2_decimals(line.quantity - amounts['shipped']))
+        closed = order.shipment_status == 'closed'
+        review = []
+        if not number or (line.contract_id and not line.contract):
+            review.append('合同归属待核')
+        if abs(amounts['shipped'] - (line.shipped_quantity or 0)) > STOCK_COMPARE_EPSILON:
+            review.append('实发回写与来源出库差异')
+        if amounts['returned'] > amounts['shipped']:
+            review.append('实退超过已关联实发，请核对历史来源')
+        for kind in ('unlinked_out', 'unlinked_return'):
+            missing = legacy_refs.get((order.id, line.material_id, kind))
+            if missing:
+                references[line.id][kind].update(missing)
+        if references[line.id].keys() & {'unlinked_out', 'unlinked_return'}:
+            review.append('关联单据缺少来源行，数量待核')
+        if unresolved and not review:
+            continue
+        rows.append({
+            'order_id': order.id, 'line_id': line.id, 'order_no': order.order_no, 'date': order.date,
+            'delivery_date': order.delivery_date, 'warehouse': warehouse.name, 'contract': number,
+            'project': name, 'customer': order.customer.name if order.customer else '',
+            'customer_id': order.customer_id, 'material': item_text,
+            'unit': item.unit.name if item and item.unit else '',
+            'unit_id': item.unit_id if item else None,
+            'currency': order.currency or 'CNY', 'ordered': line.quantity, **amounts,
+            'net': round_to_2_decimals(amounts['shipped'] - amounts['returned']),
+            'pending': 0 if closed else pending, 'closed_balance': pending if closed else 0,
+            'review': '；'.join(review), 'references': references[line.id],
+        })
+    return rows

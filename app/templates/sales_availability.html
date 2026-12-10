@@ -1,0 +1,13 @@
+<details class="border rounded px-3 py-2 mb-3" data-sales-availability data-url="{{ url_for('sales_availability') }}"
+         {% if availability_selection %}data-selection-url="{{ url_for('sales_selection_availability') }}"{% endif %}
+         {% if availability_order is defined %}data-order="{{ availability_order.id }}"{% endif %}>
+  <summary class="fw-semibold">分仓可发量</summary>
+  <p class="small mb-1 mt-2" data-availability-message role="status"></p>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0" hidden>
+      <thead><tr><th>物料编码</th><th>本仓账面</th><th>其他订单未发占用</th><th>本仓可发量</th>{% if availability_selection %}<th>本行未发量</th><th>单行可下推</th>{% endif %}</tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</details>
+<script defer src="{{ url_for('static', filename='js/pages/sales-availability.js') }}?v={{ static_asset_version('js/pages/sales-availability.js') if static_asset_version is defined else config.get('STATIC_VERSION', '') }}"></script>

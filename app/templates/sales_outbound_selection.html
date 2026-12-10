@@ -234,12 +234,13 @@
                     <th class="text-end">订单数量</th>
                     <th class="text-end">已发货</th>
                     <th class="text-end">待发货</th>
+                    <th class="text-end">本仓可发</th>
                     <th class="text-end" style="width:130px">本次出库</th>
                     <th class="text-end">单价</th>
                 </tr>
             </thead>
             <tbody id="itemsBody">
-                <tr><td colspan="12" class="text-center text-muted py-4">正在加载...</td></tr>
+                <tr><td colspan="13" class="text-center text-muted py-4">正在加载...</td></tr>
             </tbody>
         </table>
     </div>
@@ -294,7 +295,7 @@ function loadSelectable() {
     selectable.clear();
     document.getElementById('selectAll').checked = false;
     document.getElementById('entryStatus').textContent = '正在查询...';
-    body.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">正在加载...</td></tr>';
+    body.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-4">正在加载...</td></tr>';
     updateSummary();
     return WMS.api.getRaw('{{ url_for("api_sales_order_selectable") }}?' + params.toString())
         .then(function(data) {
@@ -320,17 +321,47 @@ function loadSelectable() {
                         '<td class="text-end">' + fmt(item.quantity) + '</td>' +
                         '<td class="text-end">' + fmt(item.shipped_quantity) + '</td>' +
                         '<td class="text-end text-warning">' + fmt(item.remaining_quantity) + '</td>' +
+                        '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
                         '<td><input type="number" class="form-control form-control-sm qty-input text-end" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
                         '<td class="text-end">¥' + fmt(item.price) + '</td>' +
                         '</tr>';
                 }).join('')
-                : '<tr><td colspan="12" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
+                : '<tr><td colspan="13" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
             document.getElementById('selectAll').checked = false;
             updateSummary();
+            const stockCells = Array.from(body.querySelectorAll('[data-selection-stock]'));
+            if (!stockCells.length) return;
+            const ids = [...new Set(data.items.map(item => item.sales_order_id))];
+            const snapshots = [];
+            for (let start = 0; start < ids.length; start += 100) {
+                const query = new URLSearchParams();
+                ids.slice(start, start + 100).forEach(id => query.append('order_id', id));
+                snapshots.push(WMS.api.getRaw('{{ url_for("sales_selection_availability") }}?' + query));
+            }
+            Promise.all(snapshots).then(results => {
+                if (!isCurrent()) return;
+                if (results.some(result => result.status !== 'success')) throw new Error();
+                const byLine = Object.assign(Object.create(null), ...results.map(result => result.items));
+                stockCells.forEach(cell => {
+                    const stock = byLine[cell.dataset.selectionStock];
+                    if (!stock) {
+                        cell.textContent = '待核';
+                        return;
+                    }
+                    cell.title = '账面 ' + fmt(stock.physical) + ' / 其他订单占用 ' + fmt(stock.other_committed);
+                    cell.textContent = fmt(stock.available);
+                    const hint = document.createElement('div');
+                    hint.className = 'small text-muted';
+                    hint.textContent = stock.open_draft ? '待处理 ' + stock.open_draft : '单独下推上限 ' + fmt(stock.pushable);
+                    cell.appendChild(hint);
+                });
+            }).catch(() => {
+                if (isCurrent()) stockCells.forEach(cell => { cell.textContent = '暂不可用'; });
+            });
         })
         .catch(function() {
             if (!isCurrent()) return;
-            body.innerHTML = '<tr><td colspan="12" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
+            body.innerHTML = '<tr><td colspan="13" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
             document.getElementById('entryStatus').textContent = '查询失败，请稍后重试';
         });
 }

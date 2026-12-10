@@ -56,6 +56,9 @@
                 <button type="button" class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
                 {% if not source_quote %}<button type="button" class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>{% endif %}
                 {% elif order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_amend_page', id=order.id) }}"><i class="bi bi-pencil-square"></i> 订单变更</a>
+                {% endif %}
                 {% if receipt_handoff %}
                 {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
                 <button type="button" class="btn btn-sm btn-success" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-box-arrow-up"></i> 按选定数量下推</button>
@@ -78,6 +81,9 @@
                 {% elif order.status=='closed' and order.shipment_status == 'closed' %}
                 <button type="button" class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="reopenSalesOrder()"><i class="bi bi-unlock"></i> 重新打开</button>
                 {% endif %}
+                {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] and order.status == 'closed' %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_order_amend_page', id=order.id) }}">变更记录</a>
                 {% endif %}
                 {% if current_user.role in ['admin', 'warehouse', 'production', 'sales'] and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                 <button type="button" class="btn btn-sm btn-outline-primary" data-document-action="salesOrderDetail" onclick="createWorkOrders()"><i class="bi bi-gear-wide-connected"></i> 下推生产工单</button>
@@ -202,6 +208,11 @@
     存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
   </div>
   {% endif %}
+  {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+  {% set availability_order = order %}
+  {% set availability_selection = order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+  {% include 'sales_availability.html' %}
+  {% endif %}
   <div class="order-table-container">
     <div class="order-toolbar">
         <div class="table-header-custom">
@@ -235,7 +246,7 @@
         </thead>
         <tbody>
           {% for item in order.items %}
-          <tr id="sales-item-{{ item.id }}"{% if receipt_handoff and receipt_handoff.item_id == item.id %} class="table-info"{% endif %}>
+          <tr id="sales-item-{{ item.id }}" data-sales-material="{{ item.material.code }}" data-sales-line="{{ item.id }}"{% if receipt_handoff and receipt_handoff.item_id == item.id %} class="table-info"{% endif %}>
             <td>{{ item.material.code }}</td>
             <td>{{ item.material.name }}</td>
             <td>{{ item.material.spec or '-' }}</td>

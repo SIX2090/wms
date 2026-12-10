@@ -63,7 +63,7 @@ EDIT_ENDPOINTS = frozenset({
     'delete_transfer_item', 'batch_delete_transfer_items', 'batch_add_transfer_items',
     'save_check_table', 'add_check', 'update_check', 'add_check_item',
     'update_check_item', 'delete_check_item', 'add_adjustment',
-    'add_purchase_request', 'save_purchase_order', 'sales_order_edit',
+    'add_purchase_request', 'save_purchase_order', 'sales_order_edit', 'sales_order_amend',
     'save_requisition_table', 'add_requisition', 'update_requisition',
     'add_requisition_item', 'update_requisition_item', 'delete_requisition_item',
     'batch_delete_requisition_items', 'batch_add_requisition_items',
