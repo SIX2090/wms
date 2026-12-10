@@ -6847,8 +6847,8 @@ def update_purchase_order_status(order):
         order.total_amount = 0
         return
     total_amount = 0
-    total_qty = 0
     received_qty = 0
+    all_lines_received = True
     completed_by_item = {}
     item_ids = [item.id for item in items if item.id]
     if item_ids:
@@ -6865,7 +6865,13 @@ def update_purchase_order_status(order):
                 _out_order_cls.business_type == '采购退货出库',
                 _out_order_cls.status == 'completed',
                 _out_item_cls.source_in_order_item_id.isnot(None),
-            ).group_by(_out_item_cls.source_in_order_item_id).subquery()
+            )
+            disposition = getattr(_out_order_cls, 'purchase_return_disposition', None)
+            if disposition is not None:
+                returned_by_in_item = returned_by_in_item.filter(
+                    db.or_(disposition.is_(None), disposition != 'terminate'),
+                )
+            returned_by_in_item = returned_by_in_item.group_by(_out_item_cls.source_in_order_item_id).subquery()
             net_in_qty = _sa_case(
                 (InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0) > 0,
                  InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0)),
@@ -6898,12 +6904,13 @@ def update_purchase_order_status(order):
         if item.amount is None:
             item.amount = round_money_product(item.quantity or 0, item.price or 0)
         total_amount += item.amount or 0
-        total_qty += item.quantity or 0
-        received_qty += completed_by_item.get(item.id, 0)
+        completed = completed_by_item.get(item.id, 0)
+        received_qty += completed
+        all_lines_received = all_lines_received and completed + STOCK_COMPARE_EPSILON >= (item.quantity or 0)
     order.total_amount = round_to_2_decimals(total_amount)
     if received_qty <= 0:
         order.status = 'pending'
-    elif received_qty + STOCK_COMPARE_EPSILON >= total_qty:
+    elif all_lines_received:
         order.status = 'completed'
     else:
         order.status = 'partial'
@@ -7215,25 +7222,28 @@ def build_purchase_request_execution(valid_items, request_order=None):
 def build_purchase_order_execution(order):
     items = list(order.items or [])
     item_ids = [item.id for item in items if item.id]
-    completed_by_item = {item_id: 0 for item_id in item_ids}
+    completed_by_item = {}
     if item_ids:
-        receipts = _purchase_completed_receipts_subquery(order_ids=[order.id])
+        receipts = _purchase_completed_receipts_subquery(order_ids=[order.id], deduct_returns=True)
         rows = db.session.query(
-            receipts.c.item_id, receipts.c.received_quantity,
+            receipts.c.item_id, receipts.c.received_quantity, receipts.c.returned_quantity,
+            receipts.c.terminated_quantity, receipts.c.replacement_quantity,
         ).filter(receipts.c.item_id.in_(item_ids)).all()
-        for item_id, completed_qty in rows:
-            completed_by_item[item_id] = round_to_2_decimals(completed_qty or 0)
+        for item_id, net_qty, returned_qty, terminated_qty, replaced_qty in rows:
+            completed_by_item[item_id] = (net_qty, returned_qty, terminated_qty, replaced_qty)
 
     execution = {}
     for item in items:
         order_qty = round_to_2_decimals(item.quantity or 0)
         pushed_qty = round_to_2_decimals(item.received_quantity or 0)
-        completed_qty = round_to_2_decimals(completed_by_item.get(item.id, 0))
-        pending_receive_qty = round_to_2_decimals(max(pushed_qty - completed_qty, 0))
-        remaining_to_push = round_to_2_decimals(max(order_qty - pushed_qty, 0))
+        net_qty, returned_qty, terminated_qty, replaced_qty = completed_by_item.get(item.id) or (0, 0, 0, 0)
+        completed_qty = round_to_2_decimals(net_qty + returned_qty)
+        fulfilled_qty = round_to_2_decimals(net_qty + terminated_qty)
+        pending_receive_qty = round_to_2_decimals(max(pushed_qty - completed_qty + replaced_qty, 0))
+        remaining_to_push = 0 if order.status == 'closed' else round_to_2_decimals(max(order_qty - pushed_qty, 0))
         if order.status == 'closed':
             status = 'closed'
-        elif completed_qty + STOCK_COMPARE_EPSILON >= order_qty and order_qty > 0:
+        elif fulfilled_qty + STOCK_COMPARE_EPSILON >= order_qty and order_qty > 0:
             status = 'completed'
         elif completed_qty > 0:
             status = 'partial_completed'
@@ -7243,8 +7253,11 @@ def build_purchase_order_execution(order):
             status = 'pending'
         execution[item.id] = {
             'order_quantity': order_qty,
-            'pushed_quantity': pushed_qty,
+            'pushed_quantity': round_to_2_decimals(pushed_qty + replaced_qty),
             'completed_quantity': completed_qty,
+            'net_quantity': net_qty,
+            'fulfilled_quantity': fulfilled_qty,
+            'returned_quantity': returned_qty,
             'pending_receive_quantity': pending_receive_qty,
             'remaining_to_push': remaining_to_push,
             'status': status,
@@ -7351,7 +7364,8 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity, drafts.c.draft_quantity, receipts.c.returned_quantity,
+            receipts.c.received_quantity + receipts.c.terminated_quantity,
+            drafts.c.draft_quantity, receipts.c.returned_quantity,
         )
         query = db.session.query(
             func.coalesce(func.sum(line_expr), 0)
@@ -7392,7 +7406,8 @@ def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'part
         receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
         drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
         line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity, drafts.c.draft_quantity, receipts.c.returned_quantity,
+            receipts.c.received_quantity + receipts.c.terminated_quantity,
+            drafts.c.draft_quantity, receipts.c.returned_quantity,
         )
         rows = db.session.query(
             PurchaseOrderItem.material_id,
@@ -7409,7 +7424,16 @@ def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'part
 
 
 def purchase_order_overdue_filter(today):
-    return db.and_(PurchaseOrder.status.in_(('pending', 'partial')), PurchaseOrder.expected_date < today)
+    open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
+    receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
+    fulfilled = func.coalesce(receipts.c.received_quantity + receipts.c.terminated_quantity, 0)
+    overdue_order_ids = select(PurchaseOrderItem.purchase_order_id).join(
+        PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
+    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).where(
+        PurchaseOrder.id.in_(open_order_ids), PurchaseOrderItem.quantity - fulfilled > STOCK_COMPARE_EPSILON,
+        func.coalesce(PurchaseOrderItem.confirmed_receipt_date, PurchaseOrder.expected_date) < today,
+    )
+    return PurchaseOrder.id.in_(overdue_order_ids)
 
 
 def build_purchase_order_todo_summary():
@@ -7442,7 +7466,8 @@ def build_purchase_order_todo_summary():
     if summary['pending_count'] + summary['partial_count']:
         open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
         receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
-        remaining = func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(receipts.c.received_quantity, 0)
+        remaining = (func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(receipts.c.received_quantity, 0)
+                     - func.coalesce(receipts.c.terminated_quantity, 0))
         summary['pending_receipt_qty'] = float(db.session.query(
             func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0)
         ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).filter(
@@ -30023,8 +30048,10 @@ def api_purchase_order_selectable():
     completed_by_item = {}
     drafts_by_item = {}
     if order_ids:
-        receipts = _purchase_completed_receipts_subquery(order_ids=order_ids)
-        completed_by_item = dict(db.session.query(receipts.c.item_id, receipts.c.received_quantity).all())
+        receipts = _purchase_completed_receipts_subquery(order_ids=order_ids, deduct_returns=True)
+        completed_by_item = {item_id: (net, returned, terminated, replaced) for item_id, net, returned, terminated, replaced in
+                             db.session.query(receipts.c.item_id, receipts.c.received_quantity, receipts.c.returned_quantity,
+                                              receipts.c.terminated_quantity, receipts.c.replacement_quantity).all()}
         drafts = db.session.query(
             PurchaseOrderItem.id, InOrder.id, InOrder.order_no,
         ).select_from(PurchaseOrderItem).join(
@@ -30055,20 +30082,22 @@ def api_purchase_order_selectable():
                 haystack = ' '.join([material_code, material_name, material_spec, (material.brand or '') if material else '']).lower()
                 if search not in haystack:
                     continue
-            completed = round_to_2_decimals(completed_by_item.get(item.id, 0))
+            net, returned, terminated, replaced = completed_by_item.get(item.id, (0, 0, 0, 0))
+            completed = round_to_2_decimals(net + returned)
+            expected_date = item.confirmed_receipt_date or order.expected_date
             row = {
                 'purchase_order_id': order.id,
                 'purchase_order_no': order.order_no,
                 'purchase_order_item_id': item.id,
                 'completed_quantity': completed,
-                'unreceived_quantity': round_to_2_decimals(max((item.quantity or 0) - completed, 0)),
-                'draft_quantity': round_to_2_decimals(max((item.received_quantity or 0) - completed, 0)),
+                'unreceived_quantity': round_to_2_decimals(max((item.quantity or 0) - net - terminated, 0)),
+                'draft_quantity': round_to_2_decimals(max((item.received_quantity or 0) - completed + replaced, 0)),
                 'drafts': drafts_by_item.get(item.id, []),
                 'supplier_id': order.supplier_id,
                 'supplier_name': supplier_name,
                 'date': order.date.strftime('%Y-%m-%d') if order.date else '',
-                'expected_date': order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '',
-                'is_overdue': bool(order.expected_date and order.expected_date < date.today()),
+                'expected_date': expected_date.isoformat() if expected_date else '',
+                'is_overdue': bool(expected_date and expected_date < date.today()),
                 'status': order.status,
                 'status_label': purchase_order_status_label(order.status),
                 'material_id': item.material_id,
@@ -33284,9 +33313,12 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             PurchaseOrderItem.purchase_order_id.label('order_id')).distinct().subquery()
         order_ids = select(allowed.c.order_id)
     if deduct_returns:
+        disposition = getattr(OutOrder, 'purchase_return_disposition', literal(None))
         return_query = select(
             OutOrderItem.source_in_order_item_id.label('in_item_id'),
             func.sum(OutOrderItem.quantity).label('returned_quantity'),
+            func.sum(case((disposition == 'terminate', OutOrderItem.quantity), else_=0)).label('terminated_quantity'),
+            func.sum(case((disposition == 'replace', OutOrderItem.quantity), else_=0)).label('replacement_quantity'),
         ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).where(
             OutOrder.business_type == '采购退货出库',
             OutOrder.status == 'completed',
@@ -33305,6 +33337,8 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             InOrder.warehouse.label('warehouse'),
             func.sum(net_in_qty).label('received_quantity'),
             func.sum(ret_col).label('returned_quantity'),
+            func.sum(func.coalesce(returned_by_in_item.c.terminated_quantity, 0)).label('terminated_quantity'),
+            func.sum(func.coalesce(returned_by_in_item.c.replacement_quantity, 0)).label('replacement_quantity'),
         ).join(InOrder, InOrderItem.in_order_id == InOrder.id).join(
             PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
         ).outerjoin(
@@ -33320,6 +33354,8 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             InOrder.warehouse.label('warehouse'),
             func.sum(InOrderItem.quantity).label('received_quantity'),
             literal(0.0).label('returned_quantity'),
+            literal(0.0).label('terminated_quantity'),
+            literal(0.0).label('replacement_quantity'),
         ).join(InOrder, InOrderItem.in_order_id == InOrder.id).join(
             PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
         ).where(
@@ -33401,6 +33437,8 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         ranges.c.item_id, legacy_ranges.c.warehouse,
         func.sum(allocated_qty).label('received_quantity'),
         func.sum(allocated_ret).label('returned_quantity'),
+        literal(0.0).label('terminated_quantity'),
+        literal(0.0).label('replacement_quantity'),
     ).select_from(ranges.join(legacy_ranges, db.and_(
         ranges.c.order_id == legacy_ranges.c.order_id, ranges.c.material_id == legacy_ranges.c.material_id,
     ))).where(
@@ -33410,20 +33448,23 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         )
     ).group_by(ranges.c.item_id, legacy_ranges.c.warehouse)
     receipts = union_all(
-        select(linked.c.item_id, linked.c.warehouse, linked.c.received_quantity, linked.c.returned_quantity),
+        select(linked.c.item_id, linked.c.warehouse, linked.c.received_quantity, linked.c.returned_quantity,
+               linked.c.terminated_quantity, linked.c.replacement_quantity),
         allocated,
     ).subquery()
     query = select(
         receipts.c.item_id,
         func.round(func.sum(receipts.c.received_quantity), 2).label('received_quantity'),
         func.round(func.sum(receipts.c.returned_quantity), 2).label('returned_quantity'),
+        func.round(func.sum(receipts.c.terminated_quantity), 2).label('terminated_quantity'),
+        func.round(func.sum(receipts.c.replacement_quantity), 2).label('replacement_quantity'),
     )
     if filters is not None and not filters.get('all_warehouses'):
         query = query.where(_document_warehouse_scope(receipts.c, filters))
     return query.group_by(receipts.c.item_id).subquery()
 
 
-def _purchase_execution_row(item, today_value, completed_quantity, returned_quantity=0.0):
+def _purchase_execution_row(item, today_value, completed_quantity, returned_quantity=0.0, terminated_quantity=0.0):
     """采购执行明细行映射（_collect 与 SQL 分页 builder 共用，防两份映射漂移）。
 
     remaining/overdue 依赖当前日期计算，由调用方传入 today_value。
@@ -33435,11 +33476,13 @@ def _purchase_execution_row(item, today_value, completed_quantity, returned_quan
     order_qty = _safe_float(item.quantity)
     received_qty = _safe_float(completed_quantity)
     returned_qty = _safe_float(returned_quantity)
-    remaining_qty = 0 if order.status == 'closed' else max(round_to_2_decimals(order_qty - received_qty), 0)
+    remaining_qty = 0 if order.status == 'closed' else max(
+        round_to_2_decimals(order_qty - received_qty - _safe_float(terminated_quantity)), 0)
+    expected_date = getattr(item, 'confirmed_receipt_date', None) or order.expected_date
     price = _safe_float(item.price)
     overdue_days = 0
-    if order.expected_date and remaining_qty > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed') and order.expected_date < today_value:
-        overdue_days = (today_value - order.expected_date).days
+    if expected_date and remaining_qty > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed') and expected_date < today_value:
+        overdue_days = (today_value - expected_date).days
     return {
         'date': order.date.isoformat() if order.date else '',
         'order_no': order.order_no or '',
@@ -33457,7 +33500,7 @@ def _purchase_execution_row(item, today_value, completed_quantity, returned_quan
         'amount': _safe_float(item.amount) or round_money_product(order_qty, price),
         'received_amount': round_money_product(received_qty, price),
         'remaining_amount': round_money_product(remaining_qty, price),
-        'expected_date': order.expected_date.isoformat() if order.expected_date else '',
+        'expected_date': expected_date.isoformat() if expected_date else '',
         'overdue_days': overdue_days,
         'status': order.status or '',
         'source_request_no': order.purchase_request.request_no if order.purchase_request else '',
@@ -33477,6 +33520,7 @@ def _collect_purchase_order_execution_rows(filters):
     ).add_columns(
         func.coalesce(receipts.c.received_quantity, 0),
         func.coalesce(receipts.c.returned_quantity, 0),
+        func.coalesce(receipts.c.terminated_quantity, 0),
     ).options(
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.purchase_request),
@@ -33489,8 +33533,8 @@ def _collect_purchase_order_execution_rows(filters):
     items = _report_check_row_limit(item_query, REPORT_ROW_LIMIT, '采购执行明细').all()
     today_value = date.today()
     rows = []
-    for item, received_quantity, returned_quantity in items:
-        row = _purchase_execution_row(item, today_value, received_quantity, returned_quantity)
+    for item, received_quantity, returned_quantity, terminated_quantity in items:
+        row = _purchase_execution_row(item, today_value, received_quantity, returned_quantity, terminated_quantity)
         if row is not None:
             rows.append(row)
     return rows
@@ -35857,7 +35901,8 @@ def _sql_paged_purchase_execution_report(filters):
     receipts = _purchase_completed_receipts_subquery(filters, deduct_returns=True)
     received_quantity = func.coalesce(receipts.c.received_quantity, 0)
     returned_quantity = func.coalesce(receipts.c.returned_quantity, 0)
-    remaining = PurchaseOrderItem.quantity - received_quantity
+    terminated_quantity = func.coalesce(receipts.c.terminated_quantity, 0)
+    remaining = PurchaseOrderItem.quantity - received_quantity - terminated_quantity
     remaining_quantity = case(
         (db.and_(PurchaseOrder.status != 'closed', remaining > 0), remaining),
         else_=0,
@@ -35891,13 +35936,14 @@ def _sql_paged_purchase_execution_report(filters):
             'amount': sum(_safe_float(a) for _, _, _, a in unit_rows),
         }, unit_totals)
     today_value = date.today()
+    expected_date = func.coalesce(PurchaseOrderItem.confirmed_receipt_date, PurchaseOrder.expected_date)
     overdue_days_expr = case(
         (db.and_(
-            PurchaseOrder.expected_date.isnot(None),
+            expected_date.isnot(None),
             remaining_quantity > STOCK_COMPARE_EPSILON,
             PurchaseOrder.status.notin_(('completed', 'closed')),
-            PurchaseOrder.expected_date < today_value,
-        ), func.julianday(today_value.isoformat()) - func.julianday(PurchaseOrder.expected_date)),
+            expected_date < today_value,
+        ), func.julianday(today_value.isoformat()) - func.julianday(expected_date)),
         else_=0,
     )
     sort_map = dict(_PURCHASE_EXECUTION_SORT_MAP, received_quantity=received_quantity,
@@ -35905,13 +35951,13 @@ def _sql_paged_purchase_execution_report(filters):
                     remaining_quantity=remaining_quantity,
                     received_amount=received_quantity * PurchaseOrderItem.price,
                     remaining_amount=remaining_quantity * PurchaseOrderItem.price,
-                    overdue_days=overdue_days_expr)
+                    overdue_days=overdue_days_expr, expected_date=expected_date)
     query = _sql_order_by(
         base, sort_map,
         filters.get('sort_field'), filters.get('sort_order'),
         (PurchaseOrder.date.desc(), PurchaseOrder.order_no.desc(), PurchaseOrderItem.id.desc()),
         PurchaseOrderItem.id,
-    ).add_columns(received_quantity, returned_quantity).options(
+    ).add_columns(received_quantity, returned_quantity, terminated_quantity).options(
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.purchase_request),
         joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
@@ -35924,8 +35970,8 @@ def _sql_paged_purchase_execution_report(filters):
         offset = (page - 1) * page_size
         items = query.offset(offset).limit(page_size).all() if offset < total else []
     rows = []
-    for item, rec_qty, ret_qty in items:
-        row = _purchase_execution_row(item, today_value, rec_qty, ret_qty)
+    for item, rec_qty, ret_qty, term_qty in items:
+        row = _purchase_execution_row(item, today_value, rec_qty, ret_qty, term_qty)
         if row is not None:
             rows.append(row)
     return columns, rows, summary, total
@@ -36044,6 +36090,7 @@ def _sql_paged_supplier_purchase_report(filters):
         PurchaseOrderItem.quantity.label('quantity'),
         func.coalesce(receipts.c.received_quantity, 0).label('received_quantity'),
         func.coalesce(receipts.c.returned_quantity, 0).label('returned_quantity'),
+        func.coalesce(receipts.c.terminated_quantity, 0).label('terminated_quantity'),
         PurchaseOrderItem.price.label('price'),
         PurchaseOrderItem.amount.label('amount'),
         PurchaseOrder.id.label('order_id'),
@@ -36056,11 +36103,12 @@ def _sql_paged_supplier_purchase_report(filters):
     ).distinct().subquery()
 
     # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0，已关闭单清零
+    remaining_unclamped = sub.c.quantity - sub.c.received_quantity - sub.c.terminated_quantity
     remaining_expr = case(
         (db.and_(
             sub.c.order_status != 'closed',
-            sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
-        ), sub.c.quantity - sub.c.received_quantity),
+            remaining_unclamped > STOCK_COMPARE_EPSILON,
+        ), remaining_unclamped),
         else_=0,
     )
     # 金额口径：明细金额为 0/NULL 时回退「数量 × 单价」（与 _purchase_execution_row 一致）
@@ -36198,6 +36246,7 @@ def _sql_paged_material_purchase_report(filters):
         PurchaseOrderItem.quantity.label('quantity'),
         func.coalesce(receipts.c.received_quantity, 0).label('received_quantity'),
         func.coalesce(receipts.c.returned_quantity, 0).label('returned_quantity'),
+        func.coalesce(receipts.c.terminated_quantity, 0).label('terminated_quantity'),
         PurchaseOrderItem.price.label('price'),
         PurchaseOrderItem.amount.label('amount'),
         PurchaseOrder.id.label('order_id'),
@@ -36213,11 +36262,12 @@ def _sql_paged_material_purchase_report(filters):
 
     group_key = (sub.c.material_code, sub.c.material_name, sub.c.material_spec)
     # 剩余量口径与 _purchase_execution_row 一致：单行剩余量下限为 0，已关闭单清零
+    remaining_unclamped = sub.c.quantity - sub.c.received_quantity - sub.c.terminated_quantity
     remaining_expr = case(
         (db.and_(
             sub.c.order_status != 'closed',
-            sub.c.quantity - sub.c.received_quantity > STOCK_COMPARE_EPSILON,
-        ), sub.c.quantity - sub.c.received_quantity),
+            remaining_unclamped > STOCK_COMPARE_EPSILON,
+        ), remaining_unclamped),
         else_=0,
     )
     # 金额口径：明细金额为 0/NULL 时回退「数量 × 单价」（与 _purchase_execution_row 一致）

@@ -188,6 +188,15 @@
                     </div>
                 </div>
                 {% if is_purchase_return %}
+                <div class="col-md-3 mb-2">
+                    <label class="form-label" for="purchaseReturnDisposition">退货处理</label>
+                    <select class="form-select" id="purchaseReturnDisposition" name="purchase_return_disposition">
+                        {% set disposition = prefill.get('purchase_return_disposition') if prefill else none %}
+                        <option value="terminate" {% if disposition == 'terminate' or not order_id %}selected{% endif %}>退回后终止该部分采购</option>
+                        <option value="replace" {% if disposition == 'replace' %}selected{% endif %}>供应商补发，保留原采购订单</option>
+                        {% if order_id and not disposition %}<option value="" selected>沿用历史单据处理方式</option>{% endif %}
+                    </select>
+                </div>
                 <div class="col-md-3" id="sourceInOrderWrap" style="position:relative;">
                     <div class="mb-2">
                         <label class="form-label">来源采购入库单{% if purchase_return_requires_order %}<span class="text-danger">*</span>{% else %}<span class="text-muted">（可选）</span>{% endif %}</label>
@@ -1133,6 +1142,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
     if (isPurchaseReturn) {
         data.source_in_order_no = sourceInOrderNo;
         data.source_in_order_id = sourceInOrderId;
+        data.purchase_return_disposition = document.getElementById('purchaseReturnDisposition')?.value || '';
         const supplierIdInput = document.getElementById('supplierId');
         if (supplierIdInput && supplierIdInput.value.trim()) {
             data.supplier_id = supplierIdInput.value.trim();

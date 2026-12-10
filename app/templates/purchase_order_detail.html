@@ -44,9 +44,9 @@
                     <i class="bi bi-files"></i> 复制
                 </button>
                 {% if order.status == 'pending' %}
-                <a href="{{ url_for('purchase_order_edit_page', id=order.id) }}" class="btn btn-sm btn-outline-secondary">
+                {% if not fulfillment_changes %}<a href="{{ url_for('purchase_order_edit_page', id=order.id) }}" class="btn btn-sm btn-outline-secondary">
                     <i class="bi bi-pencil-square"></i> 编辑
-                </a>
+                </a>{% endif %}
                 <button type="button" class="btn btn-sm btn-outline-danger" onclick="deletePurchaseOrder({{ order.id }})">
                     <i class="bi bi-trash"></i> 删除
                 </button>
@@ -215,7 +215,10 @@
                     {% for ret_order in (related_return_orders if related_return_orders is defined else []) %}
                     <tr>
                         <td>{{ loop.index }}</td>
-                        <td><span class="badge bg-danger">采购退货</span></td>
+                        <td><span class="badge bg-danger">采购退货</span>
+                            {% if ret_order.purchase_return_disposition == 'replace' %}供应商补发
+                            {% elif ret_order.purchase_return_disposition == 'terminate' %}终止该部分采购{% endif %}
+                        </td>
                         <td><a href="{{ url_for('out_order_detail', id=ret_order.id) }}" target="_blank" rel="noopener">{{ ret_order.order_no }}</a></td>
                         <td>{{ ret_order.date.strftime('%Y-%m-%d') if ret_order.date else '-' }}</td>
                         <td>{{ ret_order.warehouse or '-' }}</td>
@@ -267,6 +270,44 @@
         </div>
     </div>
 </div>
+{% endif %}
+
+{% if order.status in ['pending', 'partial'] and current_user.role in ['admin', 'purchase'] %}
+<details class="order-info-card mb-3 p-3">
+    <summary class="fw-semibold">变更剩余采购与确认到货</summary>
+    {% for item in order.items %}
+    <form method="post" action="{{ url_for('change_purchase_order_line', id=order.id, item_id=item.id) }}" class="row g-2 align-items-end border-top mt-2 pt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ item.fulfillment_revision or 0 }}">
+        <div class="col-12 fw-semibold">{{ item.material.code }} {{ item.material.name }}</div>
+        <label class="col-md-2">变更后订购总量<input class="form-control" name="quantity" type="number" min="0" step="0.01" value="{{ item.quantity }}"></label>
+        <label class="col-md-2">已确认到货日<input class="form-control" name="receipt_date" type="date" value="{{ item.confirmed_receipt_date or '' }}"></label>
+        <label class="col-md-2">到货仓库<select class="form-select" name="warehouse_id"><option value="">请选择</option>
+            {% for warehouse in warehouses %}<option value="{{ warehouse.id }}" {% if item.confirmed_warehouse_id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
+        </select></label>
+        <label class="col-md-2">确认到货余量<input class="form-control" name="confirmed_quantity" type="number" min="0.01" step="0.01" value="{{ confirmed_quantities.get(item.id) or '' }}"></label>
+        <label class="col-md-4">变更原因<input class="form-control" name="reason" maxlength="200" required></label>
+        <div class="col-12 d-flex gap-2 justify-content-end">
+            <button class="btn btn-primary btn-sm" name="action" value="save">保存变更</button>
+            <button class="btn btn-outline-danger btn-sm" name="action" value="terminate">终止剩余采购</button>
+        </div>
+    </form>
+    {% endfor %}
+</details>
+{% endif %}
+
+{% if fulfillment_changes %}
+<details class="order-info-card mb-3 p-3">
+    <summary class="fw-semibold">最近 20 条采购履约变更</summary>
+    <div class="table-responsive mt-2"><table class="table table-sm mb-0">
+        <thead><tr><th>时间</th><th>操作人</th><th>明细</th><th>订购量</th><th>确认到货日</th><th>原因</th></tr></thead>
+        <tbody>{% for record, old, new in fulfillment_changes %}
+            <tr><td>{{ record.operation_time }}</td><td>{{ record.username }}</td><td>{{ new.material_code or new.item_id }}</td>
+                <td>{{ old.quantity }} → {{ new.quantity }}</td>
+                <td>{{ old.confirmed_receipt_date or '—' }} → {{ new.confirmed_receipt_date or '—' }}</td><td>{{ record.reason }}</td></tr>
+        {% endfor %}</tbody>
+    </table></div>
+</details>
 {% endif %}
 
 <div class="order-table-container">

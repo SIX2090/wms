@@ -152,6 +152,7 @@ def run_mrp_calculation(
     include_allocations=True,
     today=None,
     max_depth=8,
+    confirmed_purchase_plans=None,
 ):
     """按鼎捷易飞 LRP 逐阶低层码净需求递推口径执行轻 MRP 算料。"""
     nodes = bom_nodes or {}
@@ -160,6 +161,9 @@ def run_mrp_calculation(
     transits = in_transit_map or {}
     allocs = allocation_map or {}
     ref_today = today or date.today()
+    plans_by_material = {}
+    for plan in confirmed_purchase_plans or ():
+        plans_by_material.setdefault(plan['material_id'], []).append(plan)
     code_to_bom = _code_to_bom_map(nodes)
 
     level_map, cycle_warning = compute_mrp_low_level_codes(
@@ -240,6 +244,17 @@ def run_mrp_calculation(
             allocated = _round(max(0.0, _num(allocs.get(mid, 0.0))), 4) if include_allocations else 0.0
             in_transit = _round(max(0.0, _num(transits.get(mid, 0.0))), 4) if include_in_transit else 0.0
             safety = _round(max(0.0, _num(prof.get('safety_stock', 0.0))), 4) if include_safety_stock else 0.0
+
+            if include_in_transit and mid in plans_by_material:
+                from services.purchase_followup import allocate_purchase_supply
+                dated_demands = [
+                    {'id': index, 'material_id': mid, 'quantity': source['qty'],
+                     'required_date': date.fromisoformat(source['required_date']) if source['required_date'] else None}
+                    for index, source in enumerate(b['sources'])
+                ]
+                available = max(0, on_hand_raw + in_transit - allocated - safety)
+                assigned = allocate_purchase_supply(dated_demands, {mid: available}, plans_by_material[mid], today=ref_today)
+                in_transit += sum(row['arrival_quantity'] for row in assigned)
 
             raw_net = gross + allocated + safety - on_hand_raw - in_transit
             net_req = _round(max(0.0, raw_net), 4)

@@ -13,6 +13,9 @@
         <div class="text-muted small">按低层码逐阶递推净需求：成品现存/在制先抵扣，仅净缺口按 BOM 展开子件；下推全量生成草稿/待审单据</div>
       </div>
       <div class="d-flex gap-2">
+        {% if current_user.role in ['admin', 'warehouse', 'production', 'purchase'] %}
+        <a href="{{ url_for('purchase_work_order_followup') }}" class="btn btn-outline-primary btn-sm">工单采购追料</a>
+        {% endif %}
         <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
       </div>
     </div>
@@ -22,7 +25,7 @@
   <div class="card mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
       <strong><i class="bi bi-play-circle"></i> 发起新的批次算料</strong>
-      <span class="text-muted small">净缺口 = 毛需求 + 已分配占用 + 安全库存 - 现存量 - 在途供给</span>
+      <span class="text-muted small">选择核算仓后，已确认且能按需料日到仓的采购量才计入在途抵扣</span>
     </div>
     <div class="card-body">
       <div class="row g-3 mb-3">

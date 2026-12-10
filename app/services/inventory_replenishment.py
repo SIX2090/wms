@@ -208,10 +208,11 @@ def get_material_in_transit_quantities(material_ids=None):
     open_orders = select(PurchaseOrder.id).where(
         PurchaseOrder.status.in_(('pending', 'partial'))
     )
-    receipts = _purchase_completed_receipts_subquery(order_ids=open_orders)
+    receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
     remaining_expr = (
         func.coalesce(PurchaseOrderItem.quantity, 0)
         - func.coalesce(receipts.c.received_quantity, 0)
+        - func.coalesce(receipts.c.terminated_quantity, 0)
     )
     po_query = (
         db.session.query(

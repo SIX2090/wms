@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% macro purchase_link(plan) %}
+    {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
+    <a href="{{ url_for('purchase_order_detail', id=plan.order_id) }}">{{ plan.order_no }}</a>
+    {% else %}{{ plan.order_no }}{% endif %}
+{% endmacro %}
+{% block title %}工单采购追料{% endblock %}
+{% block content %}
+<div class="page-header"><h2>工单采购追料</h2></div>
+<form method="get" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+    <label for="followupWarehouse">领料仓库
+        <select id="followupWarehouse" class="form-select" name="warehouse_id" required>
+            <option value="">请选择仓库</option>
+            {% for choice in warehouses %}
+            <option value="{{ choice.id }}" {% if warehouse and choice.id == warehouse.id %}selected{% endif %}>{{ choice.name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <button type="submit" class="btn btn-primary">查询</button>
+</form>
+{% if warehouse %}
+<div class="table-responsive">
+    <table class="table table-sm align-middle">
+        <thead><tr><th>工单</th><th>物料</th><th>需料日</th><th>待领需求</th><th>现存分配</th><th>按时到货</th><th>预计仍缺</th><th>采购跟进</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+        <tr>
+            <td>{% if current_user.role != 'purchase' %}<a href="{{ url_for('work_order_detail', id=row.work_order.id) }}">{{ row.work_order.work_order_no }}</a>
+                {% else %}{{ row.work_order.work_order_no }}{% endif %}</td>
+            <td>{{ row.material.code }} {{ row.material.name }} {{ row.material.unit.name if row.material.unit else '' }}</td>
+            <td>{{ row.required_date or '待定' }}</td>
+            <td>{{ row.quantity }}</td><td>{{ row.stock_used }}</td><td>{{ row.arrival_quantity }}</td>
+            <td{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage }}</td>
+            <td>
+                {% for plan in row.arrivals %}
+                <div>{{ purchase_link(plan) }} {{ plan.receipt_date }} 到 {{ plan.quantity }}</div>
+                {% endfor %}
+                {% for plan in row.off_schedule %}
+                <div class="text-muted">{{ purchase_link(plan) }} {{ plan.receipt_date }} · {{ plan.quantity }} · 待确认能否满足需料日</div>
+                {% endfor %}
+                {% for plan in row.unconfirmed %}
+                <div class="text-muted">{{ purchase_link(plan) }} {{ plan.planned_date or '交期未定' }} · 待确认 {{ plan.quantity }}</div>
+                {% endfor %}
+                {% if row.unplaced_quantity %}<div class="text-muted">同物料未转单请购 {{ row.unplaced_quantity }}</div>{% endif %}
+            </td>
+        </tr>
+        {% else %}<tr><td colspan="8" class="text-muted">该仓暂无待领工单物料</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}<p class="text-muted">请选择领料仓库后查看追料结果。</p>{% endif %}
+{% endblock %}

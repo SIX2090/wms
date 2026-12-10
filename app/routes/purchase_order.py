@@ -33,8 +33,11 @@ import json
 
 from collections import Counter
 from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
 from flask import g, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
+from pydantic import BaseModel, Field, ValidationError
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
@@ -46,6 +49,16 @@ from utils import round_money_product
 purchase_order_read_required = require_role('warehouse', 'purchase')
 _PURCHASE_ORDER_SORT_FIELDS = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
 _PURCHASE_ORDER_STATUS_FILTERS = ('pending', 'partial', 'completed', 'closed', 'open', 'overdue')
+
+
+class PurchaseLineChange(BaseModel):
+    action: Literal['save', 'terminate'] = 'save'
+    revision: int = Field(ge=0)
+    quantity: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    confirmed_quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    warehouse_id: int | None = Field(default=None, gt=0)
+    receipt_date: date | None = None
+    reason: str = Field(min_length=1, max_length=200)
 
 
 def _apply_purchase_order_status_date_filters(query, status, date_start, date_end, today):
@@ -116,6 +129,19 @@ def _purchase_edit_line_id(value):
 
 # no-test:reason=路由注册辅助函数，能力由 purchase_order_* 各路由测试覆盖
 def register_purchase_order_routes(app):
+    @app.route('/purchase_order/followup')
+    @require_role('warehouse', 'purchase', 'production')
+    @login_required
+    def purchase_work_order_followup():
+        from app import Warehouse, get_active_warehouses
+        from services.purchase_followup import work_order_purchase_followup
+
+        warehouse_id = request.args.get('warehouse_id', type=int)
+        warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
+        warehouse = warehouse if warehouse and warehouse.status == 'active' else None
+        return render_template('purchase_work_order_followup.html', warehouses=get_active_warehouses(),
+                               warehouse=warehouse, rows=work_order_purchase_followup(warehouse) if warehouse else [])
+
     @app.route('/purchase_order')
     @purchase_order_read_required
     @login_required
@@ -187,7 +213,7 @@ def register_purchase_order_routes(app):
             remaining_to_push = round_to_2_decimals(sum(item.get('remaining_to_push', 0) for item in item_execution.values()))
             if order.status == 'closed':
                 execution_status = 'closed'
-            elif completed_qty + STOCK_COMPARE_EPSILON >= total_qty and total_qty > 0:
+            elif order.status == 'completed':
                 execution_status = 'completed'
             elif completed_qty > 0:
                 execution_status = 'partial_completed'
@@ -195,6 +221,10 @@ def register_purchase_order_routes(app):
                 execution_status = 'pushed'
             else:
                 execution_status = 'pending'
+            active_dates = [item.confirmed_receipt_date or order.expected_date for item in order.items
+                            if item_execution[item.id]['fulfilled_quantity'] + STOCK_COMPARE_EPSILON < item.quantity
+                            and (item.confirmed_receipt_date or order.expected_date)]
+            effective_date = min(active_dates, default=order.expected_date)
             qty_stats[order.id] = {
                 'total_qty': total_qty,
                 'pushed_qty': pushed_qty,
@@ -204,26 +234,19 @@ def register_purchase_order_routes(app):
                 'status': execution_status,
                 'received_qty': pushed_qty,
                 'remaining_qty': remaining_to_push,
+                'effective_date': effective_date,
             }
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         summary = build_purchase_order_todo_summary()
         # 已下推草稿仍未入库；不得把未下推数量当成待收货数量。
         from sqlalchemy import func
-        from app import InOrder, InOrderItem
-        completed_by_item = dict(db.session.query(
-            InOrderItem.source_purchase_order_item_id,
-            func.sum(InOrderItem.quantity),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
-            InOrder.status == 'completed',
-            InOrderItem.source_purchase_order_item_id.isnot(None),
-        ).group_by(InOrderItem.source_purchase_order_item_id).all())
-        pending_items = db.session.query(PurchaseOrderItem.id, PurchaseOrderItem.received_quantity).join(
-            PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id,
-        ).filter(PurchaseOrder.status.in_(('pending', 'partial'))).all()
-        summary['pending_receive_qty'] = round_to_2_decimals(sum(
-            max((pushed or 0) - (completed_by_item.get(item_id) or 0), 0)
-            for item_id, pushed in pending_items
-        ))
+        from app import _purchase_pending_draft_receipts_subquery
+        drafts = _purchase_pending_draft_receipts_subquery()
+        summary['pending_receive_qty'] = round_to_2_decimals(db.session.query(func.sum(drafts.c.draft_quantity)).join(
+            PurchaseOrderItem, PurchaseOrderItem.id == drafts.c.item_id,
+        ).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id).filter(
+            PurchaseOrder.status.in_(('pending', 'partial')),
+        ).scalar() or 0)
         filters = {
             'status': status_filter,
             'search': search,
@@ -608,8 +631,8 @@ def register_purchase_order_routes(app):
                 # 删除路径（delete_purchase_order 918/926）早有此保护（PUR-AUDIT-002），
                 # 保存路径此前漏配 ——「改个备注就能拆掉已入库单的来源」。
                 # 与删除路径同口径：表头 + 行级两层引用任一命中即拒绝。
-                if any((line.received_quantity or 0) > 0 for line in order.items):
-                    return api_error('该采购单已有收货记录，不能编辑明细，请先核对')
+                if any((line.received_quantity or 0) > 0 or getattr(line, 'fulfillment_revision', None) for line in order.items):
+                    return api_error('该采购单已有收货或履约变更记录，请使用订单详情中的变更入口')
                 if has_inbound_reference(order.id):
                     return api_error('该采购单已有下游入库单，不能编辑明细。'
                                      '如需变更请先作废或删除下游入库单')
@@ -649,9 +672,9 @@ def register_purchase_order_routes(app):
                     PurchaseOrder, order.id, 'pending', joinedload(PurchaseOrder.items))
                 if not lock_ok or order is None:
                     return api_error('采购单状态已变化，请刷新后重试')
-                if any((line.received_quantity or 0) > 0 for line in order.items):
+                if any((line.received_quantity or 0) > 0 or getattr(line, 'fulfillment_revision', None) for line in order.items):
                     db.session.rollback()
-                    return api_error('该采购单已有收货记录，不能编辑明细，请先核对')
+                    return api_error('该采购单已有收货或履约变更记录，请使用订单详情中的变更入口')
                 if has_inbound_reference(order.id):
                     db.session.rollback()
                     return api_error('该采购单已有下游入库单，不能编辑明细。'
@@ -793,7 +816,7 @@ def register_purchase_order_routes(app):
     @login_required
     def purchase_order_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+        from app import (InOrder, InOrderItem, Material, OperationAudit, OutOrder, OutOrderItem,
                          PurchaseOrder, PurchaseOrderItem,
                          build_purchase_order_execution, get_active_warehouses, get_default_warehouse,
                          get_recent_operation_logs, purchase_order_status_label, round_to_2_decimals)
@@ -817,6 +840,16 @@ def register_purchase_order_routes(app):
         ).all()
         warehouses = get_active_warehouses()
         item_execution = build_purchase_order_execution(order)
+        from services.purchase_fulfillment import purchase_receipt_totals_in_warehouse, remaining_confirmed_receipt
+        confirmed_quantities = {}
+        for warehouse in warehouses:
+            confirmed_items = [item for item in order.items if item.confirmed_warehouse_id == warehouse.id]
+            if not confirmed_items:
+                continue
+            posted = purchase_receipt_totals_in_warehouse([item.id for item in confirmed_items], warehouse)
+            for item in confirmed_items:
+                outstanding = max(0, item.quantity - item_execution[item.id]['fulfilled_quantity'])
+                confirmed_quantities[item.id] = remaining_confirmed_receipt(item, posted.get(item.id, 0) or 0, outstanding)
         # 追溯关联采购退货单，汇总已退货与净实收数量
         in_order_ids = [in_ord.id for in_ord in related_in_orders if in_ord.id]
         in_item_to_po_item = {}
@@ -872,6 +905,10 @@ def register_purchase_order_routes(app):
             'returned_qty': total_returned_qty,
             'net_received_qty': round_to_2_decimals(max(0.0, total_completed_received_qty - total_returned_qty)),
         }
+        changes = OperationAudit.query.filter_by(target_type='purchase_order', target_id=order.id,
+                                                operation='change_purchase_order_line').order_by(
+            OperationAudit.operation_time.desc(), OperationAudit.id.desc(),
+        ).limit(20).all()
         return render_template(
             'purchase_order_detail.html',
             order=order,
@@ -882,6 +919,8 @@ def register_purchase_order_routes(app):
             warehouses=warehouses, default_warehouse=get_default_warehouse(),
             status_label=purchase_order_status_label,
             item_execution=item_execution,
+            confirmed_quantities=confirmed_quantities,
+            fulfillment_changes=[(row, json.loads(row.old_data), json.loads(row.new_data)) for row in changes],
             operation_logs=get_recent_operation_logs('purchase_order', id, document_created_at=order.created_at),
         )
 
@@ -1223,6 +1262,107 @@ def register_purchase_order_routes(app):
             return api_error('生成采购入库单失败，请稍后重试')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
+    @app.route('/purchase_order/<int:id>/lines/<int:item_id>/change', methods=['POST'])
+    @require_role('purchase')
+    @login_required
+    def change_purchase_order_line(id, item_id):
+        from sqlalchemy.orm import selectinload
+        from app import (PurchaseOrder, PurchaseRequestItem, Warehouse, _acquire_order_write_lock,
+                         _purchase_reservation_error, api_error, build_purchase_order_execution,
+                         build_purchase_request_execution, update_purchase_order_status)
+        from services.document_stock_audit import stage_order_audit
+        from services.purchase_fulfillment import purchase_change_quantity, purchase_receipt_totals_in_warehouse
+
+        def reject(message, status=400):
+            db.session.rollback()
+            if request.is_json:
+                return api_error(message, status)
+            flash(message, 'warning')
+            return redirect(url_for('purchase_order_detail', id=id), code=303)
+
+        raw = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        if not isinstance(raw, dict):
+            return reject('采购订单变更参数无效')
+        try:
+            change = PurchaseLineChange.model_validate({key: value for key, value in raw.items() if value != ''})
+        except ValidationError:
+            return reject('请填写有效的数量、交期和变更原因')
+        reason = change.reason.strip()
+        if not reason:
+            return reject('请填写变更原因')
+        order, locked = _acquire_order_write_lock(PurchaseOrder, id, ('pending', 'partial'), selectinload(PurchaseOrder.items))
+        if not locked:
+            return reject('订单已结案或发生变化，请刷新后重试', 409)
+        item = next((row for row in order.items if row.id == item_id), None)
+        if item is None or (item.fulfillment_revision or 0) != change.revision:
+            return reject('采购明细已变更，请刷新后重试', 409)
+        precision_error = _purchase_reservation_error(item)
+        if precision_error:
+            return reject(precision_error)
+
+        execution = build_purchase_order_execution(order)[item.id]
+        fulfilled = execution['fulfilled_quantity']
+        reserved = float(item.received_quantity or 0)
+        try:
+            new_quantity = purchase_change_quantity(
+                item.quantity, reserved, fulfilled, float(change.quantity) if change.quantity is not None else None,
+                terminate=change.action == 'terminate',
+            )
+        except ValueError as error:
+            return reject(str(error))
+        if new_quantity > item.quantity and (item.purchase_request_item_id or order.purchase_request_id):
+            source = PurchaseRequestItem.query
+            if item.purchase_request_item_id:
+                source = source.filter_by(id=item.purchase_request_item_id)
+            else:
+                source = source.filter_by(purchase_request_id=order.purchase_request_id, material_id=item.material_id)
+            request_items = source.order_by(PurchaseRequestItem.id).with_for_update().all()
+            request_item = request_items[0] if len(request_items) == 1 else None
+            if not request_item:
+                return reject('无法唯一确认来源采购申请明细，请先核对')
+            request_order = order.purchase_request
+            request_lines = request_order.items if request_order else [request_item]
+            capacity = build_purchase_request_execution(request_lines, request_order)[request_item.id]['remaining_to_order']
+            if round(new_quantity - item.quantity, 2) > capacity:
+                return reject('增加订购量会超出来源采购申请的未下单数量')
+
+        confirmation = (change.receipt_date, change.warehouse_id, change.confirmed_quantity)
+        clear_confirmation = change.action == 'terminate' or not any(confirmation)
+        warehouse = None
+        if not clear_confirmation:
+            if not all(confirmation):
+                return reject('确认到货须同时填写日期、仓库和数量')
+            warehouse = db.session.get(Warehouse, change.warehouse_id)
+            if not warehouse or warehouse.status != 'active':
+                return reject('请选择启用的到货仓库')
+            if float(change.confirmed_quantity) > round(new_quantity - fulfilled, 2):
+                return reject('确认到货数量不能超过未履约数量')
+
+        audit_fields = ('quantity', 'amount', 'confirmed_receipt_date', 'confirmed_warehouse_id',
+                        'confirmed_receipt_quantity', 'confirmed_receipt_base_qty', 'fulfillment_revision')
+        before = {key: getattr(item, key) for key in audit_fields}
+        item.quantity = new_quantity
+        if new_quantity != before['quantity']:
+            item.amount = round_money_product(new_quantity, item.price or 0)
+        item.confirmed_receipt_date = change.receipt_date if warehouse else None
+        item.confirmed_warehouse_id = warehouse.id if warehouse else None
+        item.confirmed_receipt_quantity = float(change.confirmed_quantity) if warehouse else None
+        item.confirmed_receipt_base_qty = (
+            purchase_receipt_totals_in_warehouse([item.id], warehouse).get(item.id, 0) if warehouse else None
+        )
+        item.fulfillment_revision = change.revision + 1
+        update_purchase_order_status(order)
+        if all(row.quantity == 0 for row in order.items):
+            order.status = 'closed'
+        identity = {'item_id': item.id, 'material_code': item.material.code if item.material else ''}
+        stage_order_audit('change_purchase_order_line', order, old={**identity, **before},
+                          new={**identity, **{key: getattr(item, key) for key in audit_fields}}, reason=reason)
+        db.session.commit()
+        if request.is_json:
+            return jsonify({'status': 'success', 'revision': item.fulfillment_revision, 'order_status': order.status})
+        flash('采购订单明细已变更', 'success')
+        return redirect(url_for('purchase_order_detail', id=id), code=303)
+
     @app.route('/purchase_order/<int:id>/close', methods=['POST'])
     @require_role('purchase')
     @login_required

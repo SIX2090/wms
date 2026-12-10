@@ -883,6 +883,7 @@ def register_out_order_routes(app):
                              return_list_url=return_list_url,
                              return_add_url=return_add_url,
                              prefill={
+                                 'purchase_return_disposition': order.purchase_return_disposition if order else None,
                                  'warehouse': prefill_warehouse,
                                  'location': order.location if order else (request.args.get('location') or '').strip(),
                                  'purpose': order.purpose if order else (request.args.get('purpose') or '').strip(),
@@ -1052,6 +1053,9 @@ def register_out_order_routes(app):
             is_purchase_return = business_type == '采购退货出库'
             source_in_order = None
             resolved_supplier_id = None
+            disposition = data.get('purchase_return_disposition')
+            if is_purchase_return and disposition not in (None, '', 'replace', 'terminate'):
+                return api_error('请选择有效的采购退货处理方式')
             if is_purchase_return:
                 from services.purchase_return_validation import resolve_purchase_return_supplier
                 supplier_obj, customer, supplier_err = resolve_purchase_return_supplier(
@@ -1135,6 +1139,10 @@ def register_out_order_routes(app):
             order.business_type = business_type
             order.department_id = department_id
             order.supplier_id = resolved_supplier_id if is_purchase_return else None
+            if not is_purchase_return:
+                order.purchase_return_disposition = None
+            elif 'purchase_return_disposition' in data:
+                order.purchase_return_disposition = disposition or None
             order.customer = customer
             order.picker = picker or None
             order.warehouse = warehouse
@@ -1330,6 +1338,13 @@ def register_out_order_routes(app):
                 if not valid:
                     db.session.rollback()
                     return api_error(message)
+                if order.purchase_return_disposition == 'replace':
+                    from services.purchase_fulfillment import purchase_return_sources
+                    try:
+                        purchase_return_sources(order)
+                    except ValueError as error:
+                        db.session.rollback()
+                        return api_error(str(error))
             elif business_type == '销售出库':
                 valid, message = sales_outbound_remaining_check(order)
                 if not valid:
@@ -1756,6 +1771,11 @@ def register_out_order_routes(app):
                 if not remaining_ok:
                     db.session.rollback()
                     return api_error(remaining_err or '退货数量超过采购入库单可退数量')
+                from services.purchase_fulfillment import apply_purchase_return_reservations
+                error = apply_purchase_return_reservations(order)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
             stock_error = _out_order_stock_error(order)
             if stock_error:
                 db.session.rollback()
@@ -1826,6 +1846,12 @@ def register_out_order_routes(app):
                 return api_error('该领料单已反提交，不能重复操作')
             order = locked
             audit_checkpoint = stock_document_audit_checkpoint(order)
+            if order.business_type == '采购退货出库':
+                from services.purchase_fulfillment import apply_purchase_return_reservations
+                error = apply_purchase_return_reservations(order, reverse=True)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
             from services.document_return_guard import sales_outbound_revert_check
             valid, message = sales_outbound_revert_check(order)
             if not valid:
@@ -2147,6 +2173,12 @@ def register_out_order_routes(app):
                 remaining_ok, remaining_err = purchase_return_remaining_check(order, check_requires_order=True)
                 if not remaining_ok:
                     skipped.append(f'{order.order_no}({remaining_err or "退货数量超过采购入库单可退数量"})')
+                    db.session.rollback()
+                    continue
+                from services.purchase_fulfillment import apply_purchase_return_reservations
+                error = apply_purchase_return_reservations(order)
+                if error:
+                    skipped.append(f'{order.order_no}({error})')
                     db.session.rollback()
                     continue
             # ④ 异常检测：批量无 force 交互通道，异常单一律跳过转人工单独审核

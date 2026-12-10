@@ -159,6 +159,8 @@ def check_purchase_over_receive_for_order(order):
         source_by_id[sid] = item.source_purchase_order_item
         code_by_source[sid] = item.material.code if item.material else str(item.material_id)
 
+    from services.purchase_fulfillment import purchase_return_disposition_totals
+    replacements = purchase_return_disposition_totals(qty_by_source.keys(), 'replace')
     for sid, this_order_qty in qty_by_source.items():
         source_item = source_by_id[sid]
         other_linked_qty = float(
@@ -170,7 +172,7 @@ def check_purchase_over_receive_for_order(order):
             .scalar() or 0
         )
         other_reserved = max(
-            other_linked_qty,
+            other_linked_qty - float(replacements.get(sid, 0)),
             max(0.0, float(source_item.received_quantity or 0) - this_order_qty),
         )
         effective_remain = round_to_2_decimals((source_item.quantity or 0) - other_reserved)

@@ -133,7 +133,7 @@
 |---|---|---|---|
 | `deduct_stock_atomic` | `app/app.py:5373` | 原子扣减总账 + 写 `out`/`adjustment_out` 等流水 | ❌ 由调用方负责 |
 | `add_stock` | `app/app.py:5441` | 原子增加总账 + 写 `in`/`adjustment_in` 等流水 | ❌ 由调用方负责 |
-| `_apply_opening_stock_balance` | `app/app.py:9233` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
+| `_apply_opening_stock_balance` | `app/app.py:9258` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
 | `add_stock_transaction` | `app/app.py:5714` | **只写流水，不动总账**（调拨/审计用） | ❌ 由调用方负责 |
 
 **新代码不要直接调上面这些原语**（P1-7，2026-09-25）。三账写入已收敛到
@@ -324,7 +324,7 @@ Excel 导入时按盘点单所属仓库冻结系统账面。文件中的账面�
 | **物料列表展示** | 全局 | `material.stock` | 仅用于"全系统合计"展示 |
 | **反提交兜底校验** | 仓库级 → 全局兜底 | `_material_stock_unattributed` | 见 §4 |
 | **销售可承诺量**（STOCK-TRUTH-P16） | 仓库级派生 | `get_warehouse_stock_quantities(wh) − get_committed_quantities(wh.id)` | 占用账是**派生查询不是状态**：不落库、不加第四套口径字段。占用 = `status='confirmed'` 且未发完订单的行级 `max(0, quantity−coalesce(shipped_quantity, 0))` 之和。按仓库 ID 归属，历史空 ID 仅接受唯一仓库名称或编码（D1：审批通过后占用，草稿不占）。下单/改单软校验（warning），下推硬校验（400/skipped） |
-| **采购在途量**（P2-9） | 单据口径（与仓库无关） | `get_purchase_in_transit(...)` / `get_purchase_in_transit_by_material(ids)` | 在途 = Σ **行级** `max(quantity − coalesce(received_quantity,0), 0)`，默认仅 `status in ('pending','partial')`。行级 max(0)：超收行不得以负数抵消其他行的在途；`case` 表达式跨库（MySQL 无标量 `MAX(a,b)`）。**禁止再内联 `sum(quantity − received_quantity)` 聚合**（历史上 6 处消费点三种截断层次同数据不同值，已全部收口；供应商档案卡显式传 `statuses=('pending','partial','completed')` 保留尾差语义） |
+| **采购在途量**（P2-9） | 采购待收、下推余量和生产供给 | `get_purchase_in_transit(...)` / `get_purchase_in_transit_by_material(ids)` / `purchase_followup_supply(...)` | 采购待收按行取「订购量 − 净实收 − 已终止退货量」的正数，入库草稿仍待收。可再下推另扣草稿占用。标明补发的已完成退货释放原采购行占用，反提交时恢复占用。生产按领料仓和需料日仅抵扣尚未收货的已确认到货量。按既有库存服务办理收退货。 |
 
 ---
 
@@ -342,7 +342,7 @@ warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))  # Warehouse
 
 - **B1（已做）**：新增 `warehouse_id` 外键列 + 索引 `idx_stock_txn_warehouse_id`。
 - **B2（已做）**：写入端（`add_stock` / `deduct_stock_atomic` / `add_stock_transaction`）统一落 `warehouse_id`。
-- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:32849`）幂等回填历史行。
+- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:32878`）幂等回填历史行。
 - **兼容读取**：优先使用 `warehouse_id`。对外键为空的流水，旧文本同时按仓库名、编码和库位名核对，只有全部匹配都指向同一仓库时才纳入该仓。兼容读取和回填共用这条判据。空位置仍按可核实的来源单据解析。
 - **每日巡检**：对仓库外键为空、位置有旧文本且有明确来源单据仓库的流水，按物料、单据和旧位置汇总净额。位置无法唯一匹配，或匹配仓库与当前来源单据仓不同，月报显示待核对的组数，并列出示例单号、旧位置和仓库 ID。结果供人工核对。
 
@@ -506,8 +506,8 @@ return 1 if (summary["mismatch_ledger_vs_location"]        # ①≠②
 ```
 
 > 注：用 CLI 跑真库时不易复现，因为未强禁用数据库初始化时，app 启动的 `backfill_stock_txn_warehouse_id`
-> （`app/app.py:32849`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
-> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:32849`，符合 §3.2）——
+> （`app/app.py:32878`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
+> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:32878`，符合 §3.2）——
 > 这些行永远落在双重盲区里。
 
 ### 为什么这是缺陷而不是有意设计

@@ -298,7 +298,7 @@ def register_mrp_routes(app):
             log_audit,
             log_operation,
         )
-        from services.inventory_replenishment import get_material_in_transit_quantities
+        from services.purchase_followup import purchase_followup_supply
         from services.subcontract_receipts import subcontract_receipt_balances
 
         raw_payload = request.get_json(silent=True) or {}
@@ -536,15 +536,12 @@ def register_mrp_routes(app):
         else:
             stock_map = {mid: float(m.stock or 0) for mid, m in mat_by_id.items()}
 
-        # 2. 在途供给：全仓算料计入 PO + PR（无仓库字段），单仓算料仅计入该仓正式在制工单（released/in_progress）与该仓委外产出（严守 R2 多仓隔离）
+        # 2. 在途供给：采购承诺按确认仓和需料日抵扣，在制与委外继续沿用现有范围。
         in_transit_map = {}
+        purchase_plans = []
         if req.include_in_transit:
-            if target_wh is None:
-                raw_transit = get_material_in_transit_quantities()
-                for mid, info in raw_transit.items():
-                    val = float((info or {}).get('total', 0) or 0)
-                    if val > 0:
-                        in_transit_map[int(mid)] = val
+            if target_wh is not None:
+                purchase_plans, _ = purchase_followup_supply(mat_by_id.keys(), target_wh)
             for wo in all_open_wos:
                 if wo.id in demand_wo_ids or wo.status not in ('released', 'in_progress'):
                     continue
@@ -603,6 +600,7 @@ def register_mrp_routes(app):
             include_safety_stock=req.include_safety_stock,
             include_allocations=req.include_allocations,
             today=date.today(),
+            confirmed_purchase_plans=purchase_plans,
         )
 
         try:

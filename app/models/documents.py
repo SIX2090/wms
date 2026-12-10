@@ -261,6 +261,7 @@ class OutOrder(db.Model):
     # P1-7 采购退货出库：来源采购入库单（business_type='采购退货出库' 时填写；
     # 退给供应商的货归属原入库单，退货率可统计。存量单据历史归属留空不猜——INVENTORY_TRUTH §3）
     source_in_order_id = db.Column(db.Integer, db.ForeignKey('in_order.id'))
+    purchase_return_disposition = db.Column(db.String(16))  # replace / terminate / NULL (legacy)
     source_in_order_no = db.Column(db.String(50))  # 冗余采购入库单号（原单变更后历史单据不变）
     remark = db.Column(db.String(200))  # Remark
     contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'))  # 关联合同档案
@@ -921,6 +922,11 @@ class PurchaseOrderItem(db.Model):
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
     quantity = db.Column(db.Float, nullable=False)
     received_quantity = db.Column(db.Float, default=0)
+    confirmed_receipt_date = db.Column(db.Date, nullable=True)
+    confirmed_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'), nullable=True)
+    confirmed_receipt_quantity = db.Column(db.Float, nullable=True)
+    confirmed_receipt_base_qty = db.Column(db.Float, nullable=True)
+    fulfillment_revision = db.Column(db.Integer, nullable=True)
     price = db.Column(db.Float, default=0)
     amount = db.Column(db.Float, default=0)
     remark = db.Column(db.String(200))

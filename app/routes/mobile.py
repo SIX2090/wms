@@ -1390,6 +1390,11 @@ def register_mobile_routes(app):
                     if not valid:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400
+                    from services.purchase_fulfillment import apply_purchase_return_reservations
+                    error = apply_purchase_return_reservations(order)
+                    if error:
+                        db.session.rollback()
+                        return jsonify({'status': 'error', 'success': False, 'msg': error}), 400
                 last_movement_id = db.session.query(db.func.max(StockTransaction.id)).filter(
                     StockTransaction.reference_type == 'out_order', StockTransaction.reference_id == order.id,
                 ).scalar() or 0
@@ -1411,6 +1416,9 @@ def register_mobile_routes(app):
                 if order.business_type == '销售出库':
                     from app import sync_sales_order_shipment
                     sync_sales_order_shipment(order, quantity_sign=1)
+                elif order.business_type == '采购退货出库':
+                    from services.report_detail_summary import sync_purchase_orders_for_return_out_order
+                    sync_purchase_orders_for_return_out_order(order)
                 enqueue_auto_print_job('out_order', order.id, order.warehouse, created_by=actor.id, source_event='scan_draft_confirm_out')
                 order_no = order.order_no
             stage_stock_document_snapshot(
