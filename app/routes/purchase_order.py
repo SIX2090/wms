@@ -239,12 +239,19 @@ def register_purchase_order_routes(app):
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         summary = build_purchase_order_todo_summary()
         # 已下推草稿仍未入库；不得把未下推数量当成待收货数量。
-        from sqlalchemy import func
-        from app import _purchase_pending_draft_receipts_subquery
-        drafts = _purchase_pending_draft_receipts_subquery()
-        summary['pending_receive_qty'] = round_to_2_decimals(db.session.query(func.sum(drafts.c.draft_quantity)).join(
-            PurchaseOrderItem, PurchaseOrderItem.id == drafts.c.item_id,
-        ).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id).filter(
+        from sqlalchemy import case, func, select
+        from app import _purchase_completed_receipts_subquery
+        open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
+        fulfilled_reservation = func.coalesce(
+            receipts.c.received_quantity + receipts.c.returned_quantity - receipts.c.replacement_quantity, 0,
+        )
+        unposted = func.coalesce(PurchaseOrderItem.received_quantity, 0) - fulfilled_reservation
+        summary['pending_receive_qty'] = round_to_2_decimals(db.session.query(func.sum(
+            case((unposted > 0, unposted), else_=0),
+        )).select_from(PurchaseOrderItem).join(
+            PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
+        ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).filter(
             PurchaseOrder.status.in_(('pending', 'partial')),
         ).scalar() or 0)
         filters = {

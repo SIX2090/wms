@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% macro purchase_link(plan) %}
     {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
-    <a href="{{ url_for('purchase_order_detail', id=plan.order_id) }}">{{ plan.order_no }}</a>
+    <a href="{{ url_for('purchase_order_detail', id=plan.order_id) }}" target="_blank" rel="noopener">{{ plan.order_no }}</a>
     {% else %}{{ plan.order_no }}{% endif %}
 {% endmacro %}
 {% block title %}工单采购追料{% endblock %}
@@ -25,7 +25,7 @@
         <tbody>
         {% for row in rows %}
         <tr>
-            <td>{% if current_user.role != 'purchase' %}<a href="{{ url_for('work_order_detail', id=row.work_order.id) }}">{{ row.work_order.work_order_no }}</a>
+            <td>{% if current_user.role != 'purchase' %}<a href="{{ url_for('work_order_detail', id=row.work_order.id) }}" target="_blank" rel="noopener">{{ row.work_order.work_order_no }}</a>
                 {% else %}{{ row.work_order.work_order_no }}{% endif %}</td>
             <td>{{ row.material.code }} {{ row.material.name }} {{ row.material.unit.name if row.material.unit else '' }}</td>
             <td>{{ row.required_date or '待定' }}</td>

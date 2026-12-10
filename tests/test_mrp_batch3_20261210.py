@@ -415,7 +415,8 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
             w.db.session.flush()
             w.db.session.add(w.PurchaseOrderItem(purchase_order_id=po.id, material_id=rm.id, quantity=3, received_quantity=0, price=2))
             w.db.session.commit()
-            ids = {'wh1': wh1.id, 'wh2': wh2.id, 'sup': sup.id, 'so': so.id, 'fg': fg.id, 'sa': sa.id, 'sub': sub.id, 'rm': rm.id}
+            ids = {'wh1': wh1.id, 'wh2': wh2.id, 'sup': sup.id, 'so': so.id, 'po': po.id,
+                   'fg': fg.id, 'sa': sa.id, 'sub': sub.id, 'rm': rm.id}
 
         prod_c = _login(w, 'prod1', 'Pass123!')
         fin_c = _login(w, 'fin1', 'Pass123!')
@@ -462,7 +463,7 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
                 'rm': by_mid[ids['rm']].id,
             }
 
-        # 全仓模式应扣减全公司无仓 PO 在途（RM-1 = 3），且按两仓合计库存（FG=2, SA=1, RM=105）扣减
+        # 全仓模式仍按两仓合计现存扣减，无确认仓库与交期的 PO 只供跟进参考。
         global_run_r = prod_c.post('/mrp/run', json={
             'scope_type': 'sales_order',
             'sales_order_ids': [ids['so']],
@@ -476,8 +477,29 @@ def test_part_b_mrp_end_to_end_calculation_push_and_isolation():
         with w.app.app_context():
             g_run = w.db.session.get(w.MrpRun, g_run_id)
             g_by_mid = {it.material_id: it for it in g_run.items}
-            assert g_by_mid[ids['rm']].in_transit_qty == 3.0
+            assert g_by_mid[ids['rm']].on_hand_qty == 105.0
+            assert g_by_mid[ids['rm']].in_transit_qty == 0.0
         assert prod_c.post(f'/mrp/{g_run_id}/delete', json={}).status_code == 200
+
+        # 只有明确承诺按时到主仓的 3 个，才参与主仓需求抵扣。
+        with w.app.app_context():
+            po_line = w.PurchaseOrderItem.query.filter_by(purchase_order_id=ids['po']).one()
+            po_line.confirmed_warehouse_id = ids['wh1']
+            po_line.confirmed_receipt_date = date.today() + timedelta(days=1)
+            po_line.confirmed_receipt_quantity = 3
+            po_line.confirmed_receipt_base_qty = 0
+            w.db.session.commit()
+        confirmed_run = prod_c.post('/mrp/run', json={
+            'scope_type': 'sales_order', 'sales_order_ids': [ids['so']],
+            'warehouse_id': ids['wh1'], 'include_in_transit': True,
+        })
+        assert confirmed_run.status_code == 200, confirmed_run.get_json()
+        confirmed_run_id = confirmed_run.get_json()['id']
+        with w.app.app_context():
+            confirmed_material = w.MrpRunItem.query.filter_by(mrp_run_id=confirmed_run_id, material_id=ids['rm']).one()
+            assert confirmed_material.in_transit_qty == 3.0
+            assert confirmed_material.net_requirement == 22.0
+        assert prod_c.post(f'/mrp/{confirmed_run_id}/delete', json={}).status_code == 200
 
         # 2. 错推拦截：把自制 SA-1 推给采购申请应返回 400
         assert prod_c.post(f'/mrp/{run_id}/push_purchase_request', json={
