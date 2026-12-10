@@ -15,6 +15,9 @@
   </div>
   {% endif %}
   <div class="h5-stock-entry">{{ card('查库存', '扫码查询 · 实时库存', 'bi-search', url_for('mobile_scan', mode='query'), 'orange') }}</div>
+  {% if current_user.role in ('admin', 'warehouse', 'production') %}
+  <div class="h5-stock-entry">{{ card('工单领料', '扫码领料 · 按单核对', 'bi-tools', url_for('mobile_requisition_page', mobile='1'), 'purple') }}</div>
+  {% endif %}
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid">
     {{ card('盘点', '扫码/识物 · 快速盘点', 'bi-clipboard-check', url_for('mobile_scan', mode='check'), 'purple') }}

@@ -1824,3 +1824,6 @@ def register_mobile_routes(app):
             current_app.logger.error(f'删除物料档案图片失败: {e}')
             return jsonify({'status': 'error', 'success': False, 'msg': '删除图片失败'}), 500
         return jsonify({'status': 'success', 'success': True, 'msg': '图片已删除'})
+
+    from routes.mobile_requisition import register_mobile_requisition_routes
+    register_mobile_requisition_routes(app)

@@ -37,13 +37,50 @@
         }
         .text-end { text-align: right; }
         .remark { margin-top: 14px; }
+        .title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 14px;
+        }
+        .title-row h1 {
+            flex: 1;
+            margin: 0;
+        }
+        .qr-corner {
+            text-align: center;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            padding: 4px 6px;
+            background: #ffffff;
+        }
+        .qr-corner img {
+            width: 78px;
+            height: 78px;
+            display: block;
+            margin: 0 auto;
+        }
+        .qr-corner-text {
+            font-size: 11px;
+            color: #4b5563;
+            margin-top: 2px;
+        }
         @media print {
             body { margin: 0; }
         }
     </style>
 </head>
 <body>
-    <h1>工单领料单</h1>
+    <div class="title-row">
+        <h1>工单领料单</h1>
+        {% if requisition.req_no %}
+        <div class="qr-corner" title="手机扫码直接打开本领料单">
+            <img src="{{ url_for('api_qrcode_image', data=requisition.req_no, size=120) }}" alt="领料单二维码 {{ requisition.req_no }}">
+            <div class="qr-corner-text">{{ requisition.req_no }}</div>
+        </div>
+        {% endif %}
+    </div>
     <div class="meta">
         <div><span class="label">单据编号：</span>{{ requisition.req_no }}</div>
         <div><span class="label">日期：</span>{{ requisition.date }}</div>

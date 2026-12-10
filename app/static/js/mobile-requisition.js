@@ -1,0 +1,791 @@
+(function(global) {
+    'use strict';
+
+    var shell = document.getElementById('mobileRequisitionShell');
+    if (!shell || !global.WMS || !global.WMS.api) {
+        return;
+    }
+
+    var locationEnabled = shell.dataset.locationEnabled === '1';
+    var initialReqNo = (shell.dataset.initialReqNo || '').trim();
+    var initialWoNo = (shell.dataset.initialWoNo || '').trim();
+    var initialReqId = Number(shell.dataset.initialReqId || 0);
+    var initialWoId = Number(shell.dataset.initialWoId || 0);
+    var initialTab = (shell.dataset.initialTab || 'pending').trim();
+
+    var scanInput = document.getElementById('reqScanInput');
+    var scanCameraBtn = document.getElementById('reqScanCameraBtn');
+    var scanResolveBtn = document.getElementById('reqScanResolveBtn');
+    var scanFeedback = document.getElementById('reqScanFeedback');
+    var barcodeModal = document.getElementById('reqBarcodeModal');
+    var barcodeVideo = document.getElementById('reqBarcodeVideo');
+    var closeCameraBtn = document.getElementById('reqCloseCameraBtn');
+    var closeCameraBackdrop = document.getElementById('reqCloseCameraBackdrop');
+
+    var tabBtnPending = document.getElementById('tabBtnPending');
+    var tabBtnWorkOrders = document.getElementById('tabBtnWorkOrders');
+    var tabBadgePending = document.getElementById('tabBadgePending');
+    var tabBadgeWorkOrders = document.getElementById('tabBadgeWorkOrders');
+    var warehouseFilter = document.getElementById('reqWarehouseFilter');
+    var searchFilter = document.getElementById('reqSearchFilter');
+    var refreshBtn = document.getElementById('reqRefreshBtn');
+
+    var pendingListContainer = document.getElementById('pendingListContainer');
+    var workOrderListContainer = document.getElementById('workOrderListContainer');
+
+    var detailPanel = document.getElementById('reqDetailPanel');
+    var detailReqNo = document.getElementById('detailReqNo');
+    var detailReqStatus = document.getElementById('detailReqStatus');
+    var detailKindBadge = document.getElementById('detailKindBadge');
+    var detailReqMeta = document.getElementById('detailReqMeta');
+    var detailVerifySummary = document.getElementById('detailVerifySummary');
+    var detailLocationInput = document.getElementById('detailLocationInput');
+    var detailLocationOptions = document.getElementById('detailLocationOptions');
+    var detailOverReasonInput = document.getElementById('detailOverReasonInput');
+    var detailLinesList = document.getElementById('detailLinesList');
+    var detailCompleteBtn = document.getElementById('detailCompleteBtn');
+    var detailBackBtn = document.getElementById('detailBackBtn');
+
+    var woPushPanel = document.getElementById('woPushPanel');
+    var woPushNo = document.getElementById('woPushNo');
+    var woPushStatus = document.getElementById('woPushStatus');
+    var woPushMeta = document.getElementById('woPushMeta');
+    var woExistingPendingBox = document.getElementById('woExistingPendingBox');
+    var woPushKindSelect = document.getElementById('woPushKindSelect');
+    var woPushPickerInput = document.getElementById('woPushPickerInput');
+    var woPushLocationInput = document.getElementById('woPushLocationInput');
+    var woPushOverReasonInput = document.getElementById('woPushOverReasonInput');
+    var woPushLinesList = document.getElementById('woPushLinesList');
+    var woCreateDraftBtn = document.getElementById('woCreateDraftBtn');
+    var woQuickCompleteBtn = document.getElementById('woQuickCompleteBtn');
+    var woPushBackBtn = document.getElementById('woPushBackBtn');
+
+    var unscannedModal = document.getElementById('reqUnscannedModal');
+    var unscannedModalMsg = document.getElementById('reqUnscannedModalMsg');
+    var unscannedCancelBtn = document.getElementById('reqUnscannedCancelBtn');
+    var unscannedConfirmBtn = document.getElementById('reqUnscannedConfirmBtn');
+
+    var activeTab = initialTab === 'work_orders' ? 'work_orders' : 'pending';
+    var taskState = { pending_requisitions: [], work_orders: [] };
+    var activeReq = null;
+    var activeWo = null;
+    var zxingReader = null;
+    var activeActionKey = '';
+    var pendingCompletePayload = null;
+
+    function newIdempotencyKey(prefix) {
+        if (global.crypto && typeof global.crypto.randomUUID === 'function') {
+            return prefix + '_' + global.crypto.randomUUID();
+        }
+        return prefix + '_' + Date.now() + '_' + Math.random().toString(16).slice(2, 10);
+    }
+
+    function fmtQty(v) {
+        var n = Number(v || 0);
+        if (!Number.isFinite(n)) return '0';
+        return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+    }
+
+    function setFeedback(msg, level) {
+        if (!scanFeedback) return;
+        if (!msg) {
+            scanFeedback.hidden = true;
+            scanFeedback.textContent = '';
+            scanFeedback.className = 'mreq-feedback';
+            return;
+        }
+        scanFeedback.hidden = false;
+        scanFeedback.textContent = msg;
+        scanFeedback.className = 'mreq-feedback ' + (level || 'ok');
+    }
+
+    function switchTab(tab) {
+        activeTab = tab === 'work_orders' ? 'work_orders' : 'pending';
+        tabBtnPending.classList.toggle('active', activeTab === 'pending');
+        tabBtnPending.setAttribute('aria-selected', activeTab === 'pending' ? 'true' : 'false');
+        tabBtnWorkOrders.classList.toggle('active', activeTab === 'work_orders');
+        tabBtnWorkOrders.setAttribute('aria-selected', activeTab === 'work_orders' ? 'true' : 'false');
+        pendingListContainer.hidden = activeTab !== 'pending';
+        workOrderListContainer.hidden = activeTab !== 'work_orders';
+    }
+
+    function closePanels() {
+        activeReq = null;
+        activeWo = null;
+        detailPanel.hidden = true;
+        woPushPanel.hidden = true;
+    }
+
+    function renderTaskLists() {
+        var pending = taskState.pending_requisitions || [];
+        var workOrders = taskState.work_orders || [];
+        tabBadgePending.textContent = String(pending.length);
+        tabBadgeWorkOrders.textContent = String(workOrders.length);
+
+        pendingListContainer.innerHTML = '';
+        if (!pending.length) {
+            var emptyReq = document.createElement('div');
+            emptyReq.className = 'mreq-empty';
+            emptyReq.textContent = '暂无待发工单领料草稿，可切换到「按工单领料」快速下推。';
+            pendingListContainer.appendChild(emptyReq);
+        } else {
+            pending.forEach(function(item) {
+                var card = document.createElement('div');
+                card.className = 'mreq-card';
+
+                var head = document.createElement('div');
+                head.className = 'mreq-card-head';
+                var title = document.createElement('span');
+                title.className = 'mreq-card-title';
+                title.textContent = item.req_no;
+                head.appendChild(title);
+
+                var badge = document.createElement('span');
+                badge.className = item.requisition_kind === 'supplement' ? 'mreq-pill mreq-pill-warn' : 'mreq-pill';
+                badge.textContent = item.requisition_kind === 'supplement' ? '超领/补料' : '待发领料';
+                head.appendChild(badge);
+                card.appendChild(head);
+
+                var meta = document.createElement('div');
+                meta.className = 'mreq-card-meta';
+                var parts = [
+                    '仓库：' + (item.warehouse || '未指定'),
+                    item.work_order_no ? ('工单：' + item.work_order_no) : '工单：手工',
+                    item.finished_material_name ? ('成品：' + item.finished_material_name) : '',
+                    '明细：' + item.item_count + ' 项 / 共 ' + fmtQty(item.total_quantity)
+                ].filter(Boolean);
+                meta.textContent = parts.join(' ｜ ');
+                card.appendChild(meta);
+
+                if (item.summary_text) {
+                    var sum = document.createElement('div');
+                    sum.className = 'mreq-card-summary';
+                    sum.textContent = item.summary_text;
+                    card.appendChild(sum);
+                }
+
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-primary btn-sm w-100';
+                btn.textContent = '进入扫码核料与过账';
+                btn.addEventListener('click', function() {
+                    loadRequisitionDetail(item.id);
+                });
+                card.appendChild(btn);
+                pendingListContainer.appendChild(card);
+            });
+        }
+
+        workOrderListContainer.innerHTML = '';
+        if (!workOrders.length) {
+            var emptyWo = document.createElement('div');
+            emptyWo.className = 'mreq-empty';
+            emptyWo.textContent = '暂无已下达或生产中的工单。';
+            workOrderListContainer.appendChild(emptyWo);
+        } else {
+            workOrders.forEach(function(wo) {
+                var card = document.createElement('div');
+                card.className = 'mreq-card wo-card';
+
+                var head = document.createElement('div');
+                head.className = 'mreq-card-head';
+                var title = document.createElement('span');
+                title.className = 'mreq-card-title';
+                title.textContent = wo.work_order_no;
+                head.appendChild(title);
+
+                var badge = document.createElement('span');
+                badge.className = 'mreq-pill';
+                badge.textContent = wo.status_label || wo.status;
+                head.appendChild(badge);
+                card.appendChild(head);
+
+                var meta = document.createElement('div');
+                meta.className = 'mreq-card-meta';
+                meta.textContent = [
+                    '成品：' + (wo.material_code || '') + ' ' + (wo.material_name || ''),
+                    '发料仓：' + (wo.issue_warehouse || '-'),
+                    '计划量：' + fmtQty(wo.planned_quantity),
+                    '齐套率：' + fmtQty(wo.material_issue_rate) + '%'
+                ].join(' ｜ ');
+                card.appendChild(meta);
+
+                var sum = document.createElement('div');
+                sum.className = 'mreq-card-summary';
+                if (wo.pending_req_count > 0) {
+                    sum.textContent = '已有待发草稿：' + (wo.pending_req_nos || []).join('、');
+                } else if (wo.remaining_line_count > 0) {
+                    sum.textContent = '尚有 ' + wo.remaining_line_count + ' 项待领用料，点击可下推或直发过账。';
+                } else {
+                    sum.textContent = '计划用料已全额领齐/已占用，如需超额请选「超领/补料」。';
+                }
+                card.appendChild(sum);
+
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-outline-primary btn-sm w-100';
+                btn.textContent = '打开工单领料操作';
+                btn.addEventListener('click', function() {
+                    openWorkOrderByCode(wo.work_order_no);
+                });
+                card.appendChild(btn);
+                workOrderListContainer.appendChild(card);
+            });
+        }
+    }
+
+    function loadTasks() {
+        var q = (searchFilter.value || '').trim();
+        var wh = (warehouseFilter.value || '').trim();
+        return global.WMS.api.get('/mobile/api/requisition/tasks', {
+            query: { q: q, warehouse: wh }
+        }).then(function(data) {
+            taskState = data || { pending_requisitions: [], work_orders: [] };
+            renderTaskLists();
+            return taskState;
+        }).catch(function(err) {
+            setFeedback((err && err.message) || '加载领料任务失败', 'err');
+        });
+    }
+
+    function checkAnyLineOverQuota() {
+        if (!activeReq || !activeReq.work_order_id) {
+            return activeReq && activeReq.requisition_kind === 'supplement';
+        }
+        var lines = activeReq.items || [];
+        return lines.some(function(ln) {
+            var q = Number(ln.edited_qty !== undefined ? ln.edited_qty : ln.quantity);
+            if (!ln.in_bom) return true;
+            return q > Number(ln.wo_remaining_quota || 0) + 1e-6;
+        });
+    }
+
+    function updateDetailVerifySummary() {
+        if (!activeReq) return;
+        var lines = activeReq.items || [];
+        var total = lines.length;
+        var verified = 0;
+        var full = 0;
+        lines.forEach(function(ln) {
+            var target = Number(ln.edited_qty !== undefined ? ln.edited_qty : ln.quantity);
+            var scanned = Number(ln.scanned_qty || 0);
+            if (scanned > 1e-6) verified += 1;
+            if (target > 1e-6 && scanned + 1e-6 >= target) full += 1;
+        });
+        detailVerifySummary.textContent = '核料进度：已扫码命中 ' + verified + '/' + total + ' 项（全核齐 ' + full + ' 项）。扫物料条码自动+1，未全扫亦可二次确认放行。';
+
+        var needsOver = checkAnyLineOverQuota() || activeReq.requisition_kind === 'supplement';
+        detailOverReasonInput.classList.toggle('mreq-over-required', needsOver && !(detailOverReasonInput.value || '').trim());
+        detailKindBadge.hidden = !needsOver;
+    }
+
+    function renderRequisitionDetail() {
+        if (!activeReq) return;
+        woPushPanel.hidden = true;
+        detailPanel.hidden = false;
+        activeActionKey = newIdempotencyKey('mreq_comp_' + activeReq.id);
+
+        detailReqNo.textContent = activeReq.req_no;
+        var isCompleted = activeReq.status === 'completed';
+        detailReqStatus.textContent = isCompleted ? '已完成' : (activeReq.status === 'pending' ? '待领料草稿' : activeReq.status);
+        detailReqStatus.className = isCompleted ? 'mreq-pill mreq-pill-done' : 'mreq-pill';
+        detailReqMeta.textContent = [
+            '仓库：' + (activeReq.warehouse || '-'),
+            activeReq.work_order_no ? ('工单：' + activeReq.work_order_no) : '工单：手工',
+            activeReq.finished_material_name ? ('成品：' + activeReq.finished_material_name) : ''
+        ].filter(Boolean).join(' ｜ ');
+
+        detailLocationInput.value = activeReq.location || '';
+        detailLocationOptions.innerHTML = '';
+        (activeReq.warehouse_locations || []).forEach(function(loc) {
+            var opt = document.createElement('option');
+            opt.value = loc;
+            detailLocationOptions.appendChild(opt);
+        });
+        detailOverReasonInput.value = activeReq.over_issue_reason || '';
+        detailLocationInput.disabled = isCompleted;
+        detailOverReasonInput.disabled = isCompleted;
+        detailCompleteBtn.disabled = isCompleted;
+        detailCompleteBtn.hidden = isCompleted;
+
+        detailLinesList.innerHTML = '';
+        (activeReq.items || []).forEach(function(ln) {
+            if (ln.edited_qty === undefined) {
+                ln.edited_qty = ln.quantity;
+            }
+            var scanned = Number(ln.scanned_qty || 0);
+            var target = Number(ln.edited_qty || 0);
+            var row = document.createElement('div');
+            row.className = 'mreq-line-row';
+            if (scanned > target + 1e-6) {
+                row.classList.add('scanned-over');
+            } else if (scanned > 1e-6) {
+                row.classList.add('scanned-hit');
+            }
+
+            var top = document.createElement('div');
+            top.className = 'mreq-line-top';
+            var titleWrap = document.createElement('div');
+            var title = document.createElement('div');
+            title.className = 'mreq-line-title';
+            title.textContent = (ln.material_code || '') + ' ' + (ln.material_name || '');
+            var sub = document.createElement('div');
+            sub.className = 'mreq-line-sub';
+            var subParts = [
+                ln.material_spec ? ('规格：' + ln.material_spec) : '',
+                '本仓库存：' + fmtQty(ln.warehouse_stock) + (ln.unit_name || ''),
+                activeReq.work_order_id ? ('可标准领余量：' + fmtQty(ln.wo_remaining_quota)) : ''
+            ].filter(Boolean);
+            sub.textContent = subParts.join(' ｜ ');
+            titleWrap.appendChild(title);
+            titleWrap.appendChild(sub);
+
+            var scanBadge = document.createElement('span');
+            scanBadge.className = scanned > 1e-6 ? 'mreq-pill mreq-pill-done' : 'mreq-pill';
+            scanBadge.textContent = '已核 ' + fmtQty(scanned) + ' / ' + fmtQty(target) + ' ' + (ln.unit_name || '');
+            top.appendChild(titleWrap);
+            top.appendChild(scanBadge);
+            row.appendChild(top);
+
+            var ctrl = document.createElement('div');
+            ctrl.className = 'mreq-line-controls';
+
+            var plusBtn = document.createElement('button');
+            plusBtn.type = 'button';
+            plusBtn.className = 'btn btn-sm btn-outline-success';
+            plusBtn.textContent = '+1 核料';
+            plusBtn.disabled = isCompleted;
+            plusBtn.addEventListener('click', function() {
+                ln.scanned_qty = Number(ln.scanned_qty || 0) + 1;
+                renderRequisitionDetail();
+            });
+            ctrl.appendChild(plusBtn);
+
+            var qtyGroup = document.createElement('div');
+            qtyGroup.className = 'mreq-qty-group';
+            var lbl = document.createElement('span');
+            lbl.className = 'small text-muted';
+            lbl.textContent = '实发：';
+            var qtyInput = document.createElement('input');
+            qtyInput.type = 'number';
+            qtyInput.step = '0.01';
+            qtyInput.min = '0.01';
+            qtyInput.className = 'form-control form-control-sm mreq-qty-input';
+            qtyInput.value = fmtQty(target);
+            qtyInput.disabled = isCompleted;
+            qtyInput.addEventListener('input', function() {
+                var parsed = Number(qtyInput.value);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                    ln.edited_qty = parsed;
+                    updateDetailVerifySummary();
+                }
+            });
+            qtyGroup.appendChild(lbl);
+            qtyGroup.appendChild(qtyInput);
+            ctrl.appendChild(qtyGroup);
+
+            row.appendChild(ctrl);
+            detailLinesList.appendChild(row);
+        });
+
+        updateDetailVerifySummary();
+        detailPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function loadRequisitionDetail(reqId) {
+        return global.WMS.api.get('/mobile/api/requisition/' + reqId).then(function(data) {
+            activeWo = null;
+            activeReq = data;
+            renderRequisitionDetail();
+        }).catch(function(err) {
+            setFeedback((err && err.message) || '加载领料单详情失败', 'err');
+        });
+    }
+
+    function renderWorkOrderPushPanel() {
+        if (!activeWo) return;
+        detailPanel.hidden = true;
+        woPushPanel.hidden = false;
+        activeActionKey = newIdempotencyKey('mreq_wo_' + activeWo.id);
+
+        woPushNo.textContent = activeWo.work_order_no;
+        woPushStatus.textContent = activeWo.status_label || activeWo.status;
+        woPushMeta.textContent = [
+            '成品：' + (activeWo.material_code || '') + ' ' + (activeWo.material_name || ''),
+            '发料仓：' + (activeWo.issue_warehouse || '-'),
+            '计划：' + fmtQty(activeWo.planned_quantity)
+        ].join(' ｜ ');
+
+        var pendings = activeWo.pending_requisitions || [];
+        if (pendings.length) {
+            woExistingPendingBox.hidden = false;
+            woExistingPendingBox.innerHTML = '';
+            var info = document.createElement('div');
+            info.textContent = '该工单已有待发领料草稿，可直接点开核对过账：';
+            woExistingPendingBox.appendChild(info);
+            pendings.forEach(function(pr) {
+                var linkBtn = document.createElement('button');
+                linkBtn.type = 'button';
+                linkBtn.className = 'btn btn-sm btn-warning mt-1 me-2';
+                linkBtn.textContent = '打开 ' + pr.req_no;
+                linkBtn.addEventListener('click', function() {
+                    loadRequisitionDetail(pr.id);
+                });
+                woExistingPendingBox.appendChild(linkBtn);
+            });
+        } else {
+            woExistingPendingBox.hidden = true;
+            woExistingPendingBox.innerHTML = '';
+        }
+
+        var defaultHasRemaining = (activeWo.lines || []).some(function(ln) {
+            return Number(ln.remaining_to_issue || 0) > 1e-6;
+        });
+        woPushKindSelect.value = defaultHasRemaining ? 'standard' : 'supplement';
+
+        woPushLinesList.innerHTML = '';
+        (activeWo.lines || []).forEach(function(ln) {
+            if (ln.push_qty === undefined) {
+                ln.push_qty = Number(ln.remaining_to_issue || 0) > 0 ? ln.remaining_to_issue : 0;
+            }
+            var row = document.createElement('div');
+            row.className = 'mreq-line-row';
+            var top = document.createElement('div');
+            top.className = 'mreq-line-top';
+            var titleWrap = document.createElement('div');
+            var title = document.createElement('div');
+            title.className = 'mreq-line-title';
+            title.textContent = (ln.material_code || '') + ' ' + (ln.material_name || '');
+            var sub = document.createElement('div');
+            sub.className = 'mreq-line-sub';
+            sub.textContent = [
+                '计划 ' + fmtQty(ln.planned_qty),
+                '待领 ' + fmtQty(ln.remaining_to_issue),
+                '本仓库存 ' + fmtQty(ln.warehouse_stock) + (ln.unit || '')
+            ].join(' ｜ ');
+            titleWrap.appendChild(title);
+            titleWrap.appendChild(sub);
+
+            var qtyInput = document.createElement('input');
+            qtyInput.type = 'number';
+            qtyInput.step = '0.01';
+            qtyInput.min = '0';
+            qtyInput.className = 'form-control form-control-sm mreq-qty-input';
+            qtyInput.value = fmtQty(ln.push_qty);
+            qtyInput.addEventListener('input', function() {
+                var val = Number(qtyInput.value);
+                ln.push_qty = Number.isFinite(val) && val > 0 ? val : 0;
+            });
+
+            top.appendChild(titleWrap);
+            top.appendChild(qtyInput);
+            row.appendChild(top);
+            woPushLinesList.appendChild(row);
+        });
+
+        var canPush = activeWo.status === 'released' || activeWo.status === 'in_progress';
+        woCreateDraftBtn.disabled = !canPush;
+        woQuickCompleteBtn.disabled = !canPush;
+        woPushPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function openWorkOrderByCode(woNo) {
+        return global.WMS.api.postRaw('/mobile/api/requisition/resolve_scan', {
+            code: woNo
+        }).then(function(res) {
+            if (res && res.kind === 'work_order' && res.data) {
+                activeReq = null;
+                activeWo = res.data;
+                renderWorkOrderPushPanel();
+            }
+        }).catch(function(err) {
+            setFeedback((err && err.message) || '查询生产工单失败', 'err');
+        });
+    }
+
+    function handleScanCode(rawCode) {
+        var code = (rawCode || (scanInput ? scanInput.value : '') || '').trim();
+        if (!code) {
+            setFeedback('请输入或扫描领料单号、工单号或物料条码', 'warn');
+            return;
+        }
+        return global.WMS.api.postRaw('/mobile/api/requisition/resolve_scan', {
+            code: code,
+            current_req_id: activeReq ? activeReq.id : null
+        }).then(function(res) {
+            if (!res || !res.kind) {
+                setFeedback('未识别到有效结果', 'err');
+                return;
+            }
+            if (res.kind === 'requisition') {
+                activeWo = null;
+                activeReq = res.data;
+                setFeedback('已定位领料单：' + activeReq.req_no, 'ok');
+                renderRequisitionDetail();
+                return;
+            }
+            if (res.kind === 'work_order') {
+                activeReq = null;
+                activeWo = res.data;
+                setFeedback('已定位工单：' + activeWo.work_order_no, 'ok');
+                renderWorkOrderPushPanel();
+                return;
+            }
+            if (res.kind === 'material') {
+                var exact = res.data && res.data.exact;
+                var matches = (res.data && res.data.matches) || [];
+                if (!exact && matches.length) {
+                    exact = matches[0];
+                }
+                if (!exact) {
+                    setFeedback('未找到匹配物料', 'err');
+                    return;
+                }
+                if (!activeReq) {
+                    searchFilter.value = exact.code;
+                    setFeedback('已按物料编码「' + exact.code + '」过滤待发领料单与在产工单', 'ok');
+                    loadTasks();
+                    return;
+                }
+                var hitRows = (activeReq.items || []).filter(function(ln) {
+                    return Number(ln.material_id) === Number(exact.id);
+                });
+                if (!hitRows.length) {
+                    setFeedback('警告：物料 ' + exact.code + ' ' + exact.name + ' 不在当前领料单明细中，请检查是否错拿！', 'err');
+                    return;
+                }
+                var targetRow = hitRows[0];
+                for (var i = 0; i < hitRows.length; i += 1) {
+                    if (Number(hitRows[i].scanned_qty || 0) + 1e-6 < Number(hitRows[i].edited_qty || hitRows[i].quantity || 0)) {
+                        targetRow = hitRows[i];
+                        break;
+                    }
+                }
+                targetRow.scanned_qty = Number(targetRow.scanned_qty || 0) + 1;
+                var over = targetRow.scanned_qty > Number(targetRow.edited_qty || targetRow.quantity || 0) + 1e-6;
+                setFeedback('核料命中：' + exact.code + ' 已核 ' + fmtQty(targetRow.scanned_qty) + (over ? '（提示：已超过计划行数量）' : ''), over ? 'warn' : 'ok');
+                renderRequisitionDetail();
+            }
+        }).catch(function(err) {
+            setFeedback((err && err.message) || '扫码识别失败', 'err');
+        });
+    }
+
+    function submitComplete(confirmUnscanned) {
+        if (!activeReq) return;
+        var lines = activeReq.items || [];
+        var unscannedCount = lines.filter(function(ln) {
+            return Number(ln.quantity || 0) > 1e-6 && Number(ln.scanned_qty || 0) <= 1e-6;
+        }).length;
+
+        var itemsPayload = lines.map(function(ln) {
+            return {
+                item_id: ln.id,
+                quantity: Number(ln.edited_qty !== undefined ? ln.edited_qty : ln.quantity)
+            };
+        });
+        var payload = {
+            revision: activeReq.revision || '',
+            location: (detailLocationInput.value || '').trim(),
+            over_issue_reason: (detailOverReasonInput.value || '').trim(),
+            items: itemsPayload,
+            unscanned_count: unscannedCount,
+            confirm_unscanned: Boolean(confirmUnscanned)
+        };
+        if (locationEnabled && !payload.location) {
+            setFeedback('已开启库位管理，请填写或选择库位后再过账', 'err');
+            detailLocationInput.focus();
+            return;
+        }
+        detailCompleteBtn.disabled = true;
+        global.WMS.api.postRaw('/mobile/api/requisition/' + activeReq.id + '/complete', payload, {
+            headers: {
+                'X-Idempotency-Key': activeActionKey || newIdempotencyKey('mreq_comp_' + activeReq.id),
+                'X-WMS-Document-Revision': activeReq.revision || ''
+            }
+        }).then(function(res) {
+            unscannedModal.hidden = true;
+            setFeedback((res && res.msg) || '领料过账成功', 'ok');
+            closePanels();
+            return loadTasks();
+        }).catch(function(err) {
+            var code = err && (err.code || (err.data && err.data.code));
+            if (code === 'UNSCANNED_CONFIRM_REQUIRED') {
+                pendingCompletePayload = true;
+                unscannedModalMsg.textContent = (err && err.message) || ('仍有 ' + unscannedCount + ' 项物料尚未扫码核对，是否确认实发无误后继续过账？');
+                unscannedModal.hidden = false;
+                return;
+            }
+            if (code === 'DOCUMENT_EDIT_CONFLICT') {
+                setFeedback('单据已在电脑端或他人处更新，正在为您刷新最新内容...', 'warn');
+                loadRequisitionDetail(activeReq.id);
+                return;
+            }
+            setFeedback((err && err.message) || '过账失败，请核对数量、库存或超领原因', 'err');
+        }).finally(function() {
+            detailCompleteBtn.disabled = false;
+        });
+    }
+
+    function submitWorkOrderPush(autoComplete) {
+        if (!activeWo) return;
+        var selectedItems = [];
+        (activeWo.lines || []).forEach(function(ln) {
+            var q = Number(ln.push_qty || 0);
+            if (Number.isFinite(q) && q > 0) {
+                selectedItems.push({ material_id: ln.material_id, quantity: q });
+            }
+        });
+        if (!selectedItems.length) {
+            setFeedback('请至少填写一项大于 0 的领料数量', 'warn');
+            return;
+        }
+        var kind = woPushKindSelect.value || 'standard';
+        var reason = (woPushOverReasonInput.value || '').trim();
+        var loc = (woPushLocationInput ? woPushLocationInput.value : '').trim();
+        if (autoComplete && locationEnabled && !loc) {
+            setFeedback('已开启库位管理，一步过账前请先填写库位', 'err');
+            if (woPushLocationInput) woPushLocationInput.focus();
+            return;
+        }
+        woCreateDraftBtn.disabled = true;
+        woQuickCompleteBtn.disabled = true;
+        var url = autoComplete
+            ? '/mobile/api/requisition/quick_pick'
+            : '/mobile/api/requisition/from_work_order/' + activeWo.id;
+        var body = autoComplete
+            ? {
+                work_order_id: activeWo.id,
+                requisition_kind: kind,
+                over_issue_reason: reason,
+                picker: (woPushPickerInput.value || '').trim(),
+                location: loc,
+                auto_complete: true,
+                items: selectedItems
+            }
+            : {
+                requisition_kind: kind,
+                over_issue_reason: reason,
+                picker: (woPushPickerInput.value || '').trim(),
+                items: selectedItems
+            };
+        global.WMS.api.postRaw(url, body, {
+            headers: {
+                'X-Idempotency-Key': activeActionKey || newIdempotencyKey('mreq_wo_' + activeWo.id)
+            }
+        }).then(function(res) {
+            setFeedback((res && res.msg) || '操作成功', 'ok');
+            var data = res && res.data;
+            loadTasks();
+            if (!autoComplete && data && data.id) {
+                return loadRequisitionDetail(data.id);
+            }
+            closePanels();
+            return null;
+        }).catch(function(err) {
+            setFeedback((err && err.message) || '下推领料失败，请检查权限、超领原因或库存', 'err');
+        }).finally(function() {
+            woCreateDraftBtn.disabled = false;
+            woQuickCompleteBtn.disabled = false;
+        });
+    }
+
+    function stopBarcodeCamera() {
+        if (zxingReader) {
+            try {
+                if (typeof zxingReader.reset === 'function') zxingReader.reset();
+            } catch (ignored) {}
+            zxingReader = null;
+        }
+        if (barcodeVideo && barcodeVideo.srcObject) {
+            try {
+                var tracks = barcodeVideo.srcObject.getTracks ? barcodeVideo.srcObject.getTracks() : [];
+                tracks.forEach(function(t) { t.stop(); });
+            } catch (ignored) {}
+            barcodeVideo.srcObject = null;
+        }
+        if (barcodeModal) barcodeModal.hidden = true;
+    }
+
+    function startBarcodeCamera() {
+        if (!global.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            setFeedback('当前页面非 HTTPS 安全环境或设备不支持摄像头调用，请手工输入条码或使用 WMS App', 'warn');
+            return;
+        }
+        if (!global.ZXing || typeof global.ZXing.BrowserMultiFormatReader !== 'function') {
+            setFeedback('扫码组件加载失败，请手工输入或扫码枪录入条码', 'err');
+            return;
+        }
+        barcodeModal.hidden = false;
+        try {
+            zxingReader = new global.ZXing.BrowserMultiFormatReader();
+            zxingReader.decodeFromVideoDevice(null, barcodeVideo, function(result, err) {
+                if (result) {
+                    var txt = String(result.getText() || '').trim();
+                    stopBarcodeCamera();
+                    if (txt) {
+                        scanInput.value = txt;
+                        handleScanCode(txt);
+                    }
+                }
+            });
+        } catch (err) {
+            stopBarcodeCamera();
+            setFeedback('无法打开摄像头：' + ((err && err.message) || '权限受限'), 'err');
+        }
+    }
+
+    tabBtnPending.addEventListener('click', function() { switchTab('pending'); });
+    tabBtnWorkOrders.addEventListener('click', function() { switchTab('work_orders'); });
+    warehouseFilter.addEventListener('change', loadTasks);
+    searchFilter.addEventListener('input', function() {
+        global.clearTimeout(searchFilter._timer);
+        searchFilter._timer = global.setTimeout(loadTasks, 260);
+    });
+    refreshBtn.addEventListener('click', loadTasks);
+    scanResolveBtn.addEventListener('click', function() { handleScanCode(); });
+    scanInput.addEventListener('keydown', function(ev) {
+        if (ev.key === 'Enter') {
+            ev.preventDefault();
+            handleScanCode();
+        }
+    });
+    scanCameraBtn.addEventListener('click', startBarcodeCamera);
+    closeCameraBtn.addEventListener('click', stopBarcodeCamera);
+    closeCameraBackdrop.addEventListener('click', stopBarcodeCamera);
+    global.addEventListener('pagehide', stopBarcodeCamera);
+
+    detailBackBtn.addEventListener('click', function() {
+        closePanels();
+        loadTasks();
+    });
+    detailOverReasonInput.addEventListener('input', updateDetailVerifySummary);
+    detailCompleteBtn.addEventListener('click', function() { submitComplete(false); });
+    unscannedCancelBtn.addEventListener('click', function() {
+        pendingCompletePayload = null;
+        unscannedModal.hidden = true;
+    });
+    unscannedConfirmBtn.addEventListener('click', function() {
+        if (pendingCompletePayload) {
+            submitComplete(true);
+        }
+    });
+
+    woPushBackBtn.addEventListener('click', function() {
+        closePanels();
+        loadTasks();
+    });
+    woCreateDraftBtn.addEventListener('click', function() { submitWorkOrderPush(false); });
+    woQuickCompleteBtn.addEventListener('click', function() { submitWorkOrderPush(true); });
+
+    switchTab(activeTab);
+    loadTasks().then(function() {
+        if (initialReqId > 0) {
+            loadRequisitionDetail(initialReqId);
+        } else if (initialReqNo) {
+            handleScanCode(initialReqNo);
+        } else if (initialWoNo) {
+            openWorkOrderByCode(initialWoNo);
+        }
+    });
+})(window);

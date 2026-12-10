@@ -107,6 +107,30 @@
             display: flex;
             justify-content: space-between;
         }
+        .sheet-header-qr {
+            position: relative;
+        }
+        .doc-qr-corner {
+            position: absolute;
+            top: 0;
+            right: 0;
+            text-align: center;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            padding: 4px 6px;
+            background: #ffffff;
+        }
+        .doc-qr-corner img {
+            width: 74px;
+            height: 74px;
+            display: block;
+            margin: 0 auto;
+        }
+        .doc-qr-text {
+            font-size: 10px;
+            color: #4b5563;
+            margin-top: 2px;
+        }
         @media print {
             @page { size: A4; margin: 10mm; }
             body { background: #fff; }
@@ -130,8 +154,16 @@
         <a class="btn" href="{{ request.path.replace('/print', '') or '/' }}"><i class="bi bi-arrow-left"></i> 返回</a>
     </div>
     <main class="sheet">
-        <div class="title">{{ doc.title }}</div>
-        <div class="subtitle">{{ doc.subtitle or '' }}</div>
+        <div class="sheet-header-qr">
+            {% if doc.show_qrcode and doc.number %}
+            <div class="doc-qr-corner" title="手机扫码识别单号">
+                <img src="{{ url_for('api_qrcode_image', data=doc.number, size=120) }}" alt="单据二维码 {{ doc.number }}">
+                <div class="doc-qr-text">{{ doc.number }}</div>
+            </div>
+            {% endif %}
+            <div class="title">{{ doc.title }}</div>
+            <div class="subtitle">{{ doc.subtitle or '' }}</div>
+        </div>
 
         <div class="topline">
             <div><span class="field-label">{{ doc.number_label or '单据编号' }}：</span>{{ doc.number }}</div>

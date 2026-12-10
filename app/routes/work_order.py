@@ -800,6 +800,7 @@ def register_work_order_routes(app):
             'subtitle': 'MANUFACTURING WORK ORDER',
             'number_label': '工单号',
             'number': wo.work_order_no,
+            'show_qrcode': True,
             'date_label': '计划完工',
             'date': _fmt_date(wo.planned_end_date) or _fmt_date(wo.created_at),
             'status': wo.status,

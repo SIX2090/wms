@@ -686,119 +686,14 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def complete_requisition(id):
-        from sqlalchemy.orm import selectinload
-        # P1-7②（2026-09-25）：库存写入改经 apply_stock_delta 单点入口
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import apply_stock_delta
-        from app import (ProductionRequisition, _acquire_order_write_lock,
-                         api_error, get_default_warehouse,
-                         location_management_enabled, log_operation)
-        requisition = ProductionRequisition.query.get_or_404(id)
-        if requisition.status != 'pending':
-            return api_error('当前工单领料单状态不可完结')
-        try:
-            # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
-            locked, ok = _acquire_order_write_lock(ProductionRequisition, id, 'pending', selectinload(ProductionRequisition.items))
-            if not ok:
-                return api_error('当前工单领料单状态不可完结')
-            requisition = locked
-            if getattr(requisition, 'work_order_id', None):
-                from services.work_order_sync import (
-                    check_work_order_allows_execution_change,
-                    check_work_order_requisition_over_issue,
-                )
-                wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='完成领料')
-                if not wo_ok:
-                    db.session.rollback()
-                    return api_error(wo_msg, 400)
-                over_ok, is_over, over_msg = check_work_order_requisition_over_issue(requisition)
-                if not over_ok:
-                    db.session.rollback()
-                    return api_error(over_msg, 400)
-                if is_over:
-                    requisition.requisition_kind = 'supplement'
-            from datetime import date as _today_date
-            if requisition.date and requisition.date > _today_date.today():
-                db.session.rollback()
-                return api_error('领料日期不能晚于今天')
-            # BUG-2026-08-05-008：加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃
-            if not (requisition.warehouse or '').strip():
-                default_wh = get_default_warehouse()
-                if default_wh:
-                    requisition.warehouse = default_wh.name
-            if not (requisition.warehouse or '').strip():
-                db.session.rollback()
-                return api_error('请选择仓库')
-            from app import assert_warehouse_active
-            warehouse_ok, warehouse_message = assert_warehouse_active(requisition.warehouse, allow_empty=False)
-            if not warehouse_ok:
-                db.session.rollback()
-                return api_error(warehouse_message)
-            # P1-BUGFIX: 库位管理启用时 location 必填（AGENTS.md 规则二）
-            if location_management_enabled() and not (requisition.location or '').strip():
-                db.session.rollback()
-                return api_error('库位管理已启用，请选择库位')
-            if not requisition.items:
-                db.session.rollback()
-                return api_error('请至少添加一条工单领料明细后再完成')
-            # P1-7②（2026-09-25）：领料扣减收敛到唯一入口 apply_stock_delta。
-            # 纯重构、行为不变：deduct_stock 本就是 deduct_stock_atomic 的薄包装
-            # （app.py:4478），入口的库位分支最终也落到
-            # deduct_location_inventory_atomic（app.py:4692），原子性未变；
-            # 库位键口径 (location or '').strip() or warehouse 与这里原写法逐字一致。
-            #
-            # 唯一口径差（必须显式补回，否则会把"0 数量明细拒绝整单"放宽为放行）：
-            #   apply_stock_delta 对 delta==0 直接成功且不写账，而原
-            #   deduct_stock(material, 0) 会走进 deduct_stock_atomic 的
-            #   qty<=0 分支返回 (False, '扣减数量必须大于 0')。
-            #   因此这里对"物料存在但数量 <= 0"显式拒绝，保持原语义；
-            #   material 为空仍交由入口返回 '物料不存在'，与原 deduct_stock 一致。
-            from services.stock_unit_guard import require_stock_unit
-            for item in requisition.items:
-                if item.material:
-                    try:
-                        item.unit_id = require_stock_unit(item.material, item.unit_id)
-                    except ValueError as error:
-                        db.session.rollback()
-                        return api_error(str(error))
-            audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
-            for item in requisition.items:
-                qty = item.quantity or 0
-                if item.material and qty <= 0:
-                    db.session.rollback()
-                    return api_error('扣减数量必须大于 0')
-                ok, error_msg = apply_stock_delta(
-                    item.material, -qty,
-                    transaction_type='requisition',
-                    reference_type='requisition',
-                    reference_id=requisition.id,
-                    warehouse=requisition.warehouse,
-                    location=requisition.location,
-                )
-                if not ok:
-                    db.session.rollback()
-                    return api_error(error_msg or f'物料 {item.material.code} 库存不足')
-            requisition.status = 'completed'
-            for item in requisition.items:
-                item.issued_quantity = float(item.quantity or 0)
-            if getattr(requisition, 'work_order_id', None):
-                from services.work_order_sync import sync_work_order_execution_from_db
-                sync_work_order_execution_from_db(requisition.work_order_id)
-            try:
-                stage_stock_document_snapshot(
-                    requisition, deleting=False, operation='complete_requisition', checkpoint=audit_checkpoint,
-                    reference_type='requisition', target_name=requisition.req_no, reason='完成工单领料',
-                )
-                db.session.commit()
-            except Exception as e:
-                db.session.rollback()
-                app.logger.error(f'数据库操作失败: {e}')
-                return api_error('提交失败，请稍后重试')
-        except Exception as e:
-            db.session.rollback()
-            app.logger.error(f'工单领料完成失败: {e}')
-            return api_error('提交失败，请稍后重试')
-        log_operation('工单领料完成', f'工单领料单：{requisition.req_no}', 'requisition', id)
+        # P1-7②：库存写入经 apply_stock_delta 单点入口，共享逻辑收敛于 complete_requisition_in_tx
+        from app import ProductionRequisition, api_error
+        from services.requisition_completion import complete_requisition_in_tx
+
+        ProductionRequisition.query.get_or_404(id)
+        ok, _, err_msg, status_code = complete_requisition_in_tx(id)
+        if not ok:
+            return api_error(err_msg, status_code)
         return jsonify({'status': 'success'})
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
