@@ -34,10 +34,10 @@
           <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('work_order_release', id=order.id) }}', '确认下达此生产工单？下达后将冻结当前 BOM 计划用料清单。')"><i class="bi bi-send-check"></i> 下达工单</button>
           <button type="button" class="btn btn-outline-danger btn-sm" onclick="woDeleteDraft()"><i class="bi bi-trash"></i> 删除草稿</button>
           {% elif order.status == 'released' %}
-            {% if pushable_issue_lines %}
+            {% if pushable_issue_lines and not project_contract_id %}
             <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('create_requisition_from_work_order', id=order.id) }}', '按全部待领用计划数量生成工单领料草稿？生成后仍需人工核对完成出库。')"><i class="bi bi-box-arrow-up"></i> 下推领料</button>
             {% endif %}
-            <button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>
+            {% if not project_contract_id %}<button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>{% endif %}
             {% if child_wo_candidates %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openChildWoModal()"><i class="bi bi-diagram-3"></i> 下推子工单</button>
             {% endif %}
@@ -47,20 +47,20 @@
             {% endif %}
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
           {% elif order.status == 'in_progress' %}
-            {% if pushable_issue_lines %}
+            {% if pushable_issue_lines and not project_contract_id %}
             <button type="button" class="btn btn-primary btn-sm" onclick="woPostAction('{{ url_for('create_requisition_from_work_order', id=order.id) }}', '按全部剩余待领用数量生成工单领料草稿？生成后仍需人工核对完成出库。')"><i class="bi bi-box-arrow-up"></i> 下推领料</button>
             {% endif %}
-            <button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>
+            {% if not project_contract_id %}<button type="button" class="btn btn-outline-warning btn-sm" onclick="openSupplementModal()"><i class="bi bi-plus-circle"></i> 超领/补料</button>{% endif %}
             {% if child_wo_candidates %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openChildWoModal()"><i class="bi bi-diagram-3"></i> 下推子工单</button>
             {% endif %}
-            {% if pushable_return_lines %}
+            {% if pushable_return_lines and not project_contract_id %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
             {% endif %}
             <button type="button" class="btn btn-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
           <button type="button" class="btn btn-outline-dark btn-sm" onclick="openCloseWoModal()"><i class="bi bi-lock"></i> 结案</button>
           {% elif order.status == 'completed' %}
-            {% if pushable_return_lines %}
+            {% if pushable_return_lines and not project_contract_id %}
             <button type="button" class="btn btn-outline-info btn-sm" onclick="openWoReturnModal()"><i class="bi bi-arrow-return-left"></i> 生产退料</button>
             {% endif %}
             <button type="button" class="btn btn-outline-success btn-sm" onclick="openFinishedInModal()"><i class="bi bi-box-arrow-in-down"></i> 完工入库</button>
@@ -205,6 +205,7 @@
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
           <strong>关联工单领料单</strong>
+          {% if project_contract_id %}<span class="text-muted small">工程退料从原领料单办理</span>{% endif %}
           <span class="text-muted small">共 {{ linked_requisitions|length }} 张</span>
         </div>
         <div class="table-responsive">

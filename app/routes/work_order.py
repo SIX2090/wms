@@ -1558,6 +1558,14 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error('工单发料仓库不存在或已停用，无法生成领料草稿', 400)
 
+        from services.project_bom import latest_project_bom
+        from services.project_bom_supply import project_work_order_contract
+
+        contract_id = project_work_order_contract(wo)
+        if contract_id and latest_project_bom(contract_id):
+            db.session.rollback()
+            return api_error('此工单请从工程 BOM / 缺料页面按最新版生成领料', 409)
+
         req_kind = (req_payload.requisition_kind or 'standard').strip().lower()
         if req_kind not in ('standard', 'supplement'):
             db.session.rollback()
@@ -1749,6 +1757,16 @@ def register_work_order_routes(app):
         if not wo.issue_warehouse or wo.issue_warehouse.status != 'active':
             db.session.rollback()
             return api_error('工单发料仓库不存在或已停用，无法生成退料草稿', 400)
+
+        from models.documents import ProductionRequisition
+
+        if ProductionRequisition.query.filter(
+            ProductionRequisition.work_order_id == id,
+            ProductionRequisition.status == 'completed',
+            ProductionRequisition.project_bom_revision_id.isnot(None),
+        ).first():
+            db.session.rollback()
+            return api_error('请从原工单领料单生成退料草稿，以便核对工程 BOM 及原仓库', 409)
 
         pending_returns = InOrder.query.options(
             selectinload(InOrder.items),

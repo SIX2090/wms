@@ -11,6 +11,7 @@ from models.inventory import StockTransaction
 from models.master_data import Contract
 from models.project_bom import ProjectBOMRevision
 from services.project_bom import latest_project_bom
+from services.purchase_fulfillment import remaining_confirmed_receipt
 
 
 def project_work_order_contract(work_order):
@@ -36,18 +37,38 @@ def project_mrp_scope(sales_ids, work_ids):
         ).order_by(ProjectBOMRevision.contract_id).first()
 
 
+def _legacy_project_work_order_ids(contract_id):
+    return db.session.query(WorkOrder.id).outerjoin(
+        SalesOrderItem, WorkOrder.source_sales_order_item_id == SalesOrderItem.id,
+    ).outerjoin(
+        SalesOrder, SalesOrder.id == db.func.coalesce(SalesOrderItem.sales_order_id, WorkOrder.source_sales_order_id),
+    ).filter(db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == contract_id)
+
+
+def _project_issue_source(contract_id):
+    return db.or_(
+        ProjectBOMRevision.contract_id == contract_id,
+        db.and_(ProductionRequisition.project_bom_revision_id.is_(None),
+                ProductionRequisition.work_order_id.in_(_legacy_project_work_order_ids(contract_id))),
+    )
+
+
 def _net_issued(contract_id):
     issued = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
         ProductionRequisition, ProductionRequisition.id == StockTransaction.reference_id,
-    ).join(ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id).filter(
-        ProjectBOMRevision.contract_id == contract_id, StockTransaction.reference_type == 'requisition',
+    ).outerjoin(ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id).filter(
+        _project_issue_source(contract_id), StockTransaction.reference_type == 'requisition',
     ).group_by(StockTransaction.material_id).all()
     returned = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
         InOrder, InOrder.id == StockTransaction.reference_id,
-    ).join(ProductionRequisition, ProductionRequisition.id == InOrder.source_project_requisition_id).join(
+    ).outerjoin(ProductionRequisition, ProductionRequisition.id == InOrder.source_project_requisition_id).outerjoin(
         ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
     ).filter(
-        ProjectBOMRevision.contract_id == contract_id, StockTransaction.reference_type == 'in_order',
+        StockTransaction.reference_type == 'in_order',
+        db.or_(ProjectBOMRevision.contract_id == contract_id,
+               db.and_(InOrder.source_project_requisition_id.is_(None),
+                       InOrder.work_order_in_kind == 'production_return',
+                       InOrder.source_work_order_id.in_(_legacy_project_work_order_ids(contract_id)))),
     ).group_by(StockTransaction.material_id).all()
     return {material_id: round(-quantity, 2) for material_id, quantity in issued}, dict(returned)
 
@@ -55,10 +76,10 @@ def _net_issued(contract_id):
 def _pending_issues(contract_id, exclude_id):
     return dict(db.session.query(
         ProductionRequisitionItem.material_id, db.func.sum(ProductionRequisitionItem.quantity),
-    ).join(ProductionRequisition).join(
+    ).join(ProductionRequisition).outerjoin(
         ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
     ).filter(
-        ProjectBOMRevision.contract_id == contract_id, ProductionRequisition.status == 'pending',
+        _project_issue_source(contract_id), ProductionRequisition.status == 'pending',
         ProductionRequisition.id != (exclude_id or 0),
     ).group_by(ProductionRequisitionItem.material_id).all())
 
@@ -117,12 +138,12 @@ def _purchase_coverage(contract_id, warehouse_id, required_date):
         if order.status not in ('pending', 'partial'):
             continue
         outstanding = max(0, round(line.quantity - posted - terminated.get(line.id, 0), 2))
-        arrival_date = getattr(line, 'confirmed_receipt_date', None) or order.expected_date
-        target = getattr(line, 'confirmed_warehouse_id', None) or request.project_warehouse_id
-        if target == warehouse_id and order.supplier_id and arrival_date and date.today() <= arrival_date <= required_date:
-            covered['inbound'] += outstanding
-        else:
-            covered['other_supply'] += outstanding
+        arrival_date = line.confirmed_receipt_date
+        eligible = (line.confirmed_warehouse_id == warehouse_id and order.supplier_id
+                    and arrival_date and date.today() <= arrival_date <= required_date)
+        confirmed = remaining_confirmed_receipt(line, posted, outstanding) if eligible else 0
+        covered['inbound'] += confirmed
+        covered['other_supply'] += outstanding - confirmed
     for request in requests.values():
         if request.purchase_request.status not in ('pending', 'approved'):
             continue

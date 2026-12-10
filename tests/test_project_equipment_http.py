@@ -54,13 +54,9 @@ def test_engineering_project_revision_request_and_requisition(engineering_case):
     assert report.status_code == 200, report.json
     assert report.json['revision_id'] == revised['id']
     assert report.json['rows'][0]['unordered'] == 5
-    review = _post(client, f"/requisition/{req_id(requisition)}/project-bom/review",
+    review = _post(client, f"/requisition/{requisition['id']}/project-bom/review",
                    {'revision_id': revised['id']}, 'review')
     assert review['status'] == 'success'
-
-
-def req_id(payload):
-    return payload['id']
 
 
 def _sales_fixture(keys, quantities):
@@ -100,8 +96,12 @@ def _equipment_lines(line_ids, quantities):
     return devices
 
 
-@pytest.mark.parametrize('quantities,prepared', [((24, 97), False), ((1,) * 121, True)])
-def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantities, prepared):
+@pytest.mark.parametrize('quantities,prepared,split', [
+    ((24, 97), False, True), ((24, 97), True, True),
+    ((1,) * 121, False, True), ((1,) * 121, True, True),
+    ((24, 97), False, False),
+])
+def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantities, prepared, split):
     client, keys = engineering_case
     order_id, line_ids = _sales_fixture(keys, quantities)
     route = f'/sales/{order_id}/equipment'
@@ -113,7 +113,8 @@ def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantitie
                        for item in SalesEquipment.query.order_by(SalesEquipment.id)]
     batch_a = devices[:8] + devices[24:54]
     batch_b = devices[8:24] + devices[54:]
-    for index, batch in enumerate((batch_a, batch_b), 1):
+    batches = (batch_a, batch_b) if split else (devices,)
+    for index, batch in enumerate(batches, 1):
         shipment = _post(client, route+'/draft', {'devices': batch}, f'ship-{index}')
         path = f"/out_order/{shipment['id']}"
         sheet_response = client.get(path+'/print_excel')
@@ -132,5 +133,5 @@ def test_delivery_keeps_121_cabinet_rows_and_reverts(engineering_case, quantitie
     assert reverted.status_code == 200 and reverted.json['status'] == 'success', reverted.json
     with w.app.app_context():
         sale = w.db.session.get(w.SalesOrder, order_id)
-        assert sum(item.shipped_quantity for item in sale.items) == 38
+        assert sum(item.shipped_quantity for item in sale.items) == (38 if split else 0)
         assert w.OutOrder.query.filter_by(status='pending').one().items[0].box_no
