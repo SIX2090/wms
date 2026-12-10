@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 
@@ -52,6 +52,78 @@ class SubcontractReturnDraftItem(BaseModel):
 class SubcontractReturnDraftRequest(BaseModel):
     remark: str = ''
     items: list[SubcontractReturnDraftItem] = Field(default_factory=list)
+
+
+class SubcontractBomIssueLine(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    material_id: PositiveInt
+    quantity: float = Field(gt=0, allow_inf_nan=False)
+    remark: str = Field(default='', max_length=200)
+
+
+class SubcontractBomIssueDraftRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    warehouse_id: PositiveInt | None = None
+    location: str = Field(default='', max_length=100)
+    remark: str = Field(default='', max_length=200)
+    items: list[SubcontractBomIssueLine] = Field(default_factory=list)
+
+
+def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
+    """汇总委外加工单按启用 BOM 展开后的原料应发、已发、待发草稿与仓存上下文。"""
+    from app import (
+        Material,
+        get_warehouse_stock_quantities,
+        material_selectable_filter,
+        validate_inventory_warehouse,
+    )
+    from routes.mrp import _load_active_bom_nodes
+    from services.work_order_service import compute_subcontract_bom_issue_plan
+
+    wh_obj = target_warehouse
+    wh_err = ''
+    if wh_obj is None:
+        wh_obj, wh_err = validate_inventory_warehouse(order.warehouse or '')
+    bom_nodes, _ = _load_active_bom_nodes()
+
+    issued_by_mat = {}
+    pending_by_mat = {}
+    for iss in (order.issue_orders or ()):
+        target_map = issued_by_mat if iss.status == 'completed' else (pending_by_mat if iss.status == 'pending' else None)
+        if target_map is None:
+            continue
+        for row in (iss.items or ()):
+            if row.material_id:
+                target_map[row.material_id] = round(
+                    target_map.get(row.material_id, 0.0) + float(row.quantity or 0),
+                    4,
+                )
+
+    product_lines = []
+    for item in (order.items or ()):
+        mat = item.material
+        product_lines.append({
+            'material_id': item.material_id,
+            'material_code': (mat.code if mat else '') or '',
+            'material_name': (mat.name if mat else '') or '',
+            'quantity': float(item.quantity or 0),
+        })
+
+    active_ids = {
+        mid for (mid,) in db.session.query(Material.id).filter(material_selectable_filter(False)).all()
+    }
+    plan = compute_subcontract_bom_issue_plan(
+        product_lines,
+        bom_nodes,
+        issued_by_mat=issued_by_mat,
+        pending_issued_by_mat=pending_by_mat,
+        active_material_ids=active_ids,
+    )
+    stock_map = get_warehouse_stock_quantities(wh_obj) if wh_obj is not None else {}
+    for row in plan['items']:
+        mid = row['material_id']
+        row['current_stock'] = round(float(stock_map.get(mid, 0.0) or 0.0), 4)
+    return plan, wh_obj, wh_err
 
 
 def resolve_subcontract_import_warehouse(value, parent=None):
@@ -451,6 +523,195 @@ def register_subcontract_routes(app):
             db.session.rollback()
             app.logger.error(f'生成委外余料退回草稿失败: {exc}', exc_info=True)
             return jsonify({'status': 'error', 'msg': '生成委外余料退回草稿失败，请稍后重试'}), 500
+
+    @app.route('/subcontract/<int:id>/bom_issue_plan')
+    @require_role('admin', 'production', 'warehouse', 'finance')
+    @login_required
+    def subcontract_bom_issue_plan(id):
+        from sqlalchemy.orm import joinedload, selectinload
+        from app import Material, SubcontractIssue, SubcontractIssueItem, SubcontractItem, SubcontractOrder
+
+        order = SubcontractOrder.query.options(
+            selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
+            selectinload(SubcontractOrder.issue_orders).selectinload(SubcontractIssue.items),
+        ).get_or_404(id)
+        plan, wh_obj, wh_err = _compute_subcontract_issue_plan_context(order)
+        return jsonify({
+            'status': 'success',
+            'order_id': order.id,
+            'order_no': order.order_no,
+            'warehouse_id': wh_obj.id if wh_obj else None,
+            'warehouse_name': wh_obj.name if wh_obj else (order.warehouse or ''),
+            'warehouse_warning': wh_err or '',
+            'items': plan['items'],
+            'missing_bom_products': plan['missing_bom_products'],
+            'cycle_detected': plan['cycle_detected'],
+            'max_depth_reached': plan['max_depth_reached'],
+        })
+
+    @app.route('/subcontract/<int:id>/create_bom_issue_draft', methods=['POST'])
+    @require_role('production', 'warehouse')
+    @login_required
+    @web_document_command_idempotent
+    def create_subcontract_bom_issue_draft(id):
+        from datetime import date as _date
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (
+            Material,
+            SubcontractIssue,
+            SubcontractIssueItem,
+            SubcontractItem,
+            SubcontractOrder,
+            Warehouse,
+            _acquire_order_write_lock,
+            api_error,
+            assert_warehouse_active,
+            generate_order_no,
+            get_default_warehouse,
+            location_management_enabled,
+            log_audit,
+            log_operation,
+            round_to_2_decimals,
+            validate_inventory_warehouse,
+        )
+
+        raw_payload = request.get_json(silent=True) or {}
+        try:
+            req_payload = SubcontractBomIssueDraftRequest.model_validate(raw_payload)
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        order = SubcontractOrder.query.get_or_404(id)
+        if order.status not in ('pending', 'processing'):
+            return api_error('仅草稿或加工中的委外加工单可按 BOM 生成发料草稿', 400)
+
+        order, locked = _acquire_order_write_lock(
+            SubcontractOrder,
+            id,
+            ('pending', 'processing'),
+            [
+                selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material),
+                selectinload(SubcontractOrder.issue_orders).selectinload(SubcontractIssue.items),
+            ],
+        )
+        if not locked:
+            return api_error('委外单状态已变化或正在被并发处理，请刷新后重试', 409)
+
+        wh_obj = None
+        if req_payload.warehouse_id is not None:
+            cand = db.session.get(Warehouse, req_payload.warehouse_id)
+            if not cand or cand.status != 'active':
+                db.session.rollback()
+                return api_error('所选发料仓库不存在或已停用', 400)
+            wh_obj = cand
+        else:
+            wh_name = (order.warehouse or '').strip()
+            if not wh_name:
+                default_wh = get_default_warehouse()
+                wh_name = default_wh.name if default_wh else ''
+            wh_obj, wh_err = validate_inventory_warehouse(wh_name)
+            if wh_err or wh_obj is None:
+                db.session.rollback()
+                return api_error(wh_err or '委外单未指定有效仓库，请先选择发料仓库', 400)
+            ok_wh, err_wh = assert_warehouse_active(wh_obj.name, allow_empty=False)
+            if not ok_wh:
+                db.session.rollback()
+                return api_error(err_wh or '发料仓库已停用', 400)
+
+        location = (req_payload.location or '').strip()
+        if location_management_enabled() and not location:
+            db.session.rollback()
+            return api_error('库位管理已启用，请输入发料库位', 400)
+
+        plan, _, _ = _compute_subcontract_issue_plan_context(order, target_warehouse=wh_obj)
+        draft_lines = []
+        if req_payload.items:
+            merged = {}
+            remarks_by_mat = {}
+            for line in req_payload.items:
+                qty = round_to_2_decimals(line.quantity)
+                if qty <= 0:
+                    db.session.rollback()
+                    return api_error('发料数量必须大于 0', 400)
+                merged[line.material_id] = round_to_2_decimals(merged.get(line.material_id, 0.0) + qty)
+                if line.remark.strip():
+                    remarks_by_mat[line.material_id] = line.remark.strip()[:200]
+            for mid, qty in merged.items():
+                mat = db.session.get(Material, mid)
+                if not mat:
+                    db.session.rollback()
+                    return api_error(f'物料 {mid} 不存在', 400)
+                if mat.status != 'active':
+                    db.session.rollback()
+                    return api_error(f'物料 {mat.code} 已停用，不能写入发料草稿', 400)
+                draft_lines.append((mat, qty, remarks_by_mat.get(mid, f'委外按BOM带料 {order.order_no}')))
+        else:
+            for row in plan['items']:
+                if row['is_inactive']:
+                    continue
+                qty = round_to_2_decimals(row['suggest_qty'])
+                if qty <= 0:
+                    continue
+                mat = db.session.get(Material, row['material_id'])
+                if mat and mat.status == 'active':
+                    draft_lines.append((mat, qty, f'委外按BOM带料 {order.order_no}'))
+            if not draft_lines:
+                db.session.rollback()
+                if plan['missing_bom_products']:
+                    return api_error('委外产品暂未配置启用 BOM，或已无可发剩余原料，请检查 BOM 或手工新增发料单', 400)
+                return api_error('当前委外单 BOM 原料已全部发料或已包含在待发草稿中', 400)
+
+        try:
+            issue_no = generate_order_no('SF')
+            issue = SubcontractIssue(
+                issue_no=issue_no,
+                date=_date.today(),
+                subcontract_order_id=order.id,
+                supplier_id=order.supplier_id,
+                warehouse=wh_obj.name,
+                location=location,
+                remark=((req_payload.remark or '').strip() or f'来源于委外单 {order.order_no} 按 BOM 带料')[:200],
+                status='pending',
+                operator_id=current_user.id,
+            )
+            db.session.add(issue)
+            db.session.flush()
+            for mat, qty, item_remark in draft_lines:
+                db.session.add(SubcontractIssueItem(
+                    issue_id=issue.id,
+                    material_id=mat.id,
+                    quantity=qty,
+                    unit_id=mat.unit_id,
+                    remark=item_remark[:200],
+                ))
+            log_operation(
+                '委外按BOM生成发料草稿',
+                f'委外单 {order.order_no} 生成发料草稿 {issue_no}（{len(draft_lines)} 行）',
+                'subcontract_issue',
+                issue.id,
+            )
+            log_audit(
+                'create_bom_issue_draft',
+                'subcontract_order',
+                order.id,
+                target_name=order.order_no,
+                new_data={'issue_id': issue.id, 'issue_no': issue_no, 'line_count': len(draft_lines)},
+            )
+            payload = {
+                'status': 'success',
+                'msg': f'已按 BOM 生成委外发料草稿 {issue_no}（共 {len(draft_lines)} 项原料），请核对实发数量后完成过账',
+                'id': issue.id,
+                'issue_no': issue_no,
+                'redirect_url': url_for('subcontract_issue_list', search=issue_no, detail_id=issue.id),
+            }
+            stage_document_response(payload)
+            db.session.commit()
+            return jsonify(payload)
+        except Exception as exc:
+            db.session.rollback()
+            app.logger.error(f'委外按BOM生成发料草稿失败: {exc}', exc_info=True)
+            return api_error('生成委外发料草稿失败，请稍后重试', 500)
 
     @app.route('/subcontract/<int:id>/print')
     @login_required
@@ -1509,7 +1770,9 @@ def register_subcontract_routes(app):
         sort_col = getattr(SubcontractIssue, sort_by, SubcontractIssue.created_at)
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         issues = pagination.items
-        subcontract_orders = SubcontractOrder.query.filter_by(status='processing').all()
+        subcontract_orders = SubcontractOrder.query.filter(
+            SubcontractOrder.status.in_(['pending', 'processing'])
+        ).order_by(SubcontractOrder.id.desc()).all()
         suppliers = Supplier.query.all()
         units = Unit.query.all()
         filters = {

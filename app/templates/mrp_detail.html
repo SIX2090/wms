@@ -127,9 +127,23 @@
               {% if it.material and it.material.spec %}<small class="text-muted">{{ it.material.spec }}</small>{% endif %}
             </td>
             <td>
+              {% if can_push_wo and r.remaining_pushable > 0 and run.status in ['computed', 'partial_pushed'] %}
+              <select class="form-select form-select-sm mrp-supply-select"
+                      style="min-width:76px;"
+                      aria-label="临时调整供应属性"
+                      data-item-id="{{ it.id }}"
+                      data-code="{{ it.material.code if it.material else '' }}"
+                      data-prev="{{ it.supply_type }}"
+                      onchange="changeMrpItemSupply(this)">
+                {% for k, label in supply_labels.items() %}
+                <option value="{{ k }}" {% if it.supply_type == k %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              {% else %}
               <span class="badge {{ 'bg-primary' if it.supply_type == 'purchase' else ('bg-info text-dark' if it.supply_type == 'manufacture' else 'bg-warning text-dark') }}">
                 {{ supply_labels.get(it.supply_type, it.supply_type) }}
               </span>
+              {% endif %}
             </td>
             <td class="text-end">{{ it.gross_requirement|quantity }} {{ it.unit.name if it.unit else '' }}</td>
             <td class="text-end">{{ it.on_hand_qty|quantity }}</td>
@@ -157,17 +171,23 @@
               </div>
             </td>
             <td class="small">
-              {% if it.pushed_doc_id %}
+              {% if r.push_history %}
                 <div class="text-nowrap">已推 {{ it.pushed_qty|quantity }} / {{ it.suggested_qty|quantity }}</div>
-                {% if it.pushed_doc_type == 'purchase_request' %}
-                <a href="{{ url_for('purchase_request_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
-                {% elif it.pushed_doc_type == 'work_order' %}
-                <a href="{{ url_for('work_order_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
-                {% elif it.pushed_doc_type == 'subcontract_order' %}
-                <a href="{{ url_for('subcontract_detail', id=it.pushed_doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ it.pushed_doc_no }}</a>
-                {% else %}
-                <span>{{ it.pushed_doc_no }}</span>
-                {% endif %}
+                {% for h in r.push_history %}
+                <div class="text-nowrap">
+                  <span class="text-muted">{{ push_doc_labels.get(h.doc_type, h.doc_type) }}</span>
+                  {% if h.doc_type == 'purchase_request' and h.doc_id %}
+                  <a href="{{ url_for('purchase_request_detail', id=h.doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ h.doc_no }}</a>
+                  {% elif h.doc_type == 'work_order' and h.doc_id %}
+                  <a href="{{ url_for('work_order_detail', id=h.doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ h.doc_no }}</a>
+                  {% elif h.doc_type == 'subcontract_order' and h.doc_id %}
+                  <a href="{{ url_for('subcontract_detail', id=h.doc_id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ h.doc_no }}</a>
+                  {% else %}
+                  <span class="d-inline-block text-nowrap fw-semibold">{{ h.doc_no }}</span>
+                  {% endif %}
+                  {% if h.qty %}<span class="text-muted">({{ h.qty|quantity }})</span>{% endif %}
+                </div>
+                {% endfor %}
               {% elif r.is_shortage %}
               <span class="text-muted">待下推</span>
               {% else %}
@@ -349,6 +369,31 @@
 <script>
 function toggleSelectAllMrp(checked) {
   document.querySelectorAll('.mrp-item-chk').forEach(function(cb) { cb.checked = checked; });
+}
+function changeMrpItemSupply(sel) {
+  if (!sel) return;
+  const itemId = Number(sel.dataset.itemId || 0);
+  const prevVal = sel.dataset.prev || '';
+  const nextVal = sel.value || '';
+  if (!itemId || !nextVal || nextVal === prevVal) return;
+  sel.disabled = true;
+  WMS.api.postRaw('/mrp/{{ run.id }}/item/' + encodeURIComponent(itemId) + '/supply_type', {
+    supply_type: nextVal
+  }).then(function(res) {
+    if (res && res.status === 'success') {
+      sel.dataset.prev = nextVal;
+      showToast(res.msg || '供应属性已临时调整', 'success');
+      location.reload();
+    } else {
+      sel.value = prevVal;
+      sel.disabled = false;
+      showToast((res && res.msg) || '调整供应属性失败', 'danger', 4500);
+    }
+  }).catch(function(err) {
+    sel.value = prevVal;
+    sel.disabled = false;
+    showToast((err && err.message) || '调整供应属性失败', 'danger', 4500);
+  });
 }
 function collectSelectedLines(expectedSupply) {
   const lines = [];

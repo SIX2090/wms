@@ -2,8 +2,9 @@
 """轻 MRP（LRP）批次物料需求计划核心纯函数引擎（A9 零耦合，严禁导入 Flask / SQLAlchemy）。"""
 from __future__ import annotations
 
+import json
 from collections import OrderedDict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from services.work_order_service import infer_material_supply_type
 
@@ -426,3 +427,106 @@ def compute_mrp_run_status(items):
     ):
         return 'pushed'
     return 'partial_pushed'
+
+
+def _parse_source_meta_dict(source_ids_meta):
+    if isinstance(source_ids_meta, dict):
+        return dict(source_ids_meta)
+    if isinstance(source_ids_meta, str) and source_ids_meta.strip():
+        try:
+            parsed = json.loads(source_ids_meta)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
+def extract_mrp_item_push_history(
+    source_ids_meta,
+    item_id,
+    *,
+    fallback_doc_type=None,
+    fallback_doc_id=None,
+    fallback_doc_no=None,
+    fallback_qty=0.0,
+):
+    """提取单条 MRP 明细的多次下推历史，并向后兼容旧单条字段。"""
+    meta = _parse_source_meta_dict(source_ids_meta)
+    raw_history = meta.get('push_history')
+    entries = []
+    if isinstance(raw_history, dict):
+        row_list = raw_history.get(str(item_id))
+        if isinstance(row_list, list):
+            for rec in row_list:
+                if not isinstance(rec, dict):
+                    continue
+                doc_id = rec.get('doc_id')
+                doc_no = (rec.get('doc_no') or '').strip()
+                if not doc_id and not doc_no:
+                    continue
+                entries.append({
+                    'doc_type': (rec.get('doc_type') or '').strip(),
+                    'doc_id': doc_id,
+                    'doc_no': doc_no,
+                    'qty': _round(_num(rec.get('qty')), 4),
+                    'supply_type': (rec.get('supply_type') or '').strip(),
+                    'pushed_at': (rec.get('pushed_at') or '').strip(),
+                })
+    if not entries and (fallback_doc_id or fallback_doc_no):
+        entries.append({
+            'doc_type': (fallback_doc_type or '').strip(),
+            'doc_id': fallback_doc_id,
+            'doc_no': (fallback_doc_no or '').strip(),
+            'qty': _round(max(0.0, _num(fallback_qty)), 4),
+            'supply_type': _EXPECTED_SUPPLY_BY_DOC.get((fallback_doc_type or '').strip(), ''),
+            'pushed_at': '',
+        })
+    return entries
+
+
+def append_mrp_push_history(
+    source_ids_meta,
+    item_id,
+    *,
+    doc_type,
+    doc_id,
+    doc_no,
+    qty,
+    supply_type='',
+    pushed_at=None,
+):
+    """向 MRP 元数据追加单次下推单据记录，保留全历史追溯不覆盖前序单号。"""
+    meta = _parse_source_meta_dict(source_ids_meta)
+    raw_history = meta.get('push_history')
+    history_map = dict(raw_history) if isinstance(raw_history, dict) else {}
+    key = str(item_id)
+    prev = history_map.get(key)
+    item_history = list(prev) if isinstance(prev, list) else []
+    stamp = (pushed_at or '').strip() if isinstance(pushed_at, str) else ''
+    if not stamp:
+        stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    item_history.append({
+        'doc_type': (doc_type or '').strip(),
+        'doc_id': int(doc_id) if doc_id is not None else None,
+        'doc_no': (doc_no or '').strip(),
+        'qty': _round(max(0.0, _num(qty)), 4),
+        'supply_type': (supply_type or '').strip(),
+        'pushed_at': stamp,
+    })
+    history_map[key] = item_history
+    meta['push_history'] = history_map
+    return meta
+
+
+def can_override_mrp_item_supply_type(current_supply_type, new_supply_type, remaining_pushable):
+    """校验轻 MRP 行临时调整供应属性（外购/自制/委外）是否允许。"""
+    cur = (current_supply_type or '').strip().lower()
+    nxt = (new_supply_type or '').strip().lower()
+    if nxt not in MRP_SUPPLY_TYPE_LABELS:
+        return False, '不支持的供应属性类型'
+    if _num(remaining_pushable) <= _QTY_EPS:
+        return False, '该物料已无剩余可下推数量，不能调整供应属性'
+    if cur == nxt:
+        return False, '供应属性未发生变化'
+    return True, ''

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import '_list_macros.html' as list_macros %}
 {% set can_manage_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
 {% block title %}生产工单{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_manage_wo %} wms-read-only-actionbar{% endif %}{% endblock %}
@@ -33,6 +34,9 @@
   <div class="card mb-3">
     <div class="card-body py-2">
       <form method="get" class="row g-2 align-items-end">
+        {% if request.args.get('embedded') == '1' %}
+        <input type="hidden" name="embedded" value="1">
+        {% endif %}
         <div class="col-md-3">
           <label class="form-label small text-muted mb-1">关键词</label>
           <input type="text" name="search" class="form-control form-control-sm" value="{{ filters.search }}" placeholder="工单号 / 成品编码 / 名称 / 销售单号">
@@ -97,7 +101,10 @@
             <td class="small">
               {{ source_labels.get(wo.source_type or 'manual', wo.source_type or '') }}
               {% if wo.source_sales_order %}
-              <div><a href="{{ url_for('sales_order_detail', id=wo.source_sales_order.id) }}" class="text-muted" target="_blank" rel="noopener">{{ wo.source_sales_order.order_no }}</a></div>
+              <div><a href="{{ url_for('sales_order_detail', id=wo.source_sales_order.id) }}" class="text-muted d-inline-block text-nowrap" target="_blank" rel="noopener">{{ wo.source_sales_order.order_no }}</a></div>
+              {% endif %}
+              {% if wo.parent_work_order %}
+              <div><a href="{{ url_for('work_order_detail', id=wo.parent_work_order.id) }}" class="text-muted d-inline-block text-nowrap" target="_blank" rel="noopener">母:{{ wo.parent_work_order.work_order_no }}</a></div>
               {% endif %}
             </td>
             <td>
@@ -138,6 +145,11 @@
         </tbody>
       </table>
     </div>
+    {% if pagination is defined %}
+    <div class="card-footer bg-white py-2">
+      {{ list_macros.pager(pagination, 'work_order_list', base_kwargs={'search': filters.search, 'status': filters.status, 'warehouse_id': filters.warehouse_id or '', 'overdue': filters.overdue, 'embedded': request.args.get('embedded')}) }}
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

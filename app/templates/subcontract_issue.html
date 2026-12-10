@@ -208,7 +208,7 @@
                     {% endif %}
 
                     <hr>
-                    <h6>发料明细 <button type="button" class="btn btn-sm btn-outline-primary" onclick="addItemRow()"><i class="bi bi-plus"></i> 添加物料</button></h6>
+                    <h6>发料明细 <button type="button" class="btn btn-sm btn-outline-primary" onclick="addItemRow()"><i class="bi bi-plus"></i> 添加物料</button> <button type="button" class="btn btn-sm btn-outline-info ms-1" id="btnFillBomIssue" onclick="fillSubcontractIssueFromBom()"><i class="bi bi-diagram-3"></i> 按 BOM 填充原料</button></h6>
                     <div class="table-responsive">
                         <table class="table table-sm" id="itemTable">
                             <thead>
@@ -499,6 +499,57 @@ $('#subcontract_order_id').on('change', function() {
         $('#issueWarehouse').val(String(whId));
     }
 });
+
+// 按委外成品的启用 BOM 展开并自动填充剩余待发原料明细
+function fillSubcontractIssueFromBom() {
+    var orderId = $('#subcontract_order_id').val();
+    if (!orderId) {
+        showToast('请先选择委外加工单', 'warning');
+        return;
+    }
+    var btn = document.getElementById('btnFillBomIssue');
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+
+    WMS.api.getRaw('/subcontract/' + encodeURIComponent(orderId) + '/bom_issue_plan')
+        .then(function(res) {
+            if (!res || res.status !== 'success') {
+                throw new Error((res && res.msg) || '读取 BOM 原料计划失败');
+            }
+            var items = (res.items || []).filter(function(row) {
+                return !row.is_inactive && Number(row.suggest_qty || 0) > 0;
+            });
+            if (!items.length) {
+                var miss = Array.isArray(res.missing_bom_products) && res.missing_bom_products.length
+                    ? ('委外产品未配置启用 BOM：' + res.missing_bom_products.join('、'))
+                    : '当前委外加工单无剩余待发 BOM 原料';
+                showToast(miss, 'warning', 4000);
+                return;
+            }
+            $('#itemTableBody').empty();
+            items.forEach(function(row) {
+                var tr = addItemRow();
+                var $tr = $(tr);
+                $tr.find('.material-id').val(row.material_id);
+                $tr.find('[name="material_code"]').val(row.material_code || '');
+                $tr.find('[name="quantity"]').val(Math.round(Number(row.suggest_qty) * 100) / 100);
+                if (row.unit_id) {
+                    $tr.find('[name="unit_id"]').val(String(row.unit_id));
+                }
+                $tr.find('[name="item_remark"]').val('BOM带料');
+            });
+            if (window.WMS && window.WMS.refreshQuantityTotals) {
+                window.WMS.refreshQuantityTotals('itemTable');
+            }
+            showToast('已按 BOM 填充 ' + items.length + ' 项待发原料', 'success');
+        })
+        .catch(function(err) {
+            showToast('按 BOM 填充失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4000);
+        })
+        .finally(function() {
+            if (btn) btn.disabled = false;
+        });
+}
 
 // 全选
 $('#selectAll').click(function() {

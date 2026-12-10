@@ -21,7 +21,10 @@ from services.mrp_engine import (
     MRP_SCOPE_LABELS,
     MRP_STATUS_LABELS,
     MRP_SUPPLY_TYPE_LABELS,
+    append_mrp_push_history,
+    can_override_mrp_item_supply_type,
     compute_mrp_run_status,
+    extract_mrp_item_push_history,
     run_mrp_calculation,
     validate_mrp_push_items,
 )
@@ -88,6 +91,12 @@ class MrpPushSubcontractRequest(BaseModel):
 
 class MrpActionRequest(BaseModel):
     model_config = ConfigDict(extra='ignore')
+    reason: str = Field(default='', max_length=200)
+
+
+class MrpOverrideSupplyRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    supply_type: str = Field(min_length=1, max_length=20)
     reason: str = Field(default='', max_length=200)
 
 
@@ -736,6 +745,14 @@ def register_mrp_routes(app):
 
             ref_price = round(float(mat.price or 0), 2) if (show_price and mat) else None
             est_amount = round(rem_push * ref_price, 2) if ref_price is not None else None
+            push_history = extract_mrp_item_push_history(
+                run.source_ids_json,
+                it.id,
+                fallback_doc_type=it.pushed_doc_type,
+                fallback_doc_id=it.pushed_doc_id,
+                fallback_doc_no=it.pushed_doc_no,
+                fallback_qty=pushed,
+            )
 
             display_rows.append({
                 'item': it,
@@ -743,6 +760,7 @@ def register_mrp_routes(app):
                 'is_shortage': is_shortage,
                 'is_urgent': is_urgent,
                 'sources': sources,
+                'push_history': push_history,
                 'ref_price': ref_price,
                 'est_amount': est_amount,
             })
@@ -853,6 +871,7 @@ def register_mrp_routes(app):
             db.session.flush()
 
             total_amount = 0.0
+            meta_obj = run.source_ids_json
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
                 mat = mrp_it.material
@@ -884,7 +903,17 @@ def register_mrp_routes(app):
                 mrp_it.pushed_doc_type = 'purchase_request'
                 mrp_it.pushed_doc_id = pr.id
                 mrp_it.pushed_doc_no = req_no
+                meta_obj = append_mrp_push_history(
+                    meta_obj,
+                    mrp_it.id,
+                    doc_type='purchase_request',
+                    doc_id=pr.id,
+                    doc_no=req_no,
+                    qty=float(row['quantity']),
+                    supply_type=mrp_it.supply_type,
+                )
 
+            run.source_ids_json = json.dumps(meta_obj, ensure_ascii=False)
             pr.total_amount = total_amount
             run.status = compute_mrp_run_status(
                 [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
@@ -982,6 +1011,7 @@ def register_mrp_routes(app):
 
         _bom_nodes, default_bom_by_code = _load_active_bom_nodes()
         created = []
+        meta_obj = run.source_ids_json
         try:
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
@@ -1010,6 +1040,15 @@ def register_mrp_routes(app):
                 mrp_it.pushed_doc_type = 'work_order'
                 mrp_it.pushed_doc_id = wo.id
                 mrp_it.pushed_doc_no = wo_no
+                meta_obj = append_mrp_push_history(
+                    meta_obj,
+                    mrp_it.id,
+                    doc_type='work_order',
+                    doc_id=wo.id,
+                    doc_no=wo_no,
+                    qty=float(row['quantity']),
+                    supply_type=mrp_it.supply_type,
+                )
                 created.append({
                     'id': wo.id,
                     'work_order_no': wo_no,
@@ -1018,6 +1057,7 @@ def register_mrp_routes(app):
                     'detail_url': url_for('work_order_detail', id=wo.id),
                 })
 
+            run.source_ids_json = json.dumps(meta_obj, ensure_ascii=False)
             run.status = compute_mrp_run_status(
                 [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
             )
@@ -1133,6 +1173,7 @@ def register_mrp_routes(app):
             db.session.add(sc)
             db.session.flush()
 
+            meta_obj = run.source_ids_json
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
                 mat = mrp_it.material
@@ -1146,7 +1187,17 @@ def register_mrp_routes(app):
                 mrp_it.pushed_doc_type = 'subcontract_order'
                 mrp_it.pushed_doc_id = sc.id
                 mrp_it.pushed_doc_no = sc_no
+                meta_obj = append_mrp_push_history(
+                    meta_obj,
+                    mrp_it.id,
+                    doc_type='subcontract_order',
+                    doc_id=sc.id,
+                    doc_no=sc_no,
+                    qty=float(row['quantity']),
+                    supply_type=mrp_it.supply_type,
+                )
 
+            run.source_ids_json = json.dumps(meta_obj, ensure_ascii=False)
             run.status = compute_mrp_run_status(
                 [{'suggested_qty': it.suggested_qty, 'pushed_qty': it.pushed_qty} for it in items_map.values()]
             )
@@ -1222,6 +1273,20 @@ def register_mrp_routes(app):
             sug_q = float(it.suggested_qty or 0)
             pushed_q = float(it.pushed_qty or 0)
             rem_q = round(max(0.0, sug_q - pushed_q), 4)
+            hist_list = extract_mrp_item_push_history(
+                run.source_ids_json,
+                it.id,
+                fallback_doc_type=it.pushed_doc_type,
+                fallback_doc_id=it.pushed_doc_id,
+                fallback_doc_no=it.pushed_doc_no,
+                fallback_qty=pushed_q,
+            )
+            doc_nos_seen = []
+            for h in hist_list:
+                no = (h.get('doc_no') or '').strip()
+                if no and no not in doc_nos_seen:
+                    doc_nos_seen.append(no)
+            joined_doc_nos = '、'.join(doc_nos_seen) if doc_nos_seen else (it.pushed_doc_no or '')
             row = [
                 _excel_safe_text(run.run_no),
                 _excel_safe_text(wh_label),
@@ -1242,7 +1307,7 @@ def register_mrp_routes(app):
                 rem_q,
                 it.required_date.strftime('%Y-%m-%d') if it.required_date else '',
                 it.suggested_order_date.strftime('%Y-%m-%d') if it.suggested_order_date else '',
-                _excel_safe_text(it.pushed_doc_no or ''),
+                _excel_safe_text(joined_doc_nos),
             ]
             if show_price:
                 p = round(float(mat.price or 0), 2) if mat else 0.0
@@ -1292,3 +1357,83 @@ def register_mrp_routes(app):
         except Exception as exc:
             db.session.rollback()
             return api_error(f'删除算料批次失败: {exc}', 500)
+
+    @app.route('/mrp/<int:id>/item/<int:item_id>/supply_type', methods=['POST'])
+    @require_role('admin', 'warehouse', 'production')
+    @login_required
+    def mrp_override_item_supply_type(id, item_id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Material,
+            MrpRun,
+            MrpRunItem,
+            _acquire_order_write_lock,
+            api_error,
+            log_audit,
+            log_operation,
+        )
+
+        try:
+            req = MrpOverrideSupplyRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        run = MrpRun.query.get_or_404(id)
+        if run.status not in ('computed', 'partial_pushed'):
+            return api_error('仅未全部下推的算料批次允许临时调整供应属性', 400)
+
+        run, locked = _acquire_order_write_lock(
+            MrpRun,
+            id,
+            ('computed', 'partial_pushed'),
+            [joinedload(MrpRun.items).joinedload(MrpRunItem.material)],
+        )
+        if not locked:
+            return api_error('算料批次状态已变化或正在被并发处理，请刷新后重试', 409)
+
+        target_item = next((it for it in (run.items or ()) if it.id == item_id), None)
+        if target_item is None:
+            db.session.rollback()
+            return api_error('算料明细行不存在或不属于当前算料批次', 404)
+
+        rem = round(max(0.0, float(target_item.suggested_qty or 0) - float(target_item.pushed_qty or 0)), 4)
+        new_supply = (req.supply_type or '').strip().lower()
+        ok, msg = can_override_mrp_item_supply_type(target_item.supply_type, new_supply, rem)
+        if not ok:
+            db.session.rollback()
+            return api_error(msg, 400)
+
+        old_supply = target_item.supply_type
+        old_label = MRP_SUPPLY_TYPE_LABELS.get(old_supply, old_supply)
+        new_label = MRP_SUPPLY_TYPE_LABELS.get(new_supply, new_supply)
+        mat_code = target_item.material.code if target_item.material else str(target_item.material_id)
+        reason_txt = (req.reason or '').strip()
+
+        note = f'临时改属性:{old_label}→{new_label}' + (f'({reason_txt})' if reason_txt else '')
+        prev_remark = (target_item.remark or '').strip()
+        target_item.remark = (f'{prev_remark}；{note}' if prev_remark else note)[:200]
+        target_item.supply_type = new_supply
+
+        log_operation(
+            'MRP临时调供应属性',
+            f'批次 {run.run_no} 物料 {mat_code} 供应属性 {old_label} → {new_label}',
+            'mrp_run',
+            run.id,
+        )
+        log_audit(
+            'override_supply_type',
+            'mrp_run',
+            run.id,
+            target_name=f'{run.run_no}:{mat_code}',
+            old_data={'item_id': item_id, 'supply_type': old_supply},
+            new_data={'item_id': item_id, 'supply_type': new_supply},
+            reason=reason_txt or None,
+        )
+        db.session.commit()
+        return jsonify({
+            'status': 'success',
+            'msg': f'已将 {mat_code} 本批剩余需求临时调整为「{new_label}」（未修改物料主档案）',
+            'supply_type': new_supply,
+            'supply_label': new_label,
+        })

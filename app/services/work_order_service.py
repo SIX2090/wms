@@ -432,3 +432,162 @@ def recompute_work_order_state(
     if has_completed_docs or completed > _QTY_EPS or net_issued > _QTY_EPS:
         return 'in_progress'
     return 'released'
+
+
+def compute_subcontract_bom_issue_plan(
+    product_lines,
+    bom_nodes,
+    issued_by_mat=None,
+    pending_issued_by_mat=None,
+    *,
+    active_material_ids=None,
+    max_depth=8,
+):
+    """按委外成品清单与启用 BOM 展开多级原料计划，扣除已发与待发草稿，返回带料明细。"""
+    nodes = bom_nodes or {}
+    issued_map = issued_by_mat or {}
+    pending_map = pending_issued_by_mat or {}
+    code_to_bom = {}
+    for bid, node in nodes.items():
+        code = (node.get('product_code') or '').strip()
+        if code and code not in code_to_bom:
+            code_to_bom[code] = bid
+
+    grouped = OrderedDict()
+    missing_bom_products = []
+    cycle_detected = False
+    max_depth_reached = False
+
+    for prod in (product_lines or ()):
+        qty = max(0.0, _num(prod.get('quantity')))
+        if qty <= _QTY_EPS:
+            continue
+        pcode = (prod.get('material_code') or '').strip()
+        pname = (prod.get('material_name') or '').strip()
+        bom_id = prod.get('bom_id')
+        if bom_id is None and pcode:
+            bom_id = code_to_bom.get(pcode)
+        if not bom_id or bom_id not in nodes:
+            if pcode or pname:
+                missing_bom_products.append(f'{pcode} {pname}'.strip())
+            continue
+
+        snap = build_work_order_material_snapshot(bom_id, nodes, qty, max_depth=max_depth)
+        if snap['cycle_detected']:
+            cycle_detected = True
+        if snap['max_depth_reached']:
+            max_depth_reached = True
+        if not snap['lines']:
+            if pcode or pname:
+                missing_bom_products.append(f'{pcode} {pname}'.strip())
+            continue
+
+        for line in snap['lines']:
+            mid = line.get('material_id')
+            if mid is None:
+                continue
+            entry = grouped.get(mid)
+            if entry is None:
+                grouped[mid] = {
+                    'material_id': mid,
+                    'material_code': line.get('material_code') or '',
+                    'material_name': line.get('material_name') or '',
+                    'spec': line.get('spec') or '',
+                    'unit_id': line.get('unit_id'),
+                    'unit': line.get('unit') or '',
+                    'planned_qty': float(line.get('planned_qty') or 0),
+                }
+            else:
+                entry['planned_qty'] += float(line.get('planned_qty') or 0)
+
+    items = []
+    for mid, entry in grouped.items():
+        planned = _round(entry['planned_qty'], 4)
+        issued = _round(max(0.0, _num(issued_map.get(mid))), 4)
+        pending = _round(max(0.0, _num(pending_map.get(mid))), 4)
+        remaining = _round(max(0.0, planned - issued - pending), 4)
+        is_inactive = active_material_ids is not None and (mid not in active_material_ids)
+        suggest = 0.0 if is_inactive else remaining
+        items.append({
+            **entry,
+            'planned_qty': planned,
+            'issued_qty': issued,
+            'pending_issued_qty': pending,
+            'remaining_qty': remaining,
+            'suggest_qty': suggest,
+            'is_inactive': is_inactive,
+        })
+
+    return {
+        'items': items,
+        'missing_bom_products': missing_bom_products,
+        'cycle_detected': cycle_detected,
+        'max_depth_reached': max_depth_reached,
+    }
+
+
+def collect_child_work_order_candidates(
+    bom_id,
+    bom_nodes,
+    planned_quantity,
+    existing_child_qty_by_mat=None,
+):
+    """读取母工单直接一阶 BOM 中存在子阶 BOM 的半成品候选清单。"""
+    plan_qty = _num(planned_quantity)
+    nodes = bom_nodes or {}
+    if plan_qty <= _QTY_EPS or not bom_id or bom_id not in nodes:
+        return []
+
+    existing_map = existing_child_qty_by_mat or {}
+    code_to_bom = {}
+    for bid, node in nodes.items():
+        code = (node.get('product_code') or '').strip()
+        if code and code not in code_to_bom:
+            code_to_bom[code] = bid
+
+    grouped = OrderedDict()
+    parent_node = nodes[bom_id]
+    for raw_item in (parent_node.get('items') or ()):
+        per_qty = _num(raw_item.get('quantity'))
+        mid = raw_item.get('material_id')
+        if not mid or per_qty <= _QTY_EPS:
+            continue
+        mat_code = (raw_item.get('material_code') or '').strip()
+        child_bom_id = raw_item.get('child_bom_id')
+        if child_bom_id is None and mat_code:
+            cand = code_to_bom.get(mat_code)
+            if cand is not None and cand != bom_id:
+                child_bom_id = cand
+        if child_bom_id is None or child_bom_id == bom_id or child_bom_id not in nodes:
+            continue
+
+        scrap = max(0.0, _num(raw_item.get('scrap_rate')))
+        req_qty = plan_qty * per_qty * (1.0 + scrap)
+        entry = grouped.get(mid)
+        if entry is None:
+            child_node = nodes[child_bom_id]
+            grouped[mid] = {
+                'material_id': mid,
+                'material_code': mat_code,
+                'material_name': (raw_item.get('material_name') or '').strip(),
+                'spec': (raw_item.get('spec') or '').strip(),
+                'unit': (raw_item.get('unit') or '').strip(),
+                'child_bom_id': child_bom_id,
+                'child_bom_no': (child_node.get('bom_no') or '').strip(),
+                'required_qty': req_qty,
+            }
+        else:
+            entry['required_qty'] += req_qty
+
+    results = []
+    for mid, entry in grouped.items():
+        req_qty = _round(entry['required_qty'], 4)
+        already = _round(max(0.0, _num(existing_map.get(mid))), 4)
+        pushable = _round(max(0.0, req_qty - already), 4)
+        results.append({
+            **entry,
+            'required_qty': req_qty,
+            'already_child_qty': already,
+            'pushable_qty': pushable,
+        })
+    return results

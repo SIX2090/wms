@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import math
 from datetime import date, datetime
 
 from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
@@ -19,6 +20,7 @@ from services.work_order_service import (
     WORK_ORDER_SOURCE_LABELS,
     WORK_ORDER_STATUS_LABELS,
     build_work_order_material_snapshot,
+    collect_child_work_order_candidates,
     compute_sales_order_pushable_wo_lines,
     compute_work_order_progress,
     compute_work_order_pushable_issue_lines,
@@ -40,6 +42,7 @@ class WorkOrderSaveRequest(BaseModel):
     model_config = ConfigDict(extra='ignore')
     material_id: PositiveInt
     bom_id: PositiveInt | None = None
+    parent_work_order_id: PositiveInt | None = None
     planned_quantity: float = Field(gt=0)
     issue_warehouse_id: PositiveInt
     receipt_warehouse_id: PositiveInt
@@ -47,6 +50,21 @@ class WorkOrderSaveRequest(BaseModel):
     planned_start_date: str | None = None
     planned_end_date: str | None = None
     remark: str | None = Field(default=None, max_length=500)
+
+
+class WorkOrderChildLine(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    material_id: PositiveInt
+    quantity: float = Field(gt=0)
+    bom_id: PositiveInt | None = None
+
+
+class WorkOrderCreateChildRequest(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    issue_warehouse_id: PositiveInt | None = None
+    receipt_warehouse_id: PositiveInt | None = None
+    remark: str = Field(default='', max_length=500)
+    items: list[WorkOrderChildLine] = Field(default_factory=list)
 
 
 class WorkOrderActionRequest(BaseModel):
@@ -161,11 +179,40 @@ def _load_active_bom_nodes():
 
 
 def _work_order_has_linked_docs(wo_id):
-    from app import InOrder, ProductionRequisition
+    from app import InOrder, ProductionRequisition, WorkOrder
     return (
         ProductionRequisition.query.filter_by(work_order_id=wo_id).first() is not None
         or InOrder.query.filter_by(source_work_order_id=wo_id).first() is not None
+        or WorkOrder.query.filter_by(parent_work_order_id=wo_id).first() is not None
     )
+
+
+class _SlicePagination:
+    """轻量列表分页适配器，兼容 _list_macros.pager 宏。"""
+
+    def __init__(self, page, per_page, total):
+        self.total = int(total or 0)
+        self.per_page = int(per_page or 20)
+        self.pages = max(1, int(math.ceil(self.total / self.per_page))) if self.total > 0 else 1
+        self.page = max(1, min(int(page or 1), self.pages))
+        self.has_prev = self.page > 1
+        self.has_next = self.page < self.pages
+        self.prev_num = self.page - 1 if self.has_prev else None
+        self.next_num = self.page + 1 if self.has_next else None
+
+    # no-test:reason=轻量分页适配器内部方法，能力由 work_order_list 分页测试覆盖
+    def iter_pages(self, left_edge=1, right_edge=1, left_current=2, right_current=2):
+        last = 0
+        for num in range(1, self.pages + 1):
+            if (
+                num <= left_edge
+                or (self.page - left_current <= num <= self.page + right_current)
+                or num > self.pages - right_edge
+            ):
+                if last + 1 != num:
+                    yield None
+                yield num
+                last = num
 
 
 def _excel_safe_text(value):
@@ -188,6 +235,7 @@ def _build_filtered_work_orders(args):
         joinedload(WorkOrder.material).joinedload(Material.unit),
         joinedload(WorkOrder.bom),
         joinedload(WorkOrder.source_sales_order),
+        joinedload(WorkOrder.parent_work_order),
         joinedload(WorkOrder.issue_warehouse),
         joinedload(WorkOrder.receipt_warehouse),
         joinedload(WorkOrder.department),
@@ -270,9 +318,18 @@ def register_work_order_routes(app):
             'completed': sum(1 for r in rows if r['order'].status in ('completed', 'closed')),
             'overdue': sum(1 for r in rows if r['progress']['is_overdue']),
         }
+        page = max(1, request.args.get('page', 1, type=int))
+        per_page = request.args.get('per_page', 20, type=int)
+        if per_page not in (20, 50, 100, 200):
+            per_page = 20
+        pagination = _SlicePagination(page, per_page, len(rows))
+        start_idx = (pagination.page - 1) * pagination.per_page
+        paged_rows = rows[start_idx:start_idx + pagination.per_page]
         return render_template(
             'work_order_list.html',
-            rows=rows,
+            rows=paged_rows,
+            pagination=pagination,
+            per_page=per_page,
             filters=filters,
             summary=summary,
             warehouses=get_active_warehouses(),
@@ -290,7 +347,7 @@ def register_work_order_routes(app):
         ws = wb.active
         ws.title = '生产工单'
         ws.append([
-            '工单号', '来源类型', '来源销售订单', '物料编码', '物料名称', '规格型号',
+            '工单号', '来源类型', '来源销售订单', '母工单号', '物料编码', '物料名称', '规格型号',
             '单位', 'BOM编号', '计划数量', '已完工数量', '待完工数量', '完工率(%)',
             '发料齐套率(%)', '发料仓库', '入库仓库', '生产部门',
             '计划开工日期', '计划完工日期', '是否逾期', '状态', '备注',
@@ -304,6 +361,7 @@ def register_work_order_routes(app):
                 _excel_safe_text(wo.work_order_no),
                 WORK_ORDER_SOURCE_LABELS.get(wo.source_type or 'manual', wo.source_type or ''),
                 _excel_safe_text(wo.source_sales_order.order_no if wo.source_sales_order else ''),
+                _excel_safe_text(wo.parent_work_order.work_order_no if wo.parent_work_order else ''),
                 _excel_safe_text(mat.code if mat else ''),
                 _excel_safe_text(mat.name if mat else ''),
                 _excel_safe_text(mat.spec if mat else ''),
@@ -403,11 +461,18 @@ def register_work_order_routes(app):
             if not dept or dept.status != 'active':
                 return api_error('所选生产部门不存在或已停用', 400)
 
+        parent_wo = None
+        if req.parent_work_order_id is not None:
+            parent_wo = db.session.get(WorkOrder, req.parent_work_order_id)
+            if not parent_wo:
+                return api_error('指定的母工单不存在', 400)
+
         try:
             wo_no = generate_order_no('WO')
             wo = WorkOrder(
                 work_order_no=wo_no,
-                source_type='manual',
+                source_type='parent_wo' if parent_wo else 'manual',
+                parent_work_order_id=parent_wo.id if parent_wo else None,
                 material_id=material.id,
                 bom_id=bom.id if bom else None,
                 planned_quantity=round(float(req.planned_quantity), 4),
@@ -445,7 +510,7 @@ def register_work_order_routes(app):
     @require_role('warehouse', 'production', 'finance', 'sales')
     @login_required
     def work_order_detail(id):
-        from sqlalchemy.orm import joinedload
+        from sqlalchemy.orm import joinedload, selectinload
         from app import (BOM, Department, InOrder, Material, ProductionRequisition,
                          Warehouse, WorkOrder, WorkOrderMaterial, get_active_warehouses)
 
@@ -453,6 +518,8 @@ def register_work_order_routes(app):
             joinedload(WorkOrder.material).joinedload(Material.unit),
             joinedload(WorkOrder.bom),
             joinedload(WorkOrder.source_sales_order),
+            joinedload(WorkOrder.parent_work_order),
+            selectinload(WorkOrder.child_work_orders).joinedload(WorkOrder.material).joinedload(Material.unit),
             joinedload(WorkOrder.issue_warehouse),
             joinedload(WorkOrder.receipt_warehouse),
             joinedload(WorkOrder.department),
@@ -461,6 +528,7 @@ def register_work_order_routes(app):
             joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
         ).get_or_404(id)
 
+        bom_nodes = None
         bom_warning = ''
         if wo.status == 'draft':
             preview_lines = []
@@ -577,7 +645,23 @@ def register_work_order_routes(app):
             boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
         warehouses = get_active_warehouses()
         departments = Department.query.filter(Department.status == 'active').order_by(Department.name.asc()).all()
-        has_linked = bool(linked_requisitions or linked_in_orders)
+        child_work_orders = sorted(list(wo.child_work_orders or ()), key=lambda c: c.id, reverse=True)
+        has_linked = bool(linked_requisitions or linked_in_orders or child_work_orders)
+
+        child_wo_candidates = []
+        if wo.status in ('released', 'in_progress') and wo.bom_id:
+            if bom_nodes is None:
+                bom_nodes, _ = _load_active_bom_nodes()
+            existing_child_qty = {}
+            for cw in child_work_orders:
+                qty_used = float(cw.completed_quantity or 0) if cw.status == 'closed' else float(cw.planned_quantity or 0)
+                existing_child_qty[cw.material_id] = existing_child_qty.get(cw.material_id, 0.0) + qty_used
+            child_wo_candidates = collect_child_work_order_candidates(
+                wo.bom_id,
+                bom_nodes,
+                wo.planned_quantity,
+                existing_child_qty,
+            )
 
         return render_template(
             'work_order_detail.html',
@@ -587,6 +671,8 @@ def register_work_order_routes(app):
             bom_warning=bom_warning,
             linked_requisitions=linked_requisitions,
             linked_in_orders=linked_in_orders,
+            child_work_orders=child_work_orders,
+            child_wo_candidates=child_wo_candidates,
             has_linked_docs=has_linked,
             pushable_issue_lines=pushable_issue_lines,
             supplement_issue_lines=supplement_issue_lines,
@@ -600,6 +686,317 @@ def register_work_order_routes(app):
             status_label=work_order_status_label,
             source_label=WORK_ORDER_SOURCE_LABELS.get(wo.source_type or 'manual', wo.source_type or ''),
         )
+
+    @app.route('/work_order/<int:id>/print')
+    @require_role('warehouse', 'production', 'finance', 'sales')
+    @login_required
+    def work_order_print(id):
+        from sqlalchemy.orm import joinedload
+        from app import (
+            Material,
+            WorkOrder,
+            WorkOrderMaterial,
+            _fmt_date,
+            _render_generic_document_print,
+        )
+
+        wo = WorkOrder.query.options(
+            joinedload(WorkOrder.material).joinedload(Material.unit),
+            joinedload(WorkOrder.bom),
+            joinedload(WorkOrder.source_sales_order),
+            joinedload(WorkOrder.parent_work_order),
+            joinedload(WorkOrder.issue_warehouse),
+            joinedload(WorkOrder.receipt_warehouse),
+            joinedload(WorkOrder.department),
+            joinedload(WorkOrder.operator),
+            joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),
+            joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
+        ).get_or_404(id)
+
+        if wo.status == 'draft' and wo.bom_id:
+            bom_nodes, _ = _load_active_bom_nodes()
+            snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
+            raw_lines = [
+                {
+                    'material_code': r['material_code'],
+                    'material_name': r['material_name'],
+                    'spec': r['spec'],
+                    'unit': r['unit'],
+                    'per_unit_qty': r['per_unit_qty'],
+                    'scrap_rate': r['scrap_rate'],
+                    'planned_qty': r['planned_qty'],
+                    'issued_qty': 0.0,
+                    'returned_qty': 0.0,
+                }
+                for r in snap['lines']
+            ]
+        else:
+            raw_lines = []
+            for line in (wo.materials or ()):
+                mat = line.material
+                unit_name = line.unit.name if line.unit else (mat.unit.name if mat and mat.unit else '')
+                raw_lines.append({
+                    'material_code': mat.code if mat else '',
+                    'material_name': mat.name if mat else '',
+                    'spec': mat.spec if mat else '',
+                    'unit': unit_name,
+                    'per_unit_qty': float(line.per_unit_qty or 0),
+                    'scrap_rate': float(line.scrap_rate or 0),
+                    'planned_qty': float(line.planned_qty or 0),
+                    'issued_qty': float(line.issued_qty or 0),
+                    'returned_qty': float(line.returned_qty or 0),
+                })
+
+        progress = compute_work_order_progress(
+            wo.planned_quantity,
+            wo.completed_quantity,
+            raw_lines,
+            planned_end_date=wo.planned_end_date,
+            today=date.today(),
+            status=wo.status,
+        )
+        print_rows = []
+        distinct_units = set()
+        for ln in progress['lines']:
+            unit_txt = (ln.get('unit') or '').strip()
+            if unit_txt:
+                distinct_units.add(unit_txt)
+            pending_or_over = (
+                f'超领 {ln["over_issued_qty"]:.2f}' if ln['over_issued_qty'] > 0
+                else f'{ln["remaining_to_issue"]:.2f}'
+            )
+            print_rows.append({
+                'code': ln.get('material_code', ''),
+                'name': ln.get('material_name', ''),
+                'spec': ln.get('spec', ''),
+                'unit': unit_txt,
+                'per_unit_qty': ln.get('per_unit_qty', 0),
+                'scrap_pct': f"{(ln.get('scrap_rate', 0) or 0) * 100:.1f}%",
+                'quantity': ln.get('planned_qty', 0),
+                'issued_qty': ln.get('issued_qty', 0),
+                'returned_qty': ln.get('returned_qty', 0),
+                'net_issued_qty': ln.get('net_issued_qty', 0),
+                'pending_or_over': pending_or_over,
+            })
+
+        source_text = WORK_ORDER_SOURCE_LABELS.get(wo.source_type or 'manual', wo.source_type or '')
+        if wo.source_sales_order:
+            source_text = f'{source_text}（{wo.source_sales_order.order_no}）'
+        elif wo.parent_work_order:
+            source_text = f'{source_text}（{wo.parent_work_order.work_order_no}）'
+
+        remark_parts = [r for r in [(wo.remark or '').strip()] if r]
+        if len(distinct_units) > 1:
+            remark_parts.append('提示：用料明细含多种计量单位，数量合计仅作行参考，请按行核对。')
+
+        fg = wo.material
+        fg_unit = fg.unit.name if fg and fg.unit else ''
+        fg_label = f'{fg.code if fg else "-"} {fg.name if fg else ""}'.strip()
+        if fg and fg.spec:
+            fg_label = f'{fg_label}（{fg.spec}）'
+
+        return _render_generic_document_print({
+            'title': '生产工单 / 领料对照单',
+            'subtitle': 'MANUFACTURING WORK ORDER',
+            'number_label': '工单号',
+            'number': wo.work_order_no,
+            'date_label': '计划完工',
+            'date': _fmt_date(wo.planned_end_date) or _fmt_date(wo.created_at),
+            'status': wo.status,
+            'status_label': work_order_status_label(wo.status),
+            'info': [
+                ('生产成品', fg_label),
+                ('计划/已完/待完', f'{progress["planned_quantity"]:g} / {progress["completed_quantity"]:g} / {progress["remaining_quantity"]:g} {fg_unit}'.strip()),
+                ('来源', source_text),
+                ('采用 BOM', wo.bom.bom_no if wo.bom else '未绑定 BOM'),
+                ('发料仓 → 入库仓', f'{wo.issue_warehouse.name if wo.issue_warehouse else "-"} → {wo.receipt_warehouse.name if wo.receipt_warehouse else "-"}'),
+                ('生产部门', wo.department.name if wo.department else '未指定'),
+                ('计划开工', _fmt_date(wo.planned_start_date) or '-'),
+                ('完工/齐套率', f'{progress["completion_rate"]}% / {progress["material_issue_rate"]}%'),
+                ('制单人', wo.operator.username if wo.operator else '-'),
+            ],
+            'remark': '；'.join(remark_parts),
+            'columns': [
+                ('code', '子件编码', ''),
+                ('name', '子件名称', ''),
+                ('spec', '规格', ''),
+                ('unit', '单位', 'center'),
+                ('per_unit_qty', '单套', 'right'),
+                ('scrap_pct', '损耗', 'center'),
+                ('quantity', '计划应领', 'right'),
+                ('issued_qty', '已领', 'right'),
+                ('returned_qty', '退料', 'right'),
+                ('net_issued_qty', '净领', 'right'),
+                ('pending_or_over', '待领/超领', 'right'),
+            ],
+            'rows': print_rows,
+            'total_amount': None,
+            'signatures': ['计划/制单', '生产领料', '仓库发料', '完工质检'],
+        })
+
+    @app.route('/work_order/<int:id>/create_child_work_order', methods=['POST'])
+    @require_role('warehouse', 'production')
+    @login_required
+    @web_document_command_idempotent
+    def create_child_work_order(id):
+        from pydantic import ValidationError
+        from sqlalchemy.orm import selectinload
+        from app import (
+            BOM,
+            Material,
+            Warehouse,
+            WorkOrder,
+            _acquire_order_write_lock,
+            api_error,
+            generate_order_no,
+            log_audit,
+            log_operation,
+        )
+
+        try:
+            req_payload = WorkOrderCreateChildRequest.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return api_error(f'参数校验失败: {exc.errors()[0].get("msg", "参数无效")}', 400)
+
+        wo = WorkOrder.query.options(
+            selectinload(WorkOrder.child_work_orders),
+        ).get_or_404(id)
+        if wo.status not in ('released', 'in_progress'):
+            return api_error('仅已下达或生产中的母工单允许下推半成品子工单', 400)
+        if not wo.bom_id:
+            return api_error('当前母工单未绑定 BOM，无可展开半成品子工单', 400)
+
+        wo, locked = _acquire_order_write_lock(
+            WorkOrder,
+            id,
+            ('released', 'in_progress'),
+            [selectinload(WorkOrder.child_work_orders)],
+        )
+        if not locked:
+            return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
+
+        issue_wh = db.session.get(Warehouse, req_payload.issue_warehouse_id or wo.issue_warehouse_id)
+        receipt_wh = db.session.get(Warehouse, req_payload.receipt_warehouse_id or wo.issue_warehouse_id)
+        if not issue_wh or issue_wh.status != 'active' or not receipt_wh or receipt_wh.status != 'active':
+            db.session.rollback()
+            return api_error('子工单发料或入库仓库不存在或已停用', 400)
+
+        bom_nodes, _ = _load_active_bom_nodes()
+        existing_child_qty = {}
+        for cw in (wo.child_work_orders or ()):
+            qty_used = float(cw.completed_quantity or 0) if cw.status == 'closed' else float(cw.planned_quantity or 0)
+            existing_child_qty[cw.material_id] = existing_child_qty.get(cw.material_id, 0.0) + qty_used
+
+        candidates = collect_child_work_order_candidates(
+            wo.bom_id,
+            bom_nodes,
+            wo.planned_quantity,
+            existing_child_qty,
+        )
+        cand_map = {c['material_id']: c for c in candidates}
+        if not cand_map:
+            db.session.rollback()
+            return api_error('母工单当前 BOM 一阶子件中不包含含子 BOM 的半成品', 400)
+
+        to_create = []
+        if req_payload.items:
+            merged = {}
+            bom_override = {}
+            for row in req_payload.items:
+                if row.material_id not in cand_map:
+                    db.session.rollback()
+                    return api_error('所选物料不属于当前母工单半成品候选列表', 400)
+                merged[row.material_id] = round(merged.get(row.material_id, 0.0) + float(row.quantity), 4)
+                if row.bom_id is not None:
+                    bom_override[row.material_id] = row.bom_id
+            for mid, qty in merged.items():
+                cand = cand_map[mid]
+                if qty > cand['pushable_qty'] + 1e-6:
+                    db.session.rollback()
+                    return api_error(
+                        f"半成品 {cand['material_code']} 下推数量({qty:g})超过剩余可建子工单量({cand['pushable_qty']:g})",
+                        400,
+                    )
+                to_create.append((mid, qty, bom_override.get(mid, cand['child_bom_id'])))
+        else:
+            for cand in candidates:
+                if cand['pushable_qty'] > 1e-6:
+                    to_create.append((cand['material_id'], cand['pushable_qty'], cand['child_bom_id']))
+            if not to_create:
+                db.session.rollback()
+                return api_error('母工单半成品已全部生成子工单，无剩余可下推数量', 400)
+
+        created = []
+        try:
+            for mid, qty, child_bom_id in to_create:
+                mat = db.session.get(Material, mid)
+                ok_in, msg_in = validate_work_order_draft_input(
+                    mat.status if mat else 'inactive',
+                    qty,
+                    True,
+                    True,
+                    planned_start_date=wo.planned_start_date,
+                    planned_end_date=wo.planned_end_date,
+                )
+                if not ok_in:
+                    db.session.rollback()
+                    return api_error(f"半成品 {mat.code if mat else mid}: {msg_in}", 400)
+                if child_bom_id is not None:
+                    cbom = db.session.get(BOM, child_bom_id)
+                    if not cbom or cbom.status != 'active' or (mat and (cbom.product_code or '').strip() != (mat.code or '').strip()):
+                        db.session.rollback()
+                        return api_error('半成品关联 BOM 已停用或成品编码不匹配', 400)
+                cwo_no = generate_order_no('WO')
+                cwo = WorkOrder(
+                    work_order_no=cwo_no,
+                    source_type='parent_wo',
+                    parent_work_order_id=wo.id,
+                    material_id=mat.id,
+                    bom_id=child_bom_id,
+                    planned_quantity=round(float(qty), 4),
+                    issue_warehouse_id=issue_wh.id,
+                    receipt_warehouse_id=receipt_wh.id,
+                    department_id=wo.department_id,
+                    planned_start_date=wo.planned_start_date,
+                    planned_end_date=wo.planned_end_date,
+                    status='draft',
+                    operator_id=current_user.id,
+                    remark=((req_payload.remark or '').strip() or f'来源于母工单 {wo.work_order_no} 半成品子件')[:500],
+                )
+                db.session.add(cwo)
+                db.session.flush()
+                created.append({
+                    'id': cwo.id,
+                    'work_order_no': cwo_no,
+                    'material_code': mat.code,
+                    'quantity': cwo.planned_quantity,
+                    'detail_url': url_for('work_order_detail', id=cwo.id),
+                })
+
+            log_operation(
+                '母工单下推子工单',
+                f'母工单 {wo.work_order_no} 生成 {len(created)} 张半成品子工单草稿',
+                'work_order',
+                wo.id,
+            )
+            log_audit(
+                'create_child_work_order',
+                'work_order',
+                wo.id,
+                target_name=wo.work_order_no,
+                new_data={'child_work_orders': [c['work_order_no'] for c in created]},
+            )
+            resp_payload = {
+                'status': 'success',
+                'msg': f'已生成 {len(created)} 张半成品子工单草稿（{", ".join(c["work_order_no"] for c in created)}）',
+                'child_work_orders': created,
+            }
+            stage_document_response(resp_payload)
+            db.session.commit()
+            return jsonify(resp_payload)
+        except Exception as exc:
+            db.session.rollback()
+            return api_error(f'生成半成品子工单失败: {exc}', 500)
 
     @app.route('/work_order/<int:id>/update', methods=['POST'])
     @require_role('warehouse', 'production')

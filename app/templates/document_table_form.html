@@ -366,7 +366,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             {% if order_id %}<th style="width:150px;" data-column-key="counted_by">盘点人 / 时间<span class="col-resize"></span></th>{% endif %}
                             {% elif doc_type == 'bom' %}
                             <th style="width:100px;" data-column-key="usage">用量<span class="col-resize"></span></th>
-                            <th style="width:90px;" data-column-key="scrap_rate">损耗率<span class="col-resize"></span></th>
+                            <th style="width:90px;" data-column-key="scrap_rate" title="填小数（如 0.05）或百分数（如 5%）">损耗率<span class="col-resize"></span></th>
                             <th style="width:100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width:110px;" data-column-key="amount">成本<span class="col-resize"></span></th>
                             <th style="width:140px;" data-column-key="line_usage">用途<span class="col-resize"></span></th>
@@ -571,7 +571,7 @@ function rowCells(item) {
     } else if (docType === 'bom') {
         html += `
             <td class="num-col" data-column-key="usage"><input type="number" class="line-qty" min="0" step="0.01" ${readonlyAttr}></td>
-            <td class="num-col" data-column-key="scrap_rate"><input type="text" class="line-scrap-rate" placeholder="0 或 2%" ${readonlyAttr}></td>
+            <td class="num-col" data-column-key="scrap_rate"><input type="text" class="line-scrap-rate" placeholder="0.05 或 5%" title="支持小数（如 0.05）或百分数（如 5%），不支持纯数字 5" ${readonlyAttr}></td>
             <td class="num-col" data-column-key="price"><input type="number" class="line-price" min="0" step="0.01" ${readonlyAttr}></td>
             <td class="num-col" data-column-key="amount"><input type="text" class="line-amount" readonly></td>
             <td data-column-key="line_usage"><input type="text" class="line-usage" ${readonlyAttr}></td>
