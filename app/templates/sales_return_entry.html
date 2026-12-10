@@ -7,7 +7,7 @@
     <h2>{{ '编辑' if order else '新增' }}销售退货入库</h2>
     <div class="d-flex gap-2">
       {% if review is not defined %}<a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', review=1) }}">待核对的历史退货</a>{% endif %}
-      <a class="btn btn-outline-secondary" data-wms-back href="{{ url_for('in_order_list', type='sales_return') }}">退货单列表</a>
+      <a class="btn btn-outline-secondary" data-wms-back href="/in_order?type=sales_return">退货单列表</a>
     </div>
   </div>
   {% if review is defined %}

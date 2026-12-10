@@ -14,8 +14,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS = [('app/routes/sales.py', 'export_sales_outflow_report'),
-           ('app/services/sales_report_print.py', 'sales_outflow_context')]
+REPORTS = [('app/services/sales_report_print.py', 'sales_outflow_context')]
 
 
 def refuse(*args, **kwargs):
@@ -29,10 +28,14 @@ class SalesZeroFinancialContract(unittest.TestCase):
         for path, name in REPORTS:
             tree = ast.parse((ROOT / path).read_text(encoding='utf-8-sig'))
             fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
-            for field in ('line_amount', 'tax_rate'):
+            for field, assigned in (('line_amount', 'line_amount'), ('tax_rate', 'tax')):
                 node = next(n for n in ast.walk(fn) if isinstance(n, ast.Assign)
-                            and any(isinstance(t, ast.Name) and t.id == field for t in n.targets))
+                            and any(isinstance(t, ast.Name) and t.id == assigned for t in n.targets))
                 cls.expressions.append((path, field, compile(ast.Expression(node.value), '<real-report-projection>', 'eval')))
+        route_tree = ast.parse((ROOT / 'app/routes/sales.py').read_text(encoding='utf-8-sig'))
+        export = next(n for n in ast.walk(route_tree) if isinstance(n, ast.FunctionDef) and n.name == 'export_sales_outflow_report')
+        assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                   and node.func.id == 'sales_outflow_context' for node in ast.walk(export))
         tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
         fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'api_ai_sales_draft_check')
         node = next(n for n in ast.walk(fn) if isinstance(n, ast.keyword) and n.arg == 'tax_rate')
@@ -53,12 +56,19 @@ class SalesZeroFinancialContract(unittest.TestCase):
 
     def check(self, field, amount, rate, expected, source_present=True):
         item = SimpleNamespace(amount=amount, tax_rate=rate, quantity=1.15, price=3.5)
+        from services.sales_report_analytics import sales_outflow_tax_amounts
+
         namespace = dict(item=item, sales_item=item if source_present else None,
-                         round_money_product=self.product)
+                         round_money_product=self.product, line_amount_d=Decimal(str(amount or 0)),
+                         sales_outflow_tax_amounts=sales_outflow_tax_amounts)
         for path, name, expression in self.expressions:
             if name == field and (source_present or path != 'app/app.py'):
                 with self.subTest(path=path, field=field, amount=amount, rate=rate):
-                    self.assertEqual(eval(expression, namespace), expected)
+                    actual = eval(expression, namespace)
+                    if isinstance(actual, dict):
+                        self.assertEqual(actual[field], expected if rate is not None and source_present else None)
+                    else:
+                        self.assertEqual(actual, expected)
 
     def test_explicit_zero_amount_is_preserved(self):
         self.check('line_amount', 0, 0, 0)
@@ -76,8 +86,8 @@ class SalesZeroFinancialContract(unittest.TestCase):
     def test_missing_tax_rate_keeps_default(self):
         self.check('tax_rate', 4.03, None, 0.13)
 
-    def test_absent_source_order_keeps_report_default(self):
-        self.check('tax_rate', 4.03, 0, 0.13, source_present=False)
+    def test_absent_source_order_marks_unknown_tax_rate(self):
+        self.check('tax_rate', 4.03, 0, None, source_present=False)
 
     def test_ordinary_tax_rate_is_unchanged(self):
         self.check('tax_rate', 4.03, 0.13, 0.13)

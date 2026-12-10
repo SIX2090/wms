@@ -90,7 +90,7 @@ def main():
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
-                                                     'services.document_stock_audit')]
+                                                     'services.document_stock_audit','services.sales_returns')]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                      'source-function:' + filename + ':' + name, 'exec'), ns)
 
@@ -106,6 +106,15 @@ def main():
     if any(isinstance(node, ast.FunctionDef) and node.name == '_purchase_reservation_error'
            for node in ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig')).body):
         extract('app/app.py', '_purchase_reservation_error')
+    return_path = 'app/services/sales_returns.py'
+    return_tree = ast.parse((root / return_path).read_text(encoding='utf-8-sig'))
+    constants = [node for node in return_tree.body if isinstance(node, ast.Assign)
+                 and any(isinstance(target, ast.Name) and target.id in ('RETURN_KIND', 'SHIPMENT_KIND')
+                         for target in node.targets)]
+    assert len(constants) == 2
+    exec(compile(ast.Module(body=constants, type_ignores=[]), return_path, 'exec'), ns)
+    for name in ('returned_by_shipment', 'has_completed_shipment_return'):
+        extract(return_path, name)
     ns['allow_negative_location_stock'] = lambda: False
     for name in ('update_purchase_order_status', '_clean_int', 'log_operation', '_ledger_source_warehouse_getters',
                  '_ledger_source_warehouse_map', '_filter_txn_list_by_warehouse_scope',

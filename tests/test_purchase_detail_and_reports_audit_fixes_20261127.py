@@ -157,7 +157,7 @@ def test_p0_d1_r1_rbac_and_template_role_gating_ast():
     assert "{% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}" in in_html
     assert "{% if editable_pending %}" in in_html
     assert "{% if editable_pending %} editable-cell{% endif %}" in in_html
-    assert "editable: function() { return {{ (order.status == 'pending' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; }" in in_html
+    assert "editable: function() { return {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; }" in in_html
 
     out_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
     assert "{% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}" in out_html
