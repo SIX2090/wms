@@ -70,6 +70,7 @@
 | 采购申请 PurchaseRequest | pending / approved / rejected / completed | — | — | 有审批态 |
 | 采购订单 PurchaseOrder | pending / partial / completed | — | — | 行级 received_quantity 跟踪 |
 | 销售订单 SalesOrder | draft / confirmed | — | — | 另有 shipment_status：pending/partial/shipped |
+| 销售报价 SalesQuotation | draft / confirmed / superseded / converted | — | — | 确认后修订留版，可转一张销售订单草稿 |
 | 委外订单 Subcontract | pending / processing / completed | — | — | 发料/收料单为 pending/completed |
 
 > 本表的状态取值以 `app/models/documents.py` 为依据；反提交、删除等操作能力还须核对对应路由及测试（2026-10-21 修订）。模型或操作能力变更时同步回填，不能只凭列注释断言接口行为。
@@ -175,6 +176,7 @@
 
 ## 一、业务操作铁律（AI 行为边界）
 
+- 2026-12-10 使用人确认：新办销售退货须关联原已完成的销售出库明细和真实合同编号。原出库有销售订单来源时逐行保留。退货按实际收货仓过账，反提交按原退货仓冲回。历史缺来源或缺合同先按原凭证核对。报价和退货补发见[销售单据流程](docs/SALES_WORKFLOW.md)。
 - AI 处理中文仓库单据必须优先使用强 OCR/图像理解能力，尤其是生成入库草稿的送货单。
 - AI 可以创建和查看草稿，但提交/审核/完成/作废/删除必须保持人工操作，除非用户明确授权高风险操作。
 - 微信文字或截图发货通知（如"明天发鑫达 6204轴承 100套，M8螺母 500个"）属于供应商发货通知，必须生成入库送货/采购收货草稿，而非采购申请。
