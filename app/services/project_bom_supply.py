@@ -11,7 +11,7 @@ from models.inventory import StockTransaction
 from models.master_data import Contract
 from models.documents import ProjectBOMRevision
 from services.project_bom import latest_project_bom
-from services.purchase_fulfillment import remaining_confirmed_receipt
+from services.purchase_fulfillment import purchase_receipt_totals_in_warehouse, remaining_confirmed_receipt
 
 
 def project_work_order_contract(work_order):
@@ -105,7 +105,7 @@ def _project_request_lines(contract_id):
     ).filter(ProjectBOMRevision.contract_id == contract_id)
 
 
-def _purchase_coverage(contract_id, warehouse_id, required_date):
+def _purchase_coverage(contract_id, warehouse, required_date):
     from app import _purchase_completed_receipts_subquery
 
     requests = {line.id: line for line in _project_request_lines(contract_id).all()}
@@ -127,6 +127,10 @@ def _purchase_coverage(contract_id, warehouse_id, required_date):
             received[item_id] = quantity
             terminated[item_id] = ended or 0
 
+    warehouse_id = warehouse.id
+    same_warehouse_posted = purchase_receipt_totals_in_warehouse(
+        [line.id for line, _ in lines if line.confirmed_warehouse_id == warehouse_id], warehouse,
+    )
     converted = defaultdict(float)
     coverage = defaultdict(lambda: dict(unordered=0, inbound=0, other_supply=0, received=0))
     for line, order in lines:
@@ -141,7 +145,7 @@ def _purchase_coverage(contract_id, warehouse_id, required_date):
         arrival_date = line.confirmed_receipt_date
         eligible = (line.confirmed_warehouse_id == warehouse_id and order.supplier_id
                     and arrival_date and date.today() <= arrival_date <= required_date)
-        confirmed = remaining_confirmed_receipt(line, posted, outstanding) if eligible else 0
+        confirmed = remaining_confirmed_receipt(line, same_warehouse_posted.get(line.id, 0), outstanding) if eligible else 0
         covered['inbound'] += confirmed
         covered['other_supply'] += outstanding - confirmed
     for request in requests.values():
@@ -159,7 +163,7 @@ def calculate_project_shortages(revision, warehouse, required_date):
     from app import get_committed_quantities, get_warehouse_stock_quantities_for_materials
 
     balances = project_issue_quantities(revision)
-    coverage = _purchase_coverage(revision.contract_id, warehouse.id, required_date)
+    coverage = _purchase_coverage(revision.contract_id, warehouse, required_date)
     material_ids = balances.keys() | coverage.keys()
     stock = get_warehouse_stock_quantities_for_materials(warehouse, material_ids=material_ids)
     committed = get_committed_quantities(warehouse.id)

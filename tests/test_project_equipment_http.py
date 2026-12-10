@@ -60,6 +60,41 @@ def test_engineering_project_revision_request_and_requisition(engineering_case):
     assert review['status'] == 'success'
 
 
+def test_confirmed_engineering_supply_keeps_other_warehouse_receipts_separate(engineering_case):
+    client, (contract_id, _, warehouse_id, raw_id) = engineering_case
+    root = f'/contract/{contract_id}/project-bom'
+    version = _post(client, root+'/save', {'mode': 'replace', 'items': [{'code': 'RETRY', 'quantity': 20}]}, 'bom')
+    deadline = date.today()+timedelta(days=2)
+    purchase = _post(client, root+'/purchase-request', {
+        'revision_id': version['id'], 'warehouse_id': warehouse_id, 'expected_date': deadline.isoformat(),
+        'items': [{'material_id': raw_id, 'quantity': 10}],
+    }, 'req')
+    with w.app.app_context():
+        supplier = w.Supplier(code='ENG-OTHER-SUP', name='工程跨仓供应商')
+        other = w.Warehouse(code='ENG-OTHER', name='工程异仓', status='active')
+        w.db.session.add_all([supplier, other])
+        w.db.session.flush()
+        origin = w.db.session.get(w.PurchaseRequest, purchase['id']).items[0]
+        order = w.PurchaseOrder(order_no='ENG-OTHER-PO', status='partial', supplier_id=supplier.id)
+        w.db.session.add(order)
+        w.db.session.flush()
+        line = w.PurchaseOrderItem(purchase_order_id=order.id, purchase_request_item_id=origin.id,
+                                   material_id=raw_id, quantity=10, price=1, amount=10,
+                                   received_quantity=4, confirmed_warehouse_id=warehouse_id,
+                                   confirmed_receipt_date=deadline, confirmed_receipt_quantity=6)
+        receipt = w.InOrder(order_no='ENG-OTHER-IN', business_type='采购入库', status='completed',
+                            warehouse=other.name, supplier_id=supplier.id)
+        w.db.session.add_all([line, receipt])
+        w.db.session.flush()
+        w.db.session.add(w.InOrderItem(in_order_id=receipt.id, material_id=raw_id, quantity=4, price=1,
+                                        amount=4, source_purchase_order_item_id=line.id))
+        w.db.session.commit()
+    result = client.get(root+f'/shortage?warehouse_id={warehouse_id}&expected_date={deadline}')
+    assert result.status_code == 200, result.json
+    row = result.json['rows'][0]
+    assert (row['received'], row['inbound'], row['other_supply'], row['stock']) == (4, 6, 0, 0)
+
+
 def _sales_fixture(keys, quantities):
     contract_id, customer_id, warehouse_id, material_id = keys
     with w.app.app_context():
