@@ -51,7 +51,7 @@ class Lookup:
 
 def setup(fail_business):
     session = SyntheticSession(fail_business)
-    order = types.SimpleNamespace(status='pending')
+    order = types.SimpleNamespace(status='pending', business_type='采购入库')
     item = types.SimpleNamespace(in_order_id=1, material=types.SimpleNamespace(name='synthetic'),
                                  source_purchase_order_item=None)
     namespace = {

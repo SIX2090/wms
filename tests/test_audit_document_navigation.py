@@ -41,7 +41,7 @@ def assert_destination(actual, expected, embedded=False):
 def test_order_entry_return_keeps_business(menu_documents, kind, business, add_url, list_url):
     clients, _ = menu_documents
     client = clients()
-    page = soup(client.get(add_url))
+    page = soup(client.get(add_url, follow_redirects=True))
     back = page.select_one('a[data-wms-back]')
     assert back, business
     assert_destination(back['href'], list_url)
@@ -54,6 +54,13 @@ def test_order_entry_continue_keeps_business(menu_documents, kind, business, add
     clients, _ = menu_documents
     client = clients()
     entry = client.get(add_url)
+    if business == '销售退货入库':
+        assert entry.status_code == 302
+        assert_destination(entry.location, '/sales/returns/new')
+        dedicated = soup(client.get(entry.location))
+        assert business in dedicated.title.text
+        assert '查找已完成销售出库' in dedicated.get_text()
+        return
     if kind == 'in_order':
         return_add = in_order_add_data(entry.text)['returnAddUrl']
     else:

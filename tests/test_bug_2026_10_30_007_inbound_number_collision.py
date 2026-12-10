@@ -68,7 +68,20 @@ def test_new_same_number_cannot_overwrite_draft(case, kind, prefix, transport):
     else:
         data['items_json'] = json.dumps(data.pop('items'))
         response = document_post(client,'/in_order/add', data=data)
+    if kind == '销售退货入库':
+        assert response.status_code == 409 and '销售出库' in response.json['msg']
+        shipment = wms.OutOrder(order_no='OU-COLLISION', business_type='销售出库',
+                               status='completed', warehouse=warehouses[0].name,
+                               customer=case[3].name, contract_no='COL-CONTRACT')
+        source = wms.OutOrderItem(out_order=shipment, material_id=material.id,
+                                  quantity=7, price=3, amount=21, contract_no='COL-CONTRACT')
+        db.session.add(source)
+        db.session.commit()
+        response = client.post('/sales/returns/new', json={'shipment_id': shipment.id,
+            'warehouse_id': warehouses[1].id, 'date': datetime.today().date().isoformat(),
+            'items': [{'source_id': source.id, 'quantity': 7}]})
     assert response.status_code == 200, response.get_json()
+    assert response.get_json()['order_no'].startswith(prefix + datetime.now().strftime('%y%m'))
     assert response.get_json()['order_no'] != number
     assert response.get_json()['id'] != before[0]
     db.session.expire_all()
@@ -86,6 +99,9 @@ def test_new_same_number_cannot_overwrite_draft(case, kind, prefix, transport):
 def test_missing_number_uses_business_prefix(case, kind, prefix):
     response = document_post(case[0],'/in_order/add', json=_payload(case, kind, ''))
     body = response.get_json()
+    if kind == '销售退货入库':
+        assert response.status_code == 409 and '销售出库' in body['msg']
+        return  # The source-linked SR prefix is exercised by the collision and shared-prefix tests.
     assert body['status'] == 'success', body
     assert body['order_no'].startswith(prefix + datetime.now().strftime('%y%m'))
 

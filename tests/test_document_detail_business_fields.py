@@ -75,10 +75,9 @@ def test_sales_return_detail_uses_customer_and_actual_sales_sources(sales_docume
     if mode=='multiple':assert f'/sales/{ids["second"]}' in html and 'SOURCE-SALE-B' in html
     if mode=='historical':assert 'HISTORIC-SALE' in information
     if status=='pending':
-        form=html[html.index('id="editHeaderForm"'):html.index('</form>',html.index('id="editHeaderForm"'))]
-        assert re.search(r'<option[^>]*value="销售退货入库"[^>]*selected',form)
-        assert 'name="customer_id"' in form
-        assert re.search(r'href="/in_order/add\?type=sales_return(?:&amp;|&)',html)
+        assert 'id="editHeaderForm"' not in html
+        edit = client.get(f'/in_order/add?type=sales_return&order_id={oid}')
+        assert edit.status_code == 302 and '/sales/returns/new' in edit.location
     with w.app.app_context():assert w.StockTransaction.query.count()==0 and w.Material.query.one().stock==0
 
 
@@ -154,18 +153,21 @@ def test_box_column_absent_on_unlinked_sales_and_requisition(receipt_case):
         assert '箱体编号' not in [c['text'].strip() for c in material_table(html).headers]
 
 
-def test_sales_return_header_update_keeps_type_customer_sources_and_stock(sales_documents):
+def test_sales_return_legacy_header_update_preserves_signed_source(sales_documents):
     client,ids=sales_documents;oid=sales_return(ids,mode='multiple')
+    with w.app.app_context():
+        before = w.db.session.get(w.InOrder, oid)
+        before_fields = before.contract_no, before.project_name, before.remark
     response=client.post(f'/in_order/{oid}/update',json=dict(date=date.today().isoformat(),
         business_type='销售退货入库',customer_id=ids['customer'],warehouse_id=ids['warehouse'],
         contract_no='RETURN-C',project_name='退货工程',remark='修改备注'),
         headers={'X-WMS-Document-Revision':revision(client,f'/in_order/{oid}')})
-    assert response.status_code==200 and response.json['status']=='success',response.json
+    assert response.status_code==409 and '原出库' in response.json['msg'],response.json
     with w.app.app_context():
         order=w.db.session.get(w.InOrder,oid)
         assert (order.business_type,order.customer_id,order.supplier_id)==('销售退货入库',ids['customer'],None)
         assert [i.source_sales_order_item_id for i in order.items]==[ids['a'],ids['c']]
-        assert (order.contract_no,order.project_name)==('RETURN-C','退货工程')
+        assert (order.contract_no,order.project_name,order.remark)==before_fields
         assert w.StockTransaction.query.count()==0 and w.Material.query.one().stock==0
 
 

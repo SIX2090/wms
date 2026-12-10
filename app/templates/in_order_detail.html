@@ -349,7 +349,7 @@
                 <div class="small">
                   原销售出库
                   {% for link in (return_shipment_lines|default({})).values()|unique(attribute='source_document_id') %}
-                  <a href="{{ url_for('out_order_detail', id=link.source_document_id) }}">{{ link.source_document_no }}</a>
+                  <a href="{{ url_for('out_order_detail', id=link.source_document_id) }}" target="_blank" rel="noopener">{{ link.source_document_no }}</a>
                   {% else %}<span class="text-warning">来源待核</span>{% endfor %}
                 </div>
                 {% endif %}

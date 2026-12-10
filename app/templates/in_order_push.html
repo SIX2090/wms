@@ -187,6 +187,9 @@
             const items = [];
             for (const check of visibleChecks) {
                 const qtyInput = check.closest('tr').querySelector('.line-quantity');
+                {% if is_exchange %}
+                const replacement = check.closest('tr').querySelector('.replacement-code');
+                {% endif %}
                 const rawVal = qtyInput ? String(qtyInput.value || '').trim() : '';
                 const qty = Number(rawVal);
                 const maxQty = qtyInput && qtyInput.max !== '' && qtyInput.max != null ? Number(qtyInput.max) : NaN;
@@ -206,9 +209,9 @@
                 }
                 items.push({
                     source_item_id: Number(check.dataset.itemId),
-                    ...(check.closest('tr').querySelector('.replacement-code') ? {
-                        replacement_code: check.closest('tr').querySelector('.replacement-code').value.trim()
-                    } : {}),
+                    {% if is_exchange %}
+                    replacement_code: replacement?.value.trim() || '',
+                    {% endif %}
                     quantity: rawVal
                 });
             }
@@ -218,10 +221,10 @@
                 department_id: document.getElementById('departmentId').value,
                 picker: document.getElementById('picker').value.trim(),
                 customer_id: document.getElementById('customerId').value,
-                ...(document.getElementById('exchangeWarehouse') ? {
-                    warehouse_id: document.getElementById('exchangeWarehouse').value,
-                    location: document.getElementById('exchangeLocation')?.value || ''
-                } : {}),
+                {% if is_exchange %}
+                warehouse_id: document.getElementById('exchangeWarehouse').value,
+                location: document.getElementById('exchangeLocation')?.value || '',
+                {% endif %}
                 reason: document.getElementById('reason').value.trim(),
                 items: items
             };

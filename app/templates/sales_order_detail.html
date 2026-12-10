@@ -208,11 +208,6 @@
     存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
   </div>
   {% endif %}
-  {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-  {% set availability_order = order %}
-  {% set availability_selection = order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
-  {% include 'sales_availability.html' %}
-  {% endif %}
   <div class="order-table-container">
     <div class="order-toolbar">
         <div class="table-header-custom">
@@ -287,6 +282,12 @@
       </table>
     </div>
   </div>
+
+  {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+  {% set availability_order = order %}
+  {% set availability_selection = order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+  {% include 'sales_availability.html' %}
+  {% endif %}
 
   <div class="card mt-3">
     <div class="card-header d-flex justify-content-between align-items-center">

@@ -89,6 +89,10 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
         functions += '\n' + function(source, 'bindInlineMaterialRow')
     registration = re.search(r'registerDetailRowActions\(\{[\s\S]*?\n    \}\);', source).group()
     scripts = env.from_string(functions + '\n' + registration).render(**context)
+    if business == '销售退货入库':
+        assert 'editable: function() { return false; }' in scripts
+        assert '原销售订单' in [cell['text'].strip() for cell in table.headers]
+        return
     original = next(row for row in table.rows if row['attrs'].get('data-id') == '9')
     payload = dict(page=page, business=business, customer=customer, layout=layout,
                    headers=table.headers, original=original, scripts=scripts)

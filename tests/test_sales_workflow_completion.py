@@ -256,6 +256,12 @@ def test_sales_return_and_quote_routes_with_component_database(monkeypatch):
         revision = URLSafeSerializer(component.secret_key, salt='sales-quote').dumps(
             [actor_id, quote.id, quote.items, day, day, quote.customer_id, quote.currency, quote.notes])
     path = f'/sales/quotes/{quote_id}/action'
+    denied = client.post(f'/sales/quotes/{quote_id}/save', json={'customer_id': party_id, 'date': day,
+        'valid_until': day, 'currency': 'CNY', 'revision': 'invalid',
+        'items': [{'code': 'M1', 'quantity': 9, 'price': 113, 'tax_rate': .13}]})
+    assert denied.status_code == 400 and '版本' in denied.json['msg']
+    denied = client.post(path, json={'action': 'confirm', 'revision': 'invalid'})
+    assert denied.status_code == 400 and '版本' in denied.json['msg']
     assert client.post(path, json={'action': 'confirm', 'revision': revision}).status_code == 200
     payload = {'action': 'convert', 'warehouse_id': warehouse_id}
     converted = client.post(path, json=payload)

@@ -329,6 +329,7 @@ function loadSelectable() {
                 : '<tr><td colspan="13" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
             document.getElementById('selectAll').checked = false;
             updateSummary();
+            if (!data.items.length) return;
             const stockCells = Array.from(body.querySelectorAll('[data-selection-stock]'));
             if (!stockCells.length) return;
             const ids = [...new Set(data.items.map(item => item.sales_order_id))];

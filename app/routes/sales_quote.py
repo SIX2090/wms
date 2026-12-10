@@ -59,7 +59,7 @@ def register_sales_quote_routes(app):
                                         Customer.name.icontains(search, autoescape=True),
                                         Customer.code.icontains(search, autoescape=True)))
         quotes = query.order_by(SalesQuotation.date.desc(), SalesQuotation.id.desc()).paginate(per_page=25, error_out=False)
-        return render_template('sales_quote.html', quotes=quotes, search=search, today=date.today())
+        return render_template('sales_quote_list.html', quotes=quotes, search=search, today=date.today())
 
     @app.route('/sales/quotes/new')
     @app.route('/sales/quotes/<int:id>')

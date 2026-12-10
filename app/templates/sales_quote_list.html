@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block title %}销售报价单{% endblock %}
+{% block extra_css %}<style>@media print { .quote-actions { display: none !important; } }</style>{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex justify-content-between mb-3"><h2>销售报价单</h2>{% if current_user.role in ['admin', 'warehouse', 'sales'] %}<a class="btn btn-primary" href="{{ url_for('sales_quote_detail') }}" target="_blank" rel="noopener">新建报价</a>{% endif %}</div>
+  <form method="get" class="d-flex gap-2 mb-3">
+    <input class="form-control w-auto" aria-label="报价单号或客户" name="search" value="{{ search }}" placeholder="报价单号或客户">
+    <button class="btn btn-outline-primary" type="submit">查询</button>
+  </form>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th>报价单号</th><th>客户</th><th>报价日期</th><th>有效期至</th><th>状态</th><th>销售订单</th></tr></thead>
+    <tbody>{% for entry in quotes.items %}<tr>
+      <td><a href="{{ url_for('sales_quote_detail', id=entry.id) }}" target="_blank" rel="noopener">{{ entry.quote_no }}</a></td><td>{{ entry.customer.name }}</td><td>{{ entry.date }}</td><td>{{ entry.valid_until }}</td>
+      <td>{{ '已过期' if entry.status in ['draft','confirmed'] and entry.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[entry.status] }}</td>
+      <td>{% if entry.sales_order %}<a href="{{ url_for('sales_order_detail', id=entry.sales_order_id) }}" target="_blank" rel="noopener">{{ entry.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
+    </tr>{% else %}<tr><td colspan="6">暂无报价单</td></tr>{% endfor %}</tbody></table></div>
+  {% for number in (quotes.prev_num if quotes.has_prev else none, quotes.next_num if quotes.has_next else none) if number %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('sales_quote_list', page=number, search=search) }}">{{ '上一页' if number < quotes.page else '下一页' }}</a>
+  {% endfor %}
+</div>
+{% endblock %}

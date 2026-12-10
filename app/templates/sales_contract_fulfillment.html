@@ -56,7 +56,7 @@
       {% for row in rows %}
       <tr id="contract-line-{{ row.line_id }}">
         {% for key, label in columns %}
-        <td>{% if key == 'order_no' %}<a href="{{ url_for('sales_order_detail', id=row.order_id) }}#sales-item-{{ row.line_id }}">{{ row[key] }}</a>{% else %}{{ row[key] if row[key] is not none else '—' }}{% endif %}</td>
+        <td>{% if key == 'order_no' %}<a href="{{ url_for('sales_order_detail', id=row.order_id) }}#sales-item-{{ row.line_id }}" target="_blank" rel="noopener">{{ row[key] }}</a>{% else %}{{ row[key] if row[key] is not none else '—' }}{% endif %}</td>
         {% endfor %}
         <td>
           {% for key, label, endpoint in references %}

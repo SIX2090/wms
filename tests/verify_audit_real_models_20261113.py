@@ -107,7 +107,7 @@ def main():
            for node in ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig')).body):
         extract('app/app.py', '_purchase_reservation_error')
     ns['allow_negative_location_stock'] = lambda: False
-    for name in ('update_purchase_order_status', 'log_operation', '_ledger_source_warehouse_getters',
+    for name in ('update_purchase_order_status', '_clean_int', 'log_operation', '_ledger_source_warehouse_getters',
                  '_ledger_source_warehouse_map', '_filter_txn_list_by_warehouse_scope',
                  '_warehouse_location_filter_values', 'get_warehouse_stock_quantities', '_warehouse_ledger_quantities',
                  '_opening_stock_negative_hint', '_opening_stock_line_transaction_ids',

@@ -109,6 +109,30 @@ def _return_payload(customer_id, warehouse_name, items, location=""):
     }
 
 
+
+def _completed_shipment(line, warehouse, *, customer="退货客户"):
+    shipment = app_module.OutOrder(order_no=f"OU-RET-{order_no_seq()}",
+        date=__import__("datetime").date.today(), business_type="销售出库", status="completed",
+        warehouse=warehouse.name, source_sales_order_id=line.sales_order_id if line else None,
+        customer=customer, contract_no="RETURN-CONTRACT")
+    db.session.add(shipment)
+    material_id = line.material_id if line else Material.query.one().id
+    row = app_module.OutOrderItem(out_order=shipment, material_id=material_id,
+        source_sales_order_item_id=line.id if line else None, quantity=line.shipped_quantity if line else 2,
+        price=2, amount=(line.shipped_quantity if line else 2) * 2, contract_no="RETURN-CONTRACT")
+    db.session.add(row)
+    db.session.commit()
+    return {"shipment_id": shipment.id, "warehouse_id": warehouse.id, "source_id": row.id}
+
+
+def _save_linked_return(client, source, quantity, location=""):
+    return client.post("/sales/returns/new", json={
+        "shipment_id": source["shipment_id"], "warehouse_id": source["warehouse_id"],
+        "location": location, "date": __import__("datetime").date.today().isoformat(),
+        "items": [{"source_id": source["source_id"], "quantity": quantity}],
+    })
+
+
 def _make_client(role="warehouse"):
     with app_module.app.app_context():
         if not User.query.filter_by(username=role).first():
@@ -195,11 +219,10 @@ def test_t1_three_ledgers_consistent():
         seed_data.update(material_id=seed["material"].id, wh_id=seed["wh"].id,
                          wh_name=seed["wh"].name, customer_id=seed["customer"].id,
                          si_id=items[0].id)
+        source = _completed_shipment(items[0], seed["wh"])
 
     client = _make_client()
-    payload = _return_payload(seed_data["customer_id"], seed_data["wh_name"],
-                              [("M-RETURN", 8, seed_data["si_id"])], location="RET-01")
-    resp = client.post("/in_order/add", json=payload)
+    resp = _save_linked_return(client, source, 8, location="RET-01")
     assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
     data = resp.get_json()
     assert data["status"] == "success", data
@@ -238,11 +261,10 @@ def test_t2_stock_txn_warehouse_id():
         seed_data.update(material_id=seed["material"].id, wh_id=seed["wh"].id,
                          wh_name=seed["wh"].name, customer_id=seed["customer"].id,
                          si_id=items[0].id)
+        source = _completed_shipment(items[0], seed["wh"])
 
     client = _make_client()
-    payload = _return_payload(seed_data["customer_id"], seed_data["wh_name"],
-                              [("M-RETURN", 5, seed_data["si_id"])])
-    resp = client.post("/in_order/add", json=payload)
+    resp = _save_linked_return(client, source, 5)
     order_id = resp.get_json()["id"]
     client.post(f"/in_order/{order_id}/complete")
 
@@ -265,15 +287,13 @@ def test_t3_over_return_rejected_on_complete():
         _, items = _make_sales_order(seed["material"], seed["wh"], [(5, 5)])
         seed_data.update(wh_name=seed["wh"].name, customer_id=seed["customer"].id,
                          si_id=items[0].id)
+        source = _completed_shipment(items[0], seed["wh"])
 
     client = _make_client()
-    payload = _return_payload(seed_data["customer_id"], seed_data["wh_name"],
-                              [("M-RETURN", 6, seed_data["si_id"])])
-    # 保存阶段就应拦截（validate_sales_return_quantity 行级校验）
-    resp = client.post("/in_order/add", json=payload)
+    resp = _save_linked_return(client, source, 6)
     data = resp.get_json()
     assert data["status"] == "error", "保存阶段必须拦超退"
-    assert "可退数量 5.00" in data.get("msg", ""), data
+    assert resp.status_code == 400 and "可退数量为 5" in data.get("msg", ""), data
 
 
 def test_t4_multi_row_independent():
@@ -321,11 +341,10 @@ def test_t6_duplicate_complete_idempotent():
         _, items = _make_sales_order(seed["material"], seed["wh"], [(3, 3)])
         seed_data.update(material_id=seed["material"].id, wh_name=seed["wh"].name,
                          customer_id=seed["customer"].id, si_id=items[0].id)
+        source = _completed_shipment(items[0], seed["wh"])
 
     client = _make_client()
-    payload = _return_payload(seed_data["customer_id"], seed_data["wh_name"],
-                              [("M-RETURN", 3, seed_data["si_id"])])
-    resp = client.post("/in_order/add", json=payload)
+    resp = _save_linked_return(client, source, 3)
     order_id = resp.get_json()["id"]
     r1 = client.post(f"/in_order/{order_id}/complete")
     assert r1.status_code == 200, r1.get_data(as_text=True)[:200]
@@ -338,40 +357,25 @@ def test_t6_duplicate_complete_idempotent():
         assert stock == 3, f"重复提交不得重复加库存，总账应为 3，实际 {stock}"
 
 
-def test_t7_return_without_source_allowed():
-    """T7：无来源行的历史退货允许保存（有来源才校验限额）——但必须选客户。"""
-    seed_data = {}
-    client = _make_client()
-
+def test_t7_new_return_without_source_rejected():
+    """仍拦截普通入库接口发起的无来源销售退货。"""
     with app_module.app.app_context():
         _reset_db()
         seed = _seed_base()
-        seed_data.update(customer_id=seed["customer"].id, wh_name=seed["wh"].name)
-
-    payload = _return_payload(seed_data["customer_id"], seed_data["wh_name"],
-                              [("M-RETURN", 2, None)])
-    resp = client.post("/in_order/add", json=payload)
-    data = resp.get_json()
-    assert data["status"] == "success", data
-    order_id = data["id"]
-
+        payload = _return_payload(seed["customer"].id, seed["wh"].name, [("M-RETURN", 2, None)])
+    response = _make_client().post("/in_order/add", json=payload)
+    assert response.status_code == 409 and "销售出库" in response.json["msg"], response.json
     with app_module.app.app_context():
-        order = db.session.get(app_module.InOrder, order_id)
-        assert order.business_type == "销售退货入库"
-        assert order.source_sales_order_id is None, "无来源行不得猜归属"
+        assert app_module.InOrder.query.count() == 0
 
 
-def test_t8_customer_required():
-    """T8：销售退货入库必须选择退货客户。"""
-    seed_data = {}
-    client = _make_client()
-
+def test_t8_original_customer_required():
+    """客户须由原出库单或其销售订单唯一确定。"""
     with app_module.app.app_context():
         _reset_db()
         seed = _seed_base()
-        seed_data.update(wh_name=seed["wh"].name)
-
-    payload = _return_payload(None, seed_data["wh_name"], [("M-RETURN", 2, None)])
-    resp = client.post("/in_order/add", json=payload)
-    data = resp.get_json()
-    assert data["status"] == "error" and "退货客户" in data.get("msg", ""), data
+        source = _completed_shipment(None, seed["wh"], customer="无匹配的历史客户")
+    response = _save_linked_return(_make_client(), source, 2)
+    assert response.status_code == 400 and "原出库客户" in response.json["msg"], response.json
+    with app_module.app.app_context():
+        assert app_module.InOrder.query.count() == 0

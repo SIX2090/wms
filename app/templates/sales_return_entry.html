@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% set uses_date_picker = true %}
 {% block title %}销售退货入库{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
@@ -6,21 +7,21 @@
     <h2>{{ '编辑' if order else '新增' }}销售退货入库</h2>
     <div class="d-flex gap-2">
       {% if review is not defined %}<a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', review=1) }}">待核对的历史退货</a>{% endif %}
-      <a class="btn btn-outline-secondary" href="{{ url_for('in_order_list', type='sales_return') }}">退货单列表</a>
+      <a class="btn btn-outline-secondary" data-wms-back href="{{ url_for('in_order_list', type='sales_return') }}">退货单列表</a>
     </div>
   </div>
   {% if review is defined %}
   <p>以下单据缺少可确认的原出库明细或合同编号，请按原始凭证核对。</p>
   <table class="table"><thead><tr><th>退货单号</th><th>日期</th><th>客户</th><th>状态</th></tr></thead><tbody>
-    {% for entry in review.items %}<tr><td><a href="{{ url_for('in_order_detail', id=entry.id) }}">{{ entry.order_no }}</a></td><td>{{ entry.date }}</td><td>{{ entry.customer.name if entry.customer else '-' }}</td><td>{{ '已完成' if entry.status == 'completed' else '草稿' }}</td></tr>
+    {% for entry in review.items %}<tr><td><a href="{{ url_for('in_order_detail', id=entry.id) }}" target="_blank" rel="noopener">{{ entry.order_no }}</a></td><td>{{ entry.date }}</td><td>{{ entry.customer.name if entry.customer else '-' }}</td><td>{{ '已完成' if entry.status == 'completed' else '草稿' }}</td></tr>
     {% else %}<tr><td colspan="4">无待核对退货单据</td></tr>{% endfor %}
   </tbody></table>
   {% for number in (review.prev_num if review.has_prev else none, review.next_num if review.has_next else none) if number %}
   <a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', review=1, page=number) }}">{{ '上一页' if number < review.page else '下一页' }}</a>
   {% endfor %}
   {% elif shipment %}
-  <p>原销售出库单 <a href="{{ url_for('out_order_detail', id=shipment.id) }}">{{ shipment.order_no }}</a> · {{ shipment.date }} · 发货仓 {{ shipment.warehouse }}</p>
-  <form id="sales-return-form" data-url="{{ url_for('save_sales_return') }}">
+  <p>原销售出库单 <a href="{{ url_for('out_order_detail', id=shipment.id) }}" target="_blank" rel="noopener">{{ shipment.order_no }}</a> · {{ shipment.date }} · 发货仓 {{ shipment.warehouse }}</p>
+  <form id="sales-return-form" data-url="{{ url_for('save_sales_return') }}" data-return-add="{{ url_for('sales_return_new') }}">
     <input type="hidden" name="shipment_id" value="{{ shipment.id }}">
     <input type="hidden" name="order_id" value="{{ order.id if order else '' }}">
     <input type="hidden" name="revision" value="{{ revision }}">
@@ -38,7 +39,7 @@
       <tbody>{% for row in rows %}<tr>
         <td>{{ row.source.material.code }} {{ row.source.material.name }}</td>
         <td>{{ row.customer.name if row.customer else '-' }}</td>
-        <td>{% if row.sales_line %}<a href="{{ url_for('sales_order_detail', id=row.sales_line.sales_order_id) }}">{{ row.sales_line.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
+        <td>{% if row.sales_line %}<a href="{{ url_for('sales_order_detail', id=row.sales_line.sales_order_id) }}" target="_blank" rel="noopener">{{ row.sales_line.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
         <td>{{ row.contract_no or '待核' }}</td><td>{{ row.project or '-' }}</td>
         <td>{{ row.source.quantity|quantity }}</td><td>{{ row.available|quantity }}</td>
         {% if show_price %}<td>{{ row.price if row.price is not none else '待核' }}</td><td>{{ (row.sales_line.tax_rate * 100)|round(2) ~ '%' if row.sales_line and row.sales_line.tax_rate is not none else '待核' }} / {{ (row.sales_line.sales_order.currency or '待核') if row.sales_line else '待核' }}</td>{% endif %}
@@ -47,6 +48,7 @@
     </table></div>
     <div class="text-danger mb-2" role="status" data-error></div>
     <button type="submit" class="btn btn-primary">保存退货草稿</button>
+    {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">保存并继续退货</button>{% endif %}
     <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
   </form>
   <script defer src="{{ url_for('static', filename='js/pages/sales-return.js') }}?v={{ static_asset_version('js/pages/sales-return.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
@@ -60,7 +62,7 @@
   </form>
   <div class="table-responsive"><table class="table">
     <thead><tr><th>原销售出库单</th><th>日期</th><th>客户</th><th>发货仓</th><th>合同编号</th><th>办理</th></tr></thead>
-    <tbody>{% for shipment in page.items %}<tr><td><a href="{{ url_for('out_order_detail', id=shipment.id) }}">{{ shipment.order_no }}</a></td><td>{{ shipment.date }}</td><td>{{ shipment.customer or '-' }}</td><td>{{ shipment.warehouse }}</td><td>{{ shipment.contract_no or '见明细' }}</td><td><a href="{{ url_for('sales_return_new', shipment_id=shipment.id, order_id=order.id if order else none) }}">选择退货明细</a></td></tr>
+    <tbody>{% for shipment in page.items %}<tr><td><a href="{{ url_for('out_order_detail', id=shipment.id) }}" target="_blank" rel="noopener">{{ shipment.order_no }}</a></td><td>{{ shipment.date }}</td><td>{{ shipment.customer or '-' }}</td><td>{{ shipment.warehouse }}</td><td>{{ shipment.contract_no or '见明细' }}</td><td><a href="{{ url_for('sales_return_new', shipment_id=shipment.id, order_id=order.id if order else none) }}">选择退货明细</a></td></tr>
     {% else %}<tr><td colspan="6">没有符合条件的已完成销售出库单</td></tr>{% endfor %}</tbody>
   </table></div>
   {% for number in (page.prev_num if page.has_prev else none, page.next_num if page.has_next else none) if number %}

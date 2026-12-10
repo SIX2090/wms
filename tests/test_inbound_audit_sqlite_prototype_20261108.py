@@ -64,6 +64,7 @@ def main():
         id: Mapped[int] = mapped_column(primary_key=True)
         status: Mapped[str] = mapped_column(String, nullable=False)
         total_amount: Mapped[int] = mapped_column(Integer, nullable=False)
+        business_type: Mapped[str] = mapped_column(String, default='采购入库')
         items = relationship('Item')
 
 

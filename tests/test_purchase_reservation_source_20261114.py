@@ -23,6 +23,7 @@ for name in ('is_purchase_in_order','should_block_purchase_over_receive','valida
              'is_warehouse_active','assert_warehouse_active','resolve_active_inventory_warehouse',
              'validate_inventory_warehouse','is_future_date','_locked_purchase_push_items','_create_in_order_from_purchase_order_core'):
     extract('app/app.py',name)
+extract('app/app.py','_clean_int')
 extract('app/utils.py','parse_float_value')
 extract('app/services/web_document_idempotency.py','stage_document_response')
 for name in ('delete_in_order_item','in_order_item_delete_alias','delete_in_order','batch_delete_in_order',

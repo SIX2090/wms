@@ -4,7 +4,7 @@
 {% block content %}
 <div class="container-fluid py-3">
   <h2>销售订单变更</h2>
-  <p><a href="{{ url_for('sales_order_detail', id=order.id) }}">{{ order.order_no }}</a> · {{ order.customer.name if order.customer else '' }}</p>
+  <p><a href="{{ url_for('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a> · {{ order.customer.name if order.customer else '' }}</p>
   {% if order.status == 'confirmed' and order.shipment_status not in ('shipped', 'closed') %}
   <p class="text-muted">已有出库草稿时，请先处理冲突单据。部分发货后改价，已发部分保留原订单行和单价，未发部分新增同合同明细行。</p>
   <form id="salesAmendment" data-url="{{ url_for('sales_order_amend', id=order.id) }}">

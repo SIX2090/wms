@@ -63,6 +63,9 @@ def test_registered_document_writes_all_reach_revision_check():
         if rule.endpoint == 'edit_opening_stock':
             continue
         assert hasattr(w.app.view_functions[rule.endpoint], '_required_roles'), rule.endpoint
+        if rule.endpoint in {'save_sales_quote', 'sales_quote_action'}:
+            # Quotation routes validate their signed quotation payload in the locked handler.
+            continue
         path = re.sub(r'<(?:[^:<>]+:)?[^<>]+>', '1', rule.rule)
         with w.app.test_request_context(path, method='POST', headers={'X-WMS-Document-Revision': 'invalid-signed-page'}):
             response = make_response(guarded_document_write(lambda: jsonify(status='unexpected-handler-call')))

@@ -100,6 +100,7 @@ def main():
                    'price': round_money(material.price), 'round_to_2_decimals': round_money,
                    'round_money_product': namespace['round_money_product']}
             line = evaluate(amount_expr[target], env)
+            env["target"] = types.SimpleNamespace(items=[types.SimpleNamespace(amount=line) for _ in selected])
             header = evaluate(total_expr, env)
             self.assertEqual(Decimal(str(line)) * 2, Decimal(str(header)),
                              '下推草稿的单头金额应等于已舍入明细金额之和')

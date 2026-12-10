@@ -5304,14 +5304,11 @@ def _numbering_existing_max(model, field_name, base):
 def _generate_order_no_locked(prefix):
     from flask import has_request_context, request
     from services.document_numbering import preview_document_number, reserve_document_number
-    from models import SalesQuotation
-
     base = prefix + datetime.now().strftime('%y%m')
     families = {
         'IN': ((InOrder, 'order_no'),), 'PI': ((InOrder, 'order_no'),),
         'OI': ((InOrder, 'order_no'),), 'OU': ((OutOrder, 'order_no'),),
         'SO': ((OutOrder, 'order_no'), (SalesOrder, 'order_no')),
-        'SQ': ((SalesQuotation, 'quote_no'),),
         'OO': ((OutOrder, 'order_no'),), 'CK': ((InventoryCheck, 'check_no'),),
         'CS': ((InventoryCheckScan, 'check_no'),),
         'SC': ((SubcontractOrder, 'order_no'),), 'SUB': ((SubcontractOrder, 'order_no'),),
@@ -5326,6 +5323,9 @@ def _generate_order_no_locked(prefix):
         'TF': ((TransferOrder, 'transfer_no'),), 'ADJ': ((AdjustmentOrder, 'adjustment_no'),),
         'QS': ((OpeningStockDoc, 'doc_no'),),
     }
+    if prefix == 'SQ':
+        from models import SalesQuotation
+        families[prefix] = ((SalesQuotation, 'quote_no'),)
     if prefix not in families:
         raise ValueError('不支持的单据编号前缀')
 

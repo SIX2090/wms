@@ -127,6 +127,7 @@ def main():
     assert all(not row[2] for row in session.execute(text('PRAGMA database_list')))
 
     root = Path(__file__).resolve().parents[1]
+    app_tree = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
     route_tree = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
     service_tree = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
     utils_tree = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
@@ -196,7 +197,7 @@ db.session.flush()
            '_product_header_project': lambda _business, _contract, project: project,
            '_parse_item_expiry_date': lambda _value: (None, ''),
            'resolve_product_receipt_materials': lambda items: items}
-    code = ast.fix_missing_locations(ast.Module(body=[find(route_tree, '_parse_item_batch_no'),
+    code = ast.fix_missing_locations(ast.Module(body=[find(app_tree, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
                                 RemoveImports().visit(find(route_tree, 'resolve_purchase_receipt_contract')),
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
                                 find(utils_tree, 'round_money_product'), find(service_tree, '_document_idempotent'),
