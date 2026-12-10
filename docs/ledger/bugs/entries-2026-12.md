@@ -802,3 +802,11 @@
 - 修复：① `app/android-native-wms/app/src/main/java/com/factory/wms/data/api/RetrofitClient.kt` 将 `setBaseUrl`/`setSession` 形参改回 `rawUrl`、局部变量用 `url` 接收规范化结果，恢复 `chain.proceed(guardRequest(request, session, apiRequest))` 形态（由 `guardRequest` 内部对 `apiRequest` 执行 `ensureAllowedTransport`），并扩展 `isPrivateOrLoopbackHost` 支持 `localhost.localdomain`/`ip6-localhost`/`ip6-loopback`；② `LanTransportSecurityTest.kt` 补充对应回环主机名断言；③ `.github/workflows/android-build.yml` 在 `unit-test` Job 补充 `if: failure()` 的 `Print failed unit test summary` 步骤（仅在失败时解析 `TEST-*.xml` 输出 `::error::` 注解）；④ 递增 Android `v3.9.94 (118)`（同步 `test_mobile_stock_ledger_page.py`）与后端 `v2026.12.179`。
 - 回归：本地通过 `scripts/lint_wms_rules.py`（0 违规）、全套 `RetrofitClient` 契约与基础设施测试（`test_android_offline_identity_model_20261109.py`、`verify_bug_2026_08_24_006_daily_report_session_race.py`、`verify_bug_2026_08_11_003_retrofit_client_hardening.py`、`test_mobile_stock_ledger_page.py`、`verify_bug_2026_09_14_033_android_unit_test_infra.py`、`test_bug_2026_09_04_003_fixed_debug_keystore.py`、`test_f4_4_ledger_split.py`、`test_bug_2026_12_10_006_direction_summary.py`）以及 R8 文件备份法回退验证（回退 `RetrofitClient.kt` 后 4 项契约失败、恢复后全绿）。
 - 生效确认：待确认（待推送目标 SHA 并验收 `Android APK Build`、`WMS CI`、`WMS AI Verification` 三工作流全部转绿）。
+
+### BUG-2026-12-10-009: 非标工单完工入库转销售出库后漏记原订单实发
+
+- 复现：审计 P0-01，关联工单完工入库 8 件，补客户后走旧产品入库转出库。隔离组件过账后成品库存减少 8，原销售订单行实发仍为 0。旧转换只写产品入库下推明细，没有写销售订单明细来源。
+- 修复：已关联销售行的工单完工入库引导至原销售订单明细或对应的待处理草稿。销售详情按来源入库、未发余量和实际发货仓推荐数量，联查相应完工单。沿原销售订单过账并回写实发，按行保留合同及工程。无法确定销售来源的工单入库提示核对。普通独立产品入库的已有转出流程继续有效。
+- 同类点已排查：产品入库详情、转出库、`copy_to_out` 别名、销售单笔和跨单下推，及在销售出库保存和完成时共用的余量校验。旧无销售行草稿被挡住，已完成的旧转换与当前明细有关而来源待核时阻止再次发货。旧出库可在原入库联查，存量生产单据由使用人确认后处置。
+- 回归：本地相关检查 249 项通过、1 项跳过，另有 6 个子测试通过。隔离组件实测分三批完工入库 2+5+3，按原销售行完成发货 6+4。反提交最后一批后，原销售行累计实发为 6，发货仓成品库存恢复为 4。另核对同物料不同行的工程归属、未明来源工单、历史草稿及重复发货保护。
+- 生效确认：待部署。生产需重启 WMS 服务生效，本批验收不执行生产重启或历史补账。

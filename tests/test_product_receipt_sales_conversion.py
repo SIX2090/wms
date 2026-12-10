@@ -1,4 +1,6 @@
 """Finished goods convert to a linked sales draft without changing stock."""
+from datetime import date
+
 import pytest
 import app as w
 
@@ -194,3 +196,140 @@ def test_direct_sales_draft_can_be_manually_completed_in_its_source_warehouse(pr
         assert sum(x.quantity for x in w.LocationInventory.query.filter_by(warehouse_id=first.id)) == 8
         assert sum(x.quantity for x in w.LocationInventory.query.filter_by(warehouse_id=second.id)) == 0
         assert sum(x.quantity for x in w.StockTransaction.query.all()) == 8
+
+
+@pytest.fixture
+def work_order_sales_receipt(product_sale_case):
+    client, receipt_id, _ = product_sale_case
+    with w.app.app_context():
+        receipt = w.db.session.get(w.InOrder, receipt_id)
+        material = w.Material.query.one()
+        warehouse = w.Warehouse.query.filter_by(code='FG-B').one()
+        sale = w.SalesOrder(order_no='FG-ORDER', date=date.today(), customer_id=receipt.customer_id,
+                            warehouse=warehouse.name, warehouse_id=warehouse.id,
+                            status='confirmed', shipment_status='pending')
+        w.db.session.add(sale)
+        w.db.session.flush()
+        # Same code for two projects. Only the explicitly linked line may be prefilled.
+        first = w.SalesOrderItem(sales_order_id=sale.id, material_id=material.id, quantity=5, price=5,
+                                 project_name='另一个工程')
+        line = w.SalesOrderItem(sales_order_id=sale.id, material_id=material.id, quantity=5, price=8,
+                                project_name='成品工程')
+        w.db.session.add_all([first, line])
+        w.db.session.flush()
+        work = w.WorkOrder(work_order_no='FG-WO', source_type='sales_order', source_sales_order_id=sale.id,
+                           source_sales_order_item_id=line.id, material_id=material.id, planned_quantity=5,
+                           completed_quantity=3, status='in_progress',
+                           issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id)
+        w.db.session.add(work)
+        w.db.session.flush()
+        receipt.source_work_order_id = work.id
+        receipt.work_order_in_kind = 'finished_goods'
+        receipt.customer_id = None
+        order_id, line_id, first_id = sale.id, line.id, first.id
+        w.db.session.commit()
+    return client, receipt_id, order_id, line_id, first_id
+
+
+def test_work_order_receipt_sales_url(work_order_sales_receipt):
+    client, receipt_id, order_id, line_id, first_id = work_order_sales_receipt
+    with w.app.app_context():
+        before = stocks()
+
+    result = convert(client, receipt_id)
+    assert result.status_code == 200 and result.json.get('redirect_url'), result.json
+    redirect_url = result.json['redirect_url']
+    for route in ('copy_to_out', 'convert_to_out_order'):
+        replay = client.post(f'/in_order/{receipt_id}/{route}', headers={
+            'X-WMS-Document-Revision': revision(client, f'/in_order/{receipt_id}'),
+        })
+        assert replay.json.get('redirect_url') == redirect_url
+    assert '到原销售订单发货' in client.get(f'/in_order/{receipt_id}').text
+    from bs4 import BeautifulSoup
+    response = client.get(redirect_url)
+    page = BeautifulSoup(response.text, 'html.parser')
+    assert page.select_one(f'[data-item-id="{line_id}"]').get('value') == '3.0'
+    assert page.select_one(f'[data-item-id="{first_id}"]').get('value') is None
+    assert page.select_one(f'a[href="/in_order/{receipt_id}"]')
+    with w.app.app_context():
+        assert w.OutOrder.query.count() == 0 and stocks() == before
+    draft = client.post(f'/sales/{order_id}/create_outbound', json={'items': [{'item_id': line_id, 'quantity': 3}]},
+                        headers={'X-WMS-Document-Revision': revision(client, f'/sales/{order_id}')})
+    assert draft.status_code == 200, draft.json
+    target_id = draft.json['id']
+    assert convert(client, receipt_id).json['redirect_url'] == f'/out_order/{target_id}'
+    finished = client.post(f'/out_order/{target_id}/complete', headers={
+        'X-WMS-Document-Revision': revision(client, f'/out_order/{target_id}'),
+    })
+    assert finished.status_code == 200, finished.json
+    with w.app.app_context():
+        assert w.db.session.get(w.OutOrder, target_id).items[0].project_name == '成品工程'
+        assert w.db.session.get(w.SalesOrderItem, line_id).shipped_quantity == 3
+        assert w.db.session.get(w.SalesOrderItem, first_id).shipped_quantity == 0
+        assert w.Material.query.one().stock == 8
+
+
+def test_resolve_work_order_receipt_sales_line(work_order_sales_receipt):
+    client, receipt_id, _, _, _ = work_order_sales_receipt
+    with w.app.app_context():
+        receipt = w.db.session.get(w.InOrder, receipt_id)
+        receipt.source_work_order.source_type = 'mrp'
+        receipt.source_work_order.source_sales_order_id = None
+        receipt.source_work_order.source_sales_order_item_id = None
+        w.db.session.commit()
+        before = stocks()
+    response = convert(client, receipt_id)
+    assert response.status_code == 409 and '来源待核对' in response.json['msg']
+    with w.app.app_context():
+        assert w.OutOrder.query.count() == 0 and stocks() == before
+
+
+@pytest.fixture
+def legacy_work_order_shipment(work_order_sales_receipt):
+    client, receipt_id, order_id, line_id, _ = work_order_sales_receipt
+    with w.app.app_context():
+        receipt = w.db.session.get(w.InOrder, receipt_id)
+        item = receipt.items[0]
+        legacy = w.OutOrder(order_no='FG-LEGACY', business_type='销售出库', status='pending',
+                            date=date.today(), warehouse=receipt.warehouse, location=receipt.location)
+        w.db.session.add(legacy)
+        w.db.session.flush()
+        legacy_row = w.OutOrderItem(out_order_id=legacy.id, material_id=item.material_id, quantity=item.quantity,
+                                    price=0, amount=0)
+        w.db.session.add(legacy_row)
+        w.db.session.flush()
+        w.db.session.add(w.DocumentPushLine(source_document_type='product_in_order', source_document_id=receipt_id,
+            source_document_no=receipt.order_no, source_item_id=item.id, target_document_type='sales_out',
+            target_document_id=legacy.id, target_document_no=legacy.order_no, target_item_id=legacy_row.id,
+            pushed_quantity=item.quantity, request_id='legacy-work-order', created_by=w.User.query.first().id))
+        legacy_id = legacy.id
+        w.db.session.commit()
+        before = stocks()
+    return client, legacy_id, order_id, line_id, before
+
+
+def test_check_work_order_receipt_outbound(legacy_work_order_shipment):
+    client, legacy_id, _, _, before = legacy_work_order_shipment
+    blocked = client.post(f'/out_order/{legacy_id}/complete', headers={
+        'X-WMS-Document-Revision': revision(client, f'/out_order/{legacy_id}'),
+    })
+    assert blocked.status_code == 400 and '销售来源行' in blocked.json['msg'], blocked.json
+    with w.app.app_context():
+        assert stocks() == before and w.db.session.get(w.OutOrder, legacy_id).status == 'pending'
+
+
+def test_find_unreconciled_work_order_shipment(legacy_work_order_shipment):
+    client, legacy_id, order_id, line_id, before = legacy_work_order_shipment
+    with w.app.app_context():
+        w.db.session.get(w.OutOrder, legacy_id).status = 'completed'
+        w.db.session.commit()
+    draft = client.post(f'/sales/{order_id}/create_outbound', json={'items': [{'item_id': line_id, 'quantity': 1}]},
+                        headers={'X-WMS-Document-Revision': revision(client, f'/sales/{order_id}')})
+    assert draft.status_code == 200, draft.json
+    draft_id = draft.json['id']
+    blocked = client.post(f'/out_order/{draft_id}/complete', headers={
+        'X-WMS-Document-Revision': revision(client, f'/out_order/{draft_id}'),
+    })
+    assert blocked.status_code == 400 and 'FG-LEGACY' in blocked.json['msg'], blocked.json
+    with w.app.app_context():
+        assert stocks() == before and w.db.session.get(w.SalesOrderItem, line_id).shipped_quantity == 0

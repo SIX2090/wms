@@ -40587,8 +40587,12 @@ def sales_outbound_remaining_check(outbound):
     if not outbound or not outbound.items:
         return True, ''
     from services.document_return_guard import is_detached_sales_copy
+    from services.work_order_sales import check_work_order_receipt_outbound, find_unreconciled_work_order_shipment
     if is_detached_sales_copy(outbound):
         return False, '历史销售复制草稿请从原销售订单重新下推'
+    receipt_error = check_work_order_receipt_outbound(outbound)
+    if receipt_error:
+        return False, receipt_error
     header_id = outbound.source_sales_order_id
     header_order = None
     if header_id:
@@ -40642,6 +40646,9 @@ def sales_outbound_remaining_check(outbound):
             if not source or source.material_id != item.material_id or (header_id and source.sales_order_id != header_id):
                 return False, '销售订单明细与当前物料或订单不匹配'
             requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
+    historical_outbound = find_unreconciled_work_order_shipment(list(requested))
+    if historical_outbound:
+        return False, f'历史出库单 {historical_outbound.order_no} 已出库，销售来源待核对，请先核对原订单发货记录'
     for sid, quantity in requested.items():
         source = sources[sid]
         if source.sales_order and source.sales_order.status == 'cancelled':
@@ -40856,6 +40863,7 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     db.session.flush()
     for item in remaining_items:
         remaining_quantity = selected_qty_by_item_id[item.id]
+        contract_id, contract_no, project_name = resolve_item_contract(order, source_purchase_order_item=item)
         db.session.add(OutOrderItem(
             out_order_id=outbound.id,
             material_id=item.material_id,
@@ -40863,6 +40871,9 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
             quantity=remaining_quantity,
             price=item.price,
             amount=round_money_product(remaining_quantity, item.price or 0),
+            contract_id=contract_id,
+            contract_no=contract_no,
+            project_name=project_name,
             remark=f'来源销售订单 {order.order_no}',
         ))
     db.session.flush()

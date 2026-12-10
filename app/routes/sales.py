@@ -472,7 +472,7 @@ def register_sales_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
                          STOCK_COMPARE_EPSILON, find_pending_sales_outbound_by_source_line,
-                         generate_order_no, log_operation, parse_float_value,
+                         generate_order_no, log_operation, parse_float_value, resolve_item_contract,
                          recalculate_order_total, round_to_2_decimals,
                          validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
@@ -593,6 +593,7 @@ def register_sales_routes(app):
             db.session.flush()
             for item, order, quantity in conversions:
                 price = round_to_2_decimals(item.price or 0)
+                contract_id, contract_no, project_name = resolve_item_contract(order, source_purchase_order_item=item)
                 db.session.add(OutOrderItem(
                     out_order_id=outbound.id,
                     material_id=item.material_id,
@@ -600,6 +601,9 @@ def register_sales_routes(app):
                     quantity=quantity,
                     price=price,
                     amount=round_money_product(quantity, price),
+                    contract_id=contract_id,
+                    contract_no=contract_no,
+                    project_name=project_name,
                     remark=f'来源销售订单 {order.order_no}',
                 ))
                 order.shipment_order_no = outbound.order_no
@@ -749,6 +753,7 @@ def register_sales_routes(app):
     @login_required
     def sales_order_detail(id):
         from datetime import date
+        from flask_login import current_user
         from sqlalchemy.orm import joinedload
         from app import (AfterSaleOutOrder, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
                          SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, WorkOrder, round_to_2_decimals,
@@ -836,8 +841,43 @@ def register_sales_routes(app):
             AfterSaleOutOrder.source_sales_order_id == order.id,
         ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.id.desc()).all()
         related_work_orders = WorkOrder.query.filter(
-            WorkOrder.source_sales_order_id == order.id,
+            db.or_(WorkOrder.source_sales_order_id == order.id,
+                   WorkOrder.source_sales_order_item_id.in_(item_ids)),
         ).order_by(WorkOrder.id.desc()).all()
+        finished_receipts_by_work_order = {}
+        work_order_ids = [work.id for work in related_work_orders if work.source_sales_order_item_id in item_ids]
+        if work_order_ids:
+            finished_receipts = InOrder.query.filter(
+                InOrder.source_work_order_id.in_(work_order_ids),
+                InOrder.business_type == '产品入库',
+            ).order_by(InOrder.date.desc(), InOrder.id.desc()).all()
+            for receipt in finished_receipts:
+                finished_receipts_by_work_order.setdefault(receipt.source_work_order_id, []).append(receipt)
+        receipt_handoff = None
+        receipt_id = request.args.get('from_product_receipt', type=int)
+        if receipt_id:
+            from app import validate_sales_warehouse
+            from services.work_order_sales import (
+                find_unreconciled_work_order_shipment,
+                resolve_work_order_receipt_sales_line,
+            )
+            receipt = db.session.get(InOrder, receipt_id)
+            line, _ = resolve_work_order_receipt_sales_line(receipt) if receipt else (None, '')
+            if line and line.sales_order_id == order.id and receipt.status == 'completed':
+                warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
+                conflict = find_unreconciled_work_order_shipment([line.id])
+                quantity = 0
+                if (current_user.role in ('admin', 'warehouse', 'sales') and warehouse and not conflict
+                        and order.status == 'confirmed' and order.shipment_status not in ('shipped', 'closed')
+                        and not pending_sales_outbound_orders):
+                    receipt_qty = sum(max(0, item.quantity or 0) for item in receipt.items
+                                      if item.material_id == line.material_id)
+                    quantity = round_to_2_decimals(min(receipt_qty, creatable_qty_by_item[line.id]))
+                    shortages = _sales_push_shortages(warehouse, {line.material_id: quantity}, exclude_order_ids=(order.id,))
+                    if shortages:
+                        quantity = max(0, min(quantity, shortages[0][2]))
+                receipt_handoff = dict(receipt=receipt, item_id=line.id, quantity=quantity, conflict=conflict,
+                                       warehouse=warehouse, warehouse_error=warehouse_error)
         from app import BOM
         active_boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.id.asc()).all()
         active_bom_by_code = {}
@@ -879,6 +919,8 @@ def register_sales_routes(app):
             creatable_qty_by_item=creatable_qty_by_item,
             related_after_sale_orders=related_after_sale_orders,
             related_work_orders=related_work_orders,
+            finished_receipts_by_work_order=finished_receipts_by_work_order,
+            receipt_handoff=receipt_handoff,
             pushable_wo_lines=pushable_wo_lines,
             today=date.today(),
             status_label=sales_status_label,

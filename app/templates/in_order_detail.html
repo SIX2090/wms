@@ -197,9 +197,15 @@
                     </ul>
                 </div>
                 {% elif order.business_type == '产品入库' %}
+                {% if finished_sales_url %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ finished_sales_url }}" target="_blank" rel="noopener">
+                    <i class="bi bi-arrow-right-circle"></i> 到原销售订单发货
+                </a>
+                {% elif not finished_sales_error %}
                 <button class="btn btn-sm btn-outline-primary" onclick="convertToOutOrder({{ order.id }})">
                     <i class="bi bi-arrow-right-circle"></i> 转为销售出库单
                 </button>
+                {% endif %}
                 {% endif %}
                 {% endif %}
                 <a class="btn btn-sm btn-outline-primary" href="{% if order.business_type == '其他入库' %}/other_in_order/add?{% elif order.business_type == '产品入库' %}/in_order/add?type=product&{% elif order.business_type == '销售退货入库' %}/in_order/add?type=sales_return&{% else %}/in_order/add?{% endif %}warehouse={{ (order.warehouse or '')|urlencode }}&contract_id={{ order.contract_id or '' }}&contract_no={{ (order.contract_no or '')|urlencode }}&project_name={{ (order.project_name or '')|urlencode }}&purpose={{ (order.purpose or '')|urlencode }}&supplier_id={{ order.supplier_id or '' }}&customer_id={{ order.customer_id or '' }}">
@@ -343,7 +349,20 @@
                     {% if source.id %}<a href="{{ url_for('sales_order_detail', id=source.id) }}" target="_blank" rel="noopener">{{ source.order_no }}</a>{% else %}{{ source.order_no }}{% endif %}{{ '、' if not loop.last else '' }}
                     {% else %}-{% endfor %}
                 </span></div>
-                {% elif order.business_type != '产品入库' %}
+                {% elif order.business_type == '产品入库' %}
+                {% if order.source_work_order %}
+                <div class="info-item"><span class="info-label">来源工单</span><span class="info-value">
+                    <a href="{{ url_for('work_order_detail', id=order.source_work_order.id) }}" target="_blank" rel="noopener">{{ order.source_work_order.work_order_no }}</a>
+                </span></div>
+                {% endif %}
+                {% if finished_sales_line or finished_sales_error %}
+                <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
+                    {% if finished_sales_line %}
+                    <a href="{{ url_for('sales_order_detail', id=finished_sales_line.sales_order_id, _anchor='sales-item-' ~ finished_sales_line.id) }}" target="_blank" rel="noopener">{{ finished_sales_line.sales_order.order_no }}</a>
+                    {% else %}{{ finished_sales_error }}{% endif %}
+                </span></div>
+                {% endif %}
+                {% else %}
                 <div class="info-item">
                     <span class="info-label">来源采购单</span>
                     <span class="info-value">
@@ -1534,6 +1553,10 @@ function convertToOutOrder(inOrderId) {
         WMS.api.postRaw('/in_order/' + inOrderId + '/convert_to_out_order')
         .then(function(res) {
             if (res.status === 'success') {
+                if (!res.out_order_id && res.redirect_url) {
+                    window.location.href = res.redirect_url;
+                    return;
+                }
                 var oid = res.out_order_id;
                 var url = '/out_order/' + oid;
                 var title = res.out_order_no ? ('销售出库单：' + res.out_order_no) : '销售出库单';

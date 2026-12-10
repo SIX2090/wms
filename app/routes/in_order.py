@@ -823,6 +823,12 @@ def register_in_order_routes(app):
             (is_reverted_draft or order.status == 'completed')
             and order.id in get_in_order_purchase_reservation_ids([order.id])
         )
+        from services.work_order_sales import resolve_work_order_receipt_sales_line, work_order_receipt_sales_url
+        sales_line, finished_sales_error = resolve_work_order_receipt_sales_line(order)
+        finished_sales_url = (
+            work_order_receipt_sales_url(order, sales_line)
+            if sales_line and order.status == 'completed' and current_user.role in ('admin', 'warehouse') else None
+        )
         return render_template(
             'in_order_detail.html',
             order=order,
@@ -835,6 +841,9 @@ def register_in_order_routes(app):
             product_allocations=(_in_order_push_quantities(order)
                                  if order.business_type == '产品入库' and order.status == 'completed' else {}),
             can_push=order.status == 'completed' and _in_order_push_source_type(order) is not None,
+            finished_sales_line=sales_line,
+            finished_sales_url=finished_sales_url,
+            finished_sales_error=finished_sales_error,
             customers=customers,
             warehouses=warehouses,
             warehouse_names=warehouse_names,
@@ -3486,6 +3495,16 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 return api_error('来源单状态已变化，请刷新产品入库单后重试')
             in_order = locked
+            if in_order.source_work_order_id:
+                from services.work_order_sales import resolve_work_order_receipt_sales_line, work_order_receipt_sales_url
+                sales_line, error = resolve_work_order_receipt_sales_line(in_order)
+                if error:
+                    db.session.rollback()
+                    return api_error(error, 409)
+                if sales_line:
+                    redirect_url = work_order_receipt_sales_url(in_order, sales_line)
+                    db.session.rollback()
+                    return jsonify(status='success', redirect_url=redirect_url, msg='请从原销售订单发货')
             # Serializing on the source also makes double clicks and two-account
             # retries open the existing target, without allocating another draft.
             links = DocumentPushLine.query.filter_by(source_document_type='product_in_order',
