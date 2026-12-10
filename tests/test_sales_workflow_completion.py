@@ -273,3 +273,38 @@ def test_sales_return_and_quote_routes_with_component_database(monkeypatch):
         assert quote.sales_order.total_amount == 1130
         assert quote.sales_order.status == 'draft'
         assert SalesOrder.query.count() == 2
+
+
+def test_sales_return_order_line():
+    from services.sales_returns import sales_return_order_line
+
+    shipment = Record(source_sales_order_id=4, purpose='')
+    row = Record(out_order=shipment, source_sales_order_item=None, source_sales_order_item_id=None, material_id=7)
+    with pytest.raises(ValueError, match='原出库缺少可核对的销售订单明细'):
+        sales_return_order_line(row)
+    row.source_sales_order_item_id = 3
+    row.source_sales_order_item = Record(id=3, sales_order=Record(id=5), material_id=7)
+    with pytest.raises(ValueError, match='归属不一致'):
+        sales_return_order_line(row)
+    row.source_sales_order_item.sales_order.id = 4
+    assert sales_return_order_line(row).id == 3
+    row.source_sales_order_item_id = row.source_sales_order_item = shipment.source_sales_order_id = None
+    assert sales_return_order_line(row) is None
+
+
+def test_summarize_contract_movements():
+    from services.reconciliation_reports import summarize_contract_movements
+
+    rows = [
+        {'line_kind': 'in', 'unit': '件', 'quantity': 6, 'amount': 678, 'currency': 'CNY'},
+        {'line_kind': 'return', 'unit': '件', 'quantity': -2, 'amount': -226, 'currency': 'CNY'},
+        {'line_kind': 'in', 'unit': '箱', 'quantity': 1, 'amount': 100, 'currency': 'USD'},
+        {'line_kind': 'in', 'unit': '件', 'quantity': 1, 'amount': 30, 'currency': '待核'},
+    ]
+    summary = summarize_contract_movements(rows, True)
+    assert summary['currency_totals'] == [{'currency': 'CNY', 'amount': 452}, {'currency': 'USD', 'amount': 100}]
+    assert summary['unit_totals'] == [{'unit': '件', 'quantity': 5}, {'unit': '箱', 'quantity': 1}]
+    assert '实退（冲减） -2 件' in summary['breakdown_text']
+    assert '存在币别待核明细' in summary['breakdown_text']
+    masked = summarize_contract_movements(rows, False)
+    assert 'currency_totals' not in masked and '226' not in masked['breakdown_text']

@@ -1056,21 +1056,52 @@ def sales_trend_context():
 def sales_execution_context():
     from sqlalchemy.orm import selectinload
     from app import (
-        Customer, InOrder, InOrderItem, SalesOrder, Warehouse,
+        Customer, InOrder, InOrderItem, SalesOrder, Warehouse, db,
         _sales_report_filters_context, _sales_report_orders,
         round_to_2_decimals, sales_status_label,
     )
     from services.sales_report_analytics import (
         compute_sales_execution_metrics, filter_sales_items_by_material_keyword,
     )
+    from services.sales_fulfillment import contract_fulfillment_rows
     filters = _sales_report_filters_context()
     material_keyword = (filters.get('material_code') or '').strip()
     orders = _sales_report_orders()
+    contract = (request.args.get('contract_no') or '').strip()
+    line_view = bool(contract) or request.args.get('detail') == '1'
+    filters.update(contract_no=contract, detail='1' if line_view else '')
+    if line_view:
+        warehouse = db.session.get(Warehouse, filters['warehouse_id']) if filters.get('warehouse_id') else None
+        rows = []
+        if warehouse and orders:
+            by_id = {order.id: order for order in orders}
+            scoped = SalesOrder.query.filter(SalesOrder.id.in_(by_id))
+            for line in contract_fulfillment_rows(scoped, warehouse, contract=contract, material=material_keyword):
+                if contract and line['contract'].strip().casefold() != contract.casefold():
+                    continue
+                order = by_id[line['order_id']]
+                status = 'closed' if order.shipment_status == 'closed' else order.status
+                metrics = compute_sales_execution_metrics(
+                    status, line['ordered'], line['shipped'], line['ordered_amount'], line['shipped_amount'],
+                    line['returned'], line['returned_amount'],
+                )
+                references = line['references']
+                rows.append(dict(metrics, order=order, currency=line['currency'],
+                                 contract_no=line['contract'], project_name=line['project'],
+                                 line_id=line['line_id'], material=line['material'], unit=line['unit'],
+                                 delivery_date=line['delivery_date'], held=line['held'], review=line['review'],
+                                 quantity=line['ordered'], net_shipped_quantity=line['net'],
+                                 shipments=sorted(references.get('shipped', ())),
+                                 returns=sorted(references.get('returned', ())),
+                                 shipment_numbers='、'.join(number for _, number, _ in sorted(references.get('shipped', ()))),
+                                 return_numbers='、'.join(number for _, number, _ in sorted(references.get('returned', ())))))
+        return _sales_execution_payload(filters, rows, line_view=True)
     order_ids = [o.id for o in orders if o.id]
 
     # 批量聚合关联已完成销售退货（按行级来源归属销售订单，无行级来源则回退单头 source_sales_order_id）
     ret_qty_by_so = {}
     ret_amt_by_so = {}
+    return_review = set()
     if order_ids:
         so_item_to_so = {}
         matched_so_item_ids = set()
@@ -1093,31 +1124,30 @@ def sales_execution_context():
                 ) if matched_so_item_ids else False,
             ),
         ).all()
-        for r_ord in ret_orders:
-            for item in (r_ord.items or ()):
-                so_id = None
-                if getattr(item, 'source_sales_order_item_id', None) in so_item_to_so:
-                    so_id = so_item_to_so[item.source_sales_order_item_id]
-                elif not getattr(item, 'source_sales_order_item_id', None) and getattr(r_ord, 'source_sales_order_id', None) in order_ids:
-                    if material_keyword and not filter_sales_items_by_material_keyword([item], material_keyword):
-                        continue
-                    so_id = r_ord.source_sales_order_id
-                if so_id is not None:
-                    ret_qty_by_so[so_id] = ret_qty_by_so.get(so_id, 0.0) + float(item.quantity or 0)
-                    r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
-                    ret_amt_by_so[so_id] = ret_amt_by_so.get(so_id, 0.0) + r_amt
+        from services.sales_returns import statement_return_links, statement_return_source
+
+        items = [item for order in ret_orders for item in order.items if item.source_sales_order_item_id in so_item_to_so]
+        links = statement_return_links(items)
+        for item in items:
+            _, _, _, reason = statement_return_source(item, links.get((item.in_order_id, item.id), ()))
+            so_id = so_item_to_so[item.source_sales_order_item_id]
+            if reason:
+                return_review.add(so_id)
+                continue
+            ret_qty_by_so[so_id] = ret_qty_by_so.get(so_id, 0.0) + float(item.quantity or 0)
+            r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
+            ret_amt_by_so[so_id] = ret_amt_by_so.get(so_id, 0.0) + r_amt
 
     rows = []
-    currencies = set()
     for order in orders:
-        currencies.add((getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY')
         scoped_items = filter_sales_items_by_material_keyword(order.items, material_keyword)
         if material_keyword and not scoped_items:
             continue
         total_qty = sum((item.quantity or 0 for item in scoped_items))
         shipped_qty = sum((item.shipped_quantity or 0 for item in scoped_items))
         if material_keyword:
-            amount = sum(float(item.tax_included_amount or item.amount or 0) for item in scoped_items)
+            amount = sum(float(item.tax_included_amount if item.tax_included_amount is not None
+                               else (item.amount or 0)) for item in scoped_items)
             shipped_amount = sum(round_money_product(item.shipped_quantity or 0, item.price or 0) for item in scoped_items)
         else:
             amount = float(order.total_amount or 0)
@@ -1131,21 +1161,44 @@ def sales_execution_context():
             returned_qty=ret_qty_by_so.get(order.id, 0.0),
             returned_amount=ret_amt_by_so.get(order.id, 0.0),
         )
-        rows.append({'order': order, **metrics})
+        currency = (order.currency or '').strip().upper()
+        review = [] if currency else ['币别待核']
+        if order.id in return_review:
+            review.append('退货来源待核')
+        rows.append(dict(metrics, order=order, currency=currency, contract_no=order.contract_no or '',
+                         project_name=order.project_name or '', review='；'.join(review)))
+    return _sales_execution_payload(filters, rows, line_view=False)
+
+
+def _sales_execution_payload(filters, rows, *, line_view):
+    """Reuse filtered execution rows across the screen, Excel and print."""
+    from app import Customer, Warehouse, sales_status_label
+
+    totals = _execution_amounts_by_currency(rows)
+    single = totals[0] if len(totals) == 1 and all(row['currency'] for row in rows) else {}
     return dict(
-        rows=rows,
-        filters=filters,
+        total_amount=single.get('amount'), shipped_amount=single.get('shipped_amount'),
+        remaining_amount=single.get('remaining_amount'), total_returned_amount=single.get('returned_amount'),
+        net_shipped_amount=single.get('net_shipped_amount'),
+        rows=rows, filters=filters, line_view=line_view, currency_totals=totals,
         customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(),
         warehouses=Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc()).all(),
-        status_label=sales_status_label,
-        total_orders=len(rows),
-        total_amount=round_to_2_decimals(sum((row['amount'] for row in rows))),
-        shipped_amount=round_to_2_decimals(sum((row['shipped_amount'] for row in rows))),
-        remaining_amount=round_to_2_decimals(sum((row['remaining_amount'] for row in rows))),
-        total_returned_amount=round_to_2_decimals(sum((row['returned_amount'] for row in rows))),
-        net_shipped_amount=round_to_2_decimals(sum((row['net_shipped_amount'] for row in rows))),
-        mixed_currencies=len(currencies) > 1,
+        status_label=sales_status_label, total_orders=len({row['order'].id for row in rows}),
+        mixed_currencies=len(totals) > 1,
     )
+
+
+def _execution_amounts_by_currency(rows):
+    fields = ('amount', 'shipped_amount', 'remaining_amount', 'returned_amount', 'net_shipped_amount')
+    groups = {}
+    for row in rows:
+        if row['currency']:
+            total = groups.setdefault(row['currency'], dict.fromkeys(fields, Decimal('0')))
+            for field in fields:
+                total[field] += Decimal(str(row[field]))
+    return [dict(currency=currency, **{field: float(amount) for field, amount in totals.items()})
+            for currency, totals in sorted(groups.items())]
+
 
 
 def sales_price_context():
@@ -1271,9 +1324,11 @@ def collect_sales_report_print(report_kind):
             order = original['order']
             row = {key: value for key, value in original.items() if key != 'order'}
             row.update(order_no=order.order_no, date=order.date, warehouse=order.warehouse or '',
-                customer=order.customer.name if order.customer else '-',
-                contract_no=order.contract_no or '', project_name=order.project_name or '',
-                status=sales_status_label(order.status))
+                customer=order.customer.name if order.customer else '-', status=sales_status_label(order.status))
+            row.setdefault('contract_no', order.contract_no or '')
+            row.setdefault('project_name', order.project_name or '')
+            if report_kind == 'execution' and not price_dimension_enabled():
+                row['execution_rate'] = row['quantity_execution_rate']
             if report_kind == 'reconciliation':
                 if row['amount_diff'] is None or row['quantity_diff'] is None:
                     row['result'] = '待人工核对'
@@ -1306,6 +1361,15 @@ def collect_sales_report_print(report_kind):
         scope_parts.append(f"日期：{context['period_start']}起（近{context['months_back']}个月筛选）")
     else:
         scope_parts.append(f"日期：{filters.get('date_start') or '不限'} 至 {filters.get('date_end') or '不限'}")
+    if report_kind == 'execution':
+        if filters.get('contract_no'):
+            scope_parts.append(f"合同：{filters['contract_no']}")
+        if price_dimension_enabled():
+            scope_parts.extend(
+                f"{total['currency']} 订单 {total['amount']:.2f} / 实发 {total['shipped_amount']:.2f} / "
+                f"待发 {total['remaining_amount']:.2f} / 实退 {total['returned_amount']:.2f} / 净发 {total['net_shipped_amount']:.2f}"
+                for total in context['currency_totals']
+            )
     if report_kind == 'outflow':
         scope_parts.append(f"同期退货量 {context['return_quantity']:g}，净出库量 {context['net_quantity']:g}")
         if price_dimension_enabled():

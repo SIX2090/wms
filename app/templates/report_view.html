@@ -341,6 +341,16 @@
             </div>
             {% endif %}
 
+            {% if report_type == 'customer_reconciliation' %}
+            <div class="col-md-2">
+                <label for="statementReview" class="form-label">对账范围</label>
+                <select id="statementReview" name="statement_review" class="form-select">
+                    <option value="">正常对账</option>
+                    <option value="period">合同期间发退货（实际仓）</option>
+                    <option value="1">退货来源待核</option>
+                </select>
+            </div>
+            {% endif %}
             {% if filters_config.customer %}
             {% set _is_cust_exact = report_type in ('in_detail', 'customer_reconciliation', 'return_quality_analysis') %}
             <div class="col-md-3">

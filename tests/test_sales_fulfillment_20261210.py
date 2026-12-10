@@ -38,6 +38,7 @@ def fulfillment_component(monkeypatch):
     login = LoginManager(app)
     login.user_loader(lambda identity: db.session.get(User, int(identity)))
     register_sales_fulfillment_routes(app)
+    app.add_url_rule('/report/view/<report_type>', 'report_view', lambda report_type: report_type)
     for endpoint in ('sales_order_detail', 'out_order_detail', 'in_order_detail', 'after_sale_out_detail'):
         app.add_url_rule(f'/{endpoint}/<int:id>', endpoint, lambda id: str(id))
 
@@ -226,3 +227,88 @@ def test_contract_fulfillment_rows(fulfillment_component):
         workbook.close()
     assert finance.get(path + '?format=xlsx').status_code == 400
     assert 'SO1' not in finance.get(path + '?warehouse_id=2').get_data(as_text=True)
+
+
+def test_sales_execution_context_groups_money_and_filters_order_lines(fulfillment_component, monkeypatch):
+    from services.sales_report_print import sales_execution_context
+
+    app = fulfillment_component
+    shim = sys.modules['app']
+    shim.__dict__.update(
+        Customer=Customer, InOrder=InOrder, InOrderItem=InOrderItem, Warehouse=Warehouse,
+        sales_status_label=str, _sales_report_filters_context=lambda: {'warehouse_id': 1},
+        _sales_report_orders=lambda: SalesOrder.query.order_by(SalesOrder.id).all(),
+    )
+    with app.app_context():
+        original = db.session.get(SalesOrder, 1)
+        original.currency = 'CNY'
+        original.items[0].contract_no = 'HT-A'
+        original.items[0].tax_included_amount = 1130
+        # A separate line with the same material is not part of HT-A.
+        sibling = SalesOrderItem(sales_order=original, quantity=1, material_id=1,
+                                 contract_no='HT-B', price=200, tax_included_amount=200)
+        original.total_amount = 1330
+        foreign = SalesOrder(order_no='SO-USD', warehouse='A仓', warehouse_id=1, customer_id=1,
+                             status='confirmed', currency='USD', total_amount=100)
+        unknown = SalesOrder(order_no='SO-UNKNOWN', warehouse='A仓', warehouse_id=1, customer_id=1,
+                             status='confirmed', currency='', total_amount=5)
+        db.session.add_all([sibling, foreign, unknown])
+        db.session.flush()
+
+        with app.test_request_context('/sales/execution_report?warehouse_id=1'):
+            context = sales_execution_context()
+            assert context['total_amount'] is None
+            assert [(group['currency'], group['amount']) for group in context['currency_totals']] == [
+                ('CNY', 1330), ('USD', 100),
+            ]
+            assert context['rows'][-1]['review'] == '币别待核'
+
+        with app.test_request_context('/sales/execution_report?warehouse_id=1&contract_no=HT-A'):
+            row, = sales_execution_context()['rows']
+            assert (row['line_id'], row['currency'], row['contract_no'], row['held']) == (1, 'CNY', 'HT-A', 3)
+            assert (row['amount'], row['shipped_amount'], row['returned_amount'], row['net_shipped_amount']) == (
+                1130, 678, 226, 452,
+            )
+            assert row['return_numbers'] == 'RETURN-2'
+
+
+def test_statement_return_links(fulfillment_component):
+    from services.sales_returns import statement_return_links
+
+    with fulfillment_component.app_context():
+        detail = db.session.get(InOrderItem, 1)
+        assert not statement_return_links([detail])
+        link = DocumentPushLine(source_document_type='sales_out', source_document_id=1,
+                                source_document_no='OUT-6', source_item_id=1,
+                                target_document_type='sales_return', target_document_id=1,
+                                target_document_no='RETURN-2', target_item_id=1,
+                                pushed_quantity=2, created_by=1, request_id='historical-return', status='active')
+        db.session.add(link)
+        db.session.flush()
+        (found, source), = statement_return_links([detail])[(1, 1)]
+        assert found.id == link.id and source.id == 1
+        link.source_item_id = 999
+        db.session.flush()
+        (_, source), = statement_return_links([detail])[(1, 1)]
+        assert source is None
+
+
+def test_statement_return_source(fulfillment_component):
+    from services.sales_returns import statement_return_source
+
+    with fulfillment_component.app_context():
+        detail = db.session.get(InOrderItem, 1)
+        sale = detail.source_sales_order_item.sales_order
+        other = Customer(id=2, code='C2', name=sale.customer.name + ' ')
+        db.session.add(other)
+        db.session.flush()
+        assert other.name.strip() == sale.customer.name
+        detail.in_order.customer_id = 2
+        _, source, party, reason = statement_return_source(detail, [])
+        assert source.id == 1 and party.id == 1
+        assert reason == '退货单客户与来源客户不一致'
+        detail.in_order.customer_id = None
+        assert statement_return_source(detail, [(
+            type('Link', (), {'source_document_id': 1, 'source_document_no': 'OUT-6',
+                              'target_document_no': 'RETURN-2'})(), None)])[3] == '原出库明细缺失、未完成或关联不一致'
+        assert statement_return_source(detail, [])[3] == ''

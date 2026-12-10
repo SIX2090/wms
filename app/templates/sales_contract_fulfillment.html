@@ -11,6 +11,7 @@
     <p>{{ filters.start or '不限起始日期' }} 至 {{ filters.end or '不限截止日期' }}{% if filters.contract %} · 合同 {{ filters.contract }}{% endif %}{% if filters.project %} · 工程 {{ filters.project }}{% endif %}</p>
     {% if not error %}<button type="button" class="btn btn-outline-primary contract-screen-only" onclick="window.print()">打印</button>{% endif %}
   {% else %}
+  <p class="contract-screen-only"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('report_view', report_type='customer_reconciliation', statement_review='period', warehouse_id=filters.warehouse_id, contract_no=filters.contract, customer_id=filters.customer_id) }}">按实际仓和发生日期查发退货</a></p>
   <form method="get" class="row g-2 align-items-end mb-3 contract-screen-only">
     <div class="col-md-3"><label class="form-label" for="contractWarehouse">订单发货仓</label>
       <select id="contractWarehouse" class="form-select" name="warehouse_id" required>

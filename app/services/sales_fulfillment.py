@@ -183,6 +183,8 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
     for row in _shipment_lines(order_ids).options(joinedload(OutOrderItem.out_order)):
         key = 'shipped' if row.out_order.status == 'completed' else 'held'
         totals[row.source_sales_order_item_id][key] += row.quantity
+        if key == 'shipped':
+            totals[row.source_sales_order_item_id]['shipped_amount'] += row.amount or 0
         references[row.source_sales_order_item_id][key].add(
             (row.out_order.id, row.out_order.order_no, row.out_order.warehouse))
 
@@ -190,9 +192,19 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
                    .join(SalesOrderItem, SalesOrderItem.id == InOrderItem.source_sales_order_item_id)
                    .filter(InOrder.business_type.in_(('销售退货入库', '销售退货')), InOrder.status == 'completed',
                            SalesOrderItem.sales_order_id.in_(order_ids)).all())
-    return_ids = {row.id: row.source_sales_order_item_id for row in return_rows}
+    from services.sales_returns import statement_return_links, statement_return_source
+
+    links_by_item = statement_return_links(return_rows)
+    return_ids = {}
     for row in return_rows:
+        _, _, _, reason = statement_return_source(row, links_by_item.get((row.in_order_id, row.id), ()))
+        if reason:
+            references[row.source_sales_order_item_id]['unlinked_return'].add(
+                (row.in_order_id, row.in_order.order_no, row.in_order.warehouse))
+            continue
+        return_ids[row.id] = row.source_sales_order_item_id
         totals[row.source_sales_order_item_id]['returned'] += row.quantity
+        totals[row.source_sales_order_item_id]['returned_amount'] += row.amount or 0
         references[row.source_sales_order_item_id]['returned'].add(
             (row.in_order.id, row.in_order.order_no, row.in_order.warehouse))
     if return_ids:
@@ -212,7 +224,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
                     DocumentPushLine.target_document_type == 'after_sale_out',
                     DocumentPushLine.status == 'active', AfterSaleOutOrder.status == 'completed',
                     InOrder.business_type == '销售退货入库', InOrder.status == 'completed',
-                    SalesOrderItem.sales_order_id.in_(order_ids)).distinct())
+                    DocumentPushLine.source_item_id.in_(return_ids)).distinct())
         for source_id, quantity, _, document in replacements:
             line_id = return_ids[source_id]
             totals[line_id]['replacement'] += quantity
@@ -246,10 +258,11 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
         if material.casefold() not in item_text.casefold():
             continue
         amounts = {key: round_to_2_decimals(totals[line.id][key])
-                   for key in ('shipped', 'held', 'returned', 'replacement')}
+                   for key in ('shipped', 'held', 'returned', 'replacement', 'shipped_amount', 'returned_amount')}
         pending = max(0, round_to_2_decimals(line.quantity - amounts['shipped']))
         closed = order.shipment_status == 'closed'
-        review = []
+        currency = (order.currency or '').strip().upper()
+        review = [] if currency else ['币别待核']
         if not number or (line.contract_id and not line.contract):
             review.append('合同归属待核')
         if abs(amounts['shipped'] - (line.shipped_quantity or 0)) > STOCK_COMPARE_EPSILON:
@@ -271,7 +284,9 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
             'customer_id': order.customer_id, 'material': item_text,
             'unit': item.unit.name if item and item.unit else '',
             'unit_id': item.unit_id if item else None,
-            'currency': order.currency or 'CNY', 'ordered': line.quantity, **amounts,
+            'currency': currency, 'ordered': line.quantity,
+            'ordered_amount': float(line.tax_included_amount if line.tax_included_amount is not None else (line.amount or 0)),
+            **amounts,
             'net': round_to_2_decimals(amounts['shipped'] - amounts['returned']),
             'pending': 0 if closed else pending, 'closed_balance': pending if closed else 0,
             'review': '；'.join(review), 'references': references[line.id],

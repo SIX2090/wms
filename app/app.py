@@ -31301,6 +31301,8 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'supplier_id': (selection_id('supplier_id', '供应商') if (inbound_detail or report_type in _STATEMENT_SUPPLIER_REPORT_TYPES) else
                         _parse_positive_int(request.args.get('supplier_id'), 0)),
         'customer_id': selection_id('customer_id', '客户') if report_type in ('in_detail', 'customer_reconciliation', 'return_quality_analysis') else 0,
+        'statement_review': report_type == 'customer_reconciliation' and request.args.get('statement_review') == '1',
+        'contract_movements': report_type == 'customer_reconciliation' and request.args.get('statement_review') == 'period',
         'include_prices': include_prices,
         'include_stocktake_closure': report_type == 'check',
         'supplier': (request.args.get('supplier') or '').strip(),
@@ -33980,6 +33982,9 @@ def _append_customer_statement_row(rows, kind, order, item, party, sales_item, s
 def _customer_statement_rows(filters):
     """已完成销售出库（含无源直接出库，正数）与已完成销售退货入库（红字）的对账行。"""
     from services.reconciliation_reports import STATEMENT_LINE_IN, STATEMENT_LINE_RETURN
+    from services.sales_returns import (sales_return_customer, sales_return_terms, statement_return_links,
+                                        statement_return_source)
+
     if not _statement_scope_ready(filters):
         return []
     customer_id = filters.get('customer_id') or 0
@@ -33990,6 +33995,7 @@ def _customer_statement_rows(filters):
                                                             func.trim(Customer.code) == value.strip()),
                       ).first()]
     tokens = _keyword_tokens(filters.get('customer'))
+    contract_movements = filters.get('contract_movements')
 
     out_query = _scope_statement_query(
         OutOrderItem.query
@@ -34009,29 +34015,25 @@ def _customer_statement_rows(filters):
             SalesOrderItem.sales_order_id, InOrder.source_sales_order_id))
         .filter(InOrder.business_type == '销售退货入库', InOrder.status == 'completed'),
         InOrder, InOrderItem, filters)
-    for field in ('contract_no', 'project_name'):
-        sales_line_value = func.nullif(getattr(SalesOrderItem, field), '')
-        sales_order_value = func.nullif(getattr(SalesOrder, field), '')
-        out_value = func.coalesce(func.nullif(getattr(OutOrderItem, field), ''), sales_line_value,
-                                  func.nullif(getattr(OutOrder, field), ''), sales_order_value, '')
-        return_value = func.coalesce(func.nullif(getattr(InOrderItem, field), ''), sales_line_value,
-                                     func.nullif(getattr(InOrder, field), ''), sales_order_value, '')
-        for token in _keyword_tokens(filters.get(field)):
-            out_query = out_query.filter(out_value.icontains(token, autoescape=True))
-            ret_query = ret_query.filter(return_value.icontains(token, autoescape=True))
+    if not contract_movements:
+        for field in ('contract_no', 'project_name'):
+            sales_line_value = func.nullif(getattr(SalesOrderItem, field), '')
+            sales_order_value = func.nullif(getattr(SalesOrder, field), '')
+            out_value = func.coalesce(func.nullif(getattr(OutOrderItem, field), ''), sales_line_value,
+                                      func.nullif(getattr(OutOrder, field), ''), sales_order_value, '')
+            return_value = func.coalesce(func.nullif(getattr(InOrderItem, field), ''), sales_line_value,
+                                         func.nullif(getattr(InOrder, field), ''), sales_order_value, '')
+            for token in _keyword_tokens(filters.get(field)):
+                out_query = out_query.filter(out_value.icontains(token, autoescape=True))
+                ret_query = ret_query.filter(return_value.icontains(token, autoescape=True))
     if customer_id:
         out_query = out_query.filter(db.or_(
             SalesOrder.customer_id == customer_id,
             db.and_(SalesOrder.id.is_(None), OutOrder.source_sales_order_id.is_(None),
                     OutOrderItem.source_sales_order_item_id.is_(None), func.trim(OutOrder.customer).in_(customer_names))))
-        ret_query = ret_query.filter(db.or_(InOrder.customer_id == customer_id,
-            db.and_(InOrder.customer_id.is_(None), SalesOrder.customer_id == customer_id)))
     for token in tokens:
         out_query = out_query.filter(db.or_(
             OutOrder.customer.icontains(token, autoescape=True),
-            _customer_like_clause(SalesOrder.customer, token)))
-        ret_query = ret_query.filter(db.or_(
-            _customer_like_clause(InOrder.customer, token),
             _customer_like_clause(SalesOrder.customer, token)))
     out_query = out_query.options(
         joinedload(OutOrderItem.out_order).joinedload(OutOrder.source_sales_order).joinedload(SalesOrder.customer),
@@ -34047,42 +34049,96 @@ def _customer_statement_rows(filters):
 
     rows = []
 
-    for item in _report_check_row_limit(out_query, REPORT_ROW_LIMIT, '客户对账销售出库').all():
+    review_only = filters.get('statement_review')
+    outbound = [] if review_only else _report_check_row_limit(out_query, REPORT_ROW_LIMIT, '客户对账销售出库').all()
+    for item in outbound:
         order = item.out_order
         sales_item = item.source_sales_order_item
         sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
                        else order.source_sales_order)
         party = order.customer or (sales_order.customer.name if sales_order is not None and sales_order.customer else '')
+        if contract_movements:
+            try:
+                verified_line, _, contract_no, project, _ = sales_return_terms(item)
+                verified_customer = db.session.get(Customer, sales_return_customer(item, verified_line))
+                if not verified_customer:
+                    continue
+                party = verified_customer.name
+            except ValueError:
+                continue
         _append_customer_statement_row(rows, STATEMENT_LINE_IN, order, item, party, sales_item, sales_order,
                                        _report_detail_url('out_order_detail', order.id))
+        if contract_movements:
+            rows[-1].update(contract_no=contract_no, project_name=project,
+                            currency=(sales_order.currency or '待核') if sales_order else '待核')
     returns = _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '客户对账销售退货').all()
-    shipments = {}
-    return_ids = list({item.in_order_id for item in returns})
-    for offset in range(0, len(return_ids), 500):
-        for link in DocumentPushLine.query.filter_by(source_document_type='sales_out', target_document_type='sales_return', status='active').filter(
-            DocumentPushLine.target_document_id.in_(return_ids[offset:offset + 500]),
-        ):
-            shipments[(link.target_document_id, link.target_document_no, link.target_item_id)] = link
+    shipments = statement_return_links(returns)
     for item in returns:
         order = item.in_order
-        sales_item = item.source_sales_order_item
-        sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
-                       else order.source_sales_order)
-        party = (order.customer.name if order.customer else
-                 (sales_order.customer.name if sales_order is not None and sales_order.customer else ''))
-        _append_customer_statement_row(rows, STATEMENT_LINE_RETURN, order, item, party, sales_item, sales_order,
-                                       _report_detail_url('in_order_detail', order.id),
-                                       shipments.get((order.id, order.order_no, item.id)))
+        links = shipments.get((order.id, item.id), ())
+        sales_item, sales_order, source_customer, reason = statement_return_source(item, links)
+        if review_only and not reason and not links:
+            reason = '缺少原出库明细关联，合同期间归属待核'
+        if bool(reason) != bool(review_only):
+            continue
+        recorded_customer = db.session.get(Customer, order.customer_id) if order.customer_id else None
+        customers = tuple(customer for customer in (recorded_customer, source_customer) if customer)
+        if customer_id and not any(customer.id == customer_id for customer in customers):
+            continue
+        if any(not any(token.casefold() in (customer.name or '').casefold()
+                       or token.casefold() in (customer.code or '').casefold() for customer in customers)
+               for token in tokens):
+            continue
+        party = source_customer or recorded_customer
+        if item.material is None:
+            continue
+        if contract_movements:
+            if len(links) != 1 or links[0][1] is None:
+                continue
+            try:
+                _, _, contract_no, project, _ = sales_return_terms(links[0][1])
+            except ValueError:
+                continue
+        _append_customer_statement_row(rows, STATEMENT_LINE_RETURN, order, item, party.name if party else '',
+                                       sales_item, sales_order, _report_detail_url('in_order_detail', order.id),
+                                       links[0][0] if len(links) == 1 else None)
+        if contract_movements:
+            rows[-1].update(contract_no=contract_no, project_name=project,
+                            currency=(sales_order.currency or '待核') if sales_order else '待核')
+        if reason:
+            rows[-1].update(
+                recorded_customer=f'{recorded_customer.name}（{recorded_customer.code}）' if recorded_customer else '',
+                source_customer=f'{source_customer.name}（{source_customer.code}）' if source_customer else '',
+                review_reason=reason,
+            )
+    if contract_movements:
+        contract = (filters.get('contract_no') or '').strip().casefold()
+        project_terms = _keyword_tokens(filters.get('project_name'))
+        rows = [row for row in rows if (not contract or contract == row['contract_no'].casefold())
+                and all(token.casefold() in (row['project_name'] or '').casefold() for token in project_terms)]
     rows.sort(key=lambda row: (row['party'], row['date'], row['order_no']))
     return rows
 
 
 def _build_customer_reconciliation_report(filters):
-    from services.reconciliation_reports import customer_statement_columns, summarize_statement_rows
+    from services.reconciliation_reports import (customer_statement_columns, summarize_contract_movements,
+                                                 summarize_statement_rows)
     include_prices = bool(filters.get('include_prices', True))
     rows = _customer_statement_rows(filters)
-    summary = summarize_statement_rows(rows, include_prices)
-    columns, rows = _hide_report_prices(customer_statement_columns(), rows, include_prices)
+    columns = customer_statement_columns()
+    if filters.get('statement_review'):
+        columns.extend([
+            {'field': 'recorded_customer', 'title': '退货单客户'},
+            {'field': 'source_customer', 'title': '来源客户'},
+            {'field': 'review_reason', 'title': '待核原因'},
+        ])
+        summary = {'count': len(rows)}
+        include_prices = False
+    elif filters.get('contract_movements'):
+        summary = summarize_contract_movements(rows, include_prices)
+    else:
+        summary = summarize_statement_rows(rows, include_prices)
+    columns, rows = _hide_report_prices(columns, rows, include_prices)
     return columns, rows, summary
 
 

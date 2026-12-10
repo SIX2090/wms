@@ -1,8 +1,11 @@
 """Resolve sales returns against completed shipment lines and their contracts."""
+from collections import defaultdict
 from math import isfinite
 
+from sqlalchemy.orm import joinedload
+
 from db import db
-from models import Customer, DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem
+from models import Customer, DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem
 from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_money_product
 
 
@@ -10,20 +13,27 @@ RETURN_KIND = 'sales_return'
 SHIPMENT_KIND = 'sales_out'
 
 
-def sales_return_terms(row):
-    """Use the resolved outbound line before falling back to its source order."""
+def sales_return_order_line(row):
+    """Only a persisted outbound line association identifies a sales order line."""
     shipment = row.out_order
     sales_line = row.source_sales_order_item
-    sales_order = sales_line.sales_order if sales_line else shipment.source_sales_order
-    if row.source_sales_order_item_id and (not sales_line or not sales_order or sales_line.material_id != row.material_id):
-        raise ValueError('原销售订单明细待核对')
-    if not sales_line and sales_order:
-        candidates = [item for item in sales_order.items if item.material_id == row.material_id]
-        if len(candidates) != 1:
-            raise ValueError('原销售订单明细无法唯一确定')
-        sales_line = candidates[0]
-    if not sales_order and (shipment.source_sales_order_id or shipment.purpose == '选单生成销售出库'):
-        raise ValueError('原销售订单待核对')
+    if sales_line:
+        sales_order = sales_line.sales_order
+        head_id = getattr(shipment, 'source_sales_order_id', None)
+        if (not sales_order or sales_line.material_id != row.material_id
+                or (head_id and sales_order.id != head_id)):
+            raise ValueError('原销售订单明细归属不一致，请核对原出库单')
+    elif (row.source_sales_order_item_id or shipment.source_sales_order_id
+          or shipment.purpose == '选单生成销售出库'):
+        raise ValueError('原出库缺少可核对的销售订单明细，请核对原业务凭证')
+    return sales_line
+
+
+def sales_return_terms(row):
+    """Take the original outbound terms and follow its explicit sales association."""
+    shipment = row.out_order
+    sales_line = sales_return_order_line(row)
+    sales_order = sales_line.sales_order if sales_line else None
     for source in (row, sales_line, shipment, sales_order):
         if source is None:
             continue
@@ -52,6 +62,59 @@ def sales_return_customer(row, sales_line):
     if len(customers) != 1:
         raise ValueError('无法确定原出库客户，请先核对客户档案')
     return customers[0].id
+
+
+def statement_return_links(items):
+    """Batch-load exact return-to-shipment links, including links with a missing source."""
+    result = defaultdict(list)
+    order_ids = sorted({item.in_order_id for item in items})
+    for offset in range(0, len(order_ids), 500):
+        links = (db.session.query(DocumentPushLine, OutOrderItem).outerjoin(
+            OutOrderItem, OutOrderItem.id == DocumentPushLine.source_item_id,
+        ).options(joinedload(OutOrderItem.out_order),
+                  joinedload(OutOrderItem.source_sales_order_item).joinedload(
+                      SalesOrderItem.sales_order).joinedload(SalesOrder.customer))
+            .filter(DocumentPushLine.source_document_type == SHIPMENT_KIND,
+                    DocumentPushLine.target_document_type == RETURN_KIND,
+                    DocumentPushLine.status == 'active',
+                    DocumentPushLine.target_document_id.in_(order_ids[offset:offset + 500])))
+        for link, source in links:
+            result[link.target_document_id, link.target_item_id].append((link, source))
+    return result
+
+
+def statement_return_source(item, links):
+    """Resolve the reporting customer without treating the return header as source evidence."""
+    order = item.in_order
+    line = item.source_sales_order_item
+    sale = line.sales_order if line else None
+    party = sale.customer if sale else None
+    reason = ''
+    if (item.source_sales_order_item_id and (not sale or line.material_id != item.material_id)
+            or order.source_sales_order_id and (not sale or sale.id != order.source_sales_order_id)):
+        reason = '退货来源订单明细缺失或归属不一致'
+    if len(links) > 1:
+        reason = '退货关联多条原出库明细'
+    elif links:
+        link, source = links[0]
+        shipment = source.out_order if source else None
+        if (not shipment or shipment.id != link.source_document_id or shipment.order_no != link.source_document_no
+                or link.target_document_no != order.order_no or shipment.status != 'completed'
+                or shipment.business_type != '销售出库' or source.material_id != item.material_id):
+            reason = '原出库明细缺失、未完成或关联不一致'
+        else:
+            try:
+                source_line = sales_return_order_line(source)
+                party = db.session.get(Customer, sales_return_customer(source, source_line))
+                if (source_line.id if source_line else None) != item.source_sales_order_item_id:
+                    reason = '原出库与退货的来源订单明细不一致'
+            except ValueError as error:
+                reason = str(error)
+    if not party:
+        reason = reason or '退货缺少可核对的来源客户'
+    elif order.customer_id and order.customer_id != party.id:
+        reason = reason or '退货单客户与来源客户不一致'
+    return line, sale, party, reason
 
 
 # no-test:reason=单据关联查询由 test_check_shipment_return 的实库校验覆盖

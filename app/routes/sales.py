@@ -2579,35 +2579,30 @@ def register_sales_routes(app):
         import io
         from openpyxl import Workbook
         from app import price_dimension_enabled, sales_status_label
+        from doc_print_excel import SALES_REPORT_PRINT_SPECS
+        from services.report_print_preview import visible_report_data
         from services.sales_report_print import sales_execution_context
         from utils import _sanitize_excel_cell
-        show_price = price_dimension_enabled()
-        # 批次 4：直接复用 sales_execution_context（按物料行过滤、closed 清零、零价单数量执行率、退货净额）
+
         context = sales_execution_context()
+        rows = []
+        for original in context['rows']:
+            order = original['order']
+            rows.append(dict(original, order_no=order.order_no, date=order.date,
+                             customer=order.customer.name if order.customer else '',
+                             status=sales_status_label(order.status)))
+        columns = [dict(title=label, field=field) for label, field, _ in SALES_REPORT_PRINT_SPECS['execution'][1]]
+        show_price = price_dimension_enabled()
+        if not show_price:
+            for row in rows:
+                row['execution_rate'] = row['quantity_execution_rate']
+        columns, rows = visible_report_data(columns, rows, show_price)
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售订单执行'
-        sheet.append([
-            '销售订单号', '订单日期', '客户', '合同单号', '工程名称', '状态',
-            '订单数量', '已发货数量', '待发货数量', '订单金额', '已发货金额', '待发货金额',
-            '金额执行率%', '已退货数量', '净已发数量', '已退货金额', '净已发金额',
-        ])
-        for row in context['rows']:
-            order = row['order']
-            sheet.append([_sanitize_excel_cell(v) for v in [
-                order.order_no, order.date.strftime('%Y-%m-%d') if order.date else '',
-                order.customer.name if order.customer else '',
-                order.contract_no or '', order.project_name or '',
-                sales_status_label(order.status),
-                row['quantity'], row['shipped_quantity'], row['remaining_quantity'],
-                row['amount'] if show_price else '',
-                row['shipped_amount'] if show_price else '',
-                row['remaining_amount'] if show_price else '',
-                row['execution_rate'] if show_price else '',
-                row['returned_quantity'], row['net_shipped_quantity'],
-                row['returned_amount'] if show_price else '',
-                row['net_shipped_amount'] if show_price else '',
-            ]])
+        sheet.append([column['title'] for column in columns])
+        for row in rows:
+            sheet.append([_sanitize_excel_cell(row.get(column['field'])) for column in columns])
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)

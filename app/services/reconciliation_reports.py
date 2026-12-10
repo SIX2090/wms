@@ -264,6 +264,30 @@ def summarize_statement_rows(rows, include_prices=True):
     return summary
 
 
+def summarize_contract_movements(rows, include_prices):
+    """Roll up period shipments and returns using the same signed ledger rows."""
+    shipments = [row for row in rows if row['line_kind'] == STATEMENT_LINE_IN]
+    returns = [row for row in rows if row['line_kind'] == STATEMENT_LINE_RETURN]
+    parts = []
+    for label, group in (('实发', shipments), ('实退（冲减）', returns), ('净发生', rows)):
+        quantity = summarize_statement_rows(group, include_prices=False)
+        known_currency = [row for row in group if row['currency'] != '待核']
+        money = summarize_statement_rows(known_currency, include_prices)
+        text = f"{label} {_unit_text(quantity['unit_totals'])}"
+        if include_prices:
+            amount_text = ' / '.join(
+                f"{entry['currency']} {_money_text(entry['amount'])}" for entry in money['currency_totals'])
+            if amount_text:
+                text += f' · {amount_text}'
+            if len(known_currency) != len(group):
+                text += ' · 存在币别待核明细'
+        parts.append(text)
+        if label == '净发生':
+            summary = dict(money, **quantity)
+    summary['breakdown_text'] = '；'.join(parts)
+    return summary
+
+
 def summarize_outbound_rows(rows, include_prices=True):
     """全口径出库汇总：总计按单位，另附分出库类别小计。"""
     units = {}

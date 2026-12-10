@@ -7,15 +7,12 @@
 {% set show_price = price_dimension_enabled is not defined or price_dimension_enabled %}
 <div class="container-fluid py-3">
   <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-    <div><h4 class="mb-1"><i class="bi bi-list-check"></i> 销售订单执行明细表</h4><div class="text-muted small">按订单查看已发货、已退货、待发货和执行率（已结案订单待发清零，按物料筛选仅统计命中行，零价单按数量算执行率）。</div></div>
+    <div><h4 class="mb-1"><i class="bi bi-list-check"></i> 销售订单执行明细表</h4><div class="text-muted small">按订单日期和发货仓筛选。实发、实退按关联单据累计，已结案的待发量为零。</div></div>
     <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_report') }}">销售汇总表</a><a class="btn btn-outline-info btn-sm" href="{{ url_for('sales_contract_fulfillment') }}">合同履约明细</a>{% if price_dimension_enabled %}<a class="btn btn-outline-info btn-sm" href="{{ url_for('sales_price_analysis') }}">价格分析</a>{% endif %}</div>
   </div>
   {{ report_toolbar('execution', export_action='exportReport', warehouse=filters.warehouse_id) }}
   {% if not filters.warehouse_id %}
   <div class="alert alert-warning py-2" role="alert">请先选择查询仓库后再查看销售订单执行表。</div>
-  {% endif %}
-  {% if mixed_currencies|default(false) %}
-  <div class="alert alert-warning py-2 small" role="note">当前筛选结果包含多种币别，汇总金额仅供参考。</div>
   {% endif %}
   <form class="card card-body mb-3" method="get">
 
@@ -25,18 +22,52 @@
       <div class="col-md-2"><label class="form-label small">客户</label><select class="form-select form-select-sm" name="customer_id"><option value="">全部客户</option>{% for customer in customers %}<option value="{{ customer.id }}" {% if filters.customer_id == customer.id %}selected{% endif %}>{{ customer.name }}</option>{% endfor %}</select></div>
       <div class="col-md-2"><label class="form-label small">仓库（必选）</label><select class="form-select form-select-sm" name="warehouse_id"><option value="">默认仓库（必选仓库）</option>{% for wh in warehouses %}<option value="{{ wh.id }}" {% if filters.warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>{% endfor %}</select></div>
       <div class="col-md-3"><label class="form-label small">物料编码/名称</label><input class="form-control form-control-sm" name="material_code" value="{{ filters.material_code }}"></div>
+      <div class="col-md-2"><label class="form-label small" for="executionContract">合同编号</label><input id="executionContract" class="form-control form-control-sm" name="contract_no" value="{{ filters.contract_no }}"></div>
+      <div class="col-md-2"><label class="form-label small" for="executionDetail">明细范围</label><select id="executionDetail" class="form-select form-select-sm" name="detail"><option value="">整单</option><option value="1"{% if line_view %} selected{% endif %}>订单行</option></select></div>
       <div class="col-md-1 d-flex gap-2"><button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-search"></i> 查询</button></div>
     </div>
   </form>
-  <div class="row g-3 mb-3">
-    <div class="col-md-{{ 3 if show_price else 12 }}"><div class="card card-body"><span class="text-muted">订单数</span><strong class="fs-4">{{ total_orders }}</strong></div></div>
-    {% if show_price %}
-    <div class="col-md-3"><div class="card card-body"><span class="text-muted">订单金额</span><strong class="fs-4">¥ {{ '%.2f'|format(total_amount) }}</strong></div></div>
-    <div class="col-md-3"><div class="card card-body"><span class="text-muted">待发货金额</span><strong class="fs-4 text-warning">¥ {{ '%.2f'|format(remaining_amount) }}</strong></div></div>
-    <div class="col-md-3"><div class="card card-body"><span class="text-muted">已退货金额</span><strong class="fs-4 text-danger">¥ {{ '%.2f'|format(total_returned_amount|default(0)) }}</strong></div></div>
-    {% endif %}
+  <p>订单数 {{ total_orders }}{% if line_view %} · 订单行 {{ rows|length }}{% endif %}</p>
+  {% if show_price and currency_totals %}
+  <div class="table-responsive mb-3">
+    <table class="table table-sm">
+      <thead><tr><th>币别</th><th>订单金额</th><th>已发金额</th><th>待发金额</th><th>已退金额</th><th>净实发金额</th></tr></thead>
+      <tbody>{% for total in currency_totals %}<tr>
+        <td>{{ total.currency }}</td><td>{{ '%.2f'|format(total.amount) }}</td><td>{{ '%.2f'|format(total.shipped_amount) }}</td>
+        <td>{{ '%.2f'|format(total.remaining_amount) }}</td><td>{{ '%.2f'|format(total.returned_amount) }}</td><td>{{ '%.2f'|format(total.net_shipped_amount) }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
   </div>
-  <div class="card"><div class="card-header py-2 d-flex justify-content-between align-items-center"><span class="small text-muted">订单执行明细</span></div><div class="table-responsive"><table class="table table-hover table-sm align-middle mb-0"><thead><tr><th>销售订单号</th><th>日期</th><th>客户</th><th>状态</th><th class="text-end">订单数量</th><th class="text-end">已发货</th><th class="text-end">已退货</th><th class="text-end">待发货</th>{% if show_price %}<th class="text-end">订单金额</th><th class="text-end">已发货金额</th>{% endif %}<th class="text-end">执行率</th></tr></thead><tbody>{% for row in rows %}<tr><td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}" target="_blank" rel="noopener">{{ row.order.order_no }}</a></td><td>{{ row.order.date or '-' }}</td><td>{{ row.order.customer.name if row.order.customer else '-' }}</td><td>{{ status_label(row.order.status) if status_label is defined else row.order.status }}</td><td class="text-end">{{ (row.quantity)|quantity }}</td><td class="text-end">{{ (row.shipped_quantity)|quantity }}</td><td class="text-end text-danger">{{ (row.returned_quantity|default(0))|quantity }}</td><td class="text-end text-warning">{{ row.remaining_quantity }}</td>{% if show_price %}<td class="text-end">¥ {{ '%.2f'|format(row.amount) }}</td><td class="text-end">¥ {{ '%.2f'|format(row.shipped_amount) }}</td>{% endif %}<td class="text-end">{{ '%.2f'|format(row.execution_rate if show_price else row.quantity_execution_rate|default(row.execution_rate)) }}%</td></tr>{% else %}<tr><td colspan="{{ 11 if show_price else 9 }}" class="text-center text-muted py-4">暂无数据</td></tr>{% endfor %}</tbody></table></div></div>
+  {% endif %}
+  <div class="card">
+    <div class="card-header py-2"><span class="small text-muted">订单执行明细</span></div>
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle">
+        <thead><tr>
+          <th>销售订单号</th><th>日期</th><th>客户</th><th>状态</th><th>合同编号</th>
+          {% if line_view %}<th>订单行</th><th>物料</th><th>单位</th><th>承诺交期</th><th>草稿占用</th>{% endif %}
+          <th>订购</th><th>实发</th><th>实退</th><th>净实发</th><th>待发</th>
+          <th>币别</th>{% if show_price %}<th>订单金额</th><th>实发金额</th><th>净实发金额</th>{% endif %}<th>执行率</th>
+          {% if line_view %}<th>原出库与退货</th>{% endif %}<th>待核事项</th>
+        </tr></thead>
+        <tbody>{% for row in rows %}<tr>
+          <td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}{% if line_view %}#sales-item-{{ row.line_id }}{% endif %}">{{ row.order.order_no }}</a></td>
+          <td>{{ row.order.date or '-' }}</td><td>{{ row.order.customer.name if row.order.customer else '-' }}</td>
+          <td>{{ status_label(row.order.status) }}</td><td>{{ row.contract_no or '—' }}</td>
+          {% if line_view %}<td>{{ row.line_id }}</td><td>{{ row.material }}</td><td>{{ row.unit }}</td><td>{{ row.delivery_date or '—' }}</td><td>{{ row.held|quantity }}</td>{% endif %}
+          <td>{{ row.quantity|quantity }}</td><td>{{ row.shipped_quantity|quantity }}</td><td>{{ row.returned_quantity|quantity }}</td>
+          <td>{{ row.net_shipped_quantity|quantity }}</td><td>{{ row.remaining_quantity|quantity }}</td>
+          <td>{{ row.currency or '待核' }}</td>
+          {% if show_price %}<td>{{ '%.2f'|format(row.amount) }}</td><td>{{ '%.2f'|format(row.shipped_amount) }}</td><td>{{ '%.2f'|format(row.net_shipped_amount) }}</td>{% endif %}
+          <td>{{ '%.2f'|format(row.execution_rate if show_price else row.quantity_execution_rate) }}%</td>
+          {% if line_view %}
+          <td>{% for id, number, warehouse in row.shipments %}<div><a href="{{ url_for('out_order_detail', id=id) }}">{{ number }}</a></div>{% endfor %}
+              {% for id, number, warehouse in row.returns %}<div><a href="{{ url_for('in_order_detail', id=id) }}">{{ number }}</a></div>{% endfor %}</td>
+          {% endif %}<td>{{ row.review }}</td>
+        </tr>{% else %}<tr><td colspan="{{ 13 + (6 if line_view else 0) + (3 if show_price else 0) }}" class="text-center text-muted py-4">暂无数据</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </div>
 </div>
 <script>function exportReport(){const p=new URLSearchParams(new FormData(document.querySelector('form')));window.location.href='{{ url_for("export_sales_execution_report") }}?'+p.toString();}</script>
 {% endblock %}

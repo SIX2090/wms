@@ -505,3 +505,140 @@ def test_def04_def05_def06_and_item7_ui_export_return_and_draft_cap(sales_fix_en
     assert f'/sales?status=closed&amp;search={so_no}&amp;page=1' in det_from
     det_direct = c_sales.get(f'/sales/{so_id}').get_data(as_text=True)
     assert 'href="/sales"' in det_direct
+
+
+def test_sales_acceptance_return_review_and_cross_warehouse_period(sales_fix_env):
+    """Use public document paths, then inject a historical conflict into the synthetic database."""
+    ids = sales_fix_env
+    sales = _login(ids, 'sales')
+    warehouse = _login(ids, 'warehouse')
+    with app_module.app.app_context():
+        app_module.set_system_setting('price_dimension_enabled', '1')
+    sale = sales.post('/sales/add', json={
+        'date': '2026-11-20', 'customer_id': ids['cus_a'], 'warehouse_id': ids['wh_a'],
+        'items': [{'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13}],
+    })
+    assert sale.status_code == 200, sale.get_json()
+    sale_id = sale.get_json()['id']
+    with app_module.app.app_context():
+        order = db.session.get(app_module.SalesOrder, sale_id)
+        order.contract_no = 'HT-A'
+        line_id = order.items[0].id
+        db.session.commit()
+    assert sales.post(f'/sales/{sale_id}/confirm', json={}).status_code == 200
+
+    for quantity in (6, 4):
+        shipment = warehouse.post(f'/sales/{sale_id}/create_outbound', json={
+            'items': [{'sales_order_item_id': line_id, 'quantity': quantity}],
+        })
+        assert shipment.status_code == 200, shipment.get_json()
+        shipment_id = shipment.get_json()['id']
+        with app_module.app.app_context():
+            doc = db.session.get(app_module.OutOrder, shipment_id)
+            doc.date = date(2026, 11, 25)
+            out_item_id = doc.items[0].id
+            db.session.commit()
+        assert warehouse.post(f'/out_order/{shipment_id}/complete?force=true', json={}).status_code == 200
+
+    payload = {'shipment_id': shipment_id, 'warehouse_id': ids['wh_b'], 'date': '2026-12-05',
+               'items': [{'source_id': out_item_id, 'quantity': 2}]}
+    returned = warehouse.post('/sales/returns/new', json=payload)
+    assert returned.status_code == 200, returned.get_json()
+    return_id = returned.get_json()['id']
+    assert warehouse.post(f'/in_order/{return_id}/complete?force=true', json={}).status_code == 200
+    over = warehouse.post('/sales/returns/new', json=dict(payload, items=[{'source_id': out_item_id, 'quantity': 3}]))
+    assert over.status_code == 400 and '可退数量为 2' in over.get_json()['msg']
+
+    url = '/report/api/customer_reconciliation'
+    full = 'warehouse_id=0&start_date=2026-11-01&end_date=2026-12-31'
+    a_scope = f"{full}&customer_id={ids['cus_a']}"
+    b_scope = f"{full}&customer_id={ids['cus_b']}"
+    assert sales.get(f'{url}?{a_scope}').get_json()['summary']['amount'] == 904
+    period = f"warehouse_id={ids['wh_b']}&start_date=2026-12-01&end_date=2026-12-31&statement_review=period&contract_no=HT-A"
+    movement = sales.get(f'{url}?{period}').get_json()
+    assert movement['summary']['quantity'] == -2 and movement['summary']['amount'] == -226
+    assert movement['data'][0]['source_shipment_no']
+
+    with app_module.app.app_context():
+        ret = db.session.get(app_module.InOrder, return_id)
+        assert ret.items[0].source_sales_order_item_id == line_id
+        assert ret.items[0].contract_no == 'HT-A' and ret.items[0].price == 113
+        db.session.get(app_module.InOrder, return_id).customer_id = ids['cus_b']
+        db.session.commit()
+        from services.sales_returns import returned_by_shipment
+
+        assert returned_by_shipment(shipment_id) == {out_item_id: 2}
+
+    assert sales.get(f'{url}?{a_scope}').get_json()['summary']['amount'] == 1130
+    assert sales.get(f'{url}?{b_scope}').get_json()['data'] == []
+    assert sales.get(f'{url}?{period}').get_json()['data'] == []
+    for scope in (a_scope, b_scope):
+        review_scope = f'{scope}&statement_review=1'
+        review = sales.get(f'{url}?{review_scope}').get_json()
+        row, = review['data']
+        assert row['review_reason'] == '退货单客户与来源客户不一致'
+        assert row['source_shipment_no'] and row['contract_no'] == 'HT-A'
+        assert 'amount' not in row and 'amount' not in review['summary']
+        export = sales.get(f'{url}?{review_scope}&export=excel')
+        workbook = openpyxl.load_workbook(io.BytesIO(export.data), data_only=True)
+        assert any('退货单客户与来源客户不一致' in row for row in workbook.active.values)
+        assert sales.get(f'/report/customer_reconciliation/print_preview?{review_scope}').status_code == 200
+        assert sales.get(f'/report/customer_reconciliation/print_excel?{review_scope}').status_code == 200
+
+    with app_module.app.app_context():
+        db.session.get(app_module.InOrder, return_id).customer_id = ids['cus_a']
+        db.session.commit()
+
+    assert sales.get(f'{url}?{a_scope}').get_json()['summary']['amount'] == 904
+    assert sales.get(f'{url}?{a_scope}&statement_review=1').get_json()['data'] == []
+    assert warehouse.post(f'/in_order/{return_id}/revert', json={}).status_code == 200
+    assert sales.get(f'{url}?{a_scope}').get_json()['summary']['amount'] == 1130
+    assert sales.get(f'{url}?{period}').get_json()['data'] == []
+    with app_module.app.app_context():
+        from services.sales_returns import returned_by_shipment
+
+        assert returned_by_shipment(shipment_id) == {}
+        db.session.get(app_module.OutOrderItem, out_item_id).source_sales_order_item_id = None
+        db.session.commit()
+    denied = warehouse.post('/sales/returns/new', json=payload)
+    assert denied.status_code == 400 and '原出库缺少可核对的销售订单明细' in denied.get_json()['msg']
+
+
+def test_sales_execution_currency_page_and_exports(sales_fix_env):
+    ids = sales_fix_env
+    with app_module.app.app_context():
+        app_module.set_system_setting('price_dimension_enabled', '1')
+        for identity, currency, value in (('SO-CNY', 'CNY', 1130), ('SO-USD', 'USD', 100)):
+            order = app_module.SalesOrder(order_no=identity, customer_id=ids['cus_a'], warehouse='A仓',
+                                          warehouse_id=ids['wh_a'], date=date(2026, 12, 1), status='confirmed',
+                                          currency=currency, total_amount=value, contract_no=f'HT-{currency}')
+            db.session.add(app_module.SalesOrderItem(
+                sales_order=order, material_id=ids['mat_m'], quantity=1, price=value,
+                tax_included_amount=value, contract_no=f'HT-{currency}',
+            ))
+        db.session.commit()
+
+    client = _login(ids, 'sales')
+    scope = f"?warehouse_id={ids['wh_a']}"
+    page = client.get(f'/sales/execution_report{scope}').get_data(as_text=True)
+    assert '1130.00' in page and '100.00' in page and '1230.00' not in page and '币别' in page
+
+    export = client.get(f'/sales/execution_report/export{scope}')
+    assert export.status_code == 200
+    workbook = openpyxl.load_workbook(io.BytesIO(export.data), data_only=True)
+    headers, *values = workbook.active.values
+    assert {(row[headers.index('币别')], row[headers.index('订单金额')]) for row in values} == {
+        ('CNY', 1130), ('USD', 100),
+    }
+    line_scope = scope + '&contract_no=HT-USD'
+    filtered = client.get(f'/sales/execution_report{line_scope}').get_data(as_text=True)
+    assert 'SO-USD' in filtered and 'SO-CNY' not in filtered and '草稿占用' in filtered
+    assert client.get(f'/sales/execution/print_preview{line_scope}').status_code == 200
+    assert client.get(f'/sales/execution/print_excel{line_scope}').status_code == 200
+
+    with app_module.app.app_context():
+        app_module.set_system_setting('price_dimension_enabled', '0')
+    export = client.get(f'/sales/execution_report/export{scope}')
+    workbook = openpyxl.load_workbook(io.BytesIO(export.data), data_only=True)
+    headers = next(workbook.active.values)
+    assert '币别' in headers and '订单金额' not in headers
