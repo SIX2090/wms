@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal, Optional
 
-from flask import jsonify, redirect, render_template, request, url_for
+from flask import abort, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from pydantic import BaseModel, Field, ValidationError
 
@@ -366,6 +366,8 @@ def register_mobile_requisition_routes(app):
     @login_required
     @require_role('warehouse', 'production')
     def mobile_requisition_page():
+        if current_user.role not in ('admin', 'warehouse', 'production'):
+            abort(403)
         if request.args.get('mobile') != '1' and request.args.get('embedded') != '1':
             forwarded = {k: v for k, v in request.args.items() if k != 'mobile'}
             forwarded['mobile'] = '1'

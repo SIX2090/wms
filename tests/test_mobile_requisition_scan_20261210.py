@@ -354,6 +354,8 @@ def test_part_a_mobile_requisition_routes_rbac_and_wiring():
     src = _read_text('app/routes/mobile_requisition.py')
     mobile_src = _read_text('app/routes/mobile.py')
     assert 'register_mobile_requisition_routes(app)' in mobile_src
+    assert "if current_user.role not in ('admin', 'warehouse', 'production'):" in src
+    assert 'abort(403)' in src
 
     tree = ast.parse(src)
     route_names = []
@@ -390,84 +392,95 @@ def _login(w, username, password):
     return c
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
-def test_part_b_mobile_requisition_end_to_end():
+def _setup_mobile_req_env(w):
     from werkzeug.security import generate_password_hash
+    with w.app.app_context():
+        w.db.drop_all()
+        w.db.create_all()
+        pwd = generate_password_hash('Pass123!')
+        users = {}
+        for uname, role in (
+            ('admin', 'admin'),
+            ('wh1', 'warehouse'),
+            ('prod1', 'production'),
+            ('fin1', 'finance'),
+            ('view1', 'viewer'),
+        ):
+            u = w.User(username=uname, password_hash=pwd, role=role, must_change_password=False)
+            w.db.session.add(u)
+            users[uname] = u
+        wh1 = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
+        wh2 = w.Warehouse(code='WH2', name='备仓', status='active')
+        unit = w.Unit(code='PCS', name='个')
+        w.db.session.add_all([wh1, wh2, unit])
+        w.db.session.flush()
 
+        fg = w.Material(code='FG-MOB-1', name='蓝牙音箱A', unit_id=unit.id, stock=0, price=300, supply_type='manufacture', status='active')
+        rm1 = w.Material(code='RM-MOB-1', name='喇叭单元', unit_id=unit.id, stock=120, price=25, supply_type='purchase', status='active')
+        rm2 = w.Material(code='RM-MOB-2', name='控制主板', unit_id=unit.id, stock=65, price=80, supply_type='purchase', status='active')
+        rm_other = w.Material(code='RM-MOB-9', name='无关螺丝', unit_id=unit.id, stock=50, price=1, supply_type='purchase', status='active')
+        w.db.session.add_all([fg, rm1, rm2, rm_other])
+        w.db.session.flush()
+
+        for mat_obj, wh_obj, qty in ((rm1, wh1, 20.0), (rm1, wh2, 100.0), (rm2, wh1, 15.0), (rm2, wh2, 50.0), (rm_other, wh1, 50.0)):
+            w.db.session.add(w.StockTransaction(
+                material_id=mat_obj.id, warehouse_id=wh_obj.id, location=wh_obj.name,
+                quantity=qty, transaction_type='opening', reference_type='opening_stock', reference_id=1,
+            ))
+
+        bom = w.BOM(bom_no='BOM-MOB-1', product_code='FG-MOB-1', product_name='蓝牙音箱A', version='1.0', status='active')
+        w.db.session.add(bom)
+        w.db.session.flush()
+        w.db.session.add_all([
+            w.BOMItem(bom_id=bom.id, material_id=rm1.id, quantity=2, unit_id=unit.id),
+            w.BOMItem(bom_id=bom.id, material_id=rm2.id, quantity=1, unit_id=unit.id),
+        ])
+
+        wo = w.WorkOrder(
+            work_order_no='WO26129001',
+            material_id=fg.id,
+            bom_id=bom.id,
+            issue_warehouse_id=wh1.id,
+            receipt_warehouse_id=wh1.id,
+            planned_quantity=5,
+            completed_quantity=0,
+            status='released',
+            source_type='manual',
+            operator_id=users['prod1'].id,
+        )
+        w.db.session.add(wo)
+        w.db.session.flush()
+        w.db.session.add_all([
+            w.WorkOrderMaterial(work_order_id=wo.id, material_id=rm1.id, per_unit_qty=2, planned_qty=10, issued_qty=0, returned_qty=0, unit_id=unit.id),
+            w.WorkOrderMaterial(work_order_id=wo.id, material_id=rm2.id, per_unit_qty=1, planned_qty=5, issued_qty=0, returned_qty=0, unit_id=unit.id),
+        ])
+
+        raw_token = 'tok-mobile-prod-20261210'
+        w.db.session.add(w.ApiToken(
+            user_id=users['prod1'].id,
+            token=w.hash_access_token(raw_token),
+            expires_at=datetime.now() + timedelta(days=1),
+            revoked=False,
+        ))
+        w.db.session.commit()
+        return {
+            'wo': wo.id, 'wh1': wh1.id, 'wh2': wh2.id,
+            'rm1': rm1.id, 'rm2': rm2.id, 'rm_other': rm_other.id,
+            'prod1': users['prod1'].id, 'token': raw_token,
+        }
+
+
+def _teardown_mobile_req_env(w):
+    with w.app.app_context():
+        w.db.session.remove()
+        w.db.drop_all()
+
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_mobile_requisition_rbac_and_page_entry():
     w = _import_isolated_app()
     try:
-        with w.app.app_context():
-            w.db.drop_all()
-            w.db.create_all()
-            pwd = generate_password_hash('Pass123!')
-            users = {}
-            for uname, role in (
-                ('admin', 'admin'),
-                ('wh1', 'warehouse'),
-                ('prod1', 'production'),
-                ('fin1', 'finance'),
-                ('view1', 'viewer'),
-            ):
-                u = w.User(username=uname, password_hash=pwd, role=role, must_change_password=False)
-                w.db.session.add(u)
-                users[uname] = u
-            wh1 = w.Warehouse(code='WH1', name='主仓', status='active', is_default=True)
-            wh2 = w.Warehouse(code='WH2', name='备仓', status='active')
-            unit = w.Unit(code='PCS', name='个')
-            w.db.session.add_all([wh1, wh2, unit])
-            w.db.session.flush()
-
-            # 成品 + 两种原材料：WH1 仅存 20 / 15，WH2 存 100 / 50（R2 多仓隔离）
-            fg = w.Material(code='FG-MOB-1', name='蓝牙音箱A', unit_id=unit.id, stock=0, price=300, supply_type='manufacture', status='active')
-            rm1 = w.Material(code='RM-MOB-1', name='喇叭单元', unit_id=unit.id, stock=120, price=25, supply_type='purchase', status='active')
-            rm2 = w.Material(code='RM-MOB-2', name='控制主板', unit_id=unit.id, stock=65, price=80, supply_type='purchase', status='active')
-            rm_other = w.Material(code='RM-MOB-9', name='无关螺丝', unit_id=unit.id, stock=50, price=1, supply_type='purchase', status='active')
-            w.db.session.add_all([fg, rm1, rm2, rm_other])
-            w.db.session.flush()
-
-            for mat_obj, wh_obj, qty in ((rm1, wh1, 20.0), (rm1, wh2, 100.0), (rm2, wh1, 15.0), (rm2, wh2, 50.0), (rm_other, wh1, 50.0)):
-                w.db.session.add(w.StockTransaction(
-                    material_id=mat_obj.id, warehouse_id=wh_obj.id, location=wh_obj.name,
-                    quantity=qty, transaction_type='opening', reference_type='opening_stock', reference_id=1,
-                ))
-
-            bom = w.BOM(bom_no='BOM-MOB-1', product_code='FG-MOB-1', product_name='蓝牙音箱A', version='1.0', status='active')
-            w.db.session.add(bom)
-            w.db.session.flush()
-            w.db.session.add_all([
-                w.BOMItem(bom_id=bom.id, material_id=rm1.id, quantity=2, unit_id=unit.id),
-                w.BOMItem(bom_id=bom.id, material_id=rm2.id, quantity=1, unit_id=unit.id),
-            ])
-
-            wo = w.WorkOrder(
-                work_order_no='WO26129001',
-                material_id=fg.id,
-                bom_id=bom.id,
-                issue_warehouse_id=wh1.id,
-                receipt_warehouse_id=wh1.id,
-                planned_quantity=5,
-                completed_quantity=0,
-                status='released',
-                source_type='manual',
-                operator_id=users['prod1'].id,
-            )
-            w.db.session.add(wo)
-            w.db.session.flush()
-            w.db.session.add_all([
-                w.WorkOrderMaterial(work_order_id=wo.id, material_id=rm1.id, per_unit_qty=2, planned_qty=10, issued_qty=0, returned_qty=0, unit_id=unit.id),
-                w.WorkOrderMaterial(work_order_id=wo.id, material_id=rm2.id, per_unit_qty=1, planned_qty=5, issued_qty=0, returned_qty=0, unit_id=unit.id),
-            ])
-
-            raw_token = 'tok-mobile-prod-20261210'
-            w.db.session.add(w.ApiToken(
-                user_id=users['prod1'].id,
-                token=w.hash_access_token(raw_token),
-                expires_at=datetime.now() + timedelta(days=1),
-                revoked=False,
-            ))
-            w.db.session.commit()
-            ids = {'wo': wo.id, 'wh1': wh1.id, 'wh2': wh2.id, 'rm1': rm1.id, 'rm2': rm2.id, 'rm_other': rm_other.id, 'prod1': users['prod1'].id}
-
+        _setup_mobile_req_env(w)
         anon_c = w.app.test_client()
         assert anon_c.get('/mobile/api/requisition/tasks').status_code == 401
         assert anon_c.get('/mobile/requisition?mobile=1').status_code in (302, 401)
@@ -477,144 +490,155 @@ def test_part_b_mobile_requisition_end_to_end():
         wh_c = _login(w, 'wh1', 'Pass123!')
         prod_c = _login(w, 'prod1', 'Pass123!')
 
-        # 1. RBAC 权限验证：只读与财务角色拒绝访问
-        assert view_c.get('/mobile/requisition?mobile=1').status_code == 403
-        assert fin_c.get('/mobile/api/requisition/tasks').status_code == 403
-        assert fin_c.post('/mobile/api/requisition/resolve_scan', json={'code': 'WO26129001'}).status_code == 403
+        r_view = view_c.get('/mobile/requisition?mobile=1')
+        assert r_view.status_code == 403, f'viewer expected 403 got {r_view.status_code}'
+        r_fin_page = fin_c.get('/mobile/requisition?mobile=1')
+        assert r_fin_page.status_code == 403, f'finance page expected 403 got {r_fin_page.status_code}'
+        r_fin_api = fin_c.get('/mobile/api/requisition/tasks')
+        assert r_fin_api.status_code == 403, f'finance api expected 403 got {r_fin_api.status_code}'
+        r_fin_scan = fin_c.post('/mobile/api/requisition/resolve_scan', json={'code': 'WO26129001'})
+        assert r_fin_scan.status_code == 403, f'finance scan expected 403 got {r_fin_scan.status_code}'
 
-        # 2. 首页卡片与 /mobile/requisition 自动补 ?mobile=1 重定向
         home_html = prod_c.get('/mobile').get_data(as_text=True)
         assert '工单领料' in home_html
         redir = wh_c.get('/mobile/requisition')
         assert redir.status_code == 302 and 'mobile=1' in redir.headers['Location']
         page_html = wh_c.get('/mobile/requisition?mobile=1').get_data(as_text=True)
         assert 'mobileRequisitionShell' in page_html
+    finally:
+        _teardown_mobile_req_env(w)
 
-        # 3. Bearer Token 双通道识别工单、下推领料草稿，且零价格/金额字段
-        bearer_headers = {'Authorization': f'Bearer {raw_token}'}
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_mobile_requisition_bearer_scan_and_push_idempotent():
+    w = _import_isolated_app()
+    try:
+        ids = _setup_mobile_req_env(w)
+        anon_c = w.app.test_client()
+        bearer_headers = {'Authorization': f'Bearer {ids["token"]}'}
+
         scan_wo = anon_c.post('/mobile/api/requisition/resolve_scan', json={'code': 'wo26129001'}, headers=bearer_headers)
-        assert scan_wo.status_code == 200
+        assert scan_wo.status_code == 200, scan_wo.get_data(as_text=True)
         scan_wo_json = scan_wo.get_json()
-        assert scan_wo_json['kind'] == 'work_order'
+        assert scan_wo_json['kind'] == 'work_order', scan_wo_json
         _assert_no_price_keys(scan_wo_json)
-        assert scan_wo_json['data']['lines'][0]['warehouse_stock'] == 20.0  # 主仓实时库存，不串备仓 100
+        by_code = {ln['material_code']: ln for ln in scan_wo_json['data']['lines']}
+        assert by_code['RM-MOB-1']['warehouse_stock'] == 20.0, by_code
+        assert by_code['RM-MOB-2']['warehouse_stock'] == 15.0, by_code
+
+        payload = {
+            'requisition_kind': 'standard',
+            'picker': '李四',
+            'items': [
+                {'material_id': ids['rm1'], 'quantity': 4},
+                {'material_id': ids['rm2'], 'quantity': 2},
+            ],
+        }
+        push_r = anon_c.post(
+            f"/mobile/api/requisition/from_work_order/{ids['wo']}",
+            json=payload,
+            headers={**bearer_headers, 'X-Idempotency-Key': 'idem-push-1'},
+        )
+        assert push_r.status_code == 200, push_r.get_json()
+        req1_id = push_r.get_json()['data']['id']
+
+        push_retry = anon_c.post(
+            f"/mobile/api/requisition/from_work_order/{ids['wo']}",
+            json=payload,
+            headers={**bearer_headers, 'X-Idempotency-Key': 'idem-push-1'},
+        )
+        assert push_retry.status_code == 200, push_retry.get_json()
+        assert push_retry.get_json()['data']['id'] == req1_id
+    finally:
+        _teardown_mobile_req_env(w)
+
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_mobile_requisition_verify_conflicts_and_complete():
+    w = _import_isolated_app()
+    try:
+        ids = _setup_mobile_req_env(w)
+        anon_c = w.app.test_client()
+        wh_c = _login(w, 'wh1', 'Pass123!')
+        bearer_headers = {'Authorization': f'Bearer {ids["token"]}'}
 
         push_r = anon_c.post(
             f"/mobile/api/requisition/from_work_order/{ids['wo']}",
             json={
                 'requisition_kind': 'standard',
-                'picker': '李四',
-                'items': [
-                    {'material_id': ids['rm1'], 'quantity': 4},
-                    {'material_id': ids['rm2'], 'quantity': 2},
-                ],
+                'items': [{'material_id': ids['rm1'], 'quantity': 4}, {'material_id': ids['rm2'], 'quantity': 2}],
             },
-            headers={**bearer_headers, 'X-Idempotency-Key': 'idem-push-1'},
+            headers=bearer_headers,
         )
         assert push_r.status_code == 200, push_r.get_json()
-        push_json = push_r.get_json()
-        req1_id = push_json['data']['id']
-        req1_no = push_json['data']['req_no']
-        # 同幂等键重试返回原结果，不重复创建草稿
-        push_retry = anon_c.post(
-            f"/mobile/api/requisition/from_work_order/{ids['wo']}",
-            json={
-                'requisition_kind': 'standard',
-                'picker': '李四',
-                'items': [
-                    {'material_id': ids['rm1'], 'quantity': 4},
-                    {'material_id': ids['rm2'], 'quantity': 2},
-                ],
-            },
-            headers={**bearer_headers, 'X-Idempotency-Key': 'idem-push-1'},
-        )
-        assert push_retry.status_code == 200
-        assert push_retry.get_json()['data']['id'] == req1_id
+        req1_id = push_r.get_json()['data']['id']
+        req1_no = push_r.get_json()['data']['req_no']
 
-        # 4. Web Session 仓管扫码 REQ 单号 + 物料条码核料（含错料标识）+ 修订冲突 409 + 未扫二次确认 409 + 过账
         scan_req = wh_c.post('/mobile/api/requisition/resolve_scan', json={'code': req1_no})
-        assert scan_req.status_code == 200
+        assert scan_req.status_code == 200, scan_req.get_json()
         req_detail = scan_req.get_json()['data']
         _assert_no_price_keys(req_detail)
-        rev1 = req_detail['revision']
+        rev_wh = req_detail['revision']
         item_map = {it['material_id']: it['id'] for it in req_detail['items']}
         assert {it['warehouse_stock'] for it in req_detail['items']} == {20.0, 15.0}
 
-        # 扫中单内料 & 扫错单外料
         hit_ok = wh_c.post('/mobile/api/requisition/resolve_scan', json={'code': 'RM-MOB-1', 'current_req_id': req1_id}).get_json()
-        assert hit_ok['kind'] == 'material' and hit_ok['data']['in_order'] is True
+        assert hit_ok['kind'] == 'material' and hit_ok['data']['in_order'] is True, hit_ok
         hit_wrong = wh_c.post('/mobile/api/requisition/resolve_scan', json={'code': 'RM-MOB-9', 'current_req_id': req1_id}).get_json()
-        assert hit_wrong['kind'] == 'material' and hit_wrong['data']['in_order'] is False
+        assert hit_wrong['kind'] == 'material' and hit_wrong['data']['in_order'] is False, hit_wrong
 
-        # 未扫码确认触发 409 UNSCANNED_CONFIRM_REQUIRED
         unscan_r = wh_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
             json={
-                'revision': rev1,
+                'revision': rev_wh,
                 'unscanned_count': 1,
                 'confirm_unscanned': False,
                 'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],
             },
         )
-        assert unscan_r.status_code == 409
-        assert unscan_r.get_json()['code'] == 'UNSCANNED_CONFIRM_REQUIRED'
+        assert unscan_r.status_code == 409 and unscan_r.get_json().get('code') == 'UNSCANNED_CONFIRM_REQUIRED', unscan_r.get_json()
 
-        # 伪造过期 revision 触发 409 DOCUMENT_EDIT_CONFLICT
         stale_r = wh_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
             json={'revision': 'stale-rev-token', 'confirm_unscanned': True},
         )
-        assert stale_r.status_code == 409
-        assert stale_r.get_json()['code'] == 'DOCUMENT_EDIT_CONFLICT'
+        assert stale_r.status_code == 409 and stale_r.get_json().get('code') == 'DOCUMENT_EDIT_CONFLICT', stale_r.get_json()
 
-        # 带正确 revision（需由当前 Bearer 操作人拉取对应用户签名的 revision）与 X-Idempotency-Key 二次确认过账
-        cross_user_r = anon_c.post(
+        cross_r = anon_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
-            json={
-                'revision': rev1,
-                'confirm_unscanned': True,
-            },
+            json={'revision': rev_wh, 'confirm_unscanned': True},
             headers=bearer_headers,
         )
-        assert cross_user_r.status_code == 409
-        assert cross_user_r.get_json()['code'] == 'DOCUMENT_EDIT_CONFLICT'
+        assert cross_r.status_code == 409 and cross_r.get_json().get('code') == 'DOCUMENT_EDIT_CONFLICT', cross_r.get_json()
 
         bearer_detail = anon_c.get(f'/mobile/api/requisition/{req1_id}', headers=bearer_headers)
-        assert bearer_detail.status_code == 200
+        assert bearer_detail.status_code == 200, bearer_detail.get_json()
         rev_bearer = bearer_detail.get_json()['data']['revision']
 
+        comp_payload = {
+            'revision': rev_bearer,
+            'unscanned_count': 1,
+            'confirm_unscanned': True,
+            'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],
+        }
         comp_r = anon_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
-            json={
-                'revision': rev_bearer,
-                'unscanned_count': 1,
-                'confirm_unscanned': True,
-                'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],
-            },
+            json=comp_payload,
             headers={**bearer_headers, 'X-Idempotency-Key': 'idem-comp-1'},
         )
         assert comp_r.status_code == 200, comp_r.get_json()
-        # 幂等重试不重复扣库存
         comp_retry = anon_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
-            json={
-                'revision': rev_bearer,
-                'unscanned_count': 1,
-                'confirm_unscanned': True,
-                'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],
-            },
+            json=comp_payload,
             headers={**bearer_headers, 'X-Idempotency-Key': 'idem-comp-1'},
         )
-        assert comp_retry.status_code == 200
-        assert comp_retry.get_json()['data']['req_no'] == req1_no
+        assert comp_retry.status_code == 200 and comp_retry.get_json()['data']['req_no'] == req1_no, comp_retry.get_json()
 
         with w.app.app_context():
             assert w.db.session.get(w.Material, ids['rm1']).stock == 116.0
             assert w.db.session.get(w.Material, ids['rm2']).stock == 63.0
-            wh1_obj = w.db.session.get(w.Warehouse, ids['wh1'])
-            wh2_obj = w.db.session.get(w.Warehouse, ids['wh2'])
-            wh1_stock = w.get_warehouse_stock_quantities(wh1_obj)
-            wh2_stock = w.get_warehouse_stock_quantities(wh2_obj)
+            wh1_stock = w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, ids['wh1']))
+            wh2_stock = w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, ids['wh2']))
             assert wh1_stock[ids['rm1']] == 16.0 and wh2_stock[ids['rm1']] == 100.0
             assert wh1_stock[ids['rm2']] == 13.0 and wh2_stock[ids['rm2']] == 50.0
             wo_obj = w.db.session.get(w.WorkOrder, ids['wo'])
@@ -623,74 +647,93 @@ def test_part_b_mobile_requisition_end_to_end():
             assert by_mat[ids['rm1']] == 4.0 and by_mat[ids['rm2']] == 2.0
             txns = w.StockTransaction.query.filter_by(reference_type='requisition', reference_id=req1_id).all()
             assert len(txns) == 2 and all(t.operator_id == ids['prod1'] for t in txns)
+    finally:
+        _teardown_mobile_req_env(w)
 
-        # 5. 超领原因拦截 & quick_pick 失败零残留 & 成功超领
-        # 5a. 库存超扣 fail 时 quick_pick 绝不残留 pending 草稿
-        fail_qp = wh_c.post(
-            '/mobile/api/requisition/quick_pick',
-            json={
-                'work_order_id': ids['wo'],
-                'requisition_kind': 'supplement',
-                'over_issue_reason': '测试超库存回滚',
-                'auto_complete': True,
-                'items': [{'material_id': ids['rm1'], 'quantity': 999}],
-            },
-        )
-        assert fail_qp.status_code == 400
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_mobile_requisition_quick_pick_over_issue_and_location():
+    w = _import_isolated_app()
+    try:
+        ids = _setup_mobile_req_env(w)
+        wh_c = _login(w, 'wh1', 'Pass123!')
+        prod_c = _login(w, 'prod1', 'Pass123!')
+
+        # 1. quick_pick 扣库存失败时绝不残留 pending 草稿
+        fail_qp = wh_c.post('/mobile/api/requisition/quick_pick', json={
+            'work_order_id': ids['wo'],
+            'requisition_kind': 'supplement',
+            'over_issue_reason': '测试超库存回滚',
+            'auto_complete': True,
+            'items': [{'material_id': ids['rm1'], 'quantity': 999}],
+        })
+        assert fail_qp.status_code == 400, fail_qp.get_json()
         with w.app.app_context():
             assert w.ProductionRequisition.query.filter_by(work_order_id=ids['wo'], status='pending').count() == 0
 
-        # 5b. 触发超领但未填原因应被拦截 400；填原因后过账成功
-        no_reason_qp = wh_c.post(
-            '/mobile/api/requisition/quick_pick',
-            json={
-                'work_order_id': ids['wo'],
-                'requisition_kind': 'standard',
-                'auto_complete': True,
-                'items': [{'material_id': ids['rm1'], 'quantity': 8}],
-            },
-        )
-        assert no_reason_qp.status_code == 400
-        ok_qp = wh_c.post(
-            '/mobile/api/requisition/quick_pick',
-            json={
-                'work_order_id': ids['wo'],
-                'requisition_kind': 'supplement',
-                'over_issue_reason': '损耗补领 2 只',
-                'auto_complete': True,
-                'items': [{'material_id': ids['rm1'], 'quantity': 8}],
-            },
-        )
-        assert ok_qp.status_code == 200, ok_qp.get_json()
-        assert ok_qp.get_json()['data']['requisition_kind'] == 'supplement'
+        # 2. 超额领料未填原因返回 400，填原因过账成功且自动切换 supplement
+        no_reason_qp = wh_c.post('/mobile/api/requisition/quick_pick', json={
+            'work_order_id': ids['wo'],
+            'requisition_kind': 'standard',
+            'auto_complete': True,
+            'items': [{'material_id': ids['rm1'], 'quantity': 12}],
+        })
+        assert no_reason_qp.status_code == 400, no_reason_qp.get_json()
 
-        # 6. 开启库位管理时拦截空库位、携带库位过账成功
+        ok_qp = wh_c.post('/mobile/api/requisition/quick_pick', json={
+            'work_order_id': ids['wo'],
+            'requisition_kind': 'supplement',
+            'over_issue_reason': '损耗补领 2 只',
+            'auto_complete': True,
+            'items': [{'material_id': ids['rm1'], 'quantity': 12}],
+        })
+        assert ok_qp.status_code == 200, ok_qp.get_json()
+        assert ok_qp.get_json()['data']['requisition_kind'] == 'supplement', ok_qp.get_json()
+
+        # 3. 开启库位管理时拦截空库位、携带库位过账成功
         with w.app.app_context():
             w.set_system_setting('location_management_enabled', '1')
-            w.db.session.add(w.LocationInventory(material_id=ids['rm2'], warehouse_id=ids['wh1'], location='A-01', quantity=13.0))
+            w.db.session.add(w.LocationInventory(material_id=ids['rm2'], warehouse_id=ids['wh1'], location='A-01', quantity=15.0))
             w.db.session.commit()
         try:
             draft_r = prod_c.post(
                 f"/mobile/api/requisition/from_work_order/{ids['wo']}",
                 json={'items': [{'material_id': ids['rm2'], 'quantity': 2}]},
             )
-            assert draft_r.status_code == 200
+            assert draft_r.status_code == 200, draft_r.get_json()
             req2_id = draft_r.get_json()['data']['id']
             miss_loc = wh_c.post(f'/mobile/api/requisition/{req2_id}/complete', json={'confirm_unscanned': True})
-            assert miss_loc.status_code == 400 and '库位' in miss_loc.get_json()['msg']
+            assert miss_loc.status_code == 400 and '库位' in miss_loc.get_json()['msg'], miss_loc.get_json()
             ok_loc = wh_c.post(f'/mobile/api/requisition/{req2_id}/complete', json={'location': 'A-01', 'confirm_unscanned': True})
-            assert ok_loc.status_code == 200
+            assert ok_loc.status_code == 200, ok_loc.get_json()
         finally:
             with w.app.app_context():
                 w.set_system_setting('location_management_enabled', '0')
                 w.db.session.commit()
-
-        # 7. 打印页面含单号二维码角标
-        req_print_html = prod_c.get(f'/requisition/{req1_id}/print').get_data(as_text=True)
-        assert f'/api/qrcode/{req1_no}' in req_print_html
-        wo_print_html = prod_c.get(f"/work_order/{ids['wo']}/print").get_data(as_text=True)
-        assert '/api/qrcode/WO26129001' in wo_print_html
     finally:
-        with w.app.app_context():
-            w.db.session.remove()
-            w.db.drop_all()
+        _teardown_mobile_req_env(w)
+
+
+@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Part B 仅在 Linux 隔离内存库 CI 中运行')
+def test_part_b_mobile_requisition_print_qrcode_endpoints():
+    w = _import_isolated_app()
+    try:
+        ids = _setup_mobile_req_env(w)
+        prod_c = _login(w, 'prod1', 'Pass123!')
+        push_r = prod_c.post(
+            f"/mobile/api/requisition/from_work_order/{ids['wo']}",
+            json={'items': [{'material_id': ids['rm1'], 'quantity': 2}]},
+        )
+        assert push_r.status_code == 200, push_r.get_json()
+        req_id = push_r.get_json()['data']['id']
+        req_no = push_r.get_json()['data']['req_no']
+
+        req_print = prod_c.get(f'/requisition/{req_id}/print')
+        assert req_print.status_code == 200
+        assert f'/api/qrcode/{req_no}' in req_print.get_data(as_text=True)
+
+        wo_print = prod_c.get(f"/work_order/{ids['wo']}/print")
+        assert wo_print.status_code == 200
+        assert '/api/qrcode/WO26129001' in wo_print.get_data(as_text=True)
+    finally:
+        _teardown_mobile_req_env(w)
