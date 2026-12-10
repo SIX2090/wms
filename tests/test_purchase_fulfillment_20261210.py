@@ -151,6 +151,7 @@ def test_apply_purchase_return_reservations(fulfillment_env, disposition, expect
 @pytest.mark.skipif(not _INTEGRATION, reason='完整路由需项目隔离运行时')
 def test_work_order_purchase_followup(fulfillment_env):
     from tests.test_purchase_audit_batch2_20261203 import _create_po
+    from tests.document_revision_client import document_post
     from services.purchase_followup import purchase_followup_supply, work_order_purchase_followup
     from services.purchase_fulfillment import purchase_receipt_totals_in_warehouse
 
@@ -170,8 +171,9 @@ def test_work_order_purchase_followup(fulfillment_env):
     data = {'revision': 0, 'quantity': 8, 'receipt_date': promise_date.isoformat(),
             'warehouse_id': ids['wh_a_id'], 'confirmed_quantity': 2, 'reason': '合成改单'}
     assert warehouse_user.post(uri, json=data).status_code == 403
-    assert buyer.post(uri, json=data).json['status'] == 'success'
-    assert buyer.post(uri, json=data).status_code == 409
+    assert buyer.post(uri, json=data).json['code'] == 'DOCUMENT_REVISION_REQUIRED'
+    assert document_post(buyer, uri, json=data).json['status'] == 'success'
+    assert document_post(buyer, uri, json=data).status_code == 409
     with w.app.app_context():
         wh_a = w.db.session.get(w.Warehouse, ids['wh_a_id'])
         wh_b = w.db.session.get(w.Warehouse, ids['wh_b_id'])
@@ -193,7 +195,7 @@ def test_work_order_purchase_followup(fulfillment_env):
         assert len(rows) == 1 and rows[0]['arrival_quantity'] == 2
         assert rows[0]['shortage'] == 20 - rows[0]['stock_used'] - 2
     assert 'WO-PURCHASE-FOLLOWUP' in buyer.get(f'/purchase_order/followup?warehouse_id={ids["wh_a_id"]}').text
-    assert buyer.post(uri, json={'revision': 1, 'action': 'terminate', 'reason': '合成终止'}).json['status'] == 'success'
+    assert document_post(buyer, uri, json={'revision': 1, 'action': 'terminate', 'reason': '合成终止'}).json['status'] == 'success'
     with w.app.app_context():
         assert w.db.session.get(w.PurchaseOrderItem, item_id).quantity == 6
         assert w.get_purchase_in_transit(ids['mat_id']) == 0

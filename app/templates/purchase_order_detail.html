@@ -278,6 +278,7 @@
     {% for item in order.items %}
     <form method="post" action="{{ url_for('change_purchase_order_line', id=order.id, item_id=item.id) }}" class="row g-2 align-items-end border-top mt-2 pt-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="document_revision" value="{{ (document_revision|default({}, true)).get('token', '') }}">
         <input type="hidden" name="revision" value="{{ item.fulfillment_revision or 0 }}">
         <div class="col-12 fw-semibold">{{ item.material.code }} {{ item.material.name }}</div>
         <label class="col-md-2">变更后订购总量<input class="form-control" name="quantity" type="number" min="0" step="0.01" value="{{ item.quantity }}"></label>
