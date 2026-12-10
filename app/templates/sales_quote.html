@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+{% block title %}销售报价单{% endblock %}
+{% block extra_css %}<style>@media print { .quote-actions { display: none !important; } }</style>{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  {% if quotes is defined %}
+  <div class="d-flex justify-content-between mb-3"><h2>销售报价单</h2>{% if current_user.role in ['admin', 'warehouse', 'sales'] %}<a class="btn btn-primary" href="{{ url_for('sales_quote_detail') }}">新建报价</a>{% endif %}</div>
+  <form method="get" class="d-flex gap-2 mb-3">
+    <input class="form-control w-auto" aria-label="报价单号或客户" name="search" value="{{ search }}" placeholder="报价单号或客户">
+    <button class="btn btn-outline-primary" type="submit">查询</button>
+  </form>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th>报价单号</th><th>客户</th><th>报价日期</th><th>有效期至</th><th>状态</th><th>销售订单</th></tr></thead>
+    <tbody>{% for entry in quotes.items %}<tr>
+      <td><a href="{{ url_for('sales_quote_detail', id=entry.id) }}">{{ entry.quote_no }}</a></td><td>{{ entry.customer.name }}</td><td>{{ entry.date }}</td><td>{{ entry.valid_until }}</td>
+      <td>{{ '已过期' if entry.status in ['draft','confirmed'] and entry.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[entry.status] }}</td>
+      <td>{% if entry.sales_order %}<a href="{{ url_for('sales_order_detail', id=entry.sales_order_id) }}">{{ entry.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
+    </tr>{% else %}<tr><td colspan="6">暂无报价单</td></tr>{% endfor %}</tbody></table></div>
+  {% for number in (quotes.prev_num if quotes.has_prev else none, quotes.next_num if quotes.has_next else none) if number %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('sales_quote_list', page=number, search=search) }}">{{ '上一页' if number < quotes.page else '下一页' }}</a>
+  {% endfor %}
+  {% else %}
+  <div class="d-flex justify-content-between mb-3"><h2>{{ quote.quote_no if quote else '新建销售报价单' }}</h2><a class="btn btn-outline-secondary quote-actions" href="{{ url_for('sales_quote_list') }}">返回报价列表</a></div>
+  {% if quote %}
+  <p>{{ quote.customer.name }} · 报价日期 {{ quote.date }} · 有效期至 {{ quote.valid_until }} · {{ quote.currency }}
+    · {{ '已过期' if quote.status in ['draft','confirmed'] and quote.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[quote.status] }}</p>
+  {% if quote.previous_id %}<p><a href="{{ url_for('sales_quote_detail', id=quote.previous_id) }}">查看上一版报价</a></p>{% endif %}
+  {% if quote.sales_order %}<p>已转销售订单 <a href="{{ url_for('sales_order_detail', id=quote.sales_order_id) }}">{{ quote.sales_order.order_no }}</a></p>{% endif %}
+  {% endif %}
+  {% if can_edit %}
+  <form id="sales-quote-form" data-url="{{ url_for('save_sales_quote', id=quote.id if quote else none) }}">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <div class="row g-3 mb-3">
+      <label class="col-md-3">客户<select class="form-select" name="customer_id" required><option value="">请选择客户</option>{% for customer in customers %}<option value="{{ customer.id }}"{% if quote and customer.id == quote.customer_id %} selected{% endif %}>{{ customer.code }} · {{ customer.name }}</option>{% endfor %}</select></label>
+      <label class="col-md-3">报价日期<input class="form-control" name="date" type="date" value="{{ quote.date if quote else today }}" required></label>
+      <label class="col-md-3">有效期至<input class="form-control" name="valid_until" type="date" value="{{ quote.valid_until if quote else '' }}" required></label>
+      <label class="col-md-3">币别<input class="form-control" name="currency" maxlength="3" pattern="[A-Z]{3}" value="{{ quote.currency if quote else 'CNY' }}" required></label>
+    </div>
+    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>物料编码</th><th>数量</th><th>含税单价</th><th>税率 %</th><th></th></tr></thead><tbody data-quote-lines></tbody></table></div>
+    <template id="sales-quote-row"><tr>
+      <td><input class="form-control" name="code" maxlength="50" aria-label="物料编码" required></td>
+      <td><input class="form-control" type="number" name="quantity" min="0.0001" step="any" aria-label="数量" required></td>
+      <td><input class="form-control" type="number" name="price" min="0" step="any" aria-label="含税单价" required></td>
+      <td><input class="form-control" type="number" name="tax_rate" min="0" max="100" step="any" value="13" aria-label="税率百分比" required></td>
+      <td><button class="btn btn-outline-secondary btn-sm" type="button" data-remove-line>移除</button></td>
+    </tr></template>
+    <script type="application/json" id="saved-quote-lines">{{ (quote.items if quote else [])|tojson }}</script>
+    <button type="button" class="btn btn-outline-primary btn-sm mb-3" data-add-line>添加物料</button>
+    <label class="d-block mb-3">条款备注<textarea class="form-control" name="notes" maxlength="500">{{ quote.notes if quote else '' }}</textarea></label>
+    <button type="submit" class="btn btn-primary">保存报价草稿</button>
+  </form>
+  {% elif quote %}
+  <div class="table-responsive"><table class="table"><thead><tr><th>物料编码</th><th>名称</th><th>数量</th>{% if show_price %}<th>含税单价</th><th>税率</th><th>含税金额</th>{% endif %}</tr></thead>
+    <tbody>{% for row in quote.items %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.quantity|quantity }}</td>{% if show_price %}<td>{{ row.price }}</td><td>{{ (row.tax_rate * 100)|round(2) }}%</td><td>{{ '%.2f'|format(row.amount) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+  {% if quote.notes %}<p>条款备注 {{ quote.notes }}</p>{% endif %}
+  {% else %}<p>启用价格显示后可填写报价。</p>{% endif %}
+  <div role="status" class="text-danger mt-2" data-quote-error></div>
+  {% if quote %}
+  <div class="d-flex flex-wrap gap-2 mt-3 quote-actions" id="sales-quote-actions" data-url="{{ url_for('sales_quote_action', id=quote.id) }}" data-revision="{{ revision }}">
+    {% if not can_edit %}<button type="button" class="btn btn-outline-secondary" data-print-quote>打印报价</button>{% endif %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('sales_quote_export', id=quote.id) }}">导出报价</a>
+    {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+      {% if quote.status == 'draft' and show_price %}<button type="button" class="btn btn-success" data-quote-action="confirm">确认已保存的报价</button>{% endif %}
+      <button type="button" class="btn btn-outline-primary" data-quote-action="copy">复制报价</button>
+      {% if quote.status == 'confirmed' %}
+      <button type="button" class="btn btn-outline-primary" data-quote-action="revise">修订报价</button>
+      {% if quote.valid_until >= today %}
+      <label class="d-flex align-items-center gap-2">发货仓<select class="form-select" id="quoteWarehouse"><option value="">请选择</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if default_warehouse and default_warehouse.id == warehouse.id %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}</select></label>
+      <label class="d-flex align-items-center gap-2">合同<select class="form-select" id="quoteContract"><option value="">暂未签订</option>{% for contract in contracts %}<option value="{{ contract.id }}">{{ contract.contract_no }}</option>{% endfor %}</select></label>
+      <button type="button" class="btn btn-success" data-quote-action="convert">转销售订单</button>
+      {% endif %}
+      {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+  <script defer src="{{ url_for('static', filename='js/pages/sales-quote.js') }}?v={{ static_asset_version('js/pages/sales-quote.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
+  {% endif %}
+</div>
+{% endblock %}

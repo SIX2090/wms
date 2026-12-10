@@ -1328,7 +1328,7 @@ def register_mobile_routes(app):
                 # This endpoint accepts existing PC drafts as well as scan drafts.
                 if order.business_type == '销售退货入库':
                     from app import sales_return_remaining_check
-                    valid, message = sales_return_remaining_check(order)
+                    valid, message = sales_return_remaining_check(order, require_shipment=True)
                     if not valid:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400

@@ -94,6 +94,8 @@ from routes.after_sale_out import register_after_sale_out_routes
 from routes.transfer import register_transfer_routes
 # 销售（sales）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.sales import register_sales_routes
+from routes.sales_quote import register_sales_quote_routes
+from routes.sales_return import register_sales_return_routes
 # 领料出库（requisition）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.requisition import register_requisition_routes
 # 销售出库（out_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -3964,6 +3966,8 @@ register_after_sale_out_routes(app)
 register_transfer_routes(app)
 # 销售（sales）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_sales_routes(app)
+register_sales_quote_routes(app)
+register_sales_return_routes(app)
 # 领料出库（requisition）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_requisition_routes(app)
 # 销售出库（out_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
@@ -4913,6 +4917,7 @@ def inject_query_helpers():
         'location_management_enabled': location_management_enabled(),
         'batch_management_enabled': get_system_setting_bool('batch_management_enabled'),
         'price_dimension_enabled': price_dimension_enabled(),
+        'sales_source_required': sales_outbound_requires_order(),
         'material_code_editable': material_code_editable(),
         # WMS-AI-DEGRADE-001：AI 浮窗「本地规则模式」标识（大模型未配置/不可用时为 False）
         'ai_llm_active': _ai_llm_configured(),
@@ -5299,12 +5304,14 @@ def _numbering_existing_max(model, field_name, base):
 def _generate_order_no_locked(prefix):
     from flask import has_request_context, request
     from services.document_numbering import preview_document_number, reserve_document_number
+    from models import SalesQuotation
 
     base = prefix + datetime.now().strftime('%y%m')
     families = {
         'IN': ((InOrder, 'order_no'),), 'PI': ((InOrder, 'order_no'),),
         'OI': ((InOrder, 'order_no'),), 'OU': ((OutOrder, 'order_no'),),
         'SO': ((OutOrder, 'order_no'), (SalesOrder, 'order_no')),
+        'SQ': ((SalesQuotation, 'quote_no'),),
         'OO': ((OutOrder, 'order_no'),), 'CK': ((InventoryCheck, 'check_no'),),
         'CS': ((InventoryCheckScan, 'check_no'),),
         'SC': ((SubcontractOrder, 'order_no'),), 'SUB': ((SubcontractOrder, 'order_no'),),
@@ -26491,6 +26498,9 @@ def _apply_in_order_search(query, search):
         InOrder.order_no.like(search_like),
         InOrder.business_type.like(search_like),
         InOrder.purpose.like(search_like),
+        InOrder.customer.has(Customer.name.like(search_like)),
+        InOrder.customer.has(Customer.code.like(search_like)),
+        InOrder.source_sales_order_no.like(search_like),
         Supplier.name.like(search_like),
         Material.code.like(search_like),
         Material.name.like(search_like),
@@ -28202,12 +28212,14 @@ def _in_order_push_source_type(order):
         return 'purchase_in_order'
     if order.business_type == '其他入库':
         return 'other_in_order'
+    if order.business_type == '销售退货入库':
+        return 'sales_return'
     return None
 
 def _active_in_order_push_lines(order_id):
     return DocumentPushLine.query.filter_by(
         source_document_id=order_id, status='active'
-    ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order')))
+    ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order', 'sales_return')))
 
 def _in_order_push_quantities(order):
     rows = _active_in_order_push_lines(order.id).with_entities(
@@ -28223,7 +28235,7 @@ def _push_target_url(target_type, target_id):
 
 def _in_order_push_history(order):
     rows = DocumentPushLine.query.filter_by(source_document_id=order.id, source_document_no=order.order_no).filter(
-        DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order'))
+        DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order', 'sales_return'))
     ).order_by(DocumentPushLine.created_at.desc(), DocumentPushLine.id.desc()).all()
     grouped = {}
     for row in rows:
@@ -33869,7 +33881,7 @@ def _scope_statement_query(query, header, item_model, filters):
     return query
 
 
-def _append_customer_statement_row(rows, kind, order, item, party, sales_item, sales_order, order_url):
+def _append_customer_statement_row(rows, kind, order, item, party, sales_item, sales_order, order_url, source_shipment=None):
     from services.reconciliation_reports import (
         DEFAULT_CURRENCY, STATEMENT_LINE_IN, STATEMENT_LINE_RETURN,
         signed_statement_line, split_tax_inclusive,
@@ -33888,10 +33900,12 @@ def _append_customer_statement_row(rows, kind, order, item, party, sales_item, s
         'order_url': order_url,
         'source_order_no': sales_order.order_no if sales_order is not None else '',
         'source_order_url': _report_detail_url('sales_order_detail', sales_order.id) if sales_order is not None else '',
-        'contract_no': (item.contract_no or (sales_order.contract_no if sales_order is not None else '')
-                        or order.contract_no or '') if hasattr(order, 'contract_no') else (item.contract_no or ''),
-        'project_name': (item.project_name or (sales_order.project_name if sales_order is not None else '')
-                         or order.project_name or '') if hasattr(order, 'project_name') else (item.project_name or ''),
+        'source_shipment_no': source_shipment.source_document_no if source_shipment else '',
+        'source_shipment_url': _report_detail_url('out_order_detail', source_shipment.source_document_id) if source_shipment else '',
+        'contract_no': item.contract_no or getattr(sales_item, 'contract_no', None) or order.contract_no
+                       or getattr(sales_order, 'contract_no', None) or '',
+        'project_name': item.project_name or getattr(sales_item, 'project_name', None) or order.project_name
+                        or getattr(sales_order, 'project_name', None) or '',
         'party': party,
         'warehouse': order.warehouse or '',
         'material_code': material.code or '',
@@ -33916,7 +33930,11 @@ def _customer_statement_rows(filters):
         return []
     customer_id = filters.get('customer_id') or 0
     customer_obj = db.session.get(Customer, customer_id) if customer_id else None
-    customer_names = [v for v in ((customer_obj.name, customer_obj.code) if customer_obj else ()) if v]
+    customer_names = [value.strip() for value in ((customer_obj.name, customer_obj.code) if customer_obj else ())
+                      if value and not Customer.query.filter(
+                          Customer.id != customer_id, db.or_(func.trim(Customer.name) == value.strip(),
+                                                            func.trim(Customer.code) == value.strip()),
+                      ).first()]
     tokens = _keyword_tokens(filters.get('customer'))
 
     out_query = _scope_statement_query(
@@ -33937,11 +33955,23 @@ def _customer_statement_rows(filters):
             SalesOrderItem.sales_order_id, InOrder.source_sales_order_id))
         .filter(InOrder.business_type == '销售退货入库', InOrder.status == 'completed'),
         InOrder, InOrderItem, filters)
+    for field in ('contract_no', 'project_name'):
+        sales_line_value = func.nullif(getattr(SalesOrderItem, field), '')
+        sales_order_value = func.nullif(getattr(SalesOrder, field), '')
+        out_value = func.coalesce(func.nullif(getattr(OutOrderItem, field), ''), sales_line_value,
+                                  func.nullif(getattr(OutOrder, field), ''), sales_order_value, '')
+        return_value = func.coalesce(func.nullif(getattr(InOrderItem, field), ''), sales_line_value,
+                                     func.nullif(getattr(InOrder, field), ''), sales_order_value, '')
+        for token in _keyword_tokens(filters.get(field)):
+            out_query = out_query.filter(out_value.icontains(token, autoescape=True))
+            ret_query = ret_query.filter(return_value.icontains(token, autoescape=True))
     if customer_id:
         out_query = out_query.filter(db.or_(
             SalesOrder.customer_id == customer_id,
-            OutOrder.customer.in_(customer_names) if customer_names else db.false()))
-        ret_query = ret_query.filter(db.or_(InOrder.customer_id == customer_id, SalesOrder.customer_id == customer_id))
+            db.and_(SalesOrder.id.is_(None), OutOrder.source_sales_order_id.is_(None),
+                    OutOrderItem.source_sales_order_item_id.is_(None), func.trim(OutOrder.customer).in_(customer_names))))
+        ret_query = ret_query.filter(db.or_(InOrder.customer_id == customer_id,
+            db.and_(InOrder.customer_id.is_(None), SalesOrder.customer_id == customer_id)))
     for token in tokens:
         out_query = out_query.filter(db.or_(
             OutOrder.customer.icontains(token, autoescape=True),
@@ -33971,7 +34001,15 @@ def _customer_statement_rows(filters):
         party = order.customer or (sales_order.customer.name if sales_order is not None and sales_order.customer else '')
         _append_customer_statement_row(rows, STATEMENT_LINE_IN, order, item, party, sales_item, sales_order,
                                        _report_detail_url('out_order_detail', order.id))
-    for item in _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '客户对账销售退货').all():
+    returns = _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '客户对账销售退货').all()
+    shipments = {}
+    return_ids = list({item.in_order_id for item in returns})
+    for offset in range(0, len(return_ids), 500):
+        for link in DocumentPushLine.query.filter_by(source_document_type='sales_out', target_document_type='sales_return', status='active').filter(
+            DocumentPushLine.target_document_id.in_(return_ids[offset:offset + 500]),
+        ):
+            shipments[(link.target_document_id, link.target_document_no, link.target_item_id)] = link
+    for item in returns:
         order = item.in_order
         sales_item = item.source_sales_order_item
         sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
@@ -33979,7 +34017,8 @@ def _customer_statement_rows(filters):
         party = (order.customer.name if order.customer else
                  (sales_order.customer.name if sales_order is not None and sales_order.customer else ''))
         _append_customer_statement_row(rows, STATEMENT_LINE_RETURN, order, item, party, sales_item, sales_order,
-                                       _report_detail_url('in_order_detail', order.id))
+                                       _report_detail_url('in_order_detail', order.id),
+                                       shipments.get((order.id, order.order_no, item.id)))
     rows.sort(key=lambda row: (row['party'], row['date'], row['order_no']))
     return rows
 
@@ -35007,10 +35046,12 @@ def _build_return_quality_analysis_report(filters):
 
     # 2. 销售退货入库 + 同期销售出库总量（仅指定供应商过滤时不查销售）
     if ret_dir in ('all', 'sales') and not has_sup_filter:
-        cust_id_name = None
-        if filters.get('customer_id'):
-            c_obj = Customer.query.get(filters['customer_id'])
-            cust_id_name = c_obj.name if c_obj else None
+        from collections import defaultdict
+        customer_ids_by_text = defaultdict(set)
+        for party_id, party_name, party_code in db.session.query(Customer.id, Customer.name, Customer.code):
+            for value in (party_name, party_code):
+                if value:
+                    customer_ids_by_text[value.strip()].add(party_id)
         cust_kw = (filters.get('customer') or '').strip()
 
         sret_q = (
@@ -35054,6 +35095,7 @@ def _build_return_quality_analysis_report(filters):
                 'direction': 'sales',
                 'order_no': order.order_no or '',
                 'party': party_name,
+                'party_id': order.customer_id,
                 'material_id': mat.id,
                 'material_code': mat.code or '',
                 'material_name': mat.name or '',
@@ -35068,6 +35110,9 @@ def _build_return_quality_analysis_report(filters):
             OutOrderItem.query
             .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
             .join(Material, OutOrderItem.material_id == Material.id)
+            .outerjoin(SalesOrderItem, OutOrderItem.source_sales_order_item_id == SalesOrderItem.id)
+            .outerjoin(SalesOrder, SalesOrder.id == func.coalesce(
+                SalesOrderItem.sales_order_id, OutOrder.source_sales_order_id))
             .filter(OutOrder.status == 'completed', OutOrder.business_type == '销售出库')
         )
         if not filters.get('all_warehouses'):
@@ -35078,23 +35123,25 @@ def _build_return_quality_analysis_report(filters):
             sout_q = sout_q.filter(OutOrder.date >= filters['start_date'])
         if filters.get('end_date'):
             sout_q = sout_q.filter(OutOrder.date <= filters['end_date'])
-        if filters.get('customer_id'):
-            sout_q = sout_q.filter(OutOrder.customer == cust_id_name) if cust_id_name else sout_q.filter(db.false())
-        if cust_kw:
-            sout_q = sout_q.filter(OutOrder.customer.icontains(cust_kw, autoescape=True))
         if filters.get('material_id'):
             sout_q = sout_q.filter(OutOrderItem.material_id == filters['material_id'])
         if mat_clause is not None:
             sout_q = sout_q.filter(mat_clause)
-        for mat_id, cust_name, qty_sum in sout_q.with_entities(
+        for mat_id, source_id, cust_name, source_header, source_line, qty_sum in sout_q.with_entities(
             OutOrderItem.material_id,
+            SalesOrder.customer_id,
             OutOrder.customer,
+            OutOrder.source_sales_order_id,
+            OutOrderItem.source_sales_order_item_id,
             func.coalesce(func.sum(OutOrderItem.quantity), 0),
-        ).group_by(OutOrderItem.material_id, OutOrder.customer).all():
-            party = (cust_name or '').strip() or '未设置客户'
-            q = _safe_float(qty_sum)
-            base_qty_map[('sales', mat_id, party)] = base_qty_map.get(('sales', mat_id, party), 0.0) + q
-            base_qty_map[('sales', mat_id)] = base_qty_map.get(('sales', mat_id), 0.0) + q
+        ).group_by(OutOrderItem.material_id, SalesOrder.customer_id, OutOrder.customer,
+                   OutOrder.source_sales_order_id, OutOrderItem.source_sales_order_item_id):
+            if source_id is None and not (source_header or source_line):
+                candidates = customer_ids_by_text[(cust_name or '').strip()]
+                source_id = next(iter(candidates)) if len(candidates) == 1 else None
+            if source_id is not None:
+                key = ('sales', mat_id, source_id)
+                base_qty_map[key] = base_qty_map.get(key, 0.0) + _safe_float(qty_sum)
 
     rows = aggregate_return_quality_rows(return_lines, base_qty_map, include_prices=include_prices)
     summary = summarize_return_quality_rows(rows, include_prices=include_prices, return_direction=ret_dir)
@@ -40709,7 +40756,7 @@ def validate_sales_return_quantity(sales_item, return_qty, material_code=''):
     return True, ''
 
 
-def sales_return_remaining_check(in_order):
+def sales_return_remaining_check(in_order, *, require_shipment=False):
     """P1-5：完成销售退货入库单前整单校验（防超退 + 客户归属真闸，加锁后调用）。
 
     与 sales_outbound_remaining_check 同构：有来源明细逐行校验客户 ID 一致与可退余量，
@@ -40718,6 +40765,11 @@ def sales_return_remaining_check(in_order):
     返回 (ok, error_msg)。
     """
     from sqlalchemy.orm import selectinload
+    if require_shipment:
+        from services.sales_returns import check_shipment_return
+        valid, error = check_shipment_return(in_order)
+        if not valid:
+            return False, error
     if not in_order or not in_order.items:
         return True, ''
     has_customer_attr = hasattr(in_order, 'customer_id')

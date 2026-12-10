@@ -86,6 +86,9 @@ NEW_DOCUMENT_INTENTS = frozenset({
 
 def _family():
     path = request.path.strip('/').split('/')
+    if len(path) > 1 and path[0] == 'sales' and path[1] in ('quotes', 'returns'):
+        # These routes lock their own quote/inbound document and verify its revision.
+        return None
     if len(path) > 1 and path[0] == 'subcontract' and path[1] in ('issue', 'receive'):
         return 'subcontract_' + path[1]
     if path[0] in ('other_in_order', 'other_out_order'):

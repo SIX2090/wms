@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% block title %}销售退货入库{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2>{{ '编辑' if order else '新增' }}销售退货入库</h2>
+    <div class="d-flex gap-2">
+      {% if review is not defined %}<a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', review=1) }}">待核对的历史退货</a>{% endif %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('in_order_list', type='sales_return') }}">退货单列表</a>
+    </div>
+  </div>
+  {% if review is defined %}
+  <p>以下单据缺少可确认的原出库明细或合同编号，请按原始凭证核对。</p>
+  <table class="table"><thead><tr><th>退货单号</th><th>日期</th><th>客户</th><th>状态</th></tr></thead><tbody>
+    {% for entry in review.items %}<tr><td><a href="{{ url_for('in_order_detail', id=entry.id) }}">{{ entry.order_no }}</a></td><td>{{ entry.date }}</td><td>{{ entry.customer.name if entry.customer else '-' }}</td><td>{{ '已完成' if entry.status == 'completed' else '草稿' }}</td></tr>
+    {% else %}<tr><td colspan="4">无待核对退货单据</td></tr>{% endfor %}
+  </tbody></table>
+  {% for number in (review.prev_num if review.has_prev else none, review.next_num if review.has_next else none) if number %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', review=1, page=number) }}">{{ '上一页' if number < review.page else '下一页' }}</a>
+  {% endfor %}
+  {% elif shipment %}
+  <p>原销售出库单 <a href="{{ url_for('out_order_detail', id=shipment.id) }}">{{ shipment.order_no }}</a> · {{ shipment.date }} · 发货仓 {{ shipment.warehouse }}</p>
+  <form id="sales-return-form" data-url="{{ url_for('save_sales_return') }}">
+    <input type="hidden" name="shipment_id" value="{{ shipment.id }}">
+    <input type="hidden" name="order_id" value="{{ order.id if order else '' }}">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <div class="row g-3 mb-3">
+      <label class="col-md-3">退货日期<input class="form-control" type="date" name="date" value="{{ order.date if order else today }}" max="{{ today }}" required></label>
+      <label class="col-md-3">实际退货仓<select class="form-select" name="warehouse_id" required>
+        <option value="">选择仓库</option>
+        {% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if (order and order.warehouse == warehouse.name) or (not order and default_warehouse and warehouse.id == default_warehouse.id) %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
+      </select></label>
+      {% if location_required %}<label class="col-md-3">库位<input class="form-control" name="location" value="{{ order.location if order else '' }}" maxlength="100" required></label>{% endif %}
+      <label class="col-md-3">退货说明<input class="form-control" name="remark" value="{{ (order.remark or '') if order else '' }}" maxlength="200"></label>
+    </div>
+    <div class="table-responsive"><table class="table align-middle">
+      <thead><tr><th>物料</th><th>客户</th><th>原订单</th><th>合同编号</th><th>工程</th><th>原发货</th><th>可退</th>{% if show_price %}<th>原发货单价</th><th>税率 / 币别</th>{% endif %}<th>本次退货</th></tr></thead>
+      <tbody>{% for row in rows %}<tr>
+        <td>{{ row.source.material.code }} {{ row.source.material.name }}</td>
+        <td>{{ row.customer.name if row.customer else '-' }}</td>
+        <td>{% if row.sales_line %}<a href="{{ url_for('sales_order_detail', id=row.sales_line.sales_order_id) }}">{{ row.sales_line.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
+        <td>{{ row.contract_no or '待核' }}</td><td>{{ row.project or '-' }}</td>
+        <td>{{ row.source.quantity|quantity }}</td><td>{{ row.available|quantity }}</td>
+        {% if show_price %}<td>{{ row.price if row.price is not none else '待核' }}</td><td>{{ (row.sales_line.tax_rate * 100)|round(2) ~ '%' if row.sales_line and row.sales_line.tax_rate is not none else '待核' }} / {{ (row.sales_line.sales_order.currency or '待核') if row.sales_line else '待核' }}</td>{% endif %}
+        <td>{% if row.error %}<span class="text-warning">{{ row.error }}</span>{% else %}<input class="form-control" type="number" min="0.01" step="0.01" max="{{ row.available }}" data-source-id="{{ row.source.id }}" aria-label="退货数量 {{ row.source.material.code }} {{ row.contract_no }}" value="{{ row.quantity if row.quantity is not none else '' }}"{% if row.available <= 0 %} disabled{% endif %}>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="text-danger mb-2" role="status" data-error></div>
+    <button type="submit" class="btn btn-primary">保存退货草稿</button>
+    <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
+  </form>
+  <script defer src="{{ url_for('static', filename='js/pages/sales-return.js') }}?v={{ static_asset_version('js/pages/sales-return.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
+  {% else %}
+  {% if order %}<p class="alert alert-warning">历史草稿 {{ order.order_no }} 缺少原出库，请先核对并重新选择来源。</p>{% endif %}
+  <form class="row g-2 mb-3" method="get">
+    {% if sales_id %}<input type="hidden" name="sales_id" value="{{ sales_id }}">{% endif %}
+    {% if order %}<input type="hidden" name="order_id" value="{{ order.id }}">{% endif %}
+    <div class="col-md-6"><input class="form-control" name="search" value="{{ search }}" aria-label="出库单号、客户或合同" placeholder="出库单号、客户或合同"></div>
+    <div class="col-auto"><button class="btn btn-outline-primary">查找已完成销售出库</button></div>
+  </form>
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th>原销售出库单</th><th>日期</th><th>客户</th><th>发货仓</th><th>合同编号</th><th>办理</th></tr></thead>
+    <tbody>{% for shipment in page.items %}<tr><td><a href="{{ url_for('out_order_detail', id=shipment.id) }}">{{ shipment.order_no }}</a></td><td>{{ shipment.date }}</td><td>{{ shipment.customer or '-' }}</td><td>{{ shipment.warehouse }}</td><td>{{ shipment.contract_no or '见明细' }}</td><td><a href="{{ url_for('sales_return_new', shipment_id=shipment.id, order_id=order.id if order else none) }}">选择退货明细</a></td></tr>
+    {% else %}<tr><td colspan="6">没有符合条件的已完成销售出库单</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% for number in (page.prev_num if page.has_prev else none, page.next_num if page.has_next else none) if number %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('sales_return_new', page=number, search=search, sales_id=sales_id, order_id=order.id if order else none) }}">{{ '上一页' if number < page.page else '下一页' }}</a>
+  {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

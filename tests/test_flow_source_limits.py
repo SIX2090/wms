@@ -163,4 +163,5 @@ def test_completion_blocks_legacy_split_overflow(flow_case, mode, batch):
         assert w.db.session.get(model, oid).status == 'pending'
         assert w.db.session.get(w.Material, ids['mat']).stock == 100
         assert w.StockTransaction.query.count() == txn_count
-    assert '超过' in str(response.get_json())
+    expected_error = '原销售出库' if mode == 'sales_return' else '超过'
+    assert expected_error in str(response.get_json())

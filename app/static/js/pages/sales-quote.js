@@ -1,0 +1,75 @@
+(function () {
+    const form = document.getElementById('sales-quote-form');
+    const actions = document.getElementById('sales-quote-actions');
+    const status = document.querySelector('[data-quote-error]');
+    let busy = false;
+    let edited = false;
+    let prior = '';
+    let key;
+
+    async function save(url, data) {
+        if (busy) return;
+        busy = true;
+        status.textContent = '';
+        const intent = url + JSON.stringify(data);
+        if (intent !== prior) {
+            prior = intent;
+            key = 'sales-quote-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        }
+        try {
+            const result = await WMS.api.post(url, data, {headers: {'X-Idempotency-Key': key}});
+            window.location.href = result.redirect_url;
+        } catch (error) {
+            status.textContent = error.message || '报价操作失败，请重试';
+        } finally {
+            busy = false;
+        }
+    }
+
+    if (form) {
+        const lines = form.querySelector('[data-quote-lines]');
+        const template = document.getElementById('sales-quote-row');
+        function addLine(item) {
+            const row = template.content.firstElementChild.cloneNode(true);
+            if (item) {
+                for (const field of ['code', 'quantity', 'price', 'tax_rate']) {
+                    row.querySelector('[name="' + field + '"]').value = field === 'tax_rate' ? item[field] * 100 : item[field];
+                }
+            }
+            lines.append(row);
+        }
+        const existing = JSON.parse(document.getElementById('saved-quote-lines').textContent);
+        if (existing.length) existing.forEach(addLine);
+        else addLine();
+        form.addEventListener('input', () => { edited = true; });
+        form.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); edited = true; });
+        lines.addEventListener('click', event => {
+            const button = event.target.closest('[data-remove-line]');
+            if (button && lines.rows.length > 1) { button.closest('tr').remove(); edited = true; }
+        });
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            const data = Object.fromEntries(new FormData(form));
+            data.items = Array.from(lines.rows, row => ({
+                code: row.querySelector('[name="code"]').value.trim(),
+                quantity: Number(row.querySelector('[name="quantity"]').value),
+                price: Number(row.querySelector('[name="price"]').value),
+                tax_rate: Number(row.querySelector('[name="tax_rate"]').value) / 100
+            }));
+            save(form.dataset.url, data);
+        });
+    }
+
+    actions?.addEventListener('click', event => {
+        if (event.target.closest('[data-print-quote]')) window.print();
+        const button = event.target.closest('[data-quote-action]');
+        if (!button) return;
+        if (edited) { status.textContent = '请先保存当前报价修改'; return; }
+        const data = {action: button.dataset.quoteAction, revision: actions.dataset.revision};
+        if (data.action === 'convert') {
+            data.warehouse_id = Number(document.getElementById('quoteWarehouse').value) || null;
+            data.contract_id = Number(document.getElementById('quoteContract').value) || null;
+        }
+        save(actions.dataset.url, data);
+    });
+})();

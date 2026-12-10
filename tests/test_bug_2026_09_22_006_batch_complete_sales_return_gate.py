@@ -11,7 +11,7 @@ validate_purchase_in_order_source / validate_purchase_receive_quantity，
 覆盖：
 - T1 超退草稿在批量完成中被跳过（保持 pending、msg 带"可退数量"），
      同批合法草稿正常完成且库存只增合法单；
-- T2 无来源行不受闸门误伤（与单据版语义一致）。
+- T2 无来源草稿可查但不能完成。
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 import app as app_module  # noqa: E402
 from app import Customer, InOrder, InOrderItem, Material, MaterialCategory, \
-    SalesOrder, SalesOrderItem, Unit, User, Warehouse, db  # noqa: E402
+    DocumentPushLine, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, Unit, User, Warehouse, db  # noqa: E402
 
 app_module.app.config["TESTING"] = True
 app_module.app.config["WTF_CSRF_ENABLED"] = False
@@ -75,6 +75,12 @@ def _make_sales_order(material, warehouse, quantity, shipped):
     si = SalesOrderItem(sales_order_id=order.id, material_id=material.id,
                         quantity=quantity, shipped_quantity=shipped, price=2.0)
     db.session.add(si)
+    db.session.flush()
+    outbound = OutOrder(order_no='OUT-SRBC-1', business_type='销售出库', warehouse=warehouse.name,
+                        source_sales_order_id=order.id, status='completed', contract_no='HT-BC')
+    db.session.add(outbound)
+    db.session.add(OutOrderItem(out_order=outbound, material_id=material.id,
+                              source_sales_order_item_id=si.id, quantity=shipped, price=2, amount=2*shipped))
     db.session.commit()
     return order.id, si.id
 
@@ -93,10 +99,15 @@ def _make_return_draft(order_no, material, warehouse, customer_id, so_id, si_id,
                     source_sales_order_id=so_id, purpose="客户退货")
     db.session.add(order)
     db.session.flush()
-    db.session.add(InOrderItem(
-        in_order_id=order.id, material_id=material.id,
-        source_sales_order_item_id=si_id if si_id else None,
-        quantity=quantity, price=2.0, amount=quantity * 2.0))
+    row = InOrderItem(in_order_id=order.id, material_id=material.id, source_sales_order_item_id=si_id,
+                      quantity=quantity, price=2.0, amount=quantity * 2.0, contract_no='HT-BC')
+    db.session.add(row)
+    db.session.flush()
+    source = OutOrderItem.query.filter_by(source_sales_order_item_id=si_id).one()
+    db.session.add(DocumentPushLine(source_document_type='sales_out', source_document_id=source.out_order_id,
+        source_document_no=source.out_order.order_no, source_item_id=source.id, target_document_type='sales_return',
+        target_document_id=order.id, target_document_no=order.order_no, target_item_id=row.id,
+        pushed_quantity=quantity, request_id=order_no, created_by=User.query.filter_by(username='warehouse').one().id))
     db.session.commit()
     return order.id
 
@@ -150,9 +161,8 @@ def test_t1_batch_complete_blocks_over_return():
         assert stock == 6, f"库存只应增合法单 6，实际 {stock}"
 
 
-def test_t2_batch_complete_no_source_rows_not_blocked():
-    """T2：无来源行不受闸门误伤（与单据版 sales_return_remaining_check
-    语义一致：无来源行跳过校验，兼容历史退货单）。"""
+def test_t2_batch_complete_no_source_stays_pending():
+    """旧无来源草稿需要先核对来源和合同，不能过账。"""
     seed_data = {}
 
     with app_module.app.app_context():
@@ -173,13 +183,10 @@ def test_t2_batch_complete_no_source_rows_not_blocked():
     client = _make_client()
     resp = client.post("/in_order/batch_complete",
                        json={"ids": [seed_data["order_id"]]})
-    assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
-    data = resp.get_json()
-    assert data["status"] == "success", data
-    assert data["completed"] == 1, f"无来源行草稿不应被防超退闸误伤：{data}"
+    assert resp.status_code == 400, resp.get_data(as_text=True)[:300]
+    assert '原销售出库' in resp.get_json()['msg']
 
     with app_module.app.app_context():
         order = db.session.get(InOrder, seed_data["order_id"])
-        assert order.status == "completed", "无来源草稿应正常完成"
-        stock = db.session.get(Material, seed_data["material_id"]).stock
-        assert stock == 2, f"库存应增 2，实际 {stock}"
+        assert order.status == "pending"
+        assert db.session.get(Material, seed_data["material_id"]).stock == 0

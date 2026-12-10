@@ -180,6 +180,23 @@ def _sales_outbound_sort(model, field, direction):
     return (column.desc() if direction == 'desc' else column.asc()), model.id.desc()
 
 
+def _sales_outbound_documents(query, status, search):
+    from app import OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, _apply_status_date_filters
+
+    start = request.args.get('date_start') or ''
+    end = request.args.get('date_end') or ''
+    query = _apply_status_date_filters(query, OutOrder, status if status in ('pending', 'completed') else '', start, end)
+    if search:
+        query = query.filter(db.or_(OutOrder.order_no.icontains(search, autoescape=True),
+            OutOrder.customer.icontains(search, autoescape=True), OutOrder.purpose.icontains(search, autoescape=True),
+            OutOrder.contract_no.icontains(search, autoescape=True),
+            OutOrder.source_sales_order.has(SalesOrder.order_no.icontains(search, autoescape=True)),
+            OutOrder.items.any(db.or_(OutOrderItem.contract_no.icontains(search, autoescape=True),
+                OutOrderItem.source_sales_order_item.has(SalesOrderItem.sales_order.has(
+                    SalesOrder.order_no.icontains(search, autoescape=True)))))))
+    return query
+
+
 def register_sales_routes(app):
     @app.route('/sales/download_template')
     @require_role('warehouse', 'sales')
@@ -760,6 +777,8 @@ def register_sales_routes(app):
                          sales_shipment_status_label, sales_status_label)
         from services.work_order_service import compute_sales_order_pushable_wo_lines
         order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
+        from models import SalesQuotation
+        source_quote = SalesQuotation.query.filter_by(sales_order_id=order.id).first()
         item_ids = [item.id for item in order.items]
         out_filter = db.or_(
             OutOrder.source_sales_order_id == order.id,
@@ -909,6 +928,7 @@ def register_sales_routes(app):
         )
         return render_template(
             'sales_order_detail.html',
+            source_quote=source_quote,
             order=order,
             related_sales_out_orders=related_sales_out_orders,
             related_sales_return_orders=related_sales_return_orders,
@@ -1457,7 +1477,7 @@ def register_sales_routes(app):
     @login_required
     def sales_outbound_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import OutOrder, OutOrderItem
+        from app import OutOrder, OutOrderItem, Warehouse
         page = max(1, request.args.get('page', 1, type=int))
         requested_per_page = request.args.get('per_page', 30, type=int)
         per_page = requested_per_page if requested_per_page in (20, 50, 100, 200) else 30
@@ -1466,17 +1486,19 @@ def register_sales_routes(app):
         sort_by = request.args.get('sort', 'date')
         sort_order = request.args.get('order', 'desc')
         query = OutOrder.query.filter(OutOrder.business_type == '销售出库')
-        if status in ('pending', 'completed'):
-            query = query.filter(OutOrder.status == status)
-        if search:
-            like = f'%{search}%'
-            query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like)))
+        warehouse_id = request.args.get('warehouse_id', type=int)
+        if warehouse_id:
+            selected = db.session.get(Warehouse, warehouse_id)
+            query = query.filter(OutOrder.warehouse.in_({selected.name, selected.code}) if selected else db.false())
+        query = _sales_outbound_documents(query, status, search)
         query = query.order_by(*_sales_outbound_sort(OutOrder, sort_by, sort_order))
         pagination = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material),
         ).paginate(page=page, per_page=per_page, error_out=False)
-        return render_template('sales_outbound_list.html', pagination=pagination, status=status, search=search, sort_by=sort_by, sort_order=sort_order)
+        return render_template('sales_outbound_list.html', pagination=pagination, status=status, search=search,
+                               sort_by=sort_by, sort_order=sort_order, warehouse_id=warehouse_id,
+                               warehouses=Warehouse.query.order_by(Warehouse.code).all())
 
     @app.route('/sales/outbound/export')
     @require_role('warehouse', 'sales', 'finance', 'viewer')
@@ -1507,11 +1529,7 @@ def register_sales_routes(app):
             query = query.filter(OutOrder.warehouse.in_(wh_tokens))
         else:
             query = query.filter(OutOrder.warehouse == warehouse)
-        if status in ('pending', 'completed'):
-            query = query.filter(OutOrder.status == status)
-        if search:
-            like = f'%{search}%'
-            query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like)))
+        query = _sales_outbound_documents(query, status, search)
         orders = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
@@ -1529,8 +1547,8 @@ def register_sales_routes(app):
                         order.order_no,
                         order.date.strftime('%Y-%m-%d') if order.date else '',
                         order.customer or '',
-                        (line_so.contract_no or '') if line_so else '',
-                        (line_so.project_name or '') if line_so else '',
+                        item.contract_no or order.contract_no or (line_so.contract_no if line_so else '') or '',
+                        item.project_name or order.project_name or (line_so.project_name if line_so else '') or '',
                         order.warehouse or '',
                         line_so.order_no if line_so else '',
                         item.material.code if item.material else '',
@@ -1930,6 +1948,10 @@ def register_sales_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该销售订单状态已变更，请刷新后重试'}), 409
             order = locked
+            from models import SalesQuotation
+            if SalesQuotation.query.filter_by(sales_order_id=order.id).first():
+                db.session.rollback()
+                return jsonify(status='error', msg='报价转换的订单需保留来源记录，不能删除'), 409
             for item in list(order.items):
                 db.session.delete(item)
             db.session.delete(order)
@@ -2002,11 +2024,14 @@ def register_sales_routes(app):
     @login_required
     def batch_delete_sales_orders():
         from app import SalesOrder, _acquire_order_write_lock, api_error, log_operation
+        from models import SalesQuotation
         from sqlalchemy.orm import selectinload
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids', [])
         if not ids:
             return jsonify({'status': 'error', 'msg': '请选择要删除的销售订单'}), 400
+        if SalesQuotation.query.filter(SalesQuotation.sales_order_id.in_(ids)).first():
+            return jsonify(status='error', msg='所选订单包含报价转换单，须保留来源记录'), 409
         # 预筛：状态校验
         for order_id in ids:
             order = db.session.get(SalesOrder, order_id)
@@ -2431,123 +2456,47 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def export_sales_outflow_report():
-        from datetime import date, datetime
-        from decimal import Decimal, ROUND_HALF_UP
         import io
-        import re
         from openpyxl import Workbook
-        from sqlalchemy.orm import joinedload, selectinload
-        from app import (
-            Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
-            _require_report_warehouse, price_dimension_enabled,
-        )
+        from app import _require_report_warehouse, price_dimension_enabled
+        from services.sales_report_print import sales_outflow_context
         from utils import _sanitize_excel_cell
+
+        warehouse, error = _require_report_warehouse()
+        if warehouse is None:
+            return jsonify(status='error', msg=error or '请选择仓库'), 400
+        context = sales_outflow_context()
+        if not isinstance(context, dict):
+            return context
+
         show_price = price_dimension_enabled()
-        # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
-        selected_warehouse, _wh_err = _require_report_warehouse()
-        if not selected_warehouse:
-            return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
-        warehouse = selected_warehouse.name
-        wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
-        date_start = request.args.get('date_start') or (date.today().replace(day=1).isoformat())
-        date_end = request.args.get('date_end') or date.today().isoformat()
-        search = (request.args.get('search') or '').strip()
-        status_filter = (request.args.get('status') or '').strip().lower()
-        customer_name = (request.args.get('customer') or '').strip()
-        try:
-            start = datetime.strptime(date_start, '%Y-%m-%d').date()
-            end = datetime.strptime(date_end, '%Y-%m-%d').date()
-        except ValueError:
-            return jsonify({'status': 'error', 'msg': '日期格式不正确'}), 400
-        query = OutOrder.query.filter(OutOrder.business_type == '销售出库', OutOrder.date >= start, OutOrder.date <= end)
-        # 批次 4：与网页 sales_outflow_context 保持完全同口径——默认仅导出已完成出库单（显式 status=pending/all 放行）
-        if status_filter == 'pending':
-            query = query.filter(OutOrder.status == 'pending')
-        elif status_filter != 'all':
-            query = query.filter(OutOrder.status == 'completed')
-        if search:
-            like = f'%{search}%'
-            query = query.filter(db.or_(OutOrder.order_no.like(like), OutOrder.customer.like(like), OutOrder.purpose.like(like), OutOrder.remark.like(like)))
-        if len(wh_tokens) > 1:
-            query = query.filter(OutOrder.warehouse.in_(wh_tokens))
-        else:
-            query = query.filter(OutOrder.warehouse == warehouse)
-        if customer_name:
-            query = query.filter(OutOrder.customer.like(f'%{customer_name}%'))
-        out_orders = query.options(
-            joinedload(OutOrder.source_sales_order).selectinload(SalesOrder.items),
-            selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
-        ).order_by(OutOrder.date.asc(), OutOrder.id.asc()).all()
-
-        # 批量预载行级 source_sales_order_item_id（修复跨单合并出库税率、合同单号、工程名称丢失）
-        src_item_ids = {
-            item.source_sales_order_item_id
-            for oo in out_orders
-            for item in (oo.items or [])
-            if getattr(item, 'source_sales_order_item_id', None)
-        }
-        source_sales_item_by_id = {}
-        if src_item_ids:
-            for si in SalesOrderItem.query.options(joinedload(SalesOrderItem.sales_order)).filter(SalesOrderItem.id.in_(src_item_ids)).all():
-                source_sales_item_by_id[si.id] = si
-
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售出库明细'
-        # SALES-AUDIT-009：保持前 19 列顺序兼容历史测试契约
         sheet.append(['出库日期', '出库单号', '客户', '合同单号', '工程名称', '仓库', '物料编码', '物料名称', '规格', '单位', '数量', '含税单价', '税率', '未税金额', '税额', '含税金额', '状态', '来源', '备注'])
-        _Q2 = Decimal('0.01')
-        purpose_so_cache = {}
-        for oo in out_orders:
-            sales_order = oo.source_sales_order
-            if not sales_order:
-                source_match = re.search(r'来源销售订单\s+([^\s]+)', oo.purpose or '')
-                if source_match:
-                    so_no = source_match.group(1)
-                    if so_no not in purpose_so_cache:
-                        purpose_so_cache[so_no] = SalesOrder.query.options(selectinload(SalesOrder.items)).filter_by(order_no=so_no).first()
-                    sales_order = purpose_so_cache[so_no]
-            sales_item_map = {item.material_id: item for item in sales_order.items} if sales_order else {}
-            for item in (oo.items or []):
-                material = item.material
-                line_amount = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
-                sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
-                line_sales_order = getattr(sales_item, 'sales_order', None) if sales_item is not None else None
-                if sales_item is None and sales_item_map:
-                    sales_item = sales_item_map.get(item.material_id)
-                effective_so = line_sales_order or sales_order
-                tax_rate = sales_item.tax_rate if sales_item is not None and sales_item.tax_rate is not None else 0.13
-                line_amount_d = Decimal(str(line_amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
-                denom = Decimal('1') + Decimal(str(tax_rate))
-                untaxed_d = (line_amount_d / denom).quantize(_Q2, rounding=ROUND_HALF_UP) if denom > 0 else line_amount_d
-                tax_d = (line_amount_d - untaxed_d).quantize(_Q2, rounding=ROUND_HALF_UP)
-                untaxed_amount = float(untaxed_d)
-                tax_amount = float(tax_d)
-                sheet.append([_sanitize_excel_cell(v) for v in [
-                    oo.date.isoformat() if oo.date else '',
-                    oo.order_no,
-                    oo.customer or '',
-                    (effective_so.contract_no or '') if effective_so else '',
-                    (effective_so.project_name or '') if effective_so else '',
-                    oo.warehouse or '',
-                    material.code if material else '',
-                    material.name if material else '',
-                    material.spec if material else '',
-                    material.unit.name if material and material.unit else '',
-                    item.quantity or 0,
-                    (item.price or 0) if show_price else '',
-                    tax_rate if show_price else '',
-                    untaxed_amount if show_price else '',
-                    tax_amount if show_price else '',
-                    line_amount if show_price else '',
-                    '已完成' if oo.status == 'completed' else '待完成',
-                    oo.purpose or '',
-                    item.remark or oo.remark or '',
-                ]])
+        for row in sorted(context['rows'], key=lambda item: (item['out_date'], item['out_order_id'])):
+            tax_rate = row['tax_rate'] if row['tax_rate'] is not None else '待核'
+            prices = [row['price'], tax_rate, row['untaxed_amount'], row['tax_amount'], row['amount']]
+            sheet.append([_sanitize_excel_cell(value) for value in [
+                row['out_date'].isoformat(), row['out_order_no'], row['customer'], row['contract_no'],
+                row['project_name'], row['warehouse'], row['material_code'], row['material_name'],
+                row['spec'], row['unit'], row['quantity'], *(prices if show_price else [''] * 5),
+                '已完成' if row['out_status'] == 'completed' else '待完成', row['purpose'], row['remark'],
+            ]])
+        totals = workbook.create_sheet('出库与退货汇总')
+        totals.append(['项目', '数量'] + (['金额'] if show_price else []))
+        for label, quantity, amount in (
+            ('已完成销售出库', 'total_quantity', 'total_amount'),
+            ('同期销售退货入库', 'return_quantity', 'return_amount'),
+            ('净出库', 'net_quantity', 'net_amount'),
+        ):
+            totals.append([label, context[quantity]] + ([context[amount]] if show_price else []))
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)
-        return send_file(output, download_name=f'sales_outflow_{start:%Y%m%d}_{end:%Y%m%d}.xlsx', as_attachment=True)
+        start = context['date_start'].replace('-', '')
+        end = context['date_end'].replace('-', '')
+        return send_file(output, download_name=f'sales_outflow_{start}_{end}.xlsx', as_attachment=True)
 
     @app.route('/sales/trend_report')
     @require_role('warehouse', 'sales', 'finance', 'viewer')

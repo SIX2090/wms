@@ -609,7 +609,7 @@ def register_out_order_routes(app):
         return render_template('out_order_detail.html', order=order,
                                confirm_info=confirm_info,
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
-                               source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order')),
+                               source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order', '/sales/outbound')),
                                box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), suppliers=suppliers, warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

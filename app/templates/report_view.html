@@ -280,7 +280,7 @@
             </div>
             {% endif %}
 
-            {% if report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}
+            {% if report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'customer_reconciliation') %}
             <div class="col-md-3">
                 <label for="contract_no" class="form-label">合同编号</label>
                 <input id="contract_no" name="contract_no" type="text" class="form-control" placeholder="输入合同编号关键字" autocomplete="off" data-ks="contract_no" data-ks-put="code">

@@ -37,18 +37,21 @@
                     <option value="completed" {% if status=='completed' %}selected{% endif %}>已完成</option>
                 </select>
             </div>
-            <div class="col-md-6">
-                <label class="form-label small text-muted mb-1">单号 / 客户 / 来源</label>
-                <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="输入单号、客户名称或来源订单" aria-label="搜索" data-ks="customer" data-ks-put="code" data-ks-submit="1">
+            <div class="col-md-3">
+                <label class="form-label small text-muted mb-1">单号 / 客户 / 合同</label>
+                <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="出库单号、客户、合同或来源订单" aria-label="搜索" data-ks="customer" data-ks-put="code" data-ks-submit="1">
             </div>
+            <label class="col-md-2">出库日期起<input type="date" name="date_start" class="form-control form-control-sm" value="{{ request.args.get('date_start', '') }}"></label>
+            <label class="col-md-2">出库日期止<input type="date" name="date_end" class="form-control form-control-sm" value="{{ request.args.get('date_end', '') }}"></label>
+            <label class="col-md-2">仓库<select name="warehouse_id" class="form-select form-select-sm"><option value="">全部仓库</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if warehouse.id == warehouse_id %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}</select></label>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 查询</button>
-                {% if status or search %}
+                {% if status or search or warehouse_id or request.args.get('date_start') or request.args.get('date_end') %}
                 <a href="{{ url_for('sales_outbound_list') }}" class="btn btn-outline-secondary btn-sm">清除</a>
                 {% endif %}
             </div>
             <div class="col-md-2">
-                <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order) }}" class="btn btn-outline-info btn-sm w-100" title="导出销售出库单列表（含草稿）；正式实绩请查看销售出库明细表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
+                <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id')) }}" class="btn btn-outline-info btn-sm w-100" title="导出销售出库单列表（含草稿）；正式实绩请查看销售出库明细表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
             </div>
         </form>
     </div>
@@ -79,7 +82,7 @@
                     <tr>
                         <td><input type="checkbox" class="sales-outbound-check check-item" value="{{ order.id }}" {% if order.status == 'pending' %}data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能批量完成或删除"{% endif %}></td>
                         <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                        <td><a href="{{ url_for('out_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
+                        <td><a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
                         <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
                         <td>{{ order.customer or '-' }}</td>
                         <td>{{ order.warehouse or '-' }}</td>
@@ -92,7 +95,7 @@
                         <td class="text-end">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
                         <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
                         <td>
-                            <a href="{{ url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
+                            <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
                             </a>
                             {% if order.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
@@ -123,7 +126,7 @@
     <div class="text-muted small d-flex align-items-center gap-2">
         <span>共 {{ pagination.total }} 条，每页</span>
         <select id="salesOutboundPageSize" class="form-select form-select-sm d-inline-block" style="width:auto;"
-                data-base-url="{{ url_for('sales_outbound_list', status=status, search=search, sort=sort_by, order=sort_order, embedded=request.args.get('embedded') or none) }}">
+                data-base-url="{{ url_for('sales_outbound_list', status=status, search=search, sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id'), embedded=request.args.get('embedded') or none) }}">
             <option value="20" {% if pagination.per_page == 20 %}selected{% endif %}>20</option>
             <option value="50" {% if pagination.per_page == 50 %}selected{% endif %}>50</option>
             <option value="100" {% if pagination.per_page == 100 %}selected{% endif %}>100</option>
@@ -133,17 +136,17 @@
     </div>
     <ul class="pagination justify-content-center mb-0">
         {% if pagination.has_prev %}
-        <li class="page-item"><a class="page-link" href="{{ url_for('sales_outbound_list', page=pagination.prev_num, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, embedded=request.args.get('embedded') or none) }}">上一页</a></li>
+        <li class="page-item"><a class="page-link" href="{{ url_for('sales_outbound_list', page=pagination.prev_num, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id'), embedded=request.args.get('embedded') or none) }}">上一页</a></li>
         {% endif %}
         {% for page in pagination.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
         {% if page %}
-        <li class="page-item {% if page==pagination.page %}active{% endif %}"><a class="page-link" href="{{ url_for('sales_outbound_list', page=page, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, embedded=request.args.get('embedded') or none) }}">{{ page }}</a></li>
+        <li class="page-item {% if page==pagination.page %}active{% endif %}"><a class="page-link" href="{{ url_for('sales_outbound_list', page=page, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id'), embedded=request.args.get('embedded') or none) }}">{{ page }}</a></li>
         {% else %}
         <li class="page-item disabled"><span class="page-link">...</span></li>
         {% endif %}
         {% endfor %}
         {% if pagination.has_next %}
-        <li class="page-item"><a class="page-link" href="{{ url_for('sales_outbound_list', page=pagination.next_num, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, embedded=request.args.get('embedded') or none) }}">下一页</a></li>
+        <li class="page-item"><a class="page-link" href="{{ url_for('sales_outbound_list', page=pagination.next_num, per_page=pagination.per_page, status=status, search=search, sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id'), embedded=request.args.get('embedded') or none) }}">下一页</a></li>
         {% endif %}
     </ul>
 </nav>

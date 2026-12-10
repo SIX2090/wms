@@ -127,7 +127,7 @@
                     <td class="text-end">{{ '%.2f'|format(r.quantity) }}</td>
                     {% if show_price %}
                     <td class="text-end">¥{{ '%.2f'|format(r.price) }}</td>
-                    <td class="text-end">{{ (r.tax_rate * 100)|round(0) }}%</td>
+                    <td class="text-end">{% if r.tax_rate is none %}待核{% else %}{{ (r.tax_rate * 100)|round(2) }}%{% endif %}</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.untaxed_amount) }}</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.tax_amount) }}</td>
                     <td class="text-end">¥{{ '%.2f'|format(r.amount) }}</td>

@@ -799,6 +799,10 @@ def register_in_order_routes(app):
             source_item = item.source_purchase_order_item
             if source_item and source_item.purchase_order:
                 source_purchase_orders[source_item.purchase_order.id] = source_item.purchase_order
+        return_shipment_lines = {}
+        if order.business_type == '销售退货入库':
+            from services.sales_returns import sales_return_links
+            return_shipment_lines = {link.target_item_id: link for link in sales_return_links(order)}
         purchase_order_execution = {
             purchase_order_id: build_purchase_order_execution(purchase_order)
             for purchase_order_id, purchase_order in source_purchase_orders.items()
@@ -850,6 +854,7 @@ def register_in_order_routes(app):
             default_warehouse=default_warehouse,
             location_management_enabled=location_management_enabled(),
             purchase_order_execution=purchase_order_execution,
+            return_shipment_lines=return_shipment_lines,
             sales_return_sources=_in_order_sales_sources(order),
             today=date.today(),
             operation_logs=get_recent_operation_logs('in_order', id, document_created_at=order.created_at),
@@ -863,7 +868,7 @@ def register_in_order_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Customer, Department, INBOUND_PUSH_TARGETS, InOrder, InOrderItem, Material,
                          _in_order_push_quantities, _in_order_push_source_type,
-                         normalize_stock_quantity)
+                         get_active_warehouses, normalize_stock_quantity)
         order = InOrder.query.options(
             joinedload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit)
         ).get_or_404(id)
@@ -873,6 +878,12 @@ def register_in_order_routes(app):
         if not _in_order_push_source_type(order):
             flash('当前入库业务类型不支持下推出库类单据。', 'warning')
             return redirect(url_for('in_order_detail', id=id))
+        is_exchange = order.business_type == '销售退货入库'
+        if is_exchange:
+            from services.sales_returns import sales_return_links
+            if len(sales_return_links(order).all()) != len(order.items):
+                flash('退货来源和合同待核对，无法生成售后补发单', 'warning')
+                return redirect(url_for('in_order_detail', id=id))
         pushed = _in_order_push_quantities(order)
         lines = []
         for item in order.items:
@@ -897,7 +908,9 @@ def register_in_order_routes(app):
             })
         return render_template(
             'in_order_push.html', order=order, lines=lines,
-            target_types=INBOUND_PUSH_TARGETS, customers=Customer.query.order_by(Customer.code.asc()).all(),
+            target_types={'after_sale_out': INBOUND_PUSH_TARGETS['after_sale_out']} if is_exchange else INBOUND_PUSH_TARGETS,
+            customers=([order.customer] if order.customer else []) if is_exchange else Customer.query.order_by(Customer.code.asc()).all(),
+            is_exchange=is_exchange, exchange_warehouses=get_active_warehouses() if is_exchange else [],
             departments=Department.query.filter(Department.status.in_(('active', '启用'))).order_by(Department.code.asc(), Department.id.asc()).all(),
         )
 
@@ -915,8 +928,8 @@ def register_in_order_routes(app):
                          InOrder, OperationLog, OutOrder, OutOrderItem,
                          _acquire_order_write_lock, _clean_int,
                          _in_order_push_quantities, _in_order_push_source_type,
-                         _push_target_url, generate_order_no, get_request_ip, normalize_stock_quantity,
-                         round_to_2_decimals)
+                         _push_target_url, generate_order_no, get_request_ip, Material, normalize_stock_quantity,
+                         round_to_2_decimals, validate_inventory_warehouse)
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({'status': 'error', 'msg': '请求数据格式不正确'}), 400
@@ -929,7 +942,7 @@ def register_in_order_routes(app):
 
         existing = DocumentPushLine.query.filter_by(
             created_by=current_user.id, source_document_id=id, request_id=request_id
-        ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order'))).first()
+        ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'sales_return'))).first()
         if existing:
             return jsonify({
                 'status': 'success', 'msg': '该请求已处理，未重复创建草稿',
@@ -944,7 +957,10 @@ def register_in_order_routes(app):
             return jsonify({'status': 'error', 'msg': '请至少选择一条可下推明细'}), 400
         try:
             requested = {}
+            replacement_codes = {}
             for raw in raw_items:
+                if not isinstance(raw, dict):
+                    raise ValueError
                 item_id = int(raw.get('source_item_id'))
                 quantity = float(raw.get('quantity'))
                 if not math.isfinite(quantity) or quantity <= 0:
@@ -952,6 +968,11 @@ def register_in_order_routes(app):
                 if item_id in requested:
                     return jsonify({'status': 'error', 'msg': f'来源明细 {item_id} 重复提交'}), 400
                 requested[item_id] = normalize_stock_quantity(quantity)
+                replacement_code = raw.get('replacement_code') or ''
+                if not isinstance(replacement_code, str) or len(replacement_code) > 50:
+                    raise ValueError
+                if replacement_code.strip():
+                    replacement_codes[item_id] = replacement_code.strip()
         except (TypeError, ValueError, OverflowError):
             return jsonify({'status': 'error', 'msg': '下推数量必须是大于 0 的有效数字'}), 400
 
@@ -974,6 +995,25 @@ def register_in_order_routes(app):
             if not source_type:
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '仅采购入库单和其他入库单允许下推'}), 400
+            is_exchange = source_type == 'sales_return'
+            exchange_shipment = None
+            outbound_warehouse = order.warehouse
+            if replacement_codes and not is_exchange:
+                db.session.rollback()
+                return jsonify(status='error', msg='只有销售退货转售后补发允许选择替换物料'), 400
+            if is_exchange:
+                from services.sales_returns import sales_return_links
+                links = sales_return_links(order).all()
+                if (target_type != 'after_sale_out' or not links or len(links) != len(order.items)
+                        or not all(item.contract_no for item in order.items)):
+                    db.session.rollback()
+                    return jsonify(status='error', msg='请核对原出库和合同，销售退货只能下推售后补发'), 409
+                exchange_shipment = links[0].source_document_id
+                warehouse, reason = validate_inventory_warehouse(warehouse_id=payload.get('warehouse_id'))
+                if not warehouse:
+                    db.session.rollback()
+                    return jsonify(status='error', msg=reason or '请选择补发仓库'), 400
+                outbound_warehouse = warehouse.name
             duplicate = DocumentPushLine.query.filter_by(
                 created_by=current_user.id, source_document_type=source_type,
                 source_document_id=id, request_id=request_id,
@@ -1016,7 +1056,8 @@ def register_in_order_routes(app):
                 selected.append((item, quantity))
 
             target_definition = INBOUND_PUSH_TARGETS[target_type]
-            source_label = '采购入库单' if source_type == 'purchase_in_order' else '其他入库单'
+            source_label = {'purchase_in_order': '采购入库单', 'other_in_order': '其他入库单',
+                            'sales_return': '销售退货入库单'}[source_type]
             remark = f'由{source_label} {order.order_no} 下推生成'
             target_items = []
             if target_type in ('requisition', 'other_out'):
@@ -1055,7 +1096,7 @@ def register_in_order_routes(app):
                     target_items.append((source_item, quantity, target_item.id))
                 target.total_amount = round_to_2_decimals(sum(round_money_product(quantity, round_to_2_decimals(source_item.material.price or 0) if source_item.material else 0) for source_item, quantity in selected))
             else:
-                customer_id = _clean_int(payload.get('customer_id'))
+                customer_id = order.customer_id if is_exchange else _clean_int(payload.get('customer_id'))
                 customer = db.session.get(Customer, customer_id) if customer_id else None
                 if not customer:
                     db.session.rollback()
@@ -1067,15 +1108,24 @@ def register_in_order_routes(app):
                 target = AfterSaleOutOrder(
                     order_no=generate_order_no('ASO'), date=date.today(), customer_id=customer.id,
                     customer=customer.name, contact=customer.contact, phone=customer.phone,
-                    warehouse=order.warehouse, reason=reason, remark=remark,
+                    warehouse=outbound_warehouse, reason=reason, remark=remark,
+                    location=(payload.get('location') or '').strip()[:100] if is_exchange else '',
+                    source_out_order_id=exchange_shipment,
+                    source_sales_order_id=order.source_sales_order_id if is_exchange else None,
                     status='pending', operator_id=current_user.id,
                 )
                 db.session.add(target)
                 db.session.flush()
                 for source_item, quantity in selected:
-                    price = round_to_2_decimals(source_item.material.price or 0) if source_item.material else 0
+                    material = source_item.material
+                    if is_exchange and source_item.id in replacement_codes:
+                        material = Material.query.filter_by(code=replacement_codes[source_item.id]).first()
+                    if is_exchange and (not material or material.status == 'inactive'):
+                        db.session.rollback()
+                        return jsonify(status='error', msg='补发物料不存在或已停用，请核对物料编码'), 400
+                    price = round_to_2_decimals(material.price or 0) if material else 0
                     target_item = AfterSaleOutOrderItem(
-                        after_sale_out_order_id=target.id, material_id=source_item.material_id,
+                        after_sale_out_order_id=target.id, material_id=material.id if material else source_item.material_id,
                         quantity=quantity, price=price,
                         amount=round_money_product(quantity, price),
                         contract_id=source_item.contract_id, contract_no=source_item.contract_no,
@@ -1084,7 +1134,7 @@ def register_in_order_routes(app):
                     db.session.add(target_item)
                     db.session.flush()
                     target_items.append((source_item, quantity, target_item.id))
-                target.total_amount = round_to_2_decimals(sum(round_money_product(quantity, round_to_2_decimals(source_item.material.price or 0) if source_item.material else 0) for source_item, quantity in selected))
+                target.total_amount = round_to_2_decimals(sum(item.amount for item in target.items))
 
             for source_item, quantity, target_item_id in target_items:
                 db.session.add(DocumentPushLine(
@@ -1159,6 +1209,8 @@ def register_in_order_routes(app):
             if business_type in ('采购入库', '产品入库', '其他入库', '销售退货入库')
             else order.business_type
         )
+        if '销售退货入库' in (order.business_type, new_business_type):
+            return fail('销售退货请从原出库明细编辑', 409)
         prospective = type('_ProspectiveInOrder', (), {
             'items': order.items,
             'business_type': new_business_type,
@@ -1167,13 +1219,6 @@ def register_in_order_routes(app):
         ownership_error = _supplied_receipt_error(prospective)
         if ownership_error:
             return fail(ownership_error)
-        if new_business_type == '销售退货入库':
-            if not new_customer_id:
-                return fail('销售退货入库单必须选择退货客户')
-            from app import sales_return_remaining_check
-            ret_ok, ret_msg = sales_return_remaining_check(prospective)
-            if not ret_ok:
-                return fail(ret_msg)
 
         warehouse = (data.get('warehouse') or '').strip()
         raw_warehouse_id = data.get('warehouse_id')
@@ -1245,6 +1290,9 @@ def register_in_order_routes(app):
             ).get_or_404(order_id)
             if order.status != 'pending':
                 abort(409, '只有反提交后的草稿入库单可以编辑')
+
+        if (order and order.business_type == '销售退货入库') or request.args.get('type') in ('sales_return', 'return'):
+            return redirect(url_for('sales_return_new', order_id=order_id))
 
         # 初始缓存组装：单据已有物料（编辑场景）优先，再补足前 N 条
         _preset_materials = []
@@ -1357,7 +1405,7 @@ def register_in_order_routes(app):
     def add_in_order():
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (_purchase_reservation_error, Customer, InOrder, InOrderItem, Material, PurchaseOrder,
+        from app import (_clean_int, _purchase_reservation_error, Customer, InOrder, InOrderItem, Material, PurchaseOrder,
                          PurchaseOrderItem, SalesOrder, SalesOrderItem,
                          api_error, assert_warehouse_active,
                          generate_order_no, get_default_warehouse,
@@ -1406,6 +1454,13 @@ def register_in_order_routes(app):
             auto_push_requisition = request.form.get('auto_push_requisition') in ('1', 'true', 'True', 'yes', 'on')
             remark = (request.form.get('remark') or '').strip()
             items_data = []
+
+        if business_type in ('销售退货入库', '销售退货', 'sales_return'):
+            return fail('请从已完成的销售出库单选择退货明细和合同', 409)
+        existing_id = _clean_int(order_id)
+        existing = db.session.get(InOrder, existing_id) if existing_id else None
+        if existing and existing.business_type == '销售退货入库':
+            return fail('销售退货请从原出库明细编辑', 409)
 
         # 合同/工程字段（JSON 与表单两种模式统一提取）
         contract_id = (data.get('contract_id') if request.is_json else request.form.get('contract_id'))
@@ -1847,6 +1902,8 @@ def register_in_order_routes(app):
                          purchase_in_order_requires_order, recalculate_order_total, resolve_item_contract,
                          round_to_2_decimals, update_purchase_order_status, validate_purchase_receive_quantity)
         order = InOrder.query.get_or_404(id)
+        if order.business_type == '销售退货入库':
+            return api_error('销售退货请从原出库明细编辑', 409)
         if order.status != 'pending':
             return api_error('只有待处理的入库单可以添加明细')
 
@@ -1994,6 +2051,8 @@ def register_in_order_routes(app):
                          log_operation, parse_float_value, purchase_in_order_requires_order,
                          recalculate_order_total, round_to_2_decimals, resolve_item_contract)
         order = InOrder.query.get_or_404(id)
+        if order.business_type == '销售退货入库':
+            return api_error('销售退货请从原出库明细编辑', 409)
         if order.status != 'pending':
             return api_error('只有草稿状态的入库单可以添加明细')
         if is_purchase_in_order(order) and purchase_in_order_requires_order():
@@ -2132,6 +2191,8 @@ def register_in_order_routes(app):
         from app import (_acquire_order_write_lock, _purchase_reservation_error, InOrder, InOrderItem, api_error,
                          log_operation, recalculate_order_total, round_to_2_decimals, update_purchase_order_status)
         order = InOrder.query.get_or_404(id)
+        if order.business_type == '销售退货入库':
+            return api_error('销售退货请从原出库明细编辑', 409)
         if order.status != 'pending':
             return api_error('只有待处理的入库单可以删除明细')
 
@@ -2201,6 +2262,8 @@ def register_in_order_routes(app):
         if not item_id:
             return api_error('缺少明细ID')
         item = InOrderItem.query.get_or_404(item_id)
+        if item.in_order.business_type == '销售退货入库':
+            return api_error('销售退货请从原出库明细编辑', 409)
         if item.in_order.status != 'pending':
             return api_error('只有待处理的入库单可以修改明细')
         if 'box_no' in request.form and len((request.form.get('box_no') or '').strip()) > 100:
@@ -2378,6 +2441,8 @@ def register_in_order_routes(app):
                 return api_error(f'物料 {_src_item.material.code} 已停用，不能复制入库单')
 
         business_type = source.business_type or '采购入库'
+        if business_type == '销售退货入库':
+            return api_error('请从原销售订单发起销售退货，不能直接复制销售退货单', 409)
         if (source.source_sales_order_id
                 or source.source_sales_order_no
                 or any(row.source_sales_order_item_id for row in source.items)
@@ -2646,7 +2711,7 @@ def register_in_order_routes(app):
             # P1-5 销售退货入库：防超退真闸（加锁后校验，关闭"两单并发完成同一
             # 原行都通过锁前校验"的竞态窗口。pending 单不在已退量聚合内，不自斥）
             if order.business_type == '销售退货入库':
-                ret_ok, ret_msg = sales_return_remaining_check(order)
+                ret_ok, ret_msg = sales_return_remaining_check(order, require_shipment=True)
                 if not ret_ok:
                     db.session.rollback()
                     return api_error(ret_msg)
@@ -2811,6 +2876,10 @@ def register_in_order_routes(app):
             if not ok:
                 return fail('该入库单状态已变更，不能修改已入库明细')
             order = locked
+            if order.business_type == '销售退货入库':
+                from services.sales_returns import sales_return_links
+                if sales_return_links(order).first():
+                    return fail('关联出库的已完成退货请先反提交，再通过原出库明细编辑', 409)
             if getattr(order, 'source_work_order_id', None):
                 from services.work_order_sync import check_work_order_allows_execution_change
                 wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='修改已完成入库单')
@@ -3288,6 +3357,9 @@ def register_in_order_routes(app):
                 DocumentEvidence.query.filter_by(
                     in_order_id=order.id
                 ).delete(synchronize_session=False)
+            if order.business_type == '销售退货入库':
+                from app import _release_document_push_lines
+                _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
             db.session.delete(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
                 update_purchase_order_status(purchase_order)
@@ -3692,6 +3764,9 @@ def register_in_order_routes(app):
                     DocumentEvidence.query.filter_by(
                         in_order_id=order.id
                     ).delete(synchronize_session=False)
+                if order.business_type == '销售退货入库':
+                    from app import _release_document_push_lines
+                    _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
                 db.session.delete(order)
                 # 每张单据独立提交，保证单点失败仅回滚自身
                 deleted_at = datetime.now()
@@ -3900,7 +3975,7 @@ def register_in_order_routes(app):
             # 有来源明细逐行校验 退货量 ≤ 原销售订单行 shipped_quantity −
             # 已退量聚合；无来源跳过，与单据版语义一致。
             if order.business_type == '销售退货入库':
-                ret_ok, ret_msg = sales_return_remaining_check(order)
+                ret_ok, ret_msg = sales_return_remaining_check(order, require_shipment=True)
                 if not ret_ok:
                     skipped.append(f'{order.order_no}({ret_msg})')
                     db.session.rollback()

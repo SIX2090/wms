@@ -48,15 +48,21 @@ def test_sales_outbound_revert_check(flow_case, quantities, allowed):
     for oid in out_ids:
         assert client.post(f'/out_order/{oid}/complete').get_json()['status'] == 'success'
     with w.app.app_context():
+        # This case covers historical returns with only an original sales row.
         ret = w.InOrder(order_no='RETURN', business_type='销售退货入库', warehouse='审计仓A',
-                        customer_id=ids['customer'], source_sales_order_id=source_id, status='pending')
+                        customer_id=ids['customer'], source_sales_order_id=source_id,
+                        status='completed', total_amount=20)
         w.db.session.add(ret)
         w.db.session.flush()
         w.db.session.add(w.InOrderItem(in_order_id=ret.id, material_id=ids['mat'], quantity=4,
                                        price=5, amount=20, source_sales_order_item_id=sid))
+        from services.warehouse_stock_service import apply_stock_delta
+        ok, message = apply_stock_delta(w.db.session.get(w.Material, ids['mat']), 4,
+            transaction_type='in', reference_type='in_order', reference_id=ret.id, warehouse=ret.warehouse,
+            operator_id=ids['user'])
+        assert ok, message
         w.db.session.commit()
         rid = ret.id
-    assert client.post(f'/in_order/{rid}/complete').get_json()['status'] == 'success'
     with w.app.app_context():
         before = w.StockTransaction.query.count()
         assert sales_outbound_revert_check(w.db.session.get(w.OutOrder, out_ids[0]))[0] is allowed

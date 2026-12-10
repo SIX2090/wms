@@ -92,6 +92,7 @@ def customer_statement_columns():
         {'field': 'type_label', 'title': '业务类型'},
         {'field': 'order_no', 'title': '出库/退货单号', 'link_field': 'order_url'},
         {'field': 'source_order_no', 'title': '来源销售订单', 'link_field': 'source_order_url'},
+        {'field': 'source_shipment_no', 'title': '退货原出库单', 'link_field': 'source_shipment_url'},
         {'field': 'contract_no', 'title': '合同号'},
         {'field': 'project_name', 'title': '工程名称'},
         {'field': 'party', 'title': '客户'},

@@ -92,9 +92,88 @@ def _make_shipped_order(c_sales, c_wh, cus_id, wh_id, items):
         return so_id, so.order_no, [it.id for it in so.items]
 
 
+def test_quote_confirm_and_convert_once(sales_fix_env):
+    import re
+    from models import DocumentPushLine, SalesQuotation
+
+    ids = sales_fix_env
+    client = _login(ids, 'sales')
+    date_now = date.today().isoformat()
+    response = client.post('/sales/quotes/save', json={
+        'customer_id': ids['cus_a'], 'date': date_now, 'valid_until': date_now,
+        'currency': 'CNY', 'items': [{'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13}],
+    })
+    assert response.status_code == 200, response.get_json()
+    quote_id = response.get_json()['id']
+    quote = client.get(f'/sales/quotes/{quote_id}')
+    assert quote.status_code == 200
+    revision = re.search(r'data-revision="([^"]+)"', quote.text).group(1)
+    action = f'/sales/quotes/{quote_id}/action'
+    confirmed = client.post(action, json={'action': 'confirm', 'revision': revision})
+    assert confirmed.status_code == 200, confirmed.get_json()
+    payload = {'action': 'convert', 'warehouse_id': ids['wh_a']}
+    converted = client.post(action, json=payload)
+    assert converted.status_code == 200, converted.get_json()
+    replay = client.post(action, json=payload)
+    assert replay.status_code == 200 and replay.get_json()['redirect_url'] == converted.get_json()['redirect_url']
+    with app_module.app.app_context():
+        record = db.session.get(SalesQuotation, quote_id)
+        assert record.status == 'converted'
+        assert record.sales_order.status == 'draft'
+        assert record.sales_order.total_amount == 1130
+        assert record.sales_order.tax_amount == 130
+        assert DocumentPushLine.query.filter_by(source_document_type='sales_quote', source_document_id=quote_id).count() == 1
+        assert app_module.SalesOrder.query.count() == 1
+        assert app_module.OutOrder.query.count() == 0
+        assert db.session.get(app_module.Material, ids['mat_m']).stock == 15
+
+
+def test_contract_return_net_and_exchange_trace(sales_fix_env):
+    from models import AfterSaleOutOrder, DocumentPushLine
+
+    ids = sales_fix_env
+    client = _login(ids, 'warehouse')
+    sale_id, _, _ = _make_shipped_order(_login(ids, 'sales'), client, ids['cus_a'], ids['wh_a'], [
+        {'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13},
+    ])
+    with app_module.app.app_context():
+        out = app_module.OutOrder.query.filter_by(source_sales_order_id=sale_id).one()
+        out.items[0].contract_no = 'HT-A'
+        shipment_id, item_id = out.id, out.items[0].id
+        db.session.commit()
+    response = client.post('/sales/returns/new', json={
+        'shipment_id': shipment_id, 'warehouse_id': ids['wh_b'], 'date': date.today().isoformat(),
+        'items': [{'source_id': item_id, 'quantity': 2}],
+    })
+    assert response.status_code == 200, response.get_json()
+    return_id = response.get_json()['id']
+    completed = client.post(f'/in_order/{return_id}/complete?force=true', json={})
+    assert completed.status_code == 200 and completed.get_json()['status'] == 'success', completed.get_json()
+    with app_module.app.app_context():
+        statement = app_module._customer_statement_rows({'all_warehouses': True, 'customer_id': ids['cus_a']})
+        assert sorted((row['amount'], row['contract_no']) for row in statement) == [(-226, 'HT-A'), (1130, 'HT-A')]
+        assert sum(row['amount'] for row in statement) == 904
+        return_item = db.session.get(app_module.InOrder, return_id).items[0]
+        assert return_item.price == 113
+        return_item_id = return_item.id
+    payload = {'target_type': 'after_sale_out', 'request_id': 'exchange-1', 'warehouse_id': ids['wh_a'],
+               'reason': '换货', 'items': [{'source_item_id': return_item_id, 'quantity': 2, 'replacement_code': 'D-01'}]}
+    first = client.post(f'/in_order/{return_id}/push', json=payload)
+    second = client.post(f'/in_order/{return_id}/push', json=payload)
+    assert first.status_code == second.status_code == 200, (first.get_json(), second.get_json())
+    assert first.get_json()['id'] == second.get_json()['id']
+    with app_module.app.app_context():
+        order = db.session.get(AfterSaleOutOrder, first.get_json()['id'])
+        assert order.source_out_order_id == shipment_id and order.source_sales_order_id == sale_id
+        assert order.items[0].contract_no == 'HT-A' and order.items[0].material_id == ids['mat_d1']
+        assert DocumentPushLine.query.filter_by(source_document_type='sales_return', source_document_id=return_id).count() == 1
+        assert db.session.get(app_module.Material, ids['mat_d1']).stock == 40
+
+
 def test_def01_sales_return_rejects_cross_customer_same_name_mixed_edit_and_completions(sales_fix_env):
     """SALES-DEF-01：退货新增/编辑/单张完成/批量完成/手机确认均按 customer_id 严禁跨客户退货；正例 A发退B 正常。"""
     ids = sales_fix_env
+    from models import DocumentPushLine
     c_sales = _login(ids, 'sales')
     c_wh = _login(ids, 'warehouse')
 
@@ -105,46 +184,40 @@ def test_def01_sales_return_rejects_cross_customer_same_name_mixed_edit_and_comp
     with app_module.app.app_context():
         tx_before = app_module.StockTransaction.query.count()
 
-    # 1. 客户乙退客户甲 -> 新增即拒 400
-    r1 = c_wh.post('/in_order/add', json={
-        'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_b'],
-        'customer_id': ids['cus_b'], 'source_sales_order_id': so_a,
-        'items': [{'code': 'M-01', 'quantity': 1, 'price': 11.30, 'source_sales_order_item_id': items_a[0]}],
-    })
-    assert r1.status_code == 400 and '客户不一致' in r1.get_json()['msg']
+    with app_module.app.app_context():
+        original = app_module.OutOrder.query.filter_by(source_sales_order_id=so_a).one()
+        original.contract_no = 'HT-A'
+        shipment, outbound_row = original.id, original.items[0].id
+        stem_b = app_module.OutOrder.query.filter_by(source_sales_order_id=so_b).one().items[0].id
+        same_name = app_module.OutOrder.query.filter_by(source_sales_order_id=so_s1).one()
+        same_name.contract_no = 'HT-S1'
+        same_name_id, same_name_row = same_name.id, same_name.items[0].id
+        shipment_no = original.order_no
+        db.session.commit()
 
-    # 2. 同名不同 ID（同名客户丙 #2 退 #1）-> 新增即拒 400
-    r2 = c_wh.post('/in_order/add', json={
-        'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_a'],
-        'customer_id': ids['cus_s2'], 'source_sales_order_id': so_s1,
-        'items': [{'code': 'D-01', 'quantity': 1, 'price': 10.0, 'source_sales_order_item_id': items_s1[0]}],
-    })
-    assert r2.status_code == 400 and '客户不一致' in r2.get_json()['msg']
-
-    # 3. 混合两客户明细 -> 新增即拒 400
-    r3 = c_wh.post('/in_order/add', json={
-        'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_a'],
-        'customer_id': ids['cus_a'],
-        'items': [
-            {'code': 'M-01', 'quantity': 1, 'price': 11.30, 'source_sales_order_item_id': items_a[0]},
-            {'code': 'D-01', 'quantity': 1, 'price': 10.0, 'source_sales_order_item_id': items_b[0]},
-        ],
-    })
-    assert r3.status_code == 400 and '客户不一致' in r3.get_json()['msg']
-
-    # 4. 合法草稿编辑单头改客户乙 -> 400 拒绝
-    r_ok = c_wh.post('/in_order/add', json={
-        'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_b'],
-        'customer_id': ids['cus_a'], 'source_sales_order_id': so_a,
-        'items': [{'code': 'M-01', 'quantity': 2, 'price': 11.30, 'source_sales_order_item_id': items_a[0]}],
-    })
-    assert r_ok.status_code == 200
+    payload = dict(shipment_id=shipment, date=date.today().isoformat(), warehouse_id=ids['wh_b'],
+                   items=[dict(source_id=outbound_row, quantity=2)])
+    url = '/sales/returns/new'
+    assert c_wh.post(url, json=dict(payload, customer_id=ids['cus_b'])).status_code == 400
+    assert c_wh.post(url, json=dict(payload, shipment_id=same_name_id, customer_id=ids['cus_s2'],
+                                   items=[dict(source_id=same_name_row, quantity=1)])).status_code == 400
+    assert c_wh.post(url, json=dict(payload, items=[dict(source_id=stem_b, quantity=1)])).status_code == 400
+    assert c_wh.post('/in_order/add', json=dict(payload, business_type='销售退货入库')).status_code == 409
+    assert c_wh.get(f'{url}?shipment_id={shipment}').status_code == 200
+    r_ok = c_wh.post(url, json=payload)
+    assert r_ok.status_code == 200, r_ok.get_json()
     ret_id = r_ok.get_json()['id']
     r_edit = document_post(c_wh, f'/in_order/{ret_id}/update', json={
         'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_b'],
         'customer_id': ids['cus_b'],
     })
-    assert r_edit.status_code == 400 and '客户不一致' in r_edit.get_json()['msg']
+    assert r_edit.status_code == 409, r_edit.get_json()
+    with app_module.app.app_context():
+        saved = db.session.get(app_module.InOrder, ret_id)
+        assert saved.customer_id == ids['cus_a']
+        assert saved.items[0].source_sales_order_item_id == items_a[0]
+        assert saved.items[0].contract_no == 'HT-A'
+        assert saved.items[0].amount == 22.6
 
     # 5. 模拟存量跨客户草稿：单张完成、批量完成、手机确认均写锁内复核拦截且不动库
     with app_module.app.app_context():
@@ -155,14 +228,23 @@ def test_def01_sales_return_rejects_cross_customer_same_name_mixed_edit_and_comp
         )
         db.session.add(legacy)
         db.session.flush()
-        db.session.add(app_module.InOrderItem(
+        bad_item = app_module.InOrderItem(
             in_order_id=legacy.id, material_id=ids['mat_m'],
-            source_sales_order_item_id=items_a[0], quantity=1.0, price=11.30, amount=11.30,
+            source_sales_order_item_id=items_a[0], quantity=1.0, price=11.30, amount=11.30, contract_no='HT-A',
+        )
+        db.session.add(bad_item)
+        db.session.flush()
+        db.session.add(DocumentPushLine(
+            source_document_type='sales_out', source_document_id=shipment, source_document_no=shipment_no,
+            source_item_id=outbound_row, target_document_type='sales_return', target_document_id=legacy.id,
+            target_document_no=legacy.order_no, target_item_id=bad_item.id, pushed_quantity=1,
+            request_id='fixture-cross-customer', created_by=ids['users']['warehouse'],
         ))
         db.session.commit()
         legacy_id = legacy.id
 
-    assert c_wh.post(f'/in_order/{legacy_id}/complete?force=true', json={}).status_code == 400
+    rejected = c_wh.post(f'/in_order/{legacy_id}/complete?force=true', json={})
+    assert rejected.status_code == 400 and '客户不一致' in rejected.get_json()['msg']
     assert c_wh.post('/in_order/batch_complete', json={'ids': [legacy_id]}).status_code == 400
     assert c_wh.post(f'/mobile/api/scan_draft_confirm/{legacy_id}', json={'order_type': 'in'}).status_code == 400
     with app_module.app.app_context():
@@ -171,11 +253,7 @@ def test_def01_sales_return_rejects_cross_customer_same_name_mixed_edit_and_comp
 
     # 6. 正例：客户甲 A仓发10 -> 退2件到B仓完成 -> 分次退/超退/反提交正常
     assert c_wh.post(f'/in_order/{ret_id}/complete?force=true', json={}).status_code == 200
-    r_over = c_wh.post('/in_order/add', json={
-        'date': date.today().isoformat(), 'business_type': '销售退货入库', 'warehouse_id': ids['wh_b'],
-        'customer_id': ids['cus_a'], 'source_sales_order_id': so_a,
-        'items': [{'code': 'M-01', 'quantity': 9, 'price': 11.30, 'source_sales_order_item_id': items_a[0]}],
-    })
+    r_over = c_wh.post(url, json=dict(payload, items=[dict(source_id=outbound_row, quantity=9)]))
     assert r_over.status_code == 400
     assert c_wh.post(f'/in_order/{ret_id}/revert', json={}).status_code == 200
 

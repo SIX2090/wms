@@ -46,15 +46,22 @@
         </div>
         <div class="col-md-3 d-none" id="customerWrap">
             <label class="form-label">售后客户 <span class="text-danger">*</span></label>
-            <select id="customerId" class="form-select">
+            <select id="customerId" class="form-select"{% if is_exchange %} disabled{% endif %}>
                 <option value="">请选择客户</option>
-                {% for customer in customers %}<option value="{{ customer.id }}">{{ customer.code }} · {{ customer.name }}</option>{% endfor %}
+                {% for customer in customers %}<option value="{{ customer.id }}"{% if is_exchange %} selected{% endif %}>{{ customer.code }} · {{ customer.name }}</option>{% endfor %}
             </select>
         </div>
         <div class="col-md-3 d-none" id="reasonWrap">
             <label class="form-label">售后原因 <span class="text-danger">*</span></label>
             <input id="reason" class="form-control" maxlength="200" placeholder="如：售后换货">
         </div>
+        {% if is_exchange %}
+        <label class="col-md-3">补发仓库<select id="exchangeWarehouse" class="form-select" required>
+            <option value="">请选择仓库</option>
+            {% for warehouse in exchange_warehouses %}<option value="{{ warehouse.id }}"{% if warehouse.name == order.warehouse %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
+        </select></label>
+        {% if location_management_enabled %}<label class="col-md-3">补发库位<input id="exchangeLocation" class="form-control" maxlength="100" required></label>{% endif %}
+        {% endif %}
         <div class="col-md-3">
             <label class="form-label">筛选明细</label>
             <input id="lineSearch" class="form-control" placeholder="物料、合同编号、工程名称">
@@ -73,6 +80,7 @@
                     <th style="width:44px"></th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>客供</th>
                     <th>合同编号</th><th>工程名称</th><th class="text-end">入库数量</th>
                     <th class="text-end">已下推</th><th class="text-end">可下推</th><th style="width:140px">本次下推</th>
+                    {% if is_exchange %}<th>替换物料编码</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -89,6 +97,7 @@
                     <td class="text-end">{{ '%g'|format(line.pushed_quantity) }}</td>
                     <td class="text-end fw-semibold">{{ '%g'|format(line.available_quantity) }}</td>
                     <td><input type="number" class="form-control form-control-sm line-quantity" min="0.000001" step="any" max="{{ line.available_quantity }}" value="{{ '%g'|format(line.available_quantity) }}" {% if line.available_quantity <= 0 %}disabled{% endif %}></td>
+                    {% if is_exchange %}<td><input type="text" class="form-control form-control-sm replacement-code" maxlength="50" aria-label="替换物料编码" placeholder="留空补发原物料"{% if line.available_quantity <= 0 %} disabled{% endif %}></td>{% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -197,6 +206,9 @@
                 }
                 items.push({
                     source_item_id: Number(check.dataset.itemId),
+                    ...(check.closest('tr').querySelector('.replacement-code') ? {
+                        replacement_code: check.closest('tr').querySelector('.replacement-code').value.trim()
+                    } : {}),
                     quantity: rawVal
                 });
             }
@@ -206,6 +218,10 @@
                 department_id: document.getElementById('departmentId').value,
                 picker: document.getElementById('picker').value.trim(),
                 customer_id: document.getElementById('customerId').value,
+                ...(document.getElementById('exchangeWarehouse') ? {
+                    warehouse_id: document.getElementById('exchangeWarehouse').value,
+                    location: document.getElementById('exchangeLocation')?.value || ''
+                } : {}),
                 reason: document.getElementById('reason').value.trim(),
                 items: items
             };

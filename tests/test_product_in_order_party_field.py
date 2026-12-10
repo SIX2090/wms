@@ -28,7 +28,6 @@ def test_new_product_receipt_has_no_party_picker_and_saves(receipt_case):
 @pytest.mark.parametrize('path,label', [
     ('/in_order/add', '供应商'),
     ('/other_in_order/add', '客户'),
-    ('/in_order/add?type=sales_return', '退货客户'),
 ])
 def test_other_receipt_party_pickers_remain(receipt_case, path, label):
     client, _ = receipt_case
@@ -38,6 +37,14 @@ def test_other_receipt_party_pickers_remain(receipt_case, path, label):
     assert f'搜索{label}...' in response.text
     assert in_order_add_data(response.text)['supplierRequired'] is (path != '/other_in_order/add')
 
+
+
+def test_sales_return_legacy_link_redirects_to_shipment_picker(receipt_case):
+    client, _ = receipt_case
+    response = client.get('/in_order/add?type=sales_return')
+    assert response.status_code == 302
+    assert '/sales/returns/new' in response.headers['Location']
+    assert '查找已完成销售出库' in client.get(response.headers['Location']).text
 
 def test_product_edit_keeps_historical_supplier_and_items(receipt_case):
     client, payload = receipt_case

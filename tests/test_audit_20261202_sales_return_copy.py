@@ -7,7 +7,7 @@
    - 原销售出库发 5 件 → 已关联销售退货退满 5 件 → 再复制退货单被 409 拦截，
      不生成新草稿，累计退货仍为 5，原仓库存与库存流水无新增；
    - 仅行级 source_sales_order_item_id、仅单头 source_sales_order_no、或 purpose 含“来源销售订单”均被 409 拦截；
-   - 历史无来源销售退货手工新建、完成与复制（SR 前缀）均保持可用。
+   - 历史无来源退货草稿保留查阅，完成与复制须有原出库和合同依据。
 """
 from __future__ import annotations
 
@@ -162,30 +162,17 @@ def test_aud005a_linked_sales_return_copy_blocked_after_full_return():
         mat = w.db.session.get(w.Material, ids["mat_id"])
         assert float(mat.stock) == 5.0
 
-        # 2. 创建关联销售退货单退满 5 件并完成
-        sr_order = w.InOrder(
-            order_no="SR-AUD005-1",
-            date=date.today(),
-            customer_id=ids["cust_id"],
-            business_type="销售退货入库",
-            warehouse=ids["wh_name"],
-            purpose=f"来源销售订单 {so.order_no} 销售退货",
-            source_sales_order_id=so.id,
-            source_sales_order_no=so.order_no,
-            status="pending",
-            operator_id=ids["user_id"],
-        )
-        w.db.session.add(sr_order)
-        w.db.session.flush()
-        w.db.session.add(w.InOrderItem(
-            in_order_id=sr_order.id,
-            material_id=ids["mat_id"],
-            source_sales_order_item_id=so_item.id,
-            quantity=5.0,
-            price=30.0,
-            amount=150.0,
-        ))
+        # 2. 使用真实入口带出原出库合同行
+        out_order.contract_no = 'HT-COPY'
         w.db.session.commit()
+        warehouse = w.Warehouse.query.filter_by(name=ids["wh_name"]).one()
+        original = w.OutOrderItem.query.filter_by(out_order_id=out_order.id).one()
+        response = client.post('/sales/returns/new', json={
+            'shipment_id': out_order.id, 'warehouse_id': warehouse.id, 'date': date.today().isoformat(),
+            'items': [{'source_id': original.id, 'quantity': 5}],
+        })
+        assert response.status_code == 200, response.get_json()
+        sr_order = w.db.session.get(w.InOrder, response.get_json()['id'])
 
         r_sr = client.post(f"/in_order/{sr_order.id}/complete")
         assert r_sr.status_code == 200 and r_sr.get_json()["status"] == "success", r_sr.get_json()
@@ -252,8 +239,8 @@ def test_aud005a_linked_sales_return_copy_blocked_after_full_return():
 
 
 @pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason="完整 Flask+SQLite 集成测试在隔离 Linux CI 运行")
-def test_aud005a_unlinked_legacy_sales_return_manual_path_preserved():
-    """兼容场景：历史无来源销售退货的手工新建、完成和复制路径均保留。"""
+def test_aud005a_unlinked_legacy_sales_return_stays_visible_without_posting():
+    """历史无来源草稿可查看，完成和复制均须先核对来源。"""
     with _setup_ctx() as (w, client, ids):
         legacy_sr = w.InOrder(
             order_no="SR-LEGACY-1",
@@ -279,14 +266,13 @@ def test_aud005a_unlinked_legacy_sales_return_manual_path_preserved():
         ))
         w.db.session.commit()
 
+        detail = client.get(f"/in_order/{legacy_sr.id}")
+        assert detail.status_code == 200
+        assert '来源待核' in detail.get_data(as_text=True)
         r_complete = client.post(f"/in_order/{legacy_sr.id}/complete")
-        assert r_complete.status_code == 200 and r_complete.get_json()["status"] == "success", r_complete.get_json()
+        assert r_complete.status_code == 400, r_complete.get_json()
         w.db.session.expire_all()
-        mat = w.db.session.get(w.Material, ids["mat_id"])
-        assert float(mat.stock) == 12.0
-
+        assert float(w.db.session.get(w.Material, ids["mat_id"]).stock) == 10.0
+        assert w.db.session.get(w.InOrder, legacy_sr.id).status == 'pending'
         r_copy = client.post(f"/in_order/{legacy_sr.id}/copy", json={})
-        assert r_copy.status_code == 200, (r_copy.status_code, r_copy.get_json())
-        body = r_copy.get_json()
-        assert body["status"] == "success"
-        assert body["order_no"].startswith("SR")
+        assert r_copy.status_code == 409, r_copy.get_json()

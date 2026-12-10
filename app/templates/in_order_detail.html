@@ -4,7 +4,7 @@
 {% from '_document_print_menu.html' import document_print_menu %}
 {% set warehouse_stock = warehouse_stock|default(none) %}
 {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
-{% set editable_pending = order.status == 'pending' and can_edit_in %}
+{% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
 {% import '_list_macros.html' as ui %}
 {% block title %}{{ (order.business_type ~ '单') if order.business_type in ['产品入库', '销售退货入库'] else '入库单' }}详情 - {{ order.order_no }}{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_edit_in %} wms-read-only-actionbar{% endif %}{% if not can_edit_in and current_user.role not in ['finance', 'purchase'] %} wms-no-export-actionbar{% endif %}{% endblock %}
@@ -158,7 +158,7 @@
                 </div>
             </div>
             {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
-            {% set editable_pending = order.status == 'pending' and can_edit_in %}
+            {% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
                 {% if can_edit_in %}
                 {% if order.status == 'pending' %}
@@ -185,7 +185,9 @@
                     <a href="#inboundPushHistory">查看处理说明</a>
                 </div>
                 {% endif %}
-                {% if can_push %}
+                {% if order.business_type == '销售退货入库' and return_shipment_lines %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('in_order_push_page', id=order.id, target='after_sale_out') }}">生成售后补发</a>
+                {% elif can_push %}
                 <div class="dropdown">
                     <button class="btn btn-sm btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
                         <i class="bi bi-diagram-3"></i> 下推
@@ -344,6 +346,14 @@
                 </div>
                 {% endif %}
                 {% if order.business_type == '销售退货入库' %}
+                <div class="small">
+                  原销售出库
+                  {% for link in (return_shipment_lines|default({})).values()|unique(attribute='source_document_id') %}
+                  <a href="{{ url_for('out_order_detail', id=link.source_document_id) }}">{{ link.source_document_no }}</a>
+                  {% else %}<span class="text-warning">来源待核</span>{% endfor %}
+                </div>
+                {% endif %}
+                {% if order.business_type == '销售退货入库' %}
                 <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
                     {% for source in sales_return_sources %}
                     {% if source.id %}<a href="{{ url_for('sales_order_detail', id=source.id) }}" target="_blank" rel="noopener">{{ source.order_no }}</a>{% else %}{{ source.order_no }}{% endif %}{{ '、' if not loop.last else '' }}
@@ -467,7 +477,7 @@
         </div>
         <div class="table-responsive" data-quantity-summary="itemTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field">
             <table class="table order-table mb-0" id="itemTable"{% if order.business_type != '产品入库' %} data-detail-sort{% endif %} data-business-type="{{ order.business_type }}"{% if order.business_type == '销售退货入库' %} data-field-settings-key="sales_return_detail_v1"{% endif %}{% if order.business_type == '产品入库' %} data-field-settings-key="product_in_order_detail_v1"{% endif %}>
-                {% set editable_pending = order.status == 'pending' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
+                {% set editable_pending = order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
                 {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
                 <thead>
                     <tr>
@@ -1664,14 +1674,14 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
 <script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if order.business_type == '产品入库' %}<script src="{{ url_for('static', filename='js/product-receipt-detail.js') }}?v={{ static_asset_version('js/product-receipt-detail.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-{% set editable_pending = order.status == 'pending' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
+{% set editable_pending = order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
 <script>
 let excelTable = null;
 document.addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
-        editable: function() { return {{ (order.status == 'pending' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; },
+        editable: function() { return {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; },
         add: function(row) { addInlineMaterialRow(row ? row.nextElementSibling : undefined); },
         insert: function(row) { addInlineMaterialRow(row); },
         insertAbove: function(row, count) {

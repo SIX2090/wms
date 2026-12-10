@@ -768,6 +768,7 @@ def sales_outflow_context():
         InOrder, InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
         Warehouse, _require_report_warehouse, round_to_2_decimals, sales_status_label,
     )
+    from services.sales_report_analytics import sales_outflow_tax_amounts
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
     search = (request.args.get('search') or '').strip()
@@ -871,7 +872,6 @@ def sales_outflow_context():
                 if so_no not in purpose_so_cache:
                     purpose_so_cache[so_no] = SalesOrder.query.options(selectinload(SalesOrder.items)).filter_by(order_no=so_no).first()
                 sales_order = purpose_so_cache[so_no]
-        sales_item_map = {item.material_id: item for item in sales_order.items} if sales_order else {}
         for item in oo.items or []:
             material = item.material
             unit_name = material.unit.name if material and material.unit else ''
@@ -883,24 +883,20 @@ def sales_outflow_context():
             # 优先查行级 source_sales_order_item_id（跨单合并唯一权威），再回退整单按 material_id 查
             sales_item = source_sales_item_by_id.get(getattr(item, 'source_sales_order_item_id', None))
             line_sales_order = getattr(sales_item, 'sales_order', None) if sales_item is not None else None
-            if sales_item is None and sales_item_map:
-                sales_item = sales_item_map.get(item.material_id)
+            if sales_item is None and sales_order and not item.source_sales_order_item_id:
+                candidates = [source for source in sales_order.items if source.material_id == item.material_id]
+                if len(candidates) == 1:
+                    sales_item = candidates[0]
             effective_so = line_sales_order or sales_order
-            tax_rate = sales_item.tax_rate if sales_item is not None and sales_item.tax_rate is not None else 0.13
-            tax_rate_d = Decimal(str(tax_rate))
-            denom = Decimal('1') + tax_rate_d
-            untaxed_d = (line_amount_d / denom).quantize(_Q2, rounding=ROUND_HALF_UP) if denom > 0 else line_amount_d
-            tax_d = (line_amount_d - untaxed_d).quantize(_Q2, rounding=ROUND_HALF_UP)
-            untaxed_amount = float(untaxed_d)
-            tax_amount = float(tax_d)
+            tax = sales_outflow_tax_amounts(line_amount_d, sales_item.tax_rate if sales_item is not None else None)
             rows.append({
                 'out_date': oo.date,
                 'out_order_no': oo.order_no,
                 'out_order_id': oo.id,
                 'out_status': oo.status,
                 'customer': oo.customer or '',
-                'contract_no': (effective_so.contract_no or '') if effective_so else '',
-                'project_name': (effective_so.project_name or '') if effective_so else '',
+                'contract_no': item.contract_no or (sales_item.contract_no if sales_item else '') or oo.contract_no or (effective_so.contract_no if effective_so else '') or '',
+                'project_name': item.project_name or (sales_item.project_name if sales_item else '') or oo.project_name or (effective_so.project_name if effective_so else '') or '',
                 'source_order_no': (effective_so.order_no or '') if effective_so else '',
                 'warehouse': oo.warehouse or '',
                 'material_code': material.code if material else '',
@@ -909,9 +905,7 @@ def sales_outflow_context():
                 'unit': unit_name,
                 'quantity': item.quantity or 0,
                 'price': item.price or 0,
-                'tax_rate': tax_rate,
-                'untaxed_amount': untaxed_amount,
-                'tax_amount': tax_amount,
+                **tax,
                 'amount': line_amount,
                 'purpose': oo.purpose or '',
                 'remark': item.remark or oo.remark or '',
@@ -919,8 +913,8 @@ def sales_outflow_context():
             if oo.status == 'completed':
                 total_quantity += qty_d
                 total_amount += line_amount_d
-                total_untaxed += untaxed_d
-                total_tax += tax_d
+                total_untaxed += Decimal(str(tax['untaxed_amount']))
+                total_tax += Decimal(str(tax['tax_amount']))
     total_qty_f = float(total_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
     total_amt_f = float(total_amount.quantize(_Q2, rounding=ROUND_HALF_UP))
     ret_qty_f = float(return_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
@@ -954,7 +948,7 @@ def sales_trend_context():
     from decimal import Decimal, ROUND_HALF_UP
     from sqlalchemy.orm import selectinload
     from app import InOrder, SalesOrder, Warehouse, _require_report_warehouse
-    from services.sales_report_analytics import compute_sales_trend_growth
+    from services.sales_report_analytics import add_sales_trend_return, compute_sales_trend_growth, sales_trend_month
     months_back = request.args.get('months', 12, type=int)
     months_back = max(1, min(months_back, 60))
     status_filter = (request.args.get('status') or '').strip().lower()
@@ -986,11 +980,7 @@ def sales_trend_context():
             continue
         currencies.add((getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY')
         key = order.date.strftime('%Y-%m')
-        row = by_month.setdefault(key, {
-            'month': key, 'orders': 0, 'untaxed_amount': Decimal('0'), 'tax_amount': Decimal('0'),
-            'amount': Decimal('0'), 'quantity': Decimal('0'), 'shipped_amount': Decimal('0'),
-            'return_amount': Decimal('0'), 'customers': set(),
-        })
+        row = sales_trend_month(by_month, key)
         row['orders'] += 1
         row['untaxed_amount'] += Decimal(str(order.untaxed_amount or 0))
         row['tax_amount'] += Decimal(str(order.tax_amount or 0))
@@ -1020,8 +1010,7 @@ def sales_trend_context():
                 Decimal(str(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
                 for item in (ret_ord.items or ())
             )
-            if key in by_month:
-                by_month[key]['return_amount'] += r_amt
+            add_sales_trend_return(by_month, key, r_amt)
 
     months = sorted(by_month.keys())
     raw_rows = []
@@ -1317,6 +1306,10 @@ def collect_sales_report_print(report_kind):
         scope_parts.append(f"日期：{context['period_start']}起（近{context['months_back']}个月筛选）")
     else:
         scope_parts.append(f"日期：{filters.get('date_start') or '不限'} 至 {filters.get('date_end') or '不限'}")
+    if report_kind == 'outflow':
+        scope_parts.append(f"同期退货量 {context['return_quantity']:g}，净出库量 {context['net_quantity']:g}")
+        if price_dimension_enabled():
+            scope_parts.append(f"同期退货额 ¥{context['return_amount']:.2f}，净出库额 ¥{context['net_amount']:.2f}")
     return dict(title=title, target_code='report_sales_' + key, print_scope=' · '.join(scope_parts),
                 columns=[dict(title=label, field=field) for label, field, width in specs], rows=rows)
 

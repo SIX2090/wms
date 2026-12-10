@@ -342,13 +342,15 @@ def aggregate_return_quality_rows(return_lines, base_qty_map, *, include_prices=
         order_no = (line.get('order_no') or '').strip() or f'__row_{len(grouped)}'
         reason = (line.get('reason') or '').strip() or '未注明原因'
 
-        g_key = (direction, party, m_code, m_name, spec, unit)
+        party_key = line.get('party_id') or party
+        g_key = (direction, party_key, m_key, spec, unit)
         bucket = grouped.get(g_key)
         if bucket is None:
             bucket = {
                 'direction': direction,
                 'direction_label': '采购退货' if direction == 'purchase' else '销售退货',
                 'party': party,
+                'party_key': party_key,
                 'material_id': line.get('material_id'),
                 'material_key': m_key,
                 'material_code': m_code,
@@ -373,9 +375,7 @@ def aggregate_return_quality_rows(return_lines, base_qty_map, *, include_prices=
         direction = bucket['direction']
         m_key = bucket['material_key']
         party = bucket['party']
-        base_qty = _num(
-            base_map.get((direction, m_key, party), base_map.get((direction, m_key), 0.0))
-        )
+        base_qty = _num(base_map.get((direction, m_key, bucket['party_key']), 0.0))
         base_qty = _round(max(0.0, base_qty), 4)
         ret_qty = _round(bucket['return_quantity'], 4)
         rate_pct = _round(ret_qty / base_qty * 100.0, 2) if base_qty > _EPS else None

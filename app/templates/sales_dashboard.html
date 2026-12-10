@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}销售工作台{% endblock %}
 {% block content %}
+  <div id="sales-documents" class="d-flex flex-wrap gap-2 mb-3" aria-label="销售单据">
+    <a class="btn btn-outline-secondary btn-sm" href="/sales">销售订单列表</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/sales/outbound">销售出库单列表</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/in_order?type=sales_return">销售退货单列表</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/after_sale_out">售后出库单列表</a>
+  </div>
 <div class="container-fluid py-3">
   {% if stock_scope_incomplete %}
   <div class="alert alert-warning" role="alert">部分销售订单的发货仓库为空、不存在或已停用，库存待人工确认；未计入缺货判断，请检查来源订单的发货仓库。</div>

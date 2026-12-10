@@ -41,6 +41,7 @@ __all__ = [
     'PurchaseRequestItem',
     'SalesOrder',
     'SalesOrderItem',
+    'SalesQuotation',
     'SubcontractIssue',
     'SubcontractIssueItem',
     'SubcontractItem',
@@ -1012,6 +1013,28 @@ class SalesOrderItem(db.Model):
     sales_order = db.relationship('SalesOrder', backref='items')
     material = db.relationship('Material', backref='sales_order_items')
     contract = db.relationship('Contract', foreign_keys=[contract_id])
+
+
+class SalesQuotation(db.Model):
+    """Immutable confirmed quote revisions with at most one converted order."""
+    __tablename__ = 'sales_quotation'
+
+    id = db.Column(db.Integer, primary_key=True)
+    quote_no = db.Column(db.String(50), unique=True, nullable=False)
+    date = db.Column(db.Date, nullable=False)
+    valid_until = db.Column(db.Date, nullable=False)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=False)
+    currency = db.Column(db.String(20), nullable=False)
+    notes = db.Column(db.String(500), nullable=False, default='')
+    items = db.Column(db.JSON, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default='draft')
+    previous_id = db.Column(db.Integer, db.ForeignKey('sales_quotation.id'))
+    sales_order_id = db.Column(db.Integer, db.ForeignKey('sales_order.id'), unique=True)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    customer = db.relationship('Customer')
+    sales_order = db.relationship('SalesOrder')
 
 
 class PickerDeviceBinding(db.Model):

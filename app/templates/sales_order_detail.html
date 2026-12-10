@@ -36,10 +36,16 @@
                     <span><i class="bi bi-person-badge"></i> {{ order.customer.name if order.customer else '-' }}</span>
                     <span><i class="bi bi-truck"></i> 发货：{{ shipment_status_label(order.shipment_status) }}</span>
                     <span><i class="bi bi-person"></i> {{ order.salesperson.name if order.salesperson else '-' }}</span>
+                    {% if source_quote and current_user.role in ['admin', 'warehouse', 'sales', 'finance'] %}
+                    <a href="{{ url_for('sales_quote_detail', id=source_quote.id) }}">来源报价 {{ source_quote.quote_no }}</a>
+                    {% endif %}
                 </div>
             </div>
             <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
                 {{ document_print_menu('sales_order', order.id) }}
+                {% if current_user.role in ['admin', 'warehouse'] and order.shipment_status in ['partial', 'shipped', 'closed'] %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_return_new', sales_id=order.id) }}">发起销售退货</a>
+                {% endif %}
                 <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ sales_return_url }}"><i class="bi bi-arrow-left"></i> 返回列表</a>
                 {% if can_manage_sales %}
                 <button type="button" class="btn btn-sm btn-outline-info" onclick="showAiAnomalyAnalysis()" title="AI 异常分析">
@@ -48,7 +54,7 @@
                 {% if order.status=='draft' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_edit_page', id=order.id, from_list=sales_return_url if has_from_list else none) }}"><i class="bi bi-pencil-square"></i> 修改订单</a>
                 <button type="button" class="btn btn-sm btn-primary" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('confirm_sales_order', id=order.id) }}','确认销售订单？')">确认订单</button>
-                <button type="button" class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>
+                {% if not source_quote %}<button type="button" class="btn btn-sm btn-outline-danger" data-document-action="salesOrderDetail" onclick="postAction('{{ url_for('delete_sales_order', id=order.id) }}','删除草稿销售订单？')">删除草稿</button>{% endif %}
                 {% elif order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                 {% if receipt_handoff %}
                 {% if current_user.role in ['admin', 'warehouse', 'sales'] %}

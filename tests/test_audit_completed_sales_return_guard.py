@@ -288,15 +288,36 @@ def test_mobile_confirmation_applies_existing_sales_return_gate(return_case, rec
 
 
 @pytest.mark.parametrize('linked,quantity', [(True, 9), (False, 11)])
-def test_mobile_confirmation_legal_and_legacy_returns_preserve_atomic_replay(return_case, linked, quantity):
+def test_mobile_confirmation_checks_shipment_and_preserves_atomic_replay(return_case, linked, quantity):
     case = return_case
-    _return(case)
-    oid, _ = _return(case, (quantity,), status='pending', linked=linked)
+    oid, row_ids = _return(case, (quantity,), status='pending', linked=linked)
+    if linked:
+        outbound = w.OutOrder(order_no='SYN-RETURN-OUT', business_type='销售出库',
+                              status='completed', warehouse='合成退货甲仓', contract_no='SYN-CONTRACT',
+                              source_sales_order_id=case['sale'])
+        line = w.OutOrderItem(out_order=outbound, material_id=case['material'],
+                              source_sales_order_item_id=case['source'], quantity=10, price=2, amount=20)
+        w.db.session.add_all([outbound, line])
+        w.db.session.flush()
+        order = w.db.session.get(w.InOrder, oid)
+        w.db.session.add(w.DocumentPushLine(
+            source_document_type='sales_out', source_document_id=outbound.id, source_document_no=outbound.order_no,
+            source_item_id=line.id, target_document_type='sales_return', target_document_id=oid,
+            target_document_no=order.order_no, target_item_id=row_ids[0], pushed_quantity=quantity,
+            request_id='mobile-return', created_by=case['user'],
+        ))
+        w.db.session.commit()
     client = _client(case)
     headers = _headers(client, oid)
     headers['X-Idempotency-Key'] = 'synthetic-mobile-legal-' + uuid4().hex
     path = f'/mobile/api/scan_draft_confirm/{oid}'
+    initial = _state()
     response = client.post(path, headers=headers, json={'order_type': 'in'})
+    if not linked:
+        assert response.status_code == 400 and '原销售出库' in response.get_json()['msg']
+        assert _state() == initial
+        _assert_ledgers(case)
+        return
     assert response.status_code == 200 and response.get_json()['status'] == 'success', response.get_json()
     assert w.db.session.get(w.InOrder, oid).status == 'completed'
     before = _state()

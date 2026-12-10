@@ -112,6 +112,7 @@ def register_after_sale_out_routes(app):
                 AfterSaleOutOrder.phone.like(search_like),
                 AfterSaleOutOrder.reason.like(search_like),
                 AfterSaleOutOrder.remark.like(search_like),
+                AfterSaleOutOrderItem.contract_no.like(search_like),
                 Material.code.like(search_like),
                 Material.name.like(search_like),
                 Material.spec.like(search_like),

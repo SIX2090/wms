@@ -32,6 +32,29 @@ def _q2(value) -> float:
     return float(_to_decimal(value).quantize(_Q2, rounding=ROUND_HALF_UP))
 
 
+def sales_outflow_tax_amounts(amount, rate):
+    from services.reconciliation_reports import split_tax_inclusive
+
+    fields = split_tax_inclusive(amount, rate)
+    return {
+        'tax_rate': rate if fields['rate_percent'] is not None else None,
+        'untaxed_amount': fields['untaxed'],
+        'tax_amount': fields['tax'],
+    }
+
+
+def sales_trend_month(months, key):
+    return months.setdefault(key, {
+        'month': key, 'orders': 0, 'untaxed_amount': Decimal('0'),
+        'tax_amount': Decimal('0'), 'amount': Decimal('0'), 'quantity': Decimal('0'),
+        'shipped_amount': Decimal('0'), 'return_amount': Decimal('0'), 'customers': set(),
+    })
+
+
+def add_sales_trend_return(months, key, amount):
+    sales_trend_month(months, key)['return_amount'] += _to_decimal(amount)
+
+
 def compute_sales_return_metrics(
     order_qty,
     shipped_qty,
