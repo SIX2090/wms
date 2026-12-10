@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from db import db
 from models.documents import InOrder, InOrderItem, OutOrderItem, SalesOrder, WorkOrder
-from models.sales_equipment import SalesEquipment
+from models.documents import SalesEquipment
 from services.document_stock_audit import stage_order_audit
 from services.sales_equipment import save_sales_equipment, shipment_device_counts, stamp_device_on_outbound
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent

@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 import pytest
 
 import app as w
-from models.sales_equipment import SalesEquipment
+from models.documents import SalesEquipment
 from tests.test_document_edit_conflicts import revision
 from tests.test_web_document_idempotency import receipt_case
 
@@ -27,6 +27,7 @@ def engineering_case(receipt_case):
         w.db.session.flush()
         warehouse = w.Warehouse.query.filter_by(code='RETRY').one()
         raw = w.Material.query.filter_by(code='RETRY').one()
+        raw.unit = w.Unit(code='ENG-PCS', name='工程测试件')
         keys = (project.id, customer.id, warehouse.id, raw.id)
         w.db.session.commit()
     return client, keys

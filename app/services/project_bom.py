@@ -6,7 +6,7 @@ from sqlalchemy.orm import joinedload
 from db import db
 from models.documents import SalesOrder, SalesOrderItem
 from models.master_data import Material
-from models.project_bom import ProjectBOMItem, ProjectBOMRevision
+from models.documents import ProjectBOMItem, ProjectBOMRevision
 
 
 def latest_project_bom(contract_id):

@@ -10139,6 +10139,7 @@ MATERIAL_MERGE_REF_TABLES = (
     'material_image',
     'out_order_item',
     'production_requisition_item',
+    'project_bom_item',
     'purchase_order_item',
     'purchase_request_item',
     'sales_order_item',
@@ -10175,6 +10176,15 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         raise ValueError(
             '两个物料的名称/规格/品牌不一致，需要人工确认是否同一物料。'
             '请在合并窗口核对差异并勾选人工确认，不必先修改档案。')
+    engineering = db.metadata.tables.get('project_bom_item')
+    if engineering is not None:
+        conflict = db.session.query(engineering.c.revision_id).filter(
+            engineering.c.material_id.in_((target.id, source.id)),
+        ).group_by(engineering.c.revision_id).having(
+            db.func.count(db.distinct(engineering.c.material_id)) > 1,
+        ).first()
+        if conflict:
+            raise ValueError('两种物料同时出现在同一工程 BOM 版本中，不能直接合并，请核对历史用料')
     return target, source
 
 def material_merge_preview(target_id, source_id, allow_identity_difference=False):

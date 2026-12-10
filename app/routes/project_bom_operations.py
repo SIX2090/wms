@@ -11,7 +11,7 @@ from models.documents import (
     PurchaseOrderItem, WorkOrder,
 )
 from models.master_data import Contract, Material
-from models.project_bom import ProjectBOMRevision
+from models.documents import ProjectBOMRevision
 from services.document_stock_audit import stage_order_audit
 from services.project_bom import latest_project_bom
 from services.project_bom_supply import (

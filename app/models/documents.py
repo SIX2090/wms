@@ -13,6 +13,9 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
 __all__ = [
+    'SalesEquipment',
+    'ProjectBOMItem',
+    'ProjectBOMRevision',
     'AdjustmentOrder',
     'AdjustmentOrderItem',
     'AfterSaleOutOrder',
@@ -280,6 +283,49 @@ class OutOrder(db.Model):
     source_in_order = db.relationship('InOrder', backref='purchase_return_out_orders', foreign_keys=[source_in_order_id])  # P1-7 来源采购入库单
     contract = db.relationship('Contract', backref='out_orders')  # 关联合同档案
 
+
+class SalesEquipment(db.Model):
+    __tablename__ = 'sales_equipment'
+    __table_args__ = (db.UniqueConstraint('scope_key', 'box_key', name='uq_sales_equipment_box'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    sales_order_item_id = db.Column(db.Integer, db.ForeignKey('sales_order_item.id'), nullable=False, index=True)
+    scope_key = db.Column(db.String(50), nullable=False)
+    box_key = db.Column(db.String(255))
+    box_no = db.Column(db.String(100), nullable=False, default='')
+    name = db.Column(db.String(100), nullable=False)
+    spec = db.Column(db.String(100), nullable=False, default='')
+
+class ProjectBOMRevision(db.Model):
+    __tablename__ = 'project_bom_revision'
+    __table_args__ = (db.UniqueConstraint('contract_id', 'number', name='uq_project_bom_number'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'), nullable=False)
+    number = db.Column(db.Integer, nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    source_name = db.Column(db.String(250), nullable=False, default='')
+    note = db.Column(db.String(500), nullable=False, default='')
+    sales_quantities = db.Column(db.JSON, nullable=False, default=dict)
+
+    operator = db.relationship('User')
+    items = db.relationship('ProjectBOMItem', order_by='ProjectBOMItem.id', lazy='selectin')
+
+
+class ProjectBOMItem(db.Model):
+    __tablename__ = 'project_bom_item'
+    __table_args__ = (db.UniqueConstraint('revision_id', 'material_id', name='uq_project_bom_material'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    revision_id = db.Column(db.Integer, db.ForeignKey('project_bom_revision.id'), nullable=False)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
+    quantity = db.Column(db.Float, nullable=False)
+    code = db.Column(db.String(50), nullable=False)
+    name = db.Column(db.String(200), nullable=False)
+    spec = db.Column(db.String(200), nullable=False, default='')
+    unit_id = db.Column(db.Integer, db.ForeignKey('unit.id'), nullable=False)
+    unit_name = db.Column(db.String(50), nullable=False)
 
 class OutOrderItem(db.Model):
     """Outbound order item."""

@@ -4,7 +4,7 @@ import unicodedata
 
 from db import db
 from models.documents import InOrder, InOrderItem, OutOrderItem, WorkOrder
-from models.sales_equipment import SalesEquipment
+from models.documents import SalesEquipment
 
 
 def sales_equipment_scope(line):

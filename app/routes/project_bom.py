@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, PositiveInt
 
 from db import db
 from models.master_data import Contract
-from models.project_bom import ProjectBOMRevision
+from models.documents import ProjectBOMRevision
 from services.document_stock_audit import stage_order_audit
 from services.project_bom import (
     _project_bom_row, latest_project_bom, prepare_project_bom_rows,

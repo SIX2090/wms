@@ -9,7 +9,7 @@ from models.documents import (
 )
 from models.inventory import StockTransaction
 from models.master_data import Contract
-from models.project_bom import ProjectBOMRevision
+from models.documents import ProjectBOMRevision
 from services.project_bom import latest_project_bom
 from services.purchase_fulfillment import remaining_confirmed_receipt
 

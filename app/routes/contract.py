@@ -188,7 +188,7 @@ def register_contract_routes(app):
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
         blockers = _contract_delete_blockers(contract)
-        from models.project_bom import ProjectBOMRevision
+        from models.documents import ProjectBOMRevision
         if ProjectBOMRevision.query.filter_by(contract_id=contract.id).first():
             return api_error('该合同已有工程 BOM 版本，不能删除')
         if blockers:

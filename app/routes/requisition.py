@@ -125,7 +125,7 @@ def register_requisition_routes(app):
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit)
         ).get_or_404(id)
         if getattr(requisition, 'project_bom_revision_id', None):
-            from models.project_bom import ProjectBOMRevision
+            from models.documents import ProjectBOMRevision
             from services.project_bom import latest_project_bom
 
             saved = db.session.get(ProjectBOMRevision, requisition.project_bom_revision_id)

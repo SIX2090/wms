@@ -63,14 +63,14 @@
                     item.shortage, item.requestable, item.available_to_issue, item.surplus]) {
                     row.insertCell().textContent = text;
                 }
-                const input = document.createElement('input');
-                input.type = 'number';
-                input.className = 'form-control form-control-sm';
-                input.min = '0.01';
-                input.step = '0.01';
-                input.setAttribute('aria-label', item.code + '本次数量');
-                input.addEventListener('input', () => { check.checked = Number(input.value) > 0; });
-                row.insertCell().append(input);
+                const quantityInput = document.createElement('input');
+                quantityInput.type = 'number';
+                quantityInput.className = 'form-control form-control-sm';
+                quantityInput.min = '0.01';
+                quantityInput.step = '0.01';
+                quantityInput.setAttribute('aria-label', item.code + '本次数量');
+                quantityInput.addEventListener('input', () => { check.checked = Number(quantityInput.value) > 0; });
+                row.insertCell().append(quantityInput);
             }
             status.textContent = '工程 BOM 版本 ' + snapshot.version + '，请勾选本次物料并填写数量。';
         } catch (error) {

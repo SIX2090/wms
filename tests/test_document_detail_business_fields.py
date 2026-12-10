@@ -231,7 +231,8 @@ def test_product_sales_print_defaults_and_explicit_excel_box_placeholder(product
         assert sheet.cell(first_row+1,column).value=='002-B'
     with w.app.app_context():
         assert stocks()==before
-        assert 'box_no' not in w.OutOrderItem.__table__.columns
+        rows = w.OutOrderItem.query.filter_by(out_order_id=oid).all()
+        assert rows and all(row.box_no is None and row.sales_equipment_id is None for row in rows)
 
 
 @pytest.mark.parametrize('mode',['multiple','historical','manual'])
