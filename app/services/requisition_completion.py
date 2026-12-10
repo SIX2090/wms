@@ -17,6 +17,7 @@ def complete_requisition_in_tx(
     items_override: list[dict] | None = None,
     revision_token: str | None = None,
     commit: bool = True,
+    already_locked: bool = False,
     reason: str = '完成工单领料',
     log_action: str = '工单领料完成',
 ) -> tuple[bool, dict, str, int]:
@@ -48,12 +49,21 @@ def complete_requisition_in_tx(
         return False, {}, '当前工单领料单状态不可完结', 400
 
     try:
-        locked, ok = _acquire_order_write_lock(
-            ProductionRequisition,
-            int(requisition_id),
-            'pending',
-            selectinload(ProductionRequisition.items),
-        )
+        if already_locked:
+            locked = db.session.get(
+                ProductionRequisition,
+                int(requisition_id),
+                options=[selectinload(ProductionRequisition.items)],
+                populate_existing=True,
+            )
+            ok = locked is not None and locked.status == 'pending'
+        else:
+            locked, ok = _acquire_order_write_lock(
+                ProductionRequisition,
+                int(requisition_id),
+                'pending',
+                selectinload(ProductionRequisition.items),
+            )
         if not ok or locked is None:
             return False, {}, '当前工单领料单状态不可完结', 400
         requisition = locked

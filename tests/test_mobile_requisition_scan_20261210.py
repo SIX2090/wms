@@ -229,14 +229,17 @@ def test_validate_mobile_requisition_overrides():
 def test_complete_requisition_in_tx():
     src = _read_text('app/services/requisition_completion.py')
     req_route_src = _read_text('app/routes/requisition.py')
+    mr_route_src = _read_text('app/routes/mobile_requisition.py')
     assert 'def complete_requisition_in_tx(' in src
     assert '_acquire_order_write_lock' in src
+    assert 'already_locked' in src
     assert 'verify_document_revision' in src
     assert 'apply_stock_delta' in src
     assert 'sync_work_order_execution_from_db' in src
     assert 'stage_stock_document_snapshot' in src
     assert 'if commit:' in src and 'db.session.flush()' in src
     assert 'complete_requisition_in_tx(id)' in req_route_src
+    assert 'already_locked=True' in mr_route_src
 
 
 # ==============================================================================

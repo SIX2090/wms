@@ -884,6 +884,7 @@ def register_mobile_requisition_routes(app):
                     location=q_req.location,
                     over_issue_reason=q_req.over_issue_reason,
                     commit=False,
+                    already_locked=True,
                     reason='手机按工单快捷领料过账',
                     log_action='手机工单快捷领料完成',
                 )
