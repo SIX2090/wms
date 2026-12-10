@@ -248,12 +248,25 @@ def test_part_a_mobile_home_card_and_nav_contracts():
     assert "url_for('mobile_requisition_page', mobile='1')" in home_src
     assert "'admin', 'warehouse', 'production'" in home_src
     assert '工单领料' in home_src
+    # 守卫既有 10 张 .h5-function-card / <strong> 首页顺序与原生对齐契约不被破坏
+    assert "class=\"h5-requisition-banner\"" in home_src
+    assert '<strong>工单领料</strong>' not in home_src
 
     # 守卫底栏 5 格与扫码页 5 Tab 未被篡改（渲染 _mobile_app_nav.html 验证真实链接数量）
     nav_rendered = _jinja_env().get_template('_mobile_app_nav.html').render()
     assert nav_rendered.count('<a ') == 5
     scan_src = _read_text('app/templates/mobile_scan.html')
     assert scan_src.count('class="mobile-scan-tab ') == 5
+
+    # 校验全部 /mobile/api POST 写端点显式加入 csrf.exempt
+    mr_src = _read_text('app/routes/mobile_requisition.py')
+    for ep in (
+        'mobile_api_requisition_resolve_scan',
+        'mobile_api_requisition_from_work_order',
+        'mobile_api_requisition_complete',
+        'mobile_api_requisition_quick_pick',
+    ):
+        assert ep in mr_src and 'csrf.exempt' in mr_src
 
 
 def test_part_a_mobile_requisition_template_and_js_contracts():
@@ -551,11 +564,26 @@ def test_part_b_mobile_requisition_end_to_end():
         assert stale_r.status_code == 409
         assert stale_r.get_json()['code'] == 'DOCUMENT_EDIT_CONFLICT'
 
-        # 带正确 revision 与 X-Idempotency-Key 二次确认过账（Bearer Token 提交测试归属与幂等）
-        comp_r = anon_c.post(
+        # 带正确 revision（需由当前 Bearer 操作人拉取对应用户签名的 revision）与 X-Idempotency-Key 二次确认过账
+        cross_user_r = anon_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
             json={
                 'revision': rev1,
+                'confirm_unscanned': True,
+            },
+            headers=bearer_headers,
+        )
+        assert cross_user_r.status_code == 409
+        assert cross_user_r.get_json()['code'] == 'DOCUMENT_EDIT_CONFLICT'
+
+        bearer_detail = anon_c.get(f'/mobile/api/requisition/{req1_id}', headers=bearer_headers)
+        assert bearer_detail.status_code == 200
+        rev_bearer = bearer_detail.get_json()['data']['revision']
+
+        comp_r = anon_c.post(
+            f'/mobile/api/requisition/{req1_id}/complete',
+            json={
+                'revision': rev_bearer,
                 'unscanned_count': 1,
                 'confirm_unscanned': True,
                 'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],
@@ -567,7 +595,7 @@ def test_part_b_mobile_requisition_end_to_end():
         comp_retry = anon_c.post(
             f'/mobile/api/requisition/{req1_id}/complete',
             json={
-                'revision': rev1,
+                'revision': rev_bearer,
                 'unscanned_count': 1,
                 'confirm_unscanned': True,
                 'items': [{'item_id': item_map[ids['rm1']], 'quantity': 4}, {'item_id': item_map[ids['rm2']], 'quantity': 2}],

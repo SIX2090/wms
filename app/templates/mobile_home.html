@@ -15,14 +15,21 @@
   </div>
   {% endif %}
   <div class="h5-stock-entry">{{ card('查库存', '扫码查询 · 实时库存', 'bi-search', url_for('mobile_scan', mode='query'), 'orange') }}</div>
-  {% if current_user.role in ('admin', 'warehouse', 'production') %}
-  <div class="h5-stock-entry">{{ card('工单领料', '扫码领料 · 按单核对', 'bi-tools', url_for('mobile_requisition_page', mobile='1'), 'purple') }}</div>
-  {% endif %}
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid">
     {{ card('盘点', '扫码/识物 · 快速盘点', 'bi-clipboard-check', url_for('mobile_scan', mode='check'), 'purple') }}
     {{ card('期初库存', '建账 / 查看期初', 'bi-wallet2', url_for('opening_stock_list', mobile='1'), 'cyan') }}
   </div>
+  {% endif %}
+  {% if current_user.role in ('admin', 'warehouse', 'production') %}
+  <a class="h5-requisition-banner" href="{{ url_for('mobile_requisition_page', mobile='1') }}">
+    <span class="h5-card-icon purple"><i class="bi bi-tools" aria-hidden="true"></i></span>
+    <span class="h5-req-banner-text">
+      <span class="h5-req-banner-title">工单领料</span>
+      <small>扫码定位领料单 · 按工单核料出库</small>
+    </span>
+    <i class="bi bi-chevron-right h5-req-banner-arrow" aria-hidden="true"></i>
+  </a>
   {% endif %}
   {% if current_user.role in ('admin', 'warehouse', 'purchase', 'sales', 'finance', 'production') %}
   <h2 class="h5-section-title">查询与报表</h2>
@@ -40,4 +47,43 @@
   </div>
   <section class="h5-home-tip"><i class="bi bi-qr-code-scan" aria-hidden="true"></i><p>入库、出库和盘点均可使用浏览器摄像头扫码。库存变更及草稿确认以各页面提示为准。</p></section>
 </main>
+<style>
+.h5-requisition-banner {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  background: #ffffff;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  text-decoration: none;
+  color: #0f172a;
+}
+.h5-req-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.h5-req-banner-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.h5-req-banner-text small {
+  font-size: 12px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.h5-req-banner-arrow {
+  color: #94a3b8;
+  font-size: 14px;
+}
+</style>
 {% endblock %}

@@ -917,3 +917,12 @@ def register_mobile_requisition_routes(app):
             db.session.rollback()
             app.logger.error(f'手机端按工单快捷领料失败: {exc}')
             return jsonify({'status': 'error', 'success': False, 'msg': '快捷领料失败，请稍后重试'}), 400
+
+    from app import csrf
+    for _endpoint in (
+        'mobile_api_requisition_resolve_scan',
+        'mobile_api_requisition_from_work_order',
+        'mobile_api_requisition_complete',
+        'mobile_api_requisition_quick_pick',
+    ):
+        csrf.exempt(app.view_functions[_endpoint])
