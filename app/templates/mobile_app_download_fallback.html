@@ -28,9 +28,10 @@
   <h2>WMS 安装包暂未部署</h2>
   <p class="muted">
     服务器上还没有放置安卓安装包（APK），暂时无法直接下载。
-    您可以先用手机浏览器直接使用网页版扫码，支持浏览器扫码、库存查询和手工录入，无需安装。
+    您可以直接点击下方按钮从官网国内服务器高速下载最新稳定版 App，或先用手机浏览器直接使用网页版扫码。
   </p>
-  <a class="h5-link" href="{{ url_for('mobile_home') }}">打开WMS网页版</a>
+  <a class="h5-link" href="https://gd2026.top/mobile/app">直接下载最新稳定版 App</a>
+  <a class="h5-link" style="background:#0969da;margin-top:10px;" href="{{ url_for('mobile_home') }}">打开WMS网页版</a>
   <details class="admin"{% if current_user is defined and current_user.is_authenticated and current_user.role == 'admin' %} open{% endif %}>
     <summary style="cursor:pointer;font-weight:600;color:#24292f;">管理员部署 APP 下载的方式（任选其一）</summary>
     <ol>

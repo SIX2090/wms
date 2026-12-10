@@ -38,6 +38,8 @@ def test_apk_redirect_allows_same_origin():
 
 def test_apk_redirect_allows_github_release_hosts():
     for u in (
+        "https://gd2026.top/mobile/app",
+        "https://www.gd2026.top/mobile/app",
         "https://github.com/SIX2090/wms/releases/download/v1/wms.apk",
         "https://objects.githubusercontent.com/abc",
         "https://release-assets.githubusercontent.com/x",

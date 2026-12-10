@@ -452,7 +452,7 @@
                     <div class="flyout-title">手机端</div>
                     <a class="flyout-link" href="{{ url_for('mobile_home') }}" target="_top"><i class="bi bi-grid"></i> 手机端首页</a>
                     {% if current_user.role in ['admin', 'warehouse'] %}
-                    <a class="flyout-link" href="{{ url_for('mobile_app_download') }}"><i class="bi bi-phone"></i> 下载WMS App</a>
+                    <a class="flyout-link" href="{{ url_for('mobile_app_download_page') }}"><i class="bi bi-phone"></i> 下载WMS App</a>
                     <a class="flyout-link" href="{{ url_for('mobile_scan', mode='in') }}"><i class="bi bi-box-arrow-in-down"></i> 入库</a>
                     <a class="flyout-link" href="{{ url_for('mobile_scan', mode='out') }}"><i class="bi bi-box-arrow-up"></i> 出库</a>
                     <a class="flyout-link" href="{{ url_for('mobile_scan', mode='check') }}"><i class="bi bi-clipboard-check"></i> 盘点</a>

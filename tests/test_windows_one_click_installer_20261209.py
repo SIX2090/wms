@@ -64,6 +64,7 @@ def test_desktop_launcher_contracts_and_security():
     # 局域网访问与 8080→8081 自动端口回退契约
     assert 'psi.EnvironmentVariables["WMS_HOST"] = "0.0.0.0";' in src
     assert 'psi.EnvironmentVariables["WMS_PORT"] = selectedPort.ToString();' in src
+    assert 'psi.EnvironmentVariables["WMS_ANDROID_APK_URL"] = "https://gd2026.top/mobile/app";' in src
     assert "FallbackPort = 8081" in src
     assert "wms_port.txt" in src
     assert 'stop --port " + activePort' in src
@@ -72,6 +73,22 @@ def test_desktop_launcher_contracts_and_security():
     assert "ProgressBarStyle.Marquee" in src
     assert "正在安全校验并启动服务" in src
     assert "正在启动服务，请稍候..." in src
+
+
+def test_mobile_app_qr_download_page_and_slash_restore_contract():
+    mobile_py = (ROOT / "app" / "routes" / "mobile.py").read_text(encoding="utf-8")
+    assert "@app.route('/mobile/app/download')" in mobile_py
+    assert "OFFICIAL_ANDROID_APK_URL = 'https://gd2026.top/mobile/app'" in mobile_py
+    assert "'gd2026.top'" in mobile_py
+    assert "_render_qr_data_uri" in mobile_py
+
+    qr_tpl = (ROOT / "app" / "templates" / "mobile_app_download.html").read_text(encoding="utf-8")
+    assert "qr_data_uri" in qr_tpl
+    assert "国内高速下载地址" in qr_tpl
+    assert "在浏览器中打开" in qr_tpl
+
+    label_py = (ROOT / "app" / "routes" / "label_barcode.py").read_text(encoding="utf-8")
+    assert "_restore_url_scheme_slashes" in label_py
 
 
 def test_inno_setup_installer_chinese_wizard_and_data_safety():

@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{% block title %}扫码下载 WMS App{% endblock %}
+{% block mobile_title %}下载 WMS App{% endblock %}
+{% block body_class %}mobile-scan-page{% endblock %}
+
+{% block content %}
+<main class="mobile-app-qr-shell">
+    <section class="mobile-scan-panel mobile-app-qr-panel">
+        <div class="mobile-scan-heading">
+            <span class="mobile-scan-heading-icon"><i class="bi bi-qr-code-scan"></i></span>
+            <div>
+                <h2>手机扫码下载最新稳定版 WMS App</h2>
+                <p>通过国内服务器高速直连下载（不依赖 GitHub），与手机端应用内自动更新保持同一稳定版本。</p>
+            </div>
+        </div>
+
+        {% if app_version_label %}
+        <div class="mobile-app-version-pill">
+            <i class="bi bi-patch-check-fill"></i>
+            <span>当前最新稳定版：{{ app_version_label }}</span>
+        </div>
+        {% else %}
+        <div class="mobile-app-version-pill">
+            <i class="bi bi-patch-check-fill"></i>
+            <span>国内镜像每 15 分钟自动同步最新稳定版</span>
+        </div>
+        {% endif %}
+
+        {% if qr_data_uri %}
+        <div class="mobile-app-qr-box">
+            <img src="{{ qr_data_uri }}" alt="扫码下载最新稳定版 WMS App 二维码">
+        </div>
+        {% endif %}
+
+        <div class="mobile-app-scan-tip">
+            <p><strong>1.</strong> 用手机<strong>系统相机</strong>或<strong>手机浏览器</strong>扫一扫上方二维码，即可直接下载安装包；</p>
+            <p><strong>2.</strong> 若使用<strong>微信扫一扫</strong>，打开后请点击右上角 <strong>「···」</strong> → 选择<strong>「在浏览器中打开」</strong>即可下载安装；</p>
+            <p><strong>3.</strong> 局域网本地电脑用户安装 App 后，请在登录页点「连接设置」，填写电脑局域网地址（如 <code>http://电脑IP:8080</code>）。</p>
+        </div>
+
+        <label class="mobile-scan-label" for="mobileApkDownloadUrl">国内高速下载地址</label>
+        <div class="mobile-app-url-row">
+            <input id="mobileApkDownloadUrl" class="form-control" value="{{ download_url }}" readonly>
+            <button type="button" class="btn btn-primary" id="copyApkDownloadUrl" title="复制下载地址">
+                <i class="bi bi-copy"></i>
+            </button>
+        </div>
+        <div class="mobile-scan-status" id="mobileApkCopyStatus"></div>
+
+        <div class="mobile-app-qr-actions">
+            <a class="btn btn-success" href="{{ direct_download_url }}">
+                <i class="bi bi-download"></i> 直接下载 APK 到电脑
+            </a>
+            <a class="btn btn-outline-primary" href="{{ url_for('mobile_connect') }}">
+                <i class="bi bi-link-45deg"></i> 手机扫码连接服务器
+            </a>
+        </div>
+    </section>
+</main>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+    var button = document.getElementById('copyApkDownloadUrl');
+    var input = document.getElementById('mobileApkDownloadUrl');
+    var status = document.getElementById('mobileApkCopyStatus');
+    if (!button || !input) return;
+    button.addEventListener('click', function() {
+        if (status) status.textContent = '';
+        var done = function() {
+            if (status) status.textContent = '下载地址已复制，可发送到手机浏览器打开';
+        };
+        var fallback = function() {
+            input.focus();
+            input.select();
+            var copied = false;
+            try { copied = document.execCommand('copy') === true; } catch (error) {}
+            if (copied) done();
+            else if (status) status.textContent = '复制失败，请长按或按 Ctrl+C 手动复制已选中的下载地址';
+        };
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(input.value).then(done, fallback);
+            }
+        } catch (error) {
+            // 降级到选中复制。
+        }
+        fallback();
+    });
+})();
+</script>
+<style>
+.mobile-app-qr-shell { max-width: 600px; margin: 24px auto; }
+.mobile-app-qr-panel { text-align: center; }
+.mobile-app-version-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 6px auto 12px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 600;
+    font-size: 13px;
+}
+.mobile-app-qr-box {
+    margin: 6px auto 14px;
+    padding: 16px;
+    width: fit-content;
+    border-radius: 16px;
+    background: #fff;
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.mobile-app-qr-box img { display: block; width: min(72vw, 280px); height: auto; image-rendering: pixelated; border-radius: 8px; }
+.mobile-app-scan-tip {
+    text-align: left;
+    margin: 0 auto 16px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #334155;
+    font-size: 13px;
+    line-height: 1.65;
+}
+.mobile-app-scan-tip p { margin: 0 0 6px; }
+.mobile-app-scan-tip p:last-child { margin-bottom: 0; }
+.mobile-app-url-row { display: flex; gap: 8px; margin-top: 8px; }
+.mobile-app-url-row input {
+    min-width: 0;
+    text-align: left;
+    min-height: 46px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 12px;
+    font-weight: 600;
+    background: #f8fafc;
+}
+.mobile-app-url-row .btn {
+    min-height: 46px;
+    min-width: 48px;
+    border-radius: 12px;
+}
+.mobile-app-qr-actions { display: flex; justify-content: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.mobile-app-qr-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 46px;
+    border-radius: 12px;
+    font-weight: 700;
+}
+</style>
+{% endblock %}

@@ -1432,6 +1432,10 @@ namespace WmsDesktopLauncher
                 {
                     psi.EnvironmentVariables["WMS_HOST"] = "0.0.0.0";
                 }
+                if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WMS_ANDROID_APK_URL")))
+                {
+                    psi.EnvironmentVariables["WMS_ANDROID_APK_URL"] = "https://gd2026.top/mobile/app";
+                }
                 psi.EnvironmentVariables["LOG_FILE"] = LauncherPaths.AppLogFile;
                 psi.EnvironmentVariables["PYTHONPATH"] = LauncherPaths.AppDir;
 

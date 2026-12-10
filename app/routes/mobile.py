@@ -24,10 +24,13 @@ MAX_MATERIAL_IMAGES = 5
 # （内网文件服务器分发 APK 是合法且主要的方式）。其余公网第三方域一律拒绝，
 # 防止 WMS 被诱导跳转到钓鱼站（开放重定向）。
 _APK_REDIRECT_ALLOWED_HOSTS = frozenset({
+    'gd2026.top', 'www.gd2026.top',
     'github.com', 'www.github.com', 'codeload.github.com',
     'objects.githubusercontent.com', 'github-releases.githubusercontent.com',
     'release-assets.githubusercontent.com', 'raw.githubusercontent.com',
 })
+
+OFFICIAL_ANDROID_APK_URL = 'https://gd2026.top/mobile/app'
 
 
 def _is_private_or_loopback_host(host):
@@ -61,6 +64,67 @@ def _apk_redirect_allowed(url, request_host):
     if host in _APK_REDIRECT_ALLOWED_HOSTS:
         return True
     return _is_private_or_loopback_host(host)
+
+
+def _resolve_app_download_qr_url(request_host=''):
+    """优先使用经白名单校验的 WMS_ANDROID_APK_URL，否则指向国内高速官网稳定版。"""
+    configured = (os.environ.get('WMS_ANDROID_APK_URL') or '').strip()
+    if configured and _apk_redirect_allowed(configured, request_host):
+        return configured
+    return OFFICIAL_ANDROID_APK_URL
+
+
+def _read_local_mirror_version_label():
+    """只读读取本机官网镜像当前稳定版本信息（缺失或不可读时返回空串）。"""
+    import json
+    from pathlib import Path
+    mirror_dir = Path(r'C:\nginx\wms-mobile-stable\updates')
+    pointer = mirror_dir / 'channel.json'
+    if not pointer.is_file():
+        return ''
+    try:
+        tag = json.loads(pointer.read_text(encoding='utf-8')).get('tag', '')
+        if not isinstance(tag, str) or not tag.startswith('android-mobile-stable-v'):
+            return ''
+        meta_file = mirror_dir / tag / 'update.json'
+        if not meta_file.is_file():
+            return ''
+        meta = json.loads(meta_file.read_text(encoding='utf-8'))
+        version_name = str(meta.get('versionName') or '').strip()
+        version_code = meta.get('versionCode')
+        if version_name and isinstance(version_code, int):
+            return f'v{version_name}（build {version_code}）'
+        return version_name
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+def _render_qr_data_uri(content):
+    """使用整数模块渲染高清 PNG 二维码 Data URI，不依赖外网或二次请求。"""
+    import base64
+    import io
+    text = (content or '').strip()
+    if not text:
+        return None
+    try:
+        import qrcode
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=10,
+            border=2,
+        )
+        qr.add_data(text)
+        qr.make(fit=True)
+        total_modules = qr.modules_count + 4
+        qr.box_size = max(5, -(-280 // total_modules))
+        img = qr.make_image(fill_color='#0f172a', back_color='white')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        encoded = base64.b64encode(buf.getvalue()).decode('ascii')
+        return f'data:image/png;base64,{encoded}'
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _web_or_api_required(f):
@@ -358,6 +422,19 @@ def register_mobile_routes(app):
             )
         # 3. 均无 → 友好说明页（200），含网页版扫码入口与管理员部署指引，不再裸 404。
         return render_template('mobile_app_download_fallback.html'), 200
+
+    @app.route('/mobile/app/download')
+    @login_required
+    def mobile_app_download_page():
+        from app import render_template, request, url_for
+        download_url = _resolve_app_download_qr_url(request.host)
+        return render_template(
+            'mobile_app_download.html',
+            download_url=download_url,
+            direct_download_url=url_for('mobile_app_download'),
+            qr_data_uri=_render_qr_data_uri(download_url),
+            app_version_label=_read_local_mirror_version_label(),
+        )
 
     @app.route('/mobile/connect')
     @login_required

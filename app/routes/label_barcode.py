@@ -155,6 +155,14 @@ def register_label_barcode_routes(app):
             app.logger.error(f'生成条码失败: {e}')
             return jsonify({'status': 'error', 'msg': '生成条码失败'}), 500
 
+    def _restore_url_scheme_slashes(value):
+        text = value or ''
+        if text.startswith('https:/') and not text.startswith('https://'):
+            return 'https://' + text[len('https:/'):]
+        if text.startswith('http:/') and not text.startswith('http://'):
+            return 'http://' + text[len('http:/'):]
+        return text
+
     @app.route('/api/qrcode/<path:data>')
     @login_required
     def api_qrcode_image(data):
@@ -166,6 +174,7 @@ def register_label_barcode_routes(app):
         - border: 边框宽度（模块数，默认 1）
         """
         from app import io, jsonify, request, send_file
+        data = _restore_url_scheme_slashes(data)
         if not data:
             return jsonify({'status': 'error', 'msg': '缺少二维码内容'}), 400
         try:
