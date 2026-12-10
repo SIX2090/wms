@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}扫码下载 WMS App{% endblock %}
-{% block mobile_title %}下载 WMS App{% endblock %}
+{% block title %}微信扫码下载 WMS App{% endblock %}
+{% block mobile_title %}扫码下载 App{% endblock %}
 {% block body_class %}mobile-scan-page{% endblock %}
 
 {% block content %}
@@ -10,8 +10,8 @@
         <div class="mobile-scan-heading">
             <span class="mobile-scan-heading-icon"><i class="bi bi-qr-code-scan"></i></span>
             <div>
-                <h2>手机扫码下载最新稳定版 WMS App</h2>
-                <p>通过国内服务器高速直连下载（不依赖 GitHub），与手机端应用内自动更新保持同一稳定版本。</p>
+                <h2>请用手机微信扫一扫，下载 WMS App 到手机</h2>
+                <p>通过国内服务器高速直连下载（不依赖 GitHub），与手机端应用内自动更新保持同一最新稳定版本。</p>
             </div>
         </div>
 
@@ -29,29 +29,29 @@
 
         {% if qr_data_uri %}
         <div class="mobile-app-qr-box">
-            <img src="{{ qr_data_uri }}" alt="扫码下载最新稳定版 WMS App 二维码">
+            <img src="{{ qr_data_uri }}" alt="手机微信扫码下载最新稳定版 WMS App 二维码">
         </div>
         {% endif %}
 
         <div class="mobile-app-scan-tip">
-            <p><strong>1.</strong> 用手机<strong>系统相机</strong>或<strong>手机浏览器</strong>扫一扫上方二维码，即可直接下载安装包；</p>
-            <p><strong>2.</strong> 若使用<strong>微信扫一扫</strong>，打开后请点击右上角 <strong>「···」</strong> → 选择<strong>「在浏览器中打开」</strong>即可下载安装；</p>
-            <p><strong>3.</strong> 局域网本地电脑用户安装 App 后，请在登录页点「连接设置」，填写电脑局域网地址（如 <code>http://电脑IP:8080</code>）。</p>
+            <p><strong>第一步：</strong>打开手机<strong>微信「扫一扫」</strong>（或手机系统相机）扫描上方二维码；</p>
+            <p><strong>第二步：</strong>微信打开后点击右上角 <strong>「···」</strong> → 选择<strong>「在浏览器中打开」</strong>；</p>
+            <p><strong>第三步：</strong>手机浏览器将自动开始下载安装最新稳定版到手机，安装后如为局域网电脑使用，请在登录页「连接设置」填电脑 IP（如 <code>http://电脑IP:8080</code>）。</p>
         </div>
 
-        <label class="mobile-scan-label" for="mobileApkDownloadUrl">国内高速下载地址</label>
+        <label class="mobile-scan-label" for="mobileApkDownloadUrl">手机扫码下载链接（国内高速源）</label>
         <div class="mobile-app-url-row">
             <input id="mobileApkDownloadUrl" class="form-control" value="{{ download_url }}" readonly>
-            <button type="button" class="btn btn-primary" id="copyApkDownloadUrl" title="复制下载地址">
+            <button type="button" class="btn btn-primary" id="copyApkDownloadUrl" title="复制手机下载链接">
                 <i class="bi bi-copy"></i>
             </button>
         </div>
         <div class="mobile-scan-status" id="mobileApkCopyStatus"></div>
 
         <div class="mobile-app-qr-actions">
-            <a class="btn btn-success" href="{{ direct_download_url }}">
-                <i class="bi bi-download"></i> 直接下载 APK 到电脑
-            </a>
+            <button type="button" class="btn btn-success" id="copyApkDownloadLinkBtn">
+                <i class="bi bi-clipboard-check"></i> 复制手机下载链接
+            </button>
             <a class="btn btn-outline-primary" href="{{ url_for('mobile_connect') }}">
                 <i class="bi bi-link-45deg"></i> 手机扫码连接服务器
             </a>
@@ -63,14 +63,15 @@
 {% block extra_js %}
 <script>
 (function() {
-    var button = document.getElementById('copyApkDownloadUrl');
+    var iconBtn = document.getElementById('copyApkDownloadUrl');
+    var actionBtn = document.getElementById('copyApkDownloadLinkBtn');
     var input = document.getElementById('mobileApkDownloadUrl');
     var status = document.getElementById('mobileApkCopyStatus');
-    if (!button || !input) return;
-    button.addEventListener('click', function() {
+    if (!input) return;
+    var doCopy = function() {
         if (status) status.textContent = '';
         var done = function() {
-            if (status) status.textContent = '下载地址已复制，可发送到手机浏览器打开';
+            if (status) status.textContent = '已复制手机下载链接，可直接发给微信或手机浏览器打开';
         };
         var fallback = function() {
             input.focus();
@@ -88,7 +89,9 @@
             // 降级到选中复制。
         }
         fallback();
-    });
+    };
+    if (iconBtn) iconBtn.addEventListener('click', doCopy);
+    if (actionBtn) actionBtn.addEventListener('click', doCopy);
 })();
 </script>
 <style>
@@ -108,14 +111,14 @@
 }
 .mobile-app-qr-box {
     margin: 6px auto 14px;
-    padding: 16px;
+    padding: 18px;
     width: fit-content;
     border-radius: 16px;
     background: #fff;
     border: 1px solid rgba(226, 232, 240, 0.9);
     box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
 }
-.mobile-app-qr-box img { display: block; width: min(72vw, 280px); height: auto; image-rendering: pixelated; border-radius: 8px; }
+.mobile-app-qr-box img { display: block; width: min(76vw, 310px); height: auto; image-rendering: pixelated; border-radius: 8px; }
 .mobile-app-scan-tip {
     text-align: left;
     margin: 0 auto 16px;

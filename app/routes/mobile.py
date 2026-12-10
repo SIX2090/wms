@@ -31,6 +31,7 @@ _APK_REDIRECT_ALLOWED_HOSTS = frozenset({
 })
 
 OFFICIAL_ANDROID_APK_URL = 'https://gd2026.top/mobile/app'
+OFFICIAL_ANDROID_QR_LANDING_URL = 'https://gd2026.top/mobile/app/get'
 
 
 def _is_private_or_loopback_host(host):
@@ -67,11 +68,12 @@ def _apk_redirect_allowed(url, request_host):
 
 
 def _resolve_app_download_qr_url(request_host=''):
-    """优先使用经白名单校验的 WMS_ANDROID_APK_URL，否则指向国内高速官网稳定版。"""
+    """优先使用自定义内网分发地址；默认返回微信友好的官方扫码落地页。"""
     configured = (os.environ.get('WMS_ANDROID_APK_URL') or '').strip()
     if configured and _apk_redirect_allowed(configured, request_host):
-        return configured
-    return OFFICIAL_ANDROID_APK_URL
+        if configured.rstrip('/') != OFFICIAL_ANDROID_APK_URL:
+            return configured
+    return OFFICIAL_ANDROID_QR_LANDING_URL
 
 
 def _read_local_mirror_version_label():
@@ -431,8 +433,25 @@ def register_mobile_routes(app):
         return render_template(
             'mobile_app_download.html',
             download_url=download_url,
-            direct_download_url=url_for('mobile_app_download'),
             qr_data_uri=_render_qr_data_uri(download_url),
+            app_version_label=_read_local_mirror_version_label(),
+        )
+
+    @app.route('/mobile/app/get')
+    def mobile_app_qr_landing():
+        """免登录手机微信扫码落地页：微信内引导在浏览器中打开，浏览器内直接拉起下载。"""
+        from app import render_template, request, url_for
+        ua = (request.headers.get('User-Agent') or '').lower()
+        is_wechat = 'micromessenger' in ua
+        configured = (os.environ.get('WMS_ANDROID_APK_URL') or '').strip()
+        if configured and _apk_redirect_allowed(configured, request.host):
+            apk_download_url = configured
+        else:
+            apk_download_url = url_for('mobile_app_download')
+        return render_template(
+            'mobile_app_qr_landing.html',
+            is_wechat=is_wechat,
+            apk_download_url=apk_download_url,
             app_version_label=_read_local_mirror_version_label(),
         )
 

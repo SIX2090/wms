@@ -78,14 +78,22 @@ def test_desktop_launcher_contracts_and_security():
 def test_mobile_app_qr_download_page_and_slash_restore_contract():
     mobile_py = (ROOT / "app" / "routes" / "mobile.py").read_text(encoding="utf-8")
     assert "@app.route('/mobile/app/download')" in mobile_py
+    assert "@app.route('/mobile/app/get')" in mobile_py
     assert "OFFICIAL_ANDROID_APK_URL = 'https://gd2026.top/mobile/app'" in mobile_py
+    assert "OFFICIAL_ANDROID_QR_LANDING_URL = 'https://gd2026.top/mobile/app/get'" in mobile_py
     assert "'gd2026.top'" in mobile_py
     assert "_render_qr_data_uri" in mobile_py
 
     qr_tpl = (ROOT / "app" / "templates" / "mobile_app_download.html").read_text(encoding="utf-8")
     assert "qr_data_uri" in qr_tpl
-    assert "国内高速下载地址" in qr_tpl
+    assert "手机微信扫一扫" in qr_tpl
     assert "在浏览器中打开" in qr_tpl
+    assert "直接下载 APK 到电脑" not in qr_tpl
+
+    landing_tpl = (ROOT / "app" / "templates" / "mobile_app_qr_landing.html").read_text(encoding="utf-8")
+    assert "MicroMessenger" in landing_tpl
+    assert "在浏览器中打开" in landing_tpl
+    assert "立即下载 WMS App 到手机" in landing_tpl
 
     label_py = (ROOT / "app" / "routes" / "label_barcode.py").read_text(encoding="utf-8")
     assert "_restore_url_scheme_slashes" in label_py

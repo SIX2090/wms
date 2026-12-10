@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>下载 WMS App（安卓版）</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 16px 36px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+  .wechat-mask {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: rgba(15, 23, 42, 0.86);
+    color: #ffffff;
+    padding: 20px 20px 0;
+    text-align: right;
+  }
+  .wechat-mask.is-active { display: block; }
+  .wechat-arrow {
+    display: inline-block;
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1;
+    color: #38bdf8;
+    margin-right: 6px;
+  }
+  .wechat-guide-box {
+    max-width: 340px;
+    margin: 12px 0 0 auto;
+    padding: 16px 18px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    text-align: left;
+    line-height: 1.75;
+    font-size: 16px;
+  }
+  .wechat-guide-box strong { color: #fde047; }
+  .wechat-close-btn {
+    margin-top: 14px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background: transparent;
+    color: #ffffff;
+    font-size: 14px;
+  }
+  .card {
+    max-width: 440px;
+    margin: 24px auto 0;
+    background: #ffffff;
+    border-radius: 18px;
+    padding: 26px 20px;
+    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+    text-align: center;
+  }
+  .app-badge {
+    width: 68px;
+    height: 68px;
+    margin: 0 auto 14px;
+    border-radius: 18px;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 1px;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .sub {
+    margin: 0 0 14px;
+    color: #475569;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .ver-pill {
+    display: inline-block;
+    margin-bottom: 18px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .btn-download {
+    display: block;
+    width: 100%;
+    padding: 15px 18px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #16a34a 0%, #22c55e 100%);
+    color: #ffffff;
+    text-decoration: none;
+    font-size: 17px;
+    font-weight: 700;
+    box-shadow: 0 6px 16px rgba(22, 163, 74, 0.28);
+  }
+  .btn-copy {
+    display: block;
+    width: 100%;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .copy-status {
+    min-height: 20px;
+    margin-top: 8px;
+    font-size: 13px;
+    color: #16a34a;
+    font-weight: 600;
+  }
+  .tip-box {
+    margin-top: 18px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    text-align: left;
+    font-size: 13px;
+    color: #475569;
+    line-height: 1.65;
+  }
+</style>
+</head>
+<body>
+<div id="wechatMask" class="wechat-mask{% if is_wechat %} is-active{% endif %}" role="dialog" aria-label="微信打开引导">
+  <div class="wechat-arrow">↗</div>
+  <div class="wechat-guide-box">
+    微信内无法直接下载安装包。<br>
+    请点击右上角 <strong>「···」</strong> → 选择 <strong>「在浏览器中打开」</strong>，即可下载安装最新稳定版 <strong>WMS App</strong> 到手机。
+    <div>
+      <button type="button" class="wechat-close-btn" id="dismissWechatMask">我知道了</button>
+    </div>
+  </div>
+</div>
+
+<main class="card">
+  <div class="app-badge">WMS</div>
+  <h1>WMS 仓库管理 App</h1>
+  <p class="sub">国内高速服务器直连下载最新稳定版，支持扫码出入库、盘点、查库存与拍照识物。</p>
+  <div class="ver-pill">
+    {% if app_version_label %}
+      当前最新稳定版：{{ app_version_label }}
+    {% else %}
+      当前最新稳定版（国内高速源）
+    {% endif %}
+  </div>
+
+  <a id="apkDownloadBtn" class="btn-download" href="{{ apk_download_url }}">立即下载 WMS App 到手机</a>
+  <button type="button" class="btn-copy" id="copyApkLinkBtn">复制下载链接</button>
+  <div id="copyStatus" class="copy-status"></div>
+
+  <div class="tip-box">
+    <strong>下载与登录提示：</strong><br>
+    1. 浏览器打开本页会自动开始下载；如未自动开始，请点击上方绿色按钮。<br>
+    2. 局域网本地电脑用户安装后，请在登录页点「连接设置」填写电脑地址（如 <code>http://电脑IP:8080</code>）。
+  </div>
+</main>
+
+<script>
+(function() {
+  var apkDownloadUrl = {{ apk_download_url | tojson }};
+  var isWechat = /MicroMessenger/i.test(navigator.userAgent || '');
+  var mask = document.getElementById('wechatMask');
+  var dismissBtn = document.getElementById('dismissWechatMask');
+  if (isWechat && mask) {
+    mask.classList.add('is-active');
+  }
+  if (dismissBtn && mask) {
+    dismissBtn.addEventListener('click', function() {
+      mask.classList.remove('is-active');
+    });
+  }
+  if (!isWechat && apkDownloadUrl) {
+    window.setTimeout(function() {
+      window.location.href = apkDownloadUrl;
+    }, 400);
+  }
+  var copyBtn = document.getElementById('copyApkLinkBtn');
+  var copyStatus = document.getElementById('copyStatus');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', function() {
+      var fullUrl = apkDownloadUrl;
+      if (fullUrl && fullUrl.indexOf('http') !== 0) {
+        fullUrl = window.location.origin + fullUrl;
+      }
+      var done = function() {
+        if (copyStatus) copyStatus.textContent = '已复制下载链接，可在手机浏览器粘贴打开';
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(fullUrl).then(done, function() {
+            if (copyStatus) copyStatus.textContent = fullUrl;
+          });
+        }
+      } catch (error) {}
+      if (copyStatus) copyStatus.textContent = fullUrl;
+    });
+  }
+})();
+</script>
+</body>
+</html>
