@@ -115,6 +115,7 @@
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存草稿
         </button>
+        <span data-wms-save-note class="small text-muted align-self-center">当前账号可录入草稿，完成领料请交给仓管。</span>
         {% elif not is_sale_order and not is_purchase_return %}
         <button type="button" class="btn btn-primary" data-wms-save-complete="requisition" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
             <i class="bi bi-check-circle"></i> 保存
@@ -152,8 +153,8 @@
         <form id="addForm">
             {% if not can_create_out %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="order_id" value="{{ order_id or '' }}">
-            <input type="hidden" name="order_no" value="{{ order_no }}">
+            <input type="hidden" data-draft-ignore="1" name="order_id" value="{{ order_id or '' }}">
+            <input type="hidden" data-draft-ignore="1" name="order_no" value="{{ order_no }}">
             
             <div class="row mb-3">
                 <div class="col-md-3">
@@ -1005,7 +1006,7 @@ function exportDetailRows() {
 }
 
 let outOrderSubmitting = false;
-function submitForm(saveAndNew = false, completeAfterSave = false) {
+function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates) {
     if (outOrderSubmitting) return;
     const rows = document.querySelectorAll('#materialTableBody tr');
     
@@ -1154,12 +1155,19 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
     
     outOrderSubmitting = true;
     const buttons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy]'));
-    const disabledStates = buttons.map(button => button.disabled);
-    buttons.forEach(button => { button.disabled = true; });
+    const restoreButtons = documentButtonsBusy(buttons, '保存中…');
+    if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
-    return WMS.api.postRaw('/out_order/add', data)
+    return WMS.api.postRaw('/out_order/add', data, { handlesErrors: true })
         .then(saved => {
-            if (saved.status !== 'success') throw new Error(saved.msg || '保存失败');
+            if (saved.code === 'DUPLICATE_DOCUMENT') {
+                showDocumentDuplicateIssue('/out_order', saved, numbers => submitForm(saveAndNew, completeAfterSave, numbers));
+                return;
+            }
+            if (saved.status !== 'success') {
+                showToast(saved.msg || '保存失败', 'danger');
+                return;
+            }
             savedOrderId = saved.id;
             document.querySelector('[name="order_id"]').value = saved.id;
             if (saved.order_no) document.querySelector('[name="order_no"]').value = saved.order_no;
@@ -1171,9 +1179,11 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
                     ? preserveEmbeddedUrl(destination) : destination;
                 return;
             }
-            return WMS.api.postRaw(`/out_order/${saved.id}/complete`, {}).then(done => {
+            return WMS.api.postRaw('/out_order/' + saved.id + '/complete', {
+                confirmed_duplicate_order_nos: confirmedDuplicates
+            }, { handlesErrors: true }).then(done => {
                 if (done && done.status === 'success') {
-                    showToast('保存并完成领料成功', 'success');
+                    showDocumentSavedToast('已完成 ' + (saved.order_no || ''));
                     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn && data.business_type === '领料单') {
                         window.location.href = typeof preserveEmbeddedUrl === 'function'
                             ? preserveEmbeddedUrl(returnAddUrl) : returnAddUrl;
@@ -1192,14 +1202,16 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
             if (savedOrderId) showDocumentCompletionIssue(`/out_order/${savedOrderId}`, error);
             else {
                 if (error.message === '请选择库位') WMS.selectOptions.showRequiredLocation();
-                showToast('保存失败：' + error.message, 'danger');
+                if (!error.status || error.status >= 500 || error.status === 408) {
+                    showDocumentSaveUncertain('/out_order', data);
+                } else {
+                    showToast(error.message || '保存失败', 'danger');
+                }
             }
         })
         .finally(() => {
-            if (!savedOrderId) {
-                outOrderSubmitting = false;
-                buttons.forEach((button, i) => { button.disabled = disabledStates[i]; });
-            }
+            restoreButtons(Boolean(savedOrderId));
+            if (!savedOrderId) outOrderSubmitting = false;
         });
     };
     // 数量异常大时二次确认；库存只在完成单据时校验。

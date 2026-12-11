@@ -94,6 +94,14 @@ const document = {
 const window={location:{href:'original'}};
 const messages=[];const calls=[];const issues=[];const archiveQueries=[];let releaseSave;
 function showDocumentCompletionIssue(url,result){issues.push({url,result});}
+function documentButtonsBusy(controls) {
+ const previous=controls.map(button=>button.disabled);
+ controls.forEach(button=>button.disabled=true);
+ return locked=>controls.forEach((button,i)=>button.disabled=locked||previous[i]);
+}
+function showDocumentSavedToast(message){showToast(message);}
+function showDocumentSaveUncertain(url, data){issues.push({url,data});}
+
 const WMS={api:{postRaw(url,payload){
  calls.push({url,payload});
  if(url==='/in_order/add'){
@@ -134,7 +142,7 @@ async function main(){
  if(scenario==='lookup_unavailable'){
    assert.deepEqual(archiveQueries,['1129']);assert.equal(calls.length,0);
    assert.equal(inOrderSubmitting,false);assert.equal(window.location.href,'original');
-   assert(messages.some(x=>x.includes('network')));return;
+   assert.equal(issues[0].url,'/in_order');return;
  }
  assert.equal(calls[0].url,'/in_order/add');
  if(scenario==='existing_contract'){
@@ -155,6 +163,8 @@ async function main(){
  }
  if(['save_error','save_network'].includes(scenario)){
    assert.equal(calls.length,1);assert.equal(window.location.href,'original');
+   if(scenario==='save_network')assert.equal(issues[0].url,'/in_order');
+
  } else {
    assert.equal(calls.length,2);
    assert.equal(calls[1].url,'/in_order/7/complete');

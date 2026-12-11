@@ -22,7 +22,7 @@ def test_completion_navigation(page, kind, status):
     source = page_source(ROOT / f'app/templates/in_order_{page}.html')
     if page == 'add':
         callback = source.split('.then(completeRes => {', 1)[1].split('\n            });', 1)[0]
-        action = f'const completeRes = response; {callback}'
+        action = f'clearDraft(); const completeRes = response; {callback}'
     else:
         function = source.split('function completeOrder(id, force) {', 1)[1].split('\nfunction showAnomalyWarning', 1)[0]
         function = Template(function).render(order={'business_type': kind, 'auto_push_requisition': False})
@@ -34,6 +34,7 @@ const window = {location: {href: 'original'}, document: {querySelectorAll() {ret
 const location = {reload() {reloaded++;}};
 function clearDraft() {cleared++;}
 function showToast() {}
+function showDocumentSavedToast(message) {showToast(message);}
 function showDocumentCompletionIssue(url,result) {issues.push({url,result});}
 function alert() {}
 function setTimeout(fn) {fn();}
@@ -53,7 +54,7 @@ setImmediate(() => process.stdout.write(JSON.stringify({url: window.location.hre
         assert actual['cleared'] == (1 if page == 'add' else 0)
     elif page == 'add':
         assert actual['url'] == ('/in_order/7' if status == 'success' else 'original')
-        assert actual['cleared'] == (1 if status == 'success' else 0)
+        assert actual['cleared'] == 1
         if status != 'success':
             assert len(actual['issues']) == 1
             assert actual['issues'][0]['url'] == '/in_order/7'

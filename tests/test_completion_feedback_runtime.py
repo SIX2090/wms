@@ -32,6 +32,10 @@ class Element {
  constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.style={};this.value='';this.disabled=false;this._text='';}
  setAttribute(k,v){this.attrs[k]=String(v);}
  getAttribute(k){return this.attrs[k]??null;}
+ removeAttribute(k){delete this.attrs[k];}
+ get childNodes(){return this.children;}
+ append(...nodes){this.children.push(...nodes);}
+ addEventListener(type, fn){this[type]=fn;}
  get textContent(){return this._text+this.children.map(n=>n.textContent).join('');}
  set textContent(v){this._text=String(v??'');this.children=[];}
  set innerHTML(v){throw Error('Untrusted completion feedback must never use innerHTML');}
@@ -83,7 +87,11 @@ const invoke=()=>p.kind==='shared'?ctx.submitForm(true):ctx.submitForm(false,tru
  if(p.scenario==='save_network')pending[0].reject(Error('网络中断'));else pending[0].resolve(response(p.scenario,true));
  await settle();
  if(p.scenario.startsWith('save_')){
-  await first;assert.equal(calls.length,1);assert.equal(ctx.location.href,'/original');assert.equal(root.children.length,0);
+  await first;assert.equal(calls.length,1);assert.equal(ctx.location.href,'/original');assert.equal(root.children.length,p.scenario==='save_network'&&p.kind!=='shared'?1:0);
+  if(p.scenario==='save_network'&&p.kind!=='shared'){
+    assert(root.textContent.includes('保存结果待核对'));
+    assert(all().some(n=>n.tag==='button'&&n.textContent==='查看原单状态'));
+  }
   assert.equal(buttons[0].disabled,false);assert.equal(buttons[2].disabled,true);
   invoke();assert.equal(calls.length,2,'save failure remains manually retryable');return;
  }
@@ -117,7 +125,7 @@ const invoke=()=>p.kind==='shared'?ctx.submitForm(true):ctx.submitForm(false,tru
  assert(!calls.some(c=>c.url.includes('force')));
  const link=all().find(n=>n.tag==='a');assert(link);const url=new URL(link.href,ctx.location.origin);
  assert.equal(url.pathname,p.kind==='shared'?'/requisition/7':`/${p.kind}_order/7`);assert.equal(url.searchParams.get('embedded'),p.embedded?'1':null);
- assert(link.textContent.includes('查看已保存单据'));
+ assert(link.textContent.includes(uncertain&&p.kind!=='shared'?'查看原单状态':'查看已保存单据'));
  ctx.showDocumentCompletionIssue(link.href,{status:'error',msg:'再次核对'});assert.equal(root.children.length,1,'reuse the same result panel');
  all().find(n=>n.tag==='a').click();assert.equal(new URL(ctx.location.href,ctx.location.origin).pathname,url.pathname);assert.equal(calls.length,2);
 })().catch(error=>{process.stderr.write(error.stack);process.exitCode=1;});
@@ -133,7 +141,8 @@ def _run(kind, scenario, embedded=False, existing=False):
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     payload = dict(kind=kind, scenario=scenario, embedded=embedded, existing=existing,
         script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+'\n'.join(_function(source, name) for name in names),
-        shared='\n'.join(_function(shared, name, optional=name=='showDocumentCompletionIssue') for name in ['withEmbeddedParam','preserveEmbeddedUrl','showDocumentCompletionIssue']),
+        shared='\n'.join(_function(shared, name) for name in ['withEmbeddedParam', 'preserveEmbeddedUrl'])
+        + '\n' + (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8'),
         api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
     result = subprocess.run([binary, '--max-old-space-size=64', '-e', PROGRAM], input=json.dumps(payload),
         text=True, encoding='utf-8', capture_output=True, timeout=20)

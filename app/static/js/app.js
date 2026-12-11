@@ -563,11 +563,29 @@ window.WmsTabs = (function() {
         }
     }
 
+    function tabIsDirty(tab) {
+        try {
+            const win = tab.frame.contentWindow;
+            const pageState = win.WmsPageHasUnsavedChanges?.();
+            if (typeof pageState === 'boolean') return pageState;
+            return tab.dirty || !!win.WMS?.activeDocumentDraft?.isDirty?.() ||
+                !!tab.frame.contentDocument?.querySelector('#addForm[data-modified="true"]');
+        } catch (_) {
+            return tab.dirty;
+        }
+    }
+
     function confirmClose(keys) {
         const openKeys = keys.filter(function(key) { return tabs.has(key); });
-        if (openKeys.some(function(key) { return tabs.get(key).dirty; })) {
-            return confirmDialog('要关闭的页面有未保存的录入。确定关闭？', {
-                okText: '关闭页面'
+        const dirtyTabs = openKeys.map(key => tabs.get(key)).filter(tabIsDirty);
+        if (dirtyTabs.length) {
+            const discardOnly = dirtyTabs.every(tab => {
+                try { return tab.frame.contentWindow.WmsPageHasUnsavedChanges?.() === true; }
+                catch (_) { return false; }
+            });
+            return confirmDialog('要关闭的页面有未保存的修改。', {
+                okText: discardOnly ? '放弃修改' : '关闭页面',
+                cancelText: '继续编辑'
             }).then(function(confirmed) {
                 if (confirmed) openKeys.forEach(removeTab);
             });
@@ -601,7 +619,7 @@ window.WmsTabs = (function() {
 
         if (tabs.size >= MAX_TABS) {
             const replaceable = Array.from(tabs.values()).find(function(tab) {
-                return !tab.dirty;
+                return !tabIsDirty(tab);
             });
             if (!replaceable) {
                 showToast('已打开 ' + MAX_TABS + ' 个页面，请保存或关闭一个页面后再打开。', 'warning');
@@ -1754,43 +1772,6 @@ function openAdd(module) {
         return;
     }
     openUrl(typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(module.addUrl || module.listUrl) : (module.addUrl || module.listUrl));
-}
-
-// BUG-2026-10-24-015: a toast is lost on navigation after a saved document fails to complete.
-function showDocumentCompletionIssue(detailUrl, result) {
-    var content = document.querySelector('.embedded-content') || document.body;
-    var panel = document.getElementById('wmsCompletionIssue');
-    if (!panel) {
-        panel = document.createElement('section');
-        panel.id = 'wmsCompletionIssue';
-        panel.className = 'alert alert-warning mt-3';
-        panel.setAttribute('role', 'alert');
-        panel.setAttribute('tabindex', '-1');
-        panel.style.scrollMarginTop = '80px';
-        content.insertBefore(panel, content.firstChild);
-    }
-    var status = result && result.status;
-    // A rejected request does not prove the document's current state (e.g. a repeat completion).
-    var rejected = status === 'error' || status === 'warning' || status === 'confirm' ||
-        (typeof status === 'number' && status >= 400 && status < 500 && status !== 408);
-    var heading = document.createElement('h5');
-    heading.textContent = rejected ? '单据已保存，本次完成请求未成功' : '单据已保存，完成结果待核对';
-    var reference = document.createElement('p');
-    var number = document.querySelector('[name="order_no"], [name="adjustment_no"]');
-    reference.textContent = number && number.value ? '单据编号：' + number.value : '已保存的单据可通过下方链接查看。';
-    var reason = document.createElement('p');
-    reason.style.whiteSpace = 'pre-wrap';
-    var message = result && (result.message || result.msg);
-    reason.textContent = typeof message === 'string' && message ? message : '未收到有效完成结果，请先核对单据状态。';
-    var guidance = document.createElement('p');
-    guidance.textContent = '请打开已保存单据核对状态或修改后再完成；核对前请勿重复提交。';
-    var link = document.createElement('a');
-    link.className = 'btn btn-outline-primary';
-    link.href = preserveEmbeddedUrl(detailUrl);
-    link.textContent = '查看已保存单据';
-    panel.replaceChildren(heading, reference, reason, guidance, link);
-    panel.focus({ preventScroll: true });
-    panel.scrollIntoView({ block: 'start' });
 }
 
 function saveCurrentPage() {

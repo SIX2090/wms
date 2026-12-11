@@ -137,7 +137,7 @@
                 const el = selector.startsWith('#')
                     ? doc.getElementById(selector.slice(1))
                     : form.querySelector(selector);
-                if (!el || body.contains(el) || el.disabled) return;
+                if (!isHeaderControl(el)) return;
                 const val = header[selector];
                 if (el.type === 'checkbox') {
                     el.checked = !!val;
@@ -177,7 +177,10 @@
                         meaningful = true;
                     }
                 });
-                if (meaningful) out.push(rowObj);
+                if (meaningful) {
+                    if (typeof config.captureRowMeta === 'function') rowObj.rowMeta = config.captureRowMeta(tr);
+                    out.push(rowObj);
+                }
             });
             return out;
         }
@@ -202,7 +205,7 @@
                     config.restoreMaterialCode(tr, rowObj.material_code);
                 }
                 Object.keys(rowObj).forEach(k => {
-                    if (k === 'material_code' && typeof config.restoreMaterialCode === 'function') return;
+                    if (k === 'rowMeta' || (k === 'material_code' && typeof config.restoreMaterialCode === 'function')) return;
                     const ctrl = getCellControl(tr, k);
                     if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
                     const val = rowObj[k];
@@ -219,6 +222,7 @@
                         ctrl.dispatchEvent(new Event('input', { bubbles: true }));
                     }
                 });
+                if (typeof config.restoreRowMeta === 'function') config.restoreRowMeta(tr, rowObj.rowMeta);
                 if (typeof config.recalcRow === 'function') config.recalcRow(tr);
             });
             if (typeof config.renumberRows === 'function') config.renumberRows();
@@ -361,6 +365,7 @@
             }
         }
         const flushOnUnload = () => {
+            if (!userTouched || clearedAfterSubmit) return;
             if (saveTimer) {
                 clearTimeout(saveTimer);
                 saveTimer = null;
@@ -372,6 +377,7 @@
 
         const instance = {
             storageKey,
+            isDirty: () => userTouched && !clearedAfterSubmit,
             saveNow: persistNow,
             scheduleSave,
             clear,

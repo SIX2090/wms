@@ -38,6 +38,7 @@ ctx.window=ctx;vm.createContext(ctx);vm.runInContext('let inOrderSubmitting=fals
 (async()=>{await ctx.submitForm();process.stdout.write(JSON.stringify({sent,errors}));})().catch(e=>{console.error(e);process.exitCode=1;});
 '''
     page_script = '\n'.join([
+        (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8'),
         (ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8'),
         receipt_unit_binding_source(source),
         source[start:end],

@@ -47,6 +47,8 @@ from flask_login import current_user, login_required
 
 from db import db
 from services.document_detail import document_list_return
+from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
+from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
@@ -1407,6 +1409,13 @@ def register_in_order_routes(app):
                              } for item in order.items] if order else [],
                              today=date.today())
 
+    @app.route('/in_order/save-result')
+    @require_role('warehouse')
+    @login_required
+    def in_order_save_result():
+        from app import InOrder
+        return web_document_save_result('add_in_order', InOrder)
+
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order/add', methods=['POST'])
     @require_role('warehouse')
@@ -1449,8 +1458,9 @@ def register_in_order_routes(app):
             remark = (data.get('remark') or '').strip()
             items_data = data.get('items', [])
         else:
-            order_id = request.form.get('order_id')
-            order_no = (request.form.get('order_no') or '').strip()
+            data = request.form
+            order_id = data.get('order_id')
+            order_no = (data.get('order_no') or '').strip()
             supplier_id = request.form.get('supplier_id')
             customer_id = request.form.get('customer_id')
             date_str = (request.form.get('date') or '').strip()
@@ -1884,6 +1894,15 @@ def register_in_order_routes(app):
             elif not source_sales_order_ids:
                 order.source_sales_order_id = None
                 order.source_sales_order_no = None
+            if not order_id and business_type == '采购入库':
+                db.session.flush()
+                db.session.expire(order, ['items'])
+                duplicates = new_document_duplicate_warnings(order, InOrder)
+                if duplicates and not duplicate_warnings_confirmed(duplicates, data):
+                    db.session.rollback()
+                    return jsonify(status='warning', code='DUPLICATE_DOCUMENT',
+                                   msg='发现内容相同的单据，请先核对', anomalies=duplicates)
+
             affected_orders = set()
             for source_item, quantity in source_item_updates:
                 if source_item.purchase_order:
@@ -2673,7 +2692,7 @@ def register_in_order_routes(app):
             selectinload(InOrder.items).selectinload(InOrderItem.material)
         ).get_or_404(id)
         if order.status != 'pending':
-            return api_error('该入库单已提交，不能重复操作')
+            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
 
         if is_future_date(order.date):
             return jsonify({'status': 'error', 'msg': '入库日期不能晚于今天，请先修改单据日期'}), 400
@@ -2699,14 +2718,6 @@ def register_in_order_routes(app):
             return api_error(po_open_msg)
 
         force_submit = request.args.get('force', '').lower() in ('true', '1', 'yes')
-        if not force_submit:
-            anomalies = _check_in_order_anomalies(order)
-            if anomalies:
-                return jsonify({
-                    'status': 'warning',
-                    'msg': '检测到异常，请确认是否继续提交',
-                    'anomalies': anomalies
-                })
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复入库。
@@ -2717,8 +2728,16 @@ def register_in_order_routes(app):
                 selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
             ])
             if not ok:
-                return api_error('该入库单已提交，不能重复操作')
+                return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
             order = locked
+            if not force_submit:
+                anomalies = _check_in_order_anomalies(order)
+                payload = request.get_json(silent=True)
+                force_submit = duplicate_warnings_confirmed(anomalies, payload if isinstance(payload, dict) else {})
+                if anomalies and not force_submit:
+                    db.session.rollback()
+                    return jsonify(status='warning', msg='检测到异常，请确认是否继续提交',
+                                   anomalies=anomalies, order_status='pending')
             if getattr(order, 'source_work_order_id', None):
                 from services.work_order_sync import check_work_order_allows_execution_change
                 wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='完成入库')

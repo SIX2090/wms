@@ -82,13 +82,16 @@ def sources(kind):
     save = (take(page, 'function submitEdit()') if external or kind == 'contract'
             else take(page[page.index("var editForm = document.getElementById('editForm');"):], 'function(e)'))
     images = ''
+    material_draft = ''
     if kind == 'material':
+        material_draft = 'var materialEditBaseline = null; var editForm = document.getElementById("editForm");\n'
+        material_draft += take(page, 'function materialEditValues(')
         for name in ('getEditMaterialContext', 'loadEditMaterialImages', 'deleteEditMaterialImage', 'uploadEditMaterialImage'):
             token = 'window.' + name + ' = function('
             if token in page:
                 images += take(page, token) + ';\n'
     return dict(kind=kind, helper=helpers, edit=take(page, marker), save=save,
-                controls=EditorControls(html).controls, images=images,
+                controls=EditorControls(html).controls, images=images, material_draft=material_draft,
                 api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
 
 
@@ -123,12 +126,12 @@ const codeField=form.elements.find(n=>n.name==='code')||form.elements.find(n=>n.
 const saveButton=controls.find(n=>n.tag==='button'&&n.getAttribute('data-bs-dismiss')!=='modal'&&n.getAttribute('type')!=='button')||controls.find(n=>n.tag==='button'&&n.getAttribute('data-bs-dismiss')!=='modal');
 const cancelButton=controls.find(n=>n.getAttribute('data-bs-dismiss')==='modal');
 class Modal{constructor(n){this.node=n;n.instance=this;}show(){this.node.dispatchEvent({type:'show.bs.modal'});this.node.classList.add('show');if(this.node===modal)shows++;}hide(){this.node.dispatchEvent({type:'hide.bs.modal'});this.node.classList.remove('show');this.node.dispatchEvent({type:'hidden.bs.modal'});}static getInstance(n){return n.instance;}}
-class FormData{constructor(owner){this.owner=owner;this.rows=Array.from(owner?.elements||[]).filter(n=>n.name&&!n.disabled).map(n=>[n.name,n.value]);}get(k){return this.rows.find(([key])=>key===k)?.[1]??null;}append(k,v){this.rows.push([k,v]);}}
+class FormData{constructor(owner){this.owner=owner;this.rows=Array.from(owner?.elements||[]).filter(n=>n.name&&!n.disabled).map(n=>[n.name,n.value]);}get(k){return this.rows.find(([key])=>key===k)?.[1]??null;}append(k,v){this.rows.push([k,v]);}[Symbol.iterator](){return this.rows[Symbol.iterator]();}}
 const ctx={document,FormData,Headers,Promise,setTimeout:fn=>timers.push(fn),clearTimeout(){},bootstrap:{Modal},showToast:(m,t)=>messages.push({m,t}),
  setQuickSelectValue:(id,v)=>{if(nodes[id])nodes[id].value=v;},setInputValueIfExists:(id,v)=>{if(nodes[id])nodes[id].value=v;},setWmsDateInputValue:(n,v)=>{if(n)n.value=v;},
  commitQuickSelects(){return true;},notifyMasterDataChanged(){},confirm:()=>true,location:{reload(){}},loadEditMaterialImages(){},
  fetch:(url,options={})=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}))};ctx.window=ctx;
-vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.edit,ctx);vm.runInContext('var save = '+p.save+';',ctx);if(p.images)vm.runInContext(p.images,ctx);
+vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.material_draft,ctx);vm.runInContext(p.edit,ctx);vm.runInContext('var save = '+p.save+';',ctx);if(p.images)vm.runInContext(p.images,ctx);
 const edit=ctx['edit'+p.kind[0].toUpperCase()+p.kind.slice(1)],tick=()=>new Promise(r=>setImmediate(r));
 function record(id){return {id,code:'C'+id,name:'NAME'+id,contract_no:'CON'+id,project_name:'PROJECT'+id,contact:'CONTACT'+id,phone:'PHONE'+id,address:'ADDRESS'+id,position:'POSITION'+id,department_id:id,status:'active',type:'normal',location:'LOC'+id,remark:'REMARK'+id,category_id:id,unit_id:id,supplier_id:id,price:0};}
 function response(req,body,status=200){req.resolve({ok:status>=200&&status<300,status,json:()=>Promise.resolve(body)});}

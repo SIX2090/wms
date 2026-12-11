@@ -51,7 +51,8 @@ const ctx={document,Headers,FormData,URL,URLSearchParams,Promise,location,readon
 ctx.window=ctx;vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(root+'/app/static/js/api.js','utf8'),ctx);
 vm.runInContext(fs.readFileSync(root+'/app/static/js/document-action.js','utf8'),ctx);
-for(const name of ['withEmbeddedParam','preserveEmbeddedUrl','showDocumentCompletionIssue'])vm.runInContext(func(shared,name),ctx);
+for(const name of ['withEmbeddedParam','preserveEmbeddedUrl'])vm.runInContext(func(shared,name),ctx);
+vm.runInContext(fs.readFileSync(root+'/app/static/js/document-save-feedback.js','utf8'),ctx);
 for(const name of ['submitForm','completeAdjustment'])vm.runInContext(func(template,name),ctx);
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
 const response=(status,body)=>({ok:status>=200&&status<300,status,json:()=>Promise.resolve(body)});

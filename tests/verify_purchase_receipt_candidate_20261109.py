@@ -46,7 +46,7 @@ def main():
     platform.machine = lambda: 'synthetic'
     sys.path.append(sysconfig.get_paths()['purelib'])
     from flask import Flask, g, jsonify, request
-    from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine, event, text
+    from sqlalchemy import Boolean, Column, Date, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine, event, text
     from sqlalchemy.exc import IntegrityError, OperationalError
     from sqlalchemy.orm import declarative_base, relationship, scoped_session, sessionmaker
 
@@ -57,6 +57,10 @@ def main():
         order_no = Column(String, unique=True, nullable=False)
         date = Column(Date, nullable=False)
         business_type = Column(String)
+        warehouse = Column(String)
+        location = Column(String)
+        purpose = Column(String)
+        supplier_id = Column(Integer)
         operator_id = Column(Integer)
         status = Column(String, default='pending')
         items = relationship('Item', cascade='all, delete-orphan')
@@ -66,6 +70,7 @@ def main():
         in_order_id = Column(Integer, ForeignKey('synthetic_order.id'))
         material_id = Column(Integer)
         batch_no = Column(String(50))
+        is_customer_supplied = Column(Boolean, default=False)
         quantity = Column(Float)
         price = Column(Float)
         amount = Column(Float)
@@ -197,6 +202,9 @@ db.session.flush()
            '_product_header_project': lambda _business, _contract, project: project,
            '_parse_item_expiry_date': lambda _value: (None, ''),
            'resolve_product_receipt_materials': lambda items: items}
+    import runpy
+    duplicate = runpy.run_path(str(root / 'app/services/document_duplicate.py'))
+    env.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
     code = ast.fix_missing_locations(ast.Module(body=[find(app_tree, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
                                 RemoveImports().visit(find(route_tree, 'resolve_purchase_receipt_contract')),
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
@@ -236,7 +244,11 @@ db.session.flush()
             self.assertEqual(session.query(Item).count(), 1)
             self.assertEqual(session.query(Contract).one().contract_no, 'HD261103')
         def test_same_preview_separate_keys_and_edit_by_id(self):
-            a, b = self.post('a'), self.post('b')
+            a, warning = self.post('a'), self.post('b')
+            self.assertEqual(warning.json['code'], 'DUPLICATE_DOCUMENT')
+            self.assertEqual(warning.json['anomalies'][0]['existing_order'], a.json['order_no'])
+            self.assertEqual(session.query(Order).count(), 1)
+            b = self.post('b', dict(self.body, confirmed_duplicate_order_nos=[a.json['order_no']]))
             self.assertEqual((a.status_code, b.status_code), (200, 200))
             self.assertNotEqual(a.json['order_no'], b.json['order_no'])
             edited = self.post('edit', dict(self.body, order_id=a.json['id'], remark='edited'))
@@ -298,7 +310,9 @@ db.session.flush()
                     'warehouse_id': '1', 'supplier_id': '1',
                     'items_json': json.dumps(self.body['items'])}
             a = self.client.post('/in_order/add', data=form)
-            b = self.client.post('/in_order/add', data=form)
+            warning = self.client.post('/in_order/add', data=form)
+            self.assertEqual(warning.json['code'], 'DUPLICATE_DOCUMENT')
+            b = self.client.post('/in_order/add', data=dict(form, confirmed_duplicate_order_nos=a.json['order_no']))
             self.assertEqual((a.status_code, b.status_code), (200, 200))
             self.assertNotEqual(a.json['order_no'], b.json['order_no'])
             self.assertEqual(session.query(Receipt).count(), 0)
@@ -326,7 +340,7 @@ db.session.flush()
             session.add(Order(order_no=old_writer_number, date=datetime.date.today(),
                               business_type='采购入库', operator_id=1))
             session.commit()
-            second = self.post('b')
+            second = self.post('b', dict(self.body, confirmed_duplicate_order_nos=[first.json['order_no']]))
             self.assertEqual(second.status_code, 200, second.get_json())
             self.assertNotEqual(second.json['order_no'], old_writer_number)
 
@@ -341,7 +355,7 @@ db.session.flush()
             session.commit()
             session.delete(legacy)
             session.commit()
-            second = self.post('b')
+            second = self.post('b', dict(self.body, confirmed_duplicate_order_nos=[first.json['order_no']]))
             self.assertEqual(second.status_code, 200, second.get_json())
             self.assertNotEqual(second.json['order_no'], old_writer_number,
                                 '旧入口写入并删除的编号仍不能被复用')

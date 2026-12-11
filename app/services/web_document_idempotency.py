@@ -113,6 +113,24 @@ def stage_document_response(payload):
                                       ensure_ascii=False)
 
 
+def web_document_save_result(view_name, model):
+    """Read the caller's committed save, including the document's current state."""
+    key = (request.headers.get('X-Idempotency-Key') or '').strip()
+    if not key or len(key) > 120:
+        return jsonify(status='error', msg='缺少原保存请求编号'), 400
+    receipt = MobileApiRequest.query.filter_by(
+        user_id=current_user.id, endpoint='web:' + view_name, request_key=key,
+        status_code=200,
+    ).first()
+    saved = json.loads(receipt.response_json)['response'] if receipt else None
+    order = db.session.get(model, saved['id']) if saved and saved.get('id') else None
+    if order is None:
+        return jsonify(status='success', data=None)
+    return jsonify(status='success', data={
+        'id': order.id, 'order_no': order.order_no, 'order_status': order.status,
+    })
+
+
 def native_document_idempotent(endpoint):
     """Compatibility entrypoint for the unified fenced native request transaction."""
     from services.native_request_idempotency import native_request_idempotent

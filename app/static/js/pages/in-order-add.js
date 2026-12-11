@@ -748,7 +748,7 @@ function markRowError(row, selector) {
     }
 }
 
-function submitForm(saveAndNew = false, completeAfterSave = false) {
+function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates) {
     if (inOrderSubmitting) return;
     const rows = Array.from(document.querySelectorAll('#materialTableBody tr'));
     clearInOrderValidation();
@@ -890,8 +890,8 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
 
     inOrderSubmitting = true;
     const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy]'));
-    const disabledStates = submitButtons.map(button => button.disabled);
-    submitButtons.forEach(button => { button.disabled = true; });
+    const restoreButtons = documentButtonsBusy(submitButtons, '保存中…');
+    if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
     const unbound = businessType === '采购入库' ? items.filter(item => item.contract_no && !item.contract_id) : [];
     const lookups = new Map();
@@ -906,10 +906,14 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
             if (!item.project_name) item.project_name = match.project_name;
         });
     });
-    const save = () => WMS.api.postRaw('/in_order/add', data);
+    const save = () => WMS.api.postRaw('/in_order/add', data, { handlesErrors: true });
     // 先复核尚未绑定档案的编号。网络故障时保留原表单，避免按未知合同新建档案。
     return (pending.length ? Promise.all(pending).then(save) : save())
     .then(data => {
+        if (data.code === 'DUPLICATE_DOCUMENT') {
+            showDocumentDuplicateIssue('/in_order', data, numbers => submitForm(saveAndNew, completeAfterSave, numbers));
+            return;
+        }
         if (data.status !== 'success') {
             showToast('保存失败：' + (data.msg || '未知错误'), 'danger');
             return;
@@ -920,21 +924,23 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
         const orderNoInput = document.querySelector('[name="order_no"]');
         if (orderIdInput) orderIdInput.value = data.id;
         if (orderNoInput && data.order_no) orderNoInput.value = data.order_no;
+        if (typeof clearDraft === 'function') clearDraft();
 
         if (!completeAfterSave) {
             showToast('草稿保存成功', 'success');
-            if (typeof clearDraft === 'function') clearDraft();
             const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
             window.location.href = typeof preserveEmbeddedUrl === 'function'
                 ? preserveEmbeddedUrl(destination) : destination;
             return;
         }
 
-        return WMS.api.postRaw(`/in_order/${data.id}/complete`, {})
+        return WMS.api.postRaw('/in_order/' + data.id + '/complete', {
+            confirmed_duplicate_order_nos: confirmedDuplicates
+        }, { handlesErrors: true })
             .then(completeRes => {
                 if (completeRes && completeRes.status === 'success') {
-                    showToast(completeRes.auto_requisition_id ? completeRes.msg : '完成入库成功，库存已更新', 'success');
-                    if (typeof clearDraft === 'function') clearDraft();
+                    showDocumentSavedToast('已入库 ' + (data.order_no || '') +
+                        (completeRes.auto_requisition_id ? '。' + completeRes.msg : ''));
                     const destination = businessType === '采购入库' ? '/in_order/add' :
                         (saveAndNew ? returnAddUrl : `/in_order/${data.id}`);
                     window.location.href = typeof preserveEmbeddedUrl === 'function'
@@ -949,15 +955,17 @@ function submitForm(saveAndNew = false, completeAfterSave = false) {
             showDocumentCompletionIssue(`/in_order/${savedOrderId}`, error);
         } else {
             if (error.message === '请选择库位') WMS.selectOptions.showRequiredLocation();
-            showToast('保存失败：' + error.message, 'danger');
+            if (!error.status || error.status >= 500 || error.status === 408) {
+                showDocumentSaveUncertain('/in_order', data);
+            } else {
+                showToast(error.message || '保存失败', 'danger');
+            }
         }
     })
     .finally(() => {
         // 已取得单号后保持锁：成功导航，异常由用户打开结果面板中的详情链接核对。
-        if (!savedOrderId) {
-            inOrderSubmitting = false;
-            submitButtons.forEach((button, index) => { button.disabled = disabledStates[index]; });
-        }
+        restoreButtons(Boolean(savedOrderId));
+        if (!savedOrderId) inOrderSubmitting = false;
     });
     };
     if (largeQtyCount > 0) {
@@ -977,6 +985,34 @@ document.addEventListener('click', function(e) {
         activeDropdown = null;
     }
 });
+
+function captureReceiptRowMeta(row) {
+    const contractInput = row.querySelector('.line-contract-no');
+    return {
+        sourcePurchaseOrderItemId: row.dataset ? (row.dataset.sourcePurchaseOrderItemId || '') : '',
+        sourcePurchaseOrderNo: row.dataset ? (row.dataset.sourcePurchaseOrderNo || '') : '',
+        archiveContractId: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractId || '') : '',
+        archiveContractNo: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractNo || '') : '',
+        archiveProject: contractInput && contractInput.dataset ? (contractInput.dataset.archiveProject || '') : ''
+    };
+}
+function restoreReceiptRowMeta(row, meta) {
+    if (!meta) return;
+    if (row.dataset) {
+        row.dataset.sourcePurchaseOrderItemId = meta.sourcePurchaseOrderItemId || '';
+        row.dataset.sourcePurchaseOrderNo = meta.sourcePurchaseOrderNo || '';
+    }
+    const contractInput = row.querySelector('.line-contract-no');
+    if (contractInput && meta.archiveContractId && window.WMS && window.WMS.purchaseReceiptContractLookup && window.WMS.ContractAutocomplete) {
+        window.WMS.ContractAutocomplete.setReceiptSelection(
+            contractInput, meta.archiveContractId, meta.archiveContractNo || '', meta.archiveProject || ''
+        );
+    } else if (contractInput && contractInput.dataset) {
+        contractInput.dataset.archiveContractId = meta.archiveContractId || '';
+        contractInput.dataset.archiveContractNo = meta.archiveContractNo || '';
+        contractInput.dataset.archiveProject = meta.archiveProject || '';
+    }
+}
 
 document.addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials, receiptPage.isProductIn ? refreshReceiptMaterialUnit : null);
@@ -1122,33 +1158,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (input) input.value = code || '';
                 handleMaterialCodeInput(row);
             },
-            captureRowMeta: (row) => {
-                const contractInput = row.querySelector('.line-contract-no');
-                return {
-                    sourcePurchaseOrderItemId: row.dataset ? (row.dataset.sourcePurchaseOrderItemId || '') : '',
-                    sourcePurchaseOrderNo: row.dataset ? (row.dataset.sourcePurchaseOrderNo || '') : '',
-                    archiveContractId: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractId || '') : '',
-                    archiveContractNo: contractInput && contractInput.dataset ? (contractInput.dataset.archiveContractNo || '') : '',
-                    archiveProject: contractInput && contractInput.dataset ? (contractInput.dataset.archiveProject || '') : ''
-                };
-            },
-            restoreRowMeta: (row, meta) => {
-                if (!meta) return;
-                if (row.dataset) {
-                    row.dataset.sourcePurchaseOrderItemId = meta.sourcePurchaseOrderItemId || '';
-                    row.dataset.sourcePurchaseOrderNo = meta.sourcePurchaseOrderNo || '';
-                }
-                const contractInput = row.querySelector('.line-contract-no');
-                if (contractInput && meta.archiveContractId && window.WMS && window.WMS.purchaseReceiptContractLookup && window.WMS.ContractAutocomplete) {
-                    window.WMS.ContractAutocomplete.setReceiptSelection(
-                        contractInput, meta.archiveContractId, meta.archiveContractNo || '', meta.archiveProject || ''
-                    );
-                } else if (contractInput && contractInput.dataset) {
-                    contractInput.dataset.archiveContractId = meta.archiveContractId || '';
-                    contractInput.dataset.archiveContractNo = meta.archiveContractNo || '';
-                    contractInput.dataset.archiveProject = meta.archiveProject || '';
-                }
-            },
+            captureRowMeta: captureReceiptRowMeta,
+            restoreRowMeta: restoreReceiptRowMeta,
             afterRowPatch: (row, cells) => {
                 if (cells.some(c => ['material_code', 'material_name', 'spec', 'unit'].includes(c.colDef.key))) {
                     row.dataset.sourcePurchaseOrderItemId = '';

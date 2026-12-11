@@ -7,6 +7,9 @@ import sys
 
 SETUP=r'''
 from flask import url_for
+import runpy
+duplicate = runpy.run_path(str(root/'app/services/document_duplicate.py'))
+ns.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
 ns['url_for']=url_for
 app.add_url_rule('/synthetic/in_order/<int:id>',endpoint='in_order_detail',view_func=lambda id:'synthetic')
 ns['purchase_in_order_requires_order']=lambda:False

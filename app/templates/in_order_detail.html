@@ -1401,7 +1401,7 @@ function completeOrder(id, force) {
             if (force) {
                 url += '?force=true';
             }
-            return WMS.api.postRaw(url, {})
+            return WMS.api.postRaw(url, {}, { handlesErrors: true })
             .then(res => {
                 if (res.status === 'warning') {
                     showAnomalyWarning(res.anomalies, id);
@@ -1417,6 +1417,16 @@ function completeOrder(id, force) {
                 } else {
                     showToast(res.msg || '操作失败', 'danger');
                 }
+            }).catch(function(error) {
+                if (error.code === 'DOCUMENT_EDIT_CONFLICT' || error.code === 'DOCUMENT_STATE_CHANGED') {
+                    location.reload();
+                    return { keepLocked: true };
+                }
+                if (!error.status || error.status >= 500 || error.status === 408) {
+                    showDocumentCompletionIssue('/in_order/' + id, error);
+                    return { keepLocked: true };
+                }
+                throw error;
             });
         });
     });
@@ -1437,6 +1447,8 @@ function showAnomalyWarning(anomalies, orderId) {
         }
         html += '</div></div>';
         li.innerHTML = html;
+        var existing = documentDuplicateLink('/in_order', a);
+        if (existing) li.appendChild(existing);
         list.appendChild(li);
     });
     modal.dataset.orderId = orderId;

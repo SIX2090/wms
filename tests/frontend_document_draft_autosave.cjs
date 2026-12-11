@@ -226,6 +226,40 @@ function buildTestPage() {
     assert.equal(d4.saveNow(), false);
     d4.destroy();
 
+    // 恢复不得覆盖服务器绑定的单号，来源行要随本地明细一起恢复。
+    const sourcePage = buildTestPage();
+    const identity = makeNode('input');
+    identity.name = 'order_id';
+    identity.value = '42';
+    identity.dataset.draftIgnore = '1';
+    sourcePage.form.appendChild(identity);
+    const scopedStorage = makeStorage();
+    const sourceConfig = {
+        document: sourcePage.doc, form: 'testForm', bodyId: 'testBody',
+        scope: 'in_order:采购入库:42', storage: scopedStorage,
+        captureRowMeta: row => ({ source: row.dataset.source }),
+        restoreRowMeta: (row, meta) => { row.dataset.source = meta.source; }
+    };
+    const sourceDraft = draftMod.attach(sourceConfig);
+    const sourceRow = sourcePage.tbody.rows[0];
+    assert.equal(sourceDraft.isDirty(), false);
+    sourceRow.dataset.source = 'po-line-88';
+    sourceRow.querySelector('.material-code').value = 'M003';
+    sourcePage.remark.dispatchEvent(new Event('input', { bubbles: true }));
+    assert.equal(sourceDraft.isDirty(), true);
+    assert.equal(sourceDraft.saveNow(), true);
+    const raw = sourceDraft.read();
+    assert.equal(raw.header['[name="order_id"]'], undefined);
+    raw.header['[name="order_id"]'] = 'legacy-wrong-id';
+    scopedStorage.setItem(draftMod.STORAGE_PREFIX + sourceConfig.scope, JSON.stringify(raw));
+    sourceRow.dataset.source = '';
+    assert.equal(sourceDraft.restore(), true);
+    assert.equal(sourceRow.dataset.source, 'po-line-88');
+    assert.equal(identity.value, '42');
+    sourceDraft.clear();
+    assert.equal(sourceDraft.isDirty(), false);
+    sourceDraft.destroy();
+
     console.log('ALL document-draft-autosave TESTS PASSED');
 })().catch(err => {
     console.error(err);
