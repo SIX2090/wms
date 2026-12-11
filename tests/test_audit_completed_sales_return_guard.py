@@ -386,3 +386,52 @@ def test_completed_sales_return_different_orders_share_sqlite_write_fence(return
     response = _edit(_client(case), loser, [{'id': row, 'quantity': 6, 'price': 2}])
     assert response.status_code == 400 and '退货' in response.get_json()['msg'], response.get_json()
     _assert_ledgers(case)
+
+
+def test_two_accounts_cannot_complete_returns_above_the_same_shipment(return_case):
+    from tests.synthetic_sales_return import associate_return
+
+    case = return_case
+    actor = w.User(username='synthetic-return-second-warehouse', role='warehouse',
+                   password_hash='synthetic-no-login', must_change_password=False)
+    warehouse = w.db.session.get(w.Warehouse, case['a'])
+    outbound = w.OutOrder(order_no='SYN-CONCURRENT-SHIPMENT', business_type='销售出库', status='completed',
+                          warehouse=warehouse.name, source_sales_order_id=case['sale'])
+    w.db.session.add_all([actor, outbound])
+    w.db.session.flush()
+    w.db.session.add(w.OutOrderItem(out_order_id=outbound.id, material_id=case['material'],
+                                   quantity=10, price=2, amount=20, source_sales_order_item_id=case['source']))
+    draft_ids = [_return(case, (6,), status='pending')[0] for _ in range(2)]
+    source = w.db.session.get(w.SalesOrderItem, case['source'])
+    for identity in draft_ids:
+        associate_return(w, w.db.session.get(w.InOrder, identity), outbound, actor_id=case['user'],
+                         sale_line=source, contract='SYN-CONTRACT')
+    actor_ids = [case['user'], actor.id]
+    w.db.session.commit()
+    w.db.session.remove()
+    barrier = Barrier(2)
+
+    def complete(oid, actor_id, *, concurrent=False):
+        client = _client(dict(case, user=actor_id))
+        headers = _headers(client, oid)
+        headers['X-Idempotency-Key'] = 'sales-return-concurrency-' + uuid4().hex
+        if concurrent:
+            barrier.wait(timeout=10)
+        result = client.post(f'/mobile/api/scan_draft_confirm/{oid}', headers=headers, json={'order_type': 'in'})
+        return result.status_code, result.get_json()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        calls = [workers.submit(complete, identity, actor_id, concurrent=True)
+                 for identity, actor_id in zip(draft_ids, actor_ids)]
+        results = [call.result(timeout=20) for call in calls]
+    assert sum(status == 200 and reply.get('status') == 'success' for status, reply in results) == 1, results
+    assert all(status in (200, 400, 409, 503) for status, _ in results), results
+    w.db.session.remove()
+    losing_index, = [i for i, identity in enumerate(draft_ids)
+                     if w.db.session.get(w.InOrder, identity).status == 'pending']
+    w.db.session.remove()
+    denied, reply = complete(draft_ids[losing_index], actor_ids[losing_index])
+    assert denied == 400 and '可退数量为 4' in reply['msg'], reply
+    assert w.db.session.get(w.Material, case['material']).stock == 46
+    assert w._sales_returned_quantity_by_source_item([case['source']]) == {case['source']: 6}
+    _assert_ledgers(case)

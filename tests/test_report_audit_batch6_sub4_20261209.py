@@ -411,6 +411,10 @@ def _seed_sub4_dataset(w):
         ])
         w.db.session.flush()
 
+        from tests.synthetic_sales_return import associate_return
+
+        associate_return(w, in_sret, out_sale, actor_id=u_wh.id)
+
         # 写入真实仓库库存流水（主仓 m_old 现存 10+10-4-2 + 100(未来) = 114，今天结存应回推掉未来 100 变为 14；m_mix=20+15+4-20=19；m_neg=-3；m_off=1）
         # 另外写入 m_neg 的反提交流水用于测试 in_out_detail 反提交冲销标签
         txns = [

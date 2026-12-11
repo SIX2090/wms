@@ -366,24 +366,34 @@ def _seed_sub2_dataset(w):
         w.db.session.flush()
         w.db.session.add(w.OutOrderItem(out_order_id=pur_ret.id, material_id=m1.id, source_in_order_item_id=in_item1.id, quantity=2, price=10.0, amount=20.0))
 
-        # 销售订单（含税 13% CNY）+ 关联销售出库 + 无源直接销售出库（USD，避免混加）+ 销售退货入库
+        # 可信订单出库和退货用于正常 CNY 对账；无法核实币别的直接出库进入待核。
         so = w.SalesOrder(order_no='SO-S2-1', date=date(2026, 12, 2), customer_id=cust.id, warehouse=wh1.name, warehouse_id=wh1.id, status='confirmed', contract_no='HT-2026', project_name='一期工程', currency='CNY')
         w.db.session.add(so)
         w.db.session.flush()
         so_item = w.SalesOrderItem(sales_order_id=so.id, material_id=m1.id, quantity=10, shipped_quantity=10, price=11.3, tax_rate=0.13, amount=113.0)
-        w.db.session.add(so_item)
+        so_item_m = w.SalesOrderItem(sales_order_id=so.id, material_id=m2.id, quantity=2, shipped_quantity=2,
+                                    price=25.0, tax_rate=0, amount=50.0)
+        w.db.session.add_all([so_item, so_item_m])
         w.db.session.flush()
 
         out_so = w.OutOrder(order_no='OUT-SO-1', date=date(2026, 12, 3), customer=cust.name, warehouse=wh1.name, business_type='销售出库', status='completed', source_sales_order_id=so.id, total_amount=113.0)
         out_direct = w.OutOrder(order_no='OUT-SO-DIRECT', date=date(2026, 12, 4), customer=cust.name, warehouse=wh2.name, business_type='销售出库', status='completed', total_amount=50.0)
         in_sret = w.InOrder(order_no='IN-SRET-1', date=date(2026, 12, 6), customer_id=cust.id, warehouse=wh1.name, business_type='销售退货入库', status='completed', source_sales_order_id=so.id, total_amount=11.3)
-        w.db.session.add_all([out_so, out_direct, in_sret])
+        out_so_m = w.OutOrder(order_no='OUT-SO-METRES', date=date(2026, 12, 4), customer=cust.name,
+                              warehouse=wh2.name, business_type='销售出库', status='completed',
+                              source_sales_order_id=so.id, total_amount=50.0)
+        w.db.session.add_all([out_so, out_so_m, out_direct, in_sret])
         w.db.session.flush()
         w.db.session.add_all([
             w.OutOrderItem(out_order_id=out_so.id, material_id=m1.id, source_sales_order_item_id=so_item.id, quantity=10, price=11.3, amount=113.0),
             w.OutOrderItem(out_order_id=out_direct.id, material_id=m2.id, quantity=2, price=25.0, amount=50.0),
+            w.OutOrderItem(out_order_id=out_so_m.id, material_id=m2.id, source_sales_order_item_id=so_item_m.id,
+                           quantity=2, price=25.0, amount=50.0),
             w.InOrderItem(in_order_id=in_sret.id, material_id=m1.id, source_sales_order_item_id=so_item.id, quantity=1, price=11.3, amount=11.3),
         ])
+        from tests.synthetic_sales_return import associate_return
+
+        associate_return(w, in_sret, out_so, actor_id=u_wh.id, sale_line=so_item, contract='HT-2026', project='一期工程')
 
         # 四套出库单据（补齐普通领料、工单领料、售后出库、委外发料）
         out_req = w.OutOrder(order_no='OUT-LL-1', date=date(2026, 12, 5), department_id=dept.id, warehouse=wh1.name, business_type='领料单', status='completed', total_amount=30.0)
@@ -484,7 +494,7 @@ def test_e2e_customer_statement_and_all_outbound_detail():
     _seed_sub2_dataset(w)
     wh = _login_as(w, 'u_wh', 'Pass123!')
 
-    # 1. 客户月度销售对账单：关联销售出库(10个,113含税/100未税/13税) + 无源直接销售出库(2米,50元) + 销售退货(-1个,-11.3)
+    # 1. 正常对账按可信来源计算 9 个及 2 米，币别无法核实的直接出库只列待核。
     cust_body = wh.get('/report/api/customer_reconciliation?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').get_json()
     assert len(cust_body['data']) == 3
     assert cust_body['summary']['quantity'] is None
@@ -494,6 +504,9 @@ def test_e2e_customer_statement_and_all_outbound_detail():
     assert so_row['contract_no'] == 'HT-2026' and so_row['untaxed_amount'] == 100.0 and so_row['tax_amount'] == 13.0
     ret_row = next(r for r in cust_body['data'] if r['order_no'] == 'IN-SRET-1')
     assert ret_row['quantity'] == -1.0 and ret_row['amount'] == -11.3
+    pending = wh.get('/report/api/customer_reconciliation?warehouse_id=0&statement_review=1&start_date=2026-12-01&end_date=2026-12-31').get_json()
+    row, = pending['data']
+    assert row['order_no'] == 'OUT-SO-DIRECT' and row['quantity'] == 2 and row['review_reason'] == '币别待核'
     assert wh.get('/report/customer_reconciliation/print_preview?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
     assert wh.get('/report/customer_reconciliation/print_excel?warehouse_id=0&start_date=2026-12-01&end_date=2026-12-31').status_code == 200
 

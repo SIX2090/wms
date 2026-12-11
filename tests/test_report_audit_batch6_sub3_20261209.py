@@ -408,7 +408,7 @@ def _seed_sub3_dataset(w):
         w.db.session.add_all([m_motor, m_bolt, m_semi, m_extra])
         w.db.session.flush()
 
-        # 1. 销售实发净额数据：无源直接销售出库 10 件*100=1000（参考成本 10*50=500） + 销售退货 2 件*100=200（参考成本 2*50=100）
+        # 1. 行级来源出库和退货，按原价复算净额与参考成本。
         w.set_system_setting('price_dimension_enabled', '1')
         out_direct = w.OutOrder(
             order_no='OUT-DIR-S3', date=date(2026, 12, 2), warehouse=wh1.name,
@@ -426,6 +426,15 @@ def _seed_sub3_dataset(w):
             w.OutOrderItem(out_order_id=out_direct.id, material_id=m_motor.id, quantity=10.0, price=100.0, amount=1000.0),
             w.InOrderItem(in_order_id=in_sret.id, material_id=m_motor.id, quantity=2.0, price=100.0, amount=200.0),
         ])
+
+        sale = w.SalesOrder(order_no='SO-S3', date=date(2026, 12, 1), customer_id=cust.id, currency='CNY',
+                            warehouse=wh1.name, warehouse_id=wh1.id, status='confirmed')
+        line = w.SalesOrderItem(sales_order=sale, material_id=m_motor.id, quantity=10, shipped_quantity=10,
+                               price=100, amount=1000)
+        w.db.session.add(line)
+        from tests.synthetic_sales_return import associate_return
+
+        associate_return(w, in_sret, out_direct, actor_id=u_wh.id, sale_line=line)
 
         # 2. 委外加工数据：主仓订单 SC-S3-1（计划 20，发料 18，已完成收货 12 + 报废 2 + 加工费 120，反提交 pending 收货不计入）+ 余料退回 3；分仓订单 SC-S3-2
         sc1 = w.SubcontractOrder(order_no='SC-S3-1', date=date(2026, 12, 3), supplier_id=sup.id, warehouse=wh1.name, status='processing', operator_id=u_wh.id)
@@ -566,7 +575,7 @@ def test_e2e_sub3_rbac_and_sales_shipment_basis():
     assert fin.get('/report/api/subcontract_fee_reconciliation?warehouse_id=0').status_code == 200
     assert fin.get('/report/api/requisition_variance?warehouse_id=0').status_code == 200
 
-    # 销售实发净额视图（无源出库 10 件 1000 - 退货 2 件 200 = 净发 8 件 800；参考成本 400 / 毛利 400）
+    # 销售实发净额视图（行级关联出库 10 件 1000 - 退货 2 件 200 = 净发 8 件 800；参考成本 400 / 毛利 400）
     page = sal.get(f'/sales/report?basis=shipment&warehouse_id={wh1_id}&date_start=2026-12-01&date_end=2026-12-31')
     assert page.status_code == 200
     html = page.get_data(as_text=True)

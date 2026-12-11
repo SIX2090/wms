@@ -1656,7 +1656,8 @@ def register_sales_routes(app):
 
         return_rows = list(sales_return_report_rows(month_returns))
         month_return_amount = round_to_2_decimals(sum(
-            float(item.amount) for item, _, _, _, pending in return_rows if not pending
+            round_money_product(item.quantity or 0, item.price or 0)
+            for item, _, _, _, pending in return_rows if not pending
         ))
         month_return_review_count = sum(pending for _, _, _, _, pending in return_rows)
 

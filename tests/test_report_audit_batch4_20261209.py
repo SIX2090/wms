@@ -314,6 +314,15 @@ class TestBatch4SalesReportsEndToEnd:
             w.db.session.add(ret)
             w.db.session.flush()
             w.db.session.add(w.InOrderItem(in_order_id=ret.id, material_id=ids['m1'], quantity=5, price=100, amount=500))
+            shipment = w.OutOrder(order_no='B4-SR-SOURCE', date=today, business_type='销售出库',
+                                  warehouse=ids['wh_name'], source_sales_order_id=so1.id, status='completed')
+            w.db.session.add(shipment)
+            w.db.session.flush()
+            w.db.session.add(w.OutOrderItem(out_order_id=shipment.id, material_id=ids['m1'],
+                                            quantity=40, price=100, amount=4000))
+            from tests.synthetic_sales_return import associate_return
+
+            associate_return(w, ret, shipment, actor_id=ids['u'], sale_line=so1.items[0])
             w.db.session.commit()
 
         client = _login_client(w)
@@ -516,6 +525,9 @@ class TestBatch4SalesReportsEndToEnd:
             w.db.session.add(ret)
             w.db.session.flush()
             w.db.session.add(w.InOrderItem(in_order_id=ret.id, material_id=ids['m1'], quantity=1, price=100, amount=100))
+            from tests.synthetic_sales_return import associate_return
+
+            associate_return(w, ret, oo_done, actor_id=ids['u'], sale_line=si_curr, contract='HT-888', project='华南冷库')
             w.db.session.commit()
 
         client = _login_client(w)
