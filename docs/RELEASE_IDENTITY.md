@@ -28,11 +28,9 @@ python tools/check_portable_runtime.py --package ./dist/WMS-new
 已有多层制品可使用同一工具，所有输入须是相对该制品根目录的路径：
 
 ```powershell
-python tools/manage_release_manifest.py create --root ./isolated-release --source-repo ./wms-source --source-sha <完整来源SHA> --ui-sha <完整界面SHA> --application-root recovery/current/app --include recovery/current --include overlay --include runtime --include launch.cmd --overlay-root overlay --runtime-report ./accepted-runtime-report.json --external-operations-paused
+python tools/manage_release_manifest.py create --root ./isolated-release --source-sha <完整来源SHA> --ui-sha <完整界面SHA> --application-root recovery/current/app --include recovery/current --include overlay --include runtime --include launch.cmd --overlay-root overlay --runtime-report ./accepted-runtime-report.json --external-operations-paused
 python tools/manage_release_manifest.py verify --root ./isolated-release
 ```
-
-清单收录打印路由时，必须同时封存应用目录同级的 `tools/print_agent/wms_print_agent.py`。标准包从已提交源码导出；多层制品使用 `--source-repo` 从 `--source-sha` 指定的 Git 提交收集同一文件。工具拒绝覆盖内容不同的现存文件。
 
 示例的include必须按该制品实际依赖补齐受控启动器、辅助模块和其他程序文件，不可照抄后遗漏实际消费点；清单已存在时工具拒绝覆盖。使用该类布局时，将`WMS_RELEASE_MANIFEST`明确指向其清单；普通便携布局自动发现app同级清单。
 

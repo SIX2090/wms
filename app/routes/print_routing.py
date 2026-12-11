@@ -224,9 +224,8 @@ def register_print_routing_routes(app):
 
         ?ws=<工作站编码> 指定工作站预填其令牌；未指定且仅有一个工作站时自动用它。"""
         from app import PrintWorkstation
-        from services.release_manifest import PRINT_AGENT_ASSET
         agent_src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-                                 *PRINT_AGENT_ASSET.split('/'))
+                                 'tools', 'print_agent', 'wms_print_agent.py')
         if not os.path.isfile(agent_src):
             return jsonify({'status': 'error', 'msg': '代理脚本不存在'}), 500
         ws = None

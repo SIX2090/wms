@@ -417,7 +417,7 @@
                     <a href="{{ url_for('in_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
                         <div>
                             <div class="fw-semibold">{{ order.order_no }}</div>
-                            <div class="meta">{{ order.date }} · {{ order.business_type or '入库单' }}{% set party = (inbound_todo_parties|default({})).get(order.id) %}{% if party %} · {{ party }}{% endif %}</div>
+                            <div class="meta">{{ order.date }} · {{ order.supplier.name if order.supplier else '未选择供应商' }}</div>
                         </div>
                         <span class="badge bg-warning text-dark">继续处理</span>
                     </a>
