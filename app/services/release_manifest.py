@@ -9,6 +9,7 @@ import re
 import stat
 
 MANIFEST_NAME = 'wms-release.json'
+PRINT_AGENT_ASSET = 'tools/print_agent/wms_print_agent.py'
 _MUTABLE = {'instance', 'backups', 'logs', 'uploads', '__pycache__', '.git'}
 _FIELDS = {'schema_version', 'source_sha', 'ui_sha', 'application_root', 'includes',
            'overlay_roots', 'runtime', 'external_operations_paused', 'files', 'artifact_id'}
@@ -131,6 +132,10 @@ def build_release_manifest(root, *, source_sha, ui_sha, includes, application_ro
         _checked(root, relative)
         if not any(row['path'] == relative or row['path'].startswith(relative + '/') for row in files):
             raise ValueError('覆盖文件未纳入发布清单')
+    if any(row['path'] == application_root + '/routes/print_routing.py' for row in files):
+        print_agent = (application.parent / PRINT_AGENT_ASSET).relative_to(root).as_posix()
+        if not any(row['path'] == print_agent and row['size'] > 0 for row in files):
+            raise ValueError(f'打印代理未纳入发布清单或文件为空：{print_agent}')
     result = {'schema_version': 1, 'source_sha': source_sha, 'ui_sha': ui_sha,
               'application_root': application_root, 'includes': includes,
               'overlay_roots': overlay_roots, 'runtime': _runtime_summary(runtime_report),
