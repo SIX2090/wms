@@ -167,6 +167,7 @@
             body: body,
             signal: options.signal
         };
+        if (options.handlesErrors) fetchOpts.wmsHandlesErrors = true;
         if (options.cache) {
             fetchOpts.cache = options.cache;
         }
@@ -247,6 +248,15 @@
             options = options || {};
             options.data = data;
             return request('POST', url, options, true);
+        },
+        documentSaveResult: function(url, data) {
+            var savedRequest = documentRequestKey('POST', url, data);
+            if (!savedRequest) return Promise.resolve(null);
+            return request('GET', url.replace(/\/add$/, '/save-result'), {
+                headers: { 'X-Idempotency-Key': savedRequest.key },
+                handlesErrors: true,
+                cache: 'no-store'
+            });
         },
         // 返回未消费的成功Response；调用方须核对Content-Type并处理业务错误正文。
         postResponse: function(url, data, options) {

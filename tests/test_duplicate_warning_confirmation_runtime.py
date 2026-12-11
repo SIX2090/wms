@@ -23,14 +23,14 @@ def test_anomaly_consent_does_not_repeat_the_completion_confirmation(direction, 
                    lock=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))
     program = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(process.argv[1]);
-let confirmations=0,requests=[],pending=[],errors=[],warnings=0;
+let confirmations=0,requests=[],pending=[],errors=[],warnings=0,issues=[];
 const modal={style:{display:'none'},dataset:{}};
 const btn={disabled:false,attrs:{},getAttribute(k){return this.attrs[k]??null;},
  setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}};
 const confirm=()=>{confirmations++;return Promise.resolve(p.scenario!=='cancel');};
 const ctx={document:{querySelectorAll:()=>[btn],getElementById:()=>modal},
  showConfirm:confirm,_showConfirm:confirm,showToast:m=>errors.push(m),_showToast:m=>errors.push(m),
- setTimeout(){},location:{reload(){}},showAnomalyWarning:(a,id)=>{warnings++;modal.dataset.orderId=id;modal.style.display='flex';}};
+ showDocumentCompletionIssue:(url,result)=>issues.push({url,result}), setTimeout(){},location:{reload(){}},showAnomalyWarning:(a,id)=>{warnings++;modal.dataset.orderId=id;modal.style.display='flex';}};
 ctx.window=ctx;ctx.WMS={api:{postRaw:url=>{requests.push(url);return new Promise((resolve,reject)=>pending.push({resolve,reject}));}}};
 vm.createContext(ctx);vm.runInContext(p.lock+'\n'+p.handlers,ctx);
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(r=>setImmediate(r));};
@@ -48,8 +48,12 @@ const flush=async()=>{for(let n=0;n<4;n++)await new Promise(r=>setImmediate(r));
  assert.equal(requests[1],'/'+p.direction+'_order/7/complete?force=true');
  assert.equal(btn.disabled,true);
  if(p.scenario==='network')pending.shift().reject(Error('offline'));else pending.shift().resolve({status:'success'});
- await forced;await flush();assert.equal(btn.disabled,false);
- if(p.scenario==='network')assert(errors.some(m=>m.includes('offline')));
+ await forced;await flush();
+ if(p.scenario==='network'){
+  assert.equal(btn.disabled,true);
+  assert.deepEqual(issues.map(issue=>[issue.url,issue.result.message]),[['/'+p.direction+'_order/7','offline']]);
+  assert.equal(errors.length,0);
+ }else assert.equal(btn.disabled,false);
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     node = shutil.which('node')

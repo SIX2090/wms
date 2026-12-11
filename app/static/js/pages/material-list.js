@@ -912,6 +912,7 @@ document.addEventListener('DOMContentLoaded', function() {
             // 显示编辑弹窗（复用已有 Modal 实例，避免重复实例化）
             var editModalEl = document.getElementById('editModal');
             var editModal = bootstrap.Modal.getInstance(editModalEl) || new bootstrap.Modal(editModalEl);
+            materialEditBaseline = materialEditValues();
             editModal.show();
         });
     };
@@ -1237,6 +1238,30 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 编辑物料 - 提交表单
     var editForm = document.getElementById('editForm');
+    var materialEditBaseline = null;
+    function materialEditValues() {
+        if (!editForm) return null;
+        return JSON.stringify(Array.from(new FormData(editForm)).filter(function(entry) {
+            return typeof entry[1] === 'string';
+        }));
+    }
+    if (editForm) {
+        window.WmsPageHasUnsavedChanges = function() {
+            var modal = document.getElementById('editModal');
+            return modal && modal.classList.contains('show') && materialEditBaseline !== null
+                ? materialEditValues() !== materialEditBaseline : null;
+        };
+        window.addEventListener('beforeunload', function(event) {
+            if (window.WmsPageHasUnsavedChanges() === true) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
+        document.getElementById('editModal').addEventListener('hidden.bs.modal', function() {
+            materialEditBaseline = null;
+            if (window.parent !== window) window.parent.WmsTabs?.clearDirty(window);
+        });
+    }
     if (editForm) {
         editForm.addEventListener('submit', function(e) {
             e.preventDefault();
@@ -1263,16 +1288,17 @@ document.addEventListener('DOMContentLoaded', function() {
 
             function doSubmit() {
                 formEl._submitting = true;
-                if (submitBtn) submitBtn.disabled = true;
+                var restoreSubmit = documentButtonsBusy(submitBtn ? [submitBtn] : [], '保存中…');
                 // 立即关闭确认对话框的 overlay
                 var confirmOverlay = document.getElementById('cbConfirmOverlay');
                 if (confirmOverlay) {
                     confirmOverlay.classList.remove('show');
                 }
 
-                WMS.api.postRaw('/material/edit/' + id, formData)
+                WMS.api.postRaw('/material/edit/' + id, formData, { handlesErrors: true })
                 .then(function(res) {
                     if (res.status === 'success') {
+                        materialEditBaseline = materialEditValues();
                         // 先关闭编辑弹窗
                         var editModalEl = document.getElementById('editModal');
                         var editModalInstance = bootstrap.Modal.getInstance(editModalEl);
@@ -1300,13 +1326,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         }, 300);
                     } else {
                         formEl._submitting = false;
-                        if (submitBtn) submitBtn.disabled = false;
+                        restoreSubmit(false);
                         showToast(res.msg || '保存失败', 'danger', 3600);
                     }
                 })
                 .catch(function(err){
                     formEl._submitting = false;
-                    if (submitBtn) submitBtn.disabled = false;
+                    restoreSubmit(false);
                     showToast('保存失败：' + err.message, 'danger', 3600);
                 });
             }

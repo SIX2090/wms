@@ -326,6 +326,11 @@ function runScenario(priceEnabled) {
     handleMaterialCodeInput() {},
     handleKeydown() {},
     showToast(msg, type) { if (type === 'danger') throw new Error('unexpected error toast: ' + msg); },
+    documentButtonsBusy(controls) {
+      const previous = controls.map(button => button.disabled);
+      controls.forEach(button => button.disabled = true);
+      return locked => controls.forEach((button, i) => button.disabled = locked || previous[i]);
+    },
     showDocumentCompletionIssue(url, err) { throw new Error('unexpected completion issue: ' + err); },
     confirm: () => true,
     ensureIssueEntryRow() {},
