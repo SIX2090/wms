@@ -329,7 +329,7 @@ class TestBatch4SalesReportsEndToEnd:
         dash = client.get('/sales/dashboard').get_data(as_text=True)
         # 逾期订单必为 0（草稿与结案均被排除）
         assert '待发余额 ¥12000.00' in dash  # 6000 + 6000，而非整单 16000
-        assert '本月退货 ¥500.00' in dash
+        assert '本月已完成退货 ¥500.00' in dash
         assert '叠加缺货 累计120.0' in dash
         assert 'B4-SO-OPEN2' in dash
 

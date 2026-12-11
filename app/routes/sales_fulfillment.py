@@ -176,7 +176,7 @@ def register_sales_fulfillment_routes(app):
                 continue
             if warehouse.id not in warehouse_cache:
                 from services.sales_fulfillment import sales_dispatch_snapshot
-                stock, dispatch = sales_dispatch_snapshot(warehouse)
+                stock, dispatch, _ = sales_dispatch_snapshot(warehouse)
                 warehouse_cache[warehouse.id] = (stock, dispatch, get_committed_quantities(warehouse.id))
             stock, dispatch, committed = warehouse_cache[warehouse.id]
             draft = find_pending_sales_outbound_by_source_line(order)

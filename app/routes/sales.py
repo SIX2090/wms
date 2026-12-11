@@ -25,7 +25,7 @@ from services.warehouse_identity import warehouse_id_or_legacy_text
 from services.reconciliation_reports import sales_statement_currency
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 
 from flask import flash, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import login_required
@@ -116,7 +116,7 @@ def _sales_push_shortages(warehouse, qty_by_material_id, *, order_id, dispatch=N
     if not warehouse or not qty_by_material_id:
         return []
     if dispatch is None:
-        _, dispatch = sales_dispatch_snapshot(warehouse)
+        _, dispatch, _ = sales_dispatch_snapshot(warehouse)
     materials = Material.query.filter(Material.id.in_(list(qty_by_material_id.keys()))).all()
     name_by_id = {m.id: (m.name or m.code) for m in materials}
     shortages = []
@@ -162,23 +162,25 @@ def _sales_shortage_rows(order, cache):
     warehouse, _ = validate_sales_warehouse(order.warehouse, order.warehouse_id)
     key = ('dispatch', warehouse.id)
     if key not in cache:
-        _, cache[key] = sales_dispatch_snapshot(warehouse, stock=stock)
-    available_by_material = {}
+        cache[key] = sales_dispatch_snapshot(warehouse, stock=stock)
+    _, dispatch, ahead = cache[key]
+    earlier_lines = defaultdict(float)
     rows = []
     for item in sorted(order.items, key=lambda line: line.id):
         remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
         if remaining <= 0:
             continue
         material_id = item.material_id
-        available = available_by_material.get(material_id, cache[key].get((order.id, material_id), 0))
-        available_by_material[material_id] = max(0, round_to_2_decimals(available - remaining))
+        order_material = order.id, material_id
+        available = max(0, round_to_2_decimals(dispatch.get(order_material, 0) - earlier_lines[material_id]))
+        earlier_lines[material_id] += remaining
         if remaining > available:
             physical = round_to_2_decimals(stock.get(material_id, 0))
             rows.append({
                 'order': order, 'item': item, 'remaining': remaining, 'stock': physical,
                 'available': available,
                 'is_cumulative_shortage': physical >= remaining,
-                'cumulative_demand': round_to_2_decimals(physical - available + remaining),
+                'cumulative_demand': round_to_2_decimals(ahead.get(order_material, 0) + earlier_lines[material_id]),
                 'shortage_qty': round_to_2_decimals(remaining - available),
             })
     return rows
@@ -652,7 +654,7 @@ def register_sales_routes(app):
         for item, order, quantity in conversions:
             quantities = push_by_order.setdefault(order.id, {})
             quantities[item.material_id] = round_to_2_decimals(quantities.get(item.material_id, 0) + quantity)
-        _, dispatch = sales_dispatch_snapshot(warehouse)
+        _, dispatch, _ = sales_dispatch_snapshot(warehouse)
         push_shortages = [
             shortage for order_id, quantities in push_by_order.items()
             for shortage in _sales_push_shortages(warehouse, quantities, order_id=order_id, dispatch=dispatch)

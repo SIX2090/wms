@@ -252,8 +252,8 @@ def test_t10_push_blocked_on_shortage():
     with app_module.app.app_context():
         _reset_db()
         seed = _seed_base()
+        _make_order(seed["material"], seed["wh_a"], 80, "confirmed")  # 缺交期时，先登记的订单优先
         order = _confirmed_order_with_stock(seed, seed["wh_a"], 30, stock=100)
-        _make_order(seed["material"], seed["wh_a"], 80, "confirmed")  # 他人占用 80
         order_id = order.id
     client = _make_client()
     resp = client.post(f"/sales/{order_id}/create_outbound", json={})

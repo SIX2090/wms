@@ -123,6 +123,18 @@ def test_sales_dispatch_snapshot(menu_documents):
         assert w.db.session.get(w.OutOrder, later.json["id"]).status == "pending"
 
 
+def test_sales_cumulative_shortage_includes_unfilled_earlier_demand(menu_documents):
+    clients, ids = menu_documents
+    with w.app.app_context():
+        warehouse_stock(ids, 10)
+        seed_order(ids, "AUD-EARLY", 12, 10, "CNY", 1)
+        seed_order(ids, "AUD-LATER", 8, 10, "CNY", 8)
+        w.db.session.commit()
+    dashboard = BeautifulSoup(clients("warehouse").get("/sales/dashboard").get_data(as_text=True), "html.parser")
+    later_row = dashboard.find("a", string="AUD-LATER").find_parent("tr")
+    assert "叠加缺货 累计20.0" in later_row.get_text(" ", strip=True)
+
+
 def test_manual_sales_requires_customer_before_saving_or_posting(menu_documents):
     clients, ids = menu_documents
     warehouse_id = ids["warehouses"][0]
@@ -174,7 +186,7 @@ def test_sale_detail_hides_money_and_copy_keeps_original_price(menu_documents):
     price = page.select_one('td[data-column-key="price"]')
     assert not price.get_text(strip=True) and not price.has_attr("data-value")
     assert "347.89" not in response.get_data(as_text=True) and "695.78" not in response.get_data(as_text=True)
-    assert "quantity_only=1" in response.get_data(as_text=True)
+    assert page.select_one("#itemTable")["data-quantity-only"] == "1"
     lookup = client.get("/api/material/search", query_string={"kw": "MENU-M", "quantity_only": "1"})
     assert lookup.status_code == 200 and lookup.json["data"]
     assert all("price" not in row for row in lookup.json["data"])

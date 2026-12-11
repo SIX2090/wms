@@ -14,9 +14,10 @@ from tests.test_browser_audit_20261029_repairs import Elements, audit_case  # no
 @pytest.mark.parametrize('picker', [None, '陈 & 刘'])
 def test_quantity_edit_preserves_picker(audit_case, business_type, picker):
     client, ids = audit_case
+    customer = '合成销售客户' if business_type == '销售出库' else None
     with w.app.app_context():
         order = w.OutOrder(order_no='AUD-OPTIONAL-PICKER', business_type=business_type,
-                           warehouse='验收甲仓', picker=picker, status='pending')
+                           warehouse='验收甲仓', picker=picker, customer=customer, status='pending')
         order.items.append(w.OutOrderItem(material_id=ids['material'], quantity=1, price=3, amount=3))
         w.db.session.add(order)
         w.set_system_setting('sales_outbound_requires_order', '0')
@@ -34,6 +35,7 @@ def test_quantity_edit_preserves_picker(audit_case, business_type, picker):
         'order_id': order_id,
         'date': date.today().isoformat(),
         'business_type': business_type,
+        'customer': customer,
         'warehouse_id': ids['first'],
         'picker': actual_picker,
         'items': [{'code': 'M29', 'quantity': 2, 'price': 3}],

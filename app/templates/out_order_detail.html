@@ -383,7 +383,7 @@
             {% endif %}
         </div>
         <div class="table-responsive" data-quantity-summary="itemTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field">
-            <table class="table order-table mb-0" id="itemTable" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}>
+            <table class="table order-table mb-0" id="itemTable" data-quantity-only="{{ '1' if hide_sale_detail_price else '0' }}" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}>
                 <thead>
                     <tr>
                         <th width="50" class="text-center resizable-th" data-col="seq" data-column-key="row_no" data-default-label="序">序</th>
@@ -1078,7 +1078,8 @@ function lookupAddMaterial() {
         return;
     }
 
-    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}){% if hide_sale_detail_price %} + '&quantity_only=1'{% endif %})
+    const quantityOnly = document.getElementById?.('itemTable')?.dataset?.quantityOnly === '1' ? '&quantity_only=1' : '';
+    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}) + quantityOnly)
         .then(function(res) {
             if (!current()) return;
             if (!res || res.status !== 'success' || !Array.isArray(res.data) ||

@@ -145,7 +145,7 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
 
 
 def sales_dispatch_snapshot(warehouse, *, stock=None):
-    """按已选单据草稿和交期计算同一仓的发货余量。"""
+    """按草稿和交期返回本仓现存、各单可用量和该单之前的占用需求。"""
     from app import get_warehouse_stock_quantities
 
     if stock is None:
@@ -172,13 +172,15 @@ def sales_dispatch_snapshot(warehouse, *, stock=None):
     for (_, material_id), quantity in held.items():
         reserved[material_id] += quantity
     available = {}
+    ahead = {}
     for order_id, material_id, quantity in demands:
         own_held = held.get((order_id, material_id), 0)
+        ahead[order_id, material_id] = reserved[material_id] - own_held
         remaining_stock = max(0, stock.get(material_id, 0) - reserved[material_id])
         available[order_id, material_id] = round_to_2_decimals(
             min(max(0, stock.get(material_id, 0)), own_held + remaining_stock))
         reserved[material_id] += max(0, quantity - own_held)
-    return stock, available
+    return stock, available, ahead
 
 
 def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=None, committed=None, dispatch=None):
@@ -193,7 +195,7 @@ def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=N
             and (order.warehouse_id == warehouse.id or
                  (not order.warehouse_id and (order.warehouse or '').strip() in warehouse_aliases(warehouse))))
     if active and dispatch is None:
-        _, dispatch = sales_dispatch_snapshot(warehouse, stock=stock)
+        _, dispatch, _ = sales_dispatch_snapshot(warehouse, stock=stock)
     result = {}
     for material_id in material_ids:
         physical = round_to_2_decimals(stock.get(material_id, 0))

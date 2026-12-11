@@ -83,7 +83,7 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
     order = SimpleNamespace(id=7, status='pending', business_type=business, items=[item], contract_no='HEAD', project_name='表头工程')
     env = Environment(autoescape=True)
     context = dict(order=order, warehouse_stock={11: 99}, purchase_order_execution={},
-                   push_source=None, url_for=lambda *a, **kw: '/fixture')
+                   push_source=None, price_dimension_enabled=True, url_for=lambda *a, **kw: '/fixture')
     table = render_detail_table(env, source, **context)
     functions = '\n'.join(function(source, name) for name in [
         'addInlineMaterialRow', 'copyDetailMaterialRow', 'calcInlineRowAmount',
