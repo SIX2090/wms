@@ -215,9 +215,6 @@
                 {% endif %}
                 {% endif %}
                 {% endif %}
-                {% if is_issue and not can_edit_out %}
-                <span class="text-muted small">当前账号可查看领料单，更正请联系仓管。</span>
-                {% endif %}
                 {{ document_print_menu('out_order', order.id) }}
                 {% if equipment_order and box_numbers %}
                 <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('print_out_order', id=order.id, format='html', show_box=0) }}">送货单（隐藏箱号）</a>
@@ -1339,29 +1336,16 @@ function completeOrder(id, force) {
             if (force) {
                 url += '?force=true';
             }
-            return WMS.api.postRaw(url, {}, { handlesErrors: true })
+            return WMS.api.postRaw(url, {})
             .then(function(res) {
                 if (res.status === 'warning') {
                     showAnomalyWarning(res.anomalies, id);
                 } else if (res.status === 'success') {
                     _showToast(res.msg || '出库完成', 'success');
                     setTimeout(function() { location.reload(); }, 600);
-                } else if (res.code === 'DOCUMENT_STATE_CHANGED') {
-                    location.reload();
-                    return { keepLocked: true };
                 } else {
                     _showToast(res.msg || '操作失败', 'danger');
                 }
-            }).catch(function(error) {
-                if (error.code === 'DOCUMENT_EDIT_CONFLICT' || error.code === 'DOCUMENT_STATE_CHANGED') {
-                    location.reload();
-                    return { keepLocked: true };
-                }
-                if (!error.status || error.status >= 500 || error.status === 408) {
-                    showDocumentCompletionIssue('/out_order/' + id, error);
-                    return { keepLocked: true };
-                }
-                throw error;
             });
         });
     });
@@ -1382,8 +1366,6 @@ function showAnomalyWarning(anomalies, orderId) {
         }
         html += '</div></div>';
         li.innerHTML = html;
-        var existing = documentDuplicateLink('/out_order', a);
-        if (existing) li.appendChild(existing);
         list.appendChild(li);
     });
     modal.dataset.orderId = orderId;

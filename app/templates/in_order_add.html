@@ -68,15 +68,15 @@
 </div>
 
 {% if not can_create_in %}
-<p class="alert alert-info">当前账号只能查看入库单，录入或保存请联系仓管。</p>
+<p class="alert alert-info">当前账号可查看入库单，无法录入或保存。</p>
 {% endif %}
 <div class="card">
     <div class="card-body">
         <form id="addForm">
             {% if not can_create_in %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" data-draft-ignore="1" name="order_id" value="{{ order_id or '' }}">
-            <input type="hidden" data-draft-ignore="1" name="order_no" value="{{ order_no }}">
+            <input type="hidden" name="order_id" value="{{ order_id or '' }}">
+            <input type="hidden" name="order_no" value="{{ order_no }}">
             <input type="hidden" name="business_type" value="{{ business_type or ('产品入库' if is_product_in else '采购入库') }}">
             <input type="hidden" name="purpose" value="{{ default_purpose or '' }}">
             
@@ -591,8 +591,6 @@
                 readonly: !!document.querySelector('#addForm fieldset[disabled]'),
                 createRow: typeof addNewRow === 'function' ? addNewRow : undefined,
                 renumberRows: typeof renumberRows === 'function' ? renumberRows : undefined,
-                captureRowMeta: captureReceiptRowMeta,
-                restoreRowMeta: restoreReceiptRowMeta,
                 recalcRow: function(row) { if (typeof calcAmount === 'function') calcAmount(row); },
                 recalcTotal: function() { if (typeof calcTotal === 'function') calcTotal(); },
                 restoreMaterialCode: function(row, code) {

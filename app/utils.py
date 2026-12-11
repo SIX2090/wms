@@ -955,10 +955,6 @@ def require_role(*roles):
     def deny(msg):
         if wants_json_response():
             return jsonify({'status': 'error', 'msg': msg}), 403
-        if (request.method == 'GET' and request.endpoint == 'in_order_add_page'
-                and request.path == '/in_order/add' and current_user.role == 'purchase'):
-            from flask import render_template
-            return render_template('purchase_in_order_access_denied.html'), 403
         flash(msg, 'danger')
         return redirect(url_for('index'))
 

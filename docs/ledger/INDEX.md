@@ -324,8 +324,6 @@
 | MOB-SCANNER-FULLSCREEN-20261116-001 | ai | records-2026-11.md |
 | CI-ANDROID-REUSE-FIX-20261116-001 | ai | records-2026-11.md |
 | AI-SALES-AUDIT-FIX-20261202-001 | ai | records-2026-12.md |
-| AI-BROWSER-AUDIT-FIX-20261211-001 | ai | records-2026-12.md |
-| AI-BROWSER-AUDIT-FIX-20261211-002 | ai | records-2026-12.md |
 | AI-SALES-F01-FIX-01 | ai | records-unknown.md |
 | SM-P6-FIX-01 | ai | records-unknown.md |
 | AI-SALES-F01-FIX-02 | ai | records-unknown.md |
@@ -1185,7 +1183,6 @@
 | BUG-2026-12-11-010 | bugs | entries-2026-12.md |
 | BUG-2026-12-11-011 | bugs | entries-2026-12.md |
 | BUG-2026-12-11-012 | bugs | entries-2026-12.md |
-| BUG-2026-12-11-013 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

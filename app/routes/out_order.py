@@ -34,8 +34,6 @@ from flask_login import login_required
 
 from db import db
 from services.document_detail import document_list_return, get_out_order_box_numbers
-from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
-from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import get_default_print_template, print_token_or_login_required, require_role
@@ -961,13 +959,6 @@ def register_out_order_routes(app):
                              } for item in order.items] if order else [],
                              today=date.today())
 
-    @app.route('/out_order/save-result')
-    @require_role('warehouse', 'production')
-    @login_required
-    def out_order_save_result():
-        from app import OutOrder
-        return web_document_save_result('add_out_order', OutOrder)
-
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order/add', methods=['POST'])
     @require_role('warehouse', 'production')
@@ -1408,15 +1399,6 @@ def register_out_order_routes(app):
                 if not valid:
                     db.session.rollback()
                     return api_error(message)
-            if not order_id and business_type == '领料单':
-                db.session.flush()
-                db.session.expire(order, ['items'])
-                duplicates = new_document_duplicate_warnings(order, OutOrder)
-                if duplicates and not duplicate_warnings_confirmed(duplicates, data):
-                    db.session.rollback()
-                    return jsonify(status='warning', code='DUPLICATE_DOCUMENT',
-                                   msg='发现内容相同的单据，请先核对', anomalies=duplicates)
-
             try:
                 db.session.flush()
                 result = {
@@ -1774,7 +1756,7 @@ def register_out_order_routes(app):
         from sqlalchemy.orm import selectinload
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
-            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该领料单已提交，不能重复操作'), 400
+            return api_error('该领料单已提交，不能重复操作')
         if is_future_date(order.date):
             return jsonify({'status': 'error', 'msg': '出库日期不能晚于今天，请先修改单据日期'}), 400
         if not order.items:
@@ -1793,21 +1775,21 @@ def register_out_order_routes(app):
 
         # 异常检测（force=true时跳过）
         force_submit = request.args.get('force', '').lower() in ('true', '1', 'yes')
+        if not force_submit:
+            anomalies = _check_out_order_anomalies(order)
+            if anomalies:
+                return jsonify({
+                    'status': 'warning',
+                    'msg': '检测到异常，请确认是否继续提交',
+                    'anomalies': anomalies
+                })
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
             locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending', selectinload(OutOrder.items))
             if not ok:
-                return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该领料单已提交，不能重复操作'), 400
+                return api_error('该领料单已提交，不能重复操作')
             order = locked
-            if not force_submit:
-                anomalies = _check_out_order_anomalies(order)
-                payload = request.get_json(silent=True)
-                force_submit = duplicate_warnings_confirmed(anomalies, payload if isinstance(payload, dict) else {})
-                if anomalies and not force_submit:
-                    db.session.rollback()
-                    return jsonify(status='warning', msg='检测到异常，请确认是否继续提交',
-                                   anomalies=anomalies, order_status='pending')
             audit_checkpoint = stock_document_audit_checkpoint(order)
             if not order.items:
                 db.session.rollback()

@@ -28405,7 +28405,7 @@ def _apply_header_or_item_contract_filters(query, header_model, item_model, orde
 
 def _check_in_order_anomalies(order):
     """同日同往来方，表头关键字段及全部明细一致才提醒（R2-ISSUE-006）。"""
-    from services.document_duplicate import documents_match_for_duplicate_warning, duplicate_order_warning, is_within_duplicate_check_window
+    from services.document_duplicate import documents_match_for_duplicate_warning, format_duplicate_order_warning_msg, is_within_duplicate_check_window
 
     anomalies = []
     if not order.items:
@@ -28429,7 +28429,12 @@ def _check_in_order_anomalies(order):
             )
             for to in today_orders:
                 if documents_match_for_duplicate_warning(order, to):
-                    anomalies.append(duplicate_order_warning(order, to))
+                    anomalies.append({
+                        'type': 'duplicate_order',
+                        'material': '（整单）',
+                        'existing_order': to.order_no,
+                        'msg': format_duplicate_order_warning_msg(order, to, today)
+                    })
 
     return anomalies
 
@@ -29920,7 +29925,7 @@ def _apply_scan_to_batch(batch, check_scan, warehouse_stock_map, operator_id=Non
 
 def _check_out_order_anomalies(order):
     """同日同往来方，表头关键字段及全部明细一致才提醒（R2-ISSUE-006）。"""
-    from services.document_duplicate import documents_match_for_duplicate_warning, duplicate_order_warning, is_within_duplicate_check_window
+    from services.document_duplicate import documents_match_for_duplicate_warning, format_duplicate_order_warning_msg, is_within_duplicate_check_window
 
     anomalies = []
     if not order.items:
@@ -29950,7 +29955,12 @@ def _check_out_order_anomalies(order):
             today_orders = today_orders.all()
             for to in today_orders:
                 if documents_match_for_duplicate_warning(order, to):
-                    anomalies.append(duplicate_order_warning(order, to))
+                    anomalies.append({
+                        'type': 'duplicate_order',
+                        'material': '（整单）',
+                        'existing_order': to.order_no,
+                        'msg': format_duplicate_order_warning_msg(order, to, today)
+                    })
 
     return anomalies
 

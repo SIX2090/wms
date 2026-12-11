@@ -131,12 +131,12 @@
                         return;
                     }
                     // F2.14 全局错误兜底：5xx/网关错误统一提示，避免模板 .then 无 .catch 时静默失败
-                    if (resp && resp.status >= 500 && !init.wmsHandlesErrors) {
+                    if (resp && resp.status >= 500) {
                         wmsGlobalErrorToast('服务器错误（HTTP ' + resp.status + '），操作可能未生效，请稍后重试');
                     }
                 }).catch(function(error) {
                     // 主动取消由调用方恢复界面，不是网络故障；仍保留原拒绝给调用方。
-                    if (init.wmsHandlesErrors || (error && error.name === 'AbortError')) return;
+                    if (error && error.name === 'AbortError') return;
                     // F2.14 网络错误（fetch 拒绝）同样提示，避免静默失败
                     wmsGlobalErrorToast('网络请求失败，请检查网络后重试');
                 });

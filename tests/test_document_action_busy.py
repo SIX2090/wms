@@ -44,7 +44,7 @@ def test_completion_busy_state(page, name, scenario):
         supports_force=page in ['in_order_detail', 'out_order_detail'], adjustment=page == 'adjustment_add')
     script = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
-const p=JSON.parse(process.argv[1]);let requests=[],releases=[],confirms=0,errors=[],timers=[],issues=[];
+const p=JSON.parse(process.argv[1]);let requests=[],releases=[],confirms=0,errors=[],timers=[];
 const button=(disabled=false)=>({disabled,attrs:{},getAttribute(k){return this.attrs[k]??null;},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}});
 const buttons=[button(),button(),button(true)];
 const fields={date:{value:'2026-10-21'},warehouse_id:{value:'2',selectedOptions:[{textContent:'W'}]},order_id:{value:''},
@@ -60,7 +60,7 @@ const ctx={document,Promise,confirm,showConfirm:()=>Promise.resolve(confirm()),_
   showToast:(msg)=>errors.push(msg),_showToast:(msg)=>errors.push(msg),alert:()=>{},
   csrfFetch:url=>request(url,false),fetch:url=>request(url,false),
   $:{post:(url,callback)=>request(url,true).then(callback)},
-  setTimeout:(fn,delay)=>{if(p.detail)timers.push({fn,delay});},location:{reload:()=>{}},showAnomalyWarning:()=>{},showDocumentCompletionIssue:(url,result)=>issues.push({url,result}),readonly:false,
+  setTimeout:(fn,delay)=>{if(p.detail)timers.push({fn,delay});},location:{reload:()=>{}},showAnomalyWarning:()=>{},readonly:false,
   collectItems:()=>({invalidRows:[],items:[{material_id:1,quantity:2}]})};
 ctx.window=ctx;ctx.WMS={api:{postRaw:url=>request(url,true)}};
 vm.createContext(ctx);if(p.helper)vm.runInContext(p.helper,ctx);if(p.page_helpers)vm.runInContext(p.page_helpers,ctx);if(p.submit)vm.runInContext(p.submit,ctx);vm.runInContext(p.function,ctx);
@@ -74,15 +74,6 @@ async function driveDetailNavigation(){if(!p.detail||p.scenario!=='pending')retu
     assert.equal(confirms,1,'do not queue another confirmation');
     assert.equal(buttons[0].disabled,true);assert.equal(buttons[0].getAttribute('aria-busy'),'true');
     releases[0]();await driveDetailNavigation();await Promise.all([first,second]);await flush();
-  }
-  if(p.scenario==='failure' && p.supports_force) {
-    assert.equal(buttons[0].disabled,true);
-    assert.equal(buttons[1].disabled,true);
-    assert.equal(issues.length,1);
-    assert(issues[0].url.endsWith('/7'));
-    assert.equal(issues[0].result.message,'offline');
-    assert.equal(errors.length,0);
-    return;
   }
   assert.equal(buttons[0].disabled,false);assert.equal(buttons[1].disabled,false);
   assert.equal(buttons[2].disabled,true,'keep pre-existing disabled state');

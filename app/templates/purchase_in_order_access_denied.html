@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block title %}采购入库操作说明{% endblock %}
-{% block content %}
-<div class="alert alert-info" role="status">
-    当前采购账号无法录入采购入库，可查看采购订单，收货入库请交由仓管办理。
-    <a class="alert-link" href="{{ url_for('purchase_order_list') }}">查看采购订单</a>
-</div>
-{% endblock %}
