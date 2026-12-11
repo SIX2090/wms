@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}业务流程{% endblock %}
+{% block content %}
+{% set diagram_url = url_for('static', filename='img/sales-delivery-workflow.png') %}
+<section class="mx-auto" style="max-width: 72rem;">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+        <h1 class="h4 mb-0">报价、送货与退货工作流程</h1>
+        <a class="btn btn-sm btn-outline-primary" href="{{ diagram_url }}" target="_blank" rel="noopener">查看原图</a>
+    </div>
+    <img class="img-fluid d-block mx-auto rounded" src="{{ diagram_url }}" width="1680" height="2390"
+         alt="非标工程流程。销售报价和订单确认后，按工程 BOM 办理请购和生产。产品入库后按原销售订单逐台发货，分批续办。退货关联原出库明细，按需单独补发。">
+</section>
+{% endblock %}

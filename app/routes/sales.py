@@ -206,6 +206,11 @@ def register_sales_routes(app):
 
     register_sales_fulfillment_routes(app)
 
+    @app.route('/workflow/sales-to-delivery')
+    @login_required
+    def sales_delivery_workflow():
+        return render_template('sales_delivery_workflow.html')
+
     @app.route('/sales/download_template')
     @require_role('warehouse', 'sales')
     @login_required

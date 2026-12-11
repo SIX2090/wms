@@ -178,6 +178,34 @@ def test_authorized_roles_have_working_business_menu_entries(menu_documents,role
     assert primary.select_one(f'a[href="{path}"]')
     assert c.get(path).status_code==200
 
+@pytest.mark.parametrize('role',['sales','purchase','production','warehouse','viewer'])
+def test_sales_delivery_workflow_is_available_from_the_business_menu(menu_documents,role):
+    clients,_=menu_documents
+    client=clients(role)
+    path='/workflow/sales-to-delivery'
+    desktop=soup(client.get('/'))
+    assert desktop.select_one(f'#appSidebar .module-nav a[href="{path}"]').get_text(strip=True)=='业务流程'
+    mobile=soup(client.get('/mobile'))
+    mobile_link=mobile.select_one(f'a[href="{path}?mobile=1"]')
+    assert mobile_link is not None
+    for link in (path,mobile_link['href']):
+        page=soup(client.get(link))
+        assert page.h1.get_text(strip=True)=='报价、送货与退货工作流程'
+        image=page.select_one('img[src$="/sales-delivery-workflow.png"]')
+        assert image is not None
+        assert page.select_one(f'a[href="{image["src"]}"]').get_text(strip=True)=='查看原图'
+    with client.get(image['src']) as asset:
+        assert asset.status_code==200
+        assert asset.mimetype=='image/png'
+        assert asset.data.startswith(b'\x89PNG\r\n\x1a\n')
+
+
+def test_sales_delivery_workflow_requires_login():
+    response=w.app.test_client().get('/workflow/sales-to-delivery')
+    assert response.status_code==302
+    assert urlsplit(response.headers['Location']).path=='/login'
+
+
 @pytest.mark.parametrize('role',['purchase','sales'])
 def test_role_menus_do_not_expose_warehouse_only_creation(menu_documents,role):
     clients,_=menu_documents;page=soup(clients(role).get('/'))

@@ -437,6 +437,13 @@
                     <i class="bi bi-speedometer2"></i> 首页
                 </a>
             </li>
+            {% if current_user.is_authenticated %}
+            <li class="nav-item">
+                <a class="nav-link" href="{{ url_for('sales_delivery_workflow') }}">
+                    <i class="bi bi-diagram-3" aria-hidden="true"></i> 业务流程
+                </a>
+            </li>
+            {% endif %}
             {# BUG-F02-06 修复：所有登录用户都能进"我的资料" #}
             <li class="nav-item">
                 <a class="nav-link" href="/profile/edit">
