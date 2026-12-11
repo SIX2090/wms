@@ -2213,7 +2213,8 @@ def register_sales_routes(app):
             template_path, template_name = resolve_sales_report_print_template(data['target_code'])
             context.update(title=data['title'], total=len(data['rows']), template_name=template_name, print_scope=data['print_scope'],
                 sheets=build_report_print_preview(data['title'], data['columns'], data['rows'],
-                    template_path=template_path, include_prices=include_prices))
+                    template_path=template_path, include_prices=include_prices,
+                    report_type='sales_execution' if report_kind == 'execution' else None))
         except ValueError as exc:
             context['error'] = str(exc)
             return render_template('report_print_preview.html', **context), 400
@@ -2237,7 +2238,8 @@ def register_sales_routes(app):
             data = collect_sales_report_print(report_kind)
             template_path, template_name = resolve_sales_report_print_template(data['target_code'])
             output = render_sales_report_excel(data['title'], data['columns'], data['rows'], template_path,
-                print_scope=data['print_scope'], include_prices=include_prices)
+                print_scope=data['print_scope'], include_prices=include_prices,
+                report_type='sales_execution' if report_kind == 'execution' else None)
         except ValueError as exc:
             return jsonify(status='error', msg=str(exc)), 400
         except Exception:

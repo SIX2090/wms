@@ -247,9 +247,11 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
             (f for f in ('amount', 'net_amount', 'stock_value', 'return_amount') if any(col['field'] == f for col in columns)),
             None,
         )
+        from services.reconciliation_reports import report_print_amount
+
         order = SimpleNamespace(title=title, operator=SimpleNamespace(username=''),
-            total_amount=(sum(float(row.get(amount_field) or 0) for row in rows)
-                          if include_prices and amount_field else ''))
+            total_amount=report_print_amount(rows, amount_field if include_prices else None,
+                by_currency=report_type in ('customer_reconciliation', 'sales_execution')))
         items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in rows]
         from doc_print_excel import _report_print_quantity
         total_qty = (

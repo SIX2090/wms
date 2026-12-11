@@ -1,11 +1,13 @@
 """Sales audit regressions using app report functions with synthetic in-memory models."""
 import ast
+import io
+import re
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from flask import Flask, g, url_for
+from flask import Flask, g, send_file, url_for
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -34,11 +36,18 @@ def sales_audit_component():
         '_scope_statement_query', '_append_customer_statement_row', '_customer_statement_rows',
         '_build_customer_reconciliation_report', '_sales_returned_quantity_by_source_item',
         'sales_return_remaining_check', '_build_return_quality_analysis_report', '_safe_float', '_hide_report_prices',
+        '_build_report_excel_download', '_iter_report_export_batches', '_report_export_truncation',
+        '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
     nodes = [node for node in ast.parse(source.read_text(encoding='utf-8-sig')).body
              if isinstance(node, ast.FunctionDef) and node.name in names]
     scope = dict(globals(), app=app, REPORT_ROW_LIMIT=50000)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
+    scope.update(
+        SQL_PAGED_REPORT_BUILDERS={}, _OUT_DETAIL_REPORT_TYPES=(),
+        REPORT_BUILDERS={'customer_reconciliation': scope['_build_customer_reconciliation_report']},
+        _get_report_definition=lambda *_: {'title': '客户对账'},
+    )
     with app.test_request_context():
         assert db.engine.url.database == ':memory:'
         db.create_all()
@@ -79,9 +88,14 @@ def _return(identity, amount, *, shipment_id=2, customer_id=1, status='completed
     return order
 
 
-def test_completed_header_only_return_blocks_shipment_and_completion(sales_audit_component):
+@pytest.mark.parametrize('number_only', [False, True])
+def test_completed_header_only_return_blocks_shipment_and_completion(sales_audit_component, number_only):
     scope = sales_audit_component
     old = _return(1, 10, shipment_id=None)
+    if number_only:
+        old.source_sales_order_id = None
+        old.source_sales_order_no = 'SO-A'
+        db.session.commit()
     draft = _return(2, 1, status='pending')
     for check in (check_shipment_return, lambda order: scope['sales_return_remaining_check'](order, require_shipment=True)):
         accepted, reason = check(draft)
@@ -171,7 +185,11 @@ def test_return_quality_conflict_is_pending_for_both_parties(sales_audit_compone
     assert not quality({'warehouse_id': 2, 'customer_id': 2, 'return_direction': 'sales'})[1]
 
 
-def test_scope_statement_return_customer(sales_audit_component):
+def test_scope_statement_return_customer(sales_audit_component, tmp_path):
+    from openpyxl import Workbook, load_workbook
+    from doc_print_excel import render_report_excel_print
+    from services.report_print_preview import build_report_print_preview
+
     statement = sales_audit_component['_customer_statement_rows']
     returned = _return(1, 2)
     many = InOrder(order_no='OLDER', warehouse='B仓', date=date(2026, 11, 30), customer_id=2,
@@ -186,6 +204,25 @@ def test_scope_statement_return_customer(sales_audit_component):
     row, = statement({'warehouse_id': 2, 'customer_id': 1})
     assert (row['order_no'], row['amount']) == (returned.order_no, -226)
     assert not getattr(g, '_report_truncated_total', 0)
+    filters = {'warehouse_id': 2, 'customer_id': 1}
+    kind = 'customer_reconciliation'
+    response = sales_audit_component['_build_report_excel_download'](kind, filters)
+    response.direct_passthrough = False
+    values = list(load_workbook(io.BytesIO(response.get_data())).active.values)
+    titles, detail = values
+    assert detail[titles.index('出库/退货单号')] == returned.order_no and -226 in detail
+
+    columns, export_rows, truncated, raw_total = sales_audit_component['_collect_report_export_rows'](kind, filters)
+    assert not truncated and raw_total == 1
+    workbook = Workbook()
+    workbook.active['A1'] = '{item.order_no}'
+    workbook.active['B1'] = '{item.amount}'
+    path = tmp_path / 'statement.xlsx'
+    workbook.save(path)
+    printed, _, _ = render_report_excel_print(kind, '客户对账', columns, export_rows, resolved_layout=(None, path))
+    assert tuple(load_workbook(printed).active.values) == ((returned.order_no, -226),)
+    preview = build_report_print_preview('客户对账', columns, export_rows, path, report_type=kind)
+    assert returned.order_no in str(preview) and '-226' in str(preview)
 
 
 def test_sales_statement_currency():
@@ -223,3 +260,32 @@ def test_sales_return_report_rows(sales_audit_component):
     assert [(item.id, sale.id, party.id, currency, pending) for item, sale, party, currency, pending in recorded] == [
         (1, 1, 1, 'CNY', False), (2, 1, 1, 'CNY', True),
     ]
+
+
+
+def test_report_print_amount(tmp_path):
+    from openpyxl import Workbook, load_workbook
+    from doc_print_excel import render_report_excel_print
+    from services.report_print_preview import build_report_print_preview
+    from services.sales_report_print import render_sales_report_excel
+
+    template = Workbook()
+    template.active['A1'] = '{total_amount}'
+    template.active['A2'] = '{item.amount}'
+    template.active['B2'] = '{item.currency}'
+    path = tmp_path / 'currency.xlsx'
+    template.save(path)
+    rows = [{'amount': 1130, 'currency': 'CNY'}, {'amount': 100, 'currency': 'USD'},
+            {'amount': 99, 'currency': ' '}]
+    columns = [{'field': 'amount', 'title': '金额', 'type': 'money'}, {'field': 'currency', 'title': '币别'}]
+    expected = 'CNY 1,130.00 / USD 100.00 / 币别待核 1 行'
+    report, _, _ = render_report_excel_print('customer_reconciliation', '对账', columns, rows,
+                                             resolved_layout=(None, path))
+    assert load_workbook(report).active['A1'].value == expected
+    report = render_sales_report_excel('执行', columns, rows, path, report_type='sales_execution')
+    assert load_workbook(report).active['A1'].value == expected
+    for kind in ('customer_reconciliation', 'sales_execution'):
+        preview = build_report_print_preview('检查', columns, rows, path, report_type=kind)
+        assert expected in str(preview)
+        preview = build_report_print_preview('检查', columns, rows, path, report_type=kind, include_prices=False)
+        assert expected not in str(preview) and '1,130' not in str(preview)

@@ -1381,6 +1381,8 @@ def collect_sales_report_print(report_kind):
                 f"待发 {total['remaining_amount']:.2f} / 实退 {total['returned_amount']:.2f} / 净发 {total['net_shipped_amount']:.2f}"
                 for total in context['currency_totals']
             )
+    if context.get('return_review_count'):
+        scope_parts.append(f"销售退货待核 {context['return_review_count']} 行")
     if report_kind == 'outflow':
         scope_parts.append(f"同期退货量 {context['return_quantity']:g}，净出库量 {context['net_quantity']:g}")
         if price_dimension_enabled():
@@ -1414,7 +1416,8 @@ def resolve_sales_report_print_template(target_code):
     return None, '系统内置模板'
 
 
-def render_sales_report_excel(title, columns, rows, template_path=None, print_scope='', include_prices=True):
+def render_sales_report_excel(title, columns, rows, template_path=None, print_scope='', include_prices=True,
+                              *, report_type=None):
     """Fill the chosen workbook in memory; never register or save templates during GET."""
     from openpyxl import load_workbook
     from doc_print_excel import generate_report_builtin_template
@@ -1446,15 +1449,16 @@ def render_sales_report_excel(title, columns, rows, template_path=None, print_sc
     try:
         if len(workbook.worksheets) > 10:
             raise ValueError('模板工作表过多，请精简模板')
-        from decimal import Decimal, ROUND_HALF_UP
-        order = SimpleNamespace(
-            title=title,
-            operator=SimpleNamespace(username=''),
-            total_amount=(
-                float(sum((Decimal(str(row.get('amount') or 0)) for row in visible_rows), Decimal('0')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
-                if include_prices else ''
-            ),
-        )
+        from services.reconciliation_reports import report_print_amount
+
+        total_amount = ''
+        if include_prices:
+            if report_type == 'sales_execution':
+                total_amount = report_print_amount(visible_rows, 'amount', by_currency=True)
+            else:
+                amount = sum((Decimal(str(row.get('amount') or 0)) for row in visible_rows), Decimal('0'))
+                total_amount = float(amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+        order = SimpleNamespace(title=title, operator=SimpleNamespace(username=''), total_amount=total_amount)
         items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in visible_rows]
         for sheet in workbook.worksheets:
             if (sheet.max_row + max(0, len(items) - 1)) * sheet.max_column > MAX_PREVIEW_CELLS:

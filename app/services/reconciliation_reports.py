@@ -225,6 +225,28 @@ def sales_statement_currency(currency):
     return code if code in Config.SUPPORTED_CURRENCIES else ''
 
 
+def report_print_amount(rows, amount_field, *, by_currency=False):
+    """Fill amount placeholders without summing amounts in different currencies."""
+    if not amount_field:
+        return ''
+    if not by_currency:
+        return sum(float(row.get(amount_field) or 0) for row in rows)
+    totals = {}
+    unknown = 0
+    for row in rows:
+        currency = sales_statement_currency(row.get('currency'))
+        if not currency:
+            unknown += 1
+            continue
+        totals[currency] = totals.get(currency, 0.0) + _num(row.get(amount_field))
+    if len(totals) == 1 and not unknown:
+        return _round(next(iter(totals.values())), 2)
+    parts = [f'{currency} {_round(amount, 2):,.2f}' for currency, amount in sorted(totals.items())]
+    if unknown:
+        parts.append(f'币别待核 {unknown} 行')
+    return ' / '.join(parts)
+
+
 def summarize_statement_rows(rows, include_prices=True):
     """对账单汇总：数量按单位、金额按币别分项，红字退货自动冲减。"""
     units = {}

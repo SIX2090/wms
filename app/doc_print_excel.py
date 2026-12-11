@@ -1224,10 +1224,12 @@ def render_report_excel_print(report_type, title, columns, rows,
         (f for f in ('amount', 'net_amount', 'stock_value', 'return_amount') if any(col['field'] == f for col in columns)),
         None,
     )
+    from services.reconciliation_reports import report_print_amount
+
     order = SimpleNamespace(
         title=title or '报表', operator=SimpleNamespace(username=''),
-        total_amount=(sum(float(row.get(amount_field) or 0) for row in rows)
-                      if include_prices and amount_field else ''))
+        total_amount=report_print_amount(rows, amount_field if include_prices else None,
+                                         by_currency=report_type == 'customer_reconciliation'))
     wb = load_workbook(path)
     if using_builtin and report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') and title:
         wb.active['A1'] = title

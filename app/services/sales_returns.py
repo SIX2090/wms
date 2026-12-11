@@ -95,6 +95,7 @@ def scope_statement_return_customer(query, customer_id, unique_names):
     ).filter(return_sale.customer_id == customer_id, db.or_(
         return_sale.id == InOrder.source_sales_order_id,
         return_sale.id == returned_line.sales_order_id,
+        return_sale.order_no == db.func.trim(InOrder.source_sales_order_no),
     )).correlate(InOrder, InOrderItem).exists()
     shipment_candidate = db.session.query(DocumentPushLine.id).join(
         OutOrderItem, OutOrderItem.id == DocumentPushLine.source_item_id,
@@ -129,10 +130,14 @@ def statement_return_source(item, links):
     line = item.source_sales_order_item
     sale = line.sales_order if line else None
     header_sale = order.source_sales_order
+    header_number = (order.source_sales_order_no or '').strip()
+    if not header_sale and not sale and header_number:
+        header_sale = SalesOrder.query.filter_by(order_no=header_number).one_or_none()
     party = sale.customer if sale else (header_sale.customer if header_sale else None)
     reason = ''
     if (item.source_sales_order_item_id and (not sale or line.material_id != item.material_id)
-            or order.source_sales_order_id and (not sale or sale.id != order.source_sales_order_id)):
+            or order.source_sales_order_id and (not sale or sale.id != order.source_sales_order_id)
+            or header_number and (not sale or sale.order_no != header_number)):
         reason = '退货来源订单明细缺失或归属不一致'
     if len(links) > 1:
         reason = '退货关联多条原出库明细'
@@ -208,6 +213,8 @@ def unassigned_shipment_returns(shipment):
     sales_order_ids = {line.sales_order_id for line in source_lines.values() if line}
     if shipment.source_sales_order_id:
         sales_order_ids.add(shipment.source_sales_order_id)
+    order_numbers = dict(db.session.query(SalesOrder.id, SalesOrder.order_no)
+                         .filter(SalesOrder.id.in_(sales_order_ids)))
     explicit_link = DocumentPushLine.query.filter(
         DocumentPushLine.source_document_type == SHIPMENT_KIND,
         DocumentPushLine.source_document_id == shipment.id,
@@ -222,6 +229,7 @@ def unassigned_shipment_returns(shipment):
                 db.or_(explicit_link, db.and_(InOrderItem.material_id.in_(material_ids), db.or_(
                     InOrderItem.source_sales_order_item_id.in_(sales_line_ids),
                     InOrder.source_sales_order_id.in_(sales_order_ids),
+                    db.func.trim(InOrder.source_sales_order_no).in_(order_numbers.values()),
                 ))))
         .order_by(InOrder.order_no, InOrderItem.id).all())
     links_by_item = statement_return_links(historical)
@@ -243,7 +251,9 @@ def unassigned_shipment_returns(shipment):
                     if ((not item.source_sales_order_item_id or
                          (line and line.id == item.source_sales_order_item_id))
                             and (not order.source_sales_order_id or
-                                 (line and line.sales_order_id == order.source_sales_order_id))):
+                                 (line and line.sales_order_id == order.source_sales_order_id))
+                            and (not (order.source_sales_order_no or '').strip() or
+                                 (line and line.sales_order.order_no == order.source_sales_order_no.strip()))):
                         continue
         for row in rows:
             line = source_lines[row.id]
@@ -251,9 +261,11 @@ def unassigned_shipment_returns(shipment):
                            for link, _ in links)
             same_line = line and item.source_sales_order_item_id == line.id
             retained_line = item.source_sales_order_item
-            header_only = (line and order.source_sales_order_id == line.sales_order_id
-                           and (not retained_line or retained_line.material_id != item.material_id
-                                or retained_line.sales_order_id != order.source_sales_order_id))
+            header_number = (order.source_sales_order_no or '').strip()
+            header_matches = line and (order.source_sales_order_id == line.sales_order_id
+                                       or (header_number and order_numbers.get(line.sales_order_id) == header_number))
+            header_only = (header_matches and (not retained_line or retained_line.material_id != item.material_id
+                                               or retained_line.sales_order_id != line.sales_order_id))
             if explicit or (item.material_id == row.material_id and (same_line or header_only)):
                 blockers[row.id].add(order.order_no)
     return {row_id: sorted(numbers) for row_id, numbers in blockers.items()}
