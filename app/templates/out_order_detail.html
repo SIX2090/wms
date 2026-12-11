@@ -162,7 +162,7 @@
                     {% endif %}
                 </div>
             </div>
-            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
+            <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
                 {% if can_edit_out %}
                 {% if order.business_type == '销售出库' and order.status == 'completed' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_return_new', shipment_id=order.id) }}">发起销售退货</a>

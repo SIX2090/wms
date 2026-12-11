@@ -159,7 +159,7 @@
             </div>
             {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
             {% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
-            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
+            <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
                 {% if can_edit_in %}
                 {% if order.status == 'pending' %}
                 <button data-document-action="completeOrder" class="btn btn-sm btn-success" onclick="completeOrder({{ order.id }})">

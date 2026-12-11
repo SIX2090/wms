@@ -1,13 +1,13 @@
 {% macro report_toolbar(kind, export_action='', export_url='', warehouse='', scope='', download_href='#', blocked=false) %}
-<div id="reportToolbar" class="d-flex flex-wrap align-items-center gap-2 mb-3 no-print wms-responsive-actions"
+<div id="reportToolbar" class="flex-wrap align-items-center gap-2 mb-3 no-print wms-responsive-actions"
      role="toolbar" aria-label="报表工具栏" data-report-workbench
      data-report-kind="{{ kind }}" data-export-action="{{ export_action }}"
      data-export-url="{{ export_url }}" data-warehouse="{{ warehouse or '' }}">
     <button type="button" class="btn btn-outline-primary btn-sm" id="refreshReportBtn"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
     <button type="button" class="btn btn-outline-success btn-sm" id="exportReportBtn"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</button>
-    <details class="position-relative" id="reportPrintMenu">
+    <details id="reportPrintMenu">
         <summary class="btn btn-outline-secondary btn-sm"><i class="bi bi-printer"></i> 打印</summary>
-        <div class="position-absolute bg-white border rounded shadow p-3 mt-1 wms-action-panel" style="z-index:1040;width:340px;max-width:85vw;">
+        <div class="bg-white border rounded shadow p-3 mt-1 wms-action-panel" style="z-index:1040;--wms-panel-width:340px;--wms-panel-max-width:85vw;">
             {% if kind == 'summary' %}
             <label class="form-label small" for="reportPrintScope">打印范围</label>
             <select class="form-select form-select-sm mb-2" id="reportPrintScope" data-report-scope>
@@ -28,9 +28,9 @@
         </div>
     </details>
     {% if kind == 'summary' %}
-    <details class="position-relative" id="columnSettingsBtn">
+    <details id="columnSettingsBtn">
         <summary class="btn btn-outline-secondary btn-sm"><i class="bi bi-list-columns"></i> 栏目设置</summary>
-        <div class="position-absolute bg-white border rounded shadow p-2 mt-1 wms-action-panel" style="z-index:1040;min-width:150px;">
+        <div class="bg-white border rounded shadow p-2 mt-1 wms-action-panel" style="z-index:1040;min-width:150px;">
             {% for table, label in [('salesReportCustomerTable','客户汇总栏目'),('salesReportMaterialTable','物料汇总栏目'),('salesReportSalespersonTable','业务员汇总栏目'),('salesReportDrillTable','钻取明细栏目')] %}
             <button type="button" class="btn btn-sm btn-light d-block w-100 text-start" data-report-fields="{{ table }}">{{ label }}</button>
             {% endfor %}

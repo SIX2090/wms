@@ -4,6 +4,10 @@
  * Existing pages use !important for button geometry; only appearance is
  * overridden here. Visibility, widths, disabled behavior and events stay local.
  */
+.wms-responsive-actions {
+    display: flex;
+}
+
 @media screen {
     :root {
         --wms-button-primary: #2563eb;
@@ -287,17 +291,24 @@
         transform: none !important;
     }
 
+    body .wms-responsive-actions > details:has(> .wms-action-panel) {
+        position: relative;
+    }
+
+    body [data-report-workbench] > details > .wms-action-panel {
+        position: absolute;
+        width: var(--wms-panel-width, auto);
+        max-width: var(--wms-panel-max-width, none);
+    }
+
     @media (max-width: 768px) {
         body .justify-content-between:has(> .wms-responsive-actions) {
-            display: grid !important;
-            grid-template-columns: minmax(0, 1fr) !important;
-            align-items: stretch !important;
+            flex-wrap: wrap;
         }
 
         body .wms-responsive-actions {
-            display: grid !important;
-            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-            align-items: stretch !important;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             width: 100%;
             min-width: 0;
         }
@@ -309,9 +320,8 @@
         body .wms-responsive-actions > .btn,
         body .wms-responsive-actions > :is(form, .dropdown, details) > .btn {
             width: 100%;
-            min-height: 44px !important;
             justify-content: center;
-            white-space: normal !important;
+            white-space: normal;
             overflow-wrap: anywhere;
         }
 
@@ -320,13 +330,13 @@
         }
 
         body .wms-responsive-actions > details:has(> .wms-action-panel) {
-            position: static !important;
+            position: static;
         }
 
         body .wms-responsive-actions > details > .wms-action-panel {
             inset: 100% 0 auto;
-            width: 100% !important;
-            max-width: none !important;
+            width: 100%;
+            max-width: none;
         }
 
         /* Avoid nesting the action grid inside half of the heading grid. */

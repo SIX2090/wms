@@ -20,7 +20,7 @@
         {% endif %}
       </div>
     </div>
-    <div class="d-flex gap-2 wms-responsive-actions">
+    <div class="gap-2 wms-responsive-actions">
       <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') != 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='order') }}">按订单接单</a>
       <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') == 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='shipment') }}">按实发净额</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('sales_dashboard') }}">销售工作台</a>

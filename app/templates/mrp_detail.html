@@ -29,7 +29,7 @@
           · 算料人：{{ run.operator.username if run.operator else '-' }}
         </div>
       </div>
-      <div class="d-flex gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
+      <div class="gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
         <a href="{{ url_for('mrp_workbench') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回工作台</a>
         <a href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0', supply_type=supply_filter, search=search) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
         {% if can_push_pr %}
