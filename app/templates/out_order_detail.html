@@ -614,7 +614,8 @@ MAT003,20,10.00"></textarea>
                             <input class="form-control" name="date" type="date" value="{{ order.date.strftime('%Y-%m-%d') if order.date else '' }}" max="{{ today }}" required>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-medium">{{ '客户/领用单位' if order.business_type == '其他出库' else ('客户名称' if order.business_type == '销售出库' else ('退货供应商' if order.business_type == '采购退货出库' else '领料部门')) }}</label>
+                            {% set customer_required = order.business_type == '销售出库' and not linked_sales_outbound and not push_source %}
+                            <label class="form-label fw-medium"{% if order.business_type in ('其他出库', '销售出库') %} for="editOutboundCustomer"{% endif %}>{{ '客户/领用单位' if order.business_type == '其他出库' else ('客户名称' if order.business_type == '销售出库' else ('退货供应商' if order.business_type == '采购退货出库' else '领料部门')) }}{% if customer_required %} <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
                             {% if order.business_type == '采购退货出库' %}
                             <select class="form-select" name="supplier_id" onchange="var c=document.getElementById('editReturnSupplierCustomer');if(c){c.value=this.value?(this.options[this.selectedIndex].dataset.name||''):'';}">
                                 <option value="">请选择退货供应商</option>
@@ -628,7 +629,7 @@ MAT003,20,10.00"></textarea>
                             <input type="hidden" name="customer" id="editReturnSupplierCustomer" value="{{ order.customer or '' }}">
                             <input type="hidden" name="department_id" value="">
                             {% elif order.business_type in ('其他出库', '销售出库') %}
-                            <input type="text" class="form-control" name="customer" maxlength="100" value="{{ order.customer or '' }}" placeholder="请输入客户名称">
+                            <input type="text" class="form-control" id="editOutboundCustomer" name="customer" maxlength="100" value="{{ order.customer or '' }}" placeholder="请输入客户名称"{% if linked_sales_outbound %} readonly{% elif customer_required %} required{% endif %}>
                             <input type="hidden" name="department_id" value="">
                             {% else %}
                             <select class="form-select" name="department_id">
@@ -1471,6 +1472,12 @@ function saveHeader() {
     var data = Object.fromEntries(new FormData(form).entries());
     if (!data.date) {
         _showToast('请选择出库日期', 'warning');
+        return;
+    }
+    var customerField = form.querySelector?.('[name="customer"][required]');
+    if (customerField && !customerField.value.trim()) {
+        _showToast('请输入客户名称', 'warning');
+        customerField.focus();
         return;
     }
     saveHeader._busy = true;

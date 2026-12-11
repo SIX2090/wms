@@ -83,6 +83,39 @@ def test_sales_amounts_and_drafts_follow_currency(menu_documents):
         workbook.close()
 
 
+def test_historical_mixed_currency_draft_cannot_edit_header_or_complete(menu_documents):
+    clients, ids = menu_documents
+    with w.app.app_context():
+        warehouse_stock(ids, 20)
+        _, cny = seed_order(ids, "AUD-HISTORY-CNY", 2, 100, "CNY", 2)
+        _, usd = seed_order(ids, "AUD-HISTORY-USD", 2, 100, "USD", 3)
+        w.db.session.commit()
+    client = clients("warehouse")
+    draft = select_outbound(client, "before-mixed", (cny, 1))
+    assert draft.status_code == 200
+    order_id = draft.json["id"]
+    with w.app.app_context():
+        order = w.db.session.get(w.OutOrder, order_id)
+        order.source_sales_order_id = None
+        order.purpose = "选单生成销售出库"
+        order.remark = "原说明"
+        order.items.append(w.OutOrderItem(material_id=ids["material"], quantity=1, price=100, amount=100,
+                                          source_sales_order_item_id=usd))
+        w.db.session.commit()
+    for path, payload in (
+        (f"/out_order/{order_id}/update", {"date": date.today().isoformat(), "remark": "新说明"}),
+        (f"/out_order/{order_id}/complete", {}),
+    ):
+        result = document_post(client, path, json=payload)
+        assert result.status_code == 400 and "分别办理出库" in result.json["msg"]
+    with w.app.app_context():
+        order = w.db.session.get(w.OutOrder, order_id)
+        assert order.status == "pending" and order.remark == "原说明"
+        assert {item.source_sales_order_item_id for item in order.items} == {cny, usd}
+        assert w.db.session.get(w.Material, ids["material"]).stock == 20
+        assert w.StockTransaction.query.count() == 1
+
+
 def test_sales_dispatch_snapshot(menu_documents):
     clients, ids = menu_documents
     with w.app.app_context():
@@ -147,6 +180,8 @@ def test_manual_sales_requires_customer_before_saving_or_posting(menu_documents)
         w.db.session.commit()
         draft_id = order.id
     client = clients("warehouse")
+    detail = BeautifulSoup(client.get(f"/out_order/{draft_id}").get_data(as_text=True), "html.parser")
+    assert detail.select_one('#editOutboundCustomer').has_attr("required")
     payload = {
         "business_type": "销售出库", "date": date.today().isoformat(),
         "warehouse_id": warehouse_id, "customer": " ",
@@ -154,6 +189,11 @@ def test_manual_sales_requires_customer_before_saving_or_posting(menu_documents)
     }
     result = client.post("/out_order/add", json=payload)
     assert result.status_code == 400 and "客户" in result.json["msg"]
+    header_path = f"/out_order/{draft_id}/update"
+    invalid_header = document_post(client, header_path, json={
+        "date": date.today().isoformat(), "customer": " ", "remark": "无效修改",
+    })
+    assert invalid_header.status_code == 400 and "客户" in invalid_header.json["msg"]
     paths = (
         (f"/out_order/{draft_id}/complete", {}),
         ("/out_order/batch_complete", {"ids": [draft_id]}),
@@ -163,9 +203,17 @@ def test_manual_sales_requires_customer_before_saving_or_posting(menu_documents)
         done = document_post(client, path, json=payload_for_path)
         assert done.status_code == 400 and "客户" in done.json["msg"], (path, done.get_json())
     with w.app.app_context():
-        assert w.db.session.get(w.OutOrder, draft_id).status == "pending"
+        order = w.db.session.get(w.OutOrder, draft_id)
+        assert order.status == "pending" and order.remark != "无效修改"
+        qty = sum(item.quantity for item in order.items)
         assert w.StockTransaction.query.count() == 1
     assert client.post("/out_order/add", json={**payload, "customer": "合成现场客户"}).status_code == 200
+    fixed = document_post(client, header_path, json={"date": date.today().isoformat(), "customer": "合成现场客户"})
+    assert fixed.status_code == 200
+    assert document_post(client, f"/out_order/{draft_id}/complete", json={}).status_code == 200
+    with w.app.app_context():
+        assert w.db.session.get(w.OutOrder, draft_id).status == "completed"
+        assert w.db.session.get(w.Material, ids["material"]).stock == 10 - qty
 
 
 def test_sale_detail_hides_money_and_copy_keeps_original_price(menu_documents):

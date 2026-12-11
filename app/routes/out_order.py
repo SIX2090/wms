@@ -105,6 +105,26 @@ def _active_outbound_allocations(order):
         DocumentPushLine.target_document_type.in_(('requisition', 'other_out', 'sales_out')))
 
 
+def _linked_sales_outbound(order):
+    purpose = (order.purpose or '').strip()
+    return order.business_type == '销售出库' and (
+        bool(order.source_sales_order_id)
+        or purpose == '选单生成销售出库'
+        or purpose.startswith('来源销售订单 ')
+        or any(item.source_sales_order_item_id for item in order.items)
+    )
+
+
+def _sales_outbound_source_customer(order):
+    if order.customer:
+        return order.customer
+    source = order.source_sales_order or next(
+        (item.source_sales_order_item.sales_order for item in order.items
+         if item.source_sales_order_item), None,
+    )
+    return source.customer.name if source and source.customer else ''
+
+
 _PUSH_EDIT_MESSAGE = '下推单据的物料和数量由来源入库单确定。需要更改时，请删除这张草稿，再从来源入库单重新下推。'
 
 
@@ -619,6 +639,7 @@ def register_out_order_routes(app):
         confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
         return render_template('out_order_detail.html', order=order,
                                confirm_info=confirm_info,
+                               linked_sales_outbound=_linked_sales_outbound(order),
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order', '/sales/outbound')),
                                equipment_order=any(item.sales_equipment_id for item in order.items),
@@ -631,10 +652,10 @@ def register_out_order_routes(app):
     @login_required
     def update_out_order(id):
         """Update the header fields of a draft out/requisition order (items untouched)."""
-        from app import (Department, InOrder, OutOrder, api_error, assert_warehouse_active,
+        from app import (Department, InOrder, OutOrder, _acquire_order_write_lock, api_error, assert_warehouse_active,
                          get_default_warehouse, is_future_date,
                          location_management_enabled, log_operation,
-                         parse_date_value, purchase_return_remaining_check,
+                         parse_date_value, purchase_return_remaining_check, sales_outbound_remaining_check,
                          validate_inventory_warehouse)
         from services.purchase_return_validation import resolve_purchase_return_supplier
         order = OutOrder.query.get_or_404(id)
@@ -653,6 +674,11 @@ def register_out_order_routes(app):
         # 销售出库单保持仓库与来源销售订单一致，不允许在此修改仓库/库位
         is_sale = order.business_type == '销售出库'
         is_purchase_return = order.business_type == '采购退货出库'
+        if is_sale:
+            order, locked = _acquire_order_write_lock(OutOrder, id, 'pending')
+            if not locked:
+                return api_error('单据状态已变化，请刷新后重试', 409)
+        linked_sales_outbound = _linked_sales_outbound(order)
         if not is_sale:
             warehouse = (data.get('warehouse') or '').strip()
             # P1-6：同时收 warehouse_id（前端已改为传 ID）与 warehouse 名称（旧客户端兜底）。
@@ -706,17 +732,15 @@ def register_out_order_routes(app):
                 order.supplier_id = supplier_obj.id if supplier_obj else None
                 order.customer = supplier_display or None
         else:
-            order.customer = (data.get('customer') or '').strip() or None
+            customer = (data.get('customer') or '').strip()
+            if linked_sales_outbound:
+                source_customer = _sales_outbound_source_customer(order)
+                if customer and customer != source_customer:
+                    db.session.rollback()
+                    return api_error('关联销售订单的出库单不能更改客户，请从原销售订单重新选单')
+                customer = source_customer
+            order.customer = customer or None
         order.picker = (data.get('picker') or '').strip() or None
-        linked_sales_outbound = (
-            order.business_type == '销售出库'
-            and (
-                bool(order.source_sales_order_id)
-                or (order.purpose or '').strip() == '选单生成销售出库'
-                or (order.purpose or '').strip().startswith('来源销售订单 ')
-                or any(item.source_sales_order_item_id for item in order.items)
-            )
-        )
         if not linked_sales_outbound:
             order.purpose = (data.get('purpose') or '').strip() or None
         # 合同编号/工程名称：领料单（含下推生成的草稿）允许修改
@@ -765,6 +789,11 @@ def register_out_order_routes(app):
             if not valid_ret:
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': ret_err}), 400
+        elif is_sale:
+            valid, message = sales_outbound_remaining_check(order)
+            if not valid:
+                db.session.rollback()
+                return api_error(message)
 
         try:
             db.session.commit()
@@ -1164,23 +1193,9 @@ def register_out_order_routes(app):
             order.picker = picker or None
             order.warehouse = warehouse
             order.location = location
-            linked_sales_outbound = (
-                business_type == '销售出库'
-                and (
-                    bool(order.source_sales_order_id)
-                    or (order.purpose or '').strip() == '选单生成销售出库'
-                    or (order.purpose or '').strip().startswith('来源销售订单 ')
-                    or any(item.source_sales_order_item_id for item in order.items)
-                )
-            )
+            linked_sales_outbound = _linked_sales_outbound(order)
             if order_id and linked_sales_outbound:
-                original_customer = order.customer or ''
-                if not original_customer:
-                    source = order.source_sales_order or next(
-                        (row.source_sales_order_item.sales_order for row in order.items
-                         if row.source_sales_order_item), None,
-                    )
-                    original_customer = source.customer.name if source and source.customer else ''
+                original_customer = _sales_outbound_source_customer(order)
                 if customer and customer != original_customer:
                     db.session.rollback()
                     return api_error('关联销售订单的出库单不能更改客户，请从原销售订单重新选单')
