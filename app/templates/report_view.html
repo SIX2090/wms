@@ -93,7 +93,7 @@
 
 {% if report_type in ('warehouse_monthly', 'material_movement', 'summary') %}
 <div class="d-flex flex-wrap gap-2 mb-3" aria-label="汇总方式">
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'warehouse_monthly' else 'btn-outline-primary' }}" data-summary-view="monthly" href="{{ url_for('report_view', report_type='warehouse_monthly') }}">{{ '按月汇总（含金额）' if price_dimension_enabled else '按月汇总（纯数量）' }}</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'warehouse_monthly' else 'btn-outline-primary' }}" data-summary-view="monthly" href="{{ url_for('report_view', report_type='warehouse_monthly') }}">按月汇总（含金额）</a>
     <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_movement' else 'btn-outline-primary' }}" data-summary-view="material" href="{{ url_for('report_view', report_type='summary', summary_view='material') }}">按任意日期（纯数量）</a>
     <a class="btn btn-sm {{ 'btn-primary' if report_type == 'summary' else 'btn-outline-primary' }}" data-summary-view="daily" href="{{ url_for('report_view', report_type='summary', summary_view='daily') }}">按日期汇总（普通出入库）</a>
 </div>

@@ -42,7 +42,6 @@ def inventory_scope(request, monkeypatch):
         m.db.session.add(source)
         m.db.session.flush()
         m.set_system_setting('location_management_enabled', request.param)
-        m.set_system_setting('price_dimension_enabled', '1')
 
         def record(code, qty, wh_id, location, ref=None):
             if request.param == '1':
