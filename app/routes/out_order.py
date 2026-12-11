@@ -121,16 +121,25 @@ def _out_order_stock_error(order):
              .add_entity(InOrderItem).all())
     if links:
         items = {item.id: item for item in order.items}
-        if set(items) != {link.target_item_id for link, _ in links}:
+        target_ids = {link.target_item_id for link, _ in links}
+        equipment_order = all(getattr(item, 'sales_equipment_id', None) for item in items.values())
+        if not target_ids <= items.keys() or (not equipment_order and target_ids != items.keys()):
             return _PUSH_EDIT_MESSAGE
         allocated = Counter()
         for link, source in links:
             if (not source or source.in_order_id != link.source_document_id
                     or source.material_id != items[link.target_item_id].material_id):
                 return _PUSH_EDIT_MESSAGE
+            if equipment_order and link.source_document_type == 'product_in_order':
+                from app import resolve_inventory_warehouse_id
+                target = items[link.target_item_id]
+                if (source.in_order.status != 'completed'
+                        or resolve_inventory_warehouse_id(source.in_order.warehouse) != warehouse.id
+                        or (source.box_no or '').strip() != target.box_no):
+                    return '完工入库来源的状态、仓库或箱号已变化，请重新核对逐台出库草稿'
             allocated[link.target_item_id] += link.pushed_quantity
-        if any(normalize_stock_quantity(item.quantity) != normalize_stock_quantity(allocated[item.id])
-               for item in items.values()):
+        if any(normalize_stock_quantity(items[item_id].quantity) != normalize_stock_quantity(quantity)
+               for item_id, quantity in allocated.items()):
             return _PUSH_EDIT_MESSAGE
     requirements = {}
     material_labels = {}
@@ -571,7 +580,7 @@ def register_out_order_routes(app):
     @login_required
     def out_order_detail(id):
         from datetime import date
-        from app import (Material, OutOrder,
+        from app import (DocumentPushLine, Material, OutOrder,
                          OutOrderItem, Supplier, get_active_warehouses,
                          get_default_warehouse, get_recent_operation_logs,
                          location_management_enabled, serialize_supplier,
@@ -599,7 +608,10 @@ def register_out_order_routes(app):
             if item.source_sales_order_item and item.source_sales_order_item.sales_order:
                 source_order = item.source_sales_order_item.sales_order
                 source_sales_orders[source_order.id] = source_order
-        push_source = _active_outbound_allocations(order).first()
+        allocations = _active_outbound_allocations(order).order_by(DocumentPushLine.id).all()
+        push_source = allocations[0] if allocations else None
+        receipt_sources = {link.target_item_id: link for link in allocations
+                           if link.source_document_type == 'product_in_order'}
         suppliers = (
             [serialize_supplier(s) for s in Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()]
             if order.business_type == '采购退货出库' else []
@@ -611,6 +623,7 @@ def register_out_order_routes(app):
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order', '/sales/outbound')),
                                equipment_order=any(item.sales_equipment_id for item in order.items),
+                               receipt_sources=receipt_sources,
                                box_numbers=get_out_order_box_numbers(order), warehouse_stock=warehouse_stock, source_sales_orders=list(source_sales_orders.values()), push_source=push_source, operation_logs=get_recent_operation_logs('out_order', id, document_created_at=order.created_at), departments=_out_order_departments(order), suppliers=suppliers, warehouses=get_active_warehouses(), default_warehouse=None if order.business_type == '销售出库' else get_default_warehouse(), location_management_enabled=location_management_enabled(), today=date.today())
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

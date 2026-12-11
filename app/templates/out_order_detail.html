@@ -411,7 +411,15 @@
                         {% if editable_lines %}
                         <td data-column-key="selection"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>
                         {% endif %}
-                        {% if box_numbers %}<td data-column-key="box_no">{{ box_numbers.get(item.id, '') or '-' }}</td>{% endif %}
+                        {% if box_numbers %}<td data-column-key="box_no">
+                            {{ box_numbers.get(item.id, '') or '-' }}
+                            {% set receipt_source = (receipt_sources|default({})).get(item.id) %}
+                            {% if equipment_order and receipt_source %}
+                            <a class="d-block small" href="{{ url_for('in_order_detail', id=receipt_source.source_document_id) }}#receipt-item-{{ receipt_source.source_item_id }}">
+                                {{ receipt_source.source_document_no }} · 行 {{ receipt_source.source_item_id }}
+                            </a>
+                            {% endif %}
+                        </td>{% endif %}
                         <td data-column-key="material_code" class="fw-medium">{{ item.material.code }}</td>
                         <td data-column-key="brand">{{ item.material.brand or '-' }}</td>
                         <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}</td>

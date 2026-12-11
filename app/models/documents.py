@@ -295,6 +295,7 @@ class SalesEquipment(db.Model):
     box_no = db.Column(db.String(100), nullable=False, default='')
     name = db.Column(db.String(100), nullable=False)
     spec = db.Column(db.String(100), nullable=False, default='')
+    receipt_item_id = db.Column(db.Integer, db.ForeignKey('in_order_item.id', ondelete='SET NULL'))
 
 class ProjectBOMRevision(db.Model):
     __tablename__ = 'project_bom_revision'

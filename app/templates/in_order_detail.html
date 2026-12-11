@@ -517,7 +517,7 @@
                     {% set source_item = item.source_purchase_order_item %}
                     {% set source_order = source_item.purchase_order if source_item and source_item.purchase_order else None %}
                     {% set source_exec = purchase_order_execution.get(source_order.id, {}).get(source_item.id, {}) if source_order and source_item else {} %}
-                    <tr data-id="{{ item.id }}" data-material-id="{{ item.material_id }}" data-customer-supplied="{{ 'true' if item.is_customer_supplied else 'false' }}">
+                    <tr id="receipt-item-{{ item.id }}" data-id="{{ item.id }}" data-material-id="{{ item.material_id }}" data-customer-supplied="{{ 'true' if item.is_customer_supplied else 'false' }}">
                         <td class="text-center" data-column-key="seq"><span class="row-num">{{ loop.index }}</span></td>
                         {% if editable_pending %}
                         <td data-column-key="chk"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>

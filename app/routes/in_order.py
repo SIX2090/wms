@@ -3191,6 +3191,11 @@ def register_in_order_routes(app):
                         if not math.isfinite(new_price) or new_price < 0:
                             return fail('单价不能小于0')
 
+                        if order.business_type == '产品入库' and pushed_by_item.get(item.id, 0):
+                            if ('box_no' in item_data and (item_data.get('box_no') or '').strip() != (item.box_no or '').strip()):
+                                return fail('该完工箱号已被出库单占用，请先处理关联出库单', 409)
+                            if new_qty < pushed_by_item[item.id]:
+                                return fail('入库数量不能小于已占用的完工设备数量，请先处理关联出库单', 409)
                         qty_diff = new_qty - old_qty
                         if qty_diff > 0:
                             _wh_check = wh_obj or (Warehouse.query.filter_by(name=(order.warehouse or '').strip()).first() if (order.warehouse or '').strip() else None)

@@ -179,9 +179,8 @@ def calculate_project_shortages(revision, warehouse, required_date):
 def _project_purchase_balance(usage, supply, available):
     need = max(0, round(usage['total'] - usage['net'], 2))
     shortage = max(0, round(need - available - supply['unordered'] - supply['inbound'], 2))
-    # Outstanding orders assigned elsewhere remain visible and cannot generate duplicate purchases.
-    return dict(stock=available, shortage=shortage,
-                requestable=max(0, round(shortage - supply['other_supply'], 2)))
+    # Other purchase commitments remain visible but do not cover this warehouse and date.
+    return dict(stock=available, shortage=shortage, requestable=shortage)
 
 
 def project_requested_quantities(items, balances, *, field):

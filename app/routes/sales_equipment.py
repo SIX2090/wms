@@ -1,5 +1,6 @@
 """Sales device preparation and selected cabinet dispatch."""
 from collections import defaultdict
+from uuid import uuid4
 
 from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -7,7 +8,7 @@ from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import IntegrityError
 
 from db import db
-from models.documents import InOrder, InOrderItem, OutOrderItem, SalesOrder, WorkOrder
+from models.documents import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, WorkOrder
 from models.documents import SalesEquipment
 from services.document_stock_audit import stage_order_audit
 from services.sales_equipment import save_sales_equipment, shipment_device_counts, stamp_device_on_outbound
@@ -37,12 +38,14 @@ def _error(message, status=400, **additional):
 
 def _device_data(device):
     return dict(id=device.id, line_id=device.sales_order_item_id, name=device.name,
-                spec=device.spec, box_no=device.box_no)
+                spec=device.spec, box_no=device.box_no, receipt_item_id=device.receipt_item_id)
 
 
 def _apply_devices_to_draft(outbound, selected):
-    from app import OutOrderItem, recalculate_order_total, resolve_item_contract, round_money_product
+    from app import _release_document_push_lines, recalculate_order_total, resolve_item_contract, round_money_product
 
+    _release_document_push_lines('sales_out', outbound.id, '更新逐台出库草稿')
+    request_id = uuid4().hex
     for row in list(outbound.items):
         db.session.delete(row)
     db.session.flush()
@@ -55,6 +58,16 @@ def _apply_devices_to_draft(outbound, selected):
         )
         stamp_device_on_outbound(row, device)
         db.session.add(row)
+        if device.receipt_item_id:
+            receipt = db.session.get(InOrderItem, device.receipt_item_id)
+            db.session.flush()
+            db.session.add(DocumentPushLine(
+                source_document_type='product_in_order', source_document_id=receipt.in_order_id,
+                source_document_no=receipt.in_order.order_no, source_item_id=receipt.id,
+                target_document_type='sales_out', target_document_id=outbound.id,
+                target_document_no=outbound.order_no, target_item_id=row.id, pushed_quantity=1,
+                request_id=request_id, created_by=current_user.id,
+            ))
     db.session.flush()
     db.session.expire(outbound, ['items'])
     recalculate_order_total(outbound)
@@ -157,6 +170,10 @@ def register_sales_equipment_routes(app):
             db.session.rollback()
             return _error('本订单已有普通或跨单出库草稿，请先处理原草稿',
                           409, url=url_for('out_order_detail', id=pending.id))
+        if pending:
+            pending, locked = _acquire_order_write_lock(OutOrder, pending.id, 'pending')
+            if not locked:
+                return _error('出库草稿已变化，请刷新后重试', 409)
         try:
             selected = save_sales_equipment(order, payload.devices, for_shipment=True,
                                             draft_id=pending.id if pending else None)

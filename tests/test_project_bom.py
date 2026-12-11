@@ -184,6 +184,13 @@ def test_calculate_project_shortages(project, monkeypatch):
     stock[mid] = 35
     covered[mid].update(inbound=0, received=10)
     assert supply.calculate_project_shortages(second, warehouse, date.today())[mid]['requestable'] == 8
+    stock[mid] = 29
+    covered[mid].update(received=4, other_supply=6)
+    balance = supply.calculate_project_shortages(second, warehouse, date.today())[mid]
+    assert balance['shortage'] == balance['requestable'] == 14
+    assert balance['other_supply'] == 6
+    covered[mid].update(inbound=6, other_supply=0)
+    assert supply.calculate_project_shortages(second, warehouse, date.today())[mid]['requestable'] == 8
 
 
 def test_project_requested_quantities():
@@ -263,6 +270,56 @@ def test_save_sales_equipment(project):
     assert [record.box_no for _, record in registered] == ['001-A', '002-A']
     with pytest.raises(ValueError):
         save_sales_equipment(order, [EquipmentInput(line_id=item.id, box_no='003-A')])
+
+
+def test_register_equipment_from_exact_finished_receipt(project):
+    from routes.sales_equipment import EquipmentInput
+    from services.sales_equipment import save_sales_equipment
+
+    contract, _ = project
+    material = models.Material.query.filter_by(code='A').one()
+    customer = models.Customer(code='RECEIPT-C', name='客户')
+    warehouse = models.Warehouse(code='R-Q', name='完工仓', status='active')
+    db.session.add_all([customer, warehouse])
+    db.session.flush()
+    sale = models.SalesOrder(order_no='RECEIPT-SO', contract_id=contract.id,
+                             warehouse=warehouse.name, warehouse_id=warehouse.id,
+                             customer_id=customer.id)
+    db.session.add(sale)
+    db.session.flush()
+    line = models.SalesOrderItem(sales_order_id=sale.id, material_id=material.id, quantity=2, price=1)
+    db.session.add(line)
+    db.session.flush()
+    work = models.WorkOrder(work_order_no='RECEIPT-WO', material_id=material.id, planned_quantity=1,
+                            issue_warehouse_id=warehouse.id, receipt_warehouse_id=warehouse.id,
+                            source_sales_order_id=sale.id, source_sales_order_item_id=line.id)
+    db.session.add(work)
+    db.session.flush()
+    receipt = models.InOrder(order_no='RECEIPT-IN', business_type='产品入库', status='completed',
+                             warehouse=warehouse.name, customer_id=customer.id, source_work_order_id=work.id)
+    db.session.add(receipt)
+    db.session.flush()
+    item = models.InOrderItem(in_order_id=receipt.id, material_id=material.id, quantity=1, price=0, amount=0, box_no='001-Q')
+    db.session.add(item)
+    db.session.commit()
+    request = EquipmentInput(line_id=line.id, receipt_item_id=item.id, box_no='001-Q')
+
+    (_, device), = save_sales_equipment(sale, [request])
+    db.session.commit()
+    assert device.receipt_item_id == item.id
+    assert device.box_no == '001-Q'
+
+    reopened = EquipmentInput(line_id=line.id, id=device.id)
+    (_, selected), = save_sales_equipment(sale, [reopened], for_shipment=True)
+    assert selected.receipt_item_id == item.id
+    with pytest.raises(ValueError, match='箱号'):
+        save_sales_equipment(sale, [EquipmentInput(line_id=line.id, id=device.id, box_no='002-Q')])
+    db.session.rollback()
+
+    receipt.warehouse = '其他仓'
+    db.session.commit()
+    with pytest.raises(ValueError, match='发货仓'):
+        save_sales_equipment(sale, [request])
 
 
 def test_shipment_device_counts():
