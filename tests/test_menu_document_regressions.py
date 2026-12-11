@@ -122,13 +122,29 @@ def test_new_document_finder_can_request_a_business_scope(menu_documents,kind,bu
     assert data['total']==len(ids[kind][business])
     assert [x['id'] for x in data['list']]==ids[kind][business]
 
+def _outbound_creation_form(client, link, business):
+    response = client.get(link['href'])
+    assert response.status_code == 200
+    page = soup(response)
+    if business == '销售出库':
+        assert urlsplit(link['href']).path == '/sales/outbound_selection'
+        assert page.title.get_text(strip=True) == '销售单'
+        assert page.select_one('#selectionTable')
+        manual_link = page.select_one('#manualSalesOutboundLink')
+        assert manual_link and manual_link.get_text(strip=True) == '无订单，手工录入'
+        response = client.get(manual_link['href'])
+        assert response.status_code == 200
+        page = soup(response)
+    return page
+
+
 @pytest.mark.parametrize('business',OUT_TYPES)
 def test_outbound_list_new_and_columns_match_business(menu_documents,business):
     clients,_=menu_documents;c=clients();page=soup(c.get('/out_order',query_string={'type':OUT_ALIASES[business]}))
     new=page.select_one('.wms-entry-toolbar a.btn-primary');assert new
-    expected={'领料单':'新增领料单','销售出库':'新增销售出库','其他出库':'新增其他出库','采购退货出库':'新增采购退货出库'}[business]
+    expected={'领料单':'新增领料单','销售出库':'销售单','其他出库':'新增其他出库','采购退货出库':'新增采购退货出库'}[business]
     assert expected in new.text
-    target=soup(c.get(new['href']));assert business in target.title.text
+    target=_outbound_creation_form(c,new,business);assert business in target.title.text
     field=target.select_one('[name="business_type"]')
     assert (field.find('option',selected=True)['value'] if field.name=='select' else field['value'])==business
     headings={x['data-column-key']:x.text.strip() for x in page.select('#outOrderTable th[data-column-key]')}
@@ -195,7 +211,7 @@ def test_home_creation_shortcuts_follow_existing_write_permissions(menu_document
 ])
 def test_home_cards_follow_read_and_approval_permissions(
         menu_documents, role, shortcuts, can_read_po, can_approve):
-    clients, _ = menu_documents
+    clients, ids = menu_documents
     with w.app.app_context():
         request_order = w.PurchaseRequest(request_no='MENU-PR', status='pending')
         purchase_order = w.PurchaseOrder(order_no='MENU-PO', status='pending')
@@ -221,12 +237,15 @@ def test_home_cards_follow_read_and_approval_permissions(
     assert client.get('/purchase_order').status_code == (200 if can_read_po else 302)
 
     pending_link = dashboard.select_one('a.todo-count[href="/purchase_request?status=pending"]')
-    assert pending_link.get_text(strip=True) == '1'
-    assert bool(dashboard.select_one('a[href="/purchase_request/add"]')) is can_approve
-    assert client.get(pending_link['href']).status_code == 200
     todo_link = dashboard.select_one(f'.todo-item[href="{request_path}"]')
-    assert todo_link.select_one('.badge').get_text(strip=True) == ('前往审批' if can_approve else '查看单据')
-    detail = soup(client.get(todo_link['href']))
+    assert bool(pending_link) is can_approve
+    assert bool(todo_link) is can_approve
+    assert bool(dashboard.select_one('a[href="/purchase_request/add"]')) is can_approve
+    if can_approve:
+        assert pending_link.get_text(strip=True) == '1'
+        assert client.get(pending_link['href']).status_code == 200
+        assert todo_link.select_one('.badge').get_text(strip=True) == '前往审批'
+    detail = soup(client.get(request_path))
     assert bool(detail.select_one('[data-purchase-request-action="approveOrder"]')) is can_approve
 
     query_links = dashboard.select('a[href="/stock_query"]')
@@ -240,9 +259,16 @@ def test_home_cards_follow_read_and_approval_permissions(
     if role == 'viewer':
         assert not dashboard.select('a[href^="/out_order"], a[href^="/in_order/"]')
     todo = dashboard.select_one('#inventoryTodo')
-    total_task = todo.select_one('.section-header .todo-count')
-    counts = todo.select('a.todo-count, a[href="/purchase_order?status=open"] .value, a[href^="/alert?"] .value')
-    assert int(total_task.get_text(strip=True)) == sum(int(node.get_text(strip=True)) for node in counts)
+    assert not todo.select_one('.section-header .todo-count')
+    counts = {a['href']: int(a.get_text(strip=True)) for a in todo.select('a.todo-count')}
+    expected = {'/purchase_request?status=pending': 1} if can_approve else {}
+    if role in {'admin', 'warehouse'}:
+        warehouse_id = ids['warehouses'][0]
+        expected[f'/in_order?status=pending&warehouse_id={warehouse_id}'] = len(IN_TYPES)
+        expected[f'/out_order?status=pending&warehouse_id={warehouse_id}'] = 1
+    assert counts == expected
+    for href in counts:
+        assert client.get(href).status_code == 200
 
 
 def test_ai_read_menu_allowed_matches_existing_rollout_without_writing_audits(menu_documents,monkeypatch):
@@ -353,7 +379,7 @@ def test_ai_menu_respects_existing_user_allowlist(menu_documents,monkeypatch,inc
 def test_outbound_list_new_page_saves_a_draft_of_the_same_type(menu_documents,business):
     clients,ids=menu_documents;c=clients()
     listing=soup(c.get('/out_order',query_string={'type':OUT_ALIASES[business]}))
-    target=soup(c.get(listing.select_one('.wms-entry-toolbar a.btn-primary')['href']))
+    target=_outbound_creation_form(c,listing.select_one('.wms-entry-toolbar a.btn-primary'),business)
     type_field=target.select_one('[name="business_type"]')
     selected=type_field.find('option',selected=True)['value'] if type_field.name=='select' else type_field['value']
     payload=dict(order_id=None,business_type=selected,date=date.today().isoformat(),
@@ -367,12 +393,6 @@ def test_outbound_list_new_page_saves_a_draft_of_the_same_type(menu_documents,bu
             payload['customer']=source.supplier.name
             payload['items'][0]['source_in_order_item_id']=source.items[0].id
             w.db.session.commit()
-    elif business=='销售出库':
-        with w.app.app_context():
-            source=w.db.session.get(w.SalesOrder,ids['sales'])
-            payload['source_sales_order_id']=source.id
-            payload['items'][0]['source_sales_order_item_id']=source.items[0].id
-            w.db.session.commit()
     result=c.post('/out_order/add',json=payload)
     assert result.status_code==200 and result.json['status']=='success',result.json
     oid=result.json.get('id') or result.json.get('order_id')
@@ -380,6 +400,8 @@ def test_outbound_list_new_page_saves_a_draft_of_the_same_type(menu_documents,bu
         if not oid:oid=w.OutOrder.query.order_by(w.OutOrder.id.desc()).first().id
         saved=w.db.session.get(w.OutOrder,oid)
         assert (saved.business_type,saved.status)==(business,'pending')
+        if business=='销售出库':
+            assert saved.source_sales_order_id is None and saved.items[0].source_sales_order_item_id is None
         assert w.StockTransaction.query.count()==0 and w.Material.query.one().stock==0
     detail=soup(c.get(f'/out_order/{oid}'))
     title={'领料单':'领料单详情','销售出库':'销售出库单详情','其他出库':'其他出库单详情','采购退货出库':'采购退货单详情'}[business]

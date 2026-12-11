@@ -1173,9 +1173,18 @@ def register_out_order_routes(app):
                     or any(item.source_sales_order_item_id for item in order.items)
                 )
             )
-            if order_id and linked_sales_outbound and (order.customer or '') != customer:
-                db.session.rollback()
-                return api_error('关联销售订单的出库单不能更改客户，请从原销售订单重新选单')
+            if order_id and linked_sales_outbound:
+                original_customer = order.customer or ''
+                if not original_customer:
+                    source = order.source_sales_order or next(
+                        (row.source_sales_order_item.sales_order for row in order.items
+                         if row.source_sales_order_item), None,
+                    )
+                    original_customer = source.customer.name if source and source.customer else ''
+                if customer and customer != original_customer:
+                    db.session.rollback()
+                    return api_error('关联销售订单的出库单不能更改客户，请从原销售订单重新选单')
+                customer = original_customer
             order.customer = customer
             if has_purpose and not linked_sales_outbound:
                 order.purpose = purpose or None

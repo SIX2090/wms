@@ -3,8 +3,6 @@ let confirmResolver = null;
 let confirmQueue = [];
 let activeConfirm = null;
 
-// CSRF helpers are provided by the base shell before this script loads.
-
 // Flatpickr keeps a visible field and calendar state beside its hidden form value.
 function setWmsDateInputValue(input, value) {
     if (!input) return;

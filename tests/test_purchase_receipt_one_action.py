@@ -186,7 +186,7 @@ main().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 ])
 def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label, ordinary_form):
     native_save_label = None
-    expected_ordinary_label = '保存草稿' if ordinary_form == 'production' else '保存'
+    expected_ordinary_label = '保存草稿' if ordinary_form in {'production', 'sales'} else '保存'
     if ordinary_form:
         draft_only = ordinary_form == 'production'
         rendered_header = _header(

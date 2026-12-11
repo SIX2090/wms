@@ -79,6 +79,7 @@ def run(scenario='success',embedded=False,kind='normal',submit_override=None,nex
     permission=next(line for line in declarations.splitlines() if line.startswith('{% set can_create_out '))
     header=permission+'\n'+content.split('<div class="card">',1)[0]
     env=Environment(loader=DictLoader({'header':header,'_other_order_toolbar.html':''}),autoescape=True)
+    env.globals['url_for']=lambda endpoint: {'sales_outbound_selection_page': '/sales/outbound_selection'}[endpoint]
     html=env.get_template('header').render(current_user=SimpleNamespace(role='warehouse'),
         is_other_out=kind=='other',is_sale_order=kind=='sale',is_purchase_return=kind=='return')
     buttons=[attrs for tag,attrs in Nodes(html).nodes if tag=='button' and attrs.get('onclick','').startswith('submitForm(')]

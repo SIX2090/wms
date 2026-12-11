@@ -160,6 +160,7 @@ class TestEditPreservesSourceItemId:
             # 验证重建后 source_sales_order_item_id 保留
             db.session.refresh(outbound)
             new_item = OutOrderItem.query.filter_by(out_order_id=outbound.id).first()
+            assert outbound.customer == seed["cust"].name
             assert new_item is not None
             assert new_item.source_sales_order_item_id == sales_item.id, \
                 "编辑重建后 source_sales_order_item_id 丢失"

@@ -23,7 +23,7 @@
             {% endif %}
             <a href="{{ url_for('sales_dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-layout-dashboard"></i> 销售工作台</a>
             {% if warehouse_id %}
-            <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=warehouse_id) }}" class="btn btn-outline-secondary btn-sm" title="导出当前仓库和筛选条件下的销售出库单列表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
+            <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=warehouse_id) }}" class="btn btn-outline-secondary btn-sm" title="导出销售出库单列表（含草稿），范围为当前仓库和筛选条件"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
             {% else %}
             <button type="button" class="btn btn-outline-secondary btn-sm" disabled>选择仓库后导出</button>
             {% endif %}

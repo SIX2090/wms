@@ -100,6 +100,7 @@ def test_sales_exception_cards_remain_global_while_list_drills_down(menu_documen
         order = w.db.session.get(w.SalesOrder, ids['sales'])
         order.delivery_date = date.today() - timedelta(days=3)
         order.items[0].price = 0
+        w.set_system_setting('price_dimension_enabled', '1')
         w.db.session.commit()
 
     def categories(page):
@@ -129,6 +130,7 @@ def test_sales_exception_sort_places_missing_delivery_date_after_dated_order(men
         w.db.session.add(w.SalesOrderItem(
             sales_order_id=undated.id, material_id=ids['material'], quantity=2, price=0,
         ))
+        w.set_system_setting('price_dimension_enabled', '1')
         w.db.session.commit()
 
     whole = sales_page(client, '/sales/exceptions')
@@ -153,6 +155,7 @@ def test_sales_month_amount_orders_and_customer_ranking_ignore_next_month(menu_d
         sales_order(ids, 'MONTH-CURRENT-END', day=next_month - timedelta(days=1), total=78.75)
         sales_order(ids, 'MONTH-NEXT-START', day=next_month, total=45678)
         sales_order(ids, 'MONTH-CANCELLED', day=month_start, total=10, status='cancelled')
+        w.set_system_setting('price_dimension_enabled', '1')
         w.db.session.commit()
 
     dashboard = sales_page(client, '/sales/dashboard')

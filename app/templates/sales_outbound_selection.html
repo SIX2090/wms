@@ -258,7 +258,7 @@
                     {% if price_dimension_enabled %}<th class="text-end">单价</th>{% endif %}
                 </tr>
             </thead>
-            <tbody id="itemsBody">
+            <tbody id="itemsBody" data-show-price="{{ '1' if price_dimension_enabled else '0' }}">
                 <tr><td colspan="{{ 13 if price_dimension_enabled else 12 }}" class="text-center text-muted py-4">正在加载...</td></tr>
             </tbody>
         </table>
@@ -275,7 +275,7 @@
 <script>
 let selectable = new Map();
 let selectableQueryVersion = 0;
-const showSelectionPrice = {{ (price_dimension_enabled|default(false))|tojson }};
+const showSelectionPrice = document.getElementById('itemsBody').dataset.showPrice === '1';
 const selectionColumnCount = showSelectionPrice ? 13 : 12;
 function esc(value) {
     return String(value == null ? '' : value)
