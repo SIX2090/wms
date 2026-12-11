@@ -79,7 +79,7 @@
                 <label class="form-label small text-muted mb-1">对象</label>
                 <input type="text" name="target_type" class="form-control form-control-sm" placeholder="如：入库单/物料/用户" value="{{ filters.target_type }}">
             </div>
-            <div class="col-md-8">
+            <div class="col-md-5">
                 <label class="form-label small text-muted mb-1">关键词</label>
                 <input type="text" name="search" class="form-control form-control-sm" placeholder="搜索单号、内容、对象、IP、原因" value="{{ filters.search }}">
             </div>
@@ -98,7 +98,7 @@
                     <label class="form-check-label small" for="riskOnly">只看风险操作</label>
                 </div>
             </div>
-            <div class="col-md-12 d-flex gap-2">
+            <div class="col-md-3 d-flex flex-wrap gap-2 justify-content-end">
                 <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search"></i> 筛选</button>
                 {% if filters.search or filters.username or filters.operation or filters.target_type or filters.source or filters.risk or filters.date_start or filters.date_end %}
                 <a href="{{ url_for('operation_audit_page', embedded=request.args.get('embedded')) }}" class="btn btn-outline-secondary btn-sm">清除</a>

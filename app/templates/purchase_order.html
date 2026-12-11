@@ -9,7 +9,7 @@
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-bag-check"></i> 采购单管理</h2>
-        <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+        <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
             <a href="{{ url_for('purchase_work_order_followup') }}" class="btn btn-outline-primary btn-sm">工单采购追料</a>
             {% if can_manage_purchase_order %}
             <button type="button" class="btn btn-outline-danger btn-sm" onclick="batchDeletePurchaseOrders()">
@@ -68,7 +68,7 @@
             {% if request.args.get('embedded') == '1' %}
             <input type="hidden" name="embedded" value="1">
             {% endif %}
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterStatus">状态</label>
                 <select id="purchaseFilterStatus" name="status" class="form-select form-select-sm">
                     <option value="" {% if not filters.status %}selected{% endif %}>全部状态</option>
@@ -80,7 +80,7 @@
                     <option value="closed" {% if filters.status == 'closed' %}selected{% endif %}>已关闭</option>
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterSupplier">供应商</label>
                 <select id="purchaseFilterSupplier" name="supplier_id" class="form-select form-select-sm">
                     <option value="" {% if not filters.supplier_id %}selected{% endif %}>全部供应商</option>
@@ -89,28 +89,28 @@
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterStartDate">开始日期</label>
                 <input id="purchaseFilterStartDate" type="date" name="date_start" class="form-control form-control-sm" value="{{ filters.date_start }}">
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterEndDate">结束日期</label>
                 <input id="purchaseFilterEndDate" type="date" name="date_end" class="form-control form-control-sm" value="{{ filters.date_end }}">
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterSearch">关键词</label>
                 <input id="purchaseFilterSearch" type="text" name="search" class="form-control form-control-sm" placeholder="采购单号/供应商/备注" value="{{ filters.search }}" data-ks="supplier" data-ks-put="code" data-ks-submit="1">
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterContract">合同编号</label>
                 <input id="purchaseFilterContract" type="text" name="contract_no" class="form-control form-control-sm" placeholder="合同编号" value="{{ filters.contract_no or '' }}" data-ks="contract_no" data-ks-put="code" data-ks-submit="1">
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="purchaseFilterProject">工程名称</label>
                 <input id="purchaseFilterProject" type="text" name="project_name" class="form-control form-control-sm" placeholder="工程名称" value="{{ filters.project_name or '' }}" data-ks="project" data-ks-put="label" data-ks-submit="1">
             </div>
-            <div class="col-md-2 d-flex gap-2">
-                <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 筛选</button>
+            <div class="col-md-3 d-flex flex-wrap gap-2 justify-content-end">
+                <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search"></i> 筛选</button>
                 {% if filters.status or filters.search or filters.date_start or filters.date_end or filters.supplier_id or filters.contract_no or filters.project_name %}
                 <a href="/purchase_order?view=list{% if request.args.get('embedded') == '1' %}&embedded=1{% endif %}" class="btn btn-outline-secondary btn-sm">清除</a>
                 {% endif %}

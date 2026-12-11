@@ -25,10 +25,10 @@
       </select>
     </div>
     {% for key, label in [('contract', '合同编号'), ('project', '工程'), ('material', '物料编码/名称'), ('start', '下单开始日期'), ('end', '下单结束日期')] %}
-    <div class="col-md-2"><label class="form-label" for="contract-{{ key }}">{{ label }}</label><input id="contract-{{ key }}" class="form-control" name="{{ key }}" value="{{ filters[key] }}" type="{{ 'date' if key in ('start', 'end') else 'text' }}"></div>
+    <div class="{{ 'col-md-3' if key in ('contract', 'project') else 'col-md-2' }}"><label class="form-label" for="contract-{{ key }}">{{ label }}</label><input id="contract-{{ key }}" class="form-control" name="{{ key }}" value="{{ filters[key] }}" type="{{ 'date' if key in ('start', 'end') else 'text' }}"></div>
     {% endfor %}
-    <div class="col-auto form-check ms-2"><input class="form-check-input" type="checkbox" id="contractReview" name="unresolved" value="1"{% if filters.unresolved == '1' %} checked{% endif %}><label class="form-check-label" for="contractReview">只看待核</label></div>
-    <div class="col-auto d-flex gap-2">
+    <div class="col-md-2"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="contractReview" name="unresolved" value="1"{% if filters.unresolved == '1' %} checked{% endif %}><label class="form-check-label" for="contractReview">只看待核</label></div></div>
+    <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-end">
       <button class="btn btn-primary">查询</button>
       <button class="btn btn-outline-secondary" name="format" value="xlsx">导出 Excel</button>
       <button class="btn btn-outline-secondary" name="format" value="print" formtarget="_blank">打印预览</button>

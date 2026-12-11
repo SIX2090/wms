@@ -36,7 +36,7 @@
                     <span><i class="bi bi-person"></i> {{ order.operator.username if order.operator else '-' }}</span>
                 </div>
             </div>
-            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
                 <a data-wms-back href="/purchase_order" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
                 {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
                 {{ document_print_menu('purchase_order', order.id) }}

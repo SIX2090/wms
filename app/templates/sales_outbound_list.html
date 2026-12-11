@@ -12,7 +12,7 @@
             <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 销售出库列表</h2>
             <div class="text-muted small">销售出库独立于普通领料列表；库存只在仓库完成单据时扣减。</div>
         </div>
-        <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
+        <div class="d-flex gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
             {% if current_user.role in ['admin', 'warehouse'] %}
             <button type="button" class="btn btn-outline-danger btn-sm" data-batch-action="batchDelete">
                 <i class="bi bi-trash"></i> 删除已选
@@ -22,6 +22,7 @@
             </button>
             {% endif %}
             <a href="{{ url_for('sales_dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-layout-dashboard"></i> 销售工作台</a>
+            <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id')) }}" class="btn btn-outline-secondary btn-sm" title="导出销售出库单列表（含草稿）；正式实绩请查看销售出库明细表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
             <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-ui-checks-grid"></i> 销售出库选单</a>
         </div>
     </div>
@@ -38,21 +39,18 @@
                     <option value="completed" {% if status=='completed' %}selected{% endif %}>已完成</option>
                 </select>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label small text-muted mb-1">单号 / 客户 / 合同</label>
                 <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="出库单号、客户、合同或来源订单" aria-label="搜索" data-ks="customer" data-ks-put="code" data-ks-submit="1">
             </div>
             <label class="col-md-2">出库日期起<input type="date" name="date_start" class="form-control form-control-sm" value="{{ request.args.get('date_start', '') }}"></label>
             <label class="col-md-2">出库日期止<input type="date" name="date_end" class="form-control form-control-sm" value="{{ request.args.get('date_end', '') }}"></label>
             <label class="col-md-2">仓库<select name="warehouse_id" class="form-select form-select-sm"><option value="">全部仓库</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if warehouse.id == warehouse_id %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}</select></label>
-            <div class="col-md-2 d-flex gap-2">
-                <button type="submit" class="btn btn-primary btn-sm flex-fill"><i class="bi bi-search"></i> 查询</button>
+            <div class="col-md-2 d-flex flex-wrap gap-2 justify-content-end">
+                <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search"></i> 查询</button>
                 {% if status or search or warehouse_id or request.args.get('date_start') or request.args.get('date_end') %}
                 <a href="{{ url_for('sales_outbound_list') }}" class="btn btn-outline-secondary btn-sm">清除</a>
                 {% endif %}
-            </div>
-            <div class="col-md-2">
-                <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id')) }}" class="btn btn-outline-info btn-sm w-100" title="导出销售出库单列表（含草稿）；正式实绩请查看销售出库明细表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
             </div>
         </form>
     </div>

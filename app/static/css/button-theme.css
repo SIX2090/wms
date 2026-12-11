@@ -288,6 +288,47 @@
     }
 
     @media (max-width: 768px) {
+        body .justify-content-between:has(> .wms-responsive-actions) {
+            display: grid !important;
+            grid-template-columns: minmax(0, 1fr) !important;
+            align-items: stretch !important;
+        }
+
+        body .wms-responsive-actions {
+            display: grid !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            align-items: stretch !important;
+            width: 100%;
+            min-width: 0;
+        }
+
+        body .wms-responsive-actions > * {
+            min-width: 0;
+        }
+
+        body .wms-responsive-actions > .btn,
+        body .wms-responsive-actions > :is(form, .dropdown, details) > .btn {
+            width: 100%;
+            min-height: 44px !important;
+            justify-content: center;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+        }
+
+        body .wms-responsive-actions:has(> details > .wms-action-panel) {
+            position: relative;
+        }
+
+        body .wms-responsive-actions > details:has(> .wms-action-panel) {
+            position: static !important;
+        }
+
+        body .wms-responsive-actions > details > .wms-action-panel {
+            inset: 100% 0 auto;
+            width: 100% !important;
+            max-width: none !important;
+        }
+
         /* Avoid nesting the action grid inside half of the heading grid. */
         body .page-header > .d-flex:has(> h2) {
             grid-template-columns: minmax(0, 1fr) !important;

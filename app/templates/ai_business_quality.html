@@ -26,15 +26,15 @@
         <div class="card-body py-2">
             <form id="filterForm" class="row g-2 align-items-end">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <label class="form-label small">开始时间</label>
                     <input type="date" class="form-control form-control-sm" id="time_start">
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <label class="form-label small">结束时间</label>
                     <input type="date" class="form-control form-control-sm" id="time_end">
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <label class="form-label small">角色</label>
                     <select class="form-select form-select-sm" id="role">
                         <option value="">全部</option>
@@ -44,7 +44,7 @@
                         <option value="manager">主管</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <label class="form-label small">来源</label>
                     <select class="form-select form-select-sm" id="source">
                         <option value="">全部</option>
@@ -54,15 +54,15 @@
                         <option value="excel_import">Excel导入</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4">
                     <label class="form-label small">模型</label>
                     <input type="text" class="form-control form-control-sm" id="model" placeholder="如 qwen-vl-max">
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4">
                     <label class="form-label small">结构版本</label>
                     <input type="text" class="form-control form-control-sm" id="schema_version" placeholder="如 v1">
                 </div>
-                <div class="col-12 mt-2">
+                <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-end">
                     <button type="button" class="btn btn-primary btn-sm" onclick="loadSnapshot()">应用筛选</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" onclick="clearFilters()">清空筛选</button>
                 </div>

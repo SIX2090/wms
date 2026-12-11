@@ -14,7 +14,7 @@
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-box-arrow-in-down"></i> {{ page_title or '采购入库单' }}</h2>
-        <div class="d-flex gap-2 align-items-center">
+        <div class="d-flex gap-2 align-items-center wms-responsive-actions">
             <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn" title="显示/隐藏、调整顺序及修改显示名称">
                 <i class="bi bi-layout-three-columns"></i> 栏目设置
             </button>
@@ -27,7 +27,7 @@
     </div>
     {% if can_manage_in_orders %}
     <!-- 工具栏（采购入库明细表）：独立一行、一排全铺开；配色统一为 主蓝 / 中性灰 / 危险红，尺寸统一 btn-sm -->
-    <div class="d-flex gap-2 flex-wrap align-items-center mt-2">
+    <div class="d-flex gap-2 flex-wrap align-items-center mt-2 wms-entry-toolbar wms-responsive-actions">
             <!-- 主操作（突出） -->
             {% if filters.business_type == '产品入库' %}
             <a href="/in_order/add?type=product" class="btn btn-primary btn-sm" title="新增产品入库单">

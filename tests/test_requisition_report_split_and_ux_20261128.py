@@ -454,6 +454,16 @@ def test_a4_out_order_list_picker_column_and_price_toggle():
         assert soup.select_one('input[name="picker"]').get("value") == "张三"
         export_link = soup.select_one('a[href^="/out_order/export"]')
         assert "picker=%E5%BC%A0%E4%B8%89" in export_link["href"]
+        toolbar = soup.select_one(".page-header .wms-entry-toolbar")
+        expected_actions = ["栏目设置", "导出"]
+        if role == "admin":
+            expected_actions += ["下载模板", "导入", "完成已选", "删除已选", "新增领料单"]
+        assert [action.get_text(strip=True) for action in toolbar.select("button, a.btn")] == expected_actions
+
+        filter_form = soup.select_one('form[method="get"]')
+        filter_actions = filter_form.select_one('button[type="submit"]').parent
+        assert {"col-12", "col-lg-2", "justify-content-end"} <= set(filter_actions["class"])
+        assert filter_actions.select_one("a")["href"] == "/out_order?warehouse_id=1"
         next_link = soup.select_one('a.page-link[href*="page=2"]')
         assert "picker=%E5%BC%A0%E4%B8%89" in next_link["href"]
 
