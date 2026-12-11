@@ -207,8 +207,9 @@ async function exercise(browser,fixture,migrated){
     nav:document.querySelector('.h5-app-nav').getBoundingClientRect().toJSON(),
     cards:[...document.querySelectorAll('.h5-function-card')].map(e=>e.getBoundingClientRect().toJSON())}));
    check(layout.scroll<=layout.width+1,'H5 home overflows phone viewport');
-   check(layout.cards.length===10&&layout.cards.every(c=>c.width>0&&c.x>=-1&&c.right<=layout.width+1),'H5 home cards are clipped');
-   check(JSON.stringify(await page.locator('.h5-function-card strong').allTextContents())===JSON.stringify(['入库','出库','查库存','盘点','期初库存','库存台账','报表中心','物料档案','识别单据','识物']),'H5 card names or entry order changed');
+   check(layout.cards.length===11,'H5 home is missing a card or shows a duplicate');
+   check(layout.cards.every(c=>c.width>0&&c.x>=-1&&c.right<=layout.width+1),'H5 home cards are clipped');
+   check(JSON.stringify(await page.locator('.h5-function-card strong').allTextContents())===JSON.stringify(['入库','出库','查库存','盘点','期初库存','库存台账','报表中心','物料档案','识别单据','业务流程','识物']),'H5 card names or entry order changed');
    check(Math.abs(layout.cards[0].y-layout.cards[1].y)<2&&layout.cards[2].width>layout.cards[0].width*1.7,'H5 primary tasks must share a row and stock query must span the row');
    await page.screenshot({path:path.join(output,'h5-home-'+width+'.png'),fullPage:true});
    await nav.getByRole('link',{name:'入库',exact:true}).click();
@@ -219,6 +220,18 @@ async function exercise(browser,fixture,migrated){
    await page.waitForURL(url=>url.pathname==='/mobile/me');
    check(await page.locator('.h5-profile-account').innerText().then(text=>text.includes('browser-a')),'H5 account does not match the authenticated actor');
    await page.getByRole('navigation',{name:'手机端主导航',exact:true}).getByRole('link',{name:'首页',exact:true}).click();
+   await page.waitForURL(url=>url.pathname==='/mobile'||url.pathname==='/mobile/');
+   await page.locator('.h5-function-card').filter({hasText:'业务流程'}).click();
+   await page.waitForURL(url=>url.pathname==='/workflow/sales-to-delivery'&&url.searchParams.get('mobile')==='1');
+   check(await page.getByRole('heading',{name:'报价、送货与退货工作流程'}).isVisible(),'H5 workflow heading is hidden');
+   const diagram=page.locator('img[src$="/sales-delivery-workflow.png"]');
+   const image=await diagram.evaluate(async img=>{
+    await img.decode();
+    return {width:img.naturalWidth,right:img.getBoundingClientRect().right,viewport:innerWidth};
+   });
+   check(image.width===1680&&image.right<=image.viewport+1,'H5 workflow diagram is missing or clipped');
+   check(await nav.isVisible(),'H5 chrome was lost on workflow navigation');
+   await nav.getByRole('link',{name:'首页',exact:true}).click();
    await page.waitForURL(url=>url.pathname==='/mobile'||url.pathname==='/mobile/');
    await page.locator('.h5-function-card').filter({hasText:'物料档案'}).click();
    await page.waitForURL(url=>url.pathname==='/material'&&url.searchParams.get('mobile')==='1');
