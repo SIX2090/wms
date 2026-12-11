@@ -2872,7 +2872,7 @@ def register_in_order_routes(app):
     def update_completed_in_order(id):
         """Update a completed inbound order and adjust stock differences."""
         from sqlalchemy.orm import selectinload
-        from app import (DocumentPushLine, InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem,
+        from app import (DocumentPushLine, InOrder, InOrderItem, Material, OutOrderItem, PurchaseOrder, PurchaseOrderItem,
                          STOCK_COMPARE_EPSILON, Warehouse, _acquire_order_write_lock,
                          _active_in_order_push_lines, _material_stock_unattributed,
                          _purchase_returned_quantity_by_source_item,
@@ -2981,6 +2981,17 @@ def register_in_order_routes(app):
                     pushed_by_item[_pl.source_item_id] = round_to_2_decimals(
                         pushed_by_item.get(_pl.source_item_id, 0) + float(_pl.pushed_quantity or 0)
                     )
+            equipment_pushes = {}
+            if order.business_type == '产品入库':
+                for source_id, quantity in active_pushes.join(
+                    OutOrderItem, (OutOrderItem.id == DocumentPushLine.target_item_id)
+                    & (OutOrderItem.out_order_id == DocumentPushLine.target_document_id),
+                ).filter(
+                    DocumentPushLine.source_document_type == 'product_in_order',
+                    DocumentPushLine.target_document_type == 'sales_out',
+                    OutOrderItem.sales_equipment_id.isnot(None),
+                ).with_entities(DocumentPushLine.source_item_id, DocumentPushLine.pushed_quantity):
+                    equipment_pushes[source_id] = round_to_2_decimals(equipment_pushes.get(source_id, 0) + quantity)
             returned_by_item = _purchase_returned_quantity_by_source_item([row.id for row in order.items])
             if deleted_items and active_pushes.filter(
                     DocumentPushLine.source_item_id.in_(deleted_items)).first():
@@ -3191,10 +3202,10 @@ def register_in_order_routes(app):
                         if not math.isfinite(new_price) or new_price < 0:
                             return fail('单价不能小于0')
 
-                        if order.business_type == '产品入库' and pushed_by_item.get(item.id, 0):
+                        if equipment_pushes.get(item.id, 0):
                             if ('box_no' in item_data and (item_data.get('box_no') or '').strip() != (item.box_no or '').strip()):
                                 return fail('该完工箱号已被出库单占用，请先处理关联出库单', 409)
-                            if new_qty < pushed_by_item[item.id]:
+                            if new_qty < equipment_pushes[item.id]:
                                 return fail('入库数量不能小于已占用的完工设备数量，请先处理关联出库单', 409)
                         qty_diff = new_qty - old_qty
                         if qty_diff > 0:

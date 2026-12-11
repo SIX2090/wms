@@ -415,7 +415,7 @@
                             {{ box_numbers.get(item.id, '') or '-' }}
                             {% set receipt_source = (receipt_sources|default({})).get(item.id) %}
                             {% if equipment_order and receipt_source %}
-                            <a class="d-block small" href="{{ url_for('in_order_detail', id=receipt_source.source_document_id) }}#receipt-item-{{ receipt_source.source_item_id }}">
+                            <a class="d-block small" href="{{ url_for('in_order_detail', id=receipt_source.source_document_id) }}#receipt-item-{{ receipt_source.source_item_id }}" target="_blank" rel="noopener">
                                 {{ receipt_source.source_document_no }} · 行 {{ receipt_source.source_item_id }}
                             </a>
                             {% endif %}
