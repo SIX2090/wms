@@ -393,7 +393,7 @@ def _seed_sub2_dataset(w):
         ])
         from tests.synthetic_sales_return import associate_return
 
-        associate_return(w, in_sret, out_so, actor_id=u_wh.id, sale_line=so_item, contract='HT-2026', project='一期工程')
+        associate_return(w, in_sret, out_so, actor_id=users[0].id, sale_line=so_item, contract='HT-2026', project='一期工程')
 
         # 四套出库单据（补齐普通领料、工单领料、售后出库、委外发料）
         out_req = w.OutOrder(order_no='OUT-LL-1', date=date(2026, 12, 5), department_id=dept.id, warehouse=wh1.name, business_type='领料单', status='completed', total_amount=30.0)
