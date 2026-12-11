@@ -43,7 +43,7 @@
     <div class="col-md-3">
         <div class="border rounded p-2 bg-light">
             <div class="small text-muted">待发货金额</div>
-            <div class="fs-5 fw-semibold">¥{{ "%.2f"|format(summary.pending_amount + summary.partial_amount) }}</div>
+            <div class="fs-5 fw-semibold">{{ summary.pending_amount_label|default('¥0.00') }}</div>
         </div>
     </div>
     <div class="col-md-3">
@@ -55,7 +55,7 @@
     <div class="col-md-3">
         <div class="border rounded p-2 bg-light">
             <div class="small text-muted">本月销售金额</div>
-            <div class="fs-5 fw-semibold">¥{{ "%.2f"|format(summary.month_amount) }}</div>
+            <div class="fs-5 fw-semibold">{{ summary.month_amount_label|default('¥0.00') }}</div>
         </div>
     </div>
 </div>
@@ -179,11 +179,12 @@
                             <span class="badge bg-danger ms-1">逾期</span>
                             {% endif %}
                         </td>
-                        <td class="text-end">¥{{ "%.2f"|format(order.untaxed_amount or 0) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(order.tax_amount or 0) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(order.shipped_amount or 0) }}</td>
-                        <td class="text-end {% if (order.remaining_amount or 0) > 0 %}text-warning fw-semibold{% endif %}">¥{{ "%.2f"|format(order.remaining_amount or 0) }}</td>
+                        {% set currency_prefix = '¥' if order.currency == 'CNY' else ((order.currency or '币别待核') ~ ' ') %}
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.untaxed_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.tax_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.total_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.shipped_amount or 0) }}</td>
+                        <td class="text-end {% if (order.remaining_amount or 0) > 0 %}text-warning fw-semibold{% endif %}">{{ currency_prefix }}{{ "%.2f"|format(order.remaining_amount or 0) }}</td>
                         <td>
                             {{ list_macros.shipment_badge(order.shipment_status) }}
                         </td>

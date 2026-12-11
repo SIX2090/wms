@@ -9,7 +9,7 @@ from db import db
 from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine, InOrder,
                     InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem)
 from services.sales_returns import RETURN_KIND
-from services.warehouse_identity import warehouse_aliases
+from services.warehouse_identity import warehouse_aliases, warehouse_id_or_legacy_text
 from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
@@ -144,7 +144,44 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     return original, _amendment_snapshot(order)
 
 
-def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=None, committed=None):
+def sales_dispatch_snapshot(warehouse, *, stock=None):
+    """按已选单据草稿和交期计算同一仓的发货余量。"""
+    from app import get_warehouse_stock_quantities
+
+    if stock is None:
+        stock = get_warehouse_stock_quantities(warehouse)
+    remaining = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
+    demands = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, db.func.sum(remaining))
+               .join(SalesOrderItem).filter(SalesOrder.status == 'confirmed',
+                    SalesOrder.shipment_status.in_(('pending', 'partial')), remaining > 0,
+                    warehouse_id_or_legacy_text(SalesOrder, warehouse))
+               .group_by(SalesOrder.id, SalesOrder.delivery_date, SalesOrderItem.material_id)
+               .order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.id.asc()).all())
+    pending = (db.session.query(SalesOrderItem.sales_order_id, OutOrderItem.material_id, db.func.sum(OutOrderItem.quantity))
+               .select_from(OutOrderItem).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
+               .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
+               .filter(OutOrder.status == 'pending', OutOrder.business_type == '销售出库',
+                       OutOrder.warehouse.in_(warehouse_aliases(warehouse)),
+                       OutOrderItem.material_id == SalesOrderItem.material_id)
+               .group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id).all())
+    demand_by_source = {(order_id, material_id): quantity for order_id, material_id, quantity in demands}
+    held = {key: min(demand_by_source[key], max(0, quantity))
+            for order_id, material_id, quantity in pending
+            if (key := (order_id, material_id)) in demand_by_source}
+    reserved = defaultdict(float)
+    for (_, material_id), quantity in held.items():
+        reserved[material_id] += quantity
+    available = {}
+    for order_id, material_id, quantity in demands:
+        own_held = held.get((order_id, material_id), 0)
+        remaining_stock = max(0, stock.get(material_id, 0) - reserved[material_id])
+        available[order_id, material_id] = round_to_2_decimals(
+            min(max(0, stock.get(material_id, 0)), own_held + remaining_stock))
+        reserved[material_id] += max(0, quantity - own_held)
+    return stock, available
+
+
+def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=None, committed=None, dispatch=None):
     """Compute per-material quantities in the chosen warehouse, with an optional own order."""
     from app import get_committed_quantities, get_warehouse_stock_quantities
 
@@ -152,19 +189,20 @@ def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=N
         stock = get_warehouse_stock_quantities(warehouse)
     if committed is None:
         committed = get_committed_quantities(warehouse.id)
-    own = defaultdict(float)
-    if (order is not None and order.status == 'confirmed' and order.shipment_status not in ('closed', 'shipped')
+    active = (order is not None and order.status == 'confirmed' and order.shipment_status in ('pending', 'partial')
             and (order.warehouse_id == warehouse.id or
-                 (not order.warehouse_id and (order.warehouse or '').strip() in warehouse_aliases(warehouse)))):
-        for item in order.items:
-            own[item.material_id] += max(0, (item.quantity or 0) - (item.shipped_quantity or 0))
+                 (not order.warehouse_id and (order.warehouse or '').strip() in warehouse_aliases(warehouse))))
+    if active and dispatch is None:
+        _, dispatch = sales_dispatch_snapshot(warehouse, stock=stock)
     result = {}
     for material_id in material_ids:
         physical = round_to_2_decimals(stock.get(material_id, 0))
-        reserved = max(0, round_to_2_decimals(committed.get(material_id, 0) - own[material_id]))
+        available = (dispatch[(order.id, material_id)] if active and (order.id, material_id) in dispatch
+                     else round_to_2_decimals(physical - committed.get(material_id, 0)))
         result[material_id] = {
-            'physical': physical, 'other_committed': reserved,
-            'available': round_to_2_decimals(physical - reserved),
+            'physical': physical,
+            'other_committed': max(0, round_to_2_decimals(physical - available)),
+            'available': available,
         }
     return result
 

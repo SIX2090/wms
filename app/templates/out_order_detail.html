@@ -6,6 +6,7 @@
 {% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 {% set editable_lines = order.status == 'pending' and not push_source and can_edit_out and not equipment_order %}
 {% set show_brand = order.business_type != '销售出库' %}
+{% set hide_sale_detail_price = order.business_type == '销售出库' and not price_dimension_enabled %}
 {% set out_document_label = {'销售出库':'销售出库单', '其他出库':'其他出库单', '采购退货出库':'采购退货单'}.get(order.business_type, '领料单') %}
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
@@ -407,7 +408,7 @@
                 </thead>
                 <tbody>
                     {% for item in order.items %}
-                    <tr data-id="{{ item.id }}" data-material-id="{{ item.material_id }}">
+                    <tr data-id="{{ item.id }}" data-material-id="{{ item.material_id }}"{% if hide_sale_detail_price %} data-price-hidden="1"{% endif %}>
                         <td data-column-key="row_no" class="text-center"><span class="row-num">{{ loop.index }}</span></td>
                         {% if editable_lines %}
                         <td data-column-key="selection"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>
@@ -430,8 +431,8 @@
                         <td data-column-key="unit" class="text-center">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if warehouse_stock is not none else '-' }}</td>
                         <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
-                        <td data-column-key="price" class="text-end{% if editable_lines and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>
-                        <td data-column-key="amount" class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}">¥{{ "%.2f"|format(item.amount) }}</td>
+                        <td data-column-key="price" class="text-end{% if editable_lines and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-field="price"{% if not hide_sale_detail_price %} data-value="{{ item.price }}"{% endif %}>{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.price) }}{% endif %}</td>
+                        <td data-column-key="amount" class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}">{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.amount) }}{% endif %}</td>
                         {% if editable_lines %}
                         <td data-column-key="remark" class="editable-cell" data-field="remark" data-value="{{ item.remark or '' }}">{{ item.remark or '' }}</td>
                         {% else %}
@@ -469,7 +470,7 @@
                         <td data-column-key="stock"></td>
                         <td data-column-key="quantity" data-total="quantity" class="text-end" data-quantity-value aria-live="polite">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
                         <td data-column-key="price" class="{% if not price_dimension_enabled %}d-none{% endif %}"></td>
-                        <td data-column-key="amount" data-total="amount" class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>
+                        <td data-column-key="amount" data-total="amount" class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}">{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}{% endif %}</td>
                         <td data-column-key="remark"></td>
                         <td data-column-key="label"></td>
                     </tr>
@@ -882,6 +883,9 @@ function saveInlineMaterialRow(btn) {
     formData.append('material_code', code);
     formData.append('quantity', qty);
     formData.append('price', price);
+    if (row.dataset.copySourceItemId && row.dataset.copySourceCode === code) {
+        formData.append('copy_source_item_id', row.dataset.copySourceItemId);
+    }
     formData.append('remark', remark);
     const contextFields = {contract: 'contract_no', project: 'project_name'};
     Object.keys(contextFields).forEach(function(field) {
@@ -965,6 +969,10 @@ function copyDetailMaterialRow(row) {
         }
         input.value = value ?? '';
     });
+    if (row.dataset?.priceHidden === '1' || row.dataset?.copySourceItemId) {
+        target.dataset.copySourceItemId = row.dataset.copySourceItemId || row.dataset.id;
+        target.dataset.copySourceCode = row.dataset.copySourceCode || target.querySelector('.material-code-field').value.trim();
+    }
     calcInlineRowAmount(target);
     target.querySelector('.material-qty-field').focus();
     target.querySelector('.material-qty-field').select();
@@ -1070,7 +1078,7 @@ function lookupAddMaterial() {
         return;
     }
 
-    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}))
+    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}){% if hide_sale_detail_price %} + '&quantity_only=1'{% endif %})
         .then(function(res) {
             if (!current()) return;
             if (!res || res.status !== 'success' || !Array.isArray(res.data) ||

@@ -98,7 +98,7 @@
                             {% else %}—{% endif %}
                         </td>
                         <td class="text-end">{{ "%.2f"|format(order.items|sum(attribute='quantity')) }}</td>
-                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end">{{ (amount_labels|default({})).get(order.id, '币别待核') }}</td>{% endif %}
                         <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
                         <td>
                             <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">

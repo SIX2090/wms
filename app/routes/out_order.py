@@ -1412,7 +1412,7 @@ def register_out_order_routes(app):
     @login_required
     def add_out_order_item(id):
         from app import (_acquire_order_write_lock, Material, OutOrder, OutOrderItem, api_error,
-                         log_operation, parse_float_value, recalculate_order_total,
+                         log_operation, parse_float_value, price_dimension_enabled, recalculate_order_total,
                          resolve_item_contract, round_to_2_decimals)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
@@ -1463,6 +1463,14 @@ def register_out_order_routes(app):
             return fail('数量必须大于0')
 
         raw_price = request.form.get('price')
+        if order.business_type == '销售出库' and not price_dimension_enabled():
+            raw_price = None
+            if 'copy_source_item_id' in request.form:
+                source_id = request.form.get('copy_source_item_id', type=int)
+                source = next((line for line in order.items if line.id == source_id and line.material_id == material.id), None)
+                if source is None:
+                    return fail('原明细已变更，请刷新后重新复制', 409)
+                raw_price = source.price if source.price is not None else 0
         if raw_price in (None, ''):
             price = round_to_2_decimals(max(0.0, float(material.price or 0)))
         else:

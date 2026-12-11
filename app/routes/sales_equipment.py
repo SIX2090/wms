@@ -181,7 +181,7 @@ def register_sales_equipment_routes(app):
             materials = defaultdict(int)
             for line, _ in selected:
                 materials[line.material_id] += 1
-            shortages = _sales_push_shortages(warehouse, materials, exclude_order_ids=(order.id,))
+            shortages = _sales_push_shortages(warehouse, materials, order_id=order.id)
             if shortages:
                 raise ValueError(f'物料 {shortages[0][0]} 在发货仓 {warehouse.name} 的可用库存不足')
             if pending:

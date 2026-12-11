@@ -75,7 +75,7 @@ function rendered(name){return body.innerHTML.includes(name)&&(p.page!=='return'
   pending[1].resolve({ok:true,status:200,json:()=>Promise.resolve({status:'success',items:{
    1:{physical:12,other_committed:8,available:4,pushable:0,open_draft:'DRAFT-3'}
   }})});await tick();
-  assert.equal(Number(stockCell.textContent),4);assert(stockCell.hint.includes('DRAFT-3'));return;
+  assert.equal(Number(stockCell.textContent),0);assert(stockCell.hint.includes('DRAFT-3'));return;
  }
  if(p.mode==='success'){
   reply(0,'current');await tick();assert(rendered('current'));

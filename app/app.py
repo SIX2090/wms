@@ -28590,16 +28590,18 @@ def material_search_api():
                                      legacy_location_names=_legacy_loc_names)
         if location_management_enabled() else None
     )
+    rows = [api_material_payload(
+        material, warehouse=_wh_obj, warehouse_stock_map=_warehouse_stock_map, locations_map=_locations_map,
+    ) for material in materials]
+    if request.values.get('quantity_only') == '1':
+        for row in rows:
+            row.pop('price', None)
     return jsonify({
         'status': 'success',
         'success': True,
         'total': total,
         'truncated': total > len(materials),
-        'data': [api_material_payload(
-            material, warehouse=_wh_obj,
-            warehouse_stock_map=_warehouse_stock_map,
-            locations_map=_locations_map,
-        ) for material in materials]
+        'data': rows,
     })
 
 @app.route('/api/material/info', methods=['GET', 'POST'])
@@ -40959,6 +40961,9 @@ def sales_outbound_remaining_check(outbound):
     if not ids and not header_id:
         if require_source:
             return False, '销售出库必须关联来源销售订单，请从销售订单下推；无来源发货请使用「其他出库」（或在系统设置关闭「销售出库必须关联销售订单」）'
+        if (getattr(outbound, 'business_type', None) == '销售出库'
+                and not (outbound.customer or '').strip() and not _has_active_product_sales_source(outbound)):
+            return False, '请填写销售出库客户'
         return True, ''
     condition = SalesOrderItem.id.in_(ids)
     if header_id:
@@ -40983,6 +40988,12 @@ def sales_outbound_remaining_check(outbound):
             if not source or source.material_id != item.material_id or (header_id and source.sales_order_id != header_id):
                 return False, '销售订单明细与当前物料或订单不匹配'
             requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
+    from services.reconciliation_reports import sales_statement_currency
+    source_orders = {sources[sid].sales_order_id: sources[sid].sales_order for sid in requested}
+    if len(source_orders) > 1:
+        currencies = {sales_statement_currency(order.currency if order else None) for order in source_orders.values()}
+        if len(currencies) != 1 or '' in currencies:
+            return False, '来源销售订单币别不一致或待核，请按币别分别办理出库'
     historical_outbound = find_unreconciled_work_order_shipment(list(requested))
     if historical_outbound:
         return False, f'历史出库单 {historical_outbound.order_no} 已出库，销售来源待核对，请先核对原订单发货记录'
@@ -41244,6 +41255,7 @@ def find_pending_sales_outbound_by_source_line(order):
 @require_role('warehouse', 'purchase', 'sales')
 @login_required
 def api_sales_order_selectable():
+    from services.reconciliation_reports import sales_statement_currency
     show_price = price_dimension_enabled()
     customer_id = request.args.get('customer_id', type=int) or 0
     salesperson_id = request.args.get('salesperson_id', type=int) or 0
@@ -41296,6 +41308,7 @@ def api_sales_order_selectable():
                 'sales_order_item_id': item.id,
                 'customer_id': order.customer_id,
                 'customer_name': customer_name,
+                'currency': sales_statement_currency(order.currency),
                 'warehouse': order.warehouse or '',
                 'salesperson_id': order.salesperson_id,
                 'date': order.date.strftime('%Y-%m-%d') if order.date else '',

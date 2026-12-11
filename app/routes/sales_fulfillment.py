@@ -175,12 +175,13 @@ def register_sales_fulfillment_routes(app):
             if error:
                 continue
             if warehouse.id not in warehouse_cache:
-                warehouse_cache[warehouse.id] = (get_warehouse_stock_quantities(warehouse),
-                                                  get_committed_quantities(warehouse.id))
-            stock, committed = warehouse_cache[warehouse.id]
+                from services.sales_fulfillment import sales_dispatch_snapshot
+                stock, dispatch = sales_dispatch_snapshot(warehouse)
+                warehouse_cache[warehouse.id] = (stock, dispatch, get_committed_quantities(warehouse.id))
+            stock, dispatch, committed = warehouse_cache[warehouse.id]
             draft = find_pending_sales_outbound_by_source_line(order)
             numbers = sales_warehouse_availability(warehouse, {row.material_id for row in order.items},
-                                                   order=order, stock=stock, committed=committed)
+                                                   order=order, stock=stock, committed=committed, dispatch=dispatch)
             for item in order.items:
                 row = numbers[item.material_id]
                 remaining = round_to_2_decimals(item.quantity - (item.shipped_quantity or 0))

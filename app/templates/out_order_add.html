@@ -218,7 +218,7 @@
                         <label class="form-label">{{ party_label or '领料部门' }}{% if is_purchase_return %} <span class="text-danger">*</span>{% endif %}</label>
                         {% if is_sale_order or is_other_out or is_purchase_return %}
                         <div class="customer-input" style="position:relative;">
-                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或搜索{{ party_label or '客户名称' }}" autocomplete="off" value="{{ prefill.customer if prefill and prefill.customer else '' }}">
+                            <input type="text" class="form-control" id="customerSearch" name="customer" placeholder="请选择或搜索{{ party_label or '客户名称' }}" autocomplete="off" {% if is_sale_order %}required{% endif %} value="{{ prefill.customer if prefill and prefill.customer else '' }}">
                             {% if is_purchase_return %}
                             <input type="hidden" id="supplierId" name="supplier_id" value="{{ prefill.supplier_id if prefill and prefill.supplier_id else '' }}">
                             {% endif %}

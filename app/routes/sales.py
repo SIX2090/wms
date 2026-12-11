@@ -22,6 +22,7 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 from services.warehouse_identity import warehouse_id_or_legacy_text
+from services.reconciliation_reports import sales_statement_currency
 
 import json
 from collections import Counter
@@ -47,6 +48,23 @@ _SALES_SHIPMENT_SCOPES = {
     'shipped': ('shipped',),
     'closed': ('closed',),
 }
+
+def _sales_amount_label(entries):
+    totals = {}
+    unknown = 0
+    for currency, amount in entries:
+        currency = sales_statement_currency(currency)
+        if currency:
+            totals[currency] = totals.get(currency, 0) + (amount or 0)
+        else:
+            unknown += 1
+    parts = [
+        f'¥{amount:.2f}' if currency == 'CNY' and len(totals) == 1 else f'{currency} {amount:.2f}'
+        for currency, amount in sorted(totals.items())
+    ]
+    if unknown:
+        parts.append(f'币别待核 {unknown} 项')
+    return ' / '.join(parts) or '¥0.00'
 
 
 class CloseSalesOrderRequest(BaseModel):
@@ -91,18 +109,14 @@ def _sales_stock_shortage_warnings(warehouse, qty_by_material_id, exclude_sales_
     return warnings
 
 
-# STOCK-TRUTH-P16：下推硬校验——计算下推数量的仓库级缺口。
-# 返回 [(material_name, push_qty, available, gap)]，空列表 = 通过。
-# 口径与软校验一致：可用量 = 仓库级库存 − 已承诺未发（排除本次下推的订单自身，
-# 否则本单的未发量会被重复扣减）。供三个下推入口共用。
-def _sales_push_shortages(warehouse, qty_by_material_id, exclude_order_ids=()):
-    from app import (Material, STOCK_COMPARE_EPSILON, get_committed_quantities,
-                     get_warehouse_stock_quantities, round_to_2_decimals)
+# 下推、选单、缺货提示共用发货仓库存、已选单草稿和交期顺序。
+def _sales_push_shortages(warehouse, qty_by_material_id, *, order_id, dispatch=None):
+    from app import Material, STOCK_COMPARE_EPSILON
+    from services.sales_fulfillment import sales_dispatch_snapshot
     if not warehouse or not qty_by_material_id:
         return []
-    stock_map = get_warehouse_stock_quantities(warehouse)
-    committed_map = get_committed_quantities(
-        warehouse.id, exclude_sales_order_id=list(exclude_order_ids) if exclude_order_ids else None)
+    if dispatch is None:
+        _, dispatch = sales_dispatch_snapshot(warehouse)
     materials = Material.query.filter(Material.id.in_(list(qty_by_material_id.keys()))).all()
     name_by_id = {m.id: (m.name or m.code) for m in materials}
     shortages = []
@@ -110,7 +124,7 @@ def _sales_push_shortages(warehouse, qty_by_material_id, exclude_order_ids=()):
         name = name_by_id.get(material_id)
         if not name:
             continue
-        available = float(stock_map.get(material_id, 0)) - float(committed_map.get(material_id, 0))
+        available = dispatch.get((order_id, material_id), 0)
         if qty - available > STOCK_COMPARE_EPSILON:
             shortages.append((
                 name,
@@ -136,6 +150,38 @@ def _sales_analysis_stock(order, cache):
                 cache[stock_key] = get_warehouse_stock_quantities(warehouse)
             cache[key] = cache[stock_key]
     return cache[key]
+
+
+def _sales_shortage_rows(order, cache):
+    from app import validate_sales_warehouse
+    from services.sales_fulfillment import sales_dispatch_snapshot
+
+    stock = _sales_analysis_stock(order, cache)
+    if stock is None:
+        return []
+    warehouse, _ = validate_sales_warehouse(order.warehouse, order.warehouse_id)
+    key = ('dispatch', warehouse.id)
+    if key not in cache:
+        _, cache[key] = sales_dispatch_snapshot(warehouse, stock=stock)
+    available_by_material = {}
+    rows = []
+    for item in sorted(order.items, key=lambda line: line.id):
+        remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+        if remaining <= 0:
+            continue
+        material_id = item.material_id
+        available = available_by_material.get(material_id, cache[key].get((order.id, material_id), 0))
+        available_by_material[material_id] = max(0, round_to_2_decimals(available - remaining))
+        if remaining > available:
+            physical = round_to_2_decimals(stock.get(material_id, 0))
+            rows.append({
+                'order': order, 'item': item, 'remaining': remaining, 'stock': physical,
+                'available': available,
+                'is_cumulative_shortage': physical >= remaining,
+                'cumulative_demand': round_to_2_decimals(physical - available + remaining),
+                'shortage_qty': round_to_2_decimals(remaining - available),
+            })
+    return rows
 
 
 def _sales_edit_line_id(value):
@@ -457,6 +503,10 @@ def register_sales_routes(app):
             SalesOrder.status.notin_(['cancelled', 'draft'])
         ).all()
         summary['month_amount'] = sum(float(order.total_amount or 0) for order in month_orders)
+        summary['month_amount_label'] = _sales_amount_label(
+            (order.currency, order.total_amount) for order in month_orders)
+        summary['pending_amount_label'] = _sales_amount_label(
+            (order.currency, order.remaining_amount) for order in (*pending_orders, *partial_orders))
 
         return render_template('sales_order.html',
             pagination=pagination,
@@ -590,16 +640,23 @@ def register_sales_routes(app):
         if len(warehouses) != 1 or len(warehouse_ids) != 1:
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': '一张销售出库单只能选择同一发货仓库的销售订单明细'}), 400
+        currencies = {sales_statement_currency(order.currency) for _, order, _ in conversions}
+        if len(order_ids) > 1 and (len(currencies) != 1 or '' in currencies):
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '来源销售订单币别不一致或待核，请按币别分别选单'}), 400
 
         # STOCK-TRUTH-P16：下推硬校验——聚合本次下推量与仓库级可用量比对
         # （排除涉及订单自身的占用），缺口 400 阻断。
-        push_qty_by_material = {}
-        for item, _order, quantity in conversions:
-            push_qty_by_material[item.material_id] = round_to_2_decimals(
-                push_qty_by_material.get(item.material_id, 0) + quantity)
-        source_order_ids = {order.id for _item, order, _qty in conversions}
-        push_shortages = _sales_push_shortages(
-            warehouse, push_qty_by_material, exclude_order_ids=source_order_ids)
+        from services.sales_fulfillment import sales_dispatch_snapshot
+        push_by_order = {}
+        for item, order, quantity in conversions:
+            quantities = push_by_order.setdefault(order.id, {})
+            quantities[item.material_id] = round_to_2_decimals(quantities.get(item.material_id, 0) + quantity)
+        _, dispatch = sales_dispatch_snapshot(warehouse)
+        push_shortages = [
+            shortage for order_id, quantities in push_by_order.items()
+            for shortage in _sales_push_shortages(warehouse, quantities, order_id=order_id, dispatch=dispatch)
+        ]
         if push_shortages:
             db.session.rollback()
             _sname, _spush, _savail, _sgap = push_shortages[0]
@@ -912,7 +969,7 @@ def register_sales_routes(app):
                     receipt_qty = sum(max(0, item.quantity or 0) for item in receipt.items
                                       if item.material_id == line.material_id)
                     quantity = round_to_2_decimals(min(receipt_qty, creatable_qty_by_item[line.id]))
-                    shortages = _sales_push_shortages(warehouse, {line.material_id: quantity}, exclude_order_ids=(order.id,))
+                    shortages = _sales_push_shortages(warehouse, {line.material_id: quantity}, order_id=order.id)
                     if shortages:
                         quantity = max(0, min(quantity, shortages[0][2]))
                 receipt_handoff = dict(receipt=receipt, item_id=line.id, quantity=quantity, conflict=conflict,
@@ -1284,7 +1341,7 @@ def register_sales_routes(app):
                 if qty and qty > STOCK_COMPARE_EPSILON:
                     push_qty_by_material[item.material_id] = round_to_2_decimals(
                         push_qty_by_material.get(item.material_id, 0) + qty)
-            push_shortages = _sales_push_shortages(warehouse, push_qty_by_material, exclude_order_ids=(order.id,))
+            push_shortages = _sales_push_shortages(warehouse, push_qty_by_material, order_id=order.id)
             if push_shortages:
                 db.session.rollback()
                 _sname, _spush, _savail, _sgap = push_shortages[0]
@@ -1403,7 +1460,7 @@ def register_sales_routes(app):
                     if qty and qty > STOCK_COMPARE_EPSILON:
                         batch_qty_by_material[item.material_id] = round_to_2_decimals(
                             batch_qty_by_material.get(item.material_id, 0) + qty)
-                batch_shortages = _sales_push_shortages(warehouse, batch_qty_by_material, exclude_order_ids=(order.id,))
+                batch_shortages = _sales_push_shortages(warehouse, batch_qty_by_material, order_id=order.id)
                 if batch_shortages:
                     _sname, _spush, _savail, _sgap = batch_shortages[0]
                     skipped.append(f'{order.order_no}(库存不足：{_sname} 缺口 {_sgap})')
@@ -1468,7 +1525,7 @@ def register_sales_routes(app):
                 # SALES-AUDIT-009：补齐合同编号与工程名称
                 ('合同编号', order.contract_no or ''),
                 ('工程名称', order.project_name or ''),
-                ('币别', order.currency or 'CNY'),
+                ('币别', sales_statement_currency(order.currency) or '待核'),
                 ('结算方式', order.settlement_method or ''),
                 ('发货状态', sales_shipment_status_label(order.shipment_status)),
                 ('制单人', _operator_name(order)),
@@ -1503,7 +1560,7 @@ def register_sales_routes(app):
     @login_required
     def sales_outbound_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import OutOrder, OutOrderItem, Warehouse
+        from app import OutOrder, OutOrderItem, SalesOrderItem, Warehouse, price_dimension_enabled
         page = max(1, request.args.get('page', 1, type=int))
         requested_per_page = request.args.get('per_page', 30, type=int)
         per_page = requested_per_page if requested_per_page in (20, 50, 100, 200) else 30
@@ -1521,10 +1578,20 @@ def register_sales_routes(app):
         pagination = query.options(
             joinedload(OutOrder.source_sales_order),
             selectinload(OutOrder.items).joinedload(OutOrderItem.material),
+            selectinload(OutOrder.items).joinedload(OutOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order),
         ).paginate(page=page, per_page=per_page, error_out=False)
+        amount_labels = {}
+        if price_dimension_enabled():
+            for order in pagination.items:
+                amounts = []
+                for row in order.items:
+                    source = row.source_sales_order_item.sales_order if row.source_sales_order_item else order.source_sales_order
+                    amounts.append((source.currency if source else None, row.amount))
+                amount_labels[order.id] = _sales_amount_label(amounts)
         return render_template('sales_outbound_list.html', pagination=pagination, status=status, search=search,
                                sort_by=sort_by, sort_order=sort_order, warehouse_id=warehouse_id,
-                               warehouses=Warehouse.query.order_by(Warehouse.code).all())
+                               warehouses=Warehouse.query.order_by(Warehouse.code).all(),
+                               amount_labels=amount_labels)
 
     @app.route('/sales/outbound/export')
     @require_role('warehouse', 'sales', 'finance', 'viewer')
@@ -1547,7 +1614,7 @@ def register_sales_routes(app):
         ws = wb.active
         ws.title = '销售出库单列表'
         # SALES-AUDIT-009：补齐合同单号与工程名称（来自关联销售订单）
-        ws.append(['出库单号', '日期', '客户', '合同单号', '工程名称', '仓库', '来源销售订单', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态'])
+        ws.append(['出库单号', '日期', '客户', '合同单号', '工程名称', '仓库', '来源销售订单', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态', '币别'])
         status = (request.args.get('status') or '').strip()
         search = (request.args.get('search') or '').strip()
         query = OutOrder.query.filter(OutOrder.business_type == '销售出库')
@@ -1584,7 +1651,8 @@ def register_sales_routes(app):
                         item.quantity or 0,
                         (item.price or 0) if show_price else '',
                         (item.amount or 0) if show_price else '',
-                        '已完成' if order.status == 'completed' else '草稿'
+                        '已完成' if order.status == 'completed' else '草稿',
+                        sales_statement_currency(line_so.currency if line_so else None) or '待核',
                     ]])
             else:
                 ws.append([_sanitize_excel_cell(v) for v in [order.order_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.customer or '', (order.source_sales_order.contract_no or '') if order.source_sales_order else '', (order.source_sales_order.project_name or '') if order.source_sales_order else '', order.warehouse or '', order.source_sales_order.order_no if order.source_sales_order else '', '', '', '', '', '', '', '', '已完成' if order.status == 'completed' else '草稿']])
@@ -1602,7 +1670,6 @@ def register_sales_routes(app):
         from app import (InOrder, OutOrder, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
                          round_to_2_decimals, _shift_month_start,
                          sales_shipment_status_label, sales_status_label)
-        from services.sales_report_analytics import compute_cumulative_shortage_items
         today = date.today()
         month_start = today.replace(day=1)
         next_month_start = _shift_month_start(month_start, 1)
@@ -1622,40 +1689,11 @@ def register_sales_routes(app):
         overdue_orders = [order for order in pending_orders if order.delivery_date and order.delivery_date < today]
         pending_outbounds = OutOrder.query.filter_by(business_type='销售出库', status='pending').order_by(OutOrder.date.asc(), OutOrder.id.asc()).limit(12).all()
 
-        # 跨订单叠加缺货检测：按仓库 + 物料依交货日期累计占用可用库存
         stock_cache = {}
-        line_entries = []
-        for order in ready_orders:
-            warehouse_stock = _sales_analysis_stock(order, stock_cache)
-            if warehouse_stock is None:
-                continue
-            wh_key = order.warehouse_id if order.warehouse_id is not None else (order.warehouse or '').strip()
-            for item in order.items:
-                remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
-                stock = float(warehouse_stock.get(item.material_id, 0) or 0)
-                if remaining > STOCK_COMPARE_EPSILON:
-                    line_entries.append({
-                        'warehouse_key': wh_key,
-                        'material_id': item.material_id,
-                        'remaining': remaining,
-                        'stock': stock,
-                        'delivery_date': order.delivery_date,
-                        'order_id': order.id,
-                        'line_id': item.id,
-                        'payload': {'order': order, 'item': item},
-                    })
-        shortage_items = [
-            {
-                'order': row['payload']['order'],
-                'item': row['payload']['item'],
-                'remaining': row['remaining'],
-                'stock': row['stock'],
-                'cumulative_demand': row['cumulative_demand'],
-                'shortage_qty': row['shortage_qty'],
-                'is_cumulative_shortage': row['is_cumulative_shortage'],
-            }
-            for row in compute_cumulative_shortage_items(line_entries, STOCK_COMPARE_EPSILON)
-        ]
+        shortage_items = sorted(
+            (row for order in ready_orders for row in _sales_shortage_rows(order, stock_cache)),
+            key=lambda row: (-row['shortage_qty'], row['order'].delivery_date or date.max, row['order'].id),
+        )
 
         # 本月已完成销售退货入库金额
         month_returns = InOrder.query.options(selectinload(InOrder.items)).filter(
@@ -1667,16 +1705,19 @@ def register_sales_routes(app):
         from services.sales_returns import sales_return_report_rows
 
         return_rows = list(sales_return_report_rows(month_returns))
-        month_return_amount = round_to_2_decimals(sum(
-            round_money_product(item.quantity or 0, item.price or 0)
-            for item, _, _, _, pending in return_rows if not pending
-        ))
+        month_return_amount = _sales_amount_label(
+            (currency, round_money_product(item.quantity or 0, item.price or 0))
+            for item, _, _, currency, pending in return_rows if not pending)
         month_return_review_count = sum(pending for _, _, _, _, pending in return_rows)
 
         customer_summary = {}
         for order in month_orders:
-            key = order.customer.name if order.customer else '未设置客户'
-            row = customer_summary.setdefault(key, {'name': key, 'orders': 0, 'amount': 0, 'pending_amount': 0})
+            name = order.customer.name if order.customer else '未设置客户'
+            currency = sales_statement_currency(order.currency)
+            if not currency:
+                continue
+            key = (order.customer_id, currency)
+            row = customer_summary.setdefault(key, {'name': name, 'currency': currency, 'orders': 0, 'amount': 0, 'pending_amount': 0})
             row['orders'] += 1
             row['amount'] += float(order.total_amount or 0)
             if order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES:
@@ -1685,8 +1726,12 @@ def register_sales_routes(app):
             row['amount'] = round_to_2_decimals(row['amount'])
             row['pending_amount'] = round_to_2_decimals(row['pending_amount'])
 
-        month_amount = round_to_2_decimals(sum(float(order.total_amount or 0) for order in month_orders))
-        pending_amount = round_to_2_decimals(sum(float(order.remaining_amount or 0) for order in pending_orders))
+        month_amount = _sales_amount_label((order.currency, order.total_amount) for order in month_orders)
+        pending_amount = _sales_amount_label((order.currency, order.remaining_amount) for order in pending_orders)
+        ranked = []
+        for currency in sorted({row['currency'] for row in customer_summary.values()}):
+            group = [row for row in customer_summary.values() if row['currency'] == currency]
+            ranked.extend(sorted(group, key=lambda row: (-row['amount'], row['name']))[:10])
         return render_template(
             'sales_dashboard.html',
             month_orders=month_orders,
@@ -1701,11 +1746,10 @@ def register_sales_routes(app):
             month_amount=month_amount,
             month_return_amount=month_return_amount,
             month_return_review_count=month_return_review_count,
-            month_net_amount=round_to_2_decimals(month_amount - month_return_amount),
             pending_amount=pending_amount,
             pending_count=len(pending_orders),
             overdue_count=len(overdue_orders),
-            customer_summary=sorted(customer_summary.values(), key=lambda row: row['amount'], reverse=True)[:10],
+            customer_summary=ranked,
             status_label=sales_status_label,
             shipment_status_label=sales_shipment_status_label,
         )
@@ -1719,7 +1763,6 @@ def register_sales_routes(app):
         from sqlalchemy.orm import joinedload, selectinload
         from app import (DocumentPushLine, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
                          price_dimension_enabled, sales_outbound_requires_order)
-        from services.sales_report_analytics import compute_cumulative_shortage_items
         kind = (request.args.get('kind') or '').strip()
         today = date.today()
         show_price = price_dimension_enabled()
@@ -1732,8 +1775,8 @@ def register_sales_routes(app):
         shortage_entries = []
         for order in orders:
             is_open_confirmed = (order.status == 'confirmed' and order.shipment_status in _SALES_OPEN_SHIPMENT_STATUSES)
-            warehouse_stock = _sales_analysis_stock(order, stock_cache) if is_open_confirmed else None
-            wh_key = order.warehouse_id if order.warehouse_id is not None else (order.warehouse or '').strip()
+            if is_open_confirmed:
+                shortage_entries.extend(_sales_shortage_rows(order, stock_cache))
             if is_open_confirmed and order.delivery_date and order.delivery_date < today:
                 exceptions.append({
                     'kind': 'overdue', 'label': '逾期未发货', 'severity': '高', 'order': order,
@@ -1742,24 +1785,11 @@ def register_sales_routes(app):
             for item in order.items:
                 quantity = float(item.quantity or 0)
                 shipped = float(item.shipped_quantity or 0)
-                remaining = max(quantity - shipped, 0)
                 if shipped > quantity + STOCK_COMPARE_EPSILON:
                     exceptions.append({
                         'kind': 'over_shipped', 'label': '超发数量', 'severity': '高', 'order': order,
                         'item': item, 'outbound': None,
                         'detail': f'订单 {quantity:g}，已发货 {shipped:g}',
-                    })
-                if is_open_confirmed and remaining > STOCK_COMPARE_EPSILON and item.material and warehouse_stock is not None:
-                    stock = float(warehouse_stock.get(item.material_id, 0) or 0)
-                    shortage_entries.append({
-                        'warehouse_key': wh_key,
-                        'material_id': item.material_id,
-                        'remaining': remaining,
-                        'stock': stock,
-                        'delivery_date': order.delivery_date,
-                        'order_id': order.id,
-                        'line_id': item.id,
-                        'payload': {'order': order, 'item': item},
                     })
                 if show_price and float(item.price or 0) <= 0:
                     exceptions.append({
@@ -1767,7 +1797,7 @@ def register_sales_routes(app):
                         'item': item, 'outbound': None, 'detail': '含税单价为 0 或负数',
                     })
 
-        for row in compute_cumulative_shortage_items(shortage_entries, STOCK_COMPARE_EPSILON):
+        for row in shortage_entries:
             detail = (
                 f"待发 {row['remaining']:g}（多单累计待发 {row['cumulative_demand']:g}），本仓现存 {row['stock']:g}"
                 if row['is_cumulative_shortage']
@@ -1775,7 +1805,7 @@ def register_sales_routes(app):
             )
             exceptions.append({
                 'kind': 'shortage', 'label': '库存不足', 'severity': '高',
-                'order': row['payload']['order'], 'item': row['payload']['item'],
+                'order': row['order'], 'item': row['item'],
                 'outbound': None, 'detail': detail,
             })
 
@@ -2212,7 +2242,7 @@ def register_sales_routes(app):
                 float(order.remaining_amount or 0) if show_price else '',
                 sales_status_label(order.status),
                 sales_shipment_status_label(order.shipment_status),
-                order.currency or 'CNY',
+                sales_statement_currency(order.currency) or '待核',
                 order.settlement_method or '',
                 order.remark or '',
             ]])

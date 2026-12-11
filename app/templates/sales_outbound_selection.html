@@ -345,7 +345,8 @@ function loadSelectable() {
                         '<td class="text-end text-warning">' + fmt(item.remaining_quantity) + '</td>' +
                         '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
                         '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
-                        (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' : '¥' + fmt(item.price)) + '</td>' : '') +
+                        (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' :
+                            (item.currency === 'CNY' ? '¥' : esc(item.currency || '币别待核') + ' ') + fmt(item.price)) + '</td>' : '') +
                         '</tr>';
                 }).join('')
                 : '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
@@ -371,13 +372,22 @@ function loadSelectable() {
                         cell.textContent = '待核';
                         return;
                     }
-                    cell.title = '账面 ' + fmt(stock.physical) + ' / 其他订单占用 ' + fmt(stock.other_committed);
-                    cell.textContent = fmt(stock.available);
-                    const hint = document.createElement('div');
-                    hint.className = 'small text-muted';
-                    hint.textContent = stock.open_draft ? '待处理 ' + stock.open_draft : '单独下推上限 ' + fmt(stock.pushable);
-                    cell.appendChild(hint);
+                    cell.title = '账面 ' + fmt(stock.physical) + ' / 优先待发占用 ' + fmt(stock.other_committed);
+                    const limit = Math.max(0, Number(stock.pushable) || 0);
+                    cell.textContent = fmt(limit);
+                    if (stock.open_draft) {
+                        const hint = document.createElement('div');
+                        hint.className = 'small text-muted';
+                        hint.textContent = '待处理 ' + stock.open_draft;
+                        cell.appendChild(hint);
+                    }
+                    const qty = document.querySelector('.qty-input[data-id="' + cell.dataset.selectionStock + '"]');
+                    if (qty) {
+                        qty.max = String(limit);
+                        if (qty.value === qty.defaultValue) qty.value = fmt(limit);
+                    }
                 });
+                updateSummary();
             }).catch(() => {
                 if (isCurrent()) stockCells.forEach(cell => { cell.textContent = '暂不可用'; });
             });
@@ -419,9 +429,10 @@ async function createSelectedOutbound() {
         const value = Number(qty.value);
         const max = Number(qty.max);
         if (!Number.isFinite(value) || value <= 0 || value - max > 0.000001) {
-            showValidation(['本次出库数量必须大于 0 且不能超过待发货数量']);
-            document.getElementById('entryStatus').textContent = '本次出库数量必须大于 0 且不能超过待发货数量';
-            if (typeof showToast === 'function') showToast('本次出库数量必须大于 0 且不能超过待发货数量', 'warning');
+            const message = '本次出库数量必须大于 0，且不能超过该行可发上限';
+            showValidation([message]);
+            document.getElementById('entryStatus').textContent = message;
+            if (typeof showToast === 'function') showToast(message, 'warning');
             qty.focus();
             return;
         }

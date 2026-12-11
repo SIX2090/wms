@@ -167,6 +167,11 @@ def test_sales_warehouse_availability(fulfillment_component):
     with app.app_context():
         a = db.session.get(Warehouse, 1)
         order = db.session.get(SalesOrder, 1)
+        earlier = SalesOrder(order_no='SO-EARLIER', customer_id=order.customer_id, warehouse=a.name,
+                             warehouse_id=a.id, status='confirmed', shipment_status='pending',
+                             delivery_date=date(2026, 12, 19))
+        db.session.add(SalesOrderItem(sales_order=earlier, material_id=1, quantity=8, shipped_quantity=0))
+        db.session.commit()
         assert sales_warehouse_availability(a, [1], order=order)[1] == {
             'physical': 12, 'other_committed': 8, 'available': 4,
         }
