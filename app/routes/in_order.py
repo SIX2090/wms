@@ -1002,12 +1002,16 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 return jsonify(status='error', msg='只有销售退货转售后补发允许选择替换物料'), 400
             if is_exchange:
-                from services.sales_returns import sales_return_links
+                from services.sales_returns import exchange_return_error, sales_return_links
                 links = sales_return_links(order).all()
                 if (target_type != 'after_sale_out' or not links or len(links) != len(order.items)
                         or not all(item.contract_no for item in order.items)):
                     db.session.rollback()
                     return jsonify(status='error', msg='请核对原出库和合同，销售退货只能下推售后补发'), 409
+                reason = exchange_return_error(order, order.items, order.customer_id)
+                if reason:
+                    db.session.rollback()
+                    return jsonify(status='error', msg=reason), 409
                 exchange_shipment = links[0].source_document_id
                 warehouse, reason = validate_inventory_warehouse(warehouse_id=payload.get('warehouse_id'))
                 if not warehouse:

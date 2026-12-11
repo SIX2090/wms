@@ -649,3 +649,108 @@ def test_sales_execution_currency_page_and_exports(sales_fix_env):
     assert headers[15:17] == ('已退货金额', '净已发金额')
     assert {row[headers.index('币别')] for row in values} == {'CNY', 'USD'}
     assert all(row[index] is None for row in values for index in (9, 10, 11, 12, 15, 16))
+
+def test_legacy_header_only_return_is_blocked_on_all_completion_channels(sales_fix_env):
+    ids = sales_fix_env
+    warehouse = _login(ids, 'warehouse')
+    sale_id, _, _ = _make_shipped_order(_login(ids, 'sales'), warehouse, ids['cus_a'], ids['wh_a'], [
+        {'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13},
+    ])
+    with app_module.app.app_context():
+        shipment = app_module.OutOrder.query.filter_by(source_sales_order_id=sale_id).one()
+        shipment.items[0].contract_no = 'HT-A'
+        shipment_id, shipment_row = shipment.id, shipment.items[0].id
+        db.session.commit()
+    path = '/sales/returns/new'
+    payload = {'shipment_id': shipment_id, 'warehouse_id': ids['wh_b'], 'date': date.today().isoformat(),
+               'items': [{'source_id': shipment_row, 'quantity': 1}]}
+    saved = warehouse.post(path, json=payload)
+    assert saved.status_code == 200, saved.get_json()
+    draft_id = saved.get_json()['id']
+
+    def snapshot():
+        with app_module.app.app_context():
+            mat = db.session.get(app_module.Material, ids['mat_m'])
+            return (
+                mat.stock, app_module.StockTransaction.query.count(),
+                app_module.get_warehouse_stock_quantities(db.session.get(app_module.Warehouse, ids['wh_b'])),
+                app_module.OperationAudit.query.filter_by(target_type='in_order', target_id=draft_id).count(),
+                db.session.get(app_module.InOrder, draft_id).status,
+            )
+
+    with app_module.app.app_context():
+        legacy = app_module.InOrder(order_no='LEGACY-RETURN-TEN', status='completed', warehouse='B仓',
+            business_type='销售退货入库', customer_id=ids['cus_a'], source_sales_order_id=sale_id)
+        db.session.add(app_module.InOrderItem(in_order=legacy, material_id=ids['mat_m'],
+                                             quantity=10, price=113, amount=1130))
+        db.session.commit()
+    before = snapshot()
+    assert 'LEGACY-RETURN-TEN' in warehouse.get(f'{path}?shipment_id={shipment_id}').get_data(as_text=True)
+    assert 'LEGACY-RETURN-TEN' in warehouse.post(path, json=payload).get_json()['msg']
+    for url, body in (
+        (f'/in_order/{draft_id}/complete?force=true', {}),
+        ('/in_order/batch_complete', {'ids': [draft_id]}),
+        (f'/mobile/api/scan_draft_confirm/{draft_id}', {'order_type': 'in'}),
+    ):
+        failure = warehouse.post(url, json=body)
+        assert failure.status_code == 400, failure.get_json()
+        assert 'LEGACY-RETURN-TEN' in str(failure.get_json())
+        assert snapshot() == before
+
+
+def test_exchange_return_error(sales_fix_env):
+    from models import AfterSaleOutOrder
+
+    ids = sales_fix_env
+    warehouse = _login(ids, 'warehouse')
+    sale_id, _, _ = _make_shipped_order(_login(ids, 'sales'), warehouse, ids['cus_a'], ids['wh_a'], [
+        {'code': 'M-01', 'quantity': 10, 'price': 113, 'tax_rate': .13},
+    ])
+    with app_module.app.app_context():
+        shipment = app_module.OutOrder.query.filter_by(source_sales_order_id=sale_id).one()
+        shipment.items[0].contract_no = 'HT-A'
+        shipment_id, shipment_row = shipment.id, shipment.items[0].id
+        db.session.commit()
+    result = warehouse.post('/sales/returns/new', json={
+        'shipment_id': shipment_id, 'warehouse_id': ids['wh_b'], 'date': date.today().isoformat(),
+        'items': [{'source_id': shipment_row, 'quantity': 2}],
+    })
+    assert result.status_code == 200, result.get_json()
+    return_id = result.get_json()['id']
+    assert warehouse.post(f'/in_order/{return_id}/complete?force=true', json={}).status_code == 200
+    with app_module.app.app_context():
+        returned = db.session.get(app_module.InOrder, return_id)
+        row_id = returned.items[0].id
+        returned.customer_id = ids['cus_b']
+        db.session.commit()
+
+    push_url = f'/in_order/{return_id}/push'
+    payload = {'target_type': 'after_sale_out', 'request_id': 'bad-return-party', 'warehouse_id': ids['wh_a'],
+               'reason': '换货', 'items': [{'source_item_id': row_id, 'quantity': 2, 'replacement_code': 'D-01'}]}
+    failed = warehouse.post(push_url, json=payload)
+    assert failed.status_code == 409 and '客户乙' in failed.json['msg'] and '客户甲' in failed.json['msg']
+    with app_module.app.app_context():
+        assert AfterSaleOutOrder.query.count() == 0
+        db.session.get(app_module.InOrder, return_id).customer_id = ids['cus_a']
+        db.session.commit()
+    created = warehouse.post(push_url, json=dict(payload, request_id='corrected-return-party'))
+    assert created.status_code == 200, created.json
+    exchange_id = created.json['id']
+    with app_module.app.app_context():
+        db.session.get(app_module.InOrder, return_id).customer_id = ids['cus_b']
+        db.session.commit()
+        stock = db.session.get(app_module.Material, ids['mat_d1']).stock
+        before_tx = app_module.StockTransaction.query.count()
+    complete_url = f'/after_sale_out/{exchange_id}/complete'
+    fail = warehouse.post(complete_url, json={})
+    assert fail.status_code == 409 and '客户乙' in fail.json['msg']
+    with app_module.app.app_context():
+        assert db.session.get(AfterSaleOutOrder, exchange_id).status == 'pending'
+        assert db.session.get(app_module.Material, ids['mat_d1']).stock == stock
+        assert app_module.StockTransaction.query.count() == before_tx
+        db.session.get(app_module.InOrder, return_id).customer_id = ids['cus_a']
+        db.session.commit()
+    assert warehouse.post(complete_url, json={}).status_code == 200
+    assert warehouse.post(f'/after_sale_out/{exchange_id}/revert', json={}).status_code == 200
+    with app_module.app.app_context():
+        assert db.session.get(app_module.Material, ids['mat_d1']).stock == stock

@@ -5,6 +5,10 @@
 {% block body_class %}{{ super() }} wms-no-global-actionbar{% endblock %}
 {% block title %}销售出库明细表{% endblock %}
 {% block content %}
+{% if return_review_count|default(0) %}
+<div class="alert alert-warning">销售退货待核 {{ return_review_count }} 行，请在客户往来对账单查看待核明细。</div>
+{% endif %}
+
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 销售出库明细表</h2>

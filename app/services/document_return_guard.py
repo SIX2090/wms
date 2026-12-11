@@ -43,9 +43,13 @@ def is_detached_sales_copy(outbound):
 def sales_outbound_revert_check(outbound):
     from app import (SalesOrder, SalesOrderItem, db, _sales_returned_quantity_by_source_item,
                      round_to_2_decimals, STOCK_COMPARE_EPSILON)
-    from services.sales_returns import has_completed_shipment_return
+    from services.sales_returns import (has_completed_shipment_return, unassigned_return_message,
+                                        unassigned_shipment_returns)
     if has_completed_shipment_return(outbound):
         return False, '该销售出库存在已完成退货，请先处理对应退货单'
+    blockers = unassigned_shipment_returns(outbound)
+    if blockers:
+        return False, unassigned_return_message(sorted({number for group in blockers.values() for number in group}))
     source = db.session.get(SalesOrder, outbound.source_sales_order_id) if outbound.source_sales_order_id else None
     if not source:
         match = re.search(r'来源销售订单\s+([^\s]+)', outbound.purpose or '')

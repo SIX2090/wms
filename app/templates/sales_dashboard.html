@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}销售工作台{% endblock %}
 {% block content %}
+{% if month_return_review_count|default(0) %}
+<div class="alert alert-warning">本月销售退货待核 {{ month_return_review_count }} 行，请在客户往来对账单查看待核明细。</div>
+{% endif %}
   <div id="sales-documents" class="d-flex flex-wrap gap-2 mb-3" aria-label="销售单据">
     <a class="btn btn-outline-secondary btn-sm" href="/sales">销售订单列表</a>
     <a class="btn btn-outline-secondary btn-sm" href="/sales/outbound">销售出库单列表</a>

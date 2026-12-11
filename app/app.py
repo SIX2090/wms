@@ -33071,7 +33071,11 @@ def _report_check_row_limit(query, limit, label):
     「结果已截断、汇总按截断数据统计」；无 flask 上下文（脚本调用）仅记日志。
     返回按 limit 截断后的 query，调用方再 .all()。
     """
-    real_total = query.count()
+    _warn_report_row_limit(query.count(), limit, label)
+    return query.limit(limit)
+
+
+def _warn_report_row_limit(real_total, limit, label):
     if real_total > limit:
         app.logger.warning(
             '[REPORT] %s %s 行超过上限 %s，结果已截断，请缩小查询范围',
@@ -33081,7 +33085,6 @@ def _report_check_row_limit(query, limit, label):
             g._report_truncated_total = max(current, real_total)
         except RuntimeError:
             pass  # 非请求/应用上下文（脚本直跑）只留日志
-    return query.limit(limit)
 
 
 def _collect_ledger_rows(filters):
@@ -33939,7 +33942,7 @@ def _scope_statement_query(query, header, item_model, filters):
 
 def _append_customer_statement_row(rows, kind, order, item, party, sales_item, sales_order, order_url, source_shipment=None):
     from services.reconciliation_reports import (
-        DEFAULT_CURRENCY, STATEMENT_LINE_IN, STATEMENT_LINE_RETURN,
+        STATEMENT_LINE_IN, STATEMENT_LINE_RETURN, sales_statement_currency,
         signed_statement_line, split_tax_inclusive,
     )
     material = item.material
@@ -33974,16 +33977,16 @@ def _append_customer_statement_row(rows, kind, order, item, party, sales_item, s
         'untaxed_amount': tax['untaxed'],
         'tax_amount': tax['tax'],
         'amount': tax['included'],
-        'currency': (sales_order.currency if sales_order is not None else None) or DEFAULT_CURRENCY,
+        'currency': sales_statement_currency(sales_order.currency if sales_order else None) or '待核',
         'remark': item.remark or ('' if sales_item is not None else '无来源销售订单，税额未拆分'),
     })
 
 
 def _customer_statement_rows(filters):
     """已完成销售出库（含无源直接出库，正数）与已完成销售退货入库（红字）的对账行。"""
-    from services.reconciliation_reports import STATEMENT_LINE_IN, STATEMENT_LINE_RETURN
-    from services.sales_returns import (sales_return_customer, sales_return_terms, statement_return_links,
-                                        statement_return_source)
+    from services.reconciliation_reports import STATEMENT_LINE_IN, STATEMENT_LINE_RETURN, sales_statement_currency
+    from services.sales_returns import (iter_statement_return_sources, sales_return_customer, sales_return_terms,
+                                        scope_statement_return_customer, statement_return_source)
 
     if not _statement_scope_ready(filters):
         return []
@@ -34010,9 +34013,6 @@ def _customer_statement_rows(filters):
         InOrderItem.query
         .join(InOrder, InOrderItem.in_order_id == InOrder.id)
         .join(Material, InOrderItem.material_id == Material.id)
-        .outerjoin(SalesOrderItem, InOrderItem.source_sales_order_item_id == SalesOrderItem.id)
-        .outerjoin(SalesOrder, SalesOrder.id == func.coalesce(
-            SalesOrderItem.sales_order_id, InOrder.source_sales_order_id))
         .filter(InOrder.business_type == '销售退货入库', InOrder.status == 'completed'),
         InOrder, InOrderItem, filters)
     if not contract_movements:
@@ -34021,11 +34021,8 @@ def _customer_statement_rows(filters):
             sales_order_value = func.nullif(getattr(SalesOrder, field), '')
             out_value = func.coalesce(func.nullif(getattr(OutOrderItem, field), ''), sales_line_value,
                                       func.nullif(getattr(OutOrder, field), ''), sales_order_value, '')
-            return_value = func.coalesce(func.nullif(getattr(InOrderItem, field), ''), sales_line_value,
-                                         func.nullif(getattr(InOrder, field), ''), sales_order_value, '')
             for token in _keyword_tokens(filters.get(field)):
                 out_query = out_query.filter(out_value.icontains(token, autoescape=True))
-                ret_query = ret_query.filter(return_value.icontains(token, autoescape=True))
     if customer_id:
         out_query = out_query.filter(db.or_(
             SalesOrder.customer_id == customer_id,
@@ -34040,7 +34037,7 @@ def _customer_statement_rows(filters):
         joinedload(OutOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
         joinedload(OutOrderItem.material).joinedload(Material.unit),
     ).order_by(OutOrder.date.asc(), OutOrder.order_no.asc(), OutOrderItem.id.asc())
-    ret_query = ret_query.options(
+    ret_query = scope_statement_return_customer(ret_query, customer_id, customer_names).options(
         joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
         joinedload(InOrderItem.in_order).joinedload(InOrder.source_sales_order).joinedload(SalesOrder.customer),
         joinedload(InOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
@@ -34048,15 +34045,19 @@ def _customer_statement_rows(filters):
     ).order_by(InOrder.date.asc(), InOrder.order_no.asc(), InOrderItem.id.asc())
 
     rows = []
+    review_only = bool(filters.get('statement_review'))
+    contract_terms = _keyword_tokens(filters.get('contract_no'))
+    project_terms = _keyword_tokens(filters.get('project_name'))
 
-    review_only = filters.get('statement_review')
-    outbound = [] if review_only else _report_check_row_limit(out_query, REPORT_ROW_LIMIT, '客户对账销售出库').all()
-    for item in outbound:
+    matched_outbound = 0
+    for item in out_query.yield_per(500):
         order = item.out_order
         sales_item = item.source_sales_order_item
-        sales_order = (sales_item.sales_order if sales_item is not None and sales_item.sales_order is not None
-                       else order.source_sales_order)
-        party = order.customer or (sales_order.customer.name if sales_order is not None and sales_order.customer else '')
+        sales_order = sales_item.sales_order if sales_item else order.source_sales_order
+        currency = sales_statement_currency(sales_order.currency if sales_order else None)
+        if review_only == bool(currency):
+            continue
+        party = order.customer or (sales_order.customer.name if sales_order and sales_order.customer else '')
         if contract_movements:
             try:
                 verified_line, _, contract_no, project, _ = sales_return_terms(item)
@@ -34066,22 +34067,25 @@ def _customer_statement_rows(filters):
                 party = verified_customer.name
             except ValueError:
                 continue
+            if ((contract_terms and (filters.get('contract_no') or '').strip().casefold() != contract_no.casefold())
+                    or not all(token.casefold() in (project or '').casefold() for token in project_terms)):
+                continue
+        matched_outbound += 1
+        if matched_outbound > REPORT_ROW_LIMIT:
+            continue
         _append_customer_statement_row(rows, STATEMENT_LINE_IN, order, item, party, sales_item, sales_order,
                                        _report_detail_url('out_order_detail', order.id))
         if contract_movements:
-            rows[-1].update(contract_no=contract_no, project_name=project,
-                            currency=(sales_order.currency or '待核') if sales_order else '待核')
-    returns = _report_check_row_limit(ret_query, REPORT_ROW_LIMIT, '客户对账销售退货').all()
-    shipments = statement_return_links(returns)
-    for item in returns:
+            rows[-1].update(contract_no=contract_no, project_name=project)
+        if review_only:
+            rows[-1]['review_reason'] = '币别待核'
+
+    _warn_report_row_limit(matched_outbound, REPORT_ROW_LIMIT, '客户对账销售出库')
+    matched_returns = 0
+    for item, links in iter_statement_return_sources(ret_query):
         order = item.in_order
-        links = shipments.get((order.id, item.id), ())
         sales_item, sales_order, source_customer, reason = statement_return_source(item, links)
-        if review_only and not reason and not links:
-            reason = '缺少原出库明细关联，合同期间归属待核'
-        if bool(reason) != bool(review_only):
-            continue
-        recorded_customer = db.session.get(Customer, order.customer_id) if order.customer_id else None
+        recorded_customer = order.customer
         customers = tuple(customer for customer in (recorded_customer, source_customer) if customer)
         if customer_id and not any(customer.id == customer_id for customer in customers):
             continue
@@ -34089,33 +34093,54 @@ def _customer_statement_rows(filters):
                        or token.casefold() in (customer.code or '').casefold() for customer in customers)
                for token in tokens):
             continue
-        party = source_customer or recorded_customer
-        if item.material is None:
-            continue
-        if contract_movements:
-            if len(links) != 1 or links[0][1] is None:
-                continue
+        source = links[0][1] if len(links) == 1 else None
+        source_terms = None
+        if source is not None:
             try:
-                _, _, contract_no, project, _ = sales_return_terms(links[0][1])
+                source_terms = sales_return_terms(source)
             except ValueError:
+                pass
+        reason = reason or ('' if source_terms else '缺少可核对的原出库明细，合同及成交价税待核')
+        if not sales_statement_currency(sales_order.currency if sales_order else None):
+            reason = reason or '币别待核'
+        if bool(reason) != review_only or item.material is None:
+            continue
+
+        recorded_contract = item.contract_no or order.contract_no or ''
+        recorded_project = item.project_name or order.project_name or ''
+        contract = source_terms[2] if source_terms else recorded_contract
+        project = (source_terms[3] or '') if source_terms else recorded_project
+        contract_values = (contract, recorded_contract) if review_only else (contract,)
+        project_values = (project, recorded_project) if review_only else (project,)
+        if contract_movements:
+            if contract_terms and (filters.get('contract_no') or '').strip().casefold() != contract.casefold():
                 continue
+        elif any(not any(token.casefold() in value.casefold() for value in contract_values) for token in contract_terms):
+            continue
+        if any(not any(token.casefold() in value.casefold() for value in project_values) for token in project_terms):
+            continue
+
+        matched_returns += 1
+        if matched_returns > REPORT_ROW_LIMIT:
+            continue
+        party = source_customer or recorded_customer
         _append_customer_statement_row(rows, STATEMENT_LINE_RETURN, order, item, party.name if party else '',
                                        sales_item, sales_order, _report_detail_url('in_order_detail', order.id),
                                        links[0][0] if len(links) == 1 else None)
-        if contract_movements:
-            rows[-1].update(contract_no=contract_no, project_name=project,
-                            currency=(sales_order.currency or '待核') if sales_order else '待核')
+        rows[-1].update(contract_no=contract, project_name=project)
         if reason:
             rows[-1].update(
                 recorded_customer=f'{recorded_customer.name}（{recorded_customer.code}）' if recorded_customer else '',
                 source_customer=f'{source_customer.name}（{source_customer.code}）' if source_customer else '',
+                recorded_contract_no=recorded_contract, source_contract_no=source_terms[2] if source_terms else '',
+                recorded_project_name=recorded_project, source_project_name=(source_terms[3] or '') if source_terms else '',
                 review_reason=reason,
             )
-    if contract_movements:
-        contract = (filters.get('contract_no') or '').strip().casefold()
-        project_terms = _keyword_tokens(filters.get('project_name'))
-        rows = [row for row in rows if (not contract or contract == row['contract_no'].casefold())
-                and all(token.casefold() in (row['project_name'] or '').casefold() for token in project_terms)]
+            if source_terms and reason != '退货单客户与来源客户不一致':
+                price = source_terms[4]
+                rows[-1].update(recorded_price=item.price, source_price=price,
+                                recorded_amount=item.amount, source_amount=round_money_product(item.quantity, price))
+    _warn_report_row_limit(matched_returns, REPORT_ROW_LIMIT, '客户对账销售退货')
     rows.sort(key=lambda row: (row['party'], row['date'], row['order_no']))
     return rows
 
@@ -34127,13 +34152,26 @@ def _build_customer_reconciliation_report(filters):
     rows = _customer_statement_rows(filters)
     columns = customer_statement_columns()
     if filters.get('statement_review'):
+        generic = {'price', 'tax_rate', 'tax_amount', 'untaxed_amount', 'amount'}
+        columns = [column for column in columns if column['field'] not in generic]
+        rows = [{key: value for key, value in row.items() if key not in generic} for row in rows]
         columns.extend([
             {'field': 'recorded_customer', 'title': '退货单客户'},
             {'field': 'source_customer', 'title': '来源客户'},
+            {'field': 'recorded_contract_no', 'title': '退货合同'},
+            {'field': 'source_contract_no', 'title': '来源合同'},
+            {'field': 'recorded_project_name', 'title': '退货工程'},
+            {'field': 'source_project_name', 'title': '来源工程'},
             {'field': 'review_reason', 'title': '待核原因'},
         ])
+        if include_prices and any('source_price' in row for row in rows):
+            columns.extend([
+                {'field': 'recorded_price', 'title': '退货单价', 'type': 'money'},
+                {'field': 'source_price', 'title': '原出库单价', 'type': 'money'},
+                {'field': 'recorded_amount', 'title': '退货单金额', 'type': 'money'},
+                {'field': 'source_amount', 'title': '按原价复算金额', 'type': 'money'},
+            ])
         summary = {'count': len(rows)}
-        include_prices = False
     elif filters.get('contract_movements'):
         summary = summarize_contract_movements(rows, include_prices)
     else:
@@ -35174,6 +35212,7 @@ def _build_return_quality_analysis_report(filters):
     has_cust_filter = bool(filters.get('customer_id') or (filters.get('customer') or '').strip())
 
     return_lines = []
+    review_rows = []
     base_qty_map = {}
 
     # 1. 采购退货出库 + 同期采购入库总量（仅指定客户过滤时不查采购）
@@ -35274,50 +35313,59 @@ def _build_return_quality_analysis_report(filters):
             for value in (party_name, party_code):
                 if value:
                     customer_ids_by_text[value.strip()].add(party_id)
-        cust_kw = (filters.get('customer') or '').strip()
+        from services.sales_returns import (iter_statement_return_sources, scope_statement_return_customer,
+                                            statement_return_source)
 
-        sret_q = (
-            InOrderItem.query
-            .join(InOrder, InOrderItem.in_order_id == InOrder.id)
-            .join(Material, InOrderItem.material_id == Material.id)
-            .outerjoin(Customer, InOrder.customer_id == Customer.id)
-            .filter(InOrder.status == 'completed', InOrder.business_type == '销售退货入库')
+        cust_kw = (filters.get('customer') or '').strip().casefold()
+        customer_id = filters.get('customer_id')
+        unique_names = [text for text, identities in customer_ids_by_text.items() if identities == {customer_id}]
+        sret_q = _scope_statement_query(
+            InOrderItem.query.join(InOrder).join(Material).filter(
+                InOrder.status == 'completed', InOrder.business_type == '销售退货入库',
+            ), InOrder, InOrderItem, filters,
         )
-        if not filters.get('all_warehouses'):
-            wh_c = _document_warehouse_scope(InOrder, filters)
-            if wh_c is not None:
-                sret_q = sret_q.filter(wh_c)
-        if filters.get('start_date'):
-            sret_q = sret_q.filter(InOrder.date >= filters['start_date'])
-        if filters.get('end_date'):
-            sret_q = sret_q.filter(InOrder.date <= filters['end_date'])
-        if filters.get('customer_id'):
-            sret_q = sret_q.filter(InOrder.customer_id == filters['customer_id'])
-        if cust_kw:
-            sret_q = sret_q.filter(Customer.name.icontains(cust_kw, autoescape=True))
-        if filters.get('material_id'):
-            sret_q = sret_q.filter(InOrderItem.material_id == filters['material_id'])
-        if mat_clause is not None:
-            sret_q = sret_q.filter(mat_clause)
-        sret_items = _report_check_row_limit(
-            sret_q.options(
-                joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
-                joinedload(InOrderItem.material).joinedload(Material.unit),
-            ).order_by(InOrder.date.desc(), InOrderItem.id.desc()),
-            REPORT_ROW_LIMIT,
-            '退货质量分析(销售)',
-        ).all()
-        for item in sret_items:
+        sret_q = scope_statement_return_customer(sret_q, customer_id, unique_names).options(
+            joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
+            joinedload(InOrderItem.in_order).joinedload(InOrder.source_sales_order).joinedload(SalesOrder.customer),
+            joinedload(InOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
+            joinedload(InOrderItem.material).joinedload(Material.unit),
+        ).order_by(InOrder.date.desc(), InOrderItem.id.desc())
+        matched_returns = 0
+        for item, links in iter_statement_return_sources(sret_q):
             order = item.in_order
             mat = item.material
-            if order is None or mat is None:
+            if mat is None:
                 continue
-            party_name = order.customer.name if order.customer else '未设置客户'
+            _, _, source_customer, reason = statement_return_source(item, links)
+            reason = reason or ('' if links else '缺少可核对的原出库明细')
+            customers = [customer for customer in (source_customer, order.customer if reason else None) if customer]
+            if customer_id and not any(customer.id == customer_id for customer in customers):
+                continue
+            if cust_kw and not any(cust_kw in (customer.name or '').casefold() or
+                                   cust_kw in (customer.code or '').casefold() for customer in customers):
+                continue
+            matched_returns += 1
+            if matched_returns > REPORT_ROW_LIMIT:
+                continue
+            if reason:
+                review_rows.append(dict(
+                    direction_label='销售退货待核', party='待核', material_code=mat.code, material_name=mat.name,
+                    spec=mat.spec, unit=mat.unit.name if mat.unit else '', return_count=1,
+                    return_quantity=_safe_float(item.quantity), base_quantity=None, return_rate_pct=None,
+                    order_no=order.order_no, order_url=_report_detail_url('in_order_detail', order.id),
+                    date=order.date.isoformat() if order.date else '', warehouse=order.warehouse,
+                    source_shipment_no=links[0][0].source_document_no if len(links) == 1 else '',
+                    source_shipment_url=(_report_detail_url('out_order_detail', links[0][0].source_document_id)
+                                         if len(links) == 1 else ''),
+                    reason_summary=reason,
+                ))
+                continue
+            party_name = source_customer.name
             return_lines.append({
                 'direction': 'sales',
                 'order_no': order.order_no or '',
                 'party': party_name,
-                'party_id': order.customer_id,
+                'party_id': source_customer.id,
                 'material_id': mat.id,
                 'material_code': mat.code or '',
                 'material_name': mat.name or '',
@@ -35327,6 +35375,8 @@ def _build_return_quality_analysis_report(filters):
                 'amount': _safe_float(item.amount),
                 'reason': (item.remark or order.purpose or order.remark or '').strip(),
             })
+
+        _warn_report_row_limit(matched_returns, REPORT_ROW_LIMIT, '退货质量分析(销售)')
 
         sout_q = (
             OutOrderItem.query
@@ -35367,6 +35417,15 @@ def _build_return_quality_analysis_report(filters):
 
     rows = aggregate_return_quality_rows(return_lines, base_qty_map, include_prices=include_prices)
     summary = summarize_return_quality_rows(rows, include_prices=include_prices, return_direction=ret_dir)
+    if review_rows:
+        cols.extend([
+            {'field': 'order_no', 'title': '待核退货单', 'link_field': 'order_url'},
+            {'field': 'source_shipment_no', 'title': '原出库单', 'link_field': 'source_shipment_url'},
+            {'field': 'date', 'title': '待核业务日期'},
+            {'field': 'warehouse', 'title': '待核实退仓'},
+        ])
+        summary['breakdown_text'] += f' ｜ 销售待核 {len(review_rows)} 行，待核数量单列'
+        rows.extend(review_rows)
     cols_out, rows_out = _hide_report_prices(cols, rows, include_prices)
     return cols_out, rows_out, summary
 

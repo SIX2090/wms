@@ -520,7 +520,8 @@ def register_after_sale_out_routes(app):
                          is_stock_sufficient, location_management_enabled, log_operation,
                          normalize_stock_quantity,
                          _material_stock_unattributed)
-        from app import Material
+        from app import DocumentPushLine, InOrder, Material
+        from services.sales_returns import RETURN_KIND, exchange_return_error
         # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口。
         from services.warehouse_stock_service import apply_stock_delta
         from sqlalchemy.orm import selectinload
@@ -537,6 +538,26 @@ def register_after_sale_out_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该售后出库单状态已变化，不能重复完成'}), 409
             order = locked
+            exchange_links = DocumentPushLine.query.filter_by(
+                source_document_type=RETURN_KIND, target_document_type='after_sale_out',
+                target_document_id=order.id, status='active',
+            ).all()
+            if exchange_links:
+                source_ids = {link.source_document_id for link in exchange_links}
+                target_ids = {link.target_item_id for link in exchange_links}
+                source = (db.session.get(InOrder, next(iter(source_ids))) if len(source_ids) == 1 else None)
+                source_items = {item.id: item for item in source.items} if source else {}
+                if (not source or len(exchange_links) != len(order.items) or
+                        target_ids != {item.id for item in order.items} or any(
+                            link.target_document_no != order.order_no or link.source_document_no != source.order_no
+                            or link.source_item_id not in source_items for link in exchange_links)):
+                    db.session.rollback()
+                    return api_error('补发单与原退货明细的关联待核，请先核对原单', 409)
+                reason = exchange_return_error(source, [source_items[link.source_item_id] for link in exchange_links],
+                                               order.customer_id)
+                if reason:
+                    db.session.rollback()
+                    return api_error(reason, 409)
             from datetime import date as _today_date
             if order.date and order.date > _today_date.today():
                 db.session.rollback()

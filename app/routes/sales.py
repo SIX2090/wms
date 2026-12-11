@@ -1652,10 +1652,13 @@ def register_sales_routes(app):
             InOrder.date >= month_start,
             InOrder.date < next_month_start,
         ).all()
+        from services.sales_returns import sales_return_report_rows
+
+        return_rows = list(sales_return_report_rows(month_returns))
         month_return_amount = round_to_2_decimals(sum(
-            float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
-            for ret in month_returns for item in (ret.items or ())
+            float(item.amount) for item, _, _, _, pending in return_rows if not pending
         ))
+        month_return_review_count = sum(pending for _, _, _, _, pending in return_rows)
 
         customer_summary = {}
         for order in month_orders:
@@ -1684,6 +1687,7 @@ def register_sales_routes(app):
             stock_scope_incomplete=any(value is None for value in stock_cache.values()),
             month_amount=month_amount,
             month_return_amount=month_return_amount,
+            month_return_review_count=month_return_review_count,
             month_net_amount=round_to_2_decimals(month_amount - month_return_amount),
             pending_amount=pending_amount,
             pending_count=len(pending_orders),

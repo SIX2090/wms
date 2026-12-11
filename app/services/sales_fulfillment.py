@@ -192,6 +192,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
                    .join(SalesOrderItem, SalesOrderItem.id == InOrderItem.source_sales_order_item_id)
                    .filter(InOrder.business_type.in_(('销售退货入库', '销售退货')), InOrder.status == 'completed',
                            SalesOrderItem.sales_order_id.in_(order_ids)).all())
+    from services.reconciliation_reports import sales_statement_currency
     from services.sales_returns import statement_return_links, statement_return_source
 
     links_by_item = statement_return_links(return_rows)
@@ -261,7 +262,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
                    for key in ('shipped', 'held', 'returned', 'replacement', 'shipped_amount', 'returned_amount')}
         pending = max(0, round_to_2_decimals(line.quantity - amounts['shipped']))
         closed = order.shipment_status == 'closed'
-        currency = (order.currency or '').strip().upper()
+        currency = sales_statement_currency(order.currency)
         review = [] if currency else ['币别待核']
         if not number or (line.contract_id and not line.contract):
             review.append('合同归属待核')

@@ -470,7 +470,7 @@ def sales_summary_context():
         curr = (getattr(order, 'currency', None) or 'CNY').strip().upper() or 'CNY'
         currencies.add(curr)
         customer_key = order.customer.name if order.customer else '未设置客户'
-        customer_row = by_customer.setdefault(customer_key, {
+        customer_row = by_customer.setdefault(order.customer_id, {
             'name': customer_key, 'customer_id': order.customer_id, 'orders': 0,
             'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
             'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
@@ -530,6 +530,7 @@ def sales_summary_context():
     out_item_cls = locals().get('OutOrderItem') or globals().get('OutOrderItem')
     ship_out_rows = []
     ship_ret_rows = []
+    return_review_count = 0
     if selected_warehouse and in_order_cls is not None and in_item_cls is not None and status != 'draft':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         ret_query = in_order_cls.query.filter(
@@ -540,65 +541,64 @@ def sales_summary_context():
         )
         if wh_tokens:
             ret_query = ret_query.filter(in_order_cls.warehouse.in_(wh_tokens))
-        if drill_customer_id:
-            ret_query = ret_query.filter(in_order_cls.customer_id == drill_customer_id)
+        from services.sales_returns import sales_return_report_rows
+
         ret_orders = ret_query.options(
             joinedload(in_order_cls.customer),
             selectinload(in_order_cls.items).joinedload(in_item_cls.material),
         ).all()
-        for ret_ord in ret_orders:
-            # 按业务员或项目号筛选时，只纳入来源销售单符合过滤条件的退货
-            src_so = None
-            if getattr(ret_ord, 'source_sales_order_id', None):
-                src_so = db.session.get(SalesOrder, ret_ord.source_sales_order_id)
-            if salesperson_id or project_no:
-                if not src_so:
-                    continue
-                if salesperson_id and src_so.salesperson_id != salesperson_id:
-                    continue
-                if project_no and project_no not in (src_so.project_no or ''):
-                    continue
-            ret_cust_name = ret_ord.customer.name if getattr(ret_ord, 'customer', None) else '未设置客户'
-            for item in (ret_ord.items or ()):
-                mat = item.material
-                if drill_material_id and item.material_id != drill_material_id:
-                    continue
-                r_qty = float(item.quantity or 0)
-                r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
-                return_quantity += r_qty
-                return_amount += r_amt
-                c_row = by_customer.setdefault(ret_cust_name, {
-                    'name': ret_cust_name, 'customer_id': getattr(ret_ord, 'customer_id', None), 'orders': 0,
-                    'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
-                    'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
-                })
-                c_row['return_quantity'] += r_qty
-                c_row['return_amount'] += r_amt
-                m_code = mat.code if mat else '-'
-                m_unit = (mat.unit.name if mat and getattr(mat, 'unit', None) else '')
-                m_row = by_material.setdefault(m_code, {
-                    'code': m_code, 'name': mat.name if mat else '-',
-                    'unit': m_unit,
-                    'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
-                    'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
-                })
-                m_row['return_quantity'] += r_qty
-                m_row['return_amount'] += r_amt
-                ship_ret_rows.append({
-                    'date': ret_ord.date.isoformat() if ret_ord.date else '',
-                    'order_no': ret_ord.order_no or '',
-                    'customer_id': getattr(ret_ord, 'customer_id', None),
-                    'customer_name': ret_cust_name,
-                    'material_id': item.material_id,
-                    'material_code': m_code,
-                    'material_name': mat.name if mat else '-',
-                    'unit': m_unit,
-                    'quantity': r_qty,
-                    'amount': r_amt,
-                    'currency': (getattr(src_so, 'currency', None) if src_so else None) or 'CNY',
-                    'ref_cost_price': float(getattr(mat, 'price', 0) or 0) if mat else 0.0,
-                    'is_direct': False,
-                })
+        for item, src_so, party, currency, pending in sales_return_report_rows(ret_orders):
+            ret_ord = item.in_order
+            if drill_material_id and item.material_id != drill_material_id:
+                continue
+            if drill_customer_id and drill_customer_id not in (
+                    party.id if party else None, ret_ord.customer_id if pending else None):
+                continue
+            if salesperson_id and (not src_so or src_so.salesperson_id != salesperson_id):
+                continue
+            if project_no and (not src_so or project_no not in (src_so.project_no or '')):
+                continue
+            if pending:
+                return_review_count += 1
+                continue
+            mat = item.material
+            ret_cust_name = party.name
+            r_qty = float(item.quantity or 0)
+            r_amt = float(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))
+            return_quantity += r_qty
+            return_amount += r_amt
+            c_row = by_customer.setdefault(party.id, {
+                'name': ret_cust_name, 'customer_id': party.id, 'orders': 0,
+                'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+                'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+            })
+            c_row['return_quantity'] += r_qty
+            c_row['return_amount'] += r_amt
+            m_code = mat.code if mat else '-'
+            m_unit = (mat.unit.name if mat and getattr(mat, 'unit', None) else '')
+            m_row = by_material.setdefault(m_code, {
+                'code': m_code, 'name': mat.name if mat else '-',
+                'unit': m_unit,
+                'quantity': 0, 'amount': 0, 'untaxed_amount': 0, 'tax_amount': 0,
+                'return_quantity': 0, 'return_amount': 0, 'net_amount': 0,
+            })
+            m_row['return_quantity'] += r_qty
+            m_row['return_amount'] += r_amt
+            ship_ret_rows.append({
+                'date': ret_ord.date.isoformat() if ret_ord.date else '',
+                'order_no': ret_ord.order_no or '',
+                'customer_id': party.id,
+                'customer_name': ret_cust_name,
+                'material_id': item.material_id,
+                'material_code': m_code,
+                'material_name': mat.name if mat else '-',
+                'unit': m_unit,
+                'quantity': r_qty,
+                'amount': r_amt,
+                'currency': currency,
+                'ref_cost_price': float(getattr(mat, 'price', 0) or 0) if mat else 0.0,
+                'is_direct': False,
+            })
 
     if selected_warehouse and out_order_cls is not None and out_item_cls is not None and status != 'draft':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
@@ -748,7 +748,7 @@ def sales_summary_context():
         total_amount=total_amount, total_untaxed=total_untaxed, total_tax=total_tax,
         shipped_amount=shipped_amount, pending_amount=round_to_2_decimals(total_amount - shipped_amount),
         shipped_quantity=shipped_quantity, total_orders=len(orders),
-        return_quantity=return_quantity, return_amount=return_amount,
+        return_quantity=return_quantity, return_amount=return_amount, return_review_count=return_review_count,
         net_amount=net_amount, net_shipped_amount=net_shipped_amount,
         direct_outflow_count=direct_outflow_count, direct_outflow_amount=direct_outflow_amount,
         mixed_units=len(units) > 1, mixed_currencies=len(currencies) > 1,
@@ -829,6 +829,7 @@ def sales_outflow_context():
     return_quantity = Decimal('0')
     return_amount = Decimal('0')
     return_rows_count = 0
+    return_review_count = 0
     _Q2 = Decimal('0.01')
     if selected_warehouse and status_filter != 'pending':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
@@ -844,17 +845,21 @@ def sales_outflow_context():
             joinedload(InOrder.customer),
             selectinload(InOrder.items),
         ).all()
-        for r_ord in ret_orders:
-            r_cust = r_ord.customer.name if getattr(r_ord, 'customer', None) else ''
-            if customer_name and customer_name not in r_cust:
+        from services.sales_returns import sales_return_report_rows
+
+        for item, _, party, _, pending in sales_return_report_rows(ret_orders):
+            r_ord = item.in_order
+            parties = [customer.name for customer in (party, r_ord.customer if pending else None) if customer]
+            if customer_name and not any(customer_name in name for name in parties):
                 continue
-            if search and not any(search in (v or '') for v in (r_ord.order_no, r_cust, r_ord.remark)):
+            if search and not any(search in (value or '') for value in (r_ord.order_no, r_ord.remark, *parties)):
                 continue
-            for item in (r_ord.items or ()):
-                return_rows_count += 1
-                return_quantity += Decimal(str(item.quantity or 0))
-                r_amt = item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0)
-                return_amount += Decimal(str(r_amt)).quantize(_Q2, rounding=ROUND_HALF_UP)
+            if pending:
+                return_review_count += 1
+                continue
+            return_rows_count += 1
+            return_quantity += Decimal(str(item.quantity or 0))
+            return_amount += Decimal(str(item.amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
 
     rows = []
     units = set()
@@ -933,7 +938,7 @@ def sales_outflow_context():
         total_tax=float(total_tax.quantize(_Q2, rounding=ROUND_HALF_UP)),
         return_quantity=ret_qty_f,
         return_amount=ret_amt_f,
-        return_rows_count=return_rows_count,
+        return_rows_count=return_rows_count, return_review_count=return_review_count,
         net_quantity=net_qty_f,
         net_amount=net_amt_f,
         mixed_units=len(units) > 1,
@@ -992,6 +997,7 @@ def sales_trend_context():
             row['quantity'] += Decimal(str(item.quantity or 0))
 
     # 同期同仓已完成「销售退货入库」按月归集扣减净额
+    return_review_count = 0
     if selected_warehouse and status_filter != 'draft':
         wh_tokens = [tok for tok in {selected_warehouse.name, selected_warehouse.code} if tok]
         ret_q = InOrder.query.options(selectinload(InOrder.items)).filter(
@@ -1002,15 +1008,19 @@ def sales_trend_context():
         )
         if wh_tokens:
             ret_q = ret_q.filter(InOrder.warehouse.in_(wh_tokens))
-        for ret_ord in ret_q.all():
+        from services.sales_returns import sales_return_report_rows
+
+        for item, _, _, _, pending in sales_return_report_rows(ret_q.all()):
+            ret_ord = item.in_order
             if not ret_ord.date:
                 continue
             key = ret_ord.date.strftime('%Y-%m')
-            r_amt = sum(
-                Decimal(str(item.amount if item.amount is not None else round_money_product(item.quantity or 0, item.price or 0))).quantize(_Q2, rounding=ROUND_HALF_UP)
-                for item in (ret_ord.items or ())
-            )
-            add_sales_trend_return(by_month, key, r_amt)
+            if pending:
+                return_review_count += 1
+                sales_trend_month(by_month, key)
+                continue
+            amount = Decimal(str(item.amount)).quantize(_Q2, rounding=ROUND_HALF_UP)
+            add_sales_trend_return(by_month, key, amount)
 
     months = sorted(by_month.keys())
     raw_rows = []
@@ -1044,7 +1054,7 @@ def sales_trend_context():
         rows=rows,
         total_orders=sum((r['orders'] for r in rows)),
         total_amount=total_amount,
-        total_return=total_return,
+        total_return=total_return, return_review_count=return_review_count,
         total_net_amount=total_net,
         total_untaxed=float(sum((Decimal(str(r['untaxed_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)),
         total_tax=float(sum((Decimal(str(r['tax_amount'])) for r in rows), Decimal('0')).quantize(_Q2, rounding=ROUND_HALF_UP)),
@@ -1063,6 +1073,7 @@ def sales_execution_context():
     from services.sales_report_analytics import (
         compute_sales_execution_metrics, filter_sales_items_by_material_keyword,
     )
+    from services.reconciliation_reports import sales_statement_currency
     from services.sales_fulfillment import contract_fulfillment_rows
     filters = _sales_report_filters_context()
     material_keyword = (filters.get('material_code') or '').strip()
@@ -1161,7 +1172,7 @@ def sales_execution_context():
             returned_qty=ret_qty_by_so.get(order.id, 0.0),
             returned_amount=ret_amt_by_so.get(order.id, 0.0),
         )
-        currency = (order.currency or '').strip().upper()
+        currency = sales_statement_currency(order.currency)
         review = [] if currency else ['币别待核']
         if order.id in return_review:
             review.append('退货来源待核')

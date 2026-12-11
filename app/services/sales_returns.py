@@ -1,8 +1,9 @@
 """Resolve sales returns against completed shipment lines and their contracts."""
 from collections import defaultdict
+from itertools import islice
 from math import isfinite
 
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import aliased, joinedload
 
 from db import db
 from models import Customer, DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem
@@ -83,12 +84,52 @@ def statement_return_links(items):
     return result
 
 
+def scope_statement_return_customer(query, customer_id, unique_names):
+    """Narrow the scans to plausible return-header or source customers without duplicating rows."""
+    if not customer_id:
+        return query
+    returned_line, shipped_line = aliased(SalesOrderItem), aliased(SalesOrderItem)
+    return_sale, shipment_sale = aliased(SalesOrder), aliased(SalesOrder)
+    order_candidate = db.session.query(return_sale.id).outerjoin(
+        returned_line, returned_line.id == InOrderItem.source_sales_order_item_id,
+    ).filter(return_sale.customer_id == customer_id, db.or_(
+        return_sale.id == InOrder.source_sales_order_id,
+        return_sale.id == returned_line.sales_order_id,
+    )).correlate(InOrder, InOrderItem).exists()
+    shipment_candidate = db.session.query(DocumentPushLine.id).join(
+        OutOrderItem, OutOrderItem.id == DocumentPushLine.source_item_id,
+    ).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id).outerjoin(
+        shipped_line, shipped_line.id == OutOrderItem.source_sales_order_item_id,
+    ).outerjoin(shipment_sale, shipment_sale.id == shipped_line.sales_order_id).filter(
+        DocumentPushLine.target_document_id == InOrder.id,
+        DocumentPushLine.target_item_id == InOrderItem.id,
+        DocumentPushLine.target_document_type == RETURN_KIND,
+        DocumentPushLine.source_document_type == SHIPMENT_KIND,
+        DocumentPushLine.status == 'active',
+        db.or_(shipment_sale.customer_id == customer_id,
+               db.and_(OutOrderItem.source_sales_order_item_id.is_(None),
+                       OutOrder.source_sales_order_id.is_(None),
+                       db.func.trim(OutOrder.customer).in_(unique_names))),
+    ).correlate(InOrder, InOrderItem).exists()
+    return query.filter(db.or_(InOrder.customer_id == customer_id, order_candidate, shipment_candidate))
+
+
+def iter_statement_return_sources(query):
+    """Resolve bounded batches while retaining the query's stable row order."""
+    items = iter(query.yield_per(500))
+    while batch := list(islice(items, 500)):
+        links = statement_return_links(batch)
+        for item in batch:
+            yield item, links.get((item.in_order_id, item.id), ())
+
+
 def statement_return_source(item, links):
     """Resolve the reporting customer without treating the return header as source evidence."""
     order = item.in_order
     line = item.source_sales_order_item
     sale = line.sales_order if line else None
-    party = sale.customer if sale else None
+    header_sale = order.source_sales_order
+    party = sale.customer if sale else (header_sale.customer if header_sale else None)
     reason = ''
     if (item.source_sales_order_item_id and (not sale or line.material_id != item.material_id)
             or order.source_sales_order_id and (not sale or sale.id != order.source_sales_order_id)):
@@ -114,6 +155,20 @@ def statement_return_source(item, links):
         reason = reason or '退货缺少可核对的来源客户'
     elif order.customer_id and order.customer_id != party.id:
         reason = reason or '退货单客户与来源客户不一致'
+    if not reason and len(links) == 1:
+        try:
+            _, contract_id, contract_no, project, price = sales_return_terms(links[0][1])
+        except ValueError as error:
+            reason = str(error)
+        else:
+            if ((item.contract_no or '').strip() != contract_no or item.contract_id != contract_id
+                    or (item.project_name or '').strip() != (project or '').strip()):
+                reason = '退货合同或工程与来源不一致'
+            elif (item.price is None or item.amount is None
+                  or not isfinite(item.price) or not isfinite(item.amount)
+                  or abs(item.price - price) > STOCK_COMPARE_EPSILON
+                  or abs(item.amount - round_money_product(item.quantity, price)) > STOCK_COMPARE_EPSILON):
+                reason = '退货单价或金额与原出库不一致'
     return line, sale, party, reason
 
 
@@ -142,6 +197,98 @@ def returned_by_shipment(shipment_id, *, exclude_return_id=None):
     return dict(query.group_by(DocumentPushLine.source_item_id).all())
 
 
+def unassigned_shipment_returns(shipment):
+    """Identify completed historical returns that may occupy each shipment row."""
+    rows = tuple(shipment.items)
+    material_ids = {row.material_id for row in rows}
+    if not material_ids:
+        return {}
+    source_lines = {row.id: row.source_sales_order_item for row in rows}
+    sales_line_ids = {line.id for line in source_lines.values() if line}
+    sales_order_ids = {line.sales_order_id for line in source_lines.values() if line}
+    if shipment.source_sales_order_id:
+        sales_order_ids.add(shipment.source_sales_order_id)
+    explicit_link = DocumentPushLine.query.filter(
+        DocumentPushLine.source_document_type == SHIPMENT_KIND,
+        DocumentPushLine.source_document_id == shipment.id,
+        DocumentPushLine.target_document_type == RETURN_KIND,
+        DocumentPushLine.target_document_id == InOrder.id,
+        DocumentPushLine.target_item_id == InOrderItem.id,
+        DocumentPushLine.status == 'active',
+    ).exists()
+    historical = (InOrderItem.query.join(InOrder)
+        .options(joinedload(InOrderItem.in_order), joinedload(InOrderItem.source_sales_order_item))
+        .filter(InOrder.status == 'completed', InOrder.business_type == '销售退货入库',
+                db.or_(explicit_link, db.and_(InOrderItem.material_id.in_(material_ids), db.or_(
+                    InOrderItem.source_sales_order_item_id.in_(sales_line_ids),
+                    InOrder.source_sales_order_id.in_(sales_order_ids),
+                ))))
+        .order_by(InOrder.order_no, InOrderItem.id).all())
+    links_by_item = statement_return_links(historical)
+    blockers = defaultdict(set)
+    for item in historical:
+        order = item.in_order
+        links = links_by_item.get((order.id, item.id), ())
+        if len(links) == 1:
+            link, outbound = links[0]
+            original = outbound.out_order if outbound else None
+            if (original and original.status == 'completed' and original.business_type == '销售出库'
+                    and original.id == link.source_document_id and original.order_no == link.source_document_no
+                    and link.target_document_no == order.order_no and outbound.material_id == item.material_id):
+                try:
+                    line = sales_return_order_line(outbound)
+                except ValueError:
+                    pass
+                else:
+                    if ((not item.source_sales_order_item_id or
+                         (line and line.id == item.source_sales_order_item_id))
+                            and (not order.source_sales_order_id or
+                                 (line and line.sales_order_id == order.source_sales_order_id))):
+                        continue
+        for row in rows:
+            line = source_lines[row.id]
+            explicit = any(link.source_document_id == shipment.id and link.source_item_id == row.id
+                           for link, _ in links)
+            same_line = line and item.source_sales_order_item_id == line.id
+            retained_line = item.source_sales_order_item
+            header_only = (line and order.source_sales_order_id == line.sales_order_id
+                           and (not retained_line or retained_line.material_id != item.material_id
+                                or retained_line.sales_order_id != order.source_sales_order_id))
+            if explicit or (item.material_id == row.material_id and (same_line or header_only)):
+                blockers[row.id].add(order.order_no)
+    return {row_id: sorted(numbers) for row_id, numbers in blockers.items()}
+
+
+def _customer_label(customer):
+    return f'{customer.name}（{customer.code}）' if customer else '未登记'
+
+
+def exchange_return_error(order, items, customer_id):
+    """Sales exchanges must retain the verified customer of each returned row."""
+    if order.status != 'completed' or order.business_type != '销售退货入库':
+        return f'原退货单 {order.order_no} 未完成或类型不符'
+    links_by_item = statement_return_links(items)
+    for item in items:
+        links = links_by_item.get((order.id, item.id), ())
+        _, _, source_customer, reason = statement_return_source(item, links)
+        if not links:
+            reason = reason or '缺少原出库明细'
+        if reason or not source_customer or source_customer.id != customer_id:
+            recorded = order.customer
+            actual = db.session.get(Customer, customer_id) if customer_id else None
+            return (f'原退货单 {order.order_no} 待核：{reason or "补发客户与来源客户不一致"}。'
+                    f'退货客户 {_customer_label(recorded)}，来源客户 {_customer_label(source_customer)}，'
+                    f'补发客户 {_customer_label(actual)}')
+    return ''
+
+
+def unassigned_return_message(numbers):
+    shown = '、'.join(numbers[:5])
+    if len(numbers) > 5:
+        shown += f'等 {len(numbers)} 张'
+    return f'原销售订单行存在未核对到具体出库的历史退货（{shown}），请先核对历史记录'
+
+
 def check_shipment_return(order):
     """Caller owns the write transaction. Lock the shared shipment before counting."""
     links = sales_return_links(order).all()
@@ -157,6 +304,7 @@ def check_shipment_return(order):
         return False, '原销售出库单不存在或未完成'
     rows = {row.id: row for row in shipment.items}
     already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id)
+    blockers = unassigned_shipment_returns(shipment)
     requested = {}
     for item in order.items:
         link = target_links[item.id]
@@ -174,8 +322,8 @@ def check_shipment_return(order):
             return False, '退货合同与原销售出库明细不一致'
         if item.source_sales_order_item_id != (sales_line.id if sales_line else None):
             return False, '退货来源销售订单行与原出库不一致'
-        if sales_line and _has_unassigned_return(sales_line.id):
-            return False, '原销售订单行存在未核对到具体出库的历史退货，请先核对历史记录'
+        if row.id in blockers:
+            return False, unassigned_return_message(blockers[row.id])
         if item.price != unit_price or item.amount != round_money_product(item.quantity, unit_price):
             return False, '退货单价和金额必须与原出库明细一致'
         requested[row.id] = requested.get(row.id, 0) + item.quantity
@@ -187,19 +335,18 @@ def check_shipment_return(order):
     return True, ''
 
 
-def _has_unassigned_return(sales_line_id):
-    assigned = db.session.query(DocumentPushLine.id).filter(
-        DocumentPushLine.target_document_type == RETURN_KIND,
-        DocumentPushLine.target_document_id == InOrder.id,
-        DocumentPushLine.target_document_no == InOrder.order_no,
-        DocumentPushLine.target_item_id == InOrderItem.id,
-        DocumentPushLine.status == 'active',
-    ).exists()
-    return InOrderItem.query.join(InOrder).filter(
-        InOrderItem.source_sales_order_item_id == sales_line_id,
-        InOrder.status == 'completed', InOrder.business_type == '销售退货入库', ~assigned,
-    ).first() is not None
-
-
 def has_completed_shipment_return(shipment):
     return any(quantity > 0 for quantity in returned_by_shipment(shipment.id).values())
+
+
+def sales_return_report_rows(orders):
+    """Share source and amount eligibility across sales overview reports."""
+    from services.reconciliation_reports import sales_statement_currency
+
+    items = [item for order in orders for item in order.items]
+    links_by_item = statement_return_links(items)
+    for item in items:
+        links = links_by_item.get((item.in_order_id, item.id), ())
+        _, sale, party, reason = statement_return_source(item, links)
+        currency = sales_statement_currency(sale.currency if sale else None)
+        yield item, sale, party, currency, bool(reason or not links or not currency)

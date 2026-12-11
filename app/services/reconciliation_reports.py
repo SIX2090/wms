@@ -217,6 +217,14 @@ def classify_outbound_category(source, business_type=None):
 # 汇总
 # ----------------------------------------------------------------------------
 
+def sales_statement_currency(currency):
+    """Use the configured sales currencies without assuming a missing currency."""
+    from config import Config
+
+    code = (currency or '').strip().upper()
+    return code if code in Config.SUPPORTED_CURRENCIES else ''
+
+
 def summarize_statement_rows(rows, include_prices=True):
     """对账单汇总：数量按单位、金额按币别分项，红字退货自动冲减。"""
     units = {}
@@ -271,7 +279,7 @@ def summarize_contract_movements(rows, include_prices):
     parts = []
     for label, group in (('实发', shipments), ('实退（冲减）', returns), ('净发生', rows)):
         quantity = summarize_statement_rows(group, include_prices=False)
-        known_currency = [row for row in group if row['currency'] != '待核']
+        known_currency = [row for row in group if sales_statement_currency(row.get('currency'))]
         money = summarize_statement_rows(known_currency, include_prices)
         text = f"{label} {_unit_text(quantity['unit_totals'])}"
         if include_prices:

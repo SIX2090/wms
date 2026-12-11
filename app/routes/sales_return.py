@@ -12,7 +12,8 @@ from db import db
 from models import Customer, DocumentPushLine, InOrder, InOrderItem, OperationLog, OutOrder, OutOrderItem, SalesOrderItem
 from services.document_edit_guard import document_row_revision, verify_document_revision
 from services.sales_returns import (RETURN_KIND, SHIPMENT_KIND, check_shipment_return, returned_by_shipment,
-                                    sales_return_customer, sales_return_links, sales_return_terms)
+                                    sales_return_customer, sales_return_links, sales_return_terms,
+                                    unassigned_return_message, unassigned_shipment_returns)
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import normalize_stock_quantity, require_role, round_money_product
 
@@ -76,6 +77,7 @@ def register_sales_return_routes(app):
         if shipment_id:
             shipment = shipments.filter_by(id=shipment_id).first_or_404()
             returned = returned_by_shipment(shipment.id)
+            blockers = unassigned_shipment_returns(shipment)
             rows = []
             for row in shipment.items:
                 available = max(0, normalize_stock_quantity((row.quantity or 0) - (returned.get(row.id) or 0)))
@@ -86,6 +88,9 @@ def register_sales_return_routes(app):
                     customer = db.session.get(Customer, sales_return_customer(row, sales_line))
                 except ValueError as exc:
                     error = str(exc)
+                if row.id in blockers:
+                    error = unassigned_return_message(blockers[row.id])
+                    available = 0
                 rows.append(dict(source=row, customer=customer, sales_line=sales_line, contract_no=contract_no,
                                  project=project, price=price, available=available, error=error,
                                  quantity=quantities.get(row.id)))
