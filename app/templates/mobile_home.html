@@ -43,8 +43,12 @@
   <div class="h5-function-grid">
     {% if current_user.role in ('admin', 'warehouse') %}{{ card('物料档案', '搜索 · 查看物料', 'bi-card-list', url_for('material_list', mobile='1'), 'orange') }}{% endif %}
     {% if current_user.role in ('admin', 'warehouse', 'purchase') %}{{ card('识别单据', '识别后人工核对', 'bi-file-earmark-text', '/ai/document_ocr?mobile=1', 'cyan') }}{% endif %}
-    {{ card('业务流程', '报价、送货与退货', 'bi-diagram-3', url_for('sales_delivery_workflow', mobile='1'), 'blue') }}
     {{ card('识物', '拍照识别 · 智能匹配', 'bi-camera', url_for('mobile_scan', mode='query') + '#cameraBtn', 'purple') }}
+  </div>
+  <div class="mt-3">
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_delivery_workflow', mobile='1') }}">
+      <i class="bi bi-diagram-3" aria-hidden="true"></i> 业务流程
+    </a>
   </div>
   <section class="h5-home-tip"><i class="bi bi-qr-code-scan" aria-hidden="true"></i><p>入库、出库和盘点均可使用浏览器摄像头扫码。库存变更及草稿确认以各页面提示为准。</p></section>
 </main>
