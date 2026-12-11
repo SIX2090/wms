@@ -4379,8 +4379,8 @@ SYSTEM_SETTING_GROUPS = [
                 'key': 'sales_outbound_requires_order',
                 'label': '销售出库必须关联销售订单',
                 'type': 'bool',
-                'default': '1',
-                'remark': '开启（默认）时，销售出库单保存与完成必须关联来源销售订单（或成品入库下推来源），确保防超发校验和已发货数量回写生效；无来源发货请改用「其他出库」或关闭本开关。',
+                'default': '0',
+                'remark': '默认关闭，允许无订单的销售出库手工录入。开启后，销售出库单保存与完成必须关联来源销售订单或成品入库下推来源。',
             },
         ],
     },
@@ -4805,9 +4805,8 @@ def purchase_return_requires_order():
     return get_system_setting_bool('purchase_return_requires_order', True)
 
 def sales_outbound_requires_order():
-    # BUG-2026-11-26-009：默认开启，要求销售出库必须关联来源销售订单（或成品入库下推来源），
-    # 堵住无来源销售出库跳过防超发校验与 shipped_quantity 回写的旁路。
-    return get_system_setting_bool('sales_outbound_requires_order', True)
+    # 已设置的严格模式继续约束新建和完成；关联单据始终按来源校验并回写。
+    return get_system_setting_bool('sales_outbound_requires_order')
 
 def purchase_receipt_strict_order():
     return get_system_setting_bool('purchase_receipt_strict_order', True)
@@ -8399,13 +8398,19 @@ def index():
             low_stock = Material.query.filter(_material_low_stock_filter()).count()
     else:
         low_stock = 0
-    pending_in = InOrder.query.filter_by(status='pending').count()
+    activity_warehouse = get_default_warehouse()
+    pending_receipts = InOrder.query.filter_by(status='pending')
     pending_requisitions = OutOrder.query.filter_by(status='pending').filter(OutOrder.requisition_filter())
+    if activity_warehouse:
+        pending_receipts = pending_receipts.filter(_warehouse_document_match_clause(InOrder.warehouse, activity_warehouse))
+        pending_requisitions = pending_requisitions.filter(_warehouse_document_match_clause(OutOrder.warehouse, activity_warehouse))
+    else:
+        pending_receipts = pending_receipts.filter(db.false())
+        pending_requisitions = pending_requisitions.filter(db.false())
+    pending_in = pending_receipts.count()
     pending_out = pending_requisitions.count()
     pending_purchase = PurchaseRequest.query.filter_by(status='pending').count()
     purchase_order_summary = build_purchase_order_todo_summary()
-    pending_stock_tasks = pending_in + pending_out + purchase_order_summary.get('open_count', 0) + low_stock
-    activity_warehouse = get_default_warehouse()
     today_in = today_out = None
     if activity_warehouse:
         today_in = InOrder.query.filter_by(date=today, status='completed').filter(
@@ -8421,8 +8426,7 @@ def index():
     recent_purchase = PurchaseRequest.query.order_by(PurchaseRequest.created_at.desc()).limit(5).all()
 
     in_progress_orders = (
-        InOrder.query.options(joinedload(InOrder.supplier))
-        .filter(InOrder.status == 'pending')
+        pending_receipts.options(joinedload(InOrder.supplier))
         .order_by(InOrder.created_at.desc(), InOrder.id.desc())
         .limit(5)
         .all()
@@ -8494,7 +8498,6 @@ def index():
                          pending_in=pending_in,
                          pending_out=pending_out,
                          pending_purchase=pending_purchase,
-                         pending_stock_tasks=pending_stock_tasks,
                          purchase_order_summary=purchase_order_summary,
                          today_in=today_in,
                          today_out=today_out,
@@ -40950,7 +40953,7 @@ def sales_outbound_remaining_check(outbound):
         return False, '选单生成的销售出库缺少来源明细，请从原销售订单下推'
     require_source = (
         getattr(outbound, 'business_type', None) == '销售出库'
-        and sales_outbound_requires_order()
+        and (ids or sales_outbound_requires_order())
         and not _has_active_product_sales_source(outbound)
     )
     if not ids and not header_id:
@@ -41241,6 +41244,7 @@ def find_pending_sales_outbound_by_source_line(order):
 @require_role('warehouse', 'purchase', 'sales')
 @login_required
 def api_sales_order_selectable():
+    show_price = price_dimension_enabled()
     customer_id = request.args.get('customer_id', type=int) or 0
     salesperson_id = request.args.get('salesperson_id', type=int) or 0
     warehouse = (request.args.get('warehouse') or '').strip()
@@ -41260,10 +41264,19 @@ def api_sales_order_selectable():
         query = query.filter(SalesOrder.salesperson_id == salesperson_id)
     if warehouse:
         query = query.filter(warehouse_id_or_legacy_text(SalesOrder, resolve_warehouse_text(warehouse)))
-    query = query.order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc()).limit(limit)
+    if search:
+        material_text = db.func.lower(db.func.coalesce(Material.code, '') + ' '
+                                     + db.func.coalesce(Material.name, '') + ' '
+                                     + db.func.coalesce(Material.spec, ''))
+        query = query.filter(db.or_(
+            db.func.lower(SalesOrder.order_no).contains(search, autoescape=True),
+            SalesOrder.customer.has(db.func.lower(Customer.name).contains(search, autoescape=True)),
+            SalesOrder.items.any(SalesOrderItem.material.has(material_text.contains(search, autoescape=True))),
+        ))
+    orders = query.order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc()).limit(limit + 1).all()
 
     items = []
-    for order in query:
+    for order in orders[:limit]:
         customer_name = order.customer.name if order.customer else ''
         order_match = not search or search in (order.order_no or '').lower() or search in customer_name.lower()
         for item in order.items:
@@ -41277,7 +41290,7 @@ def api_sales_order_selectable():
             if search and not order_match:
                 if search not in ' '.join((material_code, material_name, spec)).lower():
                     continue
-            items.append({
+            row = {
                 'sales_order_id': order.id,
                 'sales_order_no': order.order_no,
                 'sales_order_item_id': item.id,
@@ -41296,10 +41309,12 @@ def api_sales_order_selectable():
                 'quantity': round_to_2_decimals(item.quantity or 0),
                 'shipped_quantity': round_to_2_decimals(item.shipped_quantity or 0),
                 'remaining_quantity': remaining,
-                'price': round_to_2_decimals(item.price or 0),
-                'amount': round_money_product(remaining, item.price or 0),
-            })
-    return jsonify({'status': 'success', 'items': items})
+            }
+            if show_price:
+                row['price'] = round_to_2_decimals(item.price or 0)
+                row['amount'] = round_money_product(remaining, item.price or 0)
+            items.append(row)
+    return jsonify({'status': 'success', 'items': items, 'truncated': len(orders) > limit})
 
 
 

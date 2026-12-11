@@ -322,9 +322,6 @@
 {% set can_view_stock_orders = current_user.role in ['admin', 'warehouse', 'purchase', 'production', 'sales', 'finance'] %}
 {% set can_view_purchase_orders = current_user.role in ['admin', 'warehouse', 'purchase', 'finance'] %}
 {% set can_approve_purchase_requests = current_user.role in ['admin', 'purchase'] %}
-{% set visible_stock_tasks = pending_stock_tasks
-    - (0 if can_view_stock_orders else pending_out)
-    - (0 if can_view_purchase_orders else purchase_order_summary.open_count) %}
 {% if g and g.inventory_alert_scope_error %}<div class="alert alert-warning" role="alert">{{ g.inventory_alert_scope_error }}</div>{% endif %}
 <div class="dashboard-shell">
     <section class="mobile-scan-launch" aria-label="手机扫码入口">
@@ -405,15 +402,16 @@
             <div>
                 <h3><i class="bi bi-list-task"></i> 当前待办</h3>
             </div>
-            <span class="todo-count" title="待完成单据、待审批申请、待入库采购单及库存预警">{{ visible_stock_tasks + pending_purchase }}</span>
         </div>
         <div class="section-body todo-grid">
+            {% if can_edit_stock_orders %}
+            {% if activity_warehouse %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成入库单</h4>
-                    <a href="/in_order?status=pending" class="todo-count text-decoration-none">{{ pending_in }}</a>
+                    <a href="/in_order?status=pending&amp;warehouse_id={{ activity_warehouse.id }}" class="todo-count text-decoration-none" aria-label="查看{{ activity_warehouse.name }}待完成入库单，共 {{ pending_in }} 张">{{ pending_in }}</a>
                 </div>
-                {% if can_view_stock_orders %}
+                <div class="meta">{{ activity_warehouse.name }}</div>
                 <div class="todo-list">
                     {% for order in in_progress_orders %}
                     <a href="{{ url_for('in_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
@@ -421,20 +419,19 @@
                             <div class="fw-semibold">{{ order.order_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.supplier.name if order.supplier else '未选择供应商' }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">{{ '继续处理' if can_edit_stock_orders else '查看单据' }}</span>
+                        <span class="badge bg-warning text-dark">继续处理</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待完成入库单。</div>
                     {% endfor %}
                 </div>
-                {% endif %}
             </div>
-            {% if can_view_stock_orders %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待完成领料单</h4>
-                    <a href="/out_order?status=pending" class="todo-count text-decoration-none">{{ pending_out }}</a>
+                    <a href="/out_order?status=pending&amp;warehouse_id={{ activity_warehouse.id }}" class="todo-count text-decoration-none" aria-label="查看{{ activity_warehouse.name }}待完成领料单，共 {{ pending_out }} 张">{{ pending_out }}</a>
                 </div>
+                <div class="meta">{{ activity_warehouse.name }}</div>
                 <div class="todo-list">
                     {% for order in out_progress_orders %}
                     <a href="{{ url_for('out_order_detail', id=order.id) }}" class="todo-item" target="_blank" rel="noopener">
@@ -442,18 +439,27 @@
                             <div class="fw-semibold">{{ order.order_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.department.name if order.department else (order.customer or '未填写领用对象') }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">{{ '继续处理' if can_edit_stock_orders else '查看单据' }}</span>
+                        <span class="badge bg-warning text-dark">继续处理</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待完成领料单。</div>
                     {% endfor %}
                 </div>
             </div>
+            {% else %}
+            <a class="summary-card" href="/in_order?status=pending">
+                <div class="label">待完成入库单</div><div class="hint">请选择仓库后查看</div>
+            </a>
+            <a class="summary-card" href="/out_order?status=pending">
+                <div class="label">待完成领料单</div><div class="hint">请选择仓库后查看</div>
+            </a>
             {% endif %}
+            {% endif %}
+            {% if can_approve_purchase_requests %}
             <div class="todo-card">
                 <div class="todo-head">
                     <h4>待审批采购申请</h4>
-                    <a href="/purchase_request?status=pending" class="todo-count text-decoration-none">{{ pending_purchase }}</a>
+                    <a href="{{ url_for('purchase_request_list', status='pending') }}" class="todo-count text-decoration-none" aria-label="查看待审批采购申请，共 {{ pending_purchase }} 张">{{ pending_purchase }}</a>
                 </div>
                 <div class="todo-list">
                     {% for order in purchase_pending_orders %}
@@ -462,13 +468,26 @@
                             <div class="fw-semibold">{{ order.request_no }}</div>
                             <div class="meta">{{ order.date }} · {{ order.applicant or '未填写申请人' }}</div>
                         </div>
-                        <span class="badge bg-warning text-dark">{{ '前往审批' if can_approve_purchase_requests else '查看单据' }}</span>
+                        <span class="badge bg-warning text-dark">前往审批</span>
                     </a>
                     {% else %}
                     <div class="todo-empty">当前没有待审批采购申请。</div>
                     {% endfor %}
                 </div>
             </div>
+            {% endif %}
+            {% if current_user.role == 'sales' %}
+            <a class="summary-card" href="{{ url_for('sales_order_list', status='confirmed', shipment_status='open') }}">
+                <div class="label">待发货销售订单</div>
+            </a>
+            {% elif current_user.role == 'production' %}
+            <a class="summary-card" href="{{ url_for('work_order_list', status='released') }}">
+                <div class="label">已下达生产工单</div>
+            </a>
+            <a class="summary-card" href="{{ url_for('work_order_list', status='in_progress') }}">
+                <div class="label">生产中工单</div>
+            </a>
+            {% endif %}
             {% if can_view_purchase_orders %}
             <a class="summary-card" href="/purchase_order?status=open">
                 <div class="label">待入库采购单</div>
@@ -499,6 +518,9 @@
                 </form>
                 <div class="hint">{% if alert_warehouse %}按「{{ alert_warehouse.name }}」仓库级判定{% else %}按全部仓库全局判定{% endif %} · 建议及时补货</div>
             </div>
+            {% endif %}
+            {% if not (can_edit_stock_orders or can_approve_purchase_requests or can_view_purchase_orders or inventory_alert_enabled or current_user.role in ('sales', 'production')) %}
+            <div class="todo-empty">当前没有分配给此账号的待办。</div>
             {% endif %}
         </div>
     </section>

@@ -53,7 +53,7 @@
             {% elif filters.business_type == '采购退货出库' %}
             <a href="/out_order/add?type=purchase_return" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购退货出库</a>
             {% elif filters.business_type == '销售出库' %}
-            <a href="/out_order/add?type=sale" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增销售出库</a>
+            <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 销售单</a>
             {% else %}
             <a href="/out_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增领料单</a>
             {% endif %}

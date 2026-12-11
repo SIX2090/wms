@@ -102,27 +102,33 @@ def sales_guard_case(monkeypatch):
 
 
 def test_sales_outbound_requires_order(sales_guard_case):
-    """A9 入口测试：sales_outbound_requires_order 默认开启且响应系统设置切换。"""
+    """销售单默认允许手工录入，且已配置的强制来源开关继续生效。"""
     _, _ = sales_guard_case
     with app_module.app.app_context():
-        assert 'sales_outbound_requires_order' in app_module.SYSTEM_SETTING_DEFINITIONS
-        assert app_module.sales_outbound_requires_order() is True
-        app_module.set_system_setting('sales_outbound_requires_order', '0')
-        db.session.commit()
+        assert app_module.SYSTEM_SETTING_DEFINITIONS['sales_outbound_requires_order']['default'] == '0'
         assert app_module.sales_outbound_requires_order() is False
         app_module.set_system_setting('sales_outbound_requires_order', '1')
         db.session.commit()
         assert app_module.sales_outbound_requires_order() is True
+        app_module.set_system_setting('sales_outbound_requires_order', '0')
+        db.session.commit()
+        assert app_module.sales_outbound_requires_order() is False
 
 
 def test_unsourced_sales_outbound_blocked_across_save_complete_batch_copy_item_and_mobile(sales_guard_case):
-    """默认开启时，无来源销售出库在保存、单张完成、批量完成、复制、裸增行和手机确认均被拦截。"""
+    """强制关联开启时，无来源销售出库在所有写入入口均被拦截。"""
     client, ids = sales_guard_case
+    with app_module.app.app_context():
+        app_module.set_system_setting('sales_outbound_requires_order', '1')
+        db.session.commit()
 
     # 1. 页面提示可见
     add_page = client.get('/out_order/add?type=sale')
     assert add_page.status_code == 200
     assert 'data-sales-source-required-notice' in add_page.get_data(as_text=True)
+    gateway = client.get('/sales/outbound_selection').get_data(as_text=True)
+    assert 'manualSalesOutboundLink' not in gateway
+    assert 'id="createSelectedOutboundBtn"' in gateway
 
     # 2. 直接保存无来源销售出库被拒，且不落库
     r_save = document_post(client, '/out_order/add', json={
@@ -258,6 +264,9 @@ def test_sourced_sales_outbound_mobile_confirm_checks_remaining_and_syncs_shippe
 def test_setting_disabled_allows_unsourced_and_other_out_unaffected(sales_guard_case):
     """关闭开关后兼容免关联销售出库；开启开关时「其他出库」不受影响。"""
     client, ids = sales_guard_case
+    with app_module.app.app_context():
+        app_module.set_system_setting('sales_outbound_requires_order', '1')
+        db.session.commit()
 
     # 开关开启时，其他出库照常保存并完成
     r_other = document_post(client, '/out_order/add', json={
@@ -289,6 +298,40 @@ def test_setting_disabled_allows_unsourced_and_other_out_unaffected(sales_guard_
     assert r_free_done.get_json()['status'] == 'success', r_free_done.get_json()
     with app_module.app.app_context():
         assert db.session.get(app_module.Material, ids['mat']).stock == 95.0
+
+
+def test_sales_entry_creates_manual_and_order_backed_drafts(sales_guard_case):
+    client, ids = sales_guard_case
+    gateway = client.get('/sales/outbound_selection?embedded=1')
+    assert gateway.status_code == 200
+    markup = gateway.get_data(as_text=True)
+    assert 'id="manualSalesOutboundLink"' in markup
+    assert 'href="/out_order/add?type=sale"' in markup
+    assert 'id="createSelectedOutboundBtn"' in markup
+
+    manual = document_post(client, '/out_order/add', json={
+        'date': date.today().isoformat(),
+        'warehouse_id': ids['wh_b'],
+        'business_type': '销售出库',
+        'customer': '无订单的测试客户',
+        'items': [{'code': 'SG-M1', 'quantity': 2, 'price': 10}],
+    })
+    assert manual.status_code == 200 and manual.json['status'] == 'success', manual.json
+    order_backed = client.post('/sales/create_outbound_from_selection', json={
+        'items': [{'sales_order_item_id': ids['soi'], 'quantity': 3}],
+    })
+    assert order_backed.status_code == 200 and order_backed.json['status'] == 'success', order_backed.json
+    with app_module.app.app_context():
+        direct = db.session.get(app_module.OutOrder, manual.json['id'])
+        linked = app_module.OutOrder.query.filter_by(source_sales_order_id=ids['so']).one()
+        assert direct.business_type == linked.business_type == '销售出库'
+        assert direct.status == linked.status == 'pending'
+        assert direct.warehouse == '销售乙仓' and linked.warehouse == '销售甲仓'
+        assert direct.source_sales_order_id is None and direct.items[0].source_sales_order_item_id is None
+        assert linked.items[0].source_sales_order_item_id == ids['soi']
+        assert db.session.get(app_module.SalesOrderItem, ids['soi']).shipped_quantity == 0
+        assert db.session.get(app_module.Material, ids['mat']).stock == 100
+        assert app_module.StockTransaction.query.count() == 3
 
 
 def _create_standalone_ledger_db(path: Path, *, use_bins: bool = False):

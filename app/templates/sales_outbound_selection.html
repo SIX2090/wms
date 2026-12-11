@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}销售出库选单{% endblock %}
+{% block title %}销售单{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
 
 {% block extra_css %}
@@ -148,26 +148,35 @@
 {% endblock %}
 
 {% block content %}
-<div class="page-header d-flex justify-content-between align-items-start">
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
     <div>
-        <h2><i class="bi bi-ui-checks-grid"></i> 销售出库选单</h2>
-        <div class="sub">按客户和发货仓库选择已确认销售订单的待发货明细，生成销售出库草稿。</div>
+        <h2><i class="bi bi-receipt"></i> 销售单</h2>
+        <div class="sub">有订单时选择待发货明细。出库草稿由仓库核对后完成。</div>
     </div>
-    <div class="d-flex gap-2">
-        <button id="createSelectedOutboundBtn" type="button" class="btn btn-success btn-sm" onclick="createSelectedOutbound()">
-            <i class="bi bi-box-arrow-up"></i> 生成出库草稿
-        </button>
+    <div class="d-flex flex-wrap gap-2 wms-responsive-actions">
+        {% if current_user.role in ['admin', 'warehouse'] and not sales_source_required %}
+        <a id="manualSalesOutboundLink" class="btn btn-primary btn-sm" href="{{ url_for('out_order_add_page', type='sale') }}">
+            <i class="bi bi-pencil-square"></i> 无订单，手工录入
+        </a>
+        {% endif %}
         <a class="btn btn-secondary btn-sm" href="{{ url_for('sales_order_list') }}">
             <i class="bi bi-x-lg"></i> 返回
         </a>
     </div>
 </div>
 
-<div class="card">
+{% if current_user.role in ['admin', 'warehouse'] and sales_source_required %}
+<p class="alert alert-info py-2 mb-2 small">当前系统要求关联销售订单。管理员可在系统设置关闭「销售出库必须关联销售订单」，以启用手工录入。</p>
+{% endif %}
+
+<section class="card" aria-labelledby="salesOrderSelectionTitle">
+    <div class="card-body py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h3 id="salesOrderSelectionTitle" class="h6 mb-0">从销售订单选单</h3>
+    </div>
     <div class="tplus-filter-row">
         <div class="row g-2 align-items-end">
             <div class="col-md-2">
-                <label class="form-label">客户</label>
+                <label for="customerFilter" class="form-label">客户</label>
                 <select id="customerFilter" class="form-select">
                     <option value="">全部客户</option>
                     {% for customer in customers %}
@@ -176,7 +185,7 @@
                 </select>
             </div>
             <div class="col-md-2">
-                <label class="form-label">发货仓库</label>
+                <label for="warehouseFilter" class="form-label">发货仓库</label>
                 <select id="warehouseFilter" class="form-select">
                     <option value="">全部仓库</option>
                     {% for warehouse in warehouses %}
@@ -185,7 +194,7 @@
                 </select>
             </div>
             <div class="col-md-2">
-                <label class="form-label">业务员</label>
+                <label for="salespersonFilter" class="form-label">业务员</label>
                 <select id="salespersonFilter" class="form-select">
                     <option value="">全部业务员</option>
                     {% for employee in employees %}
@@ -194,16 +203,13 @@
                 </select>
             </div>
             <div class="col-md-3">
-                <label class="form-label">订单号 / 客户 / 物料</label>
+                <label for="searchFilter" class="form-label">订单号 / 客户 / 物料</label>
                 <input id="searchFilter" class="form-control" placeholder="输入关键字后查询">
             </div>
             <div class="col-md-3">
                 <div class="tplus-toolbar mb-0">
                     <button class="btn btn-primary" type="button" onclick="loadSelectable()">
                         <i class="bi bi-search"></i> 查询
-                    </button>
-                    <button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('selectAll').click()">
-                        <i class="bi bi-check2-square"></i> 全选/取消
                     </button>
                 </div>
             </div>
@@ -215,16 +221,29 @@
         <ol id="selectionValidationList" class="wms-validation-list"></ol>
     </div>
 
-    <div class="card-body py-2 d-flex justify-content-between align-items-center">
-        <strong style="font-size:13px;">待发货销售明细</strong>
-        <span id="summary" class="text-muted" style="font-size:12px;">正在加载...</span>
+    <div class="card-body py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <strong style="font-size:13px;">待发货销售明细</strong>
+            <span id="summary" class="text-muted small" aria-live="polite">正在加载...</span>
+        </div>
+        {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            {% if location_management_enabled %}
+            <label for="salesOutboundLocation" class="form-label mb-0">库位</label>
+            <input id="salesOutboundLocation" class="form-control w-auto" maxlength="100" required>
+            {% endif %}
+            <button id="createSelectedOutboundBtn" type="button" class="btn btn-primary btn-sm" onclick="createSelectedOutbound()">
+                <i class="bi bi-box-arrow-up"></i> 生成出库草稿
+            </button>
+        </div>
+        {% endif %}
     </div>
 
     <div class="table-wrap">
         <table id="selectionTable">
             <thead>
                 <tr>
-                    <th style="width:40px;"><input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)"></th>
+                    <th style="width:40px;"><input type="checkbox" id="selectAll" aria-label="全选待发货明细" onchange="toggleAll(this.checked)"></th>
                     <th>销售订单</th>
                     <th>客户</th>
                     <th>仓库</th>
@@ -236,26 +255,28 @@
                     <th class="text-end">待发货</th>
                     <th class="text-end">本仓可发</th>
                     <th class="text-end" style="width:130px">本次出库</th>
-                    <th class="text-end">单价</th>
+                    {% if price_dimension_enabled %}<th class="text-end">单价</th>{% endif %}
                 </tr>
             </thead>
             <tbody id="itemsBody">
-                <tr><td colspan="13" class="text-center text-muted py-4">正在加载...</td></tr>
+                <tr><td colspan="{{ 13 if price_dimension_enabled else 12 }}" class="text-center text-muted py-4">正在加载...</td></tr>
             </tbody>
         </table>
     </div>
 
     <div class="footer-bar">
-        <div id="entryStatus" style="color:#b45309;min-height:18px;"></div>
+        <div id="entryStatus" role="status" style="color:#b45309;min-height:18px;"></div>
         <div>已选 <span id="footerCount" class="total">0</span> 行，本次出库 <span id="footerQty" class="total">0.00</span></div>
     </div>
-</div>
+</section>
 
 {% endblock %}
 {% block extra_js %}
 <script>
 let selectable = new Map();
 let selectableQueryVersion = 0;
+const showSelectionPrice = {{ (price_dimension_enabled|default(false))|tojson }};
+const selectionColumnCount = showSelectionPrice ? 13 : 12;
 function esc(value) {
     return String(value == null ? '' : value)
         .replace(/&/g, '&amp;')
@@ -295,13 +316,14 @@ function loadSelectable() {
     selectable.clear();
     document.getElementById('selectAll').checked = false;
     document.getElementById('entryStatus').textContent = '正在查询...';
-    body.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-4">正在加载...</td></tr>';
+    body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">正在加载...</td></tr>';
     updateSummary();
     return WMS.api.getRaw('{{ url_for("api_sales_order_selectable") }}?' + params.toString())
         .then(function(data) {
             if (!isCurrent()) return;
             if (!data || data.status !== 'success' || !Array.isArray(data.items)) throw new Error('查询结果格式错误');
-            document.getElementById('entryStatus').textContent = '';
+            document.getElementById('entryStatus').textContent = data.truncated
+                ? '还有待发订单，请按单号、客户或物料缩小查询范围。' : '';
             selectable = new Map((data.items || []).map(function(item) {
                 return [String(item.sales_order_item_id), item];
             }));
@@ -311,7 +333,7 @@ function loadSelectable() {
                     var safeOrderId = Number(item.sales_order_id) || 0;
                     var safeMaxQty = Number(item.remaining_quantity) || 0;
                     return '<tr data-order="' + esc(item.sales_order_no) + '" data-customer="' + esc(item.customer_id) + '" data-warehouse="' + esc(item.warehouse) + '">' +
-                        '<td><input type="checkbox" class="select-row" data-id="' + safeItemId + '" onchange="updateSummary()"></td>' +
+                        '<td><input type="checkbox" class="select-row" aria-label="选择 ' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + '" data-id="' + safeItemId + '" onchange="updateSummary()"></td>' +
                         '<td><a href="/sales/' + safeOrderId + '" target="_blank" rel="noopener">' + esc(item.sales_order_no) + '</a></td>' +
                         '<td>' + esc(item.customer_name) + '</td>' +
                         '<td>' + esc(item.warehouse || '-') + '</td>' +
@@ -322,11 +344,11 @@ function loadSelectable() {
                         '<td class="text-end">' + fmt(item.shipped_quantity) + '</td>' +
                         '<td class="text-end text-warning">' + fmt(item.remaining_quantity) + '</td>' +
                         '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
-                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
-                        '<td class="text-end">¥' + fmt(item.price) + '</td>' +
+                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
+                        (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' : '¥' + fmt(item.price)) + '</td>' : '') +
                         '</tr>';
                 }).join('')
-                : '<tr><td colspan="13" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
+                : '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
             document.getElementById('selectAll').checked = false;
             updateSummary();
             if (!data.items.length) return;
@@ -362,7 +384,7 @@ function loadSelectable() {
         })
         .catch(function() {
             if (!isCurrent()) return;
-            body.innerHTML = '<tr><td colspan="13" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
+            body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
             document.getElementById('entryStatus').textContent = '查询失败，请稍后重试';
         });
 }
@@ -381,7 +403,8 @@ function updateSummary() {
     document.getElementById('footerQty').textContent = fmt(qty);
 }
 async function createSelectedOutbound() {
-    if (createSelectedOutbound.pending) return;
+    const button = document.getElementById('createSelectedOutboundBtn');
+    if (!button || createSelectedOutbound.pending) return;
     showValidation([]);
     const rows = Array.from(document.querySelectorAll('.select-row:checked'));
     if (!rows.length) {
@@ -404,14 +427,19 @@ async function createSelectedOutbound() {
         }
         items.push({ sales_order_item_id: Number(input.dataset.id), quantity: value });
     }
+    const location = document.getElementById('salesOutboundLocation');
+    if (location && !location.value.trim()) {
+        showValidation(['请填写发货库位']);
+        location.focus();
+        return;
+    }
     document.getElementById('entryStatus').textContent = '正在生成出库草稿...';
-    const button = document.getElementById('createSelectedOutboundBtn');
-    const wasDisabled = button && button.disabled;
     createSelectedOutbound.pending = true;
-    if (button) button.disabled = true;
+    button.disabled = true;
     let navigating = false;
     try {
-        const data = await WMS.api.postRaw('{{ url_for("create_sales_outbound_from_selection") }}', { items: items });
+        const payload = location ? { items: items, location: location.value.trim() } : { items: items };
+        const data = await WMS.api.postRaw('{{ url_for("create_sales_outbound_from_selection") }}', payload);
         if (!data || data.status !== 'success') throw new Error((data && data.msg) || '生成失败');
         if (typeof data.redirect_url !== 'string' || !data.redirect_url) {
             throw new Error('服务器未返回出库单地址，请刷新页面核对');
@@ -426,7 +454,7 @@ async function createSelectedOutbound() {
     } finally {
         if (!navigating) {
             createSelectedOutbound.pending = false;
-            if (button) button.disabled = wasDisabled;
+            button.disabled = false;
         }
     }
 }

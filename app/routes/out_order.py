@@ -946,7 +946,7 @@ def register_out_order_routes(app):
                          recalculate_order_total, resolve_item_contract,
                          round_to_2_decimals, validate_inventory_warehouse,
                          validate_purchase_return_quantity,
-                         validate_sales_warehouse)
+                         validate_sales_outbound_warehouse, validate_sales_warehouse)
         from flask_login import current_user
         try:
             payload = request.get_json(silent=True)
@@ -1013,8 +1013,11 @@ def register_out_order_routes(app):
                         return jsonify({'status': 'error', 'msg': f'销售订单 {source_sales_order.order_no} 尚未确认，请先确认后再出库'}), 400
                     if source_sales_order.warehouse_id and source_sales_order.warehouse_id != sales_warehouse.id:
                         return jsonify({'status': 'error', 'msg': '销售出库仓库必须与来源销售订单一致'}), 400
-                    if not customer and source_sales_order.customer:
-                        customer = source_sales_order.customer.name
+                    if source_sales_order.customer:
+                        source_customer = source_sales_order.customer.name
+                        if customer and customer != source_customer:
+                            return api_error('销售出库客户必须与来源销售订单一致')
+                        customer = source_customer
             else:
                 # BUG-2026-08-02-002 修复：领料单/其他出库仓库是必填字段，与库位管理无关。
                 # 未填写时优先自动带入默认仓库，无默认仓库则拒绝保存。
@@ -1158,7 +1161,6 @@ def register_out_order_routes(app):
                 order.purchase_return_disposition = None
             elif 'purchase_return_disposition' in data:
                 order.purchase_return_disposition = disposition or None
-            order.customer = customer
             order.picker = picker or None
             order.warehouse = warehouse
             order.location = location
@@ -1171,6 +1173,10 @@ def register_out_order_routes(app):
                     or any(item.source_sales_order_item_id for item in order.items)
                 )
             )
+            if order_id and linked_sales_outbound and (order.customer or '') != customer:
+                db.session.rollback()
+                return api_error('关联销售订单的出库单不能更改客户，请从原销售订单重新选单')
+            order.customer = customer
             if has_purpose and not linked_sales_outbound:
                 order.purpose = purpose or None
             order.remark = remark
@@ -1361,6 +1367,10 @@ def register_out_order_routes(app):
                         db.session.rollback()
                         return api_error(str(error))
             elif business_type == '销售出库':
+                warehouse, warehouse_error = validate_sales_outbound_warehouse(order)
+                if not warehouse:
+                    db.session.rollback()
+                    return api_error(warehouse_error)
                 valid, message = sales_outbound_remaining_check(order)
                 if not valid:
                     db.session.rollback()
@@ -2333,7 +2343,7 @@ def register_out_order_routes(app):
     @login_required
     def print_out_order_excel(id):
         """按用户选定（或默认）Excel 打印模板填充并下载；无模板时回退内置版式。"""
-        from app import OutOrderPrintTemplate, api_error
+        from app import OutOrderPrintTemplate, api_error, price_dimension_enabled
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
         order = _load_out_order_for_print(id)
@@ -2350,15 +2360,20 @@ def register_out_order_routes(app):
                 fields = _field_paths('item')
                 sales_delivery = order.business_type == '销售出库'
                 brand_overrides = {'brand': '', 'material.brand': ''} if sales_delivery else {}
+                show_price = price_dimension_enabled()
+                order_fields = _field_paths('order')
                 try:
+                    hidden_item_values = {} if show_price else {'price': '', 'amount': ''}
                     display_items = [_project(item, fields, {
                         **brand_overrides,
                         'box_no': box_numbers.get(item.id, ''),
-                        **({'name': item.equipment_name, 'spec': item.equipment_spec} if item.equipment_name else {}),
+                        **({'name': item.equipment_name, 'spec': item.equipment_spec} if getattr(item, 'equipment_name', None) else {}),
+                        **hidden_item_values,
                     })
                                      for item in order.items]
+                    print_order = order if show_price else _project(order, order_fields, {'total_amount': '', 'amount_words': ''})
                     output = build_filled_print_excel(
-                        template_path, order, items=display_items,
+                        template_path, print_order, items=display_items,
                         date_str=datetime.now().strftime('%Y-%m-%d'),
                         preserve_layout=bool(getattr(g, 'document_excel_layout', False)),
                         hide_item_brand_column=sales_delivery,
@@ -2524,6 +2539,10 @@ def register_out_order_routes(app):
             (request.args.get('type') or '').strip().lower(), export_bt)
         if export_bt not in ('领料单', '其他出库', '销售出库', '采购退货出库'):
             export_bt = ''
+        show_price = True
+        if export_bt == '销售出库':
+            from app import price_dimension_enabled
+            show_price = price_dimension_enabled()
         ws.title = _out_order_title(export_bt)
         ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
         if export_bt:
@@ -2610,9 +2629,8 @@ def register_out_order_routes(app):
                     item.project_name or order.project_name or '',
                     item.material.unit.name if item.material and item.material.unit else '',
                     item.quantity or 0,
-                    # Keep numeric price/amount on /out_order/export for locked test_issue_list_excel_alignment contract
-                    item.price or 0,
-                    item.amount or 0,
+                    (item.price or 0) if show_price else '',
+                    (item.amount or 0) if show_price else '',
                     '未审核/待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
                     order.remark or '',
                     confirm_mode_label,

@@ -491,19 +491,30 @@ def register_sales_routes(app):
     @app.route('/sales/create_outbound_from_selection', methods=['POST'])
     @require_role('warehouse', 'sales')
     @login_required
+    @web_document_command_idempotent
     def create_sales_outbound_from_selection():
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
                          STOCK_COMPARE_EPSILON, find_pending_sales_outbound_by_source_line,
-                         generate_order_no, log_operation, parse_float_value, resolve_item_contract,
+                         generate_order_no, location_management_enabled, log_operation, parse_float_value, resolve_item_contract,
                          recalculate_order_total, round_to_2_decimals,
                          validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({'status': 'error', 'msg': '请重新选择销售订单明细'}), 400
         selected_items = payload.get('items') or []
         if not isinstance(selected_items, list) or not selected_items:
             return jsonify({'status': 'error', 'msg': '请选择要下推的销售订单明细'}), 400
+        location = ''
+        if location_management_enabled():
+            provided_location = payload.get('location')
+            if not isinstance(provided_location, str) or not provided_location.strip():
+                return jsonify({'status': 'error', 'msg': '请填写发货库位'}), 400
+            location = provided_location.strip()
+            if len(location) > 100:
+                return jsonify({'status': 'error', 'msg': '发货库位最多填写 100 个字符'}), 400
 
         selected_qty_by_item_id = {}
         for row in selected_items:
@@ -520,28 +531,20 @@ def register_sales_routes(app):
         if not selected_qty_by_item_id:
             return jsonify({'status': 'error', 'msg': '请选择大于 0 的下推数量'}), 400
 
-        source_items = SalesOrderItem.query.options(
-            joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
-            joinedload(SalesOrderItem.material),
-        ).filter(SalesOrderItem.id.in_(selected_qty_by_item_id.keys())).all()
-        if len(source_items) != len(selected_qty_by_item_id):
-            return jsonify({'status': 'error', 'msg': '部分销售订单明细不存在，请刷新后重试'}), 400
-
-        # SQLite does not honor SELECT ... FOR UPDATE. Acquire a short database
-        # write lock before the final pending-draft check, then reload source rows
-        # so two worker processes cannot both reserve the same sales lines.
-        if db.engine.dialect.name == 'sqlite':
+        # 幂等回执已持有 SQLite 写锁，无回执的旧客户端在读取来源行前加锁。
+        query = SalesOrderItem.query
+        if db.engine.dialect.name == 'sqlite' and not getattr(g, 'web_document_receipt', None):
             db.session.rollback()
             db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
-            source_items = SalesOrderItem.query.options(
-                joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
-                joinedload(SalesOrderItem.material),
-            ).filter(SalesOrderItem.id.in_(selected_qty_by_item_id.keys())).all()
-        else:
-            source_items = SalesOrderItem.query.with_for_update().options(
-                joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
-                joinedload(SalesOrderItem.material),
-            ).filter(SalesOrderItem.id.in_(selected_qty_by_item_id.keys())).all()
+        elif db.engine.dialect.name != 'sqlite':
+            query = query.with_for_update()
+        source_items = query.options(
+            joinedload(SalesOrderItem.sales_order).joinedload(SalesOrder.customer),
+            joinedload(SalesOrderItem.material),
+        ).filter(SalesOrderItem.id.in_(selected_qty_by_item_id.keys())).order_by(SalesOrderItem.id).all()
+        if len(source_items) != len(selected_qty_by_item_id):
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': '部分销售订单明细不存在，请刷新后重试'}), 400
 
         order_ids = set()
         customer_ids = set()
@@ -608,6 +611,7 @@ def register_sales_routes(app):
                 customer=customer.name if customer else '',
                 business_type='销售出库',
                 warehouse=next(iter(warehouses)),
+                location=location,
                 purpose='选单生成销售出库',
                 source_sales_order_id=next(iter(order_ids)) if len(order_ids) == 1 else None,
                 remark=(payload.get('remark') or '').strip() or ('由销售订单选单生成：' + '、'.join(order_nos)),
@@ -633,9 +637,12 @@ def register_sales_routes(app):
                 ))
                 order.shipment_order_no = outbound.order_no
             recalculate_order_total(outbound)
+            response = {'status': 'success', 'id': outbound.id, 'order_no': outbound.order_no,
+                        'redirect_url': url_for('out_order_detail', id=outbound.id)}
+            stage_document_response(response)
             db.session.commit()
             log_operation('销售订单选单生成销售出库单', f'{", ".join(order_nos)} -> {outbound.order_no}', 'out_order', outbound.id)
-            return jsonify({'status': 'success', 'id': outbound.id, 'order_no': outbound.order_no, 'redirect_url': url_for('out_order_detail', id=outbound.id)})
+            return jsonify(response)
         except Exception:
             db.session.rollback()
             app.logger.exception('销售订单选单生成销售出库单失败')
@@ -1705,10 +1712,12 @@ def register_sales_routes(app):
         """Read-only sales exception workbench; every row drills into a source document."""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON)
+        from app import (DocumentPushLine, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
+                         price_dimension_enabled, sales_outbound_requires_order)
         from services.sales_report_analytics import compute_cumulative_shortage_items
         kind = (request.args.get('kind') or '').strip()
         today = date.today()
+        show_price = price_dimension_enabled()
         exceptions = []
         orders = SalesOrder.query.filter(SalesOrder.status != 'cancelled').options(
             joinedload(SalesOrder.customer),
@@ -1747,7 +1756,7 @@ def register_sales_routes(app):
                         'line_id': item.id,
                         'payload': {'order': order, 'item': item},
                     })
-                if float(item.price or 0) <= 0:
+                if show_price and float(item.price or 0) <= 0:
                     exceptions.append({
                         'kind': 'price', 'label': '销售价异常', 'severity': '中', 'order': order,
                         'item': item, 'outbound': None, 'detail': '含税单价为 0 或负数',
@@ -1768,13 +1777,23 @@ def register_sales_routes(app):
         outbound_items = OutOrderItem.query.join(OutOrder).filter(
             OutOrder.business_type == '销售出库',
             OutOrder.status.in_(('pending', 'completed')),
+            OutOrder.source_sales_order_id.is_(None),
+            OutOrderItem.source_sales_order_item_id.is_(None),
+            ~db.exists().where(
+                DocumentPushLine.source_document_type == 'product_in_order',
+                DocumentPushLine.target_document_type == 'sales_out',
+                DocumentPushLine.target_document_id == OutOrder.id,
+                DocumentPushLine.status == 'active',
+            ),
         ).options(
             joinedload(OutOrderItem.out_order).joinedload(OutOrder.source_sales_order),
             joinedload(OutOrderItem.material),
             joinedload(OutOrderItem.source_sales_order_item).joinedload(SalesOrderItem.sales_order),
         ).all()
+        source_required = sales_outbound_requires_order()
         for item in outbound_items:
-            if not item.source_sales_order_item_id and not item.out_order.source_sales_order_id:
+            purpose = item.out_order.purpose or ''
+            if source_required or purpose == '选单生成销售出库' or purpose.startswith('来源销售订单 '):
                 exceptions.append({
                     'kind': 'missing_source', 'label': '缺少销售来源', 'severity': '中', 'order': None,
                     'item': item, 'outbound': item.out_order, 'detail': '出库明细未关联销售订单或销售订单行',

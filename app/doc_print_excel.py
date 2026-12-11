@@ -901,11 +901,11 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     show_price = price_dimension_enabled()
     _HIDE_ORDER_PRICE_FIELDS = (
         'total_amount', 'total_cost', 'untaxed_amount', 'tax_amount',
-        'shipped_amount', 'remaining_amount', 'total_fee',
+        'shipped_amount', 'remaining_amount', 'total_fee', 'amount_words',
     )
     _HIDE_ITEM_PRICE_FIELDS = (
         'price', 'amount', 'unit_cost', 'total_cost', 'estimated_price',
-        'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount',
+        'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount', 'tax_included_amount',
     )
     if not show_price and target_code != 'opening_stock':
         for _pf in _HIDE_ORDER_PRICE_FIELDS:

@@ -12,7 +12,7 @@
             <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 销售出库列表</h2>
             <div class="text-muted small">销售出库独立于普通领料列表；库存只在仓库完成单据时扣减。</div>
         </div>
-        <div class="gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
+        <div class="d-flex gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
             {% if current_user.role in ['admin', 'warehouse'] %}
             <button type="button" class="btn btn-outline-danger btn-sm" data-batch-action="batchDelete">
                 <i class="bi bi-trash"></i> 删除已选
@@ -22,8 +22,14 @@
             </button>
             {% endif %}
             <a href="{{ url_for('sales_dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-layout-dashboard"></i> 销售工作台</a>
-            <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=request.args.get('warehouse_id')) }}" class="btn btn-outline-secondary btn-sm" title="导出销售出库单列表（含草稿）；正式实绩请查看销售出库明细表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
-            <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-ui-checks-grid"></i> 销售出库选单</a>
+            {% if warehouse_id %}
+            <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=warehouse_id) }}" class="btn btn-outline-secondary btn-sm" title="导出当前仓库和筛选条件下的销售出库单列表"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
+            {% else %}
+            <button type="button" class="btn btn-outline-secondary btn-sm" disabled>选择仓库后导出</button>
+            {% endif %}
+            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+            <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-receipt"></i> 销售单</a>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -46,7 +52,7 @@
             <label class="col-md-2">出库日期起<input type="date" name="date_start" class="form-control form-control-sm" value="{{ request.args.get('date_start', '') }}"></label>
             <label class="col-md-2">出库日期止<input type="date" name="date_end" class="form-control form-control-sm" value="{{ request.args.get('date_end', '') }}"></label>
             <label class="col-md-2">仓库<select name="warehouse_id" class="form-select form-select-sm"><option value="">全部仓库</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if warehouse.id == warehouse_id %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}</select></label>
-            <div class="col-md-2 d-flex flex-wrap gap-2 justify-content-end">
+            <div class="col-md-2 d-flex flex-wrap justify-content-end gap-2">
                 <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search"></i> 查询</button>
                 {% if status or search or warehouse_id or request.args.get('date_start') or request.args.get('date_end') %}
                 <a href="{{ url_for('sales_outbound_list') }}" class="btn btn-outline-secondary btn-sm">清除</a>
@@ -71,7 +77,7 @@
                         <th scope="col">仓库</th>
                         <th scope="col">来源销售订单</th>
                         <th class="text-end" scope="col">数量</th>
-                        <th class="text-end" scope="col">金额</th>
+                        {% if price_dimension_enabled %}<th class="text-end" scope="col">金额</th>{% endif %}
                         <th data-sortable="status" class="sortable-header" scope="col">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                         <th width="120" scope="col">操作</th>
                     </tr>
@@ -88,10 +94,11 @@
                         <td>
                             {% if order.source_sales_order %}
                             <a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>
-                            {% else %}多订单/明细来源{% endif %}
+                            {% elif order.items|selectattr('source_sales_order_item_id')|first %}多订单/明细来源
+                            {% else %}—{% endif %}
                         </td>
                         <td class="text-end">{{ "%.2f"|format(order.items|sum(attribute='quantity')) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
                         <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
                         <td>
                             <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
@@ -112,7 +119,7 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="11" class="text-center text-muted">暂无销售出库单</td></tr>
+                    <tr><td colspan="{{ 11 if price_dimension_enabled else 10 }}" class="text-center text-muted">暂无销售出库单</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

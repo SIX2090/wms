@@ -3,9 +3,9 @@
 {% block content %}
 {% include "_runtime_pause_notice.html" %}
 <div class="container-fluid">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2><i class="bi bi-pc-display"></i> 打印工作台路由</h2>
-        <div class="d-flex gap-2">
+    <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h4 mb-0"><i class="bi bi-pc-display"></i> 打印工作台路由</h2>
+        <div class="d-flex flex-wrap gap-2 wms-entry-toolbar wms-responsive-actions">
             <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#wsAddModal"{% if runtime_external_paused %} disabled{% endif %}>
                 <i class="bi bi-plus-lg"></i> 新增工作站
             </button>
@@ -15,7 +15,7 @@
             <a href="/print_routing/download_agent" class="btn btn-outline-success btn-sm">
                 <i class="bi bi-download"></i> 下载代理
             </a>
-            <a href="/print_queue/station" class="btn btn-outline-secondary btn-sm" target="_blank">
+            <a href="/print_queue/station" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener">
                 <i class="bi bi-printer"></i> 守护页(旧)
             </a>
         </div>

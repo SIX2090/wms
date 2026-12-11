@@ -4553,8 +4553,8 @@ def register_in_order_routes(app):
     @login_required
     def print_in_order_excel(id):
         """按用户选定（或默认）Excel 打印模板填充并下载；无模板时回退内置版式。"""
-        from app import InOrderPrintTemplate, api_error
-        from print_display import PrintFieldError
+        from app import InOrderPrintTemplate, api_error, price_dimension_enabled
+        from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库' and not request.args.get('template_id', type=int):
@@ -4571,8 +4571,13 @@ def register_in_order_routes(app):
                 from datetime import datetime
                 from flask import g
                 try:
+                    show_price = price_dimension_enabled()
+                    print_order = order if show_price else _project(order, _field_paths('order'), {'total_amount': '', 'amount_words': ''})
+                    print_items = None if show_price else [
+                        _project(item, _field_paths('item'), {'price': '', 'amount': ''}) for item in order.items
+                    ]
                     output = build_filled_print_excel(
-                        template_path, order,
+                        template_path, print_order, items=print_items,
                         date_str=datetime.now().strftime('%Y-%m-%d'),
                         preserve_layout=bool(getattr(g, 'document_excel_layout', False)),
                     )

@@ -62,6 +62,19 @@ def test_duplicate_document_lists_are_not_rendered_in_any_menu(role):
         assert label not in text
 
 
+@pytest.mark.parametrize('role', ROLES)
+def test_sales_dashboard_is_first_sales_entry(role):
+    menu = shell(role)
+    assert '/sales/dashboard#sales-documents' not in menu.links
+    assert '查销售单据' not in ''.join(menu.text)
+    sales_links = [link for link in menu.links if urlsplit(link).path.startswith('/sales/')]
+    if role in ('admin', 'warehouse', 'sales'):
+        assert sales_links[0] == '/sales/dashboard'
+        assert sales_links.count('/sales/dashboard') == 1
+    else:
+        assert '/sales/dashboard' not in sales_links
+
+
 @pytest.mark.parametrize('role', ['admin', 'warehouse'])
 @pytest.mark.parametrize('locations,prices', [(False, False), (True, True)])
 def test_forms_existing_reports_and_master_data_still_have_entries(role, locations, prices):

@@ -489,6 +489,7 @@ window.WmsTabs = (function() {
             }
             const linkPath = info.pathname;
             const linkSearch = info.search || '';
+            if (info.hash && (linkPath !== targetPath || info.hash !== target.hash)) return;
             let score = -1;
             if (linkPath === targetPath && linkSearch && searchParamsMatch(linkSearch, targetSearch)) {
                 score = 100 + linkPath.length; // 路径匹配且链接查询串是当前页面的子集（如 /in_order?type=purchase_in）
@@ -497,6 +498,7 @@ window.WmsTabs = (function() {
             } else if (linkPath !== '/' && targetPath.indexOf(linkPath + '/') === 0) {
                 score = 10 + linkPath.length; // 前缀匹配（详情/编辑页高亮列表菜单）
             }
+            if (score >= 0 && info.hash) score += 100;
             if (score > bestScore) {
                 best = link;
                 bestScore = score;

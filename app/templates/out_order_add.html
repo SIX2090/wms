@@ -122,12 +122,15 @@
             <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
         {% else %}
         <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
-            <i class="bi bi-save"></i> 保存
+            <i class="bi bi-save"></i> {{ '保存草稿' if is_sale_order else '保存' }}
         </button>
         <button type="button" class="btn btn-success" data-wms-save-new onclick="submitForm(true)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
         {% endif %}
+        {% endif %}
+        {% if is_sale_order and not order_id %}
+        <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-outline-secondary">从销售订单选单</a>
         {% endif %}
         <a data-wms-back href="{{ return_list_url or '/out_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
@@ -143,7 +146,7 @@
     <div class="card-body">
         {% if is_sale_order and not order_id and sales_outbound_requires_order %}
         <div class="alert alert-info py-2 mb-3 small" data-sales-source-required-notice>
-            当前已开启「销售出库必须关联销售订单」：请从 <a href="/sales" class="alert-link">销售订单</a> 下推或选单生成销售出库草稿。{% if can_create_out %}无来源发货请改用 <a href="/other_out_order/add" class="alert-link">其他出库</a>。{% endif %}
+            当前已开启「销售出库必须关联销售订单」。请<a href="{{ url_for('sales_outbound_selection_page') }}" class="alert-link">从销售订单选单</a>。管理员关闭此设置后可直接录入无订单的销售出库。
         </div>
         {% endif %}
         <form id="addForm">

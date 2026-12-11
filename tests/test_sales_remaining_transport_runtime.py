@@ -59,7 +59,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
 function checkTransport(){assert.equal(calls.length,1);const call=calls[0];assert.equal(call.options.method,'POST');assert.equal(call.options.credentials,'same-origin');
  assert.equal(call.options.headers['X-CSRFToken'],'fixture-csrf');assert.equal(call.options.headers['X-Requested-With'],'XMLHttpRequest');
  if(p.action==='import'){assert.equal(call.url,'/sales/import');assert.equal(call.options.body.file,file);assert.equal(call.options.body.csrf,'form-token');assert.equal(call.options.headers['Content-Type'],undefined);}
- else {assert.equal(call.url,'/sales/create_outbound_from_selection');assert.equal(call.options.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(call.options.body),{items:[{sales_order_item_id:19,quantity:2}]});}}
+ else {assert.equal(call.url,'/sales/create_outbound_from_selection');assert.equal(call.options.headers['Content-Type'],'application/json');assert.ok(call.options.headers['X-Idempotency-Key']);assert.deepEqual(JSON.parse(call.options.body),{items:[{sales_order_item_id:19,quantity:2}]});}}
 (async()=>{
  let first=ctx[name]();
  if(p.outcome==='delayed'){
@@ -72,7 +72,9 @@ function checkTransport(){assert.equal(calls.length,1);const call=calls[0];asser
  }
  checkTransport();
  if(p.outcome==='retry'){
-   assert.equal(button.disabled,false);input.files=[file];input.value='same-file.xlsx';await ctx[name]();await tick();assert.equal(calls.length,2);assert.equal(button.disabled,true);return;
+   assert.equal(button.disabled,false);input.files=[file];input.value='same-file.xlsx';await ctx[name]();await tick();assert.equal(calls.length,2);assert.equal(button.disabled,true);
+   if(p.action==='selection')assert.equal(calls[1].options.headers['X-Idempotency-Key'],calls[0].options.headers['X-Idempotency-Key']);
+   return;
  }
  if(['success','delayed'].includes(p.outcome)){
    assert.equal(button.disabled,true,'lock must cover navigation delay');await ctx[name]();assert.equal(calls.length,1);
