@@ -66,8 +66,11 @@ if (p.layout !== 'default') {
     const oldHeaders = [...header.children], oldCells = [...original.children];
     order.forEach(h => { original.appendChild(oldCells[oldHeaders.indexOf(h)]); header.appendChild(h); });
 }
+const expectsBrand = !(p.page === 'out' && p.business === '销售出库');
+const brandHeader = header.children.find(h => /^(colBrand|brand)$/.test(h.dataset.columnKey));
+assert.equal(Boolean(brandHeader), expectsBrand, 'only sales deliveries omit the brand column');
 if (p.layout === 'hidden-reordered') {
-    const hidden = header.children.find(h => /^(colBrand|brand)$/.test(h.dataset.columnKey));
+    const hidden = brandHeader || header.children.find(h => h.dataset.columnKey === 'material_name');
     hidden.classList.toggle('d-none', true); hidden.style.display = 'none';
     hidden.classList.toggle('wms-field-column-hidden', true);
 }
@@ -130,7 +133,9 @@ if (p.customer) {
     assert.equal(sent.length, 0);
 } else {
     actions.copy(original); let copied = original.nextElementSibling; aligned(copied);
-    const fields = {code: 'M-01', brand: '品牌', name: '轴承', spec: '6204', unit: '套', stock: '99.00', qty: '2', price: '0', remark: '说明 & 中'};
+    const fields = {code: 'M-01', name: '轴承', spec: '6204', unit: '套', stock: '99.00', qty: '2', price: '0', remark: '说明 & 中'};
+    if (expectsBrand) fields.brand = '品牌';
+    else assert.equal(copied.querySelector('.material-brand-field'), null);
     for (const [k, value] of Object.entries(fields)) assert.equal(copied.querySelector('.material-' + k + '-field').value, value, k + ' keeps source semantics');
     assert.equal(copied.querySelector('.material-amount-field').value, '0.00');
     if (p.page === 'in') {

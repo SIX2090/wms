@@ -47,14 +47,17 @@ def function(source, name):
     return source[start:source.index('\n}', start) + 2]
 
 
+def render_detail_fragment(env, source, fragment, **context):
+    # Fragments inherit assignments made before the page's first block.
+    preamble = source.partition('{% block ')[0]
+    assignments = re.findall(r'^\s*({% set [^\n]+?%})\s*$', preamble, re.MULTILINE)
+    return env.from_string('\n'.join([*assignments, fragment])).render(**context)
+
+
 def render_detail_table(env, source, **context):
     start = source.rindex('<table', 0, source.index('id="itemTable"'))
     end = source.index('</table>', start) + len('</table>')
-    # The table inherits assignments made before the page's first block.
-    preamble = source.partition('{% block ')[0]
-    assignments = re.findall(r'^\s*({% set [^\n]+?%})\s*$', preamble, re.MULTILINE)
-    template = env.from_string('\n'.join([*assignments, source[start:end]]))
-    return TableParser(template.render(**context))
+    return TableParser(render_detail_fragment(env, source, source[start:end], **context))
 
 
 @pytest.mark.parametrize('page,business,customer', [
@@ -79,8 +82,9 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
                            source_purchase_order_item=SimpleNamespace(id=10, purchase_order=po, quantity=7))
     order = SimpleNamespace(id=7, status='pending', business_type=business, items=[item], contract_no='HEAD', project_name='表头工程')
     env = Environment(autoescape=True)
-    context = dict(order=order, warehouse_stock={11: 99}, purchase_order_execution={}, url_for=lambda *a, **kw: '/fixture')
-    table = render_detail_table(env, source, push_source=None, **context)
+    context = dict(order=order, warehouse_stock={11: 99}, purchase_order_execution={},
+                   push_source=None, url_for=lambda *a, **kw: '/fixture')
+    table = render_detail_table(env, source, **context)
     functions = '\n'.join(function(source, name) for name in [
         'addInlineMaterialRow', 'copyDetailMaterialRow', 'calcInlineRowAmount',
         'renumberDetailRows', 'saveInlineMaterialRow',
@@ -88,7 +92,7 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
     if page == 'out':
         functions += '\n' + function(source, 'bindInlineMaterialRow')
     registration = re.search(r'registerDetailRowActions\(\{[\s\S]*?\n    \}\);', source).group()
-    scripts = env.from_string(functions + '\n' + registration).render(**context)
+    scripts = render_detail_fragment(env, source, functions + '\n' + registration, **context)
     if business == '销售退货入库':
         assert 'editable: function() { return false; }' in scripts
         assert '原销售订单' in [cell['text'].strip() for cell in table.headers]

@@ -119,6 +119,16 @@ def test_t2_empty_text_present(name, collection, hint, _):
 def test_t3_colspan_matches_th_count(name, collection, hint, _):
     src = _src(name)
     s, e = _for_block(src, collection)
+    if name == "print_out_with_excel.html":
+        tpl = jinja2.Environment().from_string(_table_fragment(src, s))
+        for business_type, expected in (("销售出库", 8), ("领料单", 9)):
+            order = _Order([])
+            order.business_type = business_type
+            rendered = tpl.render(order=order)
+            header = re.search(r'<thead>([\s\S]*?)</thead>', rendered).group(1)
+            assert len(re.findall(r'<th\b', header)) == expected
+            assert re.search(rf'<td colspan="{expected}"[^>]*>无明细行</td>', rendered)
+        return
     block = src[s:e]
     m = re.search(r'colspan="(\d+)"', block)
     assert m, f"{name} 空态行缺少 colspan"
