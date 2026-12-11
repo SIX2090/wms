@@ -16,11 +16,15 @@ class Scripts(HTMLParser):
         super().__init__()
         self.scripts = []
         self.current = None
+        self.selection_price = None
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
         if tag == 'script':
             self.current = dict(attrs, text='')
+        elif tag == 'tbody' and attrs.get('id') == 'itemsBody':
+            self.selection_price = attrs['data-show-price']
 
     def handle_data(self, data):
         if self.current is not None:
@@ -38,9 +42,10 @@ def test_first_load_has_api_before_query_and_failure_remains_retryable(case, emb
     client = case[0][0]
     response = client.get('/sales/outbound_selection'+('?embedded=1' if embedded else ''))
     assert response.status_code == 200
-    scripts = Scripts(response.get_data(as_text=True)).scripts
+    page = Scripts(response.get_data(as_text=True))
+    assert page.selection_price == '0'
     selected = []
-    for script in scripts:
+    for script in page.scripts:
         if '/js/api.js' in script.get('src', ''):
             selected.append((ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))
         elif 'let selectable =' in script['text']:
@@ -51,6 +56,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(pr
 const fields={},requests=[];let failed=p.outcome==='network';
 const element=id=>fields[id]||(fields[id]={value:'',textContent:'',innerHTML:'',checked:false,
  classList:{remove(){},add(){}},addEventListener(){}});
+element('itemsBody').dataset={showPrice:p.selectionPrice};
 const doc={getElementById:element,querySelector:s=>s==='meta[name="csrf-token"]'?{content:'fixture'}:null,
  querySelectorAll:()=>[],createElement:()=>({textContent:'',innerHTML:''})};
 const ctx={document:doc,URLSearchParams,Headers,FormData,location:{href:'original'},confirm:()=>false,
@@ -65,6 +71,6 @@ assert(!element('itemsBody').innerHTML.includes('正在加载'));assert.equal(el
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     result = subprocess.run([shutil.which('node'), '-e', program,
-                             json.dumps(dict(scripts=selected, outcome=outcome))],
+                             json.dumps(dict(scripts=selected, outcome=outcome, selectionPrice=page.selection_price))],
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr
