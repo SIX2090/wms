@@ -8421,12 +8421,12 @@ def index():
             _warehouse_document_match_clause(OutOrder.warehouse, activity_warehouse)
         ).count()
 
-    recent_in = InOrder.query.options(joinedload(InOrder.supplier)).order_by(InOrder.created_at.desc()).limit(5).all()
+    recent_in = InOrder.query.options(joinedload(InOrder.supplier), joinedload(InOrder.customer)).order_by(InOrder.created_at.desc()).limit(5).all()
     recent_out = OutOrder.query.options(joinedload(OutOrder.department)).order_by(OutOrder.created_at.desc()).limit(5).all()
     recent_purchase = PurchaseRequest.query.order_by(PurchaseRequest.created_at.desc()).limit(5).all()
 
     in_progress_orders = (
-        pending_receipts.options(joinedload(InOrder.supplier))
+        pending_receipts.options(joinedload(InOrder.supplier), joinedload(InOrder.customer))
         .order_by(InOrder.created_at.desc(), InOrder.id.desc())
         .limit(5)
         .all()
@@ -8443,6 +8443,15 @@ def index():
         .limit(5)
         .all()
     )
+
+    def inbound_counterparty(order):
+        if order.business_type == '采购入库':
+            return order.supplier.name if order.supplier else '未选择供应商'
+        if order.business_type in ('其他入库', '销售退货入库') and order.customer:
+            return order.customer.name
+        return ''
+
+    inbound_todo_parties = {order.id: inbound_counterparty(order) for order in in_progress_orders}
     displayed_in = {order.id for order in in_progress_orders}
     displayed_out = {order.id for order in out_progress_orders}
     displayed_requests = {order.id for order in purchase_pending_orders}
@@ -8451,14 +8460,14 @@ def index():
         if order.id in displayed_in:
             continue
         recent_work_items.append({
-            'type': '入库单',
+            'type': order.business_type or '入库单',
             'icon': 'bi-box-arrow-in-down',
             'badge': 'success',
             'order_no': order.order_no,
             'date': order.date,
             'status': order.status,
             'link': url_for('in_order_detail', id=order.id),
-            'summary': order.supplier.name if order.supplier else '未选择供应商'
+            'summary': inbound_counterparty(order)
         })
     for order in recent_out:
         if order.id in displayed_out:
@@ -8506,6 +8515,7 @@ def index():
                          recent_in=recent_in,
                          recent_out=recent_out,
                          in_progress_orders=in_progress_orders,
+                         inbound_todo_parties=inbound_todo_parties,
                          out_progress_orders=out_progress_orders,
                          purchase_pending_orders=purchase_pending_orders,
                          recent_work_items=recent_work_items)
@@ -31235,8 +31245,8 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     include_prices = (
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
-            'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
-            'requisition', 'subcontract', 'check',
+            'inventory', 'inventory_analysis', 'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary',
+            'material_purchase_summary', 'requisition', 'subcontract', 'check',
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
@@ -32119,9 +32129,14 @@ def _sql_paged_inventory_analysis_report(filters):
     循环调用）。每次调用独立重算预计算层（库存映射/ABC/最后出库），
     不在 g 缓存库存映射（盘点等路由先写流水再读，缓存会返回脏数据）。
     """
+    include_prices = filters.get('include_prices', True)
     columns = _inventory_analysis_columns()
     if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return columns, [], {'count': 0, 'quantity': 0.0, 'amount': 0.0}, 0
+        summary = {'count': 0, 'quantity': 0.0}
+        if include_prices:
+            summary['amount'] = 0.0
+        columns, rows = _hide_report_prices(columns, [], include_prices)
+        return columns, rows, summary, 0
     warehouse = None
     if filters.get('warehouse_id'):
         warehouse = Warehouse.query.get(filters['warehouse_id'])
@@ -32206,8 +32221,10 @@ def _sql_paged_inventory_analysis_report(filters):
     summary = {
         'count': total,
         'quantity': _safe_float(sum(stock_by_material.values())),
-        'amount': _safe_float(sum(value_by_material.values())),
     }
+    if include_prices:
+        summary['amount'] = _safe_float(sum(value_by_material.values()))
+    columns, rows = _hide_report_prices(columns, rows, include_prices)
     return columns, rows, summary, total
 
 
@@ -33757,9 +33774,12 @@ def _build_inventory_report(filters):
         'count': len(rows),
         'quantity': next(iter(quantities.values()), 0) if len(quantities) <= 1 else None,
         'unit_totals': [{'unit': unit, 'quantity': qty} for unit, qty in sorted(quantities.items())],
-        'amount': sum(row['stock_value'] for row in rows),
     }
-    return _inventory_columns(), rows, summary
+    include_prices = filters.get('include_prices', True)
+    if include_prices:
+        summary['amount'] = sum(row['stock_value'] for row in rows)
+    columns, rows = _hide_report_prices(_inventory_columns(), rows, include_prices)
+    return columns, rows, summary
 
 def _build_in_detail_report(filters):
     columns, rows, summary, _ = _sql_paged_in_detail_report(dict(filters, export='excel'))
@@ -37250,7 +37270,7 @@ def _build_report_payload(report_type, filters):
         raise ValueError('unsupported report type')
 
     if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
-            or report_type in _NEW_REPORT_TYPES or report_type in ('inventory_aging', 'requisition')
+            or report_type in _NEW_REPORT_TYPES or report_type in ('inventory', 'inventory_analysis', 'inventory_aging', 'requisition')
             or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})

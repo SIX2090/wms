@@ -1174,10 +1174,13 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
 def report_print_item_fields(report_type, columns):
     from print_display import _field_paths
     if report_type == 'warehouse_monthly':
-        # 既有月报纸样允许保留金额占位格。行数据经开关筛选后，缺失的值填空。
         from app import _warehouse_monthly_columns
         columns = _warehouse_monthly_columns()
-    return _field_paths('item', columns=[col['field'] for col in columns or []])
+    fields = [column['field'] for column in columns or []]
+    if report_type in ('inventory', 'inventory_analysis'):
+        # 允许旧模板保留这两个占位符，价格关闭时由渲染器清除。
+        fields.extend(('price', 'stock_value'))
+    return _field_paths('item', columns=fields)
 
 
 def render_report_excel_print(report_type, title, columns, rows,

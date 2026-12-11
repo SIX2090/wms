@@ -141,6 +141,7 @@ class TestBug20260907021:
 
             # M4 从未出库 → 呆滞天数按建档日期起算（建档 d-100）
             self.materials["M4"].created_at = NOW - timedelta(days=100)
+            app_module.set_system_setting("price_dimension_enabled", "1")
             db.session.commit()
 
     def _client(self):
