@@ -283,7 +283,7 @@ def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
     assert "处理失败，请稍后重试" in bcomp_body
     assert "错误: {e}" not in bcomp_body
 
-    # _build_out_order_excel row 2 merge with box_numbers (offset=1)
+    # Sales delivery metadata aligns with the quantity column after removing brand.
     app_dir = str(ROOT / "app")
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
@@ -299,7 +299,9 @@ def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
     )
     wb = load_workbook(_build_out_order_excel(order, box_numbers={7: "BOX-01"}, show_price=True))
     ws = wb.active
-    assert ws.cell(row=2, column=7).value == "日期：2026-11-28"
+    assert [cell.value for cell in ws[3]][:3] == ["箱体编号", "物料编码", "物料名称"]
+    assert ws["F2"].value == "日期：2026-11-28"
+    assert {"A2:E2", "F2:I2"} <= {str(rng) for rng in ws.merged_cells.ranges}
     wb.close()
 
     _, auto_body = _get_func(IN_COMPLETE_PY, "execute_auto_push_requisition")

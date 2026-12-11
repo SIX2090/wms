@@ -473,8 +473,32 @@ def _contains_order_placeholder(text):
 _KEEP = object()
 
 
+def _hide_item_brand_column(ws):
+    """Hide dedicated brand columns without shifting custom merges or formulas."""
+    from openpyxl.utils import get_column_letter
+
+    detail_row = next((row for row in ws.iter_rows()
+                       if any(_has_item_placeholder(cell.value) for cell in row)), ())
+    for cell in detail_row:
+        value = cell.value if isinstance(cell.value, str) else ''
+        tokens = _PLACEHOLDER_RE.findall(value)
+        brand_placeholder = bool(tokens) and all(
+            token in ('item.brand', 'item.material.brand') for token in tokens
+        )
+        header = ws.cell(cell.row - 1, cell.column) if cell.row > 1 else None
+        brand_header = header is not None and str(header.value).strip() == '品牌'
+        if not brand_placeholder and not (brand_header and not tokens):
+            continue
+        if brand_header:
+            header.value = None
+        if not tokens:
+            cell.value = None
+        _editable_column_dimension(ws, cell.column)
+        ws.column_dimensions[get_column_letter(cell.column)].hidden = True
+
+
 def build_filled_print_excel(template_path, order, items=None, date_str=None, *, preserve_layout=False,
-                             order_fields=None, item_fields=None):
+                             order_fields=None, item_fields=None, hide_item_brand_column=False):
     """按订单数据填充 Excel 模板，返回可下载的 BytesIO。
 
     template_path：模板 .xlsx 的绝对路径；
@@ -486,6 +510,8 @@ def build_filled_print_excel(template_path, order, items=None, date_str=None, *,
         filler = _Filler(order, items if items is not None else order.items, date_str,
                          order_fields=order_fields, item_fields=item_fields)
         for ws in workbook.worksheets:
+            if hide_item_brand_column:
+                _hide_item_brand_column(ws)
             if preserve_layout:
                 from services.report_print_preview import _fill_sheet
                 _fill_sheet(ws, filler)

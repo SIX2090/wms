@@ -32,8 +32,8 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 import app as app_module  # noqa: E402
 from app import (  # noqa: E402
-    InOrder, InOrderItem, InOrderPrintTemplate, Material, MaterialCategory,
-    OutOrder, OutOrderItem, OutOrderPrintTemplate, Supplier, Unit, User, db,
+    Customer, InOrder, InOrderItem, InOrderPrintTemplate, Material, MaterialCategory,
+    OutOrder, OutOrderItem, OutOrderPrintTemplate, Supplier, Unit, User, Warehouse, db,
 )
 from print_fill import build_filled_print_excel  # noqa: E402
 
@@ -307,3 +307,94 @@ def test_fill(seeded_db):
         _Filler(order, order.items, '2026-08-20').fill(wb.active)
     assert wb.active['A1'].value == 'IN-PRINT-001'
     assert wb.active['B1'].value == '2026-08-20'
+
+
+@pytest.mark.parametrize('business_type', ['销售出库', '领料单'])
+def test_outbound_brand_column_follows_document_business_type(client, business_type):
+    from openpyxl import load_workbook
+
+    sales = business_type == '销售出库'
+    with app_module.app.app_context():
+        material = db.session.get(Material, 1)
+        material.brand = 'SUPPLIER-BRAND-FIXTURE'
+        if sales:
+            customer = Customer(name='测试客户', code='CUS-PRINT')
+            warehouse = Warehouse(name='仓库A', code='WH-PRINT', status='active')
+            db.session.add_all([customer, warehouse])
+            db.session.flush()
+            receipt = InOrder(order_no='PRODUCT-BRAND-001', business_type='产品入库', warehouse=warehouse.name,
+                              customer_id=customer.id, status='completed', operator_id=1)
+            db.session.add(receipt)
+            db.session.flush()
+            db.session.add(InOrderItem(in_order_id=receipt.id, material_id=1, quantity=1, price=10,
+                                       amount=10, box_no='001-X'))
+            receipt_id = receipt.id
+        else:
+            order = OutOrder(order_no='OUT-BRAND-001', business_type=business_type,
+                             warehouse='仓库A', customer='测试客户', status='completed', operator_id=1)
+            db.session.add(order)
+            db.session.flush()
+            db.session.add(OutOrderItem(out_order_id=order.id, material_id=1, quantity=1, price=10, amount=10))
+            order_id = order.id
+        db.session.commit()
+
+    if sales:
+        pushed = client.post(f'/in_order/{receipt_id}/convert_to_out_order')
+        assert pushed.status_code == 200 and pushed.get_json()['status'] == 'success'
+        order_id = pushed.get_json()['out_order_id']
+
+    url = f'/out_order/{order_id}'
+    detail = client.get(url)
+    assert detail.status_code == 200
+    assert ('data-column-key="brand" data-default-label="品牌"' in detail.get_data(as_text=True)) is not sales
+    fallback = client.get(url + '/print_excel')
+    assert fallback.status_code == 200
+    with io.BytesIO(fallback.data) as file:
+        workbook = load_workbook(file)
+        try:
+            sheet = workbook.active
+            headers = [cell.value for cell in sheet[3]]
+            assert ('品牌' in headers) is not sales
+            assert sheet.cell(row=4, column=headers.index('数量') + 1).value == 1
+            if sales:
+                assert sheet['A4'].value == '001-X' and sheet['A4'].data_type == 's'
+            else:
+                assert sheet['B4'].value == 'SUPPLIER-BRAND-FIXTURE'
+        finally:
+            workbook.close()
+
+    uploaded = client.post('/out_order_print_template/add', data={
+        'name': '品牌列兼容性模板',
+        'is_default': '1',
+        'excel_file': (_xlsx_bytes([
+            (1, 1, '{order.order_no}'),
+            (2, 1, '箱体编号'), (2, 2, '品牌'), (2, 3, '物料名称'), (2, 4, '数量'),
+            (3, 1, '{item.box_no}'), (3, 2, '{item.material.brand}'),
+            (3, 3, '{item.material.name}'), (3, 4, '{item.quantity}'),
+            (4, 4, '{total_quantity}'),
+        ]), '测试出库模板.xlsx'),
+    }, content_type='multipart/form-data')
+    assert uploaded.status_code == 200, uploaded.get_json()
+    query = f"?template_id={uploaded.get_json()['id']}"
+    filled = client.get(url + '/print_file' + query)
+    assert filled.status_code == 200
+    with io.BytesIO(filled.data) as file:
+        workbook = load_workbook(file)
+        try:
+            sheet = workbook.active
+            assert sheet.column_dimensions['B'].hidden is sales
+            assert sheet['B2'].value == (None if sales else '品牌')
+            assert sheet['B3'].value == (None if sales else 'SUPPLIER-BRAND-FIXTURE')
+            assert sheet['C3'].value == '6204轴承'
+            assert sheet['D3'].value == 1
+            if sales:
+                assert sheet['A3'].value == '001-X' and sheet['A3'].data_type == 's'
+        finally:
+            workbook.close()
+    preview = client.get(url + '/print_preview' + query)
+    assert preview.status_code == 200
+    assert ('SUPPLIER-BRAND-FIXTURE' in preview.get_data(as_text=True)) is not sales
+    # The legacy Excel-backed web view is also reachable with the box column hidden.
+    legacy = client.get(url + '/print?show_box=0')
+    assert legacy.status_code == 200
+    assert ('<th>品牌</th>' in legacy.get_data(as_text=True)) is not sales

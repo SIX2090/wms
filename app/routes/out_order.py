@@ -177,11 +177,7 @@ def _out_order_party_label(business_type):
 
 
 def _build_out_order_excel(order, box_numbers=None, show_price=None):
-    """按用户指定样式生成领料单 Excel（无合计行）。
-
-    列：物料编码|品牌|物料名称|规格|单位|数量|单价|金额|合同编号；
-    表头：领料部门/日期；底部：领料。返回填充好数据的 .xlsx 字节流。
-    """
+    """生成带签名栏的出库单 Excel，销售出库不显示品牌。"""
     import io as _io
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, Side
@@ -200,8 +196,18 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
     ws.title = _out_order_title(getattr(order, 'business_type', None))
     box_numbers = box_numbers or {}
     business_type = getattr(order, 'business_type', None)
-    offset = 1 if box_numbers else 0
-    last_column = 9 + offset
+    show_brand = business_type != '销售出库'
+    columns = [('箱体编号', 20)] if box_numbers else []
+    columns.append(('物料编码', 12))
+    if show_brand:
+        columns.append(('品牌', 10))
+    columns.extend([('物料名称', 20), ('规格', 14), ('单位', 6), ('数量', 8),
+                    ('单价', 10), ('金额', 10), ('合同编号', 12)])
+    indexes = {name: col for col, (name, _) in enumerate(columns, start=1)}
+    last_column = len(columns)
+    date_column = indexes['数量']
+    signature_column = indexes['单价']
+    numeric_columns = {indexes[name] for name in ('数量', '单价', '金额')}
 
     thin = Side(style='thin', color='000000')
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -212,8 +218,7 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
     body_font = Font(name='微软雅黑', size=11)
     header_font = Font(name='微软雅黑', size=11, bold=True)
 
-    widths = ([20] if box_numbers else []) + [12, 10, 20, 14, 6, 8, 10, 10, 12]
-    for idx, width in enumerate(widths, start=1):
+    for idx, (_, width) in enumerate(columns, start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_column)
@@ -231,19 +236,18 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             date_str = str(order.date)
     contract_no = getattr(order, 'contract_no', None) or ''
 
-    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=5 + offset)
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=date_column - 1)
     party_label = _out_order_party_label(business_type)
     party = (getattr(order, 'customer', None) or '') if business_type in ('销售出库', '采购退货出库', '其他出库') else department
     ws['A2'] = _sanitize_excel_cell(f'{party_label}：{party}')
-    ws.merge_cells(start_row=2, start_column=6 + offset, end_row=2, end_column=last_column)
-    date_cell = ws.cell(row=2, column=6 + offset, value=_sanitize_excel_cell(f'日期：{date_str}'))
+    ws.merge_cells(start_row=2, start_column=date_column, end_row=2, end_column=last_column)
+    date_cell = ws.cell(row=2, column=date_column, value=_sanitize_excel_cell(f'日期：{date_str}'))
     ws['A2'].font = body_font
     ws['A2'].alignment = left_align
     date_cell.font = body_font
     date_cell.alignment = left_align
 
-    headers = (['箱体编号'] if box_numbers else []) + ['物料编码', '品牌', '物料名称', '规格', '单位', '数量', '单价', '金额', '合同编号']
-    for col, text in enumerate(headers, start=1):
+    for col, (text, _) in enumerate(columns, start=1):
         c = ws.cell(row=3, column=col, value=text)
         c.font = header_font
         c.alignment = center
@@ -252,36 +256,31 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
     row = 4
     for item in list(getattr(order, 'items', None) or []):
         material = getattr(item, 'material', None)
-        vals = [
-            (material.code if material is not None and getattr(material, 'code', None) else '') or '',
-            (material.brand if material is not None and getattr(material, 'brand', None) else '') or '',
-            getattr(item, 'equipment_name', None) or (material.name if material is not None and getattr(material, 'name', None) else ''),
-            getattr(item, 'equipment_spec', None) or (material.spec if material is not None and getattr(material, 'spec', None) else ''),
-        ]
-        unit = ''
-        if material is not None and getattr(material, 'unit', None):
-            unit = material.unit.name or ''
+        values = {
+            '物料编码': getattr(material, 'code', None) or '',
+            '物料名称': getattr(item, 'equipment_name', None) or getattr(material, 'name', None) or '',
+            '规格': getattr(item, 'equipment_spec', None) or getattr(material, 'spec', None) or '',
+            '单位': getattr(getattr(material, 'unit', None), 'name', None) or '',
+            '合同编号': getattr(item, 'contract_no', None) or contract_no,
+        }
+        if show_brand:
+            values['品牌'] = getattr(material, 'brand', None) or ''
         if box_numbers:
             raw_box = box_numbers.get(item.id, '')
             # 箱体编号用显式字符串单元格（data_type='s'）避免公式求值，同时保留原样箱号文本（如 =001+A）
             cell = ws.cell(row=row, column=1, value=raw_box or '-')
             cell.data_type = 's'
-        for col, value in enumerate(vals, start=1 + offset):
-            ws.cell(row=row, column=col, value=_sanitize_excel_cell(value))
-        ws.cell(row=row, column=5 + offset, value=_sanitize_excel_cell(unit))
-        ws.cell(row=row, column=6 + offset, value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.##'
-        if show_price:
-            ws.cell(row=row, column=7 + offset, value=float(getattr(item, 'price', None) or 0)).number_format = '0.00'
-            ws.cell(row=row, column=8 + offset, value=float(getattr(item, 'amount', None) or 0)).number_format = '0.00'
-        else:
-            ws.cell(row=row, column=7 + offset, value='')
-            ws.cell(row=row, column=8 + offset, value='')
-        ws.cell(row=row, column=9 + offset, value=_sanitize_excel_cell(getattr(item, 'contract_no', None) or contract_no or ''))
+        for name, value in values.items():
+            ws.cell(row=row, column=indexes[name], value=_sanitize_excel_cell(value))
+        ws.cell(row=row, column=indexes['数量'], value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.##'
+        for name, field in (('单价', 'price'), ('金额', 'amount')):
+            value = float(getattr(item, field, None) or 0) if show_price else ''
+            ws.cell(row=row, column=indexes[name], value=value).number_format = '0.00'
         for col in range(1, last_column + 1):
             c = ws.cell(row=row, column=col)
             c.font = body_font
             c.border = border
-            c.alignment = right_align if col in (6 + offset, 7 + offset, 8 + offset) else center
+            c.alignment = right_align if col in numeric_columns else center
         row += 1
 
     # 预留空白明细行（至少补到第 11 行结束，便于打印/手写补录）
@@ -292,11 +291,11 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             c.font = body_font
         row += 1
 
-    # 「领料：」签名行：起点对齐「单价」列（G 列），向右延伸留出签字空间
-    ws.merge_cells(start_row=row, start_column=7 + offset, end_row=row, end_column=last_column)
-    ws.cell(row=row, column=7 + offset, value='收货：' if business_type == '销售出库' else '领料：').alignment = Alignment(
+    # 签名栏从单价列起，向右留出签字空间。
+    ws.merge_cells(start_row=row, start_column=signature_column, end_row=row, end_column=last_column)
+    ws.cell(row=row, column=signature_column, value='收货：' if business_type == '销售出库' else '领料：').alignment = Alignment(
         horizontal='left', vertical='center')
-    for col in range(7 + offset, last_column + 1):
+    for col in range(signature_column, last_column + 1):
         ws.cell(row=row, column=col).font = body_font
     ws.row_dimensions[row].height = 22
 
@@ -2349,8 +2348,11 @@ def register_out_order_routes(app):
                 from datetime import datetime
                 from flask import g
                 fields = _field_paths('item')
+                sales_delivery = order.business_type == '销售出库'
+                brand_overrides = {'brand': '', 'material.brand': ''} if sales_delivery else {}
                 try:
                     display_items = [_project(item, fields, {
+                        **brand_overrides,
                         'box_no': box_numbers.get(item.id, ''),
                         **({'name': item.equipment_name, 'spec': item.equipment_spec} if item.equipment_name else {}),
                     })
@@ -2359,6 +2361,7 @@ def register_out_order_routes(app):
                         template_path, order, items=display_items,
                         date_str=datetime.now().strftime('%Y-%m-%d'),
                         preserve_layout=bool(getattr(g, 'document_excel_layout', False)),
+                        hide_item_brand_column=sales_delivery,
                     )
                 except PrintFieldError as error:
                     return api_error(str(error), 400)

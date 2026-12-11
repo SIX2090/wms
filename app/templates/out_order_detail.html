@@ -5,6 +5,7 @@
 {% set warehouse_stock = warehouse_stock|default(none) %}
 {% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 {% set editable_lines = order.status == 'pending' and not push_source and can_edit_out and not equipment_order %}
+{% set show_brand = order.business_type != '销售出库' %}
 {% set out_document_label = {'销售出库':'销售出库单', '其他出库':'其他出库单', '采购退货出库':'采购退货单'}.get(order.business_type, '领料单') %}
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
@@ -390,7 +391,7 @@
                         {% endif %}
                         {% if box_numbers %}<th data-column-key="box_no" data-default-label="箱体编号">箱体编号</th>{% endif %}
                         <th class="resizable-th" data-col="colCode" data-column-key="material_code" data-default-label="物料编码">物料编码</th>
-                        <th class="resizable-th" data-col="colBrand" data-column-key="brand" data-default-label="品牌">品牌</th>
+                        {% if show_brand %}<th class="resizable-th" data-col="colBrand" data-column-key="brand" data-default-label="品牌">品牌</th>{% endif %}
                         <th class="resizable-th" data-col="colName" data-column-key="material_name" data-default-label="物料名称">物料名称</th>
                         <th class="resizable-th" data-col="colSpec" data-column-key="spec" data-default-label="规格">规格</th>
                         <th data-column-key="contract_no" data-default-label="合同编号">合同编号</th>
@@ -421,7 +422,7 @@
                             {% endif %}
                         </td>{% endif %}
                         <td data-column-key="material_code" class="fw-medium">{{ item.material.code }}</td>
-                        <td data-column-key="brand">{{ item.material.brand or '-' }}</td>
+                        {% if show_brand %}<td data-column-key="brand">{{ item.material.brand or '-' }}</td>{% endif %}
                         <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}</td>
                         <td data-column-key="spec">{{ item.equipment_spec or item.material.spec or '-' }}</td>
                         <td data-column-key="contract_no">{{ item.contract_no or order.contract_no or '-' }}</td>
@@ -444,7 +445,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ (15 if editable_lines else 14) + (1 if box_numbers else 0) }}" class="empty-state">
+                        <td colspan="{{ (14 if editable_lines else 13) + (1 if box_numbers else 0) + (1 if show_brand else 0) }}" class="empty-state">
                             <i class="bi bi-inbox"></i>
                             <p>暂无明细，请添加物料</p>
                         </td>
@@ -459,7 +460,7 @@
                         {% endif %}
                         {% if box_numbers %}<td data-column-key="box_no"></td>{% endif %}
                         <td data-column-key="material_code"></td>
-                        <td data-column-key="brand"></td>
+                        {% if show_brand %}<td data-column-key="brand"></td>{% endif %}
                         <td data-column-key="material_name"></td>
                         <td data-column-key="spec"></td>
                         <td data-column-key="contract_no"></td>
@@ -788,7 +789,7 @@ function addInlineMaterialRow(beforeRow) {
         <td data-column-key="selection"><input type="checkbox" disabled></td>
         {% if box_numbers %}<td data-column-key="box_no">-</td>{% endif %}
         <td data-column-key="material_code"><div class="material-quick-search"><input class="form-control material-code-field" placeholder="编号/名称/规格" autocomplete="off"><div class="material-quick-dropdown" style="display:none;"></div></div></td>
-        <td data-column-key="brand"><input class="form-control material-brand-field" readonly></td>
+        {% if show_brand %}<td data-column-key="brand"><input class="form-control material-brand-field" readonly></td>{% endif %}
         <td data-column-key="material_name"><input class="form-control material-name-field" readonly></td>
         <td data-column-key="spec"><input class="form-control material-spec-field" readonly></td>
         <td data-column-key="contract_no"><input class="form-control material-contract-field" type="text" maxlength="100"></td>
@@ -847,7 +848,8 @@ function bindInlineMaterialRow(row) {
 
 function fillInlineMaterialInfo(row, material) {
     row.querySelector('.material-code-field').value = material.code || row.querySelector('.material-code-field').value;
-    row.querySelector('.material-brand-field').value = material.brand || '';
+    var brandField = row.querySelector('.material-brand-field');
+    if (brandField) brandField.value = material.brand || '';
     row.querySelector('.material-name-field').value = material.name || '';
     row.querySelector('.material-spec-field').value = material.spec || '';
     row.querySelector('.material-unit-field').value = getMaterialUnit(material);
@@ -1100,7 +1102,8 @@ function lookupAddMaterial() {
 }
 
 function clearInlineMaterialInfo(row) {
-    row.querySelector('.material-brand-field').value = '';
+    var brandField = row.querySelector('.material-brand-field');
+    if (brandField) brandField.value = '';
     row.querySelector('.material-name-field').value = '';
     row.querySelector('.material-spec-field').value = '';
     row.querySelector('.material-unit-field').value = '';
