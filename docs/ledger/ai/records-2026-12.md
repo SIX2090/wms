@@ -33,3 +33,14 @@
 - 隔离回归：在 LPAC + WFP 断网沙箱与内存 SQLite 运行 25 个销售相关测试文件（含新增 `tests/test_sales_audit_20261202_fixes.py` 及透传可写 `TEMP` 的 `test_reconciliation_in_explicit_guarded_child` 24 个子测试），共 **218 passed, 0 failed**；首版 `2026.12.11`（`9aa16f3356f4d7caaf9a17ff4f89f0d4a995657c`）经 `WMS CI` 检出独立 Jinja 单测 `test_sales_detail_transport_runtime.py` 未注入 `filtered_list_return`/`request`，补齐模板回退守卫并在隔离沙箱复跑 9 个销售模板回归文件（`216 passed, 0 failed`）后按 pre-push 门禁递增至 `2026.12.12`。
 - 隔离浏览器与数据库复验（`http://127.0.0.1:62816`，`sqlite:///:memory:`，`errors=0`）：完成第一笔端到端主业务（A12/B3 → 确认 10×¥11.30/13% → 发 4/发 6 → 退 2 到 B 仓 A2/B5，发 10/¥113.00、退 2/¥22.60、净发 8/¥90.40）、历史改价（真实 `/material` 编辑弹窗读 `#edit_revision` 改 ¥88.88，旧单金额不变）、价格维度开启（读回生效值并验页面/Excel/打印预览）以及 7 项修前/修后对照；终态 4 种物料三账 100% 恒等。证据归档于 `C:/wms_test_tmp/sales-fix-07d140b2-20261202/销售管理审计问题修复与复验报告.md`。
 - CI 与生产生效确认：最终发布提交 `282de548ffad58c5ebd650eb708661f42a4b4e46`（版本 `2026.12.12`）的 [WMS CI](https://github.com/SIX2090/wms/actions/runs/46881652083)、[WMS AI Verification](https://github.com/SIX2090/wms/actions/runs/46881652460)、[WMS Perf Baseline](https://github.com/SIX2090/wms/actions/runs/46881652137) 全部通过；Android 构建输入相对严格祖先 `2517fa38f3a05058bfba7ac0e7c9328bd8805a48` 零变化，复用其 [Android APK Build](https://github.com/SIX2090/wms/actions/runs/46842077397)。生产已完成一致性数据库快照备份（`pre_release_20261202_282de548/inventory.db`，`PRAGMA integrity_check=ok`）、签名包预检与计划任务 `WMS-Warehouse` 重启，于北京时间 2026-12-02 20:58:05 起稳定运行版本 `2026.12.12`（PID `12100`，`artifact_id=b4d23dfda811517125c3020a866f4bfe393c781783bed65b5a45d824af2890bc`），本地 `127.0.0.1:8080` 与公网 `https://gd2026.top` 只读验收均通过且零生产业务写入，证据见 `C:/wms_test_tmp/wms-20261202-sales-fixes-282de548-deploy/post-deployment.json`；仅实体手机硬件扫码待现场真机核对。
+
+
+### AI-BROWSER-AUDIT-FIX-20261211-001 库存报表、首页待办与打印代理
+
+| 任务编号 | 状态 | 验收范围 |
+|---|---|---|
+| AI-BROWSER-AUDIT-FIX-20261211-001 | 开发验证 | BUG-2026-12-11-009 至 BUG-2026-12-11-012 |
+
+- 复核版本 `334c0149044567417dd3def24d3ff399bcad3e2f`，开发基线 `9b6474f14c729f7994915da97138ff8fafeac36e`。使用独立工作树及双仓合成数据库，保存 Chrome 截图、Excel、下载 ZIP 和清单验收证据于 `C:/wms_test_tmp/browser-audit-fixes-20261211/`。
+- 局部改动覆盖报表服务及模板、首页入库摘要、打印下载路径和封存清单。生产需重启 WMS 服务生效。生产部署和数据库连接不属于本任务。
+- CI 纠正：首轮 `cb3cd7b2` 通过 AI 验证、业务专项、静态及冒烟，完整 WMS CI 检出库存文档行号和 BUG 台账索引、状态断言漏同步，并发现库存自定义模板预览需继续按完整字段校验。按 R8 以 `44858b3a` 恢复原程序树后，重提业务修复并补齐契约，沿用原状态分布断言。
