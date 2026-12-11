@@ -91,7 +91,8 @@ android {
         // 3.9.92(116)→3.9.93(117)：BUG-2026-12-10-006 补齐 InOutSummaryDirectionTest 导入并拆分大字体用例，同步版本基线防 APK 摘要占位冲突。
         // 3.9.93(117)→3.9.94(118)：BUG-2026-12-10-008 收口 f21a4f8af 遗留 RetrofitClient 契约与回环主机名兼容并补齐单测失败摘要。
         // 3.9.94(118)→3.9.95(119)：BUG-2026-12-10-006 修复 InOutSummaryCell 标签 2x 大字体居中折行防溢出。
-        versionCode = 119
+        // 3.9.95(119)→3.9.95(120)：沿用版本名称，以新构建号完成已占位 APK 的稳定发布。
+        versionCode = 120
         versionName = "3.9.95"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
