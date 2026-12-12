@@ -63,7 +63,7 @@
 | 出库单 OutOrder | pending / completed | ✅ `revert_out_order` | ✅（同上） | business_type 4 种 |
 | 调拨单 Transfer | pending / completed / cancelled | — | ✅ | cancelled 为软终态 |
 | 调整单 Adjustment | pending / completed / cancelled | ✅（对称回退，`adjustment.py:505`） | ✅ | 差异来源于盘点 |
-| 盘点单 InventoryCheck | pending / completed | ✅（须其调整单未提交，`check.py:634`） | ✅ | 差异自动生成调整单 |
+| 盘点单 InventoryCheck | pending / completed | ✅（须其调整单未提交，`check.py:634`） | ✅ | 差异生成调整单并随完成盘点一起过账，反提交前先撤销库存调整 |
 | 扫码盘点 Scan | pending / completed / void | — | — | void 作废留痕（INV-REVERT-001） |
 | 售后出库 AfterSaleOut | pending / completed | ✅ | ✅ | |
 | 工单领料 Requisition | pending / completed | ✅ | ✅ | 现有 `revert_requisition` 按原仓库回退；2026-11-08核实 |
@@ -158,6 +158,8 @@
 > 2026-11-22 财务期初库存权限经使用人确认。电脑、手机网页和安卓均可按仓库查看已建账明细。建账和修改由仓管或管理员办理。
 
 > 2026-12-10 使用人确认。生产工单的累计完工入库量以工单计划量为上限。计划 10 件的工单最多入库 10 件。待入库草稿预占可办量，完成时复核已入库实绩。
+
+> 2026-12-12 使用人确认。具备完成权限的经办人保存整张库存单时直接办理出入库，包括退货、售后、领料、委外收发、调拨和库存调整。保存并新增须等原单完成成功。盘点可分次保存，完成盘点时由关联调整单在同一事务内自动过账差异。保留未盘拦截、风险确认和原有权限。订单审批、工单下达、AI 与下推生成草稿保持原流程，不自动处理历史单据。
 
 #### 2. 改代码前必须知道的十条现状事实（体检已核实，别再当新发现上报）
 
