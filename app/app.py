@@ -3819,8 +3819,10 @@ def _compute_asset_version(filename):
 app.config['STATIC_VERSION'] = _compute_static_version()
 
 # Database
-from db import db
+from db import db, register_request_foreign_keys
 db.init_app(app)
+with app.app_context():
+    register_request_foreign_keys(db.engine)
 
 _original_drop_all = getattr(db.drop_all, "_wms_original_drop_all", db.drop_all)
 

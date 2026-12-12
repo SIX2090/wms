@@ -215,3 +215,38 @@ def test_fail_closed_paths_and_commit_check(tmp_path):
                 repair._migrate(con, original, plan)
         assert con.execute('PRAGMA foreign_keys').fetchone() == (1,)
         assert not con.in_transaction
+
+
+def test_register_request_foreign_keys(tmp_path):
+    from flask import Flask
+    from db import register_request_foreign_keys
+    from sqlalchemy.exc import IntegrityError
+
+    app = Flask('checkout_test')
+    engine = create_engine('sqlite:///' + (tmp_path / 'check.db').as_posix())
+    register_request_foreign_keys(engine)
+    register_request_foreign_keys(engine)
+    try:
+        with engine.begin() as con:
+            con.exec_driver_sql('CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+            con.exec_driver_sql('CREATE TABLE child(pid INTEGER REFERENCES parent(id))')
+            con.exec_driver_sql('PRAGMA foreign_keys=OFF')
+        for _ in range(2):
+            with app.test_request_context('/'), engine.connect() as con:
+                assert con.exec_driver_sql('PRAGMA foreign_keys').scalar() == 1
+                with pytest.raises(IntegrityError, match='FOREIGN KEY'):
+                    con.exec_driver_sql('INSERT INTO child VALUES(100)')
+            engine.dispose()
+    finally:
+        engine.dispose()
+
+
+def test_foreign_key_enforcement_refuses_inactive_connection():
+    from db import _check_request_foreign_keys
+    from flask import Flask
+
+    with closing(sqlite3.connect(':memory:')) as raw, Flask('guard').test_request_context('/'):
+        raw.execute('PRAGMA foreign_keys=OFF')
+        raw.execute('BEGIN')
+        with pytest.raises(RuntimeError, match='外键'):
+            _check_request_foreign_keys(raw, None, None)
