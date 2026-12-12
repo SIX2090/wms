@@ -66,6 +66,15 @@ def _contract_listing_query(search, status, sort_by, sort_order):
 
 # no-test:reason=路由注册辅助函数，能力由 contract_* 各路由测试覆盖
 def register_contract_routes(app):
+    def _bom_reference(contract_id):
+        from models.documents import ProjectBOMRevision, ProjectBOMSheet
+
+        if ProjectBOMRevision.query.with_entities(ProjectBOMRevision.id).filter_by(contract_id=contract_id).first():
+            return '已有工程 BOM 版本'
+        if ProjectBOMSheet.query.with_entities(ProjectBOMSheet.key).filter_by(contract_id=contract_id).first():
+            return '已有工程 BOM 个人草稿'
+        return None
+
     from routes.project_bom import register_project_bom_routes
 
     register_project_bom_routes(app)
@@ -201,9 +210,9 @@ def register_contract_routes(app):
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
         blockers = _contract_delete_blockers(contract)
-        from models.documents import ProjectBOMRevision
-        if ProjectBOMRevision.query.filter_by(contract_id=contract.id).first():
-            return api_error('该合同已有工程 BOM 版本，不能删除')
+        reference = _bom_reference(contract.id)
+        if reference:
+            return api_error(f'该合同{reference}，不能删除')
         if blockers:
             return api_error('该合同已有业务数据，不能删除：' + _format_delete_blockers(blockers))
         try:
@@ -228,6 +237,9 @@ def register_contract_routes(app):
             contract = db.session.get(Contract, int(item_id)) if str(item_id).isdigit() else None
             if contract:
                 blockers = _contract_delete_blockers(contract)
+                reference = _bom_reference(contract.id)
+                if reference:
+                    blockers.append(reference)
                 if blockers:
                     blocked.append(f'{contract.contract_no}（{_format_delete_blockers(blockers)}）')
                     continue

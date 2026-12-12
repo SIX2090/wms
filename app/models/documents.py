@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 __all__ = [
     'SalesEquipment',
+    'ProjectBOMSheet',
     'ProjectBOMItem',
     'ProjectBOMRevision',
     'AdjustmentOrder',
@@ -312,6 +313,18 @@ class ProjectBOMRevision(db.Model):
 
     operator = db.relationship('User')
     items = db.relationship('ProjectBOMItem', order_by='ProjectBOMItem.id', lazy='selectin')
+
+
+class ProjectBOMSheet(db.Model):
+    """A personal draft or the immutable source rows of one published revision."""
+    __tablename__ = 'project_bom_sheet'
+
+    key = db.Column(db.String(80), primary_key=True)
+    contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'), nullable=False)
+    owner_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    revision_id = db.Column(db.Integer, db.ForeignKey('project_bom_revision.id'))
+    token = db.Column(db.String(40), nullable=False)
+    content = db.Column(db.JSON, nullable=False)
 
 
 class ProjectBOMItem(db.Model):

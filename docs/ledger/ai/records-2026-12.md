@@ -82,3 +82,8 @@
 - AI-ASSISTANT-MOBILE-001-FIX-PRICE-20261212-001。语音出库候选和重试回执按当前价格开关过滤，无新增 AI 能力或权限，沿用原草稿限制。
 - 验证见 tests/test_native_ai_replay_permissions.py、tests/test_native_request_atomicity.py、tests/test_draft_stock_guard.py 和 tests/test_stock_save_post_runtime.py。生产未操作。
 - 首轮全量回归发现原测试混用了开关和异常流水。补齐隔离提取依赖及异常拒绝验证，保留原已冲平清理和开价金额断言，安卓候选递增为 125。
+
+### 2026-12-12 工程 BOM 来源和损耗工作台
+
+- BUG-2026-12-12-011。用料按原纸、柜号和位置分行，按工程或柜组计算预留，确认新版后沿用工程请购和领料额度。
+- 个人草稿、重复提交与并发覆盖保护见 tests/test_project_bom_sheet.py。没有增加 AI 权限或自动办理业务。

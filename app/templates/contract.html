@@ -105,8 +105,11 @@
                     <tr>
                         {% if can_manage_contract %}<td><input type="checkbox" class="check-item" value="{{ c.id }}"></td>{% endif %}
                         <td>
-                            <a class="copy-text" href="{{ url_for('project_bom_page', id=c.id) }}">{{ c.contract_no }}</a>
-                            <a class="ms-2" href="{{ url_for('project_bom_page', id=c.id) }}">工程 BOM / 缺料</a>
+                            <a class="copy-text" href="{{ url_for('project_bom_workbench' if c.status == 'active' and current_user.role in ('admin', 'production') else 'project_bom_page', id=c.id) }}">{{ c.contract_no }}</a>
+                            <a class="ms-2" href="{{ url_for('project_bom_page', id=c.id) }}">生效总表 / 缺料</a>
+                            {% if c.status == 'active' and current_user.role in ('admin', 'production') %}
+                            <a class="ms-2" href="{{ url_for('project_bom_workbench', id=c.id) }}">工程 BOM 工作台</a>
+                            {% endif %}
                             <button type="button" class="btn-copy-icon" onclick="copyCellValue(this)" title="复制合同编号" data-copy="{{ c.contract_no }}">
                                 <i class="bi bi-clipboard"></i>
                             </button>

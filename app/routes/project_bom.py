@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, PositiveInt
 
 from db import db
 from models.master_data import Contract
-from models.documents import ProjectBOMRevision
+from models.documents import ProjectBOMRevision, ProjectBOMSheet
 from services.document_stock_audit import stage_order_audit
 from services.project_bom import (
     _project_bom_row, latest_project_bom, prepare_project_bom_rows,
@@ -91,7 +91,10 @@ def _xlsx_rows(file):
 def register_project_bom_routes(app):
     from routes.project_bom_operations import register_project_bom_operations
 
+    from routes.project_bom_sheet import register_project_sheet_routes
+
     register_project_bom_operations(app)
+    register_project_sheet_routes(app)
 
     @app.route('/contract/<int:id>/project-bom')
     @login_required
@@ -114,6 +117,7 @@ def register_project_bom_routes(app):
         ).all()
         return render_template(
             'project_bom.html', contract=contract, current=current, selected=selected,
+            has_sources=current and db.session.get(ProjectBOMSheet, f'version:{current.id}') is not None,
             versions=versions, items=[_project_bom_row(row) for row in selected.items] if selected else [],
             sales_changed=current and current.sales_quantities != project_sales_quantities(id),
             warehouses=get_active_warehouses(), work_order=work_order,
@@ -166,6 +170,9 @@ def register_project_bom_routes(app):
         if not locked:
             return _error('合同未启用或当前正在修改，请刷新后重试', 409)
         current = latest_project_bom(id)
+        if current and db.session.get(ProjectBOMSheet, f'version:{current.id}'):
+            db.session.rollback()
+            return _error('本工程已启用多来源明细，请在工程 BOM 工作台修改', 409)
         try:
             candidate = _candidate(id, current, payload)
         except ValueError as error:

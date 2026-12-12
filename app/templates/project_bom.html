@@ -26,24 +26,29 @@
      data-preview="{{ url_for('preview_project_bom', id=contract.id) }}"
      data-save="{{ url_for('save_project_bom', id=contract.id) }}"
      data-current="{{ current.id if current else '' }}" data-items="{{ items|tojson|forceescape }}">
-    {% set can_edit = contract.status == 'active' and current_user.role in ('admin', 'production') %}
+    {% set can_edit = not has_sources and contract.status == 'active' and current_user.role in ('admin', 'production') %}
     {% set viewing_history = selected and current and selected.id != current.id %}
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
         <div><h1 class="h4">工程 BOM（工程用料总表）</h1><p class="mb-1">{{ contract.contract_no }} · {{ contract.project_name }}</p>
         {% if selected %}<p class="text-muted small mb-0">版本 {{ selected.number }} · {{ selected.operator.username if selected.operator else '—' }} · {{ selected.created_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}</div>
         <div class="d-flex flex-wrap gap-2">
+            {% if current_user.role in ('admin', 'production') and contract.status == 'active' %}
+            <a class="btn btn-primary" href="{{ url_for('project_bom_workbench', id=contract.id) }}">工程 BOM 工作台 · 分页录入、损耗和打印</a>
+            {% endif %}
             <a class="btn btn-outline-secondary" href="{{ url_for('contract_list') }}">合同工程</a>
             <a class="btn btn-outline-primary" href="{{ url_for('export_project_bom', id=contract.id, version=selected.id if selected else None) }}">{{ '导出此版 Excel' if selected else '下载 Excel 空白模板' }}</a>
         </div>
     </div>
     {% set editing = can_edit and not viewing_history %}
     <div class="bg-primary-subtle rounded p-3 mb-3">
-        <p class="mb-1"><strong>这个工程一共要用多少料？</strong> 按物料编码汇总整个合同工程的用量，每种物料填一行。</p>
+        <p class="mb-1"><strong>这个工程一共要用多少料？</strong> {% if has_sources %}同一物料跨页、分柜用量及预留已合并。{% else %}此处每种物料填一行。多页清单、分柜和损耗请使用工程 BOM 工作台。{% endif %}</p>
         <p class="mb-1">例如，10 台配电柜每台用 3 只断路器，工程用量填 <strong>30</strong> 只。即使这次只领 5 只，这里也填 30。</p>
         <p class="mb-0">保存清单不会自动采购或扣库存。保存后可选领料仓核算缺料，再按需办理请购或领料。</p>
     </div>
     {% if viewing_history %}
     <p class="alert alert-info">你查看的是历史版本 {{ selected.number }}，当前生效的是版本 {{ current.number }}。{% if can_edit %}可用这份清单生成新版，确认前现有版本不变。{% endif %}</p>
+    {% elif has_sources %}
+    <p>这里显示生效版的计划用量（含另加损耗）。请在工作台查看原纸明细或修订版本。</p>
     {% elif not can_edit %}
     <p>{% if not current %}尚未建立工程 BOM。{% endif %}{{ '合同未启用，清单只读。' if contract.status != 'active' else '清单由生产人员或管理员维护。' }}</p>
     {% endif %}
