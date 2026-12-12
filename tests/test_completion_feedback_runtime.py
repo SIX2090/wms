@@ -68,7 +68,7 @@ const ctx={document,Headers,FormData,URL,URLSearchParams,
  showCompleteConfirm(){confirmed++;},
  fetch:(url,options)=>{calls.push({url,options,body:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.shared,ctx);
-vm.runInContext(`const isSaleOrder=false,isOtherOut=false,isPurchaseReturn=false,purchaseReturnRequiresOrder=false,
+vm.runInContext(`const isSaleOrder=false,isOtherOut=false,isPurchaseReturn=false,purchaseReturnRequiresOrder=false,priceDimensionEnabled=true,
  partyField='supplier_id',partyLabel='供应商',supplierRequired=true,returnAddUrl='/${p.kind}_order/add',
  readonly=false,documentRoleAllowed=true,requisitionLocationRequired=false,saveUrl='/requisition/save_table',completeUrl='/requisition/0/complete',detailUrl='/requisition',docType='requisition';
  let inOrderSubmitting=false,outOrderSubmitting=false;`,ctx);
@@ -138,9 +138,13 @@ def _run(kind, scenario, embedded=False, existing=False):
     page = 'document_table_form.html' if kind == 'shared' else kind + '_order_add.html'
     source = page_source(ROOT / 'app/templates' / page)
     names = ['submitForm'] if kind != 'shared' else ['beginDocumentAction', 'endDocumentAction', 'submitForm', 'runComplete']
+    product_script = '\n'.join(_function(source, name) for name in names)
+    if kind == 'out':
+        mode = next(line for line in source.splitlines() if line.startswith('const salesQuantityOnly ='))
+        product_script = mode + '\n' + product_script
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     payload = dict(kind=kind, scenario=scenario, embedded=embedded, existing=existing,
-        script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+'\n'.join(_function(source, name) for name in names),
+        script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+product_script,
         shared='\n'.join(_function(shared, name) for name in ['withEmbeddedParam', 'preserveEmbeddedUrl'])
         + '\n' + (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8'),
         api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))

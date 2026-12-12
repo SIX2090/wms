@@ -228,6 +228,7 @@ def test_a3_out_order_add_price_hide_enter_skip_and_header_contract_vm():
         pytest.skip("Node.js required")
 
     src = OUT_ADD_HTML.read_text(encoding="utf-8")
+    mode = next(line for line in src.splitlines() if line.startswith("const salesQuantityOnly ="))
     fns = "\n".join(
         _extract_js_function(src, name)
         for name in (
@@ -240,6 +241,7 @@ def test_a3_out_order_add_price_hide_enter_skip_and_header_contract_vm():
             "submitForm",
         )
     )
+    fns = mode + "\n" + fns
     vm_script = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');

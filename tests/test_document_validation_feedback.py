@@ -29,6 +29,9 @@ def run(page, action, scenario):
     source = page_source(ROOT / f'app/templates/{page}_order_add.html')
     shared = (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')
     payload = dict(page=page, action=action, scenario=scenario, busy=function(shared, 'documentButtonsBusy'), source=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+function(source, 'outboundRowHasDetails' if page == 'out' else 'receiptRowHasDetails')+'\n'+function(source, action))
+    if page == 'out':
+        mode = next(line for line in source.splitlines() if line.startswith('const salesQuantityOnly ='))
+        payload['source'] = mode + '\n' + payload['source']
     program = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(process.argv[1]);
 let focused='',messages=[],alerts=0,calls=[],removed=false,calcs=0;
@@ -71,7 +74,7 @@ case 'validNoLocation':delete fields.location;break;
 if(purchase)delete fields.picker;
 const initial=JSON.stringify(Object.fromEntries(Object.entries(line).map(([k,v])=>[k,v.value])));
 const document={querySelector:s=>{const m=s.match(/name="([^"]+)"/);return m?fields[m[1]]||null:s==='#materialTableBody .material-code'?line['.material-code']:null;},querySelectorAll:s=>s==='#materialTableBody tr'?rows:[],getElementById:id=>ids[id]||null};
-const ctx={document,isSaleOrder:sale,isPurchaseReturn:purchase,isOtherOut:other,purchaseReturnRequiresOrder:true,outOrderSubmitting:false,returnAddUrl:'/out_order/add',window:{location:{href:'original'}},showToast:(m,t)=>messages.push({m,t}),alert:()=>alerts++,confirm:()=>true,calcAmount:()=>calcs++,calcTotal:()=>calcs++,WMS:{api:{postRaw:(url,data)=>{calls.push({url,data});return Promise.resolve({status:'success',id:8});}}}};
+const ctx={document,isSaleOrder:sale,priceDimensionEnabled:true,isPurchaseReturn:purchase,isOtherOut:other,purchaseReturnRequiresOrder:true,outOrderSubmitting:false,returnAddUrl:'/out_order/add',window:{location:{href:'original'}},showToast:(m,t)=>messages.push({m,t}),alert:()=>alerts++,confirm:()=>true,calcAmount:()=>calcs++,calcTotal:()=>calcs++,WMS:{api:{postRaw:(url,data)=>{calls.push({url,data});return Promise.resolve({status:'success',id:8});}}}};
 ctx.Event=class{constructor(type,options){this.type=type;Object.assign(this,options);}};
 ctx.window.WMS=ctx.WMS;ctx.window.showToast=ctx.showToast;vm.createContext(ctx);vm.runInContext(p.busy,ctx);vm.runInContext(p.source,ctx);
 (async()=>{await ctx[p.action]();await new Promise(r=>setImmediate(r));
