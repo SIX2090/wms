@@ -10,6 +10,11 @@ from tests.test_web_document_idempotency import receipt_case
 
 @pytest.fixture
 def product_sale_case(receipt_case):
+    return _make_product_sale(receipt_case, grouped=False)
+
+
+def _make_product_sale(receipt_case, *, grouped):
+    """Keep the 3-unit workflow distinct from two individually identified cabinets."""
     client, payload = receipt_case
     with w.app.app_context():
         customer = w.Customer(code='FG-C', name='成品客户')
@@ -19,7 +24,8 @@ def product_sale_case(receipt_case):
         customer_id, second_id, other_id = customer.id, second.id, other.id
     payload.update(customer_id=customer_id, warehouse_id=second_id, contract_no='FG-HT', project_name='成品工程')
     payload['items'] = [dict(code='RETRY', quantity=1, price=5, box_no='001-A', remark='箱一'),
-                        dict(code='RETRY', quantity=2, price=8, box_no='002-B', remark='箱二', contract_no='行合同', project_name='行工程')]
+                        dict(code='RETRY', quantity=2 if grouped else 1, price=8 if grouped else 16,
+                             box_no='' if grouped else '002-B', remark='箱二', contract_no='行合同', project_name='行工程')]
     saved = client.post('/in_order/add', json=payload)
     assert saved.status_code == 200, saved.json
     source_id = saved.json['id']
@@ -61,7 +67,7 @@ def test_sales_draft_keeps_customer_contract_rows_and_both_warehouse_balances(pr
         assert target.status == 'pending' and target.customer == '成品客户'
         assert target.warehouse == '成品二仓' and target.location == '成品区'
         assert (target.contract_no, target.project_name, target.total_amount) == ('FG-HT', '成品工程', 21)
-        assert [(i.quantity, i.price, i.amount, i.remark) for i in target.items] == [(1, 5, 5, '箱一'), (2, 8, 16, '箱二')]
+        assert [(i.quantity, i.price, i.amount, i.remark) for i in target.items] == [(1, 5, 5, '箱一'), (1, 16, 16, '箱二')]
         assert [(i.contract_no, i.project_name) for i in target.items] == [('FG-HT', '成品工程'), ('行合同', '行工程')]
         assert all(i.source_in_order_item_id is None for i in target.items), 'do not misuse purchase-return source fields'
         links = w.DocumentPushLine.query.filter_by(source_document_type='product_in_order', source_document_id=source_id).all()
@@ -199,8 +205,8 @@ def test_direct_sales_draft_can_be_manually_completed_in_its_source_warehouse(pr
 
 
 @pytest.fixture
-def work_order_sales_receipt(product_sale_case):
-    client, receipt_id, _ = product_sale_case
+def work_order_sales_receipt(receipt_case):
+    client, receipt_id, _ = _make_product_sale(receipt_case, grouped=True)
     with w.app.app_context():
         receipt = w.db.session.get(w.InOrder, receipt_id)
         material = w.Material.query.one()
