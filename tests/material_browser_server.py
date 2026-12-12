@@ -75,13 +75,14 @@ def main():
         for warehouse, quantity in zip(warehouses, (20, 5)):
             session.add(m.LocationInventory(material_id=material.id, warehouse_id=warehouse.id, location='L-1', quantity=quantity))
             session.add(m.StockTransaction(material_id=material.id, warehouse_id=warehouse.id, location='L-1', quantity=quantity, transaction_type='in'))
-        inbound = m.InOrder(order_no='BROWSER-IN', business_type='产品入库', warehouse=warehouses[0].name,
-                            status='pending', operator_id=users[0].id, total_amount=2)
-        outbound = m.OutOrder(order_no='BROWSER-OUT', business_type='其他出库', warehouse=warehouses[0].name,
-                              purpose='合成测试', status='pending', operator_id=users[0].id, total_amount=2)
-        session.add_all([inbound, outbound]); session.flush()
-        session.add(m.InOrderItem(in_order_id=inbound.id, material_id=material.id, quantity=1, price=2, amount=2))
-        session.add(m.OutOrderItem(out_order_id=outbound.id, material_id=material.id, quantity=1, price=2, amount=2))
+        for count in (1, 2):
+            inbound = m.InOrder(order_no=f'BROWSER-IN-{count}', business_type='产品入库', warehouse=warehouses[0].name,
+                                status='pending', operator_id=users[0].id, total_amount=2 * count)
+            outbound = m.OutOrder(order_no=f'BROWSER-OUT-{count}', business_type='其他出库', warehouse=warehouses[0].name,
+                                  purpose='合成测试', status='pending', operator_id=users[0].id, total_amount=2 * count)
+            session.add_all([inbound, outbound]); session.flush()
+            session.add(m.InOrderItem(in_order_id=inbound.id, material_id=material.id, quantity=count, price=2, amount=2 * count))
+            session.add(m.OutOrderItem(out_order_id=outbound.id, material_id=material.id, quantity=count, price=2, amount=2 * count))
         session.add(m.SystemSetting(key='location_management_enabled', value='0'))
         session.add(m.SystemSetting(key='allow_negative_stock', value='0'))
         session.commit()

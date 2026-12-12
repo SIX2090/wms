@@ -134,7 +134,8 @@ def main():
     class Input:
         @staticmethod
         def model_validate(body):
-            return types.SimpleNamespace(force=body['force'], confirmation_token=body.get('confirmation_token'))
+            return types.SimpleNamespace(force=body['force'], confirmation_token=body.get('confirmation_token'),
+                                         post_differences=body.get('post_differences', False))
 
     def make_check(counted):
         class Item(types.SimpleNamespace):

@@ -88,7 +88,7 @@
         {% endif %}
         {% endif %}
         {% if snapshot.adjustments %}
-        <h6>{{ '撤回的调整草稿' if snapshot.label == '变更前' else '生成的调整单' }}</h6>
+        <h6>{{ '撤回的调整草稿' if snapshot.label == '变更前' else ('已过账的调整单' if snapshot.moves_inventory else '生成的调整草稿') }}</h6>
         <ul class="mb-2">
             {% for draft in snapshot.adjustments %}
             <li>

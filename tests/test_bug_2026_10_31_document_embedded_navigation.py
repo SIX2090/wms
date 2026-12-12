@@ -10,7 +10,7 @@ from tests.test_document_action_busy import _function
 from tests.test_document_table_transport_runtime import ROOT, Controls, PROGRAM, render
 
 
-@pytest.mark.parametrize('doc,mode', [('check','save'), ('check','complete'), ('transfer','save'),
+@pytest.mark.parametrize('doc,mode', [('check','save'), ('check','complete'), ('transfer','force'),
                                    ('transfer','complete'), ('bom','save'), ('requisition','complete')])
 @pytest.mark.parametrize('embedded', [False, True])
 def test_shared_form_success_preserves_rendering_mode(doc, mode, embedded):
@@ -25,6 +25,8 @@ def test_shared_form_success_preserves_rendering_mode(doc, mode, embedded):
     program = program.replace("assert.equal(query.get('picker'),'张三');", "assert.equal(query.get('embedded'),p.embedded?'1':null);assert.equal(query.get('picker'),'张三');")
     program = program.replace("assert(ctx.location.href.startsWith('/requisition/add?'));", "assert.equal(new URL(ctx.location.href,'http://fixture.test').pathname,'/requisition/add');")
     actions = [a['onclick'] for tag,a in Controls(html).nodes if tag=='button' and a.get('onclick','').startswith(('submitForm(', 'completeDocument(', 'revertDocument('))]
+    if doc == 'transfer':
+        assert 'submitForm(false)' not in actions and 'submitForm(true)' in actions
     payload = dict(doc=doc, mode=mode, scenario='success', embedded=embedded, helpers=helpers,
                    actions=actions, script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+re.findall(r'<script>(.*?)</script>', html, re.S)[0],
                    api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))

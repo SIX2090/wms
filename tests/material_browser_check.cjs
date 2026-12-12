@@ -150,14 +150,30 @@ async function exercise(browser,fixture,migrated){
  }
  for(const family of ['in_order','out_order'])for(let i=0;i<2;i++){
   record.stage=family+'-timing-'+i;
-  await page.goto(fixture.origin+(family==='out_order'?'/other_out_order/add':'/in_order/add')+'?order_id=1&embedded=1');
+  const id=i+1,detail='/'+family+'/'+id,action=detail+'/complete';
+  await page.goto(fixture.origin+(family==='out_order'?'/other_out_order/add':'/in_order/add')+'?order_id='+id+'&embedded=1');
   await page.locator('[name="remark"]').fill('同场景草稿-'+label+'-'+i);
-  const control=await ordinarySaveControl(page),begin=Date.now();
-  const saved=await submitAndObserve(page,'/'+family+'/add',()=>control.click());
+  const control=migrated?page.getByRole('button',{name:/^[\s\uE000-\uF8FF]*保存$/u}):await ordinarySaveControl(page);
+  if(migrated){
+   check(await control.count()===1,'Expected one save-and-post control');
+   check(await control.getAttribute('data-wms-save-complete')!==null ||
+         await control.getAttribute('data-wms-save-complete-proxy')!==null,'Missing stock posting action');
+  }
+  const begin=Date.now();
+  const [saved,posted]=await Promise.all([
+   submitAndObserve(page,'/'+family+'/add',()=>control.click()),
+   migrated?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===action):null
+  ]);
   const body=JSON.parse(saved.text);
   check(saved.status===200&&body.status==='success','Core draft save failed');
-  check(body.id===1,'Core draft save changed the document identity');
-  await page.waitForURL(url=>url.pathname==='/'+family+'/1');
+  check(body.id===id,'Core draft save changed the document identity');
+  if(migrated)check(posted.status()===200,'Stock posting failed '+action+' '+posted.status());
+  await page.waitForURL(url=>url.pathname===detail);
+  check(record.posts.filter(p=>p===action).length===(migrated?1:0),'Unexpected completion count');
+  const snapshot=await (await page.request.get(fixture.origin+'/__lab/state',{headers:{'X-Lab-Instance':fixture.instance},maxRedirects:0})).json();
+  const expected=migrated?(family==='in_order'?[26,28]:[27,25])[i]:25;
+  check(snapshot.stock===expected&&snapshot.transaction_stock===expected&&snapshot.location_stock===25,
+        'Unexpected inventory after '+detail);
   record.timings.push({flow:family+'-draft-edit',milliseconds:Date.now()-begin});
  }
  if(migrated){
@@ -187,7 +203,11 @@ async function exercise(browser,fixture,migrated){
  }
  const state=await (await page.request.get(fixture.origin+'/__lab/state',{headers:{'X-Lab-Instance':fixture.instance},maxRedirects:0})).json();
  check(state.stock===25&&state.location_stock===25&&state.transaction_stock===25,'Entry actions changed inventory');
- check(state.inbound.every(r=>r.status==='pending')&&state.outbound.every(r=>r.status==='pending'),'Ordinary save completed a document');
+ const expectedStatus=migrated?'completed':'pending';
+ for(const documents of [state.inbound,state.outbound]){
+  check(documents.length===2&&documents.every(r=>r.status===expectedStatus),'Unexpected stock document status');
+  for(const i of [0,1])check(documents.some(r=>r.remark==='同场景草稿-'+label+'-'+i),'Edited remark was lost');
+ }
  for(const code of ['CI-MATERIAL','BENCH-'+label+'-0'])check(state.materials.filter(r=>r.code===code).length===1,'Duplicate material rows');
  check(state.units.filter(r=>r.code==='CI-UNIT').length===1,'Duplicate unit rows');record.state=state;
  if(migrated)check(state.materials.filter(r=>r.code==='CI-KEYBOARD'&&r.unit_id===2).length===1,'Ordinary keyboard save did not persist the selected unit');

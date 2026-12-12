@@ -3,6 +3,7 @@ from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
 
+import json
 import re
 
 import pytest
@@ -46,6 +47,8 @@ def test_post_adjustment_in_transaction(scene, actual):
     assert w.get_warehouse_stock_quantities(other).get(material.id, 0) == 0
     orders = w.AdjustmentOrder.query.all()
     assert len(orders) == int(actual != 100)
+    audit = w.OperationAudit.query.filter_by(operation='complete_check', target_type='check', target_id=check_id).one()
+    assert json.loads(audit.new_data)['moves_inventory'] is bool(orders)
     if orders:
         assert orders[0].status == 'completed' and orders[0].source_id == check_id
         assert response['differences_posted'] is True
