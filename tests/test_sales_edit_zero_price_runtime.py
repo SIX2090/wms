@@ -41,7 +41,7 @@ def test_sales_edit_preserves_explicit_prices_and_defaults_only_missing(entry, p
     source = (ROOT / 'app/templates/sales_order_edit.html').read_text(encoding='utf-8')
     functions = [
         'var unitName = function(', 'var findMaterial = function(',
-        'function recalcRow(', 'function recalc(', 'function fillRow(',
+        'function copiedQuantity(', 'function recalcRow(', 'function recalc(', 'function fillRow(',
         'function selectMaterial(', 'function addRow(', 'function renumber(',
         'function collect(', 'function ensureBlankRows(',
     ]

@@ -56,6 +56,8 @@ class TestOpeningStockMaterialSearch:
         # 大选择集运行时 setup 必挂；重建免疫未知残留。
         db.drop_all()
         db.create_all()
+        from app import set_system_setting
+        set_system_setting('price_dimension_enabled', '1')
 
         unit = Unit(code="PCS", name="个")
         db.session.add(unit)

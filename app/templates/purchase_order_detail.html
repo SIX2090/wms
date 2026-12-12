@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_contract_display.html' import order_contract_fields %}
 {% set uses_date_picker = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% import '_list_macros.html' as ui %}
@@ -106,10 +107,10 @@
                         {% endif %}
                     </span>
                 </div>
-                <div class="info-item">
+                {% if price_dimension_enabled %}<div class="info-item">
                     <span class="info-label">金额</span>
                     <span class="info-value amount">¥{{ "%.2f"|format(order.total_amount or 0) }}</span>
-                </div>
+                </div>{% endif %}
                 <div class="info-item">
                     <span class="info-label">来源申请</span>
                     <span class="info-value">
@@ -120,11 +121,11 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ order.contract_no or '-' }}</span>
+                    <span class="info-value">{{ order_contract_fields(order, 0) }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ order.project_name or '-' }}</span>
+                    <span class="info-value">{{ order_contract_fields(order, 1) }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">操作人</span>
@@ -154,7 +155,7 @@
                         <th>入库单号</th>
                         <th>入库日期</th>
                         <th>仓库</th>
-                        <th class="text-end">金额</th>
+                        {% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}
                         <th>状态</th>
                     </tr>
                 </thead>
@@ -166,7 +167,7 @@
                         <td><a href="{{ url_for('in_order_detail', id=in_order.id) }}" target="_blank" rel="noopener">{{ in_order.order_no }}</a></td>
                         <td>{{ in_order.date.strftime('%Y-%m-%d') if in_order.date else '-' }}</td>
                         <td>{{ in_order.warehouse or '-' }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(in_order.total_amount or 0) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(in_order.total_amount or 0) }}</td>{% endif %}
                         <td>
                             {% if in_order.status == 'completed' %}
                             <span class="badge bg-success">已完成</span>
@@ -208,7 +209,7 @@
                         <th>退货日期</th>
                         <th>仓库</th>
                         <th class="text-end">退货数量</th>
-                        <th class="text-end">金额</th>
+                        {% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}
                         <th>状态</th>
                     </tr>
                 </thead>
@@ -224,7 +225,7 @@
                         <td>{{ ret_order.date.strftime('%Y-%m-%d') if ret_order.date else '-' }}</td>
                         <td>{{ ret_order.warehouse or '-' }}</td>
                         <td class="text-end">{{ "%.2f"|format(ret_order.items|sum(attribute='quantity') if ret_order.items else 0) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(ret_order.total_amount or 0) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(ret_order.total_amount or 0) }}</td>{% endif %}
                         <td>
                             {% if ret_order.status == 'completed' %}
                             <span class="badge bg-success">已完成</span>
@@ -340,8 +341,8 @@
                         {% if order.status in ['pending', 'partial'] %}
                         <th class="text-end resizable-th" data-col="colReceive">本次入库<div class="resize-handle"></div></th>
                         {% endif %}
-                        <th class="text-end resizable-th" data-col="colPrice">单价<div class="resize-handle"></div></th>
-                        <th class="text-end resizable-th" data-col="colAmount">金额<div class="resize-handle"></div></th>
+                        {% if price_dimension_enabled %}<th class="text-end resizable-th" data-col="colPrice">单价<div class="resize-handle"></div></th>{% endif %}
+                        {% if price_dimension_enabled %}<th class="text-end resizable-th" data-col="colAmount">金额<div class="resize-handle"></div></th>{% endif %}
                         <th class="resizable-th" data-col="colContract">合同编号<div class="resize-handle"></div></th>
                         <th class="resizable-th" data-col="colProject">工程名称<div class="resize-handle"></div></th>
                         <th class="resizable-th" data-col="colRemark">备注<div class="resize-handle"></div></th>
@@ -391,10 +392,10 @@
                             {% endif %}
                         </td>
                         {% endif %}
-                        <td class="text-end">¥{{ "%.2f"|format(item.price or 0) }}</td>
-                        <td class="text-end">¥{{ "%.2f"|format(item.amount or 0) }}</td>
-                        <td>{{ item.contract_no or order.contract_no or '' }}</td>
-                        <td>{{ item.project_name or order.project_name or '' }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(item.price or 0) }}</td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(item.amount or 0) }}</td>{% endif %}
+                        <td>{{ line_terms(item, order)[1] or '待核对' }}</td>
+                        <td>{{ line_terms(item, order)[2] or '待核对' }}</td>
                         <td>{{ item.remark or '' }}</td>
                     </tr>
                     {% else %}
@@ -404,7 +405,7 @@
                 <tfoot>
                     <tr>
                         <td colspan="{{ 14 if order.status in ['pending', 'partial'] else 12 }}" class="text-end"><strong>合计：</strong></td>
-                        <td class="text-end"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
+                        {% if price_dimension_enabled %}<td class="text-end"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>{% endif %}
                         <td colspan="3"></td>
                     </tr>
                 </tfoot>

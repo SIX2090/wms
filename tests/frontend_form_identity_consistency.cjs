@@ -48,11 +48,12 @@ function fixture(page) {
     const source=fs.readFileSync(root+'/app/templates/'+page+'.html','utf8');
     if(page==='material_add') document.getElementById('material-add-data').textContent=JSON.stringify({units,suppliers});
     const script=(page==='material_add'?fs.readFileSync(root+'/app/static/js/pages/material-add.js','utf8'):source.slice(source.indexOf('<script>')+8,source.lastIndexOf('</script>')))
+        .replaceAll('{% if not price_dimension_enabled %} hidden{% endif %}', '')
         .replace('const units = {{ units|tojson }};','const units = '+JSON.stringify(units)+';')
         .replace('const suppliers = {{ suppliers|tojson }};','const suppliers = '+JSON.stringify(suppliers)+';')
         .replace('const materials = {{ materials|tojson }};','const materials = '+JSON.stringify(materials)+';')
         .replace('const initialItems = {{ initial_items|default([])|tojson }};','const initialItems = [];')
-        .replace('const initialTotalAmount = {{ (order.total_amount if order else none)|tojson }};','const initialTotalAmount = null;');
+        .replace('const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};','const initialTotalAmount = null;');
     assert(!/\{\{|\{%/.test(script), 'Synthetic page must render every Jinja expression before execution');
     vm.runInContext(script,context);
     function row() { const r=new Element(); r.fields={}; for(const key of ['material-code','material-dropdown','material-name','spec','unit-name','material-stock','quantity','estimated-price','estimated-amount','supplier-id','supplier-name','supplier-dropdown','supplier-select-btn','contract-no','project-name','line-remark']) r.fields['.'+key]=new Element(); rows.push(r);context.bindMaterialInput(r);return r; }

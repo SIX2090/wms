@@ -98,6 +98,9 @@ def test_snapshot_audit_row(mobile_actors, mode, delta, confirm):
 
 def test_native_opening_audit_and_rollback(mobile_actors):
     _, mobile, headers, ids = mobile_actors
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1')
+        w.db.session.commit()
     data = {'warehouse_code': 'DC-A', 'date': date.today().isoformat(), 'lines': [
         {'material_code': 'DC-M1', 'quantity': 5, 'price': 2, 'remark': 'before'},
     ]}

@@ -17,7 +17,7 @@ CASES.append(('edit', 'history'))
 def test_sales_tail_material_entries_and_history(page, entry):
     source = (ROOT / f'app/templates/sales_order_{page}.html').read_text(encoding='utf-8')
     markers = ['var unitName = function(', 'var findMaterial = function(',
-               'function recalcRow(', 'function recalc(', 'function fillRow(',
+               'function copiedQuantity(', 'function recalcRow(', 'function recalc(', 'function fillRow(',
                'function showDropdown(', 'function selectMaterial(', 'function addRow(',
                'function renumber(', 'function collect(', 'function ensureBlankRows(']
     script = '\n'.join(_block(source, marker) + ';' for marker in markers)

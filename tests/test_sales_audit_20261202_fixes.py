@@ -327,6 +327,9 @@ def test_def02_source_guard_independent_drafts_all_three_channels(sales_fix_env)
 def test_def03_reconciliation_counts_cross_order_merged_outbound_once(sales_fix_env):
     """SALES-DEF-03：跨订单合并发货后，销售对账页面、导出Excel和打印预览均准确归属且每条出库明细只计一次。"""
     ids = sales_fix_env
+    with app_module.app.app_context():
+        app_module.set_system_setting('price_dimension_enabled', '1')
+        app_module.db.session.commit()
     c_sales = _login(ids, 'sales')
     c_wh = _login(ids, 'warehouse')
 

@@ -157,7 +157,7 @@
             </div>
 
             <div class="table-responsive">
-                <table id="materialTable">
+                <table id="materialTable" data-prices="{{ 1 if price_dimension_enabled else 0 }}">
                     <thead>
                         <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
@@ -209,7 +209,7 @@
 
 {% include "partials/sales_batch_dialog.html" %}
 <div class="footer-bar">
-    <div style="font-size:13px;color:#334155;">含税金额合计：<strong id="footerTotal" style="color:#dc2626;font-size:16px;">0.00</strong></div>
+    <div {% if not price_dimension_enabled %}hidden{% endif %} style="font-size:13px;color:#334155;">含税金额合计：<strong id="footerTotal" style="color:#dc2626;font-size:16px;">0.00</strong></div>
 </div>
 {% endblock %}
 
@@ -234,6 +234,11 @@
         if (!normalized) return null;
         return materials.find(function(item) { return String(item.code || '').toLowerCase() === normalized; }) || null;
     };
+    function copiedQuantity(material, raw) {
+        // Leave equipment and unresolved codes intact for validation against the actual material.
+        if (!material || material.whole_device || String(unitName(material)).trim() === '台') return raw;
+        return window.WMSMoney.round(raw);
+    }
     var formatStock = function(value) { var stock = parseFloat(value); return Number.isFinite(stock) ? stock.toFixed(2) : '0.00'; };
 
     var activeDropdown = null;
@@ -419,11 +424,13 @@
         if (copyFrom) {
             codeInput.value = copyFrom.querySelector('.material-code').value;
             ['qty','price','tax-rate','batch-no','serial-no','line-contract-no','line-project-name','line-remark'].forEach(function(cls) { row.querySelector('.' + cls).value = copyFrom.querySelector('.' + cls).value; });
-            row.querySelector('.qty').value = String(window.WMSMoney.round(row.querySelector('.qty').value));
             if (row.querySelector('.price').value !== '') {
                 row.querySelector('.price').value = String(window.WMSMoney.round(row.querySelector('.price').value));
             }
-            fillRow(row, findMaterial(codeInput.value));
+            const copiedMaterial = findMaterial(codeInput.value);
+            const qty = row.querySelector('.qty');
+            qty.value = String(copiedQuantity(copiedMaterial, qty.value));
+            fillRow(row, copiedMaterial);
         }
         if (window.WMS && window.WMS.ContractAutocomplete) {
             window.WMS.ContractAutocomplete.bindRow(row);
@@ -439,7 +446,7 @@
             var item = {
                 code: row.querySelector('.material-code').value.trim(),
                 quantity: row.querySelector('.qty').value,
-                price: row.querySelector('.price').value,
+                price: body.closest?.('table')?.dataset?.prices === '0' ? '' : row.querySelector('.price').value,
                 tax_rate: row.querySelector('.tax-rate').value,
                 batch_no: document.documentElement?.dataset?.batchManagement === 'on' ? row.querySelector('.batch-no').value : '',
                 serial_no: row.querySelector('.serial-no').value,
@@ -671,7 +678,7 @@
         template.items.forEach(function(item) {
             var row = addRow();
             row.querySelector('.material-code').value = item.code || '';
-            row.querySelector('.qty').value = String(window.WMSMoney.round(item.quantity || 1));
+            row.querySelector('.qty').value = String(copiedQuantity(findMaterial(item.code), item.quantity ?? 1));
             row.querySelector('.price').value = String(window.WMSMoney.round(item.price || 0));
             row.querySelector('.tax-rate').value = item.tax_rate != null ? item.tax_rate : defaultTaxRate;
             row.querySelector('.batch-no').value = item.batch_no || '';

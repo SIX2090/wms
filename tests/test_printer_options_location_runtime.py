@@ -32,8 +32,8 @@ const values={date:'2026-10-25',supplier_id:'7',customer_id:'9',contract_no:'HT-
 const fields=Object.fromEntries(Object.entries(values).map(([k,value])=>[k,{value}]));
 if(p.locationEnabled)fields.location.required=true;
 else delete fields.location;
-const row={dataset:{},querySelector:s=>({value:({'.material-code':'M-01','.material-qty':'2','.material-price':'0','.material-box-no':'001-A'}[s]||''),checked:false})};
-const ctx={document:{querySelector:s=>s==='#productCustomer'?(p.business==='产品入库'?fields.customer_id:null):fields[(s.match(/name="([^"]+)"/)||[])[1]]||null,querySelectorAll:s=>s==='#materialTableBody tr'?[row]:[]},clearInOrderValidation(){},findMaterialByCode:()=>({id:1}),markRowError(){},showInOrderValidation(e){errors=e;},confirm:()=>true,showToast(){},WMS:{api:{postRaw:(url,data)=>{sent={url,data};return Promise.resolve({status:'error',msg:'测试响应'});}}}};
+const row={dataset:{},querySelector:s=>({value:({'.material-code':'M-01','.material-qty':'1','.material-price':'0','.material-box-no':'001-A'}[s]||''),checked:false})};
+const ctx={receiptPage:{pricesVisible:true},document:{querySelector:s=>s==='#productCustomer'?(p.business==='产品入库'?fields.customer_id:null):fields[(s.match(/name="([^"]+)"/)||[])[1]]||null,querySelectorAll:s=>s==='#materialTableBody tr'?[row]:[]},clearInOrderValidation(){},findMaterialByCode:()=>({id:1}),markRowError(){},showInOrderValidation(e){errors=e;},confirm:()=>true,showToast(){},WMS:{api:{postRaw:(url,data)=>{sent={url,data};return Promise.resolve({status:'error',msg:'测试响应'});}}}};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext('let inOrderSubmitting=false;const partyField="supplier_id",partyLabel="供应商",supplierRequired=true,returnAddUrl="/in_order/add";',ctx);vm.runInContext(p.source,ctx);
 (async()=>{await ctx.submitForm();process.stdout.write(JSON.stringify({sent,errors}));})().catch(e=>{console.error(e);process.exitCode=1;});
 '''

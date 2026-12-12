@@ -24,6 +24,7 @@ def source_scene(monkeypatch):
         w.db.session.rollback()
         w.db.drop_all()
         w.db.create_all()
+        w.set_system_setting('price_dimension_enabled', '1')
         def fresh_user(): g.pop('_login_user',None)
         hooks=dict(w.app.before_request_funcs)
         hooks[None]=[fresh_user,*hooks.get(None,[])]

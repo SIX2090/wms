@@ -61,7 +61,7 @@ const mode=scenario;
 let submit,posts=0,calls=[],issues=[];
 const button={disabled:false},form={dataset:{url:'/save',returnAdd:'/new'},
     querySelectorAll:s=>s.startsWith('button')?[button]:[{dataset:{sourceId:'2'},value:'1'}],
-    querySelector:()=>({}),addEventListener:(name,fn)=>submit=fn};
+    querySelector:s=>s==='[data-box-filter]'?{addEventListener(){}}:{},addEventListener:(name,fn)=>submit=fn};
 const document={getElementById:()=>form},window={location:{href:'original'}};
 class FormData extends Map{constructor(){super([['order_id','1']]);}}
 function showDocumentCompletionIssue(url){issues.push(url);}

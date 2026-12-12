@@ -131,6 +131,10 @@ _PUSH_EDIT_MESSAGE = '下推单据的物料和数量由来源入库单确定。�
 
 
 def _out_order_stock_error(order):
+    from services.device_quantities import equipment_document_error
+    quantity_error = equipment_document_error(order)
+    if quantity_error:
+        return quantity_error
     from app import (DocumentPushLine, InOrderItem, allow_negative_stock, get_warehouse_stock_quantities,
                      is_stock_sufficient, normalize_stock_quantity,
                      validate_inventory_warehouse)
@@ -851,7 +855,7 @@ def register_out_order_routes(app):
                     materials.append(_it.material)
                     _loaded_ids.add(_it.material.id)
         is_sale_order = order.business_type == '销售出库' if order else order_type in ('sale', 'sales')
-        sales_quantity_only = is_sale_order and not price_dimension_enabled()
+        sales_quantity_only = not price_dimension_enabled()
         is_other_out = order.business_type == '其他出库' if order else order_type in ('other', 'other_out')
         # P1-7 / D-05 采购退货出库：type=purchase_return 进入；使用供应商选择器并关联来源采购入库单。
         is_purchase_return = order.business_type == '采购退货出库' if order else order_type in ('purchase_return', 'return_out')
@@ -1234,7 +1238,7 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '出库单至少需要一条明细'}), 400
 
-            sales_quantity_only = business_type == '销售出库' and not price_dimension_enabled()
+            sales_quantity_only = not price_dimension_enabled()
             original_rows = {row.id: row for row in order.items} if sales_quantity_only else {}
             if submitted_items:
                 # SALES-AUDIT-005：编辑重建明细前，按 material_id 保留
@@ -1266,6 +1270,12 @@ def register_out_order_routes(app):
                 if material.status == 'inactive':
                     existing_material_counts[material.id] -= 1
 
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, submitted_item.get('quantity'))
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(f'{material.code}：{error}')
                 quantity = round_to_2_decimals(parse_float_value(submitted_item.get('quantity'), 0))
                 if quantity <= 0:
                     db.session.rollback()
@@ -1521,6 +1531,11 @@ def register_out_order_routes(app):
         if material.status == 'inactive':
             return fail(f'物料 {material_code} 已停用，不能新增明细')
 
+        from services.device_quantities import check_device_quantity
+        try:
+            check_device_quantity(material, request.form.get('quantity'))
+        except ValueError as error:
+            return fail(str(error))
         quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
         if quantity <= 0:
             return fail('数量必须大于0')
@@ -1671,6 +1686,11 @@ def register_out_order_routes(app):
         if raw_quantity in (None, ''):
             quantity = round_to_2_decimals(item.quantity or 0)
         else:
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(material if material_code else item.material, raw_quantity, serialized=bool(item.box_no))
+            except ValueError as error:
+                return fail(str(error))
             try:
                 parsed_quantity = float(raw_quantity)
             except (TypeError, ValueError):
@@ -2905,6 +2925,11 @@ def register_out_order_routes(app):
                     raise ValueError(f'第{line_no}行物料不存在：{parts[0]}')
                 if material.status == 'inactive':
                     raise ValueError(f'第{line_no}行物料 {material.code} 已停用')
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, parts[1])
+                except ValueError as error:
+                    raise ValueError(f'第{line_no}行 {material.code} {material.name} 数量 {parts[1]}：{error}') from error
                 raw_price = parts[2] if len(parts) == 3 and parts[2] else (material.price or 0)
                 try:
                     values = PasteRow.model_validate({'quantity': parts[1], 'price': raw_price})

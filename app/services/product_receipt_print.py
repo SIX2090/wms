@@ -49,7 +49,7 @@ def amount_in_words(value):
     return ('负' if amount < 0 else '') + text
 
 
-def product_receipt_pages(order):
+def product_receipt_pages(order, *, show_price=True):
     """Read all saved rows and pad each page without inventing cabinet numbers."""
     items = sorted(order.items, key=lambda item: item.id or 0)
     pages = []
@@ -62,7 +62,7 @@ def product_receipt_pages(order):
             contract_no=order.contract_no or '', project_name=order.project_name or '',
             date=order.date.isoformat() if order.date else '',
             operator_name=order.operator.username if order.operator else '',
-            total_amount=float(amount), amount_words=amount_in_words(amount),
+            total_amount=float(amount) if show_price else '', amount_words=amount_in_words(amount) if show_price else '',
         )
         rows = []
         for index in range(20):
@@ -72,21 +72,21 @@ def product_receipt_pages(order):
                 number=offset + index + 1, box_no=(item.box_no or '') if item else '',
                 name=material.name if material else '', spec=(material.spec or '') if material else '',
                 unit=material.unit.name if material and material.unit else '',
-                quantity=item.quantity if item else '', price=item.price if item else '',
-                amount=item.amount if item else '', remark=(item.remark or '') if item else '',
+                quantity=item.quantity if item else '', price=item.price if item and show_price else '',
+                amount=item.amount if item and show_price else '', remark=(item.remark or '') if item else '',
             ))
         pages.append(SimpleNamespace(header=header, rows=rows, quantity=float(quantity)))
     return pages
 
 
-def build_product_receipt_excel(order):
+def build_product_receipt_excel(order, *, show_price=True):
     """Fill the approved fixed form, using one complete worksheet per page."""
     from openpyxl import load_workbook
     from openpyxl.worksheet.page import PageMargins
     from print_fill import _Filler
     path = Path(__file__).resolve().parents[1] / 'static' / 'templates' / 'product_receipt.xlsx'
     workbook = load_workbook(path)
-    pages = product_receipt_pages(order)
+    pages = product_receipt_pages(order, show_price=show_price)
     sheets = [workbook.active]
     for _ in pages[1:]:
         sheets.append(workbook.copy_worksheet(workbook.active))
@@ -98,6 +98,16 @@ def build_product_receipt_excel(order):
             for column in (1, 2, 3, 4, 8):
                 # Cabinet identifiers and master-data text are literal print content.
                 row[column].data_type = 's'
+        if not show_price:
+            # Keep the signed footer and merged header in their original positions.
+            for number in range(7, 29):
+                sheet.cell(number, 7).value = sheet.cell(number, 9).value
+                sheet.cell(number, 7).data_type = 's'
+                sheet.cell(number, 8).value = None
+                sheet.cell(number, 9).value = None
+                sheet.merge_cells(start_row=number, end_row=number, start_column=7, end_column=9)
+            sheet['A29'].value = sheet['C29'].value = None
+            sheet.row_dimensions[29].hidden = True
         sheet.print_area = 'A1:I31'
         sheet.page_setup.orientation = 'portrait'
         sheet.page_setup.paperSize = sheet.PAPERSIZE_A4

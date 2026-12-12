@@ -22,6 +22,9 @@ def render(page, business, status, empty=False, push_source=None, show_price=Tru
                contract_no='表头合同', project_name='表头工程', total_amount=0 if empty else 10)
     source = (ROOT / f'app/templates/{page}_detail.html').read_text(encoding='utf-8')
     env = Environment(autoescape=True)
+    import runpy
+    contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
+    env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
     bind_list_navigation(env)
     env.filters['quantity'] = lambda value: str(value)
     return render_detail_table(env, source, order=order, push_source=push_source, current_user=NS(role='warehouse'),

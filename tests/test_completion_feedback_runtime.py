@@ -59,7 +59,7 @@ const document={body:{classList:{contains:()=>p.embedded}},
  querySelector(s){if(s==='.embedded-content')return root;if(s.startsWith('meta'))return{content:'fixture-token'};return fields[(s.match(/name="([^"]+)"/)||[])[1]]||null;},
  querySelectorAll:s=>s==='#materialTableBody tr'?[row]:buttons,
  createElement:tag=>new Element(tag),getElementById:id=>all().find(n=>n.id===id)||null};
-const ctx={document,Headers,FormData,URL,URLSearchParams,
+const ctx={receiptPage:{pricesVisible:true},document,Headers,FormData,URL,URLSearchParams,
  location:{origin:'http://fixture',href:'/original',search:p.embedded?'?embedded=1':''},
  showToast:(message,type)=>messages.push({message,type}),confirm:()=>true,
  setTimeout:(fn,delay)=>{timers.push({fn,delay});},

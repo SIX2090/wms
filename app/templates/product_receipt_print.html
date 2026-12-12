@@ -54,22 +54,22 @@
         </div>
         <div class="project">工程名称：{{ page.header.project_name }}</div>
         <table>
-            <colgroup><col style="width:5%"><col style="width:19%"><col style="width:18%"><col style="width:16%"><col style="width:5%"><col style="width:6%"><col style="width:7%"><col style="width:7%"><col style="width:17%"></colgroup>
-            <thead><tr><th>序号</th><th>箱体编号</th><th>设备名称</th><th>型号规格</th><th>单位</th><th>数量</th><th>单价</th><th>金额</th><th>备注</th></tr></thead>
+            <colgroup><col style="width:5%"><col style="width:19%"><col style="width:18%"><col style="width:16%"><col style="width:5%"><col style="width:6%">{% if price_dimension_enabled %}<col style="width:7%"><col style="width:7%"><col style="width:17%">{% else %}<col style="width:31%">{% endif %}</colgroup>
+            <thead><tr><th>序号</th><th>箱体编号</th><th>设备名称</th><th>型号规格</th><th>单位</th><th>数量</th>{% if price_dimension_enabled %}<th>单价</th><th>金额</th>{% endif %}<th>备注</th></tr></thead>
             <tbody>
                 {% for row in page.rows %}
                 <tr class="product-detail-row">
                     <td>{{ row.number }}</td><td>{{ row.box_no }}</td>
                     <td class="left">{{ row.name }}</td><td>{{ row.spec }}</td><td>{{ row.unit }}</td>
                     <td class="number">{{ row.quantity|quantity if row.quantity != '' else '' }}</td>
-                    <td class="number">{{ '%.2f'|format(row.price) if row.price != '' else '' }}</td>
-                    <td class="number">{{ '%.2f'|format(row.amount) if row.amount != '' else '' }}</td><td class="left">{{ row.remark }}</td>
+                    {% if price_dimension_enabled %}<td class="number">{{ '%.2f'|format(row.price) if row.price != '' else '' }}</td>
+                    <td class="number">{{ '%.2f'|format(row.amount) if row.amount != '' else '' }}</td>{% endif %}<td class="left">{{ row.remark }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
             <tfoot class="totals">
-                <tr><td colspan="5" class="left">{{ '本页合计' if pages|length > 1 else '合计' }}</td><td>{{ page.quantity|quantity }}</td><td></td><td>{{ '%.2f'|format(page.header.total_amount) }}</td><td></td></tr>
-                <tr><td colspan="2" class="left">大写人民币金额：</td><td colspan="7" class="left">{{ page.header.amount_words }}</td></tr>
+                <tr><td colspan="5" class="left">{{ '本页合计' if pages|length > 1 else '合计' }}</td><td>{{ page.quantity|quantity }}</td>{% if price_dimension_enabled %}<td></td><td>{{ '%.2f'|format(page.header.total_amount) }}</td>{% endif %}<td></td></tr>
+                {% if price_dimension_enabled %}<tr><td colspan="2" class="left">大写人民币金额：</td><td colspan="7" class="left">{{ page.header.amount_words }}</td></tr>{% endif %}
             </tfoot>
         </table>
         <div class="copies">注：此单一式四联：第一联：白（存根）　第二联：红（客户）　第三联：蓝（请款联）　第四联：黄（财务）</div>

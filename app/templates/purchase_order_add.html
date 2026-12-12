@@ -94,6 +94,12 @@
 {% endblock %}
 
 {% block content %}
+{% if not price_dimension_enabled %}
+<style>
+#materialTable [data-column-key="price"],
+#materialTable [data-column-key="amount"] { display:none !important; }
+</style>
+{% endif %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2 class="mb-0"><i class="bi bi-bag-check"></i> {{ page_title or '新增采购订单' }}</h2>
     <div class="d-flex gap-2 flex-wrap">
@@ -218,20 +224,20 @@ const materials = {{ materials|tojson }};
 const suppliers = {{ suppliers|tojson }};
 let activeDropdown = null;
 let activeSupplierDropdown = null;
-const initialTotalAmount = {{ (order.total_amount if order else none)|tojson }};
+const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};
 const initialItems = [
 {% if order %}
 {% for item in order.items %}
     {
         line_id: {{ item.id }},
-        amount: {{ item.amount|tojson }},
+        amount: {{ (item.amount if price_dimension_enabled else none)|tojson }},
         material_id: {{ item.material_id }},
         material_code: {{ item.material.code|tojson if item.material else '""' }},
         material_name: {{ item.material.name|tojson if item.material else '""' }},
         spec: {{ item.material.spec|tojson if item.material else '""' }},
         unit_name: {{ item.material.unit.name|tojson if item.material and item.material.unit else '""' }},
         quantity: {{ item.quantity|tojson }},
-        price: {{ item.price|tojson }},
+        price: {{ (item.price if price_dimension_enabled else none)|tojson }},
         contract_no: {{ (item.contract_no or order.contract_no or '')|tojson }},
         project_name: {{ (item.project_name or order.project_name or '')|tojson }},
         remark: {{ (item.remark or '')|tojson }}
@@ -486,6 +492,11 @@ function bindRow(row) {
     row.querySelector('.material-qty').addEventListener('keydown', function(event) {
         if (event.key === 'Enter') {
             event.preventDefault();
+            if (!row.querySelector('.material-price').offsetWidth) {
+                const next = row.nextElementSibling || addNewRow();
+                next.querySelector('.material-code').focus();
+                return;
+            }
             row.querySelector('.material-price').focus();
             row.querySelector('.material-price').select();
         }

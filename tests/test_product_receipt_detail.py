@@ -35,7 +35,11 @@ def render_table(order):
     source = TEMPLATE.read_text(encoding='utf-8')
     start = source.rindex('<table', 0, source.index('id="itemTable"'))
     end = source.index('</table>', start) + len('</table>')
-    return TableParser(Environment(autoescape=True).from_string(source[start:end]).render(
+    env = Environment(autoescape=True)
+    import runpy
+    contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
+    env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
+    return TableParser(env.from_string(source[start:end]).render(
         order=order, warehouse_stock={1: 13}, purchase_order_execution={},
         url_for=lambda *args, **kwargs: '/fixture'))
 
@@ -57,6 +61,7 @@ def test_rendered_columns_preserve_business_meaning_and_summary_alignment(busine
     elif business == '销售退货入库':
         assert 'colBoxNo' not in keys
         assert not SOURCE_KEYS.intersection(keys)
+        assert 'colReturnBoxNo' in keys
         assert 'colSourceSales' in keys, 'returns trace their original sales, not purchasing execution'
     else:
         assert 'colBoxNo' not in keys
@@ -78,7 +83,10 @@ def test_empty_detail_covers_the_actual_columns(business, status):
 def test_finished_goods_header_does_not_claim_a_purchase_source(business):
     source = TEMPLATE.read_text(encoding='utf-8')
     section = source[source.index('<!-- 单据信息 -->'):source.index('<!-- 工具栏 -->')]
-    html = Environment(autoescape=True).from_string(section).render(order=order_case(business), url_for=lambda *a, **kw: '/fixture')
+    import runpy
+    env = Environment(autoescape=True)
+    env.globals['document_terms'] = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))['document_terms']
+    html = env.from_string(section).render(order=order_case(business), url_for=lambda *a, **kw: '/fixture')
     if business == '产品入库':
         assert '客户名称' in html and '成品工程' in html and '生产完工入库' in html
         assert '来源采购单' not in html and '供应商' not in html

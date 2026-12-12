@@ -118,6 +118,7 @@ const WMS={api:{postRaw(url,payload){
 }}};
 function fetch(url,options){return WMS.api.postRaw(url,options).then(data=>({json:()=>Promise.resolve(data)}));}
 const partyField='supplier_id',partyLabel='供应商',supplierRequired=true,returnAddUrl='/in_order/add';
+const receiptPage={pricesVisible:true};
 let inOrderSubmitting=false;
 function clearInOrderValidation(){}
 function showInOrderValidation(errors){messages.push('validation');issues.push(...errors);}

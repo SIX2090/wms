@@ -577,6 +577,7 @@ def test_p0_5_p0_6_negative_price_and_invalid_supplier_contract_rejected():
 
     with w.app.app_context():
         w, client, ids = _setup_case()
+        w.set_system_setting("price_dimension_enabled", "1")
         base = {
             "business_type": "采购入库", "warehouse_id": ids["wh"], "supplier_id": ids["sup"],
             "date": date.today().isoformat(),
@@ -610,6 +611,8 @@ def test_p0_7_update_completed_blocks_returned_delete_reduce_and_closed_po():
 
     with w.app.app_context():
         w, client, ids = _setup_case()
+        w.set_system_setting("price_dimension_enabled", "1")
+        w.db.session.commit()
         po_closed = w.PurchaseOrder(order_no="PO-CLOSED", supplier_id=ids["sup"], status="closed", total_amount=100)
         in_order = w.InOrder(
             order_no="IN-RET-1", date=date.today(), business_type="采购入库",

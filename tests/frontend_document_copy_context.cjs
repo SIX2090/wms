@@ -22,6 +22,11 @@ function segment(s, start, end) {
     const b = s.indexOf(end, a + start.length); assert(b > a, end);
     return s.slice(a, b);
 }
+function initializeSales(ctx, source) {
+    initialize(ctx);
+    vm.runInContext(segment(source, 'var unitName = function(', 'var findMaterial = function('), ctx);
+    vm.runInContext(segment(source, 'function copiedQuantity(', '\n    }') + '\n    }', ctx);
+}
 function node(value = '') {
     return {value, dataset: {}, textContent: '', style: {}, addEventListener() {}, focus() {}, select() {}};
 }
@@ -43,7 +48,7 @@ if (scenario === 'purchase-copy') {
 } else if (scenario === 'sales-add-copy') {
     const source = read('sales_order_add.html'); const original = row(values); let copied;
     const ctx = {document: {createElement() { return copied = row(); }}, body: {appendChild() {}}, fillRow() {}, findMaterial() { return {code: 'M-01'}; }, window: {}, renumber() {}, recalc() {}};
-    initialize(ctx); vm.runInContext(segment(source, 'function addRow(copyFrom)', 'function renumber()'), ctx);
+    initializeSales(ctx, source); vm.runInContext(segment(source, 'function addRow(copyFrom)', 'function renumber()'), ctx);
     ctx.addRow(original);
     assert.equal(copied.querySelector('.material-code').value, 'M-01');
     assert.equal(copied.querySelector('.price').value, '0'); assert.equal(copied.querySelector('.tax-rate').value, '0');
@@ -55,7 +60,7 @@ if (scenario === 'purchase-copy') {
     const handlers = {}; const original = row(values); const added = [];
     const template = {items: [{code: 'M-01', quantity: '2', price: '0', tax_rate: '0', batch_no: 'B-1', serial_no: 'S-1', remark, contract_no: contract, project_name: project}]};
     const ctx = {document: {getElementById(id) { return {addEventListener(type, fn) { handlers[id] = fn; }, textContent: ''}; }}, body: {querySelector() { return original; }, set innerHTML(value) {}}, localStorage: {getItem() { return JSON.stringify([template]); }}, SALES_TEMPLATE_KEY: 'qa', defaultTaxRate: .13, addRow(data) { const r = row(); added.push({data: data || {}, row: r}); return r; }, fillRow() {}, findMaterial() { return {}; }, ensureBlankRows() {}, renumber() {}, recalc() {}};
-    initialize(ctx);
+    initializeSales(ctx, source);
     if (scenario === 'sales-edit-copy') {
         vm.runInContext(segment(source, "document.getElementById('copyRowBtn').addEventListener", "document.getElementById('pasteBtn').addEventListener"), ctx);
         handlers.copyRowBtn();

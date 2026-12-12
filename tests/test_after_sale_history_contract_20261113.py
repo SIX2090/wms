@@ -42,9 +42,19 @@ class AfterSaleHistoryContract(unittest.TestCase):
             log_operation=lambda *args:None,generate_order_no=lambda *args:'ASO-SYN-NEW',
             assert_warehouse_active=lambda *args,**kwargs:(True,''),location_management_enabled=lambda:False,
             get_default_warehouse=lambda:NS(id=5,name='合成仓'),validate_inventory_warehouse=lambda *args:(NS(id=5,name='合成仓'),''))
-        nodes=extract('app/utils.py',('parse_float_value','parse_date_value','round_to_2_decimals','round_money_product'))
+        nodes=extract('app/utils.py',('parse_non_negative_price','parse_float_value','parse_date_value','round_to_2_decimals','round_money_product'))
         nodes+=extract('app/app.py',('_clean_int',))
         nodes+=extract('app/routes/after_sale_out.py',('_after_sale_edit_line_id','add_after_sale_out_order'))
+        # Price-edit cases execute the real on/off policy with a synthetic setting.
+        import runpy
+        cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
+        cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
+        nodes += extract('app/app.py', ('price_dimension_enabled',))
+        for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
+            if isinstance(getattr(node, 'body', None), list):
+                node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
+                             and stmt.module in ('app', 'services.device_quantities', 'utils')
+                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity', 'parse_non_negative_price') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),'<actual-aftersale-save-explicit-fake-ORM>','exec'),cls.env)
     def setUp(self):
         real_import=builtins.__import__

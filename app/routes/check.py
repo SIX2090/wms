@@ -965,6 +965,14 @@ def register_check_routes(app):
             if any(item.has_actual_count and float(item.actual_stock) < 0 for item in check.items):
                 db.session.rollback()
                 return api_error('实盘数量不能为负数，请先修正盘点明细')
+            from services.device_quantities import check_device_quantity
+            try:
+                for item in check.items:
+                    if item.has_actual_count:
+                        check_device_quantity(item.material, item.actual_stock)
+            except ValueError as error:
+                db.session.rollback()
+                return api_error(str(error))
             snapshot, risks = _check_complete_snapshot(check, locked_wh.id)
             if complete_input.post_differences:
                 snapshot = 'post:' + snapshot
@@ -1192,6 +1200,12 @@ def register_check_routes(app):
             return api_error('实际库存必须是数字')
         if actual_stock is not None and (not math.isfinite(actual_stock) or actual_stock < 0):
             return api_error('实际库存必须是有限数字且不能为负数')
+        if actual_stock is not None:
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(item.material, raw_actual)
+            except ValueError as error:
+                return api_error(str(error))
 
         try:
             # INV-BATCH-001-B：单据写锁，防多人并发改行互相覆盖/改到已提交单
@@ -1517,6 +1531,10 @@ def register_check_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '盘点单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'material_code', 'actual_stock'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、实际库存）。检测到的表头：{", ".join(header_row)}')

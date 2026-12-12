@@ -1519,6 +1519,7 @@ def test_pc_audit_approved_contract_updates_20261126():
 def test_bug_2026_11_26_008_csrf_refresh_profile_and_order_detail_totals():
     """BUG-2026-11-26-008: finance/viewer/user 可刷新 CSRF，viewer/user 可保存个人资料（finance 仍拒），出入库详情渲染 data-total。"""
     _reset()
+    app_module.set_system_setting('price_dimension_enabled', '1')
     admin = _seed_user("admin_c8", "admin")
     finance = _seed_user("finance_c8", "finance")
     viewer = _seed_user("viewer_c8", "viewer")
