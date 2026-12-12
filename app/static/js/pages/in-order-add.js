@@ -1481,7 +1481,8 @@ async function parsePastedData() {
     const batchEnabled = document.documentElement?.dataset?.batchManagement !== 'off';
     const headers = ['物料编码', '数量', '单价', ...(batchEnabled ? ['批次号'] : []), '有效期'];
     const firstRow = splitRow(lines[0]);
-    const hasHeader = firstRow.length === headers.length && headers.every((label, index) => label === firstRow[index]);
+    const hasHeader = firstRow.length >= 2 && firstRow.length <= headers.length &&
+        firstRow.every((label, index) => label.trim() === headers[index]);
     if (hasHeader && lines.length === 1) {
         showToast('请填写物料明细后再粘贴', 'warning');
         return;

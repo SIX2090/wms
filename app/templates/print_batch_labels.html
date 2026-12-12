@@ -125,7 +125,22 @@
     {% else %}
     <div class="no-print">
         <h2>🖨 打印物料标签{% if materials|length > 1 %}（批量）{% endif %}</h2>
-        <span class="info">共 {{ materials|length }} 个标签</span>
+        <span class="info">{{ materials|length }} 种物料 · 共 <b id="labelTotal">{{ materials|length }}</b> 张</span>
+        {% if current_user.is_authenticated %}
+        <details class="my-2" id="labelCopies">
+            <summary>逐料设置张数或补打（0 表示不打，合计最多 500 张）</summary>
+            <div class="my-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-copies="0">全部清零</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-copies="1">每种一张</button>
+                <button type="button" class="btn btn-primary btn-sm" id="refreshCopies">按张数更新预览</button>
+            </div>
+            {% for m in materials_data %}
+            <label class="me-3 mb-1">{{ m.code }} {{ m.name }} {{ m.spec }}
+                <input type="number" min="0" max="500" step="1" value="1" class="label-copies" style="width:5em"> 张
+            </label>
+            {% endfor %}
+        </details>
+        {% endif %}
         <div id="labelPrintToolbar">
             <label for="templateSelect" style="font-size:13px;color:#666;">Excel标签模板</label>
             <select class="form-select form-select-sm" id="templateSelect" style="width:280px;">
@@ -232,6 +247,35 @@
         return true;
     }
 
+    var copyInputs = Array.from(document.querySelectorAll('.label-copies'));
+    function labelCopyQuery() {
+        if (!copyInputs.length) return '';
+        const counts = copyInputs.map(el => el.value);
+        const total = counts.reduce((sum, value) => sum + Number(value), 0);
+        if (total < 1 || total > 500 || counts.some(value => !/^\d{1,3}$/.test(value))) {
+            setPrintState('error');
+            setLoadingStatus('templateStatus', '每种填非负整数，合计须为1至500张', true);
+            return null;
+        }
+        return '&copies=' + counts.join(',');
+    }
+    function copiesChanged() {
+        ++templateLoadVersion;
+        document.getElementById('labelTotal').textContent = copyInputs.reduce((n, el) => n + Number(el.value), 0);
+        document.getElementById('labelsContainer').replaceChildren();
+        setPrintState('empty');
+        setLoadingStatus('templateStatus', '张数有变化，请按张数更新预览后再打印', false);
+    }
+    if (copyInputs.length) {
+        copyInputs.forEach(el => el.addEventListener('input', copiesChanged));
+        document.querySelectorAll('#labelCopies [data-copies]').forEach(btn => btn.addEventListener('click', () => {
+            copyInputs.forEach(el => { el.value = btn.dataset.copies; });
+            copiesChanged();
+        }));
+        document.getElementById('refreshCopies').addEventListener('click', () =>
+            switchTemplate(document.getElementById('templateSelect').value));
+    }
+
     function previewExcelTemplate(templateId, version) {
         var cleanId = normalizeTemplateId(templateId);
         var selected = document.getElementById('selectedLabelTemplate');
@@ -242,6 +286,9 @@
         document.getElementById('sizeInfo').textContent = '';
         setLoadingStatus('templateStatus', '正在按 Excel 模板生成标签预览…', false);
         var url = '/label/excel_preview?ids=' + encodeURIComponent(MATERIALS.map(function(m) { return m.id; }).join(','));
+        var copies = labelCopyQuery();
+        if (copies === null) return;
+        url += copies;
         if (cleanId) url += '&template_id=' + encodeURIComponent(cleanId);
         if (ptokenParam) url += '&ptoken=' + encodeURIComponent(ptokenParam);
         var base = document.getElementById('qrBaseUrl');
@@ -408,6 +455,9 @@
         }
         var ids = MATERIALS.map(function(m) { return m.id; }).join(',');
         var url = '/label/batch_print_excel?ids=' + encodeURIComponent(ids);
+        var copies = labelCopyQuery();
+        if (copies === null) return;
+        url += copies;
         var exportSelect = document.getElementById('excelTemplateSelect');
         var tid = (exportSelect && exportSelect.value) || normalizeTemplateId(document.getElementById('templateSelect').value);
         if (tid) url += '&template_id=' + encodeURIComponent(tid);

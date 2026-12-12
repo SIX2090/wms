@@ -60,9 +60,11 @@
             </button>
 
             <!-- 批量 / 导入导出：一排全铺开（用户偏好全摊开，不用下拉） -->
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-print" title="暂限选择1张入库单打印，多单合并打印暂未支持">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-print" title="单张按模板打印；此入口多单合并打印暂未支持，请用旁边的跨页批打">
                 打印已选（单张）
             </button>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="receiptBatch" data-user="{{ current_user.id }}">跨页批打（0）</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="receiptClear">清空待打</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
                 导出已选单据
             </button>
@@ -188,7 +190,7 @@
         <table class="table table-bordered table-hover table-sm mb-0" id="inOrderTable"{% if sort_by == 'total_amount' %} data-amount-order="{{ sort_order }}"{% endif %}>
             <thead>
                 <tr>
-                    <th data-column-key="chk" width="56" class="text-center" title="选择">选择<br><input aria-label="全选当前页单据" type="checkbox" id="checkAll" title="全选当前页"></th>
+                    <th data-column-key="chk" width="56" class="text-center" title="选择">选择<br><input aria-label="全选当前页单据" type="checkbox" id="checkAll" title="全选当前页"><br><label><input type="checkbox" id="receiptPrintAll"> 待打</label></th>
                     <th data-column-key="row_no" width="70" title="序号">序号</th>
                     <th data-column-key="order_no" data-sortable="order_no" class="sortable-header" title="入库单号">入库单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="date" data-sortable="date" class="sortable-header" title="日期">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
@@ -215,7 +217,7 @@
             <tbody>
                 {% for item in items %}
                 <tr>
-                    <td data-column-key="chk" class="text-center"><input aria-label="选择入库单" type="checkbox" class="check-item" value="{{ item.in_order.id }}" {% if item.in_order.status == 'pending' %}data-document-revision="{{ document_row_revision('in_order', item.in_order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能删除"{% endif %}></td>
+                    <td data-column-key="chk" class="text-center"><input aria-label="选择入库单" type="checkbox" class="check-item" value="{{ item.in_order.id }}" {% if item.in_order.status == 'pending' %}data-document-revision="{{ document_row_revision('in_order', item.in_order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能删除"{% endif %}><br><input type="checkbox" class="receipt-print-pick" value="{{ item.in_order.id }}" aria-label="待打 {{ item.in_order.order_no }}"></td>
                     <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                     {% set detail_url = url_for('in_order_detail', id=item.in_order.id, from_list=source_list_url|default(none)) %}
                     <td data-column-key="order_no">{% if can_view_in_order %}<a href="{{ detail_url }}" target="_blank" rel="noopener">{{ item.in_order.order_no }}</a>{% else %}{{ item.in_order.order_no }}{% endif %}</td>
@@ -404,6 +406,17 @@
 {% block extra_js %}
 <script defer data-user-id="{{ current_user.get_id() }}" src="{{ url_for('static', filename='js/pages/document-list-scroll.js') }}?v={{ static_asset_version('js/pages/document-list-scroll.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script id="inOrderListConfig" type="application/json">{"sortBy": {{ sort_by|default("id")|tojson }}, "sortOrder": {{ sort_order|default("desc")|tojson }}}</script>
+<dialog id="receiptPreview" style="width:94vw;max-width:1100px;border:1px solid #999">
+    <div class="d-flex gap-2 align-items-center">
+        <strong id="receiptProgress" role="status"></strong>
+        <button type="button" class="btn btn-primary" id="receiptPrint">打印全部</button>
+        <button type="button" class="btn btn-outline-secondary" id="receiptRetry">仅重试失败项</button>
+        <button type="button" class="btn btn-secondary" id="receiptClose">关闭</button>
+    </div>
+    <div class="small" id="receiptNumbers"></div>
+    <iframe id="receiptSheets" title="入库单批量预览" style="width:100%;height:68vh"></iframe>
+</dialog>
+<script src="{{ url_for('static', filename='js/pages/receipt-batch.js') }}?v={{ static_asset_version('js/pages/receipt-batch.js') if static_asset_version is defined else '1' }}"></script>
 <script src="{{ url_for('static', filename='js/pages/in-order-list.js') }}?v={{ static_asset_version('js/pages/in-order-list.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/document-list-actions.js') }}?v={{ static_asset_version('js/pages/document-list-actions.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 

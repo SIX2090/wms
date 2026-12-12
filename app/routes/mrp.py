@@ -347,12 +347,20 @@ def register_mrp_routes(app):
         demands = []
         demand_so_ids = set()
         demand_wo_ids = set()
+        reserved_wo_ids = set()
         source_meta = {'scope_type': scope_type}
 
         if scope_type == 'sales_order':
             selected_ids = sorted(set(req.sales_order_ids))
             if not selected_ids:
                 return api_error('请至少选择一张已确认的销售订单', 400)
+            # 已建单的未完部分已分配，不能再作为同一需求的在途抵扣。
+            reserved = {}
+            for wo in all_open_wos:
+                if wo.source_sales_order_id in selected_ids and wo.source_sales_order_item_id:
+                    key = wo.source_sales_order_item_id
+                    reserved[key] = reserved.get(key, 0) + max(0, wo.planned_quantity - (wo.completed_quantity or 0))
+                    reserved_wo_ids.add(wo.id)
             for so_id in selected_ids:
                 so = so_by_id.get(so_id)
                 if not so:
@@ -362,7 +370,7 @@ def register_mrp_routes(app):
                     return api_error(f'销售订单 {other.order_no} 非已确认待发状态，不能算料', 400)
                 demand_so_ids.add(so.id)
                 for it in (so.items or ()):
-                    rem = round(max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0)), 4)
+                    rem = round(max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0) - reserved.get(it.id, 0)), 4)
                     if rem <= 1e-6:
                         continue
                     demands.append({
@@ -371,6 +379,7 @@ def register_mrp_routes(app):
                         'required_date': so.delivery_date,
                         'source_type': 'sales_order',
                         'source_id': so.id,
+                        'sales_line_id': it.id,
                         'source_no': so.order_no,
                         'explode_bom': True,
                     })
@@ -459,6 +468,7 @@ def register_mrp_routes(app):
                         'required_date': so.delivery_date,
                         'source_type': 'sales_order',
                         'source_id': so.id,
+                        'sales_line_id': it.id,
                         'source_no': so.order_no,
                         'explode_bom': True,
                     })
@@ -551,7 +561,7 @@ def register_mrp_routes(app):
             if target_wh is not None:
                 purchase_plans, _ = purchase_followup_supply(mat_by_id.keys(), target_wh)
             for wo in all_open_wos:
-                if wo.id in demand_wo_ids or wo.status not in ('released', 'in_progress'):
+                if wo.id in demand_wo_ids or wo.id in reserved_wo_ids or wo.status not in ('released', 'in_progress'):
                     continue
                 if target_wh is not None and wo.receipt_warehouse_id != target_wh.id:
                     continue
@@ -1038,15 +1048,31 @@ def register_mrp_routes(app):
                 mat = mrp_it.material
                 plans = allocate_mrp_work_order_push(
                     mrp_it.source_breakdown_json, float(mrp_it.pushed_qty or 0), float(row['quantity']),
-                    default_bom_by_code.get((mat.code or '').strip()),
+                    default_bom_by_code.get((mat.code or '').strip()), by_sales_line=True,
                 )
-                for bom_id, quantity in plans:
+                for (bom_id, sales_id, sales_line_id), quantity in plans:
+                    if sales_line_id:
+                        from app import SalesOrder, SalesOrderItem
+                        sale, locked = _acquire_order_write_lock(SalesOrder, sales_id, 'confirmed')
+                        if not locked or sale.shipment_status in ('shipped', 'closed'):
+                            raise ValueError('来源销售订单已变化，请重新核对')
+                        line = db.session.get(SalesOrderItem, sales_line_id, populate_existing=True)
+                        if not line or line.sales_order_id != sales_id or line.material_id != mat.id:
+                            raise ValueError('来源销售行已变化，请重新算料')
+                        used = sum(float(w.completed_quantity or 0) if w.status == 'closed'
+                                   else float(w.planned_quantity or 0)
+                                   for w in WorkOrder.query.filter_by(source_sales_order_item_id=line.id))
+                        available = max(0, round(line.quantity - (line.shipped_quantity or 0) - used, 4))
+                        if quantity > available + 1e-6:
+                            raise ValueError(f'{sale.order_no} 第 {line.id} 行最多可排 {available:g}，请核对已有工单')
                     if bom_id is not None and bom_id not in bom_nodes:
                         raise ValueError('本批算料的 BOM 已停用，请重新算料后下推')
                     wo_no = generate_order_no('WO')
                     wo = WorkOrder(
                         work_order_no=wo_no,
                         source_type='mrp',
+                        source_sales_order_id=sales_id,
+                        source_sales_order_item_id=sales_line_id,
                         material_id=mat.id,
                         bom_id=bom_id,
                         planned_quantity=quantity,

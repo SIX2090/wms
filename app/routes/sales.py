@@ -421,6 +421,12 @@ def register_sales_routes(app):
         from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem,
                          _apply_header_or_item_contract_filters, _shift_month_start, sales_shipment_status_label,
                          sales_status_label)
+        from app import get_active_warehouses
+        warehouses = get_active_warehouses()
+        selected_id = request.args.get('warehouse_id', type=int)
+        selected = next((wh for wh in warehouses if wh.id == selected_id), None)
+        if request.args.get('warehouse_id') and selected is None:
+            return jsonify(status='error', msg='所选发货仓不存在或已停用，请重新选择'), 400
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
         shipment_status = (request.args.get('shipment_status') or '').strip()
@@ -440,9 +446,11 @@ def register_sales_routes(app):
             sort_order = 'desc'
 
         query = SalesOrder.query.join(Customer).outerjoin(SalesOrderItem, SalesOrderItem.sales_order_id == SalesOrder.id).outerjoin(Material, SalesOrderItem.material_id == Material.id).distinct()
+        if selected:
+            query = query.filter(warehouse_id_or_legacy_text(SalesOrder, selected))
         if search:
             like = f'%{search}%'
-            query = query.filter(db.or_(SalesOrder.order_no.like(like), Customer.name.like(like), Customer.code.like(like), Material.code.like(like), Material.name.like(like), SalesOrder.project_no.like(like)))
+            query = query.filter(db.or_(SalesOrder.order_no.like(like), Customer.name.like(like), Customer.code.like(like), Material.code.like(like), Material.name.like(like), Material.spec.like(like), SalesOrder.project_no.like(like)))
         contract_no_filter = (request.args.get('contract_no') or '').strip()
         project_name_filter = (request.args.get('project_name') or '').strip()
         query = _apply_header_or_item_contract_filters(
@@ -522,6 +530,7 @@ def register_sales_routes(app):
             (order.currency, order.remaining_amount) for order in (*pending_orders, *partial_orders))
 
         return render_template('sales_order.html',
+            warehouses=warehouses, selected_warehouse_id=selected_id,
             pagination=pagination,
             customers=Customer.query.order_by(Customer.code.asc()).all(),
             employees=Employee.query.order_by(Employee.id.asc()).all(),
@@ -2227,6 +2236,9 @@ def register_sales_routes(app):
         selected_warehouse, _wh_err = _require_report_warehouse()
         if not selected_warehouse:
             return jsonify({'status': 'error', 'msg': _wh_err or '请选择仓库'}), 400
+        if (selected_warehouse.status != 'active' or
+                (request.args.get('warehouse_id') and request.args.get('warehouse_id', type=int) != selected_warehouse.id)):
+            return jsonify(status='error', msg='发货仓无效或已停用，请重新选择'), 400
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
         shipment_status = (request.args.get('shipment_status') or '').strip()
@@ -2238,7 +2250,7 @@ def register_sales_routes(app):
         query = query.filter(warehouse_id_or_legacy_text(SalesOrder, selected_warehouse))
         if search:
             like = f'%{search}%'
-            query = query.filter(db.or_(SalesOrder.order_no.like(like), Customer.name.like(like), Customer.code.like(like), Material.code.like(like), Material.name.like(like), SalesOrder.project_no.like(like)))
+            query = query.filter(db.or_(SalesOrder.order_no.like(like), Customer.name.like(like), Customer.code.like(like), Material.code.like(like), Material.name.like(like), Material.spec.like(like), SalesOrder.project_no.like(like)))
         # AI-WMS-FILTER-002：与列表页一致，表头或明细任一命中；并补 project_name
         contract_no_filter = (request.args.get('contract_no') or '').strip()
         project_name_filter = (request.args.get('project_name') or '').strip()

@@ -1170,6 +1170,20 @@ def register_work_order_routes(app):
         if not locked:
             return api_error('工单状态已变化或正在被并发下达，请刷新后重试', 409)
 
+        if wo.source_sales_order_item_id:
+            from app import SalesOrder, SalesOrderItem
+            sale, linked = _acquire_order_write_lock(SalesOrder, wo.source_sales_order_id, 'confirmed')
+            line = db.session.get(SalesOrderItem, wo.source_sales_order_item_id, populate_existing=True)
+            if (not linked or not line or sale.shipment_status in ('shipped', 'closed')
+                    or line.sales_order_id != sale.id or line.material_id != wo.material_id):
+                db.session.rollback()
+                return api_error('来源销售单已变化，不能下达，请核对来源行', 409)
+            assigned = sum((x.completed_quantity if x.status == 'closed' else x.planned_quantity) or 0
+                           for x in WorkOrder.query.filter_by(source_sales_order_item_id=line.id))
+            if assigned > line.quantity + 1e-6:
+                db.session.rollback()
+                return api_error('来源行已有工单总量超过订单量，请核对重复草稿后再下达', 409)
+
         ok_input, msg_input = validate_work_order_draft_input(
             wo.material.status if wo.material else 'inactive',
             wo.planned_quantity,

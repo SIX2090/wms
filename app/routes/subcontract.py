@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
-from flask import jsonify, render_template, request, url_for
+from flask import jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from db import db
@@ -369,8 +369,17 @@ def register_subcontract_routes(app):
                      for material in materials]
         from services.production_reconciliation import build_subcontract_reconciliation
         reconciliation = build_subcontract_reconciliation(order)
+        from app import SubcontractProgress
+        from services.subcontract_receipts import subcontract_receipt_balances
+        balances = subcontract_receipt_balances(order)
+        products = {p.material_id: p.material for p in order.items}
+        shortages = [(mid, products[mid], planned - actual)
+                     for mid, (planned, actual) in balances.items() if planned > actual]
+        history = SubcontractProgress.query.filter_by(
+            subcontract_order_id=id, process_type='short_close').order_by(SubcontractProgress.id.desc()).all()
         return render_template(
             'subcontract_detail.html',
+            shortages=shortages, short_history=history,
             order=order,
             materials=materials,
             units=units,
@@ -1504,6 +1513,14 @@ def register_subcontract_routes(app):
                 if status == 'processing' and not order.items:
                     db.session.rollback()
                     return api_error(f'委外单 {order.order_no} 缺少产品明细，不能进入加工中')
+                if status == 'completed':
+                    from services.subcontract_receipts import subcontract_receipt_balances
+                    if any(d.status == 'pending' for d in [*order.issue_orders, *order.receive_orders]):
+                        db.session.rollback()
+                        return api_error(f'委外单 {order.order_no} 有未处理的收发草稿')
+                    if any(a > b for a, b in subcontract_receipt_balances(order).values()):
+                        db.session.rollback()
+                        return api_error(f'委外单 {order.order_no} 有少收产品，请到详情逐项填写处理原因后完结')
                 changes.append((order, old_status))
 
             for order, old_status in changes:
@@ -1730,10 +1747,32 @@ def register_subcontract_routes(app):
             if pending_receive:
                 db.session.rollback()
                 return api_error(f'存在待处理的委外收货单 {pending_receive.receive_no}，请先完成或删除后再完结委外单')
+            from app import SubcontractProgress
+            from services.subcontract_receipts import subcontract_receipt_balances
+            inputs = request.get_json(silent=True) if request.is_json else request.form
+            if not isinstance(inputs, dict) and request.is_json:
+                return api_error('请按产品填写处理原因')
+            products = {p.material_id: p.material for p in order.items}
+            for mid, (planned, received) in subcontract_receipt_balances(order).items():
+                if planned <= received:
+                    continue
+                missing = planned - received
+                product = products[mid]
+                reason = inputs.get(f'short_{mid}', '')
+                if (not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 180
+                        or (not request.is_json and inputs.get(f'gap_{mid}') != str(missing))):
+                    db.session.rollback()
+                    return api_error(f'{product.code} 少收 {missing}，请核对最新数量并填写该产品的处理原因（1至180字）')
+                db.session.add(SubcontractProgress(
+                    subcontract_order_id=id, process_type='short_close', operator_id=current_user.id,
+                    quantity=float(missing), status='completed',
+                    remark=f'{product.code}（物料ID {mid}）计划 {planned}，实收 {received}，少收 {missing}，处理原因：{reason.strip()}'))
             order.status = 'completed'
             db.session.commit()
             
             log_operation('完结委外单', f'委外单：{order.order_no}', 'subcontract', id)
+            if not request.is_json and not request.headers.get('X-Requested-With'):
+                return redirect(url_for('subcontract_detail', id=id))
             return jsonify({'status': 'success', 'msg': '委外单已完结'})
         except Exception as e:
             db.session.rollback()

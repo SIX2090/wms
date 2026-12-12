@@ -84,7 +84,14 @@
                 <td>{{ loop.index }}</td>
                 {% if box_numbers %}<td>{{ box_numbers.get(item.id, '') or '-' }}</td>{% endif %}
                 <td>{{ item.material.code if item.material else '-' }}</td>
-                <td class="text-left">{{ item.equipment_name or (item.material.name if item.material else '-') }}</td>
+                <td class="text-left">{{ item.equipment_name or (item.material.name if item.material else '-') }}
+                    {% if order.business_type == '销售出库' %}
+                    {% set src = item.source_sales_order_item %}
+                    {% set sale = src.sales_order if src else none %}
+                    <div>合同：{{ item.contract_no or (src.contract_no if src) or (sale.contract_no if sale) or order.contract_no or '未关联' }}</div>
+                    <div>项目：{{ item.project_name or (src.project_name if src) or (sale.project_name if sale) or (sale.project_no if sale) or order.project_name or '未登记' }}</div>
+                    {% endif %}
+                </td>
                 <td>{{ item.equipment_spec or ((item.material.spec or '-') if item.material else '-') }}</td>
                 <td>{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                 <td>{{ (item.quantity)|quantity }}</td>

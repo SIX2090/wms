@@ -127,6 +127,13 @@
                 {% if can_manage_subcontract %}
                 <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="d-inline" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
                     {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
+                    {% for mid, product, gap in shortages %}
+                    <div class="mb-2">
+                        <label for="short_{{ mid }}">{{ product.code }} {{ product.name }} 少收 {{ gap }}，处理原因</label>
+                        <input type="hidden" name="gap_{{ mid }}" value="{{ gap }}">
+                        <input class="form-control form-control-sm" id="short_{{ mid }}" name="short_{{ mid }}" maxlength="180" required>
+                    </div>
+                    {% endfor %}
                     <button type="submit" class="btn-order btn-order-primary btn-order-sm">
                         <i class="bi bi-check2-circle"></i> 完结
                     </button>
@@ -182,6 +189,14 @@
         </div>
     </div>
 
+    {% if short_history %}
+    <section class="alert alert-secondary">
+        <strong>历次少收完结记录（不增加实收）</strong>
+        {% for row in short_history %}
+        <div>{{ row.created_at }} · 经办人编号 {{ row.operator_id }} · {{ row.remark }}</div>
+        {% endfor %}
+    </section>
+    {% endif %}
     <!-- 产品明细 -->
     <div class="order-table-container">
         <div class="order-toolbar">

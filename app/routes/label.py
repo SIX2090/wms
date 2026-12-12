@@ -19,6 +19,21 @@ from flask_login import login_required
 from utils import format_quantity, print_token_or_login_required
 
 
+def label_copy_rows(materials, ids, raw):
+    """按请求中的物料顺序展开，不以库存数量推断标签数。"""
+    unique = list(dict.fromkeys(ids))
+    by_id = {m.id: m for m in materials}
+    if not unique or len(unique) > 500 or len(by_id) != len(unique):
+        raise ValueError('请重新选择1至500个有效物料')
+    values = raw.split(',') if raw is not None else ['1'] * len(unique)
+    if len(values) != len(unique) or any(not v.isascii() or not v.isdecimal() or len(v) > 3 for v in values):
+        raise ValueError('请按物料逐项填写0至500的整数张数')
+    counts = [int(v) for v in values]
+    if not 1 <= sum(counts) <= 500:
+        raise ValueError('每批标签总数须为1至500张')
+    return [by_id[key] for key, count in zip(unique, counts) for _ in range(count)]
+
+
 # no-test:reason=路由注册辅助函数，能力由 print_batch_labels 路由测试覆盖
 def register_label_routes(app):
     @app.route('/label/batch_print')
@@ -26,7 +41,9 @@ def register_label_routes(app):
     def print_batch_labels():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import Material
+        from app import Material, price_dimension_enabled
+        from flask_login import current_user
+        show_price = current_user.is_authenticated and price_dimension_enabled()
         from services.material_label import material_label_qr
         ids = request.args.get('ids', '').split(',')
         ids = [int(i) for i in ids if i.strip().isdigit()]
@@ -53,7 +70,7 @@ def register_label_routes(app):
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
                 'stock': format_quantity(m.stock or 0),
-                'price': str(m.price) if m.price is not None else '',
+                'price': str(m.price) if show_price and m.price is not None else '',
                 'barcode': m.code or '',
                 'date': datetime.now().strftime('%Y-%m-%d'),
                 'supplier_name': m.supplier.name if m.supplier else ''
@@ -107,6 +124,14 @@ def register_label_routes(app):
                                            joinedload(Material.supplier)).filter(Material.id.in_(ids)).all()
         if len(materials) != len(set(ids)):
             return jsonify(status='error', msg='部分所选物料不存在，请重新选择后打印'), 404
+        from app import price_dimension_enabled
+        show_price = current_user.is_authenticated and price_dimension_enabled()
+        try:
+            if not current_user.is_authenticated and request.args.get('copies') is not None:
+                return jsonify(status='error', msg='设置标签份数需登录'), 403
+            materials = label_copy_rows(materials, ids, request.args.get('copies'))
+        except ValueError as exc:
+            return jsonify(status='error', msg=str(exc)), 400
         today = datetime.now().strftime('%Y-%m-%d')
         rows = [dict(code=m.code or '', barcode=m.code or '', brand=m.brand or '',
                      name=m.name or '', spec=m.spec or '',
@@ -115,7 +140,7 @@ def register_label_routes(app):
                      category_name=m.category.name if m.category else '',
                      supplier_name=m.supplier.name if m.supplier else '',
                      date=today,
-                     price=str(m.price) if m.price is not None else '', stock=format_quantity(m.stock or 0))
+                     price=str(m.price) if show_price and m.price is not None else '', stock=format_quantity(m.stock or 0))
                 for m in materials]
         try:
             if not path:
@@ -140,6 +165,7 @@ def register_label_routes(app):
         from flask import abort, send_file
         from sqlalchemy.orm import joinedload
         from app import Material
+        from flask_login import current_user
         from doc_print_excel import render_label_excel_print
         ids = request.args.get('ids', '').split(',')
         ids = [int(i) for i in ids if i.strip().isdigit()]
@@ -149,6 +175,12 @@ def register_label_routes(app):
             joinedload(Material.supplier)
         ).filter(Material.id.in_(ids)).all() if ids else []
 
+        try:
+            if not current_user.is_authenticated and request.args.get('copies') is not None:
+                return jsonify(status='error', msg='设置标签份数需登录'), 403
+            materials = label_copy_rows(materials, ids, request.args.get('copies'))
+        except ValueError as exc:
+            return jsonify(status='error', msg=str(exc)), 400
         today = datetime.now().strftime('%Y-%m-%d')
         rows = []
         for m in materials:
@@ -162,11 +194,10 @@ def register_label_routes(app):
                 'category_name': m.category.name if m.category else '',
                 'supplier_name': m.supplier.name if m.supplier else '',
                 'stock': format_quantity(m.stock or 0),
-                'price': str(m.price) if m.price is not None else '',
+                'price': str(m.price) if show_price and m.price is not None else '',
                 'barcode': m.code or '',
                 'date': today,
             })
-        from flask_login import current_user
         req_template_id = request.args.get('template_id', type=int) if current_user.is_authenticated else None
         result = render_label_excel_print(
             'material_label', rows,

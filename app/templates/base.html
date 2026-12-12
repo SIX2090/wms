@@ -541,6 +541,9 @@
                             <div class="flyout-col-title">报表</div>
                             <a class="flyout-link" href="/supplier"><i class="bi bi-building"></i> 供应商管理</a>
                             <a class="flyout-link" href="/purchase_report"><i class="bi bi-clipboard-data"></i> 采购报表</a>
+                            {% if current_user.role in ['admin', 'production', 'purchase'] %}
+                            <a class="flyout-link" href="/purchase_order/followup"><i class="bi bi-calendar-check"></i> 工单采购追料</a>
+                            {% endif %}
                             <a class="flyout-link" href="/report/view/purchase_order_execution"><i class="bi bi-bag-check"></i> 采购订单执行明细表</a>
                             {% if price_dimension_enabled %}
                             <a class="flyout-link" href="/report/view/purchase_price_analysis"><i class="bi bi-currency-yen"></i> 采购价格分析表</a>

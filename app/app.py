@@ -31331,6 +31331,7 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     if raw_return_direction not in ('all', 'purchase', 'sales'):
         raw_return_direction = 'all'
     return {
+        'purchase_scope': request.args.get('purchase_scope', '') if report_type == 'purchase_order_execution' else '',
         **(turnover_filters(request.args) if report_type == 'inventory_turnover' else {}),
         **({'category_id': parse_report_category(request.args)} if report_type in ('inventory', 'inventory_aging') else {}),
         'start_month': (request.args.get('start_month') or '').strip(),
@@ -31907,6 +31908,11 @@ def _purchase_order_execution_columns():
         {'field': 'amount', 'title': '采购金额', 'type': 'money'},
         {'field': 'received_amount', 'title': '已入库金额', 'type': 'money'},
         {'field': 'remaining_amount', 'title': '未入库金额', 'type': 'money'},
+        {'field': 'original_due', 'title': '原交期'},
+        {'field': 'confirmed_remaining', 'title': '已确认待到'},
+        {'field': 'confirmed_due', 'title': '承诺日'},
+        {'field': 'unconfirmed_remaining', 'title': '未确认'},
+        {'field': 'overdue_quantity', 'title': '逾期数量'},
         {'field': 'expected_date', 'title': '预计到货'},
         {'field': 'overdue_days', 'title': '逾期天数'},
         {'field': 'status', 'title': '状态', 'type': 'status'},
@@ -33365,6 +33371,14 @@ def _purchase_order_item_query(filters):
     # 之外，采购执行/供应商汇总/物料汇总/价格分析四张报表恒为「当前条件下
     # 没有数据」。与仓库内其余报表一致改为 名称 OR 编码 双匹配（R6 同根因
     # 收敛；同型修复见 BUG-2026-08-17-002 / BUG-2026-08-18-004）。
+    if filters.get('purchase_scope') in ('expected', 'unknown'):
+        # 按计划到仓选来源行；实收跨仓合并一次，避免在另一仓收货后仍催整单。
+        query = query.filter(PurchaseOrder.status.notin_(('draft', 'closed', 'completed', 'cancelled')))
+        if filters.get('purchase_scope') == 'unknown':
+            return query.filter(PurchaseOrderItem.confirmed_warehouse_id.is_(None)) if filters.get('all_warehouses') else query.filter(db.false())
+        if not filters.get('all_warehouses'):
+            return query.filter(PurchaseOrderItem.confirmed_warehouse_id == filters.get('warehouse_id'))
+        return query.filter(PurchaseOrderItem.confirmed_warehouse_id.isnot(None))
     if filters.get('warehouse') and not filters.get('all_warehouses'):
         match_clause = _document_warehouse_scope(InOrder, filters)
         query = query.outerjoin(
@@ -33541,7 +33555,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         func.round(func.sum(receipts.c.terminated_quantity), 2).label('terminated_quantity'),
         func.round(func.sum(receipts.c.replacement_quantity), 2).label('replacement_quantity'),
     )
-    if filters is not None and not filters.get('all_warehouses'):
+    if filters is not None and not filters.get('all_warehouses') and filters.get('purchase_scope') not in ('expected', 'unknown'):
         query = query.where(_document_warehouse_scope(receipts.c, filters))
     return query.group_by(receipts.c.item_id).subquery()
 
@@ -33560,12 +33574,23 @@ def _purchase_execution_row(item, today_value, completed_quantity, returned_quan
     returned_qty = _safe_float(returned_quantity)
     remaining_qty = 0 if order.status == 'closed' else max(
         round_to_2_decimals(order_qty - received_qty - _safe_float(terminated_quantity)), 0)
-    expected_date = getattr(item, 'confirmed_receipt_date', None) or order.expected_date
+    from services.purchase_fulfillment import remaining_confirmed_receipt
+    confirmed_due = getattr(item, 'confirmed_receipt_date', None)
+    confirmed = remaining_confirmed_receipt(item, received_qty, remaining_qty) if confirmed_due else 0
+    unconfirmed = round_to_2_decimals(remaining_qty - confirmed)
+    dates = [(confirmed_due, confirmed), (order.expected_date, unconfirmed)]
+    pending = [(due, qty) for due, qty in dates if due and qty > STOCK_COMPARE_EPSILON]
+    expected_date = min((d for d, _ in pending), default=confirmed_due or order.expected_date)
     price = _safe_float(item.price)
-    overdue_days = 0
-    if expected_date and remaining_qty > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed') and expected_date < today_value:
-        overdue_days = (today_value - expected_date).days
+    active = order.status not in ('completed', 'closed', 'cancelled')
+    overdue = [(d, q) for d, q in pending if active and d < today_value]
+    overdue_days = max(((today_value - d).days for d, _ in overdue), default=0)
     return {
+        'original_due': order.expected_date.isoformat() if order.expected_date else '',
+        'confirmed_due': confirmed_due.isoformat() if confirmed_due else '',
+        'confirmed_remaining': confirmed,
+        'unconfirmed_remaining': unconfirmed,
+        'overdue_quantity': round_to_2_decimals(sum(q for _, q in overdue)),
         'date': order.date.isoformat() if order.date else '',
         'order_no': order.order_no or '',
         'order_url': _report_detail_url('purchase_order_detail', order.id),
@@ -36243,7 +36268,15 @@ def _sql_paged_purchase_execution_report(filters):
             'amount': sum(_safe_float(a) for _, _, _, a in unit_rows),
         }, unit_totals)
     today_value = date.today()
-    expected_date = func.coalesce(PurchaseOrderItem.confirmed_receipt_date, PurchaseOrder.expected_date)
+    promise = PurchaseOrderItem.confirmed_receipt_date
+    original = PurchaseOrder.expected_date
+    used = func.max(0, received_quantity - func.coalesce(PurchaseOrderItem.confirmed_receipt_base_qty, 0))
+    confirmed = func.max(0, func.coalesce(PurchaseOrderItem.confirmed_receipt_quantity, 0) - used)
+    expected_date = case(
+        (db.or_(promise.is_(None), confirmed <= STOCK_COMPARE_EPSILON), original),
+        (db.and_(confirmed < remaining_quantity - STOCK_COMPARE_EPSILON, original < promise), original),
+        else_=promise,
+    )
     overdue_days_expr = case(
         (db.and_(
             expected_date.isnot(None),
@@ -41276,7 +41309,7 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
             if quantity - remaining_by_id[item_id] > STOCK_COMPARE_EPSILON:
                 return None, 'over_quantity'
     remaining_items = [item for item in order.items if item.id in selected_qty_by_item_id]
-    outbound = OutOrder(order_no=generate_order_no('OU'), date=order.date, customer=order.customer.name if order.customer else '', business_type='销售出库', warehouse=order.warehouse, purpose=f'来源销售订单 {order.order_no}', source_sales_order_id=order.id, remark=order.remark, status='pending', operator_id=current_user.id)
+    outbound = OutOrder(order_no=generate_order_no('OU'), date=date.today(), customer=order.customer.name if order.customer else '', business_type='销售出库', warehouse=order.warehouse, purpose=f'来源销售订单 {order.order_no}', source_sales_order_id=order.id, remark=order.remark, status='pending', operator_id=current_user.id)
     db.session.add(outbound)
     db.session.flush()
     for item in remaining_items:

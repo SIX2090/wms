@@ -210,6 +210,7 @@ def run_mrp_calculation(
         src_entry = {
             'source_type': dem.get('source_type') or 'manual',
             'source_id': dem.get('source_id'),
+            'sales_line_id': dem.get('sales_line_id'),
             'source_no': dem.get('source_no') or '',
             'qty': _round(qty, 4),
             'required_date': req_date.isoformat() if req_date is not None else None,
@@ -252,6 +253,9 @@ def run_mrp_calculation(
             assigned = allocate_purchase_supply(dated_demands, {mid: available}, eligible_plans, today=ref_today)
             in_transit = _round(in_transit + sum(row['arrival_quantity'] for row in assigned), 4)
             net_req = _round(max(0.0, gross + allocated + safety - on_hand_raw - in_transit), 4)
+            # 其他订单占用只能减少本行可用量，不能把其他订单缺口变成本行的加产量。
+            if all(src.get('sales_line_id') for src in b['sources']):
+                net_req = min(net_req, gross)
             assigned_shortage = sum(row['shortage'] for row in assigned)
             # Preserve deficits from allocation, safety stock and negative balance.
             # Attribute the balance once, to the first dated requirement.
@@ -368,13 +372,15 @@ def run_mrp_calculation(
     }
 
 
-def allocate_mrp_work_order_push(source_json, already_pushed, quantity, default_bom_id):
+def allocate_mrp_work_order_push(source_json, already_pushed, quantity, default_bom_id, *, by_sales_line=False):
     """Apply partial pushes to the saved net requirements in their dated order."""
     try:
         sources = json.loads(source_json or '[]')
     except (TypeError, ValueError):
         sources = []
     if not isinstance(sources, list) or not any('net_qty' in row for row in sources if isinstance(row, dict)):
+        if by_sales_line:
+            raise ValueError('旧算料批次缺少来源分配，请重新算料后下推')
         return [(default_bom_id, quantity)]
     sorted_sources = sorted(
         (row for row in sources if isinstance(row, dict) and _num(row.get('net_qty')) > _QTY_EPS),
@@ -388,7 +394,14 @@ def allocate_mrp_work_order_push(source_json, already_pushed, quantity, default_
         to_push = _round(min(quantity, available - consumed), 4)
         if to_push > _QTY_EPS:
             bom_id = source.get('bom_id') or default_bom_id
-            by_bom[bom_id] = _round(by_bom.get(bom_id, 0) + to_push, 4)
+            key = bom_id
+            if by_sales_line:
+                sales = source.get('source_type') == 'sales_order'
+                if sales and (not source.get('sales_line_id') or not source.get('source_id')):
+                    raise ValueError('旧批次缺少来源销售行，请重新算料后下推')
+                key = (bom_id, source.get('source_id') if sales else None,
+                       source.get('sales_line_id') if sales else None)
+            by_bom[key] = _round(by_bom.get(key, 0) + to_push, 4)
             quantity = _round(quantity - to_push, 4)
         if quantity <= _QTY_EPS:
             break

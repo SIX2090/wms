@@ -1,0 +1,130 @@
+"""非标订单的来源、交期、打印和委外短收回归。"""
+from datetime import date, timedelta
+import json
+from types import SimpleNamespace
+
+import pytest
+from bs4 import BeautifulSoup
+
+import app as w
+from routes.label import label_copy_rows
+from services.mrp_engine import allocate_mrp_work_order_push, run_mrp_calculation
+from tests.test_menu_document_regressions import menu_documents
+
+
+def test_label_copy_rows():
+    materials = [SimpleNamespace(id=n) for n in range(1, 11)]
+    ids = list(range(10, 0, -1))
+    counts = list(range(1, 20, 2))
+    labels = label_copy_rows(materials, ids, ','.join(map(str, counts)))
+    assert len(labels) == 100
+    assert [row.id for row in labels] == [key for key, count in zip(ids, counts) for _ in range(count)]
+    assert label_copy_rows(materials, ids, '0,0,0,0,0,0,0,3,0,0') == [materials[2]] * 3
+    for invalid in ['-1', '1', '0,0,0,0,0,0,0,0,0,0', '500,1,0,0,0,0,0,0,0,0']:
+        with pytest.raises(ValueError):
+            label_copy_rows(materials, ids, invalid)
+
+
+def test_mrp_splits_same_bom_by_order_line_and_rejects_ambiguous_snapshot():
+    sources = [dict(bom_id=8, sales_line_id=i, source_type='sales_order', source_id=11,
+                    required_date='2026-12-18', net_qty=5) for i in (51, 52)]
+    assert allocate_mrp_work_order_push(json.dumps(sources), 3, 6, 8, by_sales_line=True) == [
+        ((8, 11, 51), 2), ((8, 11, 52), 4)]
+    del sources[0]['sales_line_id']
+    with pytest.raises(ValueError, match='重新算料'):
+        allocate_mrp_work_order_push(json.dumps(sources), 0, 3, 8, by_sales_line=True)
+
+
+def test_mrp_allocation_does_not_add_another_orders_deficit_to_this_line():
+    demand = dict(source_type='sales_order', source_id=11, sales_line_id=51, material_id=2,
+                  required_date=date(2026, 12, 18), quantity=4)
+    result = run_mrp_calculation([demand], {}, {2: dict(code='FG', name='成品')}, {},
+                                 allocation_map={2: 10}, today=date(2026, 12, 12))
+    assert result['items'][0]['net_requirement'] == 4
+    assert result['items'][0]['source_breakdown'][0]['sales_line_id'] == 51
+
+
+def test_partial_commitment_shows_unpromised_overdue_quantity(menu_documents):
+    _, ids = menu_documents
+    with w.app.app_context():
+        line = w.PurchaseOrderItem(material_id=ids['material'], quantity=100, confirmed_receipt_quantity=8,
+                                   confirmed_receipt_base_qty=80, confirmed_receipt_date=date(2026, 12, 13))
+        order = w.PurchaseOrder(order_no='FIT-DUE', supplier_id=w.Supplier.query.first().id,
+                                date=date(2026, 12, 3), expected_date=date(2026, 12, 10), status='partial')
+        order.items.append(line)
+        w.db.session.add(order)
+        w.db.session.flush()
+        row = w._purchase_execution_row(line, date(2026, 12, 12), 80)
+        assert (row['remaining_quantity'], row['confirmed_remaining'], row['unconfirmed_remaining']) == (20, 8, 12)
+        assert (row['overdue_quantity'], row['overdue_days']) == (12, 2)
+        later = w._purchase_execution_row(line, date(2026, 12, 14), 84)
+        assert (later['confirmed_remaining'], later['overdue_quantity']) == (4, 16)
+        w.db.session.rollback()
+
+
+def test_pending_arrival_scope_includes_first_delivery_before_receipt(menu_documents):
+    client, ids = menu_documents
+    with w.app.app_context():
+        order = w.PurchaseOrder(order_no='FIT-PO', supplier_id=w.Supplier.query.first().id, date=date.today(),
+                                status='pending', expected_date=date.today() + timedelta(days=2))
+        order.items.append(w.PurchaseOrderItem(material_id=ids['material'], quantity=9, confirmed_receipt_quantity=5,
+                                               confirmed_warehouse_id=ids['warehouses'][0],
+                                               confirmed_receipt_date=date.today() + timedelta(days=1)))
+        w.db.session.add(order)
+        w.db.session.commit()
+    page = client('purchase')
+    uri = '/report/api/purchase_order_execution?warehouse_id='
+    a, b = map(str, ids['warehouses'])
+    assert page.get(uri + a).get_json()['total'] == 0
+    assert page.get(uri + b + '&purchase_scope=expected').get_json()['total'] == 0
+    items = page.get(uri + a + '&purchase_scope=expected').get_json()['data']
+    assert [(row['order_no'], row['remaining_quantity']) for row in items] == [('FIT-PO', 9)]
+
+
+def test_batch_print_in_order_retains_each_unique_doc_and_forbids_missing(menu_documents):
+    clients, ids = menu_documents
+    page = clients('warehouse')
+    one, two = ids['in_order']['采购入库']
+    uri = '/in_order/batch_print'
+    payload = page.post(uri, json={'ids': [two, one, two]}).get_json()
+    assert payload['count'] == 2 and payload['redirect'] is None
+    assert [doc['id'] for doc in payload['documents']] == [two, one]
+    assert all(page.get(doc['url']).status_code == 200 for doc in payload['documents'])
+    assert page.post(uri, json={'ids': [one, 999999]}).status_code == 400
+    assert clients('viewer').post(uri, json={'ids': [one]}).status_code == 403
+
+
+def test_order_search_by_spec_and_export_with_warehouse(menu_documents):
+    clients, ids = menu_documents
+    with w.app.app_context():
+        w.db.session.get(w.Material, ids['material']).spec = '精密型-02'
+        w.db.session.commit()
+    page = clients('sales')
+    url = '/sales?search=精密型-02&customer_id=' + str(ids['customer']) + '&warehouse_id='
+    a, b = map(str, ids['warehouses'])
+    doc = BeautifulSoup(page.get(url + a).data, 'html.parser')
+    assert 'MENU-SALES' in doc.select_one('#salesOrderTable').get_text()
+    assert 'MENU-SALES' not in page.get(url + b).get_data(as_text=True)
+    export = doc.select_one('#salesListExport')['href']
+    assert 'warehouse_id=' + a in export and page.get(export).data.startswith(b'PK')
+    assert page.get('/sales/export?warehouse_id=999999').status_code == 400
+
+
+def test_short_close_is_per_product_and_records_actor(menu_documents):
+    clients, ids = menu_documents
+    with w.app.app_context():
+        order = w.SubcontractOrder(order_no='FIT-SC', supplier_id=w.Supplier.query.first().id,
+                                   warehouse='菜单甲仓', status='processing')
+        order.items.append(w.SubcontractItem(material_id=ids['material'], quantity=2))
+        w.db.session.add(order)
+        w.db.session.flush()
+        key = order.id
+        w.db.session.commit()
+    page = clients('production')
+    uri = f'/subcontract/{key}/complete'
+    assert page.post(uri, json={}).status_code == 400
+    assert page.post(uri, json={f"short_{ids['material']}": '取消尾数'}).status_code == 200
+    with w.app.app_context():
+        note = w.SubcontractProgress.query.filter_by(subcontract_order_id=key, process_type='short_close').one()
+        assert note.quantity == 2 and note.operator_id == ids['users']['production']
+        assert '取消尾数' in note.remark

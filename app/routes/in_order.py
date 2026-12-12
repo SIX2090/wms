@@ -4502,7 +4502,10 @@ def register_in_order_routes(app):
         from app import api_error
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
-        ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
+        if not isinstance(ids, list) or any(not str(i).isascii() or not str(i).isdigit()
+                                            or len(str(i)) > 18 for i in ids):
+            return api_error('入库单编号无效，请重新选择')
+        ids = list(dict.fromkeys(int(i) for i in ids))
         # BUG-2026-09-23-004（A-4/A-5）：本接口此前对「空选」「未找到」返回裸 jsonify
         # （HTTP 200），而同族的 batch_complete / batch_delete 走 api_error（HTTP 400）。
         # 同一类前置校验出现两种契约：前端 batchInOrderAction 恰好只看 body 不看状态码，
@@ -4516,6 +4519,12 @@ def register_in_order_routes(app):
         orders = InOrder.query.filter(InOrder.id.in_(ids)).all()
         if not orders:
             return api_error('未找到符合条件的入库单')
+        if len(orders) != len(ids):
+            return api_error('部分入库单已不存在，请刷新后重新选择')
+        by_id = {order.id: order for order in orders}
+        orders = [by_id[key] for key in ids]
+        documents = [{'id': order.id, 'number': order.order_no,
+                      'url': f'/in_order/{order.id}/print?format=html'} for order in orders]
         order_nos = ', '.join([o.order_no for o in orders[:5]])
         if len(orders) > 5:
             order_nos += f' 等 {len(orders)} 张'
@@ -4523,7 +4532,8 @@ def register_in_order_routes(app):
             'status': 'success',
             'msg': f'已选择 {len(orders)} 张入库单进行打印：{order_nos}',
             'count': len(orders),
-            'redirect': f'/in_order/{orders[0].id}/print'
+            'documents': documents,
+            'redirect': f'/in_order/{orders[0].id}/print' if len(orders) == 1 else None
         })
 
     @app.route('/in_order/batch_export', methods=['POST'])

@@ -51,6 +51,10 @@
 {% endblock %}
 
 {% block content %}
+{% if not order and can_edit_after_sale_out %}
+<div class="alert alert-info">手工售后出库会扣库存，但不抵扣退货待补数。客户退货需要补发时，请从
+<a href="/in_order?business_type=销售退货">销售退货入库单</a>选择原退货行生成补发单。</div>
+{% endif %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-box-arrow-up"></i> {{ page_title or '新增售后出库单' }}</h2>
     <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">

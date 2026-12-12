@@ -165,6 +165,16 @@
             {% endif %}
 
             {# BUG-2026-08-02-014：报表仓库必填下拉框；采购订单类 4 表与出库/领料明细表支持显式全部仓库 #}
+            {% if report_type == 'purchase_order_execution' %}
+            <div class="col-md-4">
+                <label class="form-label" for="purchase_scope">查收货还是催到货</label>
+                <select name="purchase_scope" id="purchase_scope" class="form-select">
+                    <option value="">按入库单归仓（分仓不含未首收订单）</option>
+                    <option value="expected">按预计到货仓催料（含未首收，汇总各仓实收）</option>
+                    <option value="unknown">未定到货仓（请选择全部仓库）</option>
+                </select>
+            </div>
+            {% endif %}
             {% set is_purchase_order_report = report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
             {% set is_purchase_in_detail = report_type == 'purchase_in_detail' %}
             {% set is_all_warehouse_default = report_type in ('purchase_in_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance', 'return_quality_analysis') %}

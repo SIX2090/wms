@@ -100,7 +100,7 @@
                 <td class="text-right">{{ "%.2f"|format(order.total_amount or 0) }}</td>
                 <td></td>
                 {% else %}
-                <td colspan="5" style="text-align: right;">数量合计：</td>
+                <td colspan="5" style="text-align: right;">整单数量合计：</td>
                 <td>{{ (order.items|sum(attribute='quantity', start=0))|quantity }}</td>
                 <td class="price-col-hidden"></td>
                 <td class="price-col-hidden"></td>
