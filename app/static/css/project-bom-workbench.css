@@ -698,8 +698,8 @@ dialog .notice {
   justify-content: space-between;
   font-size: 0.95em;
 }
-[hidden] {
-  display: none !important;
+body [hidden]:not(#paper) {
+  display: none;
 }
 @media (max-width: 1210px) {
   #tools {
@@ -727,15 +727,15 @@ dialog .notice {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  body > *:not(#paper) {
-    display: none !important;
+  body:has(#paper) > :not(#paper) {
+    display: none;
   }
   #paper {
     display: block;
   }
   .sheet {
     break-after: page;
-    margin: 0 !important;
+    margin: 0;
   }
   .sheet:last-child {
     break-after: auto;
