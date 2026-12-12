@@ -69,8 +69,8 @@
   const unused = (r) => !r.code && !r.qty && !r.note && !r.pos && !r.arg && r.mode === '待核对';
   const allM = [...M.values()],
     cabinets = [''];
-  function blank(page = 1, cab = cabinets[0]) {
-    return { id: uid(), page, cab, code: '', qty: '', mode: '待核对', arg: '', note: '', pos: '', ack: false };
+  function blank(cab = cabinets[0]) {
+    return { id: uid(), cab, code: '', qty: '', mode: '待核对', arg: '', note: '', pos: '', ack: false };
   }
   const G = WMS.DocumentGrid;
   let state,
@@ -92,7 +92,6 @@
     searchAll = false,
     quick = '',
     tab = 0,
-    pg = 0,
     cab = '',
     lastPlace,
     full = false,
@@ -137,9 +136,7 @@
       .filter((r) => !note || !unused(r))
       .map((r) => ({ ...r, unit: r.unit ?? M.get(r.code)?.unit ?? '' }));
     const focus = tab === 0 ? cur : ui.cur;
-    const cursor = focus
-      ? { id: focus.id, k: focus.k, page: tab ? lastPlace?.pg || 0 : pg, cab: tab ? lastPlace?.cab || '' : cab }
-      : null;
+    const cursor = focus ? { id: focus.id, k: focus.k, cab: tab ? lastPlace?.cab || '' : cab } : null;
     return { revision_id: init.revision, token: init.token, rows, scope: state.scope, note, cursor };
   }
   function syncError(err) {
@@ -239,7 +236,6 @@
     if (!a.length) return;
     b.push(snapshot());
     Object.assign(state, a.pop());
-    if (pg && !papers().includes(pg)) pg = 0;
     if (cab && !cap().includes(cab)) cab = '';
     chosen.clear();
     cur = null;
@@ -542,22 +538,22 @@
       let old = b.get(x.id);
       b.delete(x.id);
       let changes = old
-        ? ['code', 'unit', 'page', 'cab', 'pos', 'qty', 'mode', 'arg', 'note']
+        ? ['code', 'unit', 'cab', 'pos', 'qty', 'mode', 'arg', 'note']
             .filter((k) => String(old[k]) !== String(x[k]))
             .map((k) => labels[k] + ' ' + (old[k] || '空') + ' → ' + (x[k] || '空'))
             .join('，')
         : '新增 ' + x.qty;
-      if (changes) res.push([x.code, M.get(x.code)?.name || '', x.page, x.cab, changes]);
+      if (changes) res.push([x.code, M.get(x.code)?.name || '', x.cab, changes]);
     }
-    for (const x of b.values()) res.push([x.code, M.get(x.code)?.name || '', x.page, x.cab, '移除 ' + x.qty]);
+    for (const x of b.values()) res.push([x.code, M.get(x.code)?.name || '', x.cab, '移除 ' + x.qty]);
     if (before.scope !== after.scope)
-      res.unshift(['全部', '', '', '', '预留范围由' + before.scope + '改为' + after.scope]);
+      res.unshift(['全部', '', '', '预留范围由' + before.scope + '改为' + after.scope]);
     if (
       !b.size &&
       after.rows.filter((r) => !unused(r)).length === before.rows.filter((r) => !unused(r)).length &&
       after.rows.filter((r) => !unused(r)).some((r, i) => original[i]?.id !== r.id)
     )
-      res.push(['顺序', '', '', '', '来源行顺序变更']);
+      res.push(['顺序', '', '', '来源行顺序变更']);
     return res;
   }
 
@@ -565,7 +561,6 @@
   const labels = {
     check: '选择',
     no: '行号',
-    page: '纸页',
     cab: '柜号',
     pos: '位置',
     code: '物料编码',
@@ -600,7 +595,6 @@
   const widths = {
     check: 38,
     no: 57,
-    page: 62,
     cab: 108,
     code: 101,
     name: 143,
@@ -619,8 +613,8 @@
     'qty add plan count net issued returned reserved can short applied transit stock ordered received over arg'.split(
       ' ',
     );
-  const mainKeys = 'check no page cab code name spec unit qty mode arg add plan note pos cat'.split(' ');
-  const editables = 'code qty page cab pos mode arg note'.split(' ');
+  const mainKeys = 'check no cab code name spec unit qty mode arg add plan note pos cat'.split(' ');
+  const editables = 'code qty cab pos mode arg note'.split(' ');
   const keys = [
     mainKeys,
     'check no code name spec unit count qty add plan',
@@ -638,11 +632,10 @@
     ['short', '有缺料'],
     ['remaining', '未领完'],
   ];
-  const cap = () => [...new Set(state.rows.map((r) => r.cab).filter(Boolean))],
-    papers = () => [...new Set(state.rows.map((r) => +r.page).filter(Boolean))].sort((a, b) => a - b);
+  const cap = () => [...new Set(state.rows.map((r) => r.cab).filter(Boolean))];
   function matched(x) {
     let s = search.trim().toLowerCase(),
-      fields = [x.no, x.page, x.cab, x.code, x.name, x.spec, x.pos, x.cat, x.note, x.unit].map((f) =>
+      fields = [x.no, x.cab, x.code, x.name, x.spec, x.pos, x.cat, x.note, x.unit].map((f) =>
         String(f ?? '').toLowerCase(),
       );
     if (s.startsWith('#')) return Number(s.slice(1)) === x.no;
@@ -699,7 +692,7 @@
             diff: '待核对',
           }));
     let visible = detailData.filter((d) => {
-      if (tab === 0 && ((pg && +d.page !== pg) || (cab && cab !== d.cab))) return false;
+      if (tab === 0 && cab && cab !== d.cab) return false;
       let a = tab === 0 ? baseCalc.totals.get(d.code) : d,
         exec = tab === 0 && a ? flow(a) : a;
       return (
@@ -734,7 +727,6 @@
     columns = (keys[tab] || []).filter((k) => tab !== 0 || !hidden.has(k));
   }
   function resetView(clear = true) {
-    pg = 0;
     cab = '';
     quick = '';
     colFilters = {};
@@ -750,12 +742,11 @@
   function switchTab(n) {
     if (!tab) {
       ui.cur = cur;
-      lastPlace = { pg, cab, cur };
+      lastPlace = { cab, cur };
     }
     tab = n;
     resetView();
     if (n === 0 && lastPlace) {
-      pg = lastPlace.pg;
       cab = lastPlace.cab;
       cur = lastPlace.cur;
     }
@@ -768,7 +759,6 @@
       state.versions.length ? 'V' + state.versions.length + ' · 工作草稿' : '首次建表 · 草稿',
       'gold',
     );
-    $('#sheetCount').textContent = papers().length + ' 页';
     $('#cabCount').textContent = cap().length + ' 个柜组';
     $('#tabs').innerHTML =
       tabs.map((v, i) => btn('tab:' + i, v, '', i === tab ? 'active' : '')).join('') +
@@ -831,16 +821,7 @@
     if (tab === 6) return;
     $('#views').innerHTML =
       (tab === 0
-        ? '<b>原纸</b><div class="pages">' +
-          [0, ...papers()]
-            .map((n) => btn('page:' + n, n || '全部', '', n === pg ? 'active' : 'flat', '原纸 ' + (n || '全部')))
-            .join('') +
-          '</div>' +
-          btn('newpage', '', 'plus', 'flat', '增加纸页') +
-          sep +
-          '<select id="cab" aria-label="筛选柜号">' +
-          options([['', '全部柜号'], ...cap()], cab) +
-          '</select>'
+        ? '<select id="cab" aria-label="筛选柜号">' + options([['', '全部柜号'], ...cap()], cab) + '</select>'
         : tab === 1
           ? '<strong>工程汇总 · 当前工作草稿</strong><span class="small">点击物料编码查看来源和预留计算</span>'
           : supplyBar() + '<span class="small">生效版，不含草稿更改</span>') +
@@ -1074,7 +1055,7 @@
           : '仅按生效版本核算 · 横线表示未核算');
   }
   function refreshEdit(oldCode, newCode, field) {
-    if (sorts.length || quick || Object.keys(colFilters).length || search || ['page', 'cab'].includes(field)) {
+    if (sorts.length || quick || Object.keys(colFilters).length || search || field === 'cab') {
       render();
       return;
     }
@@ -1215,7 +1196,7 @@
               throw Error('只读列不允许覆盖');
             continue;
           }
-          if (clear && ['page', 'mode'].includes(k)) continue;
+          if (clear && k === 'mode') continue;
           if (k === 'code' && r.code !== String(val) && val && !clear && !matrix) throw Error('请单独选择物料');
           if (k === 'arg' && ['—', '-'].includes(val)) val = '';
           updateField(r, k, val);
@@ -1256,7 +1237,7 @@
   function pasteDialog() {
     modal(
       '从 Excel / WPS 追加来源行',
-      '<p>每行粘贴三列或五列，不带表头。数量默认标记为待核对。</p><div class="box">物料编码　物料名称　规格型号　库存单位　原始用量<br>或　物料编码　库存单位　原始用量</div><textarea rows="7" id="pasteText" placeholder="物料编码&#9;只&#9;30"></textarea><p class="small">追加至全单末尾，使用当前行的纸页和柜号。单独粘贴数量请在表格目标格按 Ctrl+V。</p>',
+      '<p>每行粘贴三列或五列，不带表头。数量默认标记为待核对。</p><div class="box">物料编码　物料名称　规格型号　库存单位　原始用量<br>或　物料编码　库存单位　原始用量</div><textarea rows="7" id="pasteText" placeholder="物料编码&#9;只&#9;30"></textarea><p class="small">追加至全单末尾，沿用当前行的柜号。单独粘贴数量请在表格目标格按 Ctrl+V。</p>',
       '预览追加',
       () => {
         let a = parseRows($('#pasteText').value);
@@ -1302,27 +1283,20 @@
         if (type === 'update' && !old) throw Error('缺少有效的本单来源 ID，不能按编码覆盖');
         if (sourceId && seen.has(sourceId)) throw Error('文件中来源 ID 重复');
         if (sourceId) seen.add(sourceId);
-        let r = blank(pg || current?.page || 1, cab || current?.cab || cabinets[0]);
+        let r = blank(cab || current?.cab || cabinets[0]);
         if (o.cab === '') r.cab = '';
         if (old && type !== 'append') {
           r.id = old.id;
           changed++;
         } else added++;
         updateField(r, 'code', code);
-        for (let k of ['qty', 'mode', 'arg', 'page', 'cab', 'pos', 'note'])
+        for (let k of ['qty', 'mode', 'arg', 'cab', 'pos', 'note'])
           if (o[k] != null && String(o[k]) !== '') updateField(r, k, o[k]);
         if (!r.qty) throw Error('原始用量为空');
         if (['固定量', '百分比'].includes(r.mode) && !r.arg) throw Error('损耗参数缺失');
         if (counts.has(code)) dup++;
         counts.add(code);
-        r.ack = !!(
-          type !== 'append' &&
-          old &&
-          old.code === r.code &&
-          old.ack &&
-          old.cab === r.cab &&
-          old.page === r.page
-        );
+        r.ack = !!(type !== 'append' && old && old.code === r.code && old.ack && old.cab === r.cab);
         if (type === 'update') list[list.findIndex((x) => x.id === r.id)] = r;
         else list.push(r);
         incoming.push([i + start, code, m.name, r.qty, r.mode, r.arg, r.cab]);
@@ -1362,12 +1336,12 @@
         (errors.length
           ? table(['文件行', '编码', '异常原因'], errors)
           : '<p class="small">只改个人草稿，可撤销。新来源的重复编码与未明确的损耗须再次核对。</p>' +
-            table(['编码', '名称', '纸页', '柜号', '变化'], shift.slice(0, 2000))) +
+            table(['编码', '名称', '柜号', '变化'], shift.slice(0, 2000))) +
         (del.length
           ? '<h3 class="bad">将移除的原始行</h3>' +
             table(
-              ['纸页', '柜号', '编码', '原数'],
-              del.map((r) => [r.page, r.cab, r.code, r.qty]),
+              ['柜号', '编码', '原数'],
+              del.map((r) => [r.cab, r.code, r.qty]),
             )
           : ''),
       errors.length ? '下载错误清单' : '确认写入草稿',
@@ -1388,7 +1362,6 @@
   }
   const xfields = [
     'id',
-    'page',
     'cab',
     'pos',
     'code',
@@ -1591,11 +1564,6 @@
   }
   function updateField(r, k, val) {
     const v = String(val ?? '').trim();
-    if (k === 'page') {
-      if (!/^\d{1,4}$/.test(v) || +v < 1) throw Error('纸页应为 1 至 9999');
-      r.page = +v;
-      return;
-    }
     if (k === 'code') {
       let candidates = allM.filter((m) => (m.name + ' ' + m.spec).toLowerCase().includes(v.toLowerCase()));
       let m = M.get(v) || (candidates.length === 1 ? candidates[0] : null);
@@ -1613,7 +1581,6 @@
     }
     if (k === 'mode') {
       if (v === '历史汇总' && r.id.startsWith('legacy-')) {
-        r.page = null;
         r.mode = v;
         return;
       }
@@ -1680,8 +1647,8 @@
         let body =
           '<p>同一物料可以分柜使用，请先核对来源。</p>' +
           table(
-            ['原序', '原纸', '柜号', '原数', '备注'],
-            others.map((o) => [calc.details.get(o.id).no, o.page, o.cab, o.qty, o.note]),
+            ['原序', '柜号', '原数', '备注'],
+            others.map((o) => [calc.details.get(o.id).no, o.cab, o.qty, o.note]),
           ) +
           '<label>原行<select id="dupRow">' +
           options(others.map((x) => [x.id, '第 ' + calc.details.get(x.id).no + ' 行 · ' + x.cab])) +
@@ -1750,7 +1717,7 @@
     if (sorts.length || quick || Object.keys(colFilters).length) throw Error('先重置视图，避免将新行插到隐藏位置');
     let src = row(id) || state.rows.at(-1),
       idx = src ? state.rows.indexOf(src) + (where === 'above' ? 0 : 1) : 0;
-    let add = Array.from({ length: n }, () => blank(pg || src?.page || 1, cab || src?.cab || cabinets[0]));
+    let add = Array.from({ length: n }, () => blank(cab || src?.cab || cabinets[0]));
     chosen.clear();
     change(() => state.rows.splice(idx, 0, ...add));
     focusCell(add[0].id, 'code');
@@ -1778,8 +1745,8 @@
     modal(
       '从草稿移除 ' + ls.length + ' 行',
       table(
-        ['原序', '纸页', '编码', '名称', '数量'],
-        ls.map((d) => [d.no, d.page, d.code, d.name, d.qty]),
+        ['原序', '编码', '名称', '数量'],
+        ls.map((d) => [d.no, d.code, d.name, d.qty]),
       ) + '<p class="small">只移除上列明细，可以撤销。不会改动生效版本。</p>',
       '确认移除',
       () => {
@@ -1802,7 +1769,6 @@
       throw Error('请清除筛选排序并确保不超过 2000 行');
     let ls = t.map((d) => ({
       ...row(d.id),
-      page: d.page || 1,
       mode: d.mode === '历史汇总' ? '待核对' : d.mode,
       id: uid(),
       ack: false,
@@ -1814,8 +1780,7 @@
     toast('已复制为新来源，确认无误后可在“编辑”中核对重复');
   }
   function moveLine(delta) {
-    if (pg || cab || quick || sorts.length || Object.keys(colFilters).length)
-      throw Error('重置视图后才能移动原始行');
+    if (cab || quick || sorts.length || Object.keys(colFilters).length) throw Error('重置视图后才能移动原始行');
     let i = state.rows.indexOf(activeOnly());
     if (i < 0 || !state.rows[i + delta]) return;
     change(() => state.rows.splice(i + delta, 0, state.rows.splice(i, 1)[0]));
@@ -1834,7 +1799,6 @@
       ['mode', '损耗方式'],
       ['cab', '柜号'],
       ['pos', '使用位置'],
-      ['page', '纸页'],
       ['note', '备注'],
       ['blank', '清除备注'],
     ];
@@ -1933,11 +1897,6 @@
       ]) +
       '</select><select id="pc">' +
       options([['', '全部柜号'], ...[...new Set((ver || state).rows.map((r) => r.cab).filter(Boolean))]]) +
-      '</select><select id="pp">' +
-      options([
-        ['', '全部纸页'],
-        ...[...new Set((ver || state).rows.map((r) => r.page))].sort((a, b) => a - b).map((p) => [p, '原纸 ' + p]),
-      ]) +
       '</select><select id="por">' +
       options(
         [
@@ -2010,15 +1969,12 @@
       let k = $('#pk').value,
         raw = ['plan', 'raw'].includes(k),
         r = $('#pr'),
-        sel = $('#pc'),
-        pp = $('#pp');
+        sel = $('#pc');
       r.disabled = !!ver || !['current', 'raw', 'plan'].includes(k);
       if (r.disabled) r.value = 'all';
       sel.disabled = !raw && k !== 'cab';
-      pp.disabled = !raw;
       if (sel.disabled) sel.value = '';
-      if (pp.disabled) pp.value = '';
-      let items = outputData(k, r.value, ver, sel.value, pp.value),
+      let items = outputData(k, r.value, ver, sel.value),
         head = items.shift(),
         wrap = $('#printView');
       if ($('#printCols').dataset.kind !== k) {
@@ -2046,9 +2002,7 @@
       let wide = $('#por').value === 'wide',
         mar = +$('#margin').value;
       const title = Object.fromEntries(printKinds)[k] + (k === 'current' ? ' · ' + tabs[tab] : '');
-      let scope = [r.selectedOptions[0].text, sel.value, pp.value ? '原纸第 ' + pp.value + ' 页' : '']
-        .filter(Boolean)
-        .join(' / ');
+      let scope = [r.selectedOptions[0].text, sel.value].filter(Boolean).join(' / ');
       let badge = ver
         ? 'V' + (verIndex + 1) + (ver === latest() ? ' 生效版' : ' 历史版本')
         : k === 'short' || (k === 'current' && tab >= 2)
@@ -2100,7 +2054,7 @@
                   ? 'width:' + $('#specwidth').value + '%'
                   : head[i] === '物料名称'
                     ? 'width:11%'
-                    : ['行号', '纸页', '单位'].includes(head[i])
+                    : ['行号', '单位'].includes(head[i])
                       ? 'width:4.8%'
                       : '') +
                 '">' +
@@ -2138,7 +2092,7 @@
           addRow(sheet, tr);
           if (over(sheet)) {
             wrap.innerHTML = '';
-            $('#pnote').textContent = '单行超出纸张，请减小字号或减少列';
+            $('#pnote').textContent = '单行内容超出打印范围，请减小字号或减少列';
             return;
           }
         }
@@ -2169,21 +2123,21 @@
   function help() {
     modal(
       '工程 BOM · 操作说明',
-      '<div class="box">按纸页、柜号录入原始用量。预留损耗后生成计划量，核对变更并确认新版后，计划量才用于请购和领料。</div>' +
+      '<div class="box">在同一张清单中逐行录入原始用量。预留损耗后生成计划量，核对变更并确认新版后，计划量才用于请购和领料。</div>' +
         table(
           ['操作', '方法'],
           [
-            ['连续录入', '点物料编码，输入编码、名称或规格选料。回车录数量，再回车续行。点原纸旁的 + 新增纸页。'],
+            ['连续录入', '点物料编码，输入编码、名称或规格选料。回车录数量，再回车续行。'],
             [
               '选区编辑',
               '拖选或 Shift 点选，Ctrl 点行号多选。右键打开编辑菜单。列标题排序，Shift 多列排序，箭头筛选。',
             ],
-            ['查找定位', 'Ctrl+F 输入端子或 #51。查找选项可跨纸页。重置视图恢复全单。'],
+            ['查找定位', 'Ctrl+F 输入端子或 #51。重置视图恢复全单。'],
             [
               '损耗',
               '无需预留或已含损耗不再另加。百分比按组计算，整件向上取整，其他单位四舍五入到两位。固定量同组仅加一次。',
             ],
-            ['跨页重复', '确认同码来源后计入汇总。选工程统一或按柜独立，纸页不参与分组。点组计看来源。'],
+            ['重复物料', '确认同码来源后计入汇总。选工程统一或按柜独立。点组计看来源。'],
             [
               '快捷键',
               'Ctrl+S 保存，Ctrl+Z / Y 撤销或重做，Ctrl+D / R 填充，Ctrl+P 打印。编辑时 Esc 取消、Tab 换格。',
@@ -2215,8 +2169,8 @@
         esc(t.unit) +
         '</b>　待核对行不计入</div>' +
         table(
-          ['原序', '纸页', '柜号', '原数', '损耗', '状态'],
-          members.map((d) => [d.no, d.page, d.cab, d.qty, d.mode + ' ' + d.param, d.error || '有效']),
+          ['原序', '柜号', '原数', '损耗', '状态'],
+          members.map((d) => [d.no, d.cab, d.qty, d.mode + ' ' + d.param, d.error || '有效']),
         ) +
         '<h3>预留计算</h3>' +
         table(
@@ -2287,7 +2241,7 @@
         .filter((x) => x[4] !== x[5]);
     modal(
       '比较两种备料口径',
-      '<p>同一物料按相同规则分组，整件预留向上取整。百分比按组计算，固定量每组只加一次。纸页不参与分组。</p><div class="box">例如冷压端子，两柜各 150 个、另加 3%。统一备料为 309 个，独立备料为 310 个。</div><div class="flex">' +
+      '<p>同一物料按相同规则分组，整件预留向上取整。百分比按组计算，固定量每组只加一次。</p><div class="box">例如冷压端子，两柜各 150 个、另加 3%。统一备料为 309 个，独立备料为 310 个。</div><div class="flex">' +
         ['工程', '分柜']
           .map(
             (x) =>
@@ -2369,7 +2323,7 @@
       (!current.rows.some((r) => !unused(r)) ? '<p>空清单不能生成新版本。</p>' : '') +
       (diff.length
         ? '<h3>原始明细与参数</h3>' +
-          table(['编码', '名称', '纸页', '柜号', '变化'], diff) +
+          table(['编码', '名称', '柜号', '变化'], diff) +
           '<h3>计划用量和领料提醒</h3>' +
           table(['编码', '名称', '原计划', '新计划', '差额', '单位', '提醒'], qty)
         : '<p>内容与当前版本一致。</p>') +
@@ -2394,7 +2348,7 @@
     );
     $('[data-a=diffExport]').onclick = (e) => {
       e.stopPropagation();
-      download('差异', [['编码', '名称', '原纸', '柜号', '变化'], ...diff]);
+      download('差异', [['编码', '名称', '柜号', '变化'], ...diff]);
     };
   }
   function versions() {
@@ -2441,7 +2395,7 @@
     ['diff', '版本变更对比'],
     ['current', '当前页签'],
   ];
-  function outputData(kind, range, ver = null, group = '', page = '') {
+  function outputData(kind, range, ver = null, group = '') {
     let c = ver ? compute(ver.rows, ver.scope, ver.materials) : calc,
       ls = [...c.details.values()],
       tableKeys;
@@ -2449,10 +2403,9 @@
     if (range !== 'all') ls = tab ? ls.filter((d) => scope.some((x) => x.code === d.code)) : scope;
     ls = ls.filter((d) => !d.unused);
     if (group) ls = ls.filter((d) => d.cab === group);
-    if (page) ls = ls.filter((d) => d.page === +page);
-    if (kind === 'raw') tableKeys = ['no', 'page', 'cab', 'code', 'name', 'spec', 'unit', 'qty', 'note'];
+    if (kind === 'raw') tableKeys = ['no', 'cab', 'code', 'name', 'spec', 'unit', 'qty', 'note'];
     if (kind === 'plan')
-      tableKeys = ['no', 'page', 'cab', 'code', 'name', 'spec', 'unit', 'qty', 'mode', 'param', 'add', 'plan'];
+      tableKeys = ['no', 'cab', 'code', 'name', 'spec', 'unit', 'qty', 'mode', 'param', 'add', 'plan'];
     if (kind === 'cab') {
       ls = cabinetRows().filter((r) => !group || r.cab === group);
       tableKeys = ['cab', 'code', 'name', 'spec', 'unit', 'qty', 'add', 'plan'];
@@ -2466,7 +2419,7 @@
       ls = (range === 'all' ? detailData : scope).filter((d) => !d.unused);
       tableKeys = columns.filter((k) => k !== 'check');
     }
-    if (kind === 'diff') return [['编码', '名称', '纸页', '柜号', '变化'], ...compare(state, latest())];
+    if (kind === 'diff') return [['编码', '名称', '柜号', '变化'], ...compare(state, latest())];
     return [
       tableKeys.map((k) => labels[k]),
       ...ls.map((d) => tableKeys.map((k) => d[k] ?? (d.group && ['add', 'plan'].includes(k) ? '见组汇总' : '—'))),
@@ -2674,25 +2627,6 @@
         return switchTab(+k);
       case 'save':
         return save();
-      case 'page':
-        pg = +k;
-        cab = '';
-        quick = '';
-        colFilters = {};
-        hit = -1;
-        grid.scrollTop = 0;
-        cur = null;
-        render();
-        layout();
-        return;
-      case 'newpage': {
-        let p = Math.max(0, ...papers()) + 1;
-        if (p > 9999) throw Error('超出页码范围');
-        resetView();
-        pg = p;
-        insertRows('below', 1, state.rows.at(-1)?.id);
-        return;
-      }
       case 'scope':
         return scopeDialog();
       case 'cabreport':
@@ -2726,8 +2660,8 @@
         return modal(
           '确认重复来源',
           table(
-            ['原序', '纸页', '柜号', '物料', '数量'],
-            ls.map((d) => [d.no, d.page, d.cab, d.name, d.qty]),
+            ['原序', '柜号', '物料', '数量'],
+            ls.map((d) => [d.no, d.cab, d.name, d.qty]),
           ) + '<p>确认这些行确实需要独立保留并计入工程汇总。</p>',
           '保留独立来源',
           () => change(() => ls.forEach((x) => (row(x.id).ack = true))),
@@ -3176,7 +3110,6 @@
   document.body.insertAdjacentHTML('beforeend', '<datalist id="cablist">' + options(cabinets) + '</datalist>');
   const saved = init.draft?.cursor;
   if (saved && row(saved.id) && mainKeys.includes(saved.k)) {
-    pg = papers().includes(saved.page) ? saved.page : 0;
     cab = cap().includes(saved.cab) ? saved.cab : '';
     cur = { id: saved.id, k: saved.k };
   }

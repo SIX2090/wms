@@ -9,7 +9,7 @@
 <header><b><i class="bi bi-box-seam"></i> WMS</b><span>生产管理</span><i class="bi bi-chevron-right"></i><span>工程 BOM</span><span class="space"></span><a href="{{ url_for('contract_list') }}">合同工程</a>
 <a id="operations" href="{{ data.root }}">生效总表 · 请购与领料</a><button data-a="help"><i class="bi bi-question-circle"></i> 操作说明</button></header>
 <section id="info"><div class="flex"><h1>工程用料清单</h1><span id="version"></span><span class="sep"></span><strong id="number">{{ contract.contract_no }}</strong><span id="projectName">{{ contract.project_name }}</span><span class="space"></span><span id="sync"></span><button data-a="save"><i class="bi bi-floppy"></i> 保存草稿</button><button class="primary" data-a="review">核对变更 <i class="bi bi-arrow-right"></i></button></div>
-<div class="flex small" id="meta"><span>制单人　<b id="operator">{{ current_user.username }}</b></span><span>原纸　<span id="sheetCount"></span></span><span id="cabCount"></span><span class="space"></span><span>{% if data.salesChanged %}销售数量已变更，请核对原数。{% endif %}个人草稿不参与备料，核对后确认新版才生效。</span></div></section>
+<div class="flex small" id="meta"><span>制单人　<b id="operator">{{ current_user.username }}</b></span><span id="cabCount"></span><span class="space"></span><span>{% if data.salesChanged %}销售数量已变更，请核对原数。{% endif %}个人草稿不参与备料，核对后确认新版才生效。</span></div></section>
 <div id="tabs" class="flex"></div>
 <div id="tools" class="flex"></div>
 <div id="views" class="flex"></div>

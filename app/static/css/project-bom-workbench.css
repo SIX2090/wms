@@ -258,22 +258,6 @@ h3 {
 #views button {
   font-size: 13px;
 }
-#views .pages {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 31vw;
-  overflow: auto;
-}
-#views .pages button {
-  min-width: 30px;
-  padding: 4px 7px;
-}
-#views .pages button.active {
-  color: white;
-  background: var(--blue);
-  border-color: var(--blue);
-}
 #views select {
   max-width: 160px;
   height: 30px;
@@ -710,9 +694,6 @@ body [hidden]:not(#paper) {
   }
   #views {
     gap: 4px;
-  }
-  #views .pages {
-    max-width: 245px;
   }
   #views #find {
     width: 118px;

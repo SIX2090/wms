@@ -21,9 +21,15 @@ def _draft_key(contract_id):
     return f'draft:{contract_id}:{current_user.id}'
 
 
+def _sheet_content(content):
+    """Ignore retired source page numbers without modifying saved drafts or versions."""
+    rows = [{k: v for k, v in row.items() if k != 'page'} for row in content['rows']]
+    return {**content, 'rows': rows}
+
+
 def _version_data(revision, source):
     # Older revisions contain an absolute total only. Do not add a second reserve.
-    content = source.content if source else dict(scope='', rows=[
+    content = _sheet_content(source.content) if source else dict(scope='', rows=[
         dict(id=f'legacy-{item.material_id}', code=item.code, unit=item.unit_name, qty=f'{item.quantity:.2f}'.rstrip('0').rstrip('.'),
              page=None, cab='', pos='', note='', mode='历史汇总', arg='', ack=False)
         for item in revision.items
@@ -42,7 +48,7 @@ def _reject(msg, status=400):
 def _invalid_input(exc):
     path = exc.errors()[0]['loc']
     where = f'第 {path[1]+1} 行' if len(path) > 1 and isinstance(path[1], int) else '单据'
-    return _reject(f'{where}字段格式有误，请检查数量、纸页和文字长度，最多 2000 行')
+    return _reject(f'{where}字段格式有误，请检查数量和文字长度，最多 2000 行')
 
 
 def _write_sheet(contract_id, sheet, publish):
@@ -73,7 +79,7 @@ def _write_sheet(contract_id, sheet, publish):
         return _reject(str(error))
     changes = project_bom_difference(current, candidate)
     prior = db.session.get(ProjectBOMSheet, f'version:{current.id}') if current else None
-    if prior and prior.content == content and not changes and current.sales_quantities == project_sales_quantities(contract_id):
+    if prior and _sheet_content(prior.content) == content and not changes and current.sales_quantities == project_sales_quantities(contract_id):
         return _reject('内容与当前版本一致')
     revision = save_project_bom_revision(contract, current, candidate, operator_id=current_user.id,
                                          source_name='工程 BOM 工作台', note=sheet.note.strip())
@@ -112,7 +118,7 @@ def register_project_sheet_routes(app):
         data = dict(
             root=url_for('project_bom_page', id=id), revision=current.id if current else None,
             versions=[_version_data(v, sources.get(v.id)) for v in revisions],
-            draft=draft.content if draft else None, token=draft.token if draft else '',
+            draft=_sheet_content(draft.content) if draft else None, token=draft.token if draft else '',
             stale=bool(draft and draft.revision_id != (current.id if current else None)),
             salesChanged=bool(current and current.sales_quantities != project_sales_quantities(id)),
             units=PIECE_UNITS, materials=[(c, n, s or '', u, cat or '') for c, n, s, u, cat in materials],

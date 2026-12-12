@@ -18,7 +18,8 @@ PIECE_UNITS = ('个', '只', '件', '套', '台', '根', '张', '片', '支', '�
 class SourceLine(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,80}$')
-    page: int | None = Field(ge=1, le=9999)
+    # Accept previous clients without carrying source page numbers into new snapshots.
+    page: int | None = Field(default=None, exclude=True, ge=1, le=9999)
     cab: str = Field(default='', max_length=100)
     pos: str = Field(default='', max_length=100)
     note: str = Field(default='', max_length=500)
@@ -34,7 +35,7 @@ class SheetCursor(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     id: str = Field(max_length=80)
     k: str = Field(max_length=20)
-    page: int = Field(ge=0, le=9999)
+    page: int | None = Field(default=None, exclude=True, ge=0, le=9999)
     cab: str = Field(max_length=100)
 
 
@@ -57,15 +58,15 @@ def _amount(text, whole, idx):
 
 
 def calculate_sheet_totals(sheet, current):
-    """Group across paper pages, keeping included losses separate from extra reserves."""
+    """Group source lines, keeping included losses separate from extra reserves."""
     if not sheet.rows or not sheet.note.strip():
         raise ValueError('请填写明细和变更说明')
     counts = Counter(line.code for line in sheet.rows)
     groups, units, totals = {}, {}, defaultdict(Decimal)
     for idx, line in enumerate(sheet.rows, 1):
         code, unit, mode = line.code, line.unit, line.mode
-        if (line.page is None or mode == '历史汇总') and not line.id.startswith('legacy-'):
-            raise ValueError(f'第 {idx} 行请核对纸页和损耗方式')
+        if mode == '历史汇总' and not line.id.startswith('legacy-'):
+            raise ValueError(f'第 {idx} 行请核对损耗方式')
         if line.cab != line.cab.strip() or not code.strip() or code != code.strip() or not unit.strip() or unit != units.setdefault(code, unit):
             raise ValueError(f'第 {idx} 行物料编码或库存单位无效')
         if counts[code] > 1 and not line.ack:

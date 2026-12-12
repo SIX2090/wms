@@ -146,3 +146,54 @@ def test_contract_protects_sheet_on_single_and_batch_delete(engineering_case, pu
         assert response.json['status'] == 'error' and '工程 BOM' in response.json['msg']
     with w.app.app_context():
         assert w.db.session.get(w.Contract, cid) is not None
+
+
+def test_workbench_continuous_detail_and_print_pagination():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / 'app'
+    ui = '\n'.join((root / path).read_text(encoding='utf-8') for path in (
+        'templates/project_bom_workbench.html', 'templates/project_bom.html',
+        'static/js/pages/project-bom-workbench.js',
+    ))
+    for removed in ('原纸', '纸页', 'sheetCount', 'newpage', '跨页'):
+        assert removed not in ui
+    for retained in ('柜号', '物料编码', '物料名称', '规格型号', '打印预览', 'pRange', '@page'):
+        assert retained in ui
+
+
+def test_sheet_without_source_page_and_legacy_snapshot(engineering_case):
+    from models.documents import ProjectBOMSheet
+
+    client, (cid, _, wid, mid) = engineering_case
+    root = f'/contract/{cid}/project-bom'
+    with w.app.app_context():
+        w.db.session.get(w.Material, mid).unit.name = '个'
+        w.db.session.commit()
+    data = _payload()
+    data['cursor'] = dict(id='A', k='qty', cab='')
+    for row in data['rows']:
+        row.pop('page')
+        row['cab'] = ''
+    saved = client.post(root + '/draft', json=data)
+    assert saved.status_code == 200, saved.json
+    data['token'] = saved.json['token']
+    first = client.post(root + '/publish', json=data)
+    assert first.status_code == 200, first.json
+    assert client.get(root + f'/shortage?warehouse_id={wid}').json['rows'][0]['total'] == 309
+    key = f"version:{first.json['id']}"
+    with w.app.app_context():
+        snapshot = w.db.session.get(ProjectBOMSheet, key)
+        assert all('page' not in row for row in snapshot.content['rows'])
+        # Reproduce the immutable source format saved by the previous release.
+        snapshot.content = {**snapshot.content, 'rows': [
+            dict(row, page=i) for i, row in enumerate(snapshot.content['rows'], 1)
+        ]}
+        w.db.session.commit()
+    data.update(revision_id=first.json['id'], token='')
+    unchanged = client.post(root + '/publish', json=data)
+    assert unchanged.status_code == 400 and unchanged.json['msg'] == '内容与当前版本一致'
+    data['rows'][0]['qty'] = '151'
+    assert client.post(root + '/publish', json=data).json['number'] == 2
+    with w.app.app_context():
+        assert w.db.session.get(ProjectBOMSheet, key).content['rows'][1]['page'] == 2
