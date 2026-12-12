@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_contract_display.html' import order_contract_fields %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -6,7 +7,7 @@
 {% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 {% set editable_lines = order.status == 'pending' and not push_source and can_edit_out and not equipment_order %}
 {% set show_brand = order.business_type != '销售出库' %}
-{% set hide_sale_detail_price = order.business_type == '销售出库' and not price_dimension_enabled %}
+{% set hide_sale_detail_price = not price_dimension_enabled %}
 {% set out_document_label = {'销售出库':'销售出库单', '其他出库':'其他出库单', '采购退货出库':'采购退货单'}.get(order.business_type, '领料单') %}
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
@@ -318,11 +319,11 @@
                 {% endif %}
                 <div class="info-item">
                     <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ order.contract_no or '-' }}</span>
+                    <span class="info-value">{{ order_contract_fields(order, 0) }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ order.project_name or '-' }}</span>
+                    <span class="info-value">{{ order_contract_fields(order, 1) }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">操作人</span>
@@ -429,8 +430,8 @@
                         {% if show_brand %}<td data-column-key="brand">{{ item.material.brand or '-' }}</td>{% endif %}
                         <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}</td>
                         <td data-column-key="spec">{{ item.equipment_spec or item.material.spec or '-' }}</td>
-                        <td data-column-key="contract_no">{{ item.contract_no or order.contract_no or '-' }}</td>
-                        <td data-column-key="project_name">{{ item.project_name or order.project_name or '-' }}</td>
+                        <td data-column-key="contract_no">{{ line_terms(item, order)[1] or '待核对' }}</td>
+                        <td data-column-key="project_name">{{ line_terms(item, order)[2] or '待核对' }}</td>
                         <td data-column-key="unit" class="text-center">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if warehouse_stock is not none else '-' }}</td>
                         <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>

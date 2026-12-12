@@ -3910,7 +3910,8 @@ function copyMobileCardCellContent(cell, target) {
 function initMobileListCards() {
     if (!isMobileViewport()) return;
     document.querySelectorAll('table.wms-mobile-table').forEach(function(table) {
-        if (table.classList.contains('wms-entry-grid')) return;
+        if (table.classList.contains('wms-entry-grid') || table.hasAttribute('data-mobile-live-table')
+            || table.querySelector('tbody input:not([type=hidden],[type=checkbox]), tbody select, tbody textarea')) return;
         if (table.dataset.mobileCardsReady === 'true') return;
         var tbody = table.querySelector('tbody');
         if (!tbody) return;

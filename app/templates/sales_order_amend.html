@@ -24,7 +24,7 @@
           <tr data-line="{{ line.id }}">
             <td>{{ line.id }}</td><td>{{ line.material.code }} {{ line.material.name }}</td>
             <td>{{ line.contract_no or order.contract_no or '待核' }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td>
-            <td><input aria-label="明细 {{ line.id }} 变更后订单量" class="form-control" type="number" step="any" min="0.01" required data-amend-qty value="{{ line.quantity }}"></td>
+            <td><input aria-label="明细 {{ line.id }} 变更后订单量" class="form-control" type="number" step="{{ 1 if line.material and line.material.unit and line.material.unit.name == '台' else 'any' }}" min="0.01" required data-amend-qty value="{{ line.quantity }}"></td>
             {% if allow_price %}<td><input aria-label="明细 {{ line.id }} 含税单价" class="form-control" type="number" step="any" min="0" required data-amend-price value="{{ line.price or 0 }}"></td>{% endif %}
           </tr>
         {% endfor %}

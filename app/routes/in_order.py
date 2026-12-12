@@ -42,6 +42,8 @@ from datetime import datetime
 from uuid import uuid4
 
 from collections import Counter
+from services.device_quantities import check_device_quantity
+
 from flask import abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 
@@ -519,6 +521,8 @@ def register_in_order_routes(app):
     @require_role('warehouse', 'purchase')
     @login_required
     def api_purchase_in_order_selectable():
+        from app import price_dimension_enabled
+        prices_visible = price_dimension_enabled()
         """P1-7 采购退货出库：按单号/供应商搜索**已完成**的采购入库单，供退货选源。
 
         只返回 status='completed' 的采购入库单——采购退货只能退已实际入账的货
@@ -587,7 +591,7 @@ def register_in_order_routes(app):
                     'quantity': round_to_2_decimals(item.quantity or 0),
                     'returned_quantity': returned,
                     'remaining_quantity': remaining,
-                    'price': round_to_2_decimals(item.price or 0),
+                    **({'price': round_to_2_decimals(item.price or 0)} if prices_visible else {}),
                 }
                 order_items.append(row)
                 flat_items.append(row)
@@ -959,7 +963,9 @@ def register_in_order_routes(app):
             return jsonify({'status': 'error', 'msg': '请至少选择一条可下推明细'}), 400
         try:
             requested = {}
+            raw_quantities = {}
             replacement_codes = {}
+            replacement_boxes = {}
             for raw in raw_items:
                 if not isinstance(raw, dict):
                     raise ValueError
@@ -969,7 +975,12 @@ def register_in_order_routes(app):
                     raise ValueError
                 if item_id in requested:
                     return jsonify({'status': 'error', 'msg': f'来源明细 {item_id} 重复提交'}), 400
+                raw_quantities[item_id] = raw.get("quantity")
                 requested[item_id] = normalize_stock_quantity(quantity)
+                box = raw.get('replacement_box_no', '')
+                if not isinstance(box, str) or len(box.strip()) > 100 or any(ord(c) < 32 for c in box):
+                    return jsonify(status='error', msg=f'明细 {item_id} 的补发箱号无效，请核对后重填'), 400
+                replacement_boxes[item_id] = box.strip()
                 replacement_code = raw.get('replacement_code') or ''
                 if not isinstance(replacement_code, str) or len(replacement_code) > 50:
                     raise ValueError
@@ -1049,6 +1060,11 @@ def register_in_order_routes(app):
                     # 这是**已确定的业务规则**，不是"待补功能"；系统按
                     # WMS_BUSINESS_SCOPE.md §3.3 明确不做所有权隔离余额账。
                     return jsonify({'status': 'error', 'msg': f'物料 {code} 为客供料，按客供料规则不可下推为普通出库单；如需从客供仓出库，请在出库单中直接选择客供仓并关联对应合同/工程。'}), 409
+                try:
+                    check_device_quantity(item.material, raw_quantities[item_id], serialized=bool(item.box_no))
+                except ValueError as error:
+                    db.session.rollback()
+                    return jsonify(status='error', msg=str(error)), 400
                 source_quantity = normalize_stock_quantity(item.quantity or 0)
                 used_quantity = pushed.get(item_id, 0)
                 available = max(0, normalize_stock_quantity(source_quantity - used_quantity))
@@ -1062,6 +1078,8 @@ def register_in_order_routes(app):
                 selected.append((item, quantity))
 
             target_definition = INBOUND_PUSH_TARGETS[target_type]
+            if target_type == 'after_sale_out' and order.business_type == '销售退货入库':
+                target_definition = dict(target_definition, label='售后补发单')
             source_label = {'purchase_in_order': '采购入库单', 'other_in_order': '其他入库单',
                             'sales_return': '销售退货入库单'}[source_type]
             remark = f'由{source_label} {order.order_no} 下推生成'
@@ -1129,8 +1147,21 @@ def register_in_order_routes(app):
                     if is_exchange and (not material or material.status == 'inactive'):
                         db.session.rollback()
                         return jsonify(status='error', msg='补发物料不存在或已停用，请核对物料编码'), 400
+                    box = replacement_boxes[source_item.id] if is_exchange else ''
+                    if is_exchange and source_item.box_no and not box:
+                        db.session.rollback()
+                        return jsonify(status='error', msg=f'原退箱号 {source_item.box_no}，请选择原机返还或填写实际补发箱号'), 400
+                    try:
+                        check_device_quantity(material, raw_quantities[source_item.id], serialized=bool(box))
+                        if box:
+                            from services.sales_returns import check_replacement_box
+                            check_replacement_box(source_item, material.id, box)
+                    except ValueError as error:
+                        db.session.rollback()
+                        return jsonify(status='error', msg=str(error)), 409
                     price = round_to_2_decimals(material.price or 0) if material else 0
                     target_item = AfterSaleOutOrderItem(
+                        replacement_box_no=box or None,
                         after_sale_out_order_id=target.id, material_id=material.id if material else source_item.material_id,
                         quantity=quantity, price=price,
                         amount=round_money_product(quantity, price),
@@ -1348,11 +1379,13 @@ def register_in_order_routes(app):
                 prefill_warehouse = stock_warehouse.name
         stock_map = get_warehouse_stock_quantities(stock_warehouse) if stock_warehouse else None
         order_date = datetime.now().strftime('%Y-%m-%d')
+        from app import price_dimension_enabled
+        prices_visible = price_dimension_enabled()
         return render_template('in_order_add.html',
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
                                  Contract.contract_no, Contract.project_name, Contract.remark
                              ).filter(Contract.status == 'active').order_by(Contract.contract_no)] if business_type == '采购入库' else None,
-                             materials=[serialize_material_with_stock(material, stock_warehouse, stock_map)
+                             materials=[serialize_material_with_stock(material, stock_warehouse, stock_map, quantity_only=not prices_visible)
                                         for material in materials],
                              units=[serialize_unit(unit) for unit in units],
                              suppliers=[serialize_customer(p) if (is_other_in or is_sales_return) else serialize_supplier(p) for p in parties],
@@ -1396,7 +1429,7 @@ def register_in_order_routes(app):
                                  'material_code': item.material.code,
                                  'source_purchase_order_item_id': item.source_purchase_order_item_id,
                                  'quantity': item.quantity,
-                                 'price': item.price,
+                                 **({'price': item.price} if prices_visible else {}),
                                  # BUG-2026-09-21-003：行级批次号/有效期必须随编辑回填，
                                  # 否则编辑保存时旧明细被整批删除重建，两字段被静默清空。
                                  'box_no': item.box_no or '',
@@ -1530,6 +1563,12 @@ def register_in_order_routes(app):
                 if not material and business_type != '产品入库':
                     return fail(f'第 {index} 行物料 {material_code} 不存在', 400)
                 try:
+                    check_device_quantity(materials_by_code.get(material_code), item_data.get('quantity', 0),
+                                          unit_hint=item_data.get('unit'),
+                                          serialized=business_type == '产品入库' and bool((item_data.get('box_no') or '').strip()))
+                except ValueError as error:
+                    return fail(f'第 {index} 行 {material_code}：{error}', 400)
+                try:
                     quantity = round_to_2_decimals(item_data.get('quantity', 0))
                 except (TypeError, ValueError):
                     quantity = 0
@@ -1560,6 +1599,12 @@ def register_in_order_routes(app):
                     if not material_code and not (business_type == '产品入库' and item_data.get('name')):
                         message = '请填写物料名称或物料编码' if business_type == '产品入库' else '请选择物料'
                         return fail(f'第 {index} 行{message}', 400)
+                    try:
+                        check_device_quantity(materials_by_code.get(material_code), item_data.get('quantity', 0),
+                                              unit_hint=item_data.get('unit'),
+                                              serialized=business_type == '产品入库' and bool((item_data.get('box_no') or '').strip()))
+                    except ValueError as error:
+                        return fail(f'第 {index} 行 {material_code}：{error}', 400)
                     try:
                         quantity = round_to_2_decimals(item_data.get('quantity', 0))
                     except (TypeError, ValueError):
@@ -1682,6 +1727,10 @@ def register_in_order_routes(app):
             source_sales_order_ids = set()
             existing_affected_purchase_order_ids = set()
             existing_material_counts = Counter(item.material_id for item in order.items) if order_id else Counter()
+            from app import price_dimension_enabled
+            prices_visible = price_dimension_enabled()
+            previous_prices = {str(row.id): (row.material_id, row.price, row.source_purchase_order_item_id)
+                               for row in order.items} if order_id and not prices_visible else {}
             original_batches = {str(row.id): (row.material_id, row.batch_no)
                                 for row in order.items if row.batch_no} if order_id else {}
             original_contracts = {
@@ -1732,6 +1781,12 @@ def register_in_order_routes(app):
                     if quantity <= 0:
                         return fail(f'物料 {material_code} 的数量必须大于0', 400)
                     raw_price = item_data.get('price', 0)
+                    if not prices_visible:
+                        previous = previous_prices.pop(str(item_data.get('line_id') or ''), None)
+                        if item_data.get('line_id') and not previous:
+                            return fail(f'第 {index} 行已变化，请刷新原单后重试', 409)
+                        same_line = bool(previous and previous[0] == material.id)
+                        raw_price = previous[1] if same_line else material.price or 0
                     if raw_price in (None, ''):
                         parsed_price = 0.0
                     else:
@@ -1767,6 +1822,9 @@ def register_in_order_routes(app):
                         if not valid_qty:
                             return fail(qty_msg)
                         source_purchase_order_item_id = source_item.id
+                        if not prices_visible and (not same_line or previous[2] != source_item.id):
+                            price = source_item.price or 0
+                            amount = round_money_product(quantity, price)
                         source_item_updates.append((source_item, quantity))
                         source_purchase_order_ids.add(source_order.id)
                     elif business_type == '采购入库' and purchase_in_order_requires_order():
@@ -1963,13 +2021,19 @@ def register_in_order_routes(app):
             return api_error(f'物料 {material_code} 已停用，不能新增明细')
 
         try:
+            check_device_quantity(material, request.form.get('quantity', 0),
+                                  serialized=order.business_type == '产品入库' and bool(box_no))
+        except ValueError as error:
+            return api_error(str(error))
+        try:
             quantity = round_to_2_decimals(request.form.get('quantity', 0))
         except (TypeError, ValueError):
             return api_error('数量必须是数字')
         if quantity <= 0:
             return api_error('数量必须大于0')
 
-        raw_price = request.form.get('price', 0)
+        from app import price_dimension_enabled
+        raw_price = request.form.get('price', 0) if price_dimension_enabled() else material.price or 0
         if raw_price in (None, ''):
             parsed_price = 0.0
         else:
@@ -2158,6 +2222,11 @@ def register_in_order_routes(app):
                     errors.append(f'第 {line_no} 行物料 {material_code} 已停用')
                     continue
 
+                try:
+                    check_device_quantity(material, parts[1], serialized=len(parts) > 6 and bool(parts[6]))
+                except ValueError as error:
+                    errors.append(f'第 {line_no} 行 {material.code} {material.name} 数量 {parts[1]}：{error}')
+                    continue
                 default_price = max(0.0, float(material.price or 0))
                 raw_price_cell = parts[2] if len(parts) > 2 else None
                 if raw_price_cell in (None, ''):
@@ -2340,8 +2409,13 @@ def register_in_order_routes(app):
         old_quantity = item.quantity or 0
         old_price = item.price or 0
         try:
+            try:
+                check_device_quantity(item.material, request.form.get('quantity', old_quantity), serialized=bool(item.box_no))
+            except ValueError as error:
+                return fail(str(error))
             requested_quantity = float(request.form.get('quantity', old_quantity))
-            requested_price = float(request.form.get('price', old_price))
+            from app import price_dimension_enabled
+            requested_price = float(request.form.get('price', old_price)) if price_dimension_enabled() else old_price
             if not math.isfinite(requested_quantity) or not math.isfinite(requested_price):
                 return fail('数量和单价必须是有限数字')
             if requested_price < 0:
@@ -2748,7 +2822,8 @@ def register_in_order_routes(app):
             if not order.items:
                 db.session.rollback()
                 return api_error('请至少添加一条入库明细')
-            ownership_error = _supplied_receipt_error(order)
+            from services.device_quantities import equipment_document_error
+            ownership_error = _supplied_receipt_error(order) or equipment_document_error(order)
             if ownership_error:
                 db.session.rollback()
                 return api_error(ownership_error)
@@ -3099,13 +3174,18 @@ def register_in_order_routes(app):
                     if material.status == 'inactive':
                         return fail(f'物料 {material_code} 已停用，不能新增明细')
 
+                    try:
+                        check_device_quantity(material, item_data['quantity'], serialized=bool(item_data.get('box_no')))
+                    except ValueError as error:
+                        return fail(str(error))
                     quantity = float(item_data['quantity'])
                     if not math.isfinite(quantity) or quantity <= 0:
                         return fail(f'物料 {material_code} 的数量必须大于0')
                     quantity = normalize_stock_quantity(quantity)
                     if quantity <= 0:
                         return fail(f'物料 {material_code} 的数量按两位小数计算后必须大于0')
-                    raw_new_price = item_data.get('price', 0)
+                    from app import price_dimension_enabled
+                    raw_new_price = item_data.get('price', 0) if price_dimension_enabled() else material.price or 0
                     if raw_new_price in (None, ''):
                         price = 0.0
                     else:
@@ -3191,6 +3271,10 @@ def register_in_order_routes(app):
                     item = db.session.get(InOrderItem, item_id)
                     if item and item.in_order_id == id:
                         old_qty = item.quantity
+                        try:
+                            check_device_quantity(item.material, item_data['quantity'], serialized=bool(item.box_no))
+                        except ValueError as error:
+                            return fail(str(error))
                         new_qty = float(item_data['quantity'])
                         if not math.isfinite(new_qty) or new_qty <= 0:
                             material_code = item.material.code if item.material else ''
@@ -3210,7 +3294,8 @@ def register_in_order_routes(app):
                             # a tiny delta to zero inside the inventory write service.
                             new_qty = old_qty
                         old_price = float(item.price or 0)
-                        raw_edit_price = item_data.get('price', old_price)
+                        from app import price_dimension_enabled
+                        raw_edit_price = item_data.get('price', old_price) if price_dimension_enabled() else old_price
                         if raw_edit_price in (None, ''):
                             new_price = 0.0
                         else:
@@ -4006,7 +4091,8 @@ def register_in_order_routes(app):
                     conflicts.append({'id': order.id, 'order_no': order.order_no, 'msg': rev_err})
                     db.session.rollback()
                     continue
-            ownership_error = _supplied_receipt_error(order)
+            from services.device_quantities import equipment_document_error
+            ownership_error = _supplied_receipt_error(order) or equipment_document_error(order)
             if ownership_error:
                 skipped.append(f'{order.order_no}({ownership_error})')
                 db.session.rollback()
@@ -4436,6 +4522,7 @@ def register_in_order_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_export_in_order():
+        from services.document_contracts import line_terms
         import io
         from openpyxl import Workbook
         from flask import send_file
@@ -4483,8 +4570,7 @@ def register_in_order_routes(app):
                     item.material.code if item.material else '',
                     item.material.name if item.material else '',
                     item.material.spec if item.material else '',
-                    item.contract_no or '',
-                    item.project_name or '',
+                    *line_terms(item, order)[1:],
                     item.material.unit.name if item.material and item.material.unit else '',
                     float(item.quantity or 0),
                     float(item.price or 0) if show_price else '',
@@ -4519,9 +4605,10 @@ def register_in_order_routes(app):
                          get_default_print_template)
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
+            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
             return jsonify({'status': 'success', 'type': 'html', 'content': render_template(
-                'product_receipt_print.html', order=order, pages=product_receipt_pages(order))})
+                'product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))})
         if order.business_type == '销售退货入库':
             return jsonify({'status': 'success', 'type': 'html', 'content': _render_in_order_print(id)})
         template = get_default_print_template(InOrderPrintTemplate)
@@ -4546,8 +4633,9 @@ def register_in_order_routes(app):
                          get_default_print_template)
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
+            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
-            return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order))
+            return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))
         template = get_default_print_template(InOrderPrintTemplate)
         sales_return_sources = _in_order_sales_sources(order)
         # 打印模板仅允许 Excel：历史 HTML 模板不再渲染，一律回退内置打印页
@@ -4578,7 +4666,7 @@ def register_in_order_routes(app):
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库' and not request.args.get('template_id', type=int):
             from services.product_receipt_print import build_product_receipt_excel
-            return send_file(build_product_receipt_excel(order),
+            return send_file(build_product_receipt_excel(order, show_price=price_dimension_enabled()),
                              download_name=f'产品入库单_{order.order_no}.xlsx', as_attachment=True,
                              mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         template = resolve_print_template(InOrderPrintTemplate, request.args.get('template_id', type=int))
@@ -4668,8 +4756,9 @@ def register_in_order_routes(app):
     def print_in_order_direct(id):
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
+            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
-            return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order))
+            return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))
         return render_template('print_in.html', order=order, sales_return_sources=_in_order_sales_sources(order))
 
     @app.route('/print_in_order_labels')
@@ -4764,6 +4853,7 @@ def register_in_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase')
     @login_required
     def export_single_in_order(id):
+        from services.document_contracts import line_terms
         import io
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
@@ -4779,7 +4869,7 @@ def register_in_order_routes(app):
         ws = wb.active
         ws.title = '入库单'
         ws.append(['单据编号', '日期', '用途', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
-        if order.business_type == '产品入库':
+        if order.business_type in ('产品入库', '销售退货入库'):
             ws.cell(1, 16, '客户名称')
             ws.cell(1, 17, '箱体编号')
         if order.items:
@@ -4793,15 +4883,14 @@ def register_in_order_routes(app):
                     item.material.code if item.material else '',
                     item.material.name if item.material else '',
                     item.material.spec if item.material else '',
-                    item.contract_no or (order.contract_no if order.business_type == '产品入库' else '') or '',
-                    item.project_name or (order.project_name if order.business_type == '产品入库' else '') or '',
+                    *line_terms(item, order)[1:],
                     item.material.unit.name if item.material and item.material.unit else '',
                     item.quantity or 0,
                     (item.price or 0) if show_price else '',
                     (item.amount or 0) if show_price else '',
                     order.remark or ''
                 ]])
-                if order.business_type == '产品入库':
+                if order.business_type in ('产品入库', '销售退货入库'):
                     ws.cell(ws.max_row, 16, _sanitize_excel_cell(order.customer.name if order.customer else ''))
                     ws.cell(ws.max_row, 17, _sanitize_excel_cell(item.box_no or ''))
         output = io.BytesIO()

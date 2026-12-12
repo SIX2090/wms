@@ -225,8 +225,8 @@
                             <th data-column-key="spec" style="width: 100px;">规格<span class="col-resize"></span></th>
                             <th data-column-key="unit" style="width: 70px;">单位<span class="col-resize"></span></th>
                             <th data-column-key="quantity" style="width: 100px;">数量<span class="col-resize"></span></th>
-                            <th data-column-key="price" style="width: 100px;">单价<span class="col-resize"></span></th>
-                            <th data-column-key="amount" style="width: 100px;" class="amount-col">金额<span class="col-resize"></span></th>
+                            {% if price_dimension_enabled %}<th data-column-key="price" style="width: 100px;">单价<span class="col-resize"></span></th>{% endif %}
+                            {% if price_dimension_enabled %}<th data-column-key="amount" style="width: 100px;" class="amount-col">金额<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="stock" style="width: 90px;">当前库存<span class="col-resize"></span></th>
                             <th data-column-key="batch_no" style="width: 120px;">批次号<span class="col-resize"></span></th>
                             <th data-column-key="expiry_date" style="width: 130px;">有效期<span class="col-resize"></span></th>
@@ -248,8 +248,8 @@
                             <td data-column-key="spec"></td>
                             <td data-column-key="unit"></td>
                             <td data-column-key="quantity"></td>
-                            <td data-column-key="price" class="text-end" data-total-label-cell="true"><strong>合计：</strong></td>
-                            <td data-column-key="amount" class="amount-col"><strong id="totalAmount" class="total-amount">¥0.00</strong></td>
+                            {% if price_dimension_enabled %}<td data-column-key="price" class="text-end" data-total-label-cell="true"><strong>合计：</strong></td>{% endif %}
+                            {% if price_dimension_enabled %}<td data-column-key="amount" class="amount-col"><strong id="totalAmount" class="total-amount">¥0.00</strong></td>{% endif %}
                             <td data-column-key="stock"></td>
                             <td data-column-key="batch_no"></td>
                             <td data-column-key="expiry_date"></td>
@@ -264,7 +264,7 @@
             <div class="quantity-summary wms-sticky-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector="{{ '.material-name' if is_product_in else '.material-code' }}">
                 <span class="me-3 text-muted">有效行数：<strong id="stickyLineCount" class="text-dark">0</strong> 行</span>
                 <span>数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span>
-                <span class="ms-3 wms-price-col">金额合计：<strong id="stickyTotalAmount" class="text-danger">¥0.00</strong></span>
+                {% if price_dimension_enabled %}<span class="ms-3 wms-price-col">金额合计：<strong id="stickyTotalAmount" class="text-danger">¥0.00</strong></span>{% endif %}
             </div>
             {% if not can_create_in %}</fieldset>{% endif %}
         </form>
@@ -283,6 +283,7 @@
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="in-order-add-data">{{ {
+    'pricesVisible': price_dimension_enabled|default(false),
     'materials': materials,
     'units': units,
     'suppliers': suppliers,

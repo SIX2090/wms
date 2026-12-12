@@ -87,6 +87,8 @@
         <div><span class="label">仓库：</span>{{ requisition.warehouse or '-' }}</div>
         {% if requisition.location %}<div><span class="label">库位：</span>{{ requisition.location }}</div>{% endif %}
         <div><span class="label">工单：</span>{{ requisition.production_order or '-' }}</div>
+        {% set terms = document_terms(requisition) %}
+        <div>合同编号 {{ terms[0] }}　工程名称 {{ terms[1] }}</div>
         <div><span class="label">领料人：</span>{{ requisition.picker or '-' }}</div>
         <div><span class="label">用途：</span>{{ requisition.purpose or '-' }}</div>
         <div><span class="label">BOM：</span>{{ requisition.bom.bom_no if requisition.bom else '-' }}</div>
@@ -105,8 +107,8 @@
                 <th>规格</th>
                 <th>单位</th>
                 <th class="text-end">数量</th>
-                <th class="text-end">单价</th>
-                <th class="text-end">金额</th>
+{% if price_dimension_enabled %}                <th class="text-end">单价</th>{% endif %}
+{% if price_dimension_enabled %}                <th class="text-end">金额</th>{% endif %}
                 <th>备注</th>
             </tr>
         </thead>
@@ -120,13 +122,13 @@
                 <td>{{ (item.material.spec or '') if item.material else '' }}</td>
                 <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
                 <td class="text-end">{{ "%.2f"|format(item.quantity or 0) }}</td>
-                <td class="text-end">{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>
-                <td class="text-end">{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>
+{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>{% endif %}
+{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>{% endif %}
                 <td>{{ item.remark or '' }}</td>
             </tr>
             {% else %}
             <tr>
-                <td colspan="10" style="text-align:center;color:#6b7280;">暂无明细</td>
+                <td colspan="{{ 10 if price_dimension_enabled else 8 }}" style="text-align:center;color:#6b7280;">暂无明细</td>
             </tr>
             {% endfor %}
         </tbody>

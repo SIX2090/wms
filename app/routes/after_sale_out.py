@@ -49,6 +49,13 @@ def _after_sale_edit_line_id(value):
 
 # no-test:reason=路由注册辅助函数，能力由 after_sale_out_* 各路由测试覆盖
 def register_after_sale_out_routes(app):
+    def _out_label(order):
+        from models import DocumentPushLine
+        linked = DocumentPushLine.query.filter_by(
+            target_document_type='after_sale_out', target_document_id=order.id,
+            source_document_type='sales_return', status='active').first()
+        return '售后补发单' if linked else '售后出库单'
+
     @app.route('/after_sale_out/source_options')
     @require_role('warehouse')
     @login_required
@@ -108,9 +115,12 @@ def register_after_sale_out_routes(app):
             conditions = [
                 AfterSaleOutOrder.order_no.like(search_like),
                 AfterSaleOutOrder.customer.like(search_like),
+                AfterSaleOutOrder.items.any(AfterSaleOutOrderItem.replacement_box_no.like(search_like)),
                 AfterSaleOutOrder.contact.like(search_like),
                 AfterSaleOutOrder.phone.like(search_like),
                 AfterSaleOutOrder.reason.like(search_like),
+                AfterSaleOutOrderItem.contract_no.like(search_like),
+                AfterSaleOutOrderItem.project_name.like(search_like),
                 AfterSaleOutOrder.remark.like(search_like),
                 AfterSaleOutOrderItem.contract_no.like(search_like),
                 Material.code.like(search_like),
@@ -131,7 +141,11 @@ def register_after_sale_out_routes(app):
             'date_start': date_start.strftime('%Y-%m-%d') if date_start else '',
             'date_end': date_end.strftime('%Y-%m-%d') if date_end else '',
         }
-        return render_template('after_sale_out.html', pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page)
+        from models import DocumentPushLine
+        exchanges = {row[0] for row in DocumentPushLine.query.with_entities(DocumentPushLine.target_document_id).filter_by(
+            source_document_type='sales_return', target_document_type='after_sale_out', status='active').filter(
+                DocumentPushLine.target_document_id.in_([doc.id for doc in pagination.items]))}
+        return render_template('after_sale_out.html', exchange_ids=exchanges, pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page)
 
     @app.route('/after_sale_out/<int:id>')
     @login_required
@@ -139,13 +153,16 @@ def register_after_sale_out_routes(app):
         from app import (AfterSaleOutOrder, DocumentPushLine, get_recent_operation_logs,
                          validate_inventory_warehouse, get_warehouse_stock_quantities)
         order = AfterSaleOutOrder.query.get_or_404(id)
-        push_source = DocumentPushLine.query.filter_by(
+        push_links = DocumentPushLine.query.filter_by(
             target_document_type='after_sale_out', target_document_id=order.id, status='active'
-        ).first()
+        ).all()
+        push_source = next(iter(push_links), None)
+        from services.sales_returns import original_return_boxes
+        return_boxes = original_return_boxes(push_links)
         warehouse, _error = validate_inventory_warehouse(order.warehouse or '')
         warehouse_stock = get_warehouse_stock_quantities(warehouse) if warehouse else None
         return render_template('after_sale_out_detail.html', order=order, push_source=push_source,
-                               warehouse_stock=warehouse_stock, operation_logs=get_recent_operation_logs('after_sale_out_order', id, document_created_at=order.created_at))
+                               return_boxes=return_boxes, warehouse_stock=warehouse_stock, operation_logs=get_recent_operation_logs('after_sale_out_order', id, document_created_at=order.created_at))
 
     @app.route('/after_sale_out/<int:id>/print')
     @login_required
@@ -158,11 +175,20 @@ def register_after_sale_out_routes(app):
             joinedload(AfterSaleOutOrder.operator),
             selectinload(AfterSaleOutOrder.items).joinedload(AfterSaleOutOrderItem.material).joinedload(Material.unit),
         ).get_or_404(id)
-        rows = [_material_row_common(item) for item in order.items]
+        from models.documents import DocumentPushLine
+        from services.sales_returns import original_return_boxes
+        boxes = original_return_boxes(DocumentPushLine.query.filter_by(
+            target_document_type='after_sale_out', target_document_id=order.id, status='active').all())
+        rows = [_material_row_common(item, extra={
+            'original_box': boxes.get(item.id) or '待核对',
+            'replacement_box': item.replacement_box_no or '待核对',
+        }) for item in order.items]
         total_amount = (order.total_amount if order.total_amount is not None
                         else sum(row.get('amount', 0) or 0 for row in rows))
+        from services.document_contracts import document_terms
+        terms = document_terms(order)
         return _render_generic_document_print({
-            'title': '售后出库单',
+            'title': '售后补发单' if boxes else '售后出库单',
             'subtitle': 'AFTER-SALE OUTBOUND',
             'number_label': '出库单号',
             'number': order.order_no,
@@ -170,6 +196,7 @@ def register_after_sale_out_routes(app):
             'date': _fmt_date(order.date),
             'status': order.status,
             'info': [
+                ('合同编号', terms[0]), ('工程名称', terms[1]),
                 ('客户名称', order.customer or ''),
                 ('联系人', order.contact or ''),
                 ('联系电话', order.phone or ''),
@@ -179,6 +206,7 @@ def register_after_sale_out_routes(app):
             ],
             'remark': order.remark or '',
             'columns': [
+                *([('original_box', '原退箱号', ''), ('replacement_box', '实际补发箱号', '')] if boxes else []),
                 ('code', '物料编码', ''),
                 ('name', '物料名称', ''),
                 ('spec', '规格', ''),
@@ -207,13 +235,15 @@ def register_after_sale_out_routes(app):
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         order_no = generate_order_no('ASO')
         order_date = datetime.now().strftime('%Y-%m-%d')
+        from app import price_dimension_enabled
+        prices_visible = price_dimension_enabled()
         as_add_wh = get_default_warehouse()
         as_add_stock_map = get_warehouse_stock_quantities(as_add_wh) if as_add_wh else None
         return render_template(
                               'after_sale_out_add.html',
                               page_title='新增售后出库单',
                               order=None,
-                              materials=[serialize_material_with_stock(material, as_add_wh, as_add_stock_map)
+                              materials=[serialize_material_with_stock(material, as_add_wh, as_add_stock_map, quantity_only=not prices_visible)
                                          for material in materials],
                               units=[serialize_unit(unit) for unit in units],
                               customers=[serialize_customer(customer) for customer in customers],
@@ -226,6 +256,8 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/<int:id>/edit')
     @login_required
     def after_sale_out_edit_page(id):
+        from app import price_dimension_enabled
+        prices_visible = price_dimension_enabled()
         from datetime import date
         from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, Customer,
                          Material, Unit, get_active_warehouses, get_default_warehouse,
@@ -262,15 +294,14 @@ def register_after_sale_out_routes(app):
                           else (float(material.stock or 0) if material else 0)),
                 'line_id': item.id,
                 'quantity': float(item.quantity or 0),
-                'price': float(item.price or 0),
-                'amount': item.amount,
+                **({'price': float(item.price or 0), 'amount': item.amount} if prices_visible else {}),
                 'remark': item.remark or '',
             })
         return render_template(
             'after_sale_out_add.html',
-            page_title='编辑售后出库单',
+            page_title='编辑' + _out_label(order),
             order=order,
-            materials=[serialize_material_with_stock(material, edit_warehouse, edit_stock_map)
+            materials=[serialize_material_with_stock(material, edit_warehouse, edit_stock_map, quantity_only=not prices_visible)
                        for material in materials],
             units=[serialize_unit(unit) for unit in units],
             customers=[serialize_customer(customer) for customer in customers],
@@ -452,13 +483,21 @@ def register_after_sale_out_routes(app):
                 if old_item is not None and old_item.material_id != material.id:
                     db.session.rollback()
                     return api_error('原售后明细不能更换物料，请新增明细后移除原行')
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, item_data.get('quantity'))
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(f'{material.code} {material.name}：{error}')
                 quantity = parse_float_value(item_data.get('quantity'), 0)
                 if quantity <= 0:
                     db.session.rollback()
                     return api_error(f'物料 {material_code} 的数量必须大于0')
+                from app import price_dimension_enabled
                 from utils import parse_non_negative_price
                 price, price_err = parse_non_negative_price(
-                    item_data.get('price'), default=(material.price or 0),
+                    item_data.get('price') if price_dimension_enabled() else None,
+                    default=(old_item.price if old_item is not None else material.price or 0),
                     field_label='单价', item_label=f'物料 {material_code} 的',
                 )
                 if price_err:
@@ -558,6 +597,21 @@ def register_after_sale_out_routes(app):
                 if reason:
                     db.session.rollback()
                     return api_error(reason, 409)
+            from services.device_quantities import check_device_quantity
+            try:
+                links_by_item = {link.target_item_id: link for link in exchange_links}
+                for item in order.items:
+                    link = links_by_item.get(item.id)
+                    original = source_items[link.source_item_id] if link else None
+                    check_device_quantity(item.material, item.quantity, serialized=bool(original and original.box_no))
+                    if original and (original.box_no or item.replacement_box_no):
+                        from services.sales_returns import check_replacement_box
+                        check_replacement_box(original, item.material_id, item.replacement_box_no, exclude_item_id=item.id)
+                    if original:
+                        check_device_quantity(original.material, item.quantity, serialized=bool(original.box_no))
+            except ValueError as error:
+                db.session.rollback()
+                return api_error(str(error), 400)
             from datetime import date as _today_date
             if order.date and order.date > _today_date.today():
                 db.session.rollback()
@@ -645,7 +699,8 @@ def register_after_sale_out_routes(app):
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return api_error('提交失败，请稍后重试')
-            log_operation('售后出库完成', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id)
+            label = _out_label(order)
+            log_operation(label + '完成', f'{label}：{order.order_no}', 'after_sale_out_order', order.id)
             return jsonify({'status': 'success', 'msg': '提交成功'})
         except Exception as e:
             db.session.rollback()
@@ -704,7 +759,8 @@ def register_after_sale_out_routes(app):
                 checkpoint=audit_checkpoint, reason='反提交售后出库',
             )
             db.session.commit()
-            log_operation('售后出库反提交', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id)
+            label = _out_label(order)
+            log_operation(label + '反提交', f'{label}：{order.order_no}', 'after_sale_out_order', order.id)
             return jsonify({'status': 'success', 'msg': '反提交成功，库存已恢复'})
         except Exception as e:
             db.session.rollback()
@@ -736,6 +792,7 @@ def register_after_sale_out_routes(app):
             order = locked
 
             stage_stock_document_snapshot(order, deleting=True)
+            label = _out_label(order)
             _release_document_push_lines('after_sale_out', order.id, f'目标草稿 {order.order_no} 已删除')
             for item in list(order.items):
                 db.session.delete(item)
@@ -748,7 +805,7 @@ def register_after_sale_out_routes(app):
             db.session.delete(order)
             deleted_at = datetime.now()
             db.session.commit()
-            log_operation('删除售后出库单', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id, occurred_at=deleted_at)
+            log_operation('删除' + label, f'{label}：{order.order_no}', 'after_sale_out_order', order.id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()
@@ -965,6 +1022,10 @@ def register_after_sale_out_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '售后出库单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'customer', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（客户、物料编码、数量）。检测到的表头：{", ".join(header_row)}')

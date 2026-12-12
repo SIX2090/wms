@@ -139,8 +139,8 @@ function populateMaterialRow(row, rowIndex) {
         <td data-column-key="spec"><input type="text" class="form-control material-spec" ${receiptPage.isProductIn ? '' : 'readonly'} maxlength="100"></td>
         <td data-column-key="unit"><input type="text" class="form-control material-unit" ${receiptPage.isProductIn ? '' : 'readonly'} maxlength="20"></td>
         <td data-column-key="quantity"><input type="number" class="form-control material-qty" min="0" step="0.01"></td>
-        <td data-column-key="price"><input type="number" class="form-control material-price" min="0" step="0.01"></td>
-        <td data-column-key="amount" class="amount-col"><input type="text" class="form-control material-amount" readonly></td>
+        <td data-column-key="price" ${receiptPage.pricesVisible === false ? 'hidden' : ''}><input type="number" class="form-control material-price" min="0" step="0.01"></td>
+        <td data-column-key="amount" ${receiptPage.pricesVisible === false ? 'hidden' : ''} class="amount-col"><input type="text" class="form-control material-amount" readonly></td>
         <td data-column-key="stock" class="num-col"><input type="text" class="form-control material-stock" readonly></td>
         <td data-column-key="batch_no"><input type="text" class="form-control material-batch-no" maxlength="50" autocomplete="off" placeholder="批次"></td>
         <td data-column-key="expiry_date"><input type="date" class="form-control material-expiry" title="有效期（到日）"></td>
@@ -165,6 +165,11 @@ function populateMaterialRow(row, rowIndex) {
     row.querySelector('.material-qty').addEventListener('keydown', function(event) {
         if (event.key === 'Enter') {
             event.preventDefault();
+            if (receiptPage.pricesVisible === false) {
+                if (!row.nextElementSibling) addNewRow();
+                row.nextElementSibling?.querySelector('.material-code')?.focus();
+                return;
+            }
             row.querySelector('.material-price').focus();
             row.querySelector('.material-price').select();
         }
@@ -788,11 +793,21 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         const hasProductData = isProductIn && ['.material-name', '.material-spec', '.material-unit', '.material-box-no', '.material-qty']
             .some(selector => row.querySelector(selector)?.value.trim());
         if (code || hasProductData) {
+            const rawQuantity = row.querySelector('.material-qty').value;
+            const unitName = row.querySelector('.material-unit')?.value.trim();
+            const hasBox = !!row.querySelector('.material-box-no')?.value.trim();
+            if ((unitName === '台' || hasBox) && rawQuantity &&
+                (!Number.isInteger(Number(rawQuantity)) || (hasBox && Number(rawQuantity) !== 1))) {
+                const reason = hasBox ? '每个箱号只能入库 1 台。' : '设备数量必须为整台，请输入整数。';
+                errors.push({rowIndex, selector: '.material-qty', message: '第 ' + (rowIndex + 1) + ' 行 ' + code + ' ' + productName + ' 数量 ' + rawQuantity + '，' + reason});
+                markRowError(row, '.material-qty');
+                return;
+            }
             WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
             WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
         }
         const qty = parseFloat(row.querySelector('.material-qty').value);
-        const price = isProductIn && !row.querySelector('.material-price').value ? 0 : parseFloat(row.querySelector('.material-price').value);
+        const price = receiptPage.pricesVisible === false || isProductIn && !row.querySelector('.material-price').value ? 0 : parseFloat(row.querySelector('.material-price').value);
         if (!code && !hasProductData) {
             if (receiptRowHasDetails(row)) {
                 errors.push({rowIndex, selector: '.material-code', message: '第 ' + (rowIndex + 1) + ' 行已填写明细，请选择物料或清空该行。'});
@@ -855,6 +870,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         }
         const sourceItemId = row.dataset.sourcePurchaseOrderItemId;
         if (sourceItemId) item.source_purchase_order_item_id = sourceItemId;
+        if (receiptPage.pricesVisible === false) delete item.price;
         items.push(item);
     });
 
@@ -1032,7 +1048,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         handleMaterialCodeInput(row);
         row.querySelector('.material-qty').value = formatQtyTrim(item.quantity);
-        row.querySelector('.material-price').value = item.price;
+        row.querySelector('.material-price').value = item.price ?? '';
         // BUG-2026-09-21-003：编辑草稿必须回填批次号/有效期，否则再保存时静默清空
         if (row.querySelector('.material-box-no')) row.querySelector('.material-box-no').value = item.box_no || '';
         row.querySelector('.material-batch-no').value = item.batch_no || '';
@@ -1793,7 +1809,7 @@ function showPurchaseOrderSelectModal() {
                             <th class="text-end">草稿占用</th>
                             <th style="width:90px;text-align:right;">可再下推</th>
                             <th style="width:110px;">本次入库</th>
-                            <th style="width:90px;text-align:right;">单价</th>
+                            ${receiptPage.pricesVisible === false ? '' : '<th style="width:90px;text-align:right;">单价</th>'}
                         </tr>
                     </thead>
                     <tbody id="purchaseOrderSelectBody">
@@ -1915,7 +1931,7 @@ function renderPurchaseOrderSelectableRows(items) {
                 <td class="text-end">${formatPurchaseQty(item.draft_quantity)}${draftLinks}</td>
                 <td class="text-end">${remain}</td>
                 <td><input type="number" class="form-control form-control-sm po-select-qty" min="0.01" step="0.01" max="${remain}" value="${remain}" oninput="updatePurchaseOrderSelectionSummary()"></td>
-                <td class="text-end">${formatPurchaseQty(item.price)}</td>
+                ${receiptPage.pricesVisible === false ? '' : `<td class="text-end">${formatPurchaseQty(item.price)}</td>`}
             </tr>
         `;
     }).join('');
@@ -1972,7 +1988,7 @@ function updatePurchaseOrderSelectionSummary() {
     });
     const summary = document.getElementById('purchaseOrderSelectSummary');
     if (summary) {
-        let txt = '已选 ' + checkedRows.length + ' 行 · ' + orderSet.size + ' 张采购单 · 本次入库 ' + formatPurchaseQty(qty) + ' · 金额约 ' + formatPurchaseQty(amount);
+        let txt = '已选 ' + checkedRows.length + ' 行 · ' + orderSet.size + ' 张采购单 · 本次入库 ' + formatPurchaseQty(qty) + (receiptPage.pricesVisible === false ? '' : ' · 金额约 ' + formatPurchaseQty(amount));
         // 跨供应商预警,点"带入"时后端/前端还会拦,这里先给视觉提示
         if (supplierSet.size > 1) {
             txt += ' ⚠ 跨 ' + supplierSet.size + ' 家供应商,需拆单';
@@ -2095,7 +2111,7 @@ function batchUpdateField() {
             <div style="margin-bottom:14px;">
                 <label style="display:block;font-size:13px;color:#333;margin-bottom:6px;">修改字段</label>
                 <select id="batchUpdateField" class="form-control">
-                    <option value="price">单价</option>
+                    ${receiptPage.pricesVisible === false ? '' : '<option value="price">单价</option>'}
                     <option value="quantity">数量</option>
                     ${receiptPage.batchManagementEnabled ? '<option value="batch_no">批次号</option>' : ''}
                     <option value="expiry_date">有效期</option>

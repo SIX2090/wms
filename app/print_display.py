@@ -122,8 +122,13 @@ def _read_display(source, path):
 
 def _project(source, fields, overrides=None):
     if isinstance(source, _PrintFields):
-        return source
-    values = {path: _read_display(source, path) for path in fields}
+        if not overrides:
+            return source
+        # A second pass can redact fields but must never widen a frozen projection.
+        fields = source.fields.intersection(fields)
+        values = {path: source.resolve(path) for path in fields}
+    else:
+        values = {path: _read_display(source, path) for path in fields}
     for path, value in (overrides or {}).items():
         if path not in fields or (value is not None and type(value) not in _SCALARS):
             raise PrintFieldError('打印展示字段覆盖值不正确')

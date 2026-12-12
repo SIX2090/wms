@@ -363,7 +363,10 @@ def register_subcontract_routes(app):
         # BUG-2026-10-17-015-F07：委外详情页库存按委外单仓库口径展示。
         sub_warehouse, _wh_err = validate_inventory_warehouse(order.warehouse or '')
         sub_stock_map = get_warehouse_stock_quantities(sub_warehouse) if sub_warehouse else {}
-        materials=[serialize_material_with_stock(material, sub_warehouse, sub_stock_map) for material in materials]
+        from app import price_dimension_enabled
+        hide_prices = not price_dimension_enabled()
+        materials = [serialize_material_with_stock(material, sub_warehouse, sub_stock_map, quantity_only=hide_prices)
+                     for material in materials]
         from services.production_reconciliation import build_subcontract_reconciliation
         reconciliation = build_subcontract_reconciliation(order)
         return render_template(
@@ -864,6 +867,11 @@ def register_subcontract_routes(app):
                 return api_error('物料编码不存在')
             if quantity <= 0:
                 return api_error('委外数量必须大于 0')
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(material, request.form.get('quantity'))
+            except ValueError as error:
+                return api_error(f'{material_code}：{error}')
 
             item = SubcontractItem(
                 subcontract_order_id=id,
@@ -1615,6 +1623,10 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '委外订单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'supplier', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（加工厂商、物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -2415,6 +2427,10 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '委外发料单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -3208,6 +3224,10 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '委外收货单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、收货数量）。检测到的表头：{", ".join(header_row)}')

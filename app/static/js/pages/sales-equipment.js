@@ -2,6 +2,7 @@
     const byId = id => document.getElementById(id);
     const page = byId('salesEquipment');
     if (!page) return;
+    const editable = page.dataset.editable === '1';
     const rows = byId('equipmentRows');
     const status = byId('equipmentStatus');
     const lines = JSON.parse(page.dataset.lines);
@@ -18,7 +19,7 @@
         check.type = 'checkbox';
         check.setAttribute('aria-label', '选择此台设备');
         check.checked = Boolean(device.in_draft || (!device.id && !device.used));
-        check.disabled = Boolean(device.used);
+        check.disabled = !editable || Boolean(device.used);
         row.insertCell().append(check);
         const select = document.createElement('select');
         select.className = 'form-select form-select-sm';
@@ -28,7 +29,7 @@
             select.append(option);
         }
         select.value = device.line_id || lines[0]?.id || '';
-        select.disabled = Boolean(device.id || device.receipt_item_id);
+        select.disabled = !editable || Boolean(device.id || device.receipt_item_id);
         row.insertCell().append(select);
         for (const [field, title] of [['box_no', '箱体编号'], ['name', '设备名称'], ['spec', '型号']]) {
             const input = document.createElement('input');
@@ -38,13 +39,20 @@
             input.dataset.field = field;
             input.setAttribute('aria-label', title);
             input.value = device[field] || '';
-            input.readOnly = Boolean(device.used) || (field === 'box_no' && Boolean(device.receipt_item_id));
+            input.readOnly = !editable || Boolean(device.used) || (field === 'box_no' && Boolean(device.receipt_item_id));
             row.insertCell().append(input);
         }
         row.insertCell().textContent = '1';
         const actions = row.insertCell();
-        actions.textContent = device.used ? '已占用或已发' : device.in_draft ? '本次草稿' : '待发';
-        if (!device.used && !device.in_draft) {
+        actions.textContent = device.shipped ? '已发货' : device.used || device.in_draft ? '草稿占用' : '待发';
+        if (device.outbound_id) {
+            const link = document.createElement('a');
+            link.className = 'ms-2';
+            link.href = '/out_order/' + device.outbound_id;
+            link.textContent = '查看销售单';
+            actions.append(link);
+        }
+        if (editable && !device.used && !device.in_draft) {
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'btn btn-sm btn-link';
@@ -72,8 +80,8 @@
     byId('selectEquipment').addEventListener('change', event => {
         for (const input of rows.querySelectorAll('[type=checkbox]:not(:disabled)')) input.checked = event.target.checked;
     });
-    byId('addEquipment').addEventListener('click', () => append({}));
-    byId('pasteEquipment').addEventListener('click', () => {
+    byId('addEquipment')?.addEventListener('click', () => append({}));
+    byId('pasteEquipment')?.addEventListener('click', () => {
         const records = [];
         for (const value of byId('equipmentPaste').value.trim().split(/\r?\n/).filter(line => line.trim())) {
             const [source, box, name, spec] = value.split('\t').map(part => part.trim());

@@ -47,13 +47,6 @@
 .wms-validation-list li:hover {
     text-decoration: underline;
 }
-{% if not price_dimension_enabled %}
-#materialTable [data-column-key="price"],
-#materialTable [data-column-key="amount"],
-#materialTable tfoot {
-    display: none;
-}
-{% endif %}
 </style>
 {% endblock %}
 
@@ -180,7 +173,7 @@
                     <i class="bi bi-plus"></i> 添加物料
                 </button>
             </div>
-            <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；数量回车到单价，单价回车到下一行。输入中文时回车仅确认汉字。</div>
+            <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；{% if price_dimension_enabled %}数量回车到单价，单价回车到下一行。{% else %}数量回车到下一行。{% endif %}输入中文时回车仅确认汉字。</div>
 
             <div class="table-responsive">
                 <table id="materialTable">
@@ -194,12 +187,15 @@
                             <th style="width: 70px;" data-column-key="unit">单位<span class="col-resize"></span></th>
                             <th style="width: 90px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
                             <th style="width: 100px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
+{% if price_dimension_enabled %}
                             <th style="width: 100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width: 100px;" class="amount-col" data-column-key="amount">金额<span class="col-resize"></span></th>
+{% endif %}
                             <th style="width: 140px;" data-column-key="remark">备注<span class="col-resize"></span></th>
                         </tr>
                     </thead>
                     <tbody id="materialTableBody"></tbody>
+{% if price_dimension_enabled %}
                     <tfoot>
                         <tr>
                             <td colspan="9" class="text-end"><strong>合计：</strong></td>
@@ -207,6 +203,7 @@
                             <td></td>
                         </tr>
                     </tfoot>
+{% endif %}
                 </table>
             </div>
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
@@ -279,7 +276,7 @@ async function loadSourcePicker(page) {
 const materials = {{ materials|tojson }};
 const customers = {{ customers|tojson }};
 const initialItems = {{ initial_items|default([])|tojson }};
-const initialTotalAmount = {{ (order.total_amount if order else none)|tojson }};
+const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};
 let activeDropdown = null;
 
 
@@ -302,8 +299,10 @@ function addNewRow(insertBeforeRow = null, data = {}) {
         <td data-column-key="unit"><input type="text" class="form-control material-unit" readonly></td>
         <td data-column-key="stock"><input type="text" class="form-control material-stock num-col" readonly></td>
         <td data-column-key="quantity"><input type="number" class="form-control material-qty num-col" min="0.01" step="0.01"></td>
+{% if price_dimension_enabled %}
         <td data-column-key="price"><input type="number" class="form-control material-price num-col" min="0" step="0.01"></td>
         <td class="amount-col" data-column-key="amount"><input type="text" class="form-control material-amount" readonly></td>
+{% endif %}
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
     `;
     if (insertBeforeRow) {
@@ -328,13 +327,13 @@ function fillRowData(row, data) {
     row.querySelector('.material-unit').value = data.unit_name || data.unit || '';
     row.querySelector('.material-stock').value = Number.isFinite(parseFloat(data.stock)) ? parseFloat(data.stock).toFixed(2) : '';
     row.querySelector('.material-qty').value = data.quantity || '';
-    row.querySelector('.material-price').value = data.price ?? '';
+    if (row.querySelector('.material-price')) row.querySelector('.material-price').value = data.price ?? '';
     const remarkInput = row.querySelector('.material-remark');
     if (remarkInput) remarkInput.value = data.remark || '';
 }
 
 function bindRow(row) {
-    WMS.MaterialPicker.bindEntryRow(row, ['.material-qty', '.material-price'], function() {
+    WMS.MaterialPicker.bindEntryRow(row, row.querySelector('.material-price') ? ['.material-qty', '.material-price'] : ['.material-qty'], function() {
         const next = row.nextElementSibling || addNewRow();
         return next.querySelector('.material-code');
     });
@@ -361,7 +360,7 @@ function bindRow(row) {
     row.querySelector('.material-qty').addEventListener('input', function() {
         calcAmount(row);
     });
-    row.querySelector('.material-price').addEventListener('input', function() {
+    row.querySelector('.material-price')?.addEventListener('input', function() {
         calcAmount(row);
     });
 }
@@ -426,7 +425,7 @@ function selectMaterial(row, code) {
     const unit = material.unit;
     row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : unit?.name || '';
     row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toFixed(2) : '0.00';
-    if (row.querySelector('.material-price').value === '') {
+    if (row.querySelector('.material-price')?.value === '') {
         row.querySelector('.material-price').value = material.price || 0;
     }
 
@@ -438,6 +437,7 @@ function selectMaterial(row, code) {
 }
 
 function calcAmount(row) {
+    if (!row.querySelector('.material-price')) return calcTotal();
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const original = row._afterSaleOriginal;
@@ -451,6 +451,7 @@ function calcAmount(row) {
 
 function calcTotal() {
     if (typeof WMS !== 'undefined' && WMS.refreshQuantityTotals) WMS.refreshQuantityTotals('materialTable');
+    if (!document.getElementById('totalAmount')) return;
     let total = 0;
     document.querySelectorAll('#materialTableBody tr').forEach(row => {
         total += parseFloat(row.querySelector('.material-amount').value) || 0;
@@ -491,6 +492,7 @@ function copyRowAfter(row) {
     }
     const target = row.nextElementSibling ? insertRowBefore(row.nextElementSibling) : addNewRow();
     ['material-code', 'material-brand', 'material-name', 'material-spec', 'material-unit', 'material-stock', 'material-qty', 'material-price', 'material-remark'].forEach(cls => {
+        if (!target.querySelector('.' + cls)) return;
         target.querySelector('.' + cls).value = row.querySelector('.' + cls).value;
     });
     calcAmount(target);
@@ -738,7 +740,7 @@ document.addEventListener('DOMContentLoaded', function() {
             row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : (unit?.name || '');
             row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock))
                 ? parseFloat(material.stock).toFixed(2) : '0.00';
-            if (row.querySelector('.material-price').value === '') {
+            if (row.querySelector('.material-price')?.value === '') {
                 row.querySelector('.material-price').value = material.price || 0;
             }
             calcAmount(row);
@@ -755,8 +757,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 { key: 'unit', label: '单位', readonly: true },
                 { key: 'stock', label: '当前库存', readonly: true },
                 { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
+{% if price_dimension_enabled %}
                 { key: 'price', label: '单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true },
                 { key: 'amount', label: '金额', readonly: true },
+{% endif %}
                 { key: 'remark', label: '备注', maxLength: 500 }
             ],
             createRow: function() { return addNewRow(); },

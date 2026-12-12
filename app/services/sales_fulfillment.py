@@ -80,6 +80,8 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     planned = []
     for line_id, (quantity, price) in requested.items():
         line = lines[line_id]
+        from services.device_quantities import check_device_quantity
+        check_device_quantity(line.material, quantity)
         change_price = price is not None and price != float(line.price or 0)
         if change_price and not price_enabled:
             raise ValueError('当前未启用销售价格变更')

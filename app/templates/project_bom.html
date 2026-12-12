@@ -10,6 +10,7 @@
     {% set viewing_history = selected and current and selected.id != current.id %}
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
         <div><h1 class="h4">工程 BOM</h1><p class="mb-1">{{ contract.contract_no }} · {{ contract.project_name }}</p>
+        {% if not current and can_edit %}<p class="mb-0">尚未建立工程 BOM，请粘贴用料或导入 Excel，核对后保存首版。</p>{% endif %}
         {% if selected %}<p class="text-muted small mb-0">版本 {{ selected.number }} · {{ selected.operator.username if selected.operator else '—' }} · {{ selected.created_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}</div>
         <div class="d-flex gap-2">
             <a class="btn btn-outline-secondary" href="{{ url_for('contract_list') }}">合同工程</a>
@@ -64,7 +65,7 @@
     <div id="bomStatus" class="my-3" role="status"></div>
     <div id="bomDiff" class="card card-body my-3" hidden>
         <h2 class="h6">变更明细</h2><ul id="bomChanges"></ul>
-        <div><button type="button" id="bomSave" class="btn btn-primary">确认保存新版</button></div>
+        <div><button type="button" id="bomSave" class="btn btn-primary">{{ '确认保存新版' if current else '确认建立首版' }}</button></div>
     </div>
     {% endif %}
 </div>

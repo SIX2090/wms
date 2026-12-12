@@ -86,7 +86,7 @@
                     <th class="text-end">已入库</th>
                     <th class="text-end">未下推</th>
                     <th>执行状态</th>
-                    <th data-sortable="total_amount" class="sortable-header"{% if sort_by=='total_amount' %} data-sort-active="1"{% endif %}>预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+{% if price_dimension_enabled %}                    <th data-sortable="total_amount" class="sortable-header"{% if sort_by=='total_amount' %} data-sort-active="1"{% endif %}>预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
                     <th data-sortable="status" class="sortable-header"{% if sort_by=='status' %} data-sort-active="1"{% endif %}>状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th width="90">操作</th>
                 </tr>
@@ -130,7 +130,7 @@
                         <span class="badge bg-warning text-dark">未执行</span>
                         {% endif %}
                     </td>
-                    <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
+{% if price_dimension_enabled %}                    <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
                     <td>
                         {% if order.status == 'pending' %}
                         <span class="badge bg-warning text-dark">待审批</span>

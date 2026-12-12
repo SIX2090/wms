@@ -448,7 +448,7 @@ const purchaseReturnRequiresOrder = {{ purchase_return_requires_order|default(tr
 const returnAddUrl = {{ (return_add_url or '/out_order/add')|tojson }};
 const prefill = {{ (prefill or {})|tojson }};
 const priceDimensionEnabled = {{ (price_dimension_enabled if price_dimension_enabled is defined else true)|tojson }};
-const salesQuantityOnly = isSaleOrder && !priceDimensionEnabled;
+const salesQuantityOnly = !priceDimensionEnabled;
 let activeDropdown = null;
 let activeIndex = -1;
 
