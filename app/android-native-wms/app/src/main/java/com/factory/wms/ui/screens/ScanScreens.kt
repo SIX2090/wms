@@ -66,6 +66,7 @@ import com.factory.wms.ui.viewmodel.scan.OutboundQrSessionState
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
 import com.factory.wms.util.formatQuantity
+import com.factory.wms.util.unitSummary
 import com.factory.wms.util.ScanFeedback
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.toPositiveQtyOrNull
@@ -237,6 +238,13 @@ fun InboundScreen(
                     onClick = { showWarehouseDialog = true }
                 )
                 Spacer(Modifier.height(8.dp))
+                if (uiState.inboundBusinessType == "采购入库") {
+                    uiState.selectedSupplier?.let {
+                        TextButton(onClick = { showSupplierDialog = true }) { Text("供应商 · " + it.name.orEmpty()) }
+                    } ?: uiState.previousSupplier?.let {
+                        TextButton(onClick = viewModel::reusePreviousParty) { Text("沿用上单供应商 · " + it.name.orEmpty()) }
+                    }
+                }
                 // 2026-12-06：方案 A —— 入库页顶部切换「采购入库 / 其他入库（生产退料）」，与出库页对称
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -486,6 +494,7 @@ fun InboundScreen(
                 // 避免一条长备注把确认弹窗撑到看不清「确认提交」按钮。
                 val lines = buildList<Pair<String, Int>> {
                     add("单据类型：${uiState.inboundBusinessType}" to 1)
+                    add("过账成功后增加库存" to Int.MAX_VALUE)
                     if (wh == null) {
                         add("尚未选择收货仓库，请先选择仓库" to 2)
                     } else {
@@ -511,7 +520,7 @@ fun InboundScreen(
                     if (uiState.inboundRemark.isNotBlank()) {
                         add("备注：${uiState.inboundRemark}" to 2)
                     }
-                    add("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}" to Int.MAX_VALUE)
+                    add("${uiState.scanLines.size} 行物料 · 数量 ${unitSummary(uiState.scanLines)}" to Int.MAX_VALUE)
                 }
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     lines.forEach { (line, maxLines) ->
@@ -718,6 +727,15 @@ fun OutboundScreen(
                     onClick = { showWarehouseDialog = true }
                 )
                 Spacer(Modifier.height(8.dp))
+                run {
+                    val selected = listOfNotNull(uiState.selectedDepartment?.name, uiState.selectedEmployee?.name)
+                    val previous = listOfNotNull(uiState.previousDepartment?.name, uiState.previousEmployee?.name)
+                    val party = if (uiState.outboundBusinessType == "领料单") "领料" else "领用"
+                    if (selected.isNotEmpty()) Text("$party · " + selected.joinToString(" / "))
+                    else if (uiState.outboundBusinessType == "领料单" && previous.isNotEmpty()) TextButton(onClick = viewModel::reusePreviousParty) {
+                        Text("沿用上单 · " + previous.joinToString(" / "))
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -917,7 +935,7 @@ fun OutboundScreen(
         // AI-APP-FIX-406：自绘弹窗骨架 → WmsSubmitConfirmDialog
         WmsSubmitConfirmDialog(
             title = "确认出库",
-            confirmLabel = "确认出库",
+            confirmLabel = if (qrEnabled) "生成领料确认码" else "确认出库",
             onConfirm = {
                 showSubmitDialog = false
                 if (qrEnabled) {
@@ -959,7 +977,8 @@ fun OutboundScreen(
                             color = OnSurfaceVariant
                         )
                     }
-                    Text("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}")
+                    Text("${uiState.scanLines.size} 行物料 · 数量 ${unitSummary(uiState.scanLines)}")
+                    Text(if (qrEnabled) "生成后等待领料人扫码确认，暂不扣库存" else "过账成功后扣减库存")
                     if (uiState.outboundRemark.isNotBlank()) Text("备注：${uiState.outboundRemark}")
                     ScanConfirmationLines(uiState.scanLines)
                     if (isOtherOut && uiState.outboundReceiver.isNotBlank()) {
@@ -1007,6 +1026,7 @@ fun OutboundScreen(
 
     uiState.outboundQrSession?.let { session ->
         OutboundQrConfirmDialog(
+            quantitySummary = unitSummary(uiState.scanLines),
             session = session,
             onRefresh = { viewModel.refreshOutboundQr() },
             onCancel = { viewModel.cancelOutboundQr() },
@@ -1088,6 +1108,7 @@ private fun OutboundDirectFallbackDialog(
 
 @Composable
 private fun OutboundQrConfirmDialog(
+    quantitySummary: String,
     session: OutboundQrSessionState,
     onRefresh: () -> Unit,
     onCancel: () -> Unit,
@@ -1152,7 +1173,7 @@ private fun OutboundQrConfirmDialog(
                     )
                 }
                 Text(
-                    "${session.lineCount} 行物料 · 合计 ${formatQuantity(session.totalQuantity)}",
+                    "${session.lineCount} 行物料 · $quantitySummary",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSurfaceVariant
                 )
@@ -1553,7 +1574,7 @@ fun StockQueryScreen(
                             }
                             // BUG-2026-09-18-003：徽标改两级判定（与服务端 _material_alert_status_values 同口径），
                             // 不再只比 minStock —— 低于安全库存(danger)但高于最低库存的物料此前误显示「库存充足」。
-                            // 安全库存 = max(reorderPoint, minStock)；未设阈值的物料退回 充足/不足 二态（保持原行为）。
+                            // 安全库存 = max(reorderPoint, minStock)；未设阈值时只说明有无库存。
                             val scanStock = material.stock
                             val scanMinStock = material.minStock ?: 0.0
                             val scanSafetyStock = maxOf(material.reorderPoint ?: 0.0, scanMinStock)
@@ -1561,7 +1582,7 @@ fun StockQueryScreen(
                             val scanBadge = when {
                                 scanStock == null -> Triple("库存未获取", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
                                 !scanHasThreshold -> if (scanStock > 0.0)
-                                    Triple("库存充足", Success, SuccessContainer)
+                                    Triple("有库存", Success, SuccessContainer)
                                 else Triple("库存不足", Error, ErrorContainer)
                                 scanStock < scanMinStock -> Triple("低于最低库存", Error, ErrorContainer)
                                 scanStock == scanMinStock -> Triple("等于最低库存", Error, ErrorContainer)
@@ -1595,7 +1616,7 @@ fun StockQueryScreen(
                                     ) {
                                         Icon(
                                             imageVector = when (scanBadge.first) {
-                                                "库存充足" -> Icons.Outlined.CheckCircle
+                                                "有库存", "库存充足" -> Icons.Outlined.CheckCircle
                                                 "库存未获取" -> Icons.Outlined.Info
                                                 else -> Icons.Outlined.Warning
                                             },
@@ -2419,7 +2440,7 @@ fun StocktakeScreen(
         // AI-APP-FIX-406：自绘弹窗骨架 → WmsSubmitConfirmDialog
         WmsSubmitConfirmDialog(
             title = "确认盘点",
-            confirmLabel = "确认盘点",
+            confirmLabel = "提交实盘记录",
             onConfirm = {
                 showSubmitDialog = false
                 viewModel.submitStocktake()
@@ -2443,6 +2464,7 @@ fun StocktakeScreen(
                 }
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(base)
+                    Text("只登记实盘，电脑端完成盘点时处理差异。")
                     ScanConfirmationLines(uiState.scanLines, stocktake = true)
                     // AI-APP-FIX-207：启用库位管理但未填库位时提交前最后警示。
                     // 注意不硬禁提交：是否有差异由服务端对比账面数后才知道，客户端
@@ -2478,7 +2500,7 @@ private fun CheckOrderSelectorCard(
         loading -> "正在加载进行中的盘点单..."
         order != null -> listOfNotNull(
             order.warehouse,
-            order.itemCount?.let { "已录 $it 行" }
+            order.progressLabel()
         ).joinToString(" · ")
         ordersEmpty -> "该仓库暂无进行中的盘点单，请先在电脑端创建"
         else -> "请选择盘点单"
@@ -2611,15 +2633,15 @@ private fun CheckOrderPickerDialog(
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(order.checkNo, fontWeight = FontWeight.SemiBold)
+                                    order.remark?.takeIf(String::isNotBlank)?.let { Text(it) }
                                     Text(
                                         listOfNotNull(
                                             order.warehouse,
-                                            order.itemCount?.let { "已录 $it 行" }
+                                            order.date?.takeIf(String::isNotBlank),
+                                            order.progressLabel()
                                         ).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }

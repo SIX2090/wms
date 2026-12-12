@@ -1,5 +1,6 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.data.model.quantityLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -13,7 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.*
@@ -191,12 +192,17 @@ fun HomeScreen(
     authViewModel: AuthViewModel,
     homeViewModel: HomeViewModel,
     onNavigate: (Screen) -> Unit,
-    onLogout: () -> Unit,
     onWarehouseChanged: (String?) -> Unit = {}
 ) {
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    var showLogoutDialog by remember { mutableStateOf(false) }
+    val owner = com.factory.wms.data.api.RetrofitClient.sessionSnapshot()
+    val drafts by produceState(emptySet<Screen>(), owner.generation) {
+        value = emptySet()
+        val available = homeViewModel.draftScreens()
+        if (owner.generation == com.factory.wms.data.api.RetrofitClient.sessionSnapshot().generation)
+            value = available
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBarIconEffect(darkIcons = PrimaryDark.luminance() > 0.5f)
     LaunchedEffect(Unit) { homeViewModel.loadDashboard() }
@@ -218,25 +224,15 @@ fun HomeScreen(
             },
             onRetry = { homeViewModel.loadDashboard() },
             onNavigate = onNavigate,
-            onLogout = { showLogoutDialog = true },
+            onProfile = { onNavigate(Screen.Profile) },
+            username = uiState.username,
+            drafts = drafts,
             modifier = Modifier.padding(padding),
             role = uiState.role,
             capabilities = uiState.capabilities
         )
     }
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            title = { Text("退出登录") },
-            text = { Text("确定要退出当前账号吗？") },
-            confirmButton = { TextButton(onClick = {
-                showLogoutDialog = false
-                authViewModel.logout()
-                onLogout()
-            }) { Text("确定退出", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { showLogoutDialog = false }) { Text("取消") } }
-        )
-    }
+
 }
 
 /**
@@ -265,7 +261,9 @@ internal fun HomeWorkbench(
     onSelectWarehouse: (String?) -> Unit,
     onRetry: () -> Unit,
     onNavigate: (Screen) -> Unit,
-    onLogout: () -> Unit,
+    onProfile: () -> Unit,
+    username: String = "",
+    drafts: Set<Screen> = emptySet(),
     modifier: Modifier = Modifier,
     role: String = "",
     capabilities: Map<String, Boolean>? = null
@@ -274,6 +272,8 @@ internal fun HomeWorkbench(
     val allowDirectOutbound = com.factory.wms.ui.navigation.canDirectOutboundForRole(role)
     val caps = com.factory.wms.ui.navigation.MobileCapabilities.resolve(role, capabilities)
     val allowOutbound = allowDirectOutbound && caps.canDirectOutbound
+    val large = LocalDensity.current.fontScale > 1.3f
+    val work = cards.take(4).filter { it.group == HomeCardGroup.WORK && caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }
     Column(modifier.fillMaxSize().background(Background).verticalScroll(rememberScrollState())) {
         WmsIdentityPanel(shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)) {
             Row(
@@ -282,15 +282,9 @@ internal fun HomeWorkbench(
             ) {
                 Text("仓库工作台", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold, color = OnPrimary)
-                Row(
-                    Modifier.clickable(role = Role.Button, onClickLabel = "退出登录") { onLogout() }
-                        .heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("退出", style = MaterialTheme.typography.labelLarge, color = OnPrimary)
-                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = "退出登录", tint = OnPrimary,
-                        modifier = Modifier.size(20.dp))
+                TextButton(onClick = onProfile, modifier = Modifier.widthIn(max = 132.dp)) {
+                    Text(username.ifBlank { "我的" }, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = OnPrimary)
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -315,12 +309,20 @@ internal fun HomeWorkbench(
                     )
                 }
             }
+            if (large) {
+                HomeCollapsibleSection("开始作业", true) { HomeTileGrid(work, onNavigate, true, drafts) }
+                Spacer(Modifier.height(8.dp))
+            }
             Surface(color = CardBackground, shape = MaterialTheme.shapes.medium) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     HomeMetricTile(
                         "待处理单据", if (dashboard == null) "—" else "${dashboard.pendingInOrders + dashboard.pendingOutOrders}",
-                        Primary.readableOn(CardBackground), { onNavigate(Screen.OverviewOrders) }, Modifier.weight(1f)
+                        Primary.readableOn(CardBackground), {
+                            if (dashboard?.pendingInOrders == 0 && dashboard.pendingOutOrders > 0)
+                                onNavigate(Screen.PendingOutbound)
+                            else onNavigate(Screen.OverviewOrders)
+                        }, Modifier.weight(1f)
                     )
                     HomeMetricTile(
                         "库存告警", dashboard?.alertCount?.toString() ?: "—",
@@ -329,19 +331,19 @@ internal fun HomeWorkbench(
                     )
                 }
             }
-            HorizontalDivider(color = OnPrimary.copy(alpha = 0.22f))
             if (dashboard != null) {
+                Row(Modifier.fillMaxWidth()) {
+                    listOf("待入" to dashboard.pendingInOrders, "待出" to dashboard.pendingOutOrders)
+                        .forEachIndexed { index, (label, count) ->
+                            TextButton(onClick = {
+                                onNavigate(if (index == 0) Screen.OverviewOrders else Screen.PendingOutbound)
+                            }, modifier = Modifier.weight(1f)) { Text("$label $count", color = OnPrimary) }
+                        }
+                }
+                HorizontalDivider(color = OnPrimary.copy(alpha = 0.22f))
                 val movements: @Composable (Modifier) -> Unit = { cell ->
-                    TodayMovementCell("今日入库", formatQty(dashboard.todayInQuantity),
-                        "${dashboard.todayInOrders} 单", cell) {
-                        if (caps.canDirectInbound) onNavigate(Screen.Inbound)
-                        else onNavigate(Screen.OverviewOrders)
-                    }
-                    TodayMovementCell("今日出库", formatQty(dashboard.todayOutQuantity),
-                        "${dashboard.todayOutOrders} 单", cell) {
-                        if (allowOutbound) onNavigate(Screen.Outbound)
-                        else onNavigate(Screen.OverviewOrders)
-                    }
+                    TodayMovementCell("今日入库", dashboard.inMovement(), cell) { onNavigate(Screen.TodayInbound) }
+                    TodayMovementCell("今日出库", dashboard.outMovement(), cell) { onNavigate(Screen.TodayOutbound) }
                 }
                 if (LocalDensity.current.fontScale > 1.3f) {
                     Column { movements(Modifier.fillMaxWidth()) }
@@ -355,8 +357,8 @@ internal fun HomeWorkbench(
             if (dashboard == null) {
                 if (isLoading) DashboardOverviewSkeleton() else DashboardOverviewError(onRetry = onRetry)
             }
-            HomeCollapsibleSection("开始作业", true) {
-                HomeTileGrid(cards.take(4).filter { it.group == HomeCardGroup.WORK && caps.isCardVisible(it.screen) && (allowOutbound || it.screen != Screen.Outbound) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
+            if (!large) HomeCollapsibleSection("开始作业", true) {
+                HomeTileGrid(work, onNavigate, false, drafts)
             }
             HomeCollapsibleSection("查询与报表", false) {
                 HomeTileGrid(cards.filter { it.group == HomeCardGroup.REPORT && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
@@ -423,7 +425,8 @@ private fun HomeCollapsibleSection(
 }
 
 @Composable
-private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit, largeFont: Boolean) {
+private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit, largeFont: Boolean,
+                         drafts: Set<Screen> = emptySet()) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         val columns = when {
             largeFont -> 2
@@ -446,6 +449,8 @@ private fun HomeTileGrid(cards: List<FunctionCard>, onNavigate: (Screen) -> Unit
                             HomeModuleIcon(card)
                             Text(card.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, softWrap = true,
                                 style = MaterialTheme.typography.labelLarge, color = OnSurface)
+                            if (card.screen in drafts) Text("有草稿", color = Primary.readableOn(CardBackground),
+                                style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -478,14 +483,22 @@ private fun HomeModuleIcon(card: FunctionCard) {
     }
 }
 
+private fun DashboardDto.inMovement() = movement(todayInOrders, todayInUnitsData.quantityLabel(todayInUnits), todayInQuantity)
+private fun DashboardDto.outMovement() = movement(todayOutOrders, todayOutUnitsData.quantityLabel(todayOutUnits), todayOutQuantity)
+
+private fun movement(count: Int, units: String?, legacy: Double): Pair<String, String> {
+    val orders = "$count 单"
+    return if (units == null) formatQty(legacy) to orders else orders to units
+}
+
 @Composable
 fun TodayOverviewBar(dashboard: DashboardDto, onNavigate: (Screen) -> Unit) {
     // DividerSoft 是 @Composable @ReadOnlyComposable getter，必须在组合作用域内取值；
     // drawBehind 的 lambda 是 DrawScope 而非 @Composable，不能直接调用它。
     val dividerColor = DividerSoft
     val entries = listOf(
-        Triple("今日入库", formatQty(dashboard.todayInQuantity), "${dashboard.todayInOrders} 单") to Screen.Inbound,
-        Triple("今日出库", formatQty(dashboard.todayOutQuantity), "${dashboard.todayOutOrders} 单") to Screen.Outbound,
+        dashboard.inMovement().let { Triple("今日入库", it.first, it.second) } to Screen.TodayInbound,
+        dashboard.outMovement().let { Triple("今日出库", it.first, it.second) } to Screen.TodayOutbound,
         Triple("待处理", "${dashboard.pendingInOrders + dashboard.pendingOutOrders}", "入${dashboard.pendingInOrders} 出${dashboard.pendingOutOrders}") to Screen.OverviewOrders,
         Triple("库存告警", "${dashboard.alertCount}", "低库存") to Screen.OverviewAlerts
     )
@@ -536,7 +549,8 @@ fun TodayOverviewBar(dashboard: DashboardDto, onNavigate: (Screen) -> Unit) {
 }
 
 @Composable
-private fun TodayMovementCell(label: String, value: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
+private fun TodayMovementCell(label: String, movement: Pair<String, String>, modifier: Modifier, onClick: () -> Unit) {
+    val (value, sub) = movement
     Column(modifier.clickable(role = Role.Button, onClickLabel = label) { onClick() }
         .heightIn(min = WmsDimens.TouchTargetMin)
         .padding(horizontal = 4.dp, vertical = 6.dp)) {

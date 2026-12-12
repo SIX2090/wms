@@ -90,10 +90,11 @@ def test_t6_loads_warehouses_before_report():
     vm = VM.read_text(encoding="utf-8")
     load = vm[vm.index("fun load()"):vm.index("fun selectWarehouse(")]
     assert load.index("fetchWarehouses()") < load.index("fetchReport(")
-    assert 'list.singleOrNull { it.isDefault }?.id?.toString()' in load
+    assert 'options.singleOrNull { it.isDefault }?.id?.toString()' in vm
     assert 'val selected = _uiState.value.selectedWarehouseId' in load
-    assert 'if (selected.isNullOrBlank() && !list.isNullOrEmpty())' in load
-    assert '} else selected' in load, '已有人工选择必须保留'
+    assert 'initialReportWarehouse(list.orEmpty(), selected ?: initialWarehouseId)' in load
+    assert 'return preferred.takeIf { id -> options.any { it.id?.toString() == id } }' in vm
+    assert 'options.first()' not in vm
     assert 'list.first()' not in load, '仓库列表顺序不代表默认配置'
     assert load.index('check(!state.selectedWarehouseId.isNullOrBlank())') < load.index('fetchReport(')
     assert "selectedWarehouseId = nextSelected" in load

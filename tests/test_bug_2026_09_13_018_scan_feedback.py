@@ -31,5 +31,7 @@ def test_confirmation_and_camera_feedback_are_connected():
     assert 'pendingRemoval = line' in screen
     assert 'viewModel.removeScanLine(line)' in screen
     assert '确认移除物料' in screen
-    assert 'feedbackMessage = scanFeedback' in screen
+    assert 'feedbackMessage = scanState.undoLine?.let' in screen
+    assert 'line.material_name, line.material_spec, scanFeedback, line.material_unit' in screen
+    assert '} ?: scanFeedback' in screen
     assert 'feedbackMessage ?: "已加入：$lastScannedCode"' in dialog

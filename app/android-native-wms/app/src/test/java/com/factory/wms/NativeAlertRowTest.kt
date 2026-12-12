@@ -62,7 +62,9 @@ class NativeAlertRowTest(private val scale: Float, private val dark: Boolean) {
             WmsTheme(darkTheme = dark) { background = CardBackground; OrderRow(order, CardOrange, inbound = true) }
         } }
         for (text in listOf("RK-20261115-006", "待处理", "2026-11-15 · 明细 8 项")) {
-            val node = compose.onNodeWithText(text).assertIsDisplayed()
+            // 可点卡片会合并语义，逐个测量原始文字节点，防止读到同卡片的单号布局。
+            compose.onNode(hasText(text) and hasClickAction()).assertIsDisplayed()
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()

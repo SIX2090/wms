@@ -438,21 +438,18 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                                 // 缺仓库会回退服务端默认仓，与首页口径不一致）
                                 navController.navigate(
                                     when (screen) {
+                                        Screen.TodayInbound, Screen.TodayOutbound, Screen.PendingOutbound,
                                         Screen.OverviewOrders, Screen.OverviewAlerts -> {
                                             val wid = homeViewModel.uiState.value.selectedWarehouseId.orEmpty()
                                             val wname = homeViewModel.uiState.value.dashboard?.warehouse.orEmpty()
                                             screen.route
                                                 .replace("{wid}", encodeQueryValue(wid))
                                                 .replace("{wname}", encodeQueryValue(wname))
+                                                .replace("{date}", encodeQueryValue(homeState.dashboard?.date.orEmpty()))
                                         }
                                         else -> screen.route
                                     }
                                 )
-                            }
-                        },
-                        onLogout = {
-                            navController.navigate(Screen.Login.route) {
-                                popUpTo(0) { inclusive = true }
                             }
                         }
                     )
@@ -715,22 +712,31 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     )
                 }
 
-                composable(
-                    route = Screen.OverviewOrders.route,
-                    arguments = overviewDrilldownArgs()
-                ) { entry ->
-                    val overviewListViewModel: OrderListViewModel = viewModel(key = "overview_list")
-                    OverviewListScreen(
-                        target = OverviewTarget.PENDING_ORDERS,
-                        viewModel = overviewListViewModel,
-                        warehouseId = entry.arguments?.getString("wid").orEmpty(),
-                        warehouseName = entry.arguments?.getString("wname").orEmpty(),
-                        onBack = { navController.popBackStack() }
-                    )
+                listOf(Screen.OverviewOrders, Screen.PendingOutbound, Screen.TodayInbound, Screen.TodayOutbound).forEach { screen ->
+                    val today = screen == Screen.TodayInbound || screen == Screen.TodayOutbound
+                    composable(
+                        route = screen.route,
+                        arguments = if (today) overviewDrilldownArgs() + navArgument("date") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        } else overviewDrilldownArgs()
+                    ) { entry ->
+                        val overviewListViewModel: OrderListViewModel = viewModel(key = "overview_list")
+                        OverviewListScreen(
+                            target = OverviewTarget.PENDING_ORDERS,
+                            viewModel = overviewListViewModel,
+                            warehouseId = entry.arguments?.getString("wid").orEmpty(),
+                            warehouseName = entry.arguments?.getString("wname").orEmpty(),
+                            outbound = screen == Screen.PendingOutbound || screen == Screen.TodayOutbound,
+                            businessDate = if (today) entry.arguments?.getString("date").orEmpty() else null,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
                 }
 
                 composable(Screen.DailyReport.route) {
                     val reportViewModel: ReportViewModel = viewModel()
+                    reportViewModel.initialWarehouseId = homeWarehouseId
                     DailyReportScreen(
                         viewModel = reportViewModel,
                         onBack = { navController.popBackStack() }
@@ -739,6 +745,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.StockDailyReport.route) {
                     val stockDailyReportViewModel: StockDailyReportViewModel = viewModel()
+                    stockDailyReportViewModel.initialWarehouseId = homeWarehouseId
                     StockDailyReportScreen(
                         viewModel = stockDailyReportViewModel,
                         onBack = { navController.popBackStack() }
@@ -747,6 +754,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.InOutDetailReport.route) {
                     val inOutDetailReportViewModel: InOutDetailReportViewModel = viewModel()
+                    inOutDetailReportViewModel.initialWarehouseId = homeWarehouseId
                     InOutDetailReportScreen(
                         viewModel = inOutDetailReportViewModel,
                         onBack = { navController.popBackStack() }
@@ -755,6 +763,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.StockLedgerReport.route) {
                     val stockLedgerReportViewModel: StockLedgerReportViewModel = viewModel()
+                    stockLedgerReportViewModel.initialWarehouseId = homeWarehouseId
                     StockLedgerReportScreen(
                         viewModel = stockLedgerReportViewModel,
                         onBack = { navController.popBackStack() }

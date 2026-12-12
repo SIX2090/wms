@@ -41,6 +41,10 @@ sealed class Screen(val route: String, val title: String) {
      */
     data object OverviewOrders : Screen("overview_orders?wid={wid}&wname={wname}", "待处理单据")
 
+    data object PendingOutbound : Screen("pending_out?wid={wid}&wname={wname}", "待处理出库")
+    data object TodayInbound : Screen("today_in?wid={wid}&wname={wname}&date={date}", "今日入库")
+    data object TodayOutbound : Screen("today_out?wid={wid}&wname={wname}&date={date}", "今日出库")
+
     /** 首页概览「库存告警」下钻（AI-MOB-DRILLDOWN-01）。参数语义同 [OverviewOrders]。 */
     data object OverviewAlerts : Screen("overview_alerts?wid={wid}&wname={wname}", "库存告警")
 }

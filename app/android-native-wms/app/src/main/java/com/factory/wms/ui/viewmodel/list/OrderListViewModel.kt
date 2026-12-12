@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.factory.wms.data.model.AlertItemDto
 import com.factory.wms.data.model.MobileOrderDto
+import com.factory.wms.data.model.MobileOrderListData
+import com.factory.wms.data.model.ReceiptOrderDetail
 import com.factory.wms.data.repository.WmsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +67,7 @@ data class ListUiState(
     /** 当前仓库（首页下钻时带入，列表按仓隔离） */
     val warehouseId: String = "",
     /** 当前仓库名（标题展示用） */
+    val businessDate: String? = null,
     val warehouseName: String = ""
 )
 
@@ -83,15 +86,16 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
      * 用仓库与类型初始化并立即加载。
      * 首页下钻时调用，重复调用同一 (kind, warehouseId) 不重复请求。
      */
-    fun start(kind: ListKind, warehouseId: String, warehouseName: String = "") {
+    fun start(kind: ListKind, warehouseId: String, warehouseName: String = "", businessDate: String? = null) {
         val s = _uiState.value
-        if (s.kind == kind && s.warehouseId == warehouseId && !s.isFirstLoad) return
+        if (s.kind == kind && s.warehouseId == warehouseId && s.businessDate == businessDate && !s.isFirstLoad) return
         _uiState.value = ListUiState(
             kind = kind,
             warehouseId = warehouseId,
             warehouseName = warehouseName,
             // 从首页「待处理单据」进来默认只看待处理，用户可切「全部」
-            statusFilter = if (kind == ListKind.ALERT) null else "pending",
+            businessDate = businessDate,
+            statusFilter = if (kind == ListKind.ALERT) null else if (businessDate != null) "completed" else "pending",
             isFirstLoad = true
         )
         load(reset = true)
@@ -180,7 +184,9 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
         val s = _uiState.value
         val version = listVersion
         val owner = RetrofitClient.sessionSnapshot()
-        val result = if (inbound) {
+        val result = if (s.businessDate != null) {
+            todayOrders(s.warehouseId, inbound, s.businessDate, owner.generation)
+        } else if (inbound) {
             repository.getInOrderList(
                 warehouseId = s.warehouseId, status = s.statusFilter, page = page
             )
@@ -207,6 +213,48 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
             },
             onFailure = { e -> onLoadFailed(e.message, reset) }
         )
+    }
+
+    // 现有接口按创建时间分页，补录单的业务日期可能早于或晚于相邻单据。
+    // 重新取同仓概览核对笔数，不能在遇到第一张非当日单据时停止。
+    private suspend fun todayOrders(warehouse: String, inbound: Boolean, date: String,
+                                    generation: Long): Result<MobileOrderListData> {
+        val summary = repository.getDashboard(warehouse).getOrElse { return Result.failure(it) }
+        if (date.isBlank() || summary.date != date || summary.warehouseId?.toString() != warehouse) {
+            return Result.failure(IllegalStateException("日期或仓库已变化，请返回首页刷新"))
+        }
+        val expected = if (inbound) summary.todayInOrders else summary.todayOutOrders
+        val orders = linkedMapOf<Int, MobileOrderDto>()
+        var page = 1
+        while (orders.size < expected) {
+            currentCoroutineContext().ensureActive()
+            if (generation != RetrofitClient.sessionSnapshot().generation)
+                return Result.failure(IllegalStateException("账号已变化"))
+            val response = if (inbound) repository.getInOrderList(warehouse, "completed", page = page, pageSize = 100)
+                           else repository.getOutOrderList(warehouse, "completed", page = page, pageSize = 100)
+            val data = response.getOrElse { return Result.failure(it) }
+            if (data.page != page) break
+            data.items.forEach { order ->
+                if (order.date == date && order.status == "completed" && order.id != null) orders[order.id] = order
+            }
+            if (page >= data.totalPages || data.items.isEmpty()) break
+            page++
+        }
+        if (orders.size != expected) return Result.failure(IllegalStateException("单据数量有变化，请刷新核对"))
+        return Result.success(MobileOrderListData(orders.values.toList(), expected, totalPages = 1))
+    }
+
+    internal suspend fun detail(order: MobileOrderDto): Result<ReceiptOrderDetail> {
+        val s = uiState.value
+        val owner = RetrofitClient.sessionSnapshot()
+        if (s.warehouseId.isBlank() || order.id == null || order !in s.orders)
+            return Result.failure(IllegalStateException("请刷新单据列表"))
+        val result = repository.getOverviewOrder(s.kind == ListKind.IN_ORDER, order.id, s.warehouseId)
+        currentCoroutineContext().ensureActive()
+        if (RetrofitClient.sessionSnapshot().generation != owner.generation || uiState.value.kind != s.kind ||
+            uiState.value.warehouseId != s.warehouseId || result.getOrNull()?.let { it.number != order.orderNo } == true)
+            return Result.failure(IllegalStateException("单据已变化，请刷新列表"))
+        return result
     }
 
     private fun onLoadFailed(message: String?, reset: Boolean) {

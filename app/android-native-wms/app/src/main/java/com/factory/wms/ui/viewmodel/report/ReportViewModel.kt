@@ -59,6 +59,7 @@ class ReportViewModel internal constructor(
         application, repository::getWarehouses, repository::getDailyReport
     )
 
+    internal var initialWarehouseId: String? = null
     private val _uiState = MutableStateFlow(ReportUiState())
     val uiState: StateFlow<ReportUiState> = _uiState.asStateFlow()
     private val apiDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -97,9 +98,7 @@ class ReportViewModel internal constructor(
                     currentCoroutineContext().ensureActive()
                     if (version != requestVersion) return@launch
                     val selected = _uiState.value.selectedWarehouseId
-                    val nextSelected = if (selected.isNullOrBlank() && !list.isNullOrEmpty()) {
-                        list.singleOrNull { it.isDefault }?.id?.toString()
-                    } else selected
+                    val nextSelected = initialReportWarehouse(list.orEmpty(), selected ?: initialWarehouseId)
                     _uiState.value = _uiState.value.copy(
                         warehouses = list.orEmpty(), selectedWarehouseId = nextSelected
                     )
@@ -190,4 +189,10 @@ class ReportViewModel internal constructor(
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
     }
+}
+
+/** 明确选择失效时必须重选，不准悄悄切回默认仓。 */
+internal fun initialReportWarehouse(options: List<WarehouseDto>, preferred: String?): String? {
+    if (!preferred.isNullOrBlank()) return preferred.takeIf { id -> options.any { it.id?.toString() == id } }
+    return options.singleOrNull { it.isDefault }?.id?.toString()
 }

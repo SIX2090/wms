@@ -6,8 +6,8 @@
 
 | 位置         | 改造前                                   | 问题                                     |
 |--------------|------------------------------------------|------------------------------------------|
-| 今日入库     | → 扫码入库页                             | 正常                                     |
-| 今日出库     | → 扫码出库页                             | 正常                                     |
+| 今日入库     | → 同仓当日已完成入库单                             | 正常                                     |
+| 今日出库     | → 同仓当日已完成出库单                             | 正常                                     |
 | 待处理单据   | screen = null                            | **点了完全没反应**                       |
 | 库存告警     | → 查库存页（空白搜索框）                 | 看到数字但不知道**是哪些物料**           |
 
@@ -206,7 +206,7 @@ def test_viewmodel_supports_three_kinds_and_paging():
     # 筛选
     assert "fun setStatusFilter(status: String?)" in src
     # 从首页「待处理单据」进来默认只看待处理
-    assert 'statusFilter = if (kind == ListKind.ALERT) null else "pending"' in src, (
+    assert 'statusFilter = if (kind == ListKind.ALERT) null else if (businessDate != null) "completed" else "pending"' in src, (
         "进入待处理单据列表应默认筛选 pending"
     )
 
@@ -237,7 +237,7 @@ def test_viewmodel_supports_three_kinds_and_paging():
 def test_viewmodel_start_is_idempotent():
     """同一 (kind, warehouseId) 重复 start 不重复请求（避免重组时抖动）。"""
     src = _p("ui/viewmodel/list/OrderListViewModel.kt")
-    assert "if (s.kind == kind && s.warehouseId == warehouseId && !s.isFirstLoad) return" in src, (
+    assert "if (s.kind == kind && s.warehouseId == warehouseId && s.businessDate == businessDate && !s.isFirstLoad) return" in src, (
         "start 幂等保护缺失——页面重组会反复打接口"
     )
 
@@ -259,7 +259,7 @@ def test_screen_routes_carry_warehouse_params():
 def test_home_screen_wires_both_entries():
     src = _p("ui/screens/HomeScreen.kt")
     # A1 对齐：下钻入口由 TodayOverviewBar 的四列格改为 HomeWorkbench 内两张独立 tile。
-    overview = src[src.index("internal fun HomeWorkbench("):src.index('HomeCollapsibleSection("开始作业"')]
+    overview = src[src.index("internal fun HomeWorkbench("):src.index('private fun HomeMetricTile(')]
     assert 'HomeMetricTile(' in overview, "概览不再使用独立 tile"
     assert '"待处理单据"' in overview and 'onNavigate(Screen.OverviewOrders)' in overview
     assert 'dashboard.pendingInOrders + dashboard.pendingOutOrders' in overview
@@ -274,7 +274,9 @@ def test_navgraph_registers_destinations_with_repo_context():
     src = _p("ui/navigation/NavGraph.kt")
 
     assert "Screen.OverviewAlerts.route," in src, "未注册告警下钻目的地"
-    assert "Screen.OverviewOrders.route," in src, "未注册单据下钻目的地"
+    assert "listOf(Screen.OverviewOrders, Screen.PendingOutbound, Screen.TodayInbound, Screen.TodayOutbound).forEach" in src
+    assert "route = screen.route" in src and 'navArgument("date")' in src
+    assert 'replace("{date}"' in src
     assert "OverviewListScreen(" in src
     assert "OverviewTarget.ALERT" in src and "OverviewTarget.PENDING_ORDERS" in src
 

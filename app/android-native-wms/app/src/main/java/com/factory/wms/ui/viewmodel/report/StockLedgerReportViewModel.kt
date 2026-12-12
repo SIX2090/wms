@@ -116,6 +116,7 @@ data class StockLedgerReportUiState(
  */
 class StockLedgerReportViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = WmsRepository(application)
+    internal var initialWarehouseId: String? = null
     private val _uiState = MutableStateFlow(StockLedgerReportUiState())
     val uiState: StateFlow<StockLedgerReportUiState> = _uiState.asStateFlow()
 
@@ -150,8 +151,7 @@ class StockLedgerReportViewModel(application: Application) : AndroidViewModel(ap
                 onSuccess = { list ->
                     cancelMaterialSearch()
                     val current = _uiState.value.selectedWarehouseId
-                    val nextSelected = current?.takeIf { it.isNotBlank() }
-                        ?: list.singleOrNull { it.isDefault }?.id?.toString()
+                    val nextSelected = initialReportWarehouse(list, current ?: initialWarehouseId)
                     _uiState.value = _uiState.value.copy(
                         warehouses = list,
                         selectedWarehouseId = nextSelected,

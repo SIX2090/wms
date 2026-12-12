@@ -132,7 +132,7 @@ def test_t4_dialog_keeps_material_summary():
     """改造后原有汇总信息必须保留（防"补了新信息删了旧信息"）。"""
     body = _inbound_submit_dialog(_read(SCREENS))
     assert re.search(r'scanLines\.size', body), '弹窗丢失物料种数'
-    assert re.search(r'totalQuantity', body), '弹窗丢失总数量'
+    assert 'unitSummary(uiState.scanLines)' in body, '弹窗丢失按单位汇总的数量'
 
 
 # --------------------------------------------- T5 与盘点弹窗口径一致

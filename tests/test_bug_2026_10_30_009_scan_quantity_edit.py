@@ -68,7 +68,9 @@ def test_existing_opening_editor_and_scan_accumulation_are_preserved():
     assert "viewModel.updateLineQuantityExpected(line.uiId, line.quantity, qty)" in screen
     assert "uiState.quantityDrafts.containsKey(line.uiId)" in screen
     assert "viewModel.removeLineExpected(line.uiId, line.quantity)" in screen
-    assert "quantity = existing.quantity + line.quantity" in read("ui/viewmodel/scan/ScanViewModel.kt")
+    vm = read("ui/viewmodel/scan/ScanViewModel.kt")
+    assert "val combined = existing.quantity.toBigDecimal().add(line.quantity.toBigDecimal()).toDouble()" in vm
+    assert "current[existingIndex] = existing.copy(quantity = combined)" in vm
 
 
 def test_apk_version_can_update_existing_installation():

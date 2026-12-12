@@ -59,11 +59,11 @@ class NativeHomeBaselineTest {
         tiles.forEach { it.performScrollTo().assertIsDisplayed() }
         val bounds = tiles.map { it.getUnclippedBoundsInRoot() }
         assertTrue(bounds.all { it.right - it.left >= 48.dp && it.bottom - it.top >= 48.dp })
-        listOf("今日入库" to Screen.Inbound, "今日出库" to Screen.Outbound,
+        listOf("今日入库" to Screen.TodayInbound, "今日出库" to Screen.TodayOutbound,
             "待处理单据" to Screen.OverviewOrders, "库存告警" to Screen.OverviewAlerts).forEach { (label, _) ->
             compose.onNodeWithText(label).performScrollTo().performClick()
         }
-        compose.runOnIdle { assertEquals(listOf(Screen.Inbound, Screen.Outbound, Screen.OverviewOrders, Screen.OverviewAlerts), clicked) }
+        compose.runOnIdle { assertEquals(listOf(Screen.TodayInbound, Screen.TodayOutbound, Screen.OverviewOrders, Screen.OverviewAlerts), clicked) }
     }
     @Test fun allFourteenOriginalDestinationsRemainReachable() {
         val expected = linkedMapOf("入库" to Screen.Inbound, "出库" to Screen.Outbound,

@@ -58,6 +58,28 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 private const val CONTINUOUS_SCAN_THROTTLE_MS = 900L
 
+/** 持续对准同一码只记一次。连续多帧移开后再扫，或由操作员明确放行。 */
+internal class BarcodePresence {
+    private var last: String? = null
+    private var missingSince: Long? = null
+    private var misses = 0
+
+    fun next(codes: List<String>, now: Long): String? {
+        if (codes.isEmpty()) {
+            if (missingSince == null) missingSince = now
+            if (++misses >= 3 && now - (missingSince ?: now) >= 300L) last = null
+            return null
+        }
+        misses = 0
+        missingSince = null
+        // 多个码一起出现时不能按识别顺序在相邻帧中交替加数。
+        if (codes.distinct().size != 1 || last == codes.first()) return null
+        return codes.first().also { last = it }
+    }
+
+    fun release() { last = null }
+}
+
 @androidx.annotation.OptIn(
     markerClass = [
         ExperimentalGetImage::class,
@@ -84,6 +106,8 @@ fun ScannerDialog(
     lastScannedCode: String? = null,
     feedbackMessage: String? = null,
     onManualInput: () -> Unit = onDismiss,
+    onUndo: (() -> Unit)? = null,
+    pendingScans: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -109,6 +133,10 @@ fun ScannerDialog(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     // Thread-safe guard so the scanf callback fires only once per dialog open (H4)
     val scannedFlag = remember { AtomicBoolean(false) }
+    val presence = remember { BarcodePresence() }
+    val disposed = remember { AtomicBoolean(false) }
+    val deliver = rememberUpdatedState(onBarcodeScanned)
+    var multiple by remember { mutableStateOf(false) }
 
     // AI-MOB-CONTINUOUS-SCAN-01：连续模式下 scannedFlag 不再"一置位到底"，
     // 而是每次回调后延迟复位，形成节流窗口：
@@ -162,6 +190,7 @@ fun ScannerDialog(
     // Release all camera resources and the executor/scanner when the dialog is dismissed (C2/H2)
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
             cameraProvider?.unbindAll()
             analysisExecutor.shutdown()
             barcodeScanner.close()
@@ -206,6 +235,7 @@ fun ScannerDialog(
                         // Initialize camera asynchronously using addListener (non-blocking)
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
+                            if (disposed.get()) return@addListener
                             try {
                                 val provider = cameraProviderFuture.get()
                                 cameraProvider = provider
@@ -240,31 +270,24 @@ fun ScannerDialog(
                                                     mediaImage,
                                                     imageProxy.imageInfo.rotationDegrees
                                                 )
-                                                // scannedFlag 语义（H4 + AI-MOB-CONTINUOUS-SCAN-01）：
-                                                //   - 非连续模式：置位即代表"本次弹窗已交付结果"，回调后由调用方
-                                                //     关闭弹窗，与旧行为一致（H4 原意）。
-                                                //   - 连续模式：置位只是"当前节流窗口内"，由 releaseFlag
-                                                //     在 900ms 后复位，故弹窗可一直扫下去。
-                                                // 两种情况都保留了"同一帧/同一件货不重复回调"的保护。
-                                                if (scannedFlag.get()) {
+                                                // 连扫期间持续分析画面，让不同编码无需等上一个定时器。
+                                                if (disposed.get() || (!continuousRef.value && scannedFlag.get())) {
                                                     imageProxy.close()
                                                 } else {
                                                     barcodeScanner.process(image)
                                                         .addOnSuccessListener { barcodes ->
-                                                            // BUG-2026-08-09-001: 只在真正解码出条码时才置位 scannedFlag。
-                                                            // ML Kit 对未识别到条码的帧同样回调成功（barcodes 为空）；
-                                                            // 若无条件置位，相机首帧（几乎必为空结果）会永久关闭
-                                                            // 后续所有帧的分析，表现为"扫码无法识别条码"。
-                                                            for (barcode in barcodes) {
-                                                                val rawValue = barcode.rawValue?.let(::materialScanCode)
-                                                                if (!rawValue.isNullOrEmpty() && scannedFlag.compareAndSet(false, true)) {
-                                                                    onBarcodeScanned(rawValue)
-                                                                    // 连续模式：交付后重新武装节流窗口，让下一条码能进来；
-                                                                    // 非连续模式：保持置位，等调用方关闭弹窗（旧行为）。
-                                                                    if (continuousRef.value) {
-                                                                        throttleOwner.arm()
-                                                                    }
-                                                                    return@addOnSuccessListener
+                                                            if (disposed.get()) return@addOnSuccessListener
+                                                            val codes = barcodes.mapNotNull { it.rawValue?.let(::materialScanCode) }
+                                                                .filter(String::isNotEmpty).distinct()
+                                                            multiple = codes.size > 1
+                                                            val rawValue = if (continuousRef.value) {
+                                                                presence.next(codes, android.os.SystemClock.elapsedRealtime())
+                                                                    ?.also { throttleOwner.releaseNow() }
+                                                            } else codes.singleOrNull()
+                                                            if (!rawValue.isNullOrEmpty() && scannedFlag.compareAndSet(false, true)) {
+                                                                deliver.value(rawValue)
+                                                                if (continuousRef.value) {
+                                                                    throttleOwner.arm()
                                                                 }
                                                             }
                                                         }
@@ -358,7 +381,7 @@ fun ScannerDialog(
                 Text(
                     if (cameraError != null) {
                         if (continuous) "连续扫码" else "单次扫码"
-                    } else if (continuous && scannedCount > 0) "已扫 $scannedCount 件 · 继续扫下一件"
+                    } else if (continuous && scannedCount > 0) "已扫 $scannedCount 次 · 继续扫下一件"
                     else "将条码置于框内扫描",
                     color = if (continuous && scannedCount > 0) Color(0xFF7CFFB2) else Color.White,
                     fontSize = 16.sp,
@@ -419,8 +442,16 @@ fun ScannerDialog(
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
+                if (onUndo != null && pendingScans == 0) {
+                    TextButton(onClick = onUndo) { Text("撤销上次添加", color = Color.White) }
+                }
                 Text(
-                    if (continuous) "连续扫描中 · 可连续扫多件" else "将条码对准扫描框，自动识别",
+                    when {
+                        pendingScans > 0 -> "还有 $pendingScans 次扫码正在核对，请稍候"
+                        multiple -> "检测到多个条码，请只对准一个"
+                        continuous -> "同码移开再扫，或点「继续扫」再加一件"
+                        else -> "将条码对准扫描框，自动识别"
+                    },
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center
@@ -434,7 +465,8 @@ fun ScannerDialog(
                     ) {
                         // 手速快于节流窗口时不用干等，点一下立即放行
                         OutlinedButton(
-                            onClick = { throttleOwner.releaseNow() },
+                            enabled = pendingScans == 0,
+                            onClick = { presence.release(); throttleOwner.releaseNow() },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
@@ -447,6 +479,7 @@ fun ScannerDialog(
                         }
                         Button(
                             onClick = onDismiss,
+                            enabled = pendingScans == 0,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),

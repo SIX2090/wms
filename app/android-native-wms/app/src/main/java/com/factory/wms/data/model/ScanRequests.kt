@@ -165,8 +165,13 @@ data class CheckOrderDto(
     val date: String? = null,
     val remark: String? = null,
     @SerializedName("frozen_at") val frozenAt: String? = null,
-    @SerializedName("item_count") val itemCount: Int? = null
-)
+    @SerializedName("item_count") val itemCount: Int? = null,
+    @SerializedName("counted_count") val countedCount: Int? = null
+) {
+    fun progressLabel(): String? = itemCount?.let { total ->
+        countedCount?.let { "已盘 $it/$total 行" } ?: "共 $total 行"
+    }
+}
 
 /** INV-BATCH-001-E 盘点单列表响应（data.orders）。 */
 data class CheckOrdersListData(

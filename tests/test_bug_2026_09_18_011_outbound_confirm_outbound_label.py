@@ -103,12 +103,12 @@ def test_t3_dialog_copy_aligned():
     assert re.search(r'title\s*=\s*"确认出库"', body), \
         '弹窗标题不是「确认出库」'
     # 按钮已经给出动作，正文提供决定所需的实际行数与数量。
-    assert 'Text("${uiState.scanLines.size} 行物料 · 数量 ${formatQuantity(uiState.totalQuantity)}")' in body
+    assert 'Text("${uiState.scanLines.size} 行物料 · 数量 ${unitSummary(uiState.scanLines)}")' in body
     assert 'ScanConfirmationLines(uiState.scanLines)' in body
     assert '确认提交出库' not in body, '弹窗正文仍是「确认提交出库」'
     # 主按钮
-    assert re.search(r'confirmLabel\s*=\s*"确认出库"', body), \
-        '弹窗主按钮不是「确认出库」'
+    assert re.search(r'confirmLabel\s*=\s*if \(qrEnabled\) "生成领料确认码" else "确认出库"', body), \
+        '直接出库与微信确认按钮必须分别说明后果'
 
 
 # --------------------------------- T4 纯文案改动：逻辑不得挂回文案上

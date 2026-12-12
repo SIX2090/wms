@@ -50,30 +50,37 @@ internal fun SyncReceiptHistory(
                         Text(result?.exceptionOrNull()?.localizedMessage ?: "无法读取单据")
                         TextButton(onClick = { retry++ }) { Text("重试") }
                     }
-                    else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                        item {
-                            Text("仓库 ${detail.warehouse ?: receipt.warehouse}")
-                            detail.date?.let { Text("业务日期 $it") }
-                            detail.operator?.takeIf { it.isNotBlank() }?.let { Text("经办人 $it") }
-                            val status = when (detail.status) {
-                                "completed" -> "已完成"
-                                "pending" -> if (receipt.type == "stocktake") "待处理" else "草稿"
-                                "void" -> "已作废"
-                                else -> detail.status
-                            }
-                            status?.let { Text("当前状态 $it") }
-                        }
-                        items(detail.items) { line ->
-                            Text(listOfNotNull(line.code, line.name, line.spec,
-                                line.quantity?.let { "${formatQuantity(it)}${line.unit.orEmpty()}" })
-                                .filter(String::isNotBlank).joinToString(" · "),
-                                modifier = Modifier.padding(vertical = 4.dp))
-                        }
-                    }
+                    else -> OrderDetailLines(detail, receipt.warehouse, receipt.type == "stocktake")
                 }
             }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text("关闭") } },
         dismissButton = { if (receipt != null) TextButton(onClick = { selected = null }) { Text("返回结果") } }
     )
+}
+
+@Composable
+internal fun OrderDetailLines(detail: ReceiptOrderDetail, warehouse: String, stocktake: Boolean = false) {
+    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+        item {
+            Text("仓库 ${detail.warehouse ?: warehouse}")
+            detail.date?.let { Text("业务日期 $it") }
+            detail.supplier?.takeIf(String::isNotBlank)?.let { Text("供应商 $it") }
+            detail.partyName?.takeIf(String::isNotBlank)?.let { Text("${detail.partyType.orEmpty()} $it") }
+            detail.operator?.takeIf { it.isNotBlank() }?.let { Text("经办人 $it") }
+            val status = when (detail.status) {
+                "completed" -> "已完成"
+                "pending" -> if (stocktake) "待处理" else "草稿"
+                "void" -> "已作废"
+                else -> detail.status
+            }
+            status?.let { Text("当前状态 $it") }
+        }
+        items(detail.items) { line ->
+            Text(listOfNotNull(line.code, line.name, line.spec,
+                line.quantity?.let { "${formatQuantity(it)}${line.unit.orEmpty()}" })
+                .filter(String::isNotBlank).joinToString(" · "),
+                modifier = Modifier.padding(vertical = 4.dp))
+        }
+    }
 }

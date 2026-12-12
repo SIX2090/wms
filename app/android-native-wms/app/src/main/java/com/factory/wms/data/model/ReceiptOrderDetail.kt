@@ -8,7 +8,10 @@ data class ReceiptOrderDetail(
     val date: String?,
     val operator: String?,
     val status: String?,
-    val items: List<ReceiptOrderLine> = emptyList()
+    val items: List<ReceiptOrderLine> = emptyList(),
+    val supplier: String? = null,
+    @SerializedName("party_type") val partyType: String? = null,
+    @SerializedName("party_name") val partyName: String? = null
 )
 
 data class ReceiptOrderLine(

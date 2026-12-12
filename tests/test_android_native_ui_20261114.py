@@ -70,7 +70,7 @@ def test_stocktake_and_confirmation_keep_numeric_details_complete():
     selected_material = ledger.split("val sub = listOfNotNull(", 1)[1].split("Spacer", 1)[0]
     assert "本仓结存" in selected_material
     assert "TextOverflow.Ellipsis" not in selected_material
-    assert 'formatQuantity(uiState.totalQuantity)}" to Int.MAX_VALUE' in read("ui/screens/ScanScreens.kt")
+    assert 'unitSummary(uiState.scanLines)}" to Int.MAX_VALUE' in read("ui/screens/ScanScreens.kt")
     voice = read("ui/components/VoiceOutDraftDialogs.kt").split("val parsedBits =", 1)[1].split("@Composable", 1)[0]
     assert "state.quantity" in voice and "softWrap = true" in voice
     assert "maxLines" not in voice

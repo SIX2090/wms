@@ -1,5 +1,6 @@
 package com.factory.wms.ui.screens
 
+import com.factory.wms.data.model.quantityLabel
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.stableOccurrenceKey
 import com.factory.wms.ui.theme.readableOn
@@ -318,7 +319,7 @@ internal fun DailyReportItemRow(
 internal fun DailyReportSummaryContent(summary: DailyReportSummary) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val quantity = formatQty(summary.quantity)
+    val quantity = summary.unitTotalsData.quantityLabel(summary.unitTotals) ?: formatQty(summary.quantity)
     val valueStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val measured = measurer.measure(quantity, style = valueStyle, softWrap = false).size.width

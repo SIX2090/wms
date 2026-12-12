@@ -148,6 +148,10 @@ interface WmsApiService {
         @Query("keyword") number: String, @Query("page") page: Int): Response<ApiEnvelope<MobileOrderListData>>
 
     @GET("api/mobile/{kind}/{id}")
+    suspend fun getOverviewOrder(@Path("kind") kind: String, @Path("id") id: Int,
+        @Query("warehouse_id") warehouseId: String): Response<ApiEnvelope<ReceiptOrderDetail>>
+
+    @GET("api/mobile/{kind}/{id}")
     suspend fun getReceiptOrder(@Path("kind") kind: String, @Path("id") id: Int,
         @Query("warehouse_code") warehouse: String): Response<ApiEnvelope<ReceiptOrderDetail>>
 

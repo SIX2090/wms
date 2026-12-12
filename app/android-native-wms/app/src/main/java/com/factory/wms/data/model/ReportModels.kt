@@ -52,7 +52,9 @@ data class DailyReportSummary(
     @SerializedName("order_count") val orderCount: Int,
     @SerializedName("item_count") val itemCount: Int,
     @SerializedName("quantity") val quantity: Double,
-    @SerializedName("amount") val amount: Double? = null
+    @SerializedName("amount") val amount: Double? = null,
+    @SerializedName("unit_totals") val unitTotalsData: List<UnitTotal>? = null,
+    @SerializedName("unit_totals_text") val unitTotals: String? = null
 )
 
 data class DailyReportItem(

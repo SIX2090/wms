@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.factory.wms.data.model.DashboardDto
+import com.factory.wms.ui.navigation.Screen
+import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.data.repository.WmsRepository
 import kotlinx.coroutines.CancellationException
@@ -44,6 +46,26 @@ class HomeViewModel internal constructor(
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    /** 首页只标记当前登录范围下实际存在的草稿，内容和恢复仍由各作业页校验。 */
+    internal suspend fun draftScreens(): Set<Screen> {
+        val owner = RetrofitClient.sessionSnapshot()
+        if (owner.ownerServer == null || owner.userId == null || owner.token.isNullOrBlank()) return emptySet()
+        val repo = WmsRepository(getApplication<Application>())
+        return try {
+            val result = buildSet {
+                if (repo.hasEditDraft(repo.editDraftKey("inbound"))) add(Screen.Inbound)
+                if (repo.hasEditDraft(repo.editDraftKey("outbound"))) add(Screen.Outbound)
+                if (repo.hasEditDraft(repo.stocktakeDraftKey())) add(Screen.Stocktake)
+            }
+            if (owner.generation == RetrofitClient.sessionSnapshot().generation) result else emptySet()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("HomeViewModel", "草稿标记读取失败，请进入作业页核实", error)
+            emptySet()
+        }
+    }
 
     private var loadJob: Job? = null
     private var loadingWarehouseId: String? = null

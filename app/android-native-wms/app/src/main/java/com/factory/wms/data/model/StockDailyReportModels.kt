@@ -34,7 +34,9 @@ data class StockDailySummary(
     @SerializedName("total_materials") val totalMaterials: Int,
     @SerializedName("in_stock_materials") val inStockMaterials: Int,
     @SerializedName("zero_materials") val zeroMaterials: Int,
-    @SerializedName("total_quantity") val totalQuantity: Double
+    @SerializedName("total_quantity") val totalQuantity: Double,
+    @SerializedName("unit_totals") val unitTotalsData: List<UnitTotal>? = null,
+    @SerializedName("unit_totals_text") val unitTotals: String? = null
 )
 
 data class StockDailyItem(

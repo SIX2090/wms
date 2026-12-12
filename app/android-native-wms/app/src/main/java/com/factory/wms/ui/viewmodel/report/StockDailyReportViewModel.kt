@@ -92,6 +92,7 @@ data class StockDailyReportUiState(
  */
 class StockDailyReportViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = WmsRepository(application)
+    internal var initialWarehouseId: String? = null
     private val _uiState = MutableStateFlow(StockDailyReportUiState())
     val uiState: StateFlow<StockDailyReportUiState> = _uiState.asStateFlow()
 
@@ -125,8 +126,7 @@ class StockDailyReportViewModel(application: Application) : AndroidViewModel(app
             response.fold(
                 onSuccess = { list ->
                     val current = _uiState.value.selectedWarehouseId
-                    val nextSelected = current?.takeIf { it.isNotBlank() }
-                        ?: list.singleOrNull { it.isDefault }?.id?.toString()
+                    val nextSelected = initialReportWarehouse(list, current ?: initialWarehouseId)
                     _uiState.value = _uiState.value.copy(
                         warehouses = list,
                         selectedWarehouseId = nextSelected,

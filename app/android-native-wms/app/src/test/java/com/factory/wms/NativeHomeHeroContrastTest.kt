@@ -50,7 +50,7 @@ class NativeHomeHeroContrastTest(private val scale: Float, private val dark: Boo
     @Test fun titleAndWarehouseAreReadableAndSelectorIsReachable() {
         val view = activity.get().window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        for (label in listOf("仓库工作台", "一号仓", "今日入库", "今日出库", "待处理单据", "库存告警")) {
+        for (label in listOf("仓库工作台", "一号仓", "今日入库", "今日出库", "待处理单据", "库存告警", "入库", "出库", "查库存", "盘点")) {
             val layouts = mutableListOf<TextLayoutResult>()
             val text = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
             compose.runOnIdle { view.draw(Canvas(bitmap)) }

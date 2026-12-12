@@ -779,6 +779,9 @@ class WmsRepository(
      * 入库单列表。[status] 传 "pending"/"completed"，留空为全部。
      * [warehouseId] 必填，服务端按仓库隔离（跨仓不可见）。
      */
+    suspend fun getOverviewOrder(inbound: Boolean, id: Int, warehouseId: String): Result<ReceiptOrderDetail> =
+        safeCall { api.getOverviewOrder(if (inbound) "in_order" else "out_order", id, warehouseId) }
+
     suspend fun getInOrderList(
         warehouseId: String,
         status: String? = null,

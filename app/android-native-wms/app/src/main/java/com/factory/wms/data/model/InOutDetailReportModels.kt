@@ -34,7 +34,11 @@ data class InOutDetailWarehouse(
 data class InOutDetailSummary(
     @SerializedName("total_count") val totalCount: Int,
     @SerializedName("total_in_quantity") val totalInQuantity: Double,
-    @SerializedName("total_out_quantity") val totalOutQuantity: Double
+    @SerializedName("total_out_quantity") val totalOutQuantity: Double,
+    @SerializedName("in_unit_totals") val inUnitsData: List<UnitTotal>? = null,
+    @SerializedName("in_unit_totals_text") val inUnits: String? = null,
+    @SerializedName("out_unit_totals") val outUnitsData: List<UnitTotal>? = null,
+    @SerializedName("out_unit_totals_text") val outUnits: String? = null
 )
 
 data class InOutDetailItem(

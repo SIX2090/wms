@@ -107,7 +107,9 @@ check("T3d 结束日期钳制上限今天、下限开始日期",
 check("T3e resetToday 恢复只看今天", "fun resetToday()" in vm)
 _warehouses = _kotlin_function_body(vm, "loadWarehouses")
 check("T3f 仅选择明确配置的唯一默认仓并查询，不把首项当默认",
-      "list.singleOrNull { it.isDefault }?.id?.toString()" in _warehouses
+      "initialReportWarehouse(list, current ?: initialWarehouseId)" in _warehouses
+      and "options.singleOrNull { it.isDefault }?.id?.toString()" in
+      (MAIN / "ui/viewmodel/report/ReportViewModel.kt").read_text(encoding="utf-8")
       and "list.first()" not in _warehouses
       and "if (nextSelected != current) refresh()" in _warehouses)
 

@@ -1,6 +1,9 @@
 package com.factory.wms.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.factory.wms.ui.components.OrderDetailLines
+import com.factory.wms.data.model.ReceiptOrderDetail
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -58,16 +61,42 @@ fun OverviewListScreen(
     viewModel: OrderListViewModel,
     warehouseId: String,
     warehouseName: String,
+    outbound: Boolean = false,
+    businessDate: String? = null,
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 进入页面按目标初始化（含默认筛选：告警无筛选；单据默认看待处理）
-    LaunchedEffect(target, warehouseId) {
+    var selected by remember(warehouseId, uiState.kind, uiState.statusFilter) { mutableStateOf<MobileOrderDto?>(null) }
+    selected?.let { order ->
+        var retry by remember(order) { mutableIntStateOf(0) }
+        var result by remember(order, retry) { mutableStateOf<Result<ReceiptOrderDetail>?>(null) }
+        LaunchedEffect(order, retry) { result = viewModel.detail(order) }
+        AlertDialog(onDismissRequest = { selected = null },
+            title = { SelectionContainer { Text(order.orderNo.orEmpty()) } },
+            text = {
+                val detail = result?.getOrNull()
+                Column {
+                    if (detail != null) {
+                        if (detail.status == "pending") Text("仅查看，请在电脑端办理。长按单号可复制")
+                        OrderDetailLines(detail, warehouseName)
+                    } else if (result == null) Text("正在读取单据…")
+                    else {
+                        Text(result?.exceptionOrNull()?.message ?: "无法读取单据")
+                        TextButton(onClick = { retry++ }) { Text("重试") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
+    }
+    LaunchedEffect(target, warehouseId, outbound, businessDate) {
         if (warehouseId.isNotBlank()) {
             viewModel.start(
-                kind = if (target == OverviewTarget.ALERT) ListKind.ALERT else ListKind.IN_ORDER,
+                kind = if (target == OverviewTarget.ALERT) ListKind.ALERT
+                    else if (outbound) ListKind.OUT_ORDER else ListKind.IN_ORDER,
+                businessDate = businessDate,
                 warehouseId = warehouseId,
                 warehouseName = warehouseName
             )
@@ -93,10 +122,15 @@ fun OverviewListScreen(
         containerColor = Background,
         topBar = {
             WmsGradientHeader(
-                title = if (target == OverviewTarget.ALERT) "库存告警" else "待处理单据",
+                title = when {
+                    target == OverviewTarget.ALERT -> "库存告警"
+                    businessDate == null -> "待处理单据"
+                    outbound -> "今日出库 · 已完成"
+                    else -> "今日入库 · 已完成"
+                },
                 subtitle = warehouseName.ifBlank {
                     if (warehouseId.isBlank()) "请选择仓库" else "仓库 ID $warehouseId"
-                },
+                } + (businessDate?.let { " · $it" } ?: ""),
                 accent = accent,
                 onBack = onBack
             )
@@ -108,7 +142,7 @@ fun OverviewListScreen(
                 .padding(padding)
         ) {
             // 待处理单据页：入库单 / 出库单切换（两类单据端点不同，用户按需看）
-            if (target == OverviewTarget.PENDING_ORDERS) {
+            if (target == OverviewTarget.PENDING_ORDERS && businessDate == null) {
                 OrderKindTabs(
                     current = uiState.kind,
                     accent = accent,
@@ -125,6 +159,7 @@ fun OverviewListScreen(
 
             when {
                 // AI-APP-FIX-202：首屏转圈 → 骨架列表（高度与真实列表接近，不跳变）
+                warehouseId.isBlank() -> Text("请返回首页选择仓库", Modifier.padding(20.dp))
                 uiState.isFirstLoad -> {
                     WmsListSkeleton()
                 }
@@ -152,6 +187,7 @@ fun OverviewListScreen(
                 )
 
                 else -> OrderList(
+                    onSelect = { selected = it },
                     state = uiState,
                     accent = accent,
                     onLoadMore = { viewModel.loadMore() },
@@ -304,6 +340,7 @@ internal fun AlertRow(item: AlertItemDto, accent: Color) {
 /** 单据清单：单号 + 状态 + 日期 + 明细数 + 部门/金额。 */
 @Composable
 private fun OrderList(
+    onSelect: (MobileOrderDto) -> Unit,
     state: ListUiState,
     accent: Color,
     onLoadMore: () -> Unit,
@@ -358,7 +395,7 @@ private fun OrderList(
         ) {
             // BUG-2026-09-14-031：同上，单据用 orderNo 兜底（单号为业务唯一键）。
             items(state.orders, key = { it.id ?: it.orderNo ?: it.hashCode() }) { order ->
-                OrderRow(order, accent, inbound = state.kind == ListKind.IN_ORDER)
+                OrderRow(order, accent, inbound = state.kind == ListKind.IN_ORDER) { onSelect(order) }
             }
             item {
                 ListFooter(state)
@@ -369,14 +406,14 @@ private fun OrderList(
 }
 
 @Composable
-internal fun OrderRow(order: MobileOrderDto, accent: Color, inbound: Boolean) {
+internal fun OrderRow(order: MobileOrderDto, accent: Color, inbound: Boolean, onClick: () -> Unit = {}) {
     val statusText = when (order.status) {
         "pending" -> "待处理"
         "completed" -> "已完成"
         else -> order.status?.takeIf { it.isNotBlank() } ?: "状态未知"
     }
     val statusColor = if (order.status == "pending") accent.readableOn(CardBackground) else MaterialTheme.colorScheme.onSurfaceVariant
-    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = CardBackground),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -388,6 +425,7 @@ internal fun OrderRow(order: MobileOrderDto, accent: Color, inbound: Boolean) {
                     fontSize = 16.sp, color = Primary.readableOn(CardBackground), softWrap = true)
             }
             Text(statusText, fontSize = 14.sp, color = statusColor, fontWeight = FontWeight.SemiBold)
+            order.businessType?.takeIf(String::isNotBlank)?.let { Text(it) }
             val date = order.date?.takeIf { it.isNotBlank() } ?: "日期未知"
             val count = order.itemCount?.toString() ?: "—"
             Text("$date · 明细 $count 项", fontSize = 14.sp,
@@ -399,7 +437,7 @@ internal fun OrderRow(order: MobileOrderDto, accent: Color, inbound: Boolean) {
                 else -> "部门"
             }
             val partyName = order.partyName ?: order.department
-            if (!inbound && !partyName.isNullOrBlank()) {
+            if (!partyName.isNullOrBlank()) {
                 Text("$partyType：$partyName", fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
             }

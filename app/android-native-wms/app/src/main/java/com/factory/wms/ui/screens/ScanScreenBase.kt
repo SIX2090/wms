@@ -68,6 +68,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -343,6 +345,13 @@ fun ScanScreenBase(
                     Text(message, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
+                if (scanState.undoLine != null && scanLines.isNotEmpty() && scanState.pendingSubmissionId == null &&
+                    scanState.outboundQrSession == null && scanState.pendingQrRequestId == null) {
+                    TextButton(onClick = viewModel::undoLastAddition,
+                        enabled = !isLoading && quantityDrafts.isEmpty() && scanState.reviewProgress == null) {
+                        Text("撤销上次添加 · " + scanState.undoLine!!.material_code)
+                    }
+                }
                 scanFeedback?.let { message ->
                     Text(
                         text = message,
@@ -508,6 +517,13 @@ fun ScanScreenBase(
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     WmsMaterialIdentity(line.material_code, line.material_name, line.material_brand, line.material_spec)
+                                    scanState.outboundStock[line.material_code]?.let { stock ->
+                                        val requested = scanLines.filter { it.material_code == line.material_code }.sumOf { it.quantity }
+                                        val low = requested > stock
+                                        Text("本仓现存 " + formatQuantity(stock) + " " + line.material_unit.orEmpty() +
+                                            if (low) " · 数量不足，请核对" else "",
+                                            color = if (low) MaterialTheme.colorScheme.error else OnSurfaceVariant)
+                                    }
                                     scanState.materialWarnings[line.material_code]?.let { warning ->
                                         Text(warning, color = if (warning == MATERIAL_PENDING)
                                             OnSurfaceVariant else MaterialTheme.colorScheme.error)
@@ -585,20 +601,25 @@ fun ScanScreenBase(
                             Column(Modifier.weight(0.38f)) {
                                 Text("${scanLines.map { it.material_code }.distinct().size} 种物料",
                                     style = MaterialTheme.typography.bodyMedium)
-                                WmsQuantityText(formatQuantity(totalQuantity))
                                 val units = scanLines.map { it.material_unit?.takeIf { unit -> unit.isNotBlank() } }
                                 val commonUnit = units.firstOrNull()?.takeIf { unit -> units.all { it == unit } }
-                                Text(commonUnit?.let { "合计（$it）" } ?: "明细数值合计",
-                                    style = MaterialTheme.typography.bodyMedium)
+                                if (commonUnit != null) {
+                                    WmsQuantityText(formatQuantity(totalQuantity))
+                                    Text("合计（$commonUnit）", style = MaterialTheme.typography.bodyMedium)
+                                } else {
+                                    val groups = units.distinct().size
+                                    Text(if (groups <= 2) com.factory.wms.util.unitSummary(scanLines)
+                                        else "共 $groups 种单位", style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                             WmsPrimaryButton(
-                                text = submitLabel,
+                                text = scanState.reviewProgress ?: submitLabel,
                                 onClick = { if (viewModel.uiState.value.quantityDrafts.isEmpty()) onSubmitClick() },
                                 modifier = Modifier.weight(0.62f),
                                 icon = Icons.Outlined.CheckCircle,
                                 color = MaterialTheme.colorScheme.tertiary,
                                 loading = isLoading,
-                                enabled = scanLines.isNotEmpty() && quantityDrafts.isEmpty()
+                                enabled = scanLines.isNotEmpty() && quantityDrafts.isEmpty() && scanState.reviewProgress == null
                             )
                         }
                         if (quantityDrafts.isNotEmpty()) Text("请先确定或取消数量修改", color = MaterialTheme.colorScheme.error,
@@ -917,36 +938,67 @@ fun ScanScreenBase(
 
     // Camera scanner dialog
     if (showCameraScanner) {
+        // 同一镜头内按接收顺序查档。退出、遇到盘点重复或校验失败后，不能再自动追加排队的条码。
+        val cameraScope = rememberCoroutineScope()
+        val scanQueue = remember { Mutex() }
+        var pendingScans by remember { mutableStateOf(0) }
         ScannerDialog(
-            onDismiss = { showCameraScanner = false },
-            onManualInput = { showCameraScanner = false; onShowScanner() },
+            onDismiss = { if (pendingScans == 0) showCameraScanner = false },
+            onManualInput = { if (pendingScans == 0) { showCameraScanner = false; onShowScanner() } },
+            pendingScans = pendingScans,
+            onUndo = if (lastScannedCode != null && scanState.undoLine?.material_code == lastScannedCode &&
+                scanState.quantityDrafts.isEmpty() && scanState.pendingSubmissionId == null &&
+                scanState.pendingQrRequestId == null && scanState.outboundQrSession == null) {
+                {
+                    viewModel.undoLastAddition()
+                    if (viewModel.uiState.value.undoLine == null) {
+                        continuousScanCount = (continuousScanCount - 1).coerceAtLeast(0)
+                        lastScannedCode = null
+                    }
+                }
+            } else null,
             continuous = true,
             scannedCount = continuousScanCount,
             lastScannedCode = lastScannedCode,
-            feedbackMessage = scanFeedback,
+            feedbackMessage = scanState.undoLine?.let { line ->
+                listOfNotNull(line.material_name, line.material_spec, scanFeedback, line.material_unit)
+                    .filter(String::isNotBlank).joinToString(" · ")
+            } ?: scanFeedback,
             onBarcodeScanned = { barcode ->
-                scope.launch {
-                    val warning = viewModel.checkScanInput(barcode.trim(), if (allowZeroQuantity) scanState.selectedCheckOrder?.id else null)
-                    val result = if (warning != null && warning != MATERIAL_PENDING) {
-                        ScanBarcodeResult.Rejected
-                    } else {
-                        val outcome = onScanBarcode(barcode)
-                        if (warning != null && outcome == ScanBarcodeResult.Added) ScanBarcodeResult.Pending else outcome
-                    }
-                    when (result) {
-                        ScanBarcodeResult.Added -> {
-                            continuousScanCount += 1
-                            lastScannedCode = barcode
-                            ScanFeedback.success(context)
+                pendingScans++
+                cameraScope.launch {
+                    try {
+                        scanQueue.withLock {
+                            if (!showCameraScanner) return@withLock
+                            val warning = viewModel.checkScanInput(barcode.trim(), if (allowZeroQuantity) scanState.selectedCheckOrder?.id else null)
+                            val result = if (warning != null && warning != MATERIAL_PENDING) {
+                                ScanBarcodeResult.Rejected
+                            } else {
+                                val outcome = onScanBarcode(barcode)
+                                if (warning != null && outcome == ScanBarcodeResult.Added) ScanBarcodeResult.Pending else outcome
+                            }
+                            when (result) {
+                                ScanBarcodeResult.Added -> {
+                                    continuousScanCount += 1
+                                    lastScannedCode = barcode
+                                    ScanFeedback.success(context)
+                                }
+                                ScanBarcodeResult.Pending -> lastScannedCode = barcode
+                                // 先关闭相机，避免重复盘点确认或错误提示被取景画面遮挡。
+                                ScanBarcodeResult.NeedsConfirmation -> showCameraScanner = false
+                                ScanBarcodeResult.Rejected -> {
+                                    showCameraScanner = false
+                                    ScanFeedback.failure(context)
+                                    scope.launch { snackbarHostState.showSnackbar(warning ?: "本次扫码未加入清单，请检查当前作业状态") }
+                                }
+                            }
+                            if (!showCameraScanner && pendingScans > 1) {
+                                val skipped = pendingScans - 1
+                                scope.launch { snackbarHostState.showSnackbar("另有 $skipped 次扫码未加入，请核对后重扫") }
+                            }
                         }
-                        ScanBarcodeResult.Pending -> lastScannedCode = barcode
-                        // 先关闭相机，避免重复盘点确认或错误提示被取景画面遮挡。
-                        ScanBarcodeResult.NeedsConfirmation -> showCameraScanner = false
-                        ScanBarcodeResult.Rejected -> {
-                            showCameraScanner = false
-                            ScanFeedback.failure(context)
-                            snackbarHostState.showSnackbar(warning ?: "本次扫码未加入清单，请检查当前作业状态")
-                        }
+                    } finally {
+                        pendingScans--
                     }
                 }
             }

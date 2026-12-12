@@ -71,8 +71,10 @@ def test_t2_unconditional_latch_pattern_removed():
 def test_t3_raw_value_extracted_and_checked():
     """rawValue 通过局部变量取自 barcode.rawValue 并做非空校验后才回调"""
     src = _source()
-    assert "val rawValue = barcode.rawValue" in src
-    assert "onBarcodeScanned(rawValue)" in src
+    assert "barcodes.mapNotNull { it.rawValue?.let(::materialScanCode) }" in src
+    assert ".filter(String::isNotEmpty).distinct()" in src and "else codes.singleOrNull()" in src
+    assert "val deliver = rememberUpdatedState(onBarcodeScanned)" in src
+    assert "deliver.value(rawValue)" in src and "!rawValue.isNullOrEmpty()" in src
 
 
 def test_t4_failure_listener_present():
