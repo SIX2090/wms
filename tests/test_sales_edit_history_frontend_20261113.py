@@ -111,7 +111,7 @@ class SalesEditHistoryFrontend(unittest.TestCase):
         if not cls.node:
             raise unittest.SkipTest('Node required for actual edit interaction')
         source = (ROOT / 'app/templates/sales_order_edit.html').read_text(encoding='utf-8-sig')
-        markers = ('var unitName = function(', 'var findMaterial = function(', 'function recalcRow(',
+        markers = ('var unitName = function(', 'var findMaterial = function(', 'function copiedQuantity(', 'function recalcRow(',
                    'function recalc(', 'function fillRow(', 'function selectMaterial(',
                    'function addRow(', 'function renumber(', 'function collect(', 'async function save(')
         cls.script = 'var salesSaveBusy = false;\n' + '\n'.join(block(source, marker) + ';' for marker in markers)

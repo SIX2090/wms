@@ -89,6 +89,9 @@ def _jinja_env() -> jinja2.Environment:
     )
     env.filters['quantity'] = lambda v: f'{float(v or 0):g}'
     env.filters['currency_cn'] = lambda v: f'{float(v or 0):.2f}'
+    import runpy
+    contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
+    env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
     return env
 
 

@@ -472,3 +472,10 @@ textarea.form-control {
     border-color: #dc2626 !important;
     background: #fff7f7 !important;
 }
+
+
+#materialTable[data-prices="0"] [data-column-key="price"],
+#materialTable[data-prices="0"] [data-column-key="tax_rate"],
+#materialTable[data-prices="0"] [data-column-key="untaxed"],
+#materialTable[data-prices="0"] [data-column-key="tax"],
+#materialTable[data-prices="0"] [data-column-key="included"] { display:none !important; }

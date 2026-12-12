@@ -13,6 +13,8 @@ from tests.test_document_edit_conflicts import revision
 
 def _save(client, payload):
     with w.app.app_context():
+        # This fixture asserts monetary amounts and price-column layout.
+        w.set_system_setting('price_dimension_enabled', '1')
         customer = w.Customer(code='PR-C', name='产品测试客户')
         material = w.Material.query.one()
         material.name, material.spec = '低压配电柜', 'GGD-001'
@@ -21,7 +23,7 @@ def _save(client, payload):
         customer_id = customer.id
     data = deepcopy(payload)
     data.update(customer_id=customer_id, contract_no='HT-2026-产品', project_name='产品测试工程')
-    data['items'][0].update(box_no='001-A', quantity=2, price=12.34, remark='行备注')
+    data['items'][0].update(box_no='001-A', quantity=1, price=24.68, remark='行备注')
     result = client.post('/in_order/add', json=data)
     assert result.status_code == 200, result.json
     return result.json['id'], data
@@ -80,8 +82,8 @@ def test_build_product_receipt_excel(receipt_case):
     ws = wb.active
     assert ws['G5'].value == 'NO：HT-2026-产品'
     assert ws['B8'].value == '001-A' and ws['C8'].value == '低压配电柜'
-    assert ws['D8'].value == 'GGD-001' and ws['F8'].value == 2
-    assert ws['G8'].value == 12.34 and ws['H8'].value == 24.68
+    assert ws['D8'].value == 'GGD-001' and ws['F8'].value == 1
+    assert ws['G8'].value == 24.68 and ws['H8'].value == 24.68
     assert ws['H28'].value == 24.68
     assert '贰拾肆元陆角捌分' in ws['C29'].value
     assert ws.print_area and ws.page_setup.orientation == 'portrait'
@@ -100,7 +102,7 @@ def test_product_receipt_pages(receipt_case):
         pages = product_receipt_pages(order)
         assert len(pages) == 1 and len(pages[0].rows) == 20
         assert pages[0].rows[0].box_no == '001-A' and pages[0].rows[-1].box_no == ''
-        assert pages[0].quantity == 2 and pages[0].header.total_amount == 24.68
+        assert pages[0].quantity == 1 and pages[0].header.total_amount == 24.68
         assert build_product_receipt_excel(order).getvalue().startswith(b'PK')
         assert order.status == 'pending' and w.Material.query.one().stock == 0
         assert w.StockTransaction.query.count() == 0
@@ -182,7 +184,7 @@ def test_inline_box_edit_preserves_remark_and_rejects_stale_revision(receipt_cas
     with w.app.app_context():
         item = w.db.session.get(w.InOrderItem, item_id)
         assert item.box_no == '0003-C' and item.remark == '行备注'
-        assert item.quantity == 2 and item.price == 12.34
+        assert item.quantity == 1 and item.price == 24.68
 
 
 def test_product_detail_export_carries_header_and_box(receipt_case):
@@ -222,3 +224,22 @@ def test_schema_upgrade_adds_nullable_box_without_rewriting_history(receipt_case
         assert repeated['statements'] == [] and repeated['blocked'] == []
     finally:
         target.close()
+
+
+def test_quantity_only_product_print_retains_values_without_exposing_them(receipt_case):
+    client, payload = receipt_case
+    oid, _ = _save(client, payload)
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    page = client.get(f'/in_order/{oid}/print')
+    result = client.get(f'/in_order/{oid}/print_excel')
+    assert page.status_code == result.status_code == 200
+    assert '24.68' not in page.text and '贰拾肆元陆角捌分' not in page.text
+    sheet = load_workbook(BytesIO(result.data), data_only=False).active
+    assert sheet['G8'].value == '行备注' and sheet['F8'].value == 1
+    assert not any('24.68' in str(cell.value) or '贰拾肆元陆角捌分' in str(cell.value)
+                   for row in sheet for cell in row)
+    with w.app.app_context():
+        item = w.db.session.get(w.InOrder, oid).items[0]
+        assert item.price == item.amount == 24.68

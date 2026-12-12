@@ -54,6 +54,9 @@ def environment():
         return url + ('?' + urlencode({'from_list': kwargs['from_list']}) if 'from_list' in kwargs else '')
     env.globals['url_for']=url_for
     bind_list_navigation(env)
+    import runpy
+    contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
+    env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
     return env
 
 

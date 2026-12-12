@@ -49,7 +49,11 @@
         });
         form.addEventListener('submit', event => {
             event.preventDefault();
-            const data = Object.fromEntries(new FormData(form));
+            const fields = new FormData(form);
+            const data = {};
+            for (const name of ['customer_id', 'date', 'valid_until', 'currency', 'notes', 'revision']) {
+                data[name] = fields.get(name);
+            }
             data.items = Array.from(lines.rows, row => ({
                 code: row.querySelector('[name="code"]').value.trim(),
                 quantity: Number(row.querySelector('[name="quantity"]').value),

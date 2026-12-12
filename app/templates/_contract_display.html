@@ -1,0 +1,3 @@
+{% macro order_contract_fields(order, field) -%}
+  {{ document_terms(order)[field] }}
+{%- endmacro %}

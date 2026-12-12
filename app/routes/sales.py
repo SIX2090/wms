@@ -319,6 +319,10 @@ def register_sales_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
+            from services.device_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '销售订单')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
             required = {'customer', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return jsonify({'status': 'error', 'msg': f'Excel 缺少必填列：客户名称、物料编码、数量；当前表头：{", ".join(header_row)}'}), 400
@@ -338,6 +342,13 @@ def register_sales_routes(app):
                     skip_details.append(f'第 {row_idx} 行：客户、物料编码或数量无效')
                     continue
                 known_material = Material.query.filter_by(code=material_code).first()
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(known_material, row[col_map['quantity']])
+                except ValueError as error:
+                    skip += 1
+                    skip_details.append(f'第 {row_idx} 行，物料 {material_code}：{error}')
+                    continue
                 normalized_batch_no, batch_error = resolve_document_batch_no(_get_excel_cell(row, col_map, 'batch_no'))
                 if batch_error:
                     skip += 1
@@ -574,6 +585,7 @@ def register_sales_routes(app):
                 return jsonify({'status': 'error', 'msg': '发货库位最多填写 100 个字符'}), 400
 
         selected_qty_by_item_id = {}
+        submitted_quantities = []
         for row in selected_items:
             if not isinstance(row, dict):
                 continue
@@ -583,6 +595,7 @@ def register_sales_routes(app):
             except (TypeError, ValueError):
                 continue
             quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+            submitted_quantities.append((item_id, row.get('quantity')))
             if quantity > 0:
                 selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
         if not selected_qty_by_item_id:
@@ -602,6 +615,16 @@ def register_sales_routes(app):
         if len(source_items) != len(selected_qty_by_item_id):
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': '部分销售订单明细不存在，请刷新后重试'}), 400
+
+        from services.device_quantities import check_device_quantity
+        materials = {item.id: item.material for item in source_items}
+        try:
+            for item_id, raw_quantity in submitted_quantities:
+                if item_id in materials:
+                    check_device_quantity(materials[item_id], raw_quantity)
+        except ValueError as error:
+            db.session.rollback()
+            return jsonify(status='error', msg=str(error)), 400
 
         order_ids = set()
         customer_ids = set()
@@ -720,7 +743,12 @@ def register_sales_routes(app):
         from app import (Customer, Employee, Material, generate_sales_order_no,
                          get_active_warehouses, material_selectable_filter,
                          serialize_material_without_stock)
-        return render_template('sales_order_add.html', order_no=generate_sales_order_no(), order_date=date.today().isoformat(), customers=Customer.query.order_by(Customer.code.asc()).all(), warehouses=get_active_warehouses(), materials=[serialize_material_without_stock(material) for material in Material.query.options(joinedload(Material.unit)).filter(material_selectable_filter(False)).order_by(Material.code.asc()).limit(500).all()], employees=Employee.query.order_by(Employee.id.asc()).all(), default_tax_rate=0.13)
+        return render_template('sales_order_add.html', order_no=generate_sales_order_no(), order_date=date.today().isoformat(), customers=Customer.query.order_by(Customer.code.asc()).all(), warehouses=get_active_warehouses(), materials=[
+            dict(serialize_material_without_stock(material),
+                 whole_device=bool(material.category and material.category.name in ('配电柜', '配电箱')))
+            for material in Material.query.options(joinedload(Material.unit), joinedload(Material.category))
+                .filter(material_selectable_filter(False)).order_by(Material.code.asc()).limit(500).all()
+        ], employees=Employee.query.order_by(Employee.id.asc()).all(), default_tax_rate=0.13)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/sales/add', methods=['POST'])
@@ -778,6 +806,12 @@ def register_sales_routes(app):
             db.session.flush()
             for data in items:
                 material = Material.query.filter_by(code=(data.get('code') or data.get('material_code') or '').strip()).first()
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, data.get('quantity'))
+                except ValueError as error:
+                    db.session.rollback()
+                    return jsonify(status='error', msg=str(error)), 400
                 quantity = round_to_2_decimals(parse_float_value(data.get('quantity'), 0))
                 if not material or quantity <= 0:
                     db.session.rollback()
@@ -1050,9 +1084,18 @@ def register_sales_routes(app):
                 .filter(material_selectable_filter(False), Material.id.in_(_need_ids))
                 .all()
             )
-        material_list = [serialize_material_without_stock(m) for m in materials]
+        material_list = [
+            dict(serialize_material_without_stock(m),
+                 whole_device=bool(m.category and m.category.name in ('配电柜', '配电箱')))
+            for m in materials
+        ]
         # 已有明细项转 JSON 供前端回填
         existing_items = [{'line_id': item.id, 'amount': item.amount, 'tax_included_amount': item.tax_included_amount, 'untaxed_amount': item.untaxed_amount, 'tax_amount': item.tax_amount, 'code': item.material.code if item.material else '', 'material': serialize_material_without_stock(item.material) if item.material else None, 'quantity': item.quantity, 'price': item.price, 'tax_rate': item.tax_rate, 'batch_no': item.batch_no or '', 'serial_no': item.serial_no or '', 'remark': item.remark or '', 'contract_id': item.contract_id, 'contract_no': item.contract_no or order.contract_no or '', 'project_name': item.project_name or order.project_name or ''} for item in order.items]
+        from app import price_dimension_enabled
+        if not price_dimension_enabled():
+            for row in existing_items:
+                for key in ('amount', 'price', 'tax_included_amount', 'untaxed_amount', 'tax_amount'):
+                    row.pop(key, None)
         return render_template('sales_order_edit.html', order=order, customers=customers, employees=employees, warehouses=warehouses, materials=materials, material_list=material_list, existing_items=existing_items, default_tax_rate=0.13)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1143,6 +1186,12 @@ def register_sales_routes(app):
             for row_index, data in enumerate(items):
                 old_line = original_by_id.get(submitted_ids[row_index]) if identified else None
                 material = Material.query.filter_by(code=(data.get('code') or data.get('material_code') or '').strip()).first()
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, data.get('quantity'))
+                except ValueError as error:
+                    db.session.rollback()
+                    return jsonify(status='error', msg=str(error)), 400
                 raw_quantity = parse_float_value(data.get('quantity'), None)
                 quantity = round_to_2_decimals(raw_quantity)
                 if not material or raw_quantity is None:
@@ -1157,7 +1206,10 @@ def register_sales_routes(app):
                         db.session.rollback()
                         return jsonify({'status': 'error', 'msg': '物料已停用，只能保留本单原有关联行，不能新增'}), 400
                     historical_material_rows[material.id] -= 1
+                from app import price_dimension_enabled
                 price_input = data.get('price')
+                if not price_dimension_enabled() and same_material:
+                    price_input = old_line.price
                 price_missing = price_input is None or (isinstance(price_input, str) and not price_input.strip())
                 if (old_line is not None and old_line.price is None and not price_missing
                         and (isinstance(price_input, bool) or parse_float_value(price_input, None) is None)):
@@ -1166,6 +1218,8 @@ def register_sales_routes(app):
                 raw_price = parse_float_value(price_input, material.price or 0)
                 price = round_to_2_decimals(raw_price)
                 tax_rate = parse_float_value(data.get('tax_rate'), 0.13)
+                if not price_dimension_enabled() and same_material:
+                    tax_rate = old_line.tax_rate if old_line.tax_rate is not None else 0.13
                 if tax_rate < 0:
                     tax_rate = 0
                 quantity_unchanged = same_material and _sales_edit_number_unchanged(raw_quantity, old_line.quantity)
@@ -1320,6 +1374,8 @@ def register_sales_routes(app):
             selected_qty_by_item_id = None
             if isinstance(payload.get('items'), list):
                 selected_qty_by_item_id = {}
+                from services.device_quantities import check_device_quantity
+                source_lines = {line.id: line for line in order.items}
                 for row in payload['items']:
                     if not isinstance(row, dict):
                         continue
@@ -1327,6 +1383,14 @@ def register_sales_routes(app):
                         item_id = int(row.get('sales_order_item_id') or row.get('item_id'))
                     except (TypeError, ValueError):
                         continue
+                    if item_id not in source_lines:
+                        db.session.rollback()
+                        return jsonify(status='error', msg='请重新选择本订单的发货明细'), 400
+                    try:
+                        check_device_quantity(source_lines[item_id].material, row.get('quantity'))
+                    except ValueError as error:
+                        db.session.rollback()
+                        return jsonify(status='error', msg=f'明细 {item_id}：{error}'), 400
                     quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
                     if quantity > STOCK_COMPARE_EPSILON:
                         selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
@@ -2251,6 +2315,8 @@ def register_sales_routes(app):
         from flask import Response
         import io
         output = io.BytesIO()
+        if not show_price:
+            sheet.delete_cols(10, 5)
         workbook.save(output)
         output.seek(0)
         return Response(output.read(), headers={'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename=sales_orders.xlsx'}), 200
@@ -2434,6 +2500,8 @@ def register_sales_routes(app):
                     item.remark or order.remark or '',
                 ]])
         output = io.BytesIO()
+        if not show_price:
+            sheet.delete_cols(16, 2)
         workbook.save(output)
         output.seek(0)
         return send_file(output, download_name=f'sales_execution_{start:%Y%m%d}_{end:%Y%m%d}.xlsx', as_attachment=True)
@@ -2482,7 +2550,8 @@ def register_sales_routes(app):
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = '销售对账'
-        sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', '订单已发货金额', '对账状态'])
+        show_price = price_dimension_enabled()
+        sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', *(['订单已发货金额'] if show_price else []), '对账状态'])
         workbook.create_sheet('归属说明').append([_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE])
         for row in context['rows']:
             order = row['order']
@@ -2497,10 +2566,9 @@ def register_sales_routes(app):
                 status = '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            # Keep reconciliation shipped_amount for locked test_sales_audit_20261202_fixes & reconciliation dedup contracts
             sheet.append([_sanitize_excel_cell(v) for v in [
                 order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty'],
-                _reconciliation_excel_amount(order.shipped_amount), status
+                *([_reconciliation_excel_amount(order.shipped_amount)] if show_price else []), status
             ]])
         output = io.BytesIO()
         workbook.save(output)
@@ -2569,6 +2637,8 @@ def register_sales_routes(app):
         ):
             totals.append([label, context[quantity]] + ([context[amount]] if show_price else []))
         output = io.BytesIO()
+        if not show_price:
+            sheet.delete_cols(12, 5)
         workbook.save(output)
         output.seek(0)
         start = context['date_start'].replace('-', '')
@@ -2620,6 +2690,8 @@ def register_sales_routes(app):
                 row['net_amount'] if show_price else '',
             ]])
         output = io.BytesIO()
+        if not show_price:
+            sheet.delete_cols(5, 7)
         workbook.save(output)
         output.seek(0)
         return send_file(output, download_name=f'sales_trend_{months_back}months.xlsx', as_attachment=True)

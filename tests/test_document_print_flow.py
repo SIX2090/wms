@@ -270,6 +270,8 @@ def test_product_receipt_keeps_its_fixed_twenty_line_pages(print_case):
     client,docs,_=print_case
     with w.app.app_context():
         order=w.db.session.get(w.InOrder,docs['in_order']);order.business_type='产品入库'
+        order.items[0].quantity=1
+        order.items[0].amount=order.items[0].price
         order.items[0].box_no='001-A'
         for i in range(24):
             w.db.session.add(w.InOrderItem(in_order_id=order.id,material_id=1,

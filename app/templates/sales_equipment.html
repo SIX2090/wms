@@ -1,7 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}逐台设备与发货 - {{ order.order_no }}{% endblock %}
 {% block content %}
+{% set can_edit_devices = order.status in ('draft', 'confirmed') and order.shipment_status not in ('closed', 'shipped') %}
 <div class="container-fluid py-3" id="salesEquipment"
+     data-editable="{{ '1' if can_edit_devices else '0' }}"
      data-save="{{ url_for('save_sales_equipment_list', id=order.id) }}"
      data-draft="{{ url_for('create_sales_equipment_draft', id=order.id) }}"
      data-remove="{{ url_for('remove_sales_equipment', id=order.id) }}"
@@ -19,6 +21,7 @@
     {% if draft %}
     <p>已有 <a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener">出库草稿 {{ draft.order_no }}</a>。逐台草稿按本页勾选内容保存。</p>
     {% endif %}
+    {% if can_edit_devices %}
     <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
         <div>
             <label for="equipmentPaste" class="form-label">批量粘贴设备</label>
@@ -36,8 +39,9 @@
         <button type="button" class="btn btn-outline-secondary" id="addReceiptEquipment">添加此箱</button>
     </div>
     {% endif %}
+    {% endif %}
     <div class="table-responsive">
-        <table class="table table-sm align-middle">
+        <table class="table table-sm align-middle" data-mobile-live-table>
             <thead><tr><th><input type="checkbox" id="selectEquipment" aria-label="全选可操作设备"></th><th>原销售行及物料编码</th><th>箱体编号</th><th>设备名称</th><th>型号</th><th>数量</th><th>状态</th></tr></thead>
             <tbody id="equipmentRows"></tbody>
         </table>

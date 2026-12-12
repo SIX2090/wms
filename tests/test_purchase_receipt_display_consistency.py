@@ -15,6 +15,8 @@ from tests.test_document_create_number_conflicts import case  # noqa: F401
 @pytest.fixture
 def purchase_case(case, monkeypatch, tmp_path):
     clients, ids = case
+    with wms.app.app_context():
+        wms.set_system_setting('price_dimension_enabled', '1')
     # Excel built-in template generation must stay outside the repository.
     monkeypatch.setattr(wms.app, 'static_folder', str(tmp_path))
     with wms.app.app_context():

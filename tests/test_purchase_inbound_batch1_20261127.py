@@ -577,6 +577,7 @@ def test_p0_5_p0_6_negative_price_and_invalid_supplier_contract_rejected():
 
     with w.app.app_context():
         w, client, ids = _setup_case()
+        w.set_system_setting("price_dimension_enabled", "1")
         base = {
             "business_type": "采购入库", "warehouse_id": ids["wh"], "supplier_id": ids["sup"],
             "date": date.today().isoformat(),

@@ -36,6 +36,7 @@ def money_case(request):
                                             transaction_type='in', quantity=5, location=warehouse.name))
     w.db.session.commit()
     w.set_system_setting('location_management_enabled', '0')
+    w.set_system_setting('price_dimension_enabled', '1')
     result = SimpleNamespace(w=w, client=client, ids=ids, wh1=wh1.id, wh2=wh2.id,
                              warehouse=wh1.name, customer=customer.id)
     yield result

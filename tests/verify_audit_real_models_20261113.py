@@ -90,10 +90,16 @@ def main():
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
-                                                     'services.document_stock_audit','services.sales_returns')]
+                                                     'services.document_stock_audit','services.sales_returns','services.device_quantities')]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                      'source-function:' + filename + ':' + name, 'exec'), ns)
 
+    import runpy
+    device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
+    ns['check_device_quantity'] = device_rules['check_device_quantity']
+    ns['device_line_error'] = device_rules['device_line_error']
+    ns['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
+    extract('app/app.py', 'price_dimension_enabled')
     for name in ('round_to_2_decimals', 'round_money_product', 'normalize_stock_quantity', 'recalculate_order_total'):
         extract('app/utils.py', name)
     for name in ('warehouse_aliases', 'legacy_warehouse_location_owners', 'bin_warehouse_condition'):

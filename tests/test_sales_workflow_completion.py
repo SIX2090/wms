@@ -170,7 +170,7 @@ def test_sales_return_and_quote_routes_with_component_database(monkeypatch):
     from types import ModuleType
     from flask import Flask
     from flask_login import LoginManager
-    from itsdangerous import URLSafeSerializer
+    from routes.sales_quote import quote_revision
     from db import db
     from models import Customer, InOrder, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, SalesQuotation, User, Warehouse
     from routes.sales_quote import register_sales_quote_routes
@@ -253,8 +253,7 @@ def test_sales_return_and_quote_routes_with_component_database(monkeypatch):
     quote_id = saved.json['id']
     with component.app_context():
         quote = db.session.get(SalesQuotation, quote_id)
-        revision = URLSafeSerializer(component.secret_key, salt='sales-quote').dumps(
-            [actor_id, quote.id, quote.items, day, day, quote.customer_id, quote.currency, quote.notes])
+        revision = quote_revision(quote, actor_id)
     path = f'/sales/quotes/{quote_id}/action'
     denied = client.post(f'/sales/quotes/{quote_id}/save', json={'customer_id': party_id, 'date': day,
         'valid_until': day, 'currency': 'CNY', 'revision': 'invalid',
@@ -308,3 +307,26 @@ def test_summarize_contract_movements():
     assert '存在币别待核明细' in summary['breakdown_text']
     masked = summarize_contract_movements(rows, False)
     assert 'currency_totals' not in masked and '226' not in masked['breakdown_text']
+
+
+def test_quote_revision():
+    """Bounded signature tracks actor, content and item order."""
+    from datetime import date
+    from flask import Flask
+    from routes.sales_quote import quote_revision
+
+    app = Flask('quote-revision')
+    app.config['SECRET_KEY'] = 'synthetic-test-only'
+    quote = Record(id=5, status='draft', date=date.today(), valid_until=date.today(), customer_id=1,
+                   currency='CNY', notes='中文', items=[dict(code='A', quantity=1, price=2)])
+    with app.app_context():
+        length = len(quote_revision(quote, 1))
+        quote.items.extend(dict(code=f'柜-{i}', quantity=1, price=i) for i in range(999))
+        signed = quote_revision(quote, 1)
+        assert len(signed) == length < 1024
+        assert signed != quote_revision(quote, 2)
+        quote.items.reverse()
+        assert signed != quote_revision(quote, 1)
+        quote.items.reverse()
+        quote.items[-1]['price'] += 1
+        assert signed != quote_revision(quote, 1)

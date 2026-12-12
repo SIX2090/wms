@@ -333,7 +333,8 @@ def register_material_routes(app):
         if selectable is not None:
             query = query.filter(selectable)
         rows = query.options(joinedload(Material.unit)).order_by(Material.code).all()
-        quantity_only = request.args.get('quantity_only') == '1'
+        from app import price_dimension_enabled
+        quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify(status='success', data=[
                            serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
                            if warehouse else serialize_material(material, quantity_only=quantity_only)
@@ -368,7 +369,8 @@ def register_material_routes(app):
         pagination = _q.options(joinedload(Material.unit)).order_by(
             Material.code.asc()
         ).paginate(page=page, per_page=per_page, error_out=False)
-        quantity_only = request.args.get('quantity_only') == '1'
+        from app import price_dimension_enabled
+        quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify({
             'status': 'success',
             'materials': [

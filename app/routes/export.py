@@ -329,6 +329,8 @@ def register_export_routes(app):
                 for cell in ws[ws.max_row]:
                     if isinstance(cell.value, str):
                         cell.data_type = 's'
+        if not show_price:
+            ws.delete_cols(11, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
@@ -354,8 +356,14 @@ def register_export_routes(app):
         from utils import _sanitize_excel_cell
         wb = Workbook()
         ws = wb.active
-        ws.title = '售后出库单'
-        ws.append(['单据编号', '日期', '客户', '联系人', '电话', '原因', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态', '备注'])
+        from app import price_dimension_enabled
+        from models import DocumentPushLine
+        from services.sales_returns import original_return_boxes
+        from services.document_contracts import line_terms
+        show_price = price_dimension_enabled()
+        ws.title = '售后明细'
+        ws.append(['单据编号', '日期', '客户', '联系人', '电话', '原因', '物料编码', '物料名称', '规格', '单位', '数量',
+                   *(['单价', '金额'] if show_price else []), '状态', '备注', '单据类型', '原退箱号', '实际补发箱号', '合同编号', '工程名称'])
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'order_no', 'date', 'customer', 'reason', 'status', 'created_at', 'total_amount'}
         if sort_by not in allowed_sorts:
@@ -391,6 +399,9 @@ def register_export_routes(app):
                 AfterSaleOutOrder.contact.like(search_like),
                 AfterSaleOutOrder.phone.like(search_like),
                 AfterSaleOutOrder.reason.like(search_like),
+                AfterSaleOutOrderItem.contract_no.like(search_like),
+                AfterSaleOutOrderItem.project_name.like(search_like),
+                AfterSaleOutOrderItem.replacement_box_no.like(search_like),
                 AfterSaleOutOrder.remark.like(search_like),
                 Material.code.like(search_like),
                 Material.name.like(search_like),
@@ -404,37 +415,22 @@ def register_export_routes(app):
         sort_col = getattr(AfterSaleOutOrder, sort_by, AfterSaleOutOrder.created_at)
         orders = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).all()
         for order in orders:
-            if order.items:
-                for item in order.items:
-                    ws.append([_sanitize_excel_cell(v) for v in [
-                        order.order_no,
-                        order.date.strftime('%Y-%m-%d') if order.date else '',
-                        order.customer or '',
-                        order.contact or '',
-                        order.phone or '',
-                        order.reason or '',
-                        item.material.code if item.material else '',
-                        item.material.name if item.material else '',
-                        item.material.spec if item.material else '',
-                        item.material.unit.name if item.material and item.material.unit else '',
-                        item.quantity or 0,
-                        # Keep recorded price/amount on /export/after_sale_out for locked test_after_sale_print_history_20261113 contract
-                        item.price or 0,
-                        item.amount or 0,
-                        '待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                        order.remark or ''
-                    ]])
-            else:
+            boxes = original_return_boxes(DocumentPushLine.query.filter_by(
+                target_document_type='after_sale_out', target_document_id=order.id, status='active').all())
+            for item in order.items or [None]:
+                material = item.material if item else None
+                _, number, project = line_terms(item, order)
+                missing = '待核对' if boxes else ''
                 ws.append([_sanitize_excel_cell(v) for v in [
-                    order.order_no,
-                    order.date.strftime('%Y-%m-%d') if order.date else '',
-                    order.customer or '',
-                    order.contact or '',
-                    order.phone or '',
-                    order.reason or '',
-                    '', '', '', '', 0, 0, 0,
-                    '待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                    order.remark or ''
+                    order.order_no, order.date.strftime('%Y-%m-%d') if order.date else '',
+                    order.customer or '', order.contact or '', order.phone or '', order.reason or '',
+                    material.code if material else '', material.name if material else '',
+                    material.spec if material else '', material.unit.name if material and material.unit else '',
+                    item.quantity if item else 0,
+                    *([item.price if item else 0, item.amount if item else 0] if show_price else []),
+                    {'pending': '待完成', 'completed': '已完成'}.get(order.status, '待核对'), order.remark or '',
+                    '售后补发单' if boxes else '售后出库单', boxes.get(item.id, missing) if item else missing,
+                    (item.replacement_box_no or missing) if item else missing, number or '待核对', project or '待核对'
                 ]])
         output = io.BytesIO()
         wb.save(output)

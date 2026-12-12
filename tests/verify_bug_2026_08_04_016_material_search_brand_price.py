@@ -45,6 +45,7 @@ def _reset_db():
 
 
 def _seed():
+    app_module.set_system_setting("price_dimension_enabled", "1")
     unit = Unit(name="个", code="PCS")
     cat = MaterialCategory(name="默认分类", code="CAT-DEFAULT")
     sup = Supplier(code="SUP001", name="测试供应商")

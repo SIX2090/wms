@@ -50,6 +50,16 @@ class PurchaseEditHistoryContract(unittest.TestCase):
         nodes = extract('app/utils.py', ('parse_float_value', 'parse_non_negative_price', 'round_to_2_decimals', 'round_money_product', 'parse_date_value'))
         nodes += extract('app/routes/purchase_order.py', ('_purchase_edit_line_id', 'save_purchase_order'))
         cls.env.update(date=date, datetime=datetime)
+        # Price-edit cases execute the real on/off policy with a synthetic setting.
+        import runpy
+        cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
+        cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
+        nodes += extract('app/app.py', ('price_dimension_enabled',))
+        for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
+            if isinstance(getattr(node, 'body', None), list):
+                node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
+                             and stmt.module in ('app', 'services.device_quantities')
+                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-purchase-save-with-explicit-fake-ORM>', 'exec'), cls.env)
 

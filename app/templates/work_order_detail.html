@@ -17,6 +17,8 @@
           </span>
           {% if progress.is_overdue %}<span class="badge bg-danger">已逾期</span>{% endif %}
         </h2>
+        {% set terms = document_terms(order) %}
+        <div>合同编号 {{ terms[0] }}　工程名称 {{ terms[1] }}</div>
         <div class="text-muted small">
           来源：{{ source_label }}
           {% if order.source_sales_order %}（<a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" class="d-inline-block text-nowrap" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>）{% endif %}

@@ -876,6 +876,7 @@ class AfterSaleOutOrderItem(db.Model):
     contract_no = db.Column(db.String(50))
     project_name = db.Column(db.String(200))
 
+    replacement_box_no = db.Column(db.String(100))  # 实际发出的设备，原退设备沿下推关系追溯
     after_sale_out_order = db.relationship('AfterSaleOutOrder', backref='items')
     material = db.relationship('Material', backref='after_sale_out_order_items')
     contract = db.relationship('Contract', foreign_keys=[contract_id])
@@ -1310,6 +1311,44 @@ class MrpRunItem(db.Model):
 
     material = db.relationship('Material', foreign_keys=[material_id])
     unit = db.relationship('Unit', foreign_keys=[unit_id])
+
+
+@event.listens_for(Session, 'before_flush')
+def validate_equipment_lines(session, flush_context, instances):
+    """Guard ORM writers including copied drafts. Never round or rewrite historical rows."""
+    from models.master_data import Material
+    from services.device_quantities import check_device_quantity
+    fields = {
+        **dict.fromkeys((PurchaseRequestItem, PurchaseOrderItem, OpeningStock,
+                         InOrderItem, OutOrderItem, AfterSaleOutOrderItem,
+                         TransferOrderItem, AdjustmentOrderItem, SalesOrderItem,
+                         ProductionRequisitionItem, SubcontractReceiveItem,
+                         SubcontractIssueItem, SubcontractItem), 'quantity'),
+        WorkOrder: 'planned_quantity', InventoryCheckItem: 'actual_stock',
+        InventoryCheckScanItem: 'actual_stock',
+    }
+    pending = []
+    for row in session.new.union(session.dirty):
+        field = fields.get(type(row))
+        if not field or getattr(row, field) is None:
+            continue
+        attrs = inspect(row).attrs
+        if row not in session.new and not any(attrs[key].history.has_changes()
+                                              for key in (field, 'material_id', 'box_no', 'replacement_box_no')
+                                              if key in attrs):
+            continue
+        pending.append((row, field))
+    ids = {row.material_id for row, _ in pending if row.material_id}
+    materials = {}
+    if ids:
+        from sqlalchemy.orm import joinedload
+        materials = {m.id: m for m in session.query(Material).options(
+            joinedload(Material.unit), joinedload(Material.category)).filter(Material.id.in_(ids))}
+    for row, field in pending:
+        material = materials.get(row.material_id) or getattr(row, 'material', None)
+        serialized = bool(getattr(row, 'box_no', None) or getattr(row, 'sales_equipment_id', None)
+                          or getattr(row, 'replacement_box_no', None))
+        check_device_quantity(material, getattr(row, field), serialized=serialized)
 
 
 @event.listens_for(Session, 'before_flush')

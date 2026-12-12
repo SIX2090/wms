@@ -8,19 +8,21 @@ import pytest
 import app as w
 from tests.test_web_document_idempotency import receipt_case
 from tests.test_document_edit_conflicts import revision
-from tests.test_product_receipt_sales_conversion import convert, product_sale_case
+from tests.test_product_receipt_sales_conversion import convert, product_sale_case, _make_product_sale
 
 
 @pytest.fixture
 def product_document(receipt_case):
     client, payload = receipt_case
     with w.app.app_context():
+        # This fixture asserts monetary amounts and price-column layout.
+        w.set_system_setting('price_dimension_enabled', '1')
         customer = w.Customer(code='CAB-C', name='成套柜客户')
         w.db.session.add_all([customer, w.Material(code='CAB-B', name='第二台柜')])
         w.db.session.commit()
         payload.update(customer_id=customer.id, purpose='成套完工', remark='核对箱体')
     payload['items'] = [
-        dict(code='RETRY', contract_no='FIRST', box_no='A01', quantity=2, price=10),
+        dict(code='RETRY', contract_no='FIRST', box_no='A01', quantity=1, price=20),
         dict(code='CAB-B', contract_no='SECOND', box_no='B02', quantity=1, price=3),
     ]
     response = client.post('/in_order/add', json=payload)
@@ -69,14 +71,15 @@ def test_empty_product_receipt_export_retains_header_columns(product_document):
         '产品入库', '成套完工', '成套柜客户', '重试仓', None, '草稿', '核对箱体']
 
 
-def test_corrections_keep_sales_quantities_and_protect_linked_boxes(product_sale_case):
-    client, oid, _ = product_sale_case
+def test_corrections_keep_sales_quantities_and_protect_linked_boxes(receipt_case):
+    client, oid, _ = _make_product_sale(receipt_case, grouped=True)
     path = f'/in_order/{oid}'
     pushed = convert(client, oid)
     assert pushed.status_code == 200
     with w.app.app_context():
         source = w.db.session.get(w.InOrder, oid)
-        line = next(i for i in source.items if i.box_no == '002-B')
+        line = next(i for i in source.items if not i.box_no)
+        numbered_id = next(i.id for i in source.items if i.box_no == '001-A')
         line_id, price = line.id, line.price
         initial = w.Material.query.one().stock
 
@@ -84,25 +87,33 @@ def test_corrections_keep_sales_quantities_and_protect_linked_boxes(product_sale
         return client.post(path + '/update_completed', json=dict(reason='复核盘点纸', **changes),
                            headers={'X-WMS-Document-Revision': revision(client, path)})
 
+    invalid = correct(items=[dict(id=numbered_id, quantity=2)])
+    assert invalid.status_code == 400, invalid.json
+    with w.app.app_context():
+        assert w.db.session.get(w.InOrderItem, numbered_id).quantity == 1
+        assert w.Material.query.one().stock == initial
     for quantity in (4, 1):
         response = correct(items=[dict(id=line_id, quantity=quantity)])
         assert response.status_code == 200, response.json
         notice = BeautifulSoup(client.get(path).data, 'html.parser').select_one('[data-sales-quantity-difference]')
-        assert notice and '002-B' in notice.get_text() and '原转单 2.0' in notice.get_text()
+        assert notice and 'RETRY' in notice.get_text() and '原转单 2.0' in notice.get_text()
         with w.app.app_context():
             row = w.db.session.get(w.InOrderItem, line_id)
             assert (row.quantity, row.price, row.amount) == (quantity, price, quantity * price)
             assert w.Material.query.one().stock == initial + quantity - 2
             assert [i.quantity for i in w.OutOrder.query.one().items] == [1, 2]
     assert correct(deleted_items=[line_id]).status_code == 409
-    assert correct(items=[dict(is_new=True, code='RETRY', box_no='003-C', quantity=3, price=5)]).status_code == 200
+    assert correct(items=[dict(is_new=True, code='RETRY', box_no=box, quantity=1, price=5)
+                          for box in ('003-C', '004-C', '005-C')]).status_code == 200
     with w.app.app_context():
-        added_id = w.InOrderItem.query.filter_by(box_no='003-C').one().id
+        added_ids = [w.InOrderItem.query.filter_by(box_no=box).one().id for box in ('003-C', '004-C', '005-C')]
+        assert len(set(added_ids)) == 3
         assert w.Material.query.one().stock == initial + 2
-    assert correct(deleted_items=[added_id]).status_code == 200
+    assert correct(deleted_items=added_ids).status_code == 200
     with w.app.app_context():
         assert w.Material.query.one().stock == initial - 1
-        assert w.db.session.get(w.InOrderItem, line_id).box_no == '002-B'
+        assert not w.db.session.get(w.InOrderItem, line_id).box_no
+        assert w.db.session.get(w.InOrderItem, numbered_id).box_no == '001-A'
         assert [i.quantity for i in w.OutOrder.query.one().items] == [1, 2]
         assert w.DocumentPushLine.query.filter_by(status='active').count() == 2
     assert '销售出库' in response.json['msg']
