@@ -28,3 +28,22 @@ python scripts/upgrade_schema.py --db C:/review/inventory-copy.db
 - 历史 77 项函数覆盖缺口已纳入模型驱动的结构测试，不再依赖逐个增加启动 ensure 函数。这个数字不是生产实际缺列数。有存量数据且缺少 `material_category.code`、`supplier.code` 或 `unit.code` 等非空编码时，需要明确编码映射的专项迁移，通用工具会阻断；不能据空表结构测试宣称这些历史业务值已自动恢复。
 - 既有字段类型变化、主键、历史数据错误、旧表约束重建不在本工具范围。最终启动检查仍会拦截类型不一致。既有库缺少外键沿用原检查的告警口径。
 - 应用失败后保留备份并排查，禁止盲目关闭检查。需要恢复时沿用 `scripts/restore_backup.py` 的独占锁和恢复流程。
+
+## 2026-12-12 专项修复旧库 22 条外键
+
+BUG-2026-12-12-007。常规升级只做增量操作，既有列可能没有外键。常规预览为空后，运行专项预览。增加模型引用时应同时测试新库、旧库和升级后的删除语义。预览逐项验证清单之外的模型外键是否缺失，遇到缺失会阻断，需另行审核迁移范围。
+
+仅在已经确认的隔离目录使用示例。默认预览通过只读事务列出每条关系、行数、空值、有效引用、孤立引用、分表计划和阻断项。预览不取得独占锁。JSON 输出和备份放在受控目录。
+
+```powershell
+python -B -X utf8 scripts/repair_wms_foreign_keys.py --db C:/review/isolated.db
+python -B -X utf8 scripts/repair_wms_foreign_keys.py --db C:/review/isolated.db --apply --backup C:/review/fk-before.db
+python -B -X utf8 scripts/repair_wms_foreign_keys.py --db C:/review/isolated.db
+python -B -X utf8 scripts/restore_backup.py C:/review/fk-before.db --validate-only
+```
+
+仅在授权停服、关闭其他连接后使用执行模式。要求独立绝对路径和全新备份，目标卷预留三倍库大小，备份卷两倍，另各留 16 MiB，同卷相加。工具持有 WMS 运行锁，检查占用、SQLite 完整性及库存，在线备份 API 创建离线快照。已有约束全部符合时不重建、不创建新快照。
+
+专项清单由脚本 LINKS 定义。只支持标准整数主键及清单内可空整数列。按原建表定义附加约束，按表复制原字段并恢复对象和自增序列。仅 sales_equipment.receipt_item_id 沿用模型已有的 ON DELETE SET NULL，其他引用按 NO ACTION。只在离线重建连接上暂时切换外键执行，事务内检查所有外键、所有表的原始记录和结构，结束后重启外键执行。逐仓账务沿用每日对账逻辑。未填引用按历史原值保留。
+
+返回码 2 或中断时不得直接开服。事务内失败整体回滚，提交后复验失败需保持停服，对比快照，按 scripts/restore_backup.py 的独占流程恢复，勿直接覆盖 SQLite 文件或移除事务旁文件。恢复后复查账务、服务身份及历史原单。常规升级、启动逻辑和权限均未改变。部署和生产执行另行授权。
