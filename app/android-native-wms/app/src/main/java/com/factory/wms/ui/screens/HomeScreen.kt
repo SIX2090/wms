@@ -197,11 +197,11 @@ fun HomeScreen(
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val owner = com.factory.wms.data.api.RetrofitClient.sessionSnapshot()
-    val drafts by produceState(emptySet<Screen>(), owner.generation) {
-        value = emptySet()
+    var drafts by remember(owner.generation) { mutableStateOf(emptySet<Screen>()) }
+    LaunchedEffect(owner.generation) {
         val available = homeViewModel.draftScreens()
         if (owner.generation == com.factory.wms.data.api.RetrofitClient.sessionSnapshot().generation)
-            value = available
+            drafts = available
     }
     val snackbarHostState = remember { SnackbarHostState() }
     StatusBarIconEffect(darkIcons = PrimaryDark.luminance() > 0.5f)
@@ -262,9 +262,9 @@ internal fun HomeWorkbench(
     onRetry: () -> Unit,
     onNavigate: (Screen) -> Unit,
     onProfile: () -> Unit,
+    modifier: Modifier = Modifier,
     username: String = "",
     drafts: Set<Screen> = emptySet(),
-    modifier: Modifier = Modifier,
     role: String = "",
     capabilities: Map<String, Boolean>? = null
 ) {

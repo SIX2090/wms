@@ -3,7 +3,6 @@ package com.factory.wms.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
 import com.factory.wms.ui.components.OrderDetailLines
-import com.factory.wms.data.model.ReceiptOrderDetail
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -69,27 +68,23 @@ fun OverviewListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 进入页面按目标初始化（含默认筛选：告警无筛选；单据默认看待处理）
-    var selected by remember(warehouseId, uiState.kind, uiState.statusFilter) { mutableStateOf<MobileOrderDto?>(null) }
-    selected?.let { order ->
-        var retry by remember(order) { mutableIntStateOf(0) }
-        var result by remember(order, retry) { mutableStateOf<Result<ReceiptOrderDetail>?>(null) }
-        LaunchedEffect(order, retry) { result = viewModel.detail(order) }
-        AlertDialog(onDismissRequest = { selected = null },
+    uiState.selectedOrder?.let { order ->
+        AlertDialog(onDismissRequest = viewModel::closeDetail,
             title = { SelectionContainer { Text(order.orderNo.orEmpty()) } },
             text = {
-                val detail = result?.getOrNull()
+                val detail = uiState.detail
                 Column {
                     if (detail != null) {
                         if (detail.status == "pending") Text("仅查看，请在电脑端办理。长按单号可复制")
                         OrderDetailLines(detail, warehouseName)
-                    } else if (result == null) Text("正在读取单据…")
+                    } else if (uiState.detailError == null) Text("正在读取单据…")
                     else {
-                        Text(result?.exceptionOrNull()?.message ?: "无法读取单据")
-                        TextButton(onClick = { retry++ }) { Text("重试") }
+                        Text(uiState.detailError.orEmpty())
+                        TextButton(onClick = { viewModel.openDetail(order) }) { Text("重试") }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
+            confirmButton = { TextButton(onClick = viewModel::closeDetail) { Text("关闭") } })
     }
     LaunchedEffect(target, warehouseId, outbound, businessDate) {
         if (warehouseId.isNotBlank()) {
@@ -187,7 +182,7 @@ fun OverviewListScreen(
                 )
 
                 else -> OrderList(
-                    onSelect = { selected = it },
+                    onSelect = viewModel::openDetail,
                     state = uiState,
                     accent = accent,
                     onLoadMore = { viewModel.loadMore() },

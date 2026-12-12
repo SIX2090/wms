@@ -61,6 +61,7 @@ class WarehouseWorkflowTest {
                 val data = when(url.encodedPath) {
                     "/api/mobile/dashboard" ->
                         """{"warehouse_id":2,"warehouse":"二号仓","date":"2026-12-12","today_out_orders":1}"""
+                    "/api/mobile/in_order/list" -> """{"items":[],"total":0,"page":1,"total_pages":0}"""
                     "/api/mobile/out_order/list" -> if (url.queryParameter("page") == "1")
                         """{"items":[{"id":1,"date":"2026-12-11","status":"completed","order_no":"OLD"}],"page":1,"total":2,"total_pages":2}"""
                     else """{"items":[{"id":2,"date":"2026-12-12","status":"completed","order_no":"OUT-2","item_count":1}],"page":2,"total":2,"total_pages":2}"""
@@ -128,11 +129,15 @@ class WarehouseWorkflowTest {
         Assert.assertEquals("OUT-2", vm.uiState.value.orders.single().orderNo)
         compose.onNodeWithText("OLD").assertDoesNotExist()
         compose.onNodeWithText("OUT-2").performClick()
+        settle { vm.uiState.value.detail != null || vm.uiState.value.detailError != null }
+        Assert.assertNull(vm.uiState.value.detailError)
+        Assert.assertEquals("OUT-2",vm.uiState.value.detail?.number)
         settle {
             compose.onAllNodesWithText("WL-1 · 螺丝 · 3件", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("WL-1 · 螺丝 · 3件").assertIsDisplayed()
         compose.onNodeWithText("关闭").performClick()
+        compose.runOnIdle { Assert.assertNull(vm.uiState.value.selectedOrder) }
         Assert.assertTrue(requests.any { it.contains("/out_order/2?warehouse_id=2") })
         Assert.assertEquals(2, requests.count { it.contains("out_order/list") && it.contains("status=completed") })
         Assert.assertTrue(requests.all { it.contains("warehouse_id=2") })
@@ -154,6 +159,20 @@ class WarehouseWorkflowTest {
         compose.onNodeWithText("待入 0").performClick()
         Assert.assertEquals(listOf(Screen.Profile, Screen.PendingOutbound, Screen.PendingOutbound, Screen.OverviewOrders), clicks)
         shot("pending-out")
+    }
+
+    @Test fun closingDetailDuringReadCannotReopenIt() {
+        val vm = OrderListViewModel(app).also { models.add(it) }
+        vm.start(com.factory.wms.ui.viewmodel.list.ListKind.OUT_ORDER, "2", "二号仓", "2026-12-12")
+        settle { !vm.uiState.value.isFirstLoad && !vm.uiState.value.isLoading }
+        vm.openDetail(vm.uiState.value.orders.single())
+        Assert.assertNotNull(vm.uiState.value.selectedOrder)
+        vm.closeDetail()
+        vm.start(com.factory.wms.ui.viewmodel.list.ListKind.IN_ORDER, "2", "二号仓")
+        settle { !vm.uiState.value.isLoading && !vm.uiState.value.isFirstLoad }
+        Assert.assertNull(vm.uiState.value.selectedOrder)
+        Assert.assertNull(vm.uiState.value.detail)
+        Assert.assertNull(vm.uiState.value.detailError)
     }
 
     @Test fun unavailableWarehouseAndMixedUnits() {

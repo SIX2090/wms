@@ -79,7 +79,10 @@ def test_002_title_and_warehouse_use_theme_surface() -> None:
     assert "WmsIdentityPanel(" in hero, "顶栏缺少固定深色表面"
     title = hero.split('Text("仓库工作台"', 1)[1].split("Row(", 1)[0]
     assert "color = OnPrimary" in title, "深色顶栏须使用亮色标题"
-    assert "HomeTileGrid(cards.take(4)" in src, "常用入口应直接展示四项作业"
+    assert "val work = cards.take(4).filter" in hero and "caps.isCardVisible(it.screen)" in hero
+    assert "HomeTileGrid(work, onNavigate, true, drafts)" in src, "大字号缺少四项常用作业"
+    assert "HomeTileGrid(work, onNavigate, false, drafts)" in src, "常规字号缺少四项常用作业"
+    assert src.index("HomeTileGrid(work, onNavigate, true, drafts)") < src.index('HomeMetricTile(')
     # ⑤ 仓库切换器：顶栏上下文条内唯一、契约参数齐全、可点
     selectors = re.findall(r"WarehouseSelector\((.*?)\)", hero, re.S)
     assert len(selectors) == 1, f"顶栏上下文条内应只有一个仓库切换器，实际 {len(selectors)}"

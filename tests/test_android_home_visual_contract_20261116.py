@@ -12,6 +12,9 @@ def test_home_guards_reject_invisible_title_and_selector_regressions():
     contrast.test_003_home_selector_uses_theme_foreground_on_surface()
     for old, new in (
         ('WmsIdentityPanel(', 'Surface('),
+        ('val work = cards.take(4)', 'val work = cards.take(3)'),
+        ('HomeTileGrid(work, onNavigate, true, drafts)', 'Unit'),
+        ('HomeTileGrid(work, onNavigate, false, drafts)', 'Unit'),
         ('color = OnPrimary', 'color = Color.Black'),
         # A1 对齐：标题文案锁改为单行 appbar 的「仓库工作台」。
         ('Text("仓库工作台"', 'Text("其他标题"'),

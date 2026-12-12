@@ -67,6 +67,9 @@ data class ListUiState(
     /** 当前仓库（首页下钻时带入，列表按仓隔离） */
     val warehouseId: String = "",
     /** 当前仓库名（标题展示用） */
+    val selectedOrder: MobileOrderDto? = null,
+    val detail: ReceiptOrderDetail? = null,
+    val detailError: String? = null,
     val businessDate: String? = null,
     val warehouseName: String = ""
 )
@@ -80,6 +83,7 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var listVersion = 0L
     private var listJob: Job? = null
+    private var detailJob: Job? = null
     private var displayedQuery: Triple<ListKind, String, String?>? = null
 
     /**
@@ -119,6 +123,7 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun load(reset: Boolean) {
+        if (reset) closeDetail()
         val s = _uiState.value
         if (s.warehouseId.isBlank()) {
             _uiState.value = s.copy(
@@ -244,17 +249,37 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
         return Result.success(MobileOrderListData(orders.values.toList(), expected, totalPages = 1))
     }
 
-    internal suspend fun detail(order: MobileOrderDto): Result<ReceiptOrderDetail> {
-        val s = uiState.value
+    fun closeDetail() {
+        detailJob?.cancel()
+        detailJob = null
+        val s = _uiState.value
+        if (s.selectedOrder != null) _uiState.value = s.copy(selectedOrder = null, detail = null, detailError = null)
+    }
+
+    fun openDetail(order: MobileOrderDto) {
+        val s = _uiState.value
+        if (s.warehouseId.isBlank() || order.id == null || order !in s.orders) {
+            _uiState.value = s.copy(error = "请刷新单据列表")
+            return
+        }
+        if (s.selectedOrder == order && detailJob?.isActive == true) return
+        detailJob?.cancel()
         val owner = RetrofitClient.sessionSnapshot()
-        if (s.warehouseId.isBlank() || order.id == null || order !in s.orders)
-            return Result.failure(IllegalStateException("请刷新单据列表"))
-        val result = repository.getOverviewOrder(s.kind == ListKind.IN_ORDER, order.id, s.warehouseId)
-        currentCoroutineContext().ensureActive()
-        if (RetrofitClient.sessionSnapshot().generation != owner.generation || uiState.value.kind != s.kind ||
-            uiState.value.warehouseId != s.warehouseId || result.getOrNull()?.let { it.number != order.orderNo } == true)
-            return Result.failure(IllegalStateException("单据已变化，请刷新列表"))
-        return result
+        _uiState.value = s.copy(selectedOrder = order, detail = null, detailError = null)
+        detailJob = viewModelScope.launch {
+            val result = repository.getOverviewOrder(s.kind == ListKind.IN_ORDER, order.id, s.warehouseId)
+            currentCoroutineContext().ensureActive()
+            val current = _uiState.value
+            if (current.selectedOrder != order || current.kind != s.kind || current.warehouseId != s.warehouseId) return@launch
+            val detail = result.getOrNull()
+            _uiState.value = when {
+                owner.generation != RetrofitClient.sessionSnapshot().generation ->
+                    current.copy(selectedOrder = null, detail = null, detailError = null)
+                detail == null -> current.copy(detailError = result.exceptionOrNull()?.message ?: "无法读取单据")
+                detail.number != order.orderNo -> current.copy(detailError = "单据已变化，请刷新列表")
+                else -> current.copy(detail = detail)
+            }
+        }
     }
 
     private fun onLoadFailed(message: String?, reset: Boolean) {
