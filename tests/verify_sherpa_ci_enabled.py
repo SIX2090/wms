@@ -66,6 +66,20 @@ def test_ci_no_model_verify_step() -> None:
     assert "assets/sherpa-onnx/stream" not in CI, "CI 仍有模型目录校验（已不打模型）"
 
 
+def _meets_slim_apk_minimum(name: str) -> bool:
+    # 版本段按数字比较，字符串比较会把 3.10.0 判为早于 3.5.0。
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", name):
+        return False
+    return tuple(map(int, name.split("."))) >= (3, 5, 0)
+
+
+def test_slim_apk_version_boundaries() -> None:
+    for name in ("3.4.99", "2.99.99", "3.5", "3.5.x", "3.5.0-rc1"):
+        assert not _meets_slim_apk_minimum(name), name
+    for name in ("3.5.0", "3.9.99", "3.10.0", "10.0.0"):
+        assert _meets_slim_apk_minimum(name), name
+
+
 def test_version_bumped_for_slim_apk() -> None:
     """T4：产物变更必须递增版本号（BUG-2026-08-16-022），否则手机不识别为更新。"""
     m_code = re.search(r"versionCode\s*=\s*(\d+)", GRADLE)
@@ -74,7 +88,7 @@ def test_version_bumped_for_slim_apk() -> None:
     assert int(m_code.group(1)) >= 8, (
         f"瘦身 APK 的 versionCode 必须 >= 8（当前 {m_code.group(1)}），否则手机不识别为更新"
     )
-    assert m_name.group(1) >= "3.5.0", (
+    assert _meets_slim_apk_minimum(m_name.group(1)), (
         f"瘦身 APK 的 versionName 必须 >= 3.5.0（当前 {m_name.group(1)}）"
     )
 
