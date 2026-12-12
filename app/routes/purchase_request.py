@@ -282,12 +282,6 @@ def register_purchase_request_routes(app):
                         db.session.rollback()
                         return api_error('下推明细不属于当前采购申请')
                     remaining_qty = round_to_2_decimals(item_execution.get(item_id, {}).get('remaining_to_order', 0))
-                    from services.device_quantities import check_device_quantity
-                    try:
-                        check_device_quantity(req_item.material, selected.get('quantity', remaining_qty))
-                    except ValueError as error:
-                        db.session.rollback()
-                        return api_error(str(error))
                     quantity = round_to_2_decimals(parse_float_value(selected.get('quantity'), remaining_qty))
                     if quantity <= 0:
                         db.session.rollback()
@@ -474,7 +468,6 @@ def register_purchase_request_routes(app):
     @app.route('/purchase_request/<int:id>/edit')
     @login_required
     def purchase_request_edit_page(id):
-        from app import price_dimension_enabled
         from datetime import date
         from sqlalchemy.orm import joinedload
         from app import (Material, PurchaseRequest, PurchaseRequestItem, Supplier, Unit,
@@ -508,8 +501,8 @@ def register_purchase_request_routes(app):
                 'stock': float(material.stock or 0) if material else 0,
                 'line_id': item.id,
                 'quantity': float(item.quantity or 0),
-                **({'estimated_price': item.estimated_price, 'estimated_amount': item.estimated_amount}
-                   if price_dimension_enabled() else {}),
+                'estimated_price': float(item.estimated_price) if item.estimated_price is not None else None,
+                'estimated_amount': item.estimated_amount,
                 'supplier_id': item.supplier_id or (item.supplier.id if item.supplier else None),
                 'supplier_name': item.supplier.name if item.supplier else (item.supplier_name or ''),
                 'contract_no': item.contract_no or '',
@@ -702,22 +695,12 @@ def register_purchase_request_routes(app):
                 if old_item is not None and old_item.material_id != (material.id if material else None):
                     db.session.rollback()
                     return api_error('原申请明细不能更换物料，请新增明细后移除原行')
-                from services.device_quantities import device_line_error
-                error = device_line_error(material, item_data.get('quantity'), row_no, document='采购申请单',
-                                          code=material_code, name=item_data.get('material_name'),
-                                          unit=item_data.get('unit_name'))
-                if error:
-                    db.session.rollback()
-                    return api_error(error)
                 quantity = parse_float_value(item_data.get('quantity'), 0)
                 if quantity <= 0:
                     db.session.rollback()
                     return api_error(f'物料 {material_code or item_data.get("material_name", "")} 的数量必须大于0')
 
-                from app import price_dimension_enabled
                 raw_price = item_data.get('estimated_price')
-                if not price_dimension_enabled() and old_item is not None:
-                    raw_price = old_item.estimated_price
                 price_missing = raw_price is None or (isinstance(raw_price, str) and not raw_price.strip())
                 price_row_label = material_code or (material.code if material else '') or item_data.get('material_name', '')
                 if old_item is not None and old_item.estimated_price is None and not price_missing:
@@ -1077,10 +1060,6 @@ def register_purchase_request_routes(app):
                 or request.args.get('confirm_create_materials') or ''
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
-            problem = import_quantity_error(ws, col_map, '采购申请单')
-            if problem:
-                return jsonify(status='error', msg=problem), 400
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')

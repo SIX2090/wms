@@ -210,7 +210,6 @@ def _recognize_rate_limited(key):
 
 # no-test:reason=从 app.py 原样迁移的辅助函数，能力由 mobile_* 各路由测试覆盖
 def mobile_material_payload(material, warehouse=None):
-    from app import price_dimension_enabled
     from app import (
         LocationInventory,
         db,
@@ -263,7 +262,7 @@ def mobile_material_payload(material, warehouse=None):
         'category': material.category.name if material.category else '',
         'supplier': material.supplier.name if material.supplier else '',
         'stock': stock,
-        **({'price': round_to_2_decimals(material.price or 0)} if price_dimension_enabled() else {}),
+        'price': round_to_2_decimals(material.price or 0),
         'locations': locations,
     }
 
@@ -665,11 +664,6 @@ def register_mobile_routes(app):
 
         try:
             if mode == 'in':
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, data.get('quantity'))
-                except ValueError as error:
-                    return jsonify(status='error', success=False, msg=str(error)), 400
                 quantity = round_to_2_decimals(parse_float_value(data.get('quantity'), 0))
                 if quantity <= 0:
                     return jsonify({'status': 'error', 'success': False, 'msg': '入库数量必须大于0'}), 400
@@ -727,11 +721,6 @@ def register_mobile_routes(app):
                 return jsonify(response)
 
             if mode == 'out':
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, data.get('quantity'))
-                except ValueError as error:
-                    return jsonify(status='error', success=False, msg=str(error)), 400
                 quantity = round_to_2_decimals(parse_float_value(data.get('quantity'), 0))
                 if quantity <= 0:
                     return jsonify({'status': 'error', 'success': False, 'msg': '出库数量必须大于0'}), 400
@@ -848,11 +837,6 @@ def register_mobile_routes(app):
                     StockDocumentItemInput.model_validate({'actual_stock': actual_raw})
                 except (ValueError, TypeError):
                     return jsonify({'status': 'error', 'success': False, 'msg': '实际库存必须是有限数字且不能为负数'}), 400
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, actual_raw)
-                except ValueError as error:
-                    return jsonify(status='error', success=False, msg=str(error)), 400
                 actual_stock = round_to_2_decimals(parse_float_value(actual_raw, 0))
                 # INV-BATCH-001-E / BUG-2026-09-04-005：盘点强制选单。必须先选择
                 # PC 端进行中的盘点单（check_id=InventoryCheck.id），本次盘点结果

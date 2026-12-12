@@ -201,12 +201,6 @@ def register_transfer_routes(app):
                 material = _material_from_payload(item_data)
                 if not material:
                     return api_error(f'物料不存在：{item_data.get("code") or ""}')
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, item_data.get('quantity'))
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_error(f'{material.code}：{error}')
                 quantity = round_to_2_decimals(parse_float_value(item_data.get('quantity'), 0))
                 if quantity <= 0:
                     return api_error(f'物料 {material.code} 的数量必须大于0')
@@ -335,12 +329,7 @@ def register_transfer_routes(app):
             material = Material.query.filter_by(code=material_code).first()
             if not material:
                 return api_error(f'物料 {material_code} 不存在')
-            from services.device_quantities import check_device_quantity
-            try:
-                check_device_quantity(material, request.form.get('quantity'))
-            except ValueError as error:
-                return api_error(str(error))
-
+        
             # 检查库存是否充足
             warehouse, warehouse_error = validate_inventory_warehouse(
                 transfer.from_warehouse or transfer.from_location)
@@ -419,15 +408,8 @@ def register_transfer_routes(app):
             return api_error('调拨明细不属于当前调拨单')
 
         try:
-            from services.device_quantities import check_device_quantity
-            try:
-                check_device_quantity(item.material, request.form.get('quantity', item.quantity))
-            except ValueError as error:
-                return api_error(str(error))
             quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), item.quantity))
-            from app import price_dimension_enabled
-            price = (round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
-                     if price_dimension_enabled() else item.price or 0)
+            price = round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
             if quantity <= 0:
                 return api_error('数量必须大于0')
             warehouse, warehouse_error = validate_inventory_warehouse(
@@ -995,10 +977,6 @@ def register_transfer_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
-            problem = import_quantity_error(ws, col_map, '调拨单')
-            if problem:
-                return jsonify(status='error', msg=problem), 400
             # Legacy "调出库/调入库" aliases must not capture reordered location columns.
             for key in ('from_warehouse', 'to_warehouse'):
                 col_map.pop(key, None)
@@ -1153,12 +1131,6 @@ def register_transfer_routes(app):
                 material = Material.query.filter_by(code=material_code).first()
                 if not material:
                     errors.append(f'第 {line_no} 行物料不存在：{material_code}')
-                    continue
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, parts[1])
-                except ValueError as error:
-                    errors.append(f'第 {line_no} 行 {material_code} {material.name} 数量 {parts[1]}：{error}')
                     continue
                 required = required_by_material.get(material.id, 0) + quantity
                 if not allow_negative_stock() and not is_stock_sufficient(stock_by_material.get(material.id, 0), required):

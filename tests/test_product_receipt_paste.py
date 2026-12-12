@@ -24,7 +24,7 @@ def test_product_save_allocates_and_reuses_without_merging_boxes(receipt_case):
     client, payload = receipt_case
     _unit()
     first = _row()
-    second = dict(first, box_no='PA03-1F-LP03', quantity=1)
+    second = dict(first, box_no='PA03-1F-LP03', quantity=2)
     third = dict(first, spec='1000*675*2345', box_no='003')
     payload['items'] = [first, second, third]
     response = client.post('/in_order/add', json=payload)
@@ -35,7 +35,7 @@ def test_product_save_allocates_and_reuses_without_merging_boxes(receipt_case):
             ('400001', '配电柜', '800*675*2345', '台'), ('400002', '配电柜', '1000*675*2345', '台')]
         order = w.db.session.get(w.InOrder, response.json['id'])
         assert [i.box_no for i in order.items] == ['PA03-1F-LP02', 'PA03-1F-LP03', '003']
-        assert [i.quantity for i in order.items] == [1, 1, 1]
+        assert [i.quantity for i in order.items] == [1, 2, 1]
         assert order.items[0].material_id == order.items[1].material_id
         assert w.StockTransaction.query.count() == 0
         assert all(m.stock == 0 for m in materials)
@@ -60,7 +60,7 @@ def test_product_matching_queries_entire_master_and_skips_used_numbers(receipt_c
 @pytest.mark.parametrize('changes,fragment', [
     ({'unit': '个'}, '单位'), ({'name': ''}, '名称'), ({'name': 'x'*101}, '名称'),
     ({'spec': 'x'*101}, '规格'), ({'code': 'MISSING'}, '编码'),
-    ({'quantity': 0}, '数量'), ({'quantity': 2}, '固定为 1 台'), ({'quantity': 0.5}, '整台'), ({'box_no': 'x'*101}, '箱体编号'),
+    ({'quantity': 0}, '数量'), ({'box_no': 'x'*101}, '箱体编号'),
 ])
 def test_product_invalid_batch_has_no_partial_master_or_document(receipt_case, changes, fragment):
     client, payload = receipt_case
@@ -108,7 +108,7 @@ def test_product_receipt_preserves_the_selected_unit_identity(receipt_case, chan
             unit.name = '整机台'
         w.db.session.commit()
 
-    row = dict(_row(), code='RETRY', quantity=1, remark='原行备注')
+    row = dict(_row(), code='RETRY', quantity=3.25, remark='原行备注')
     if change != 'manual':
         row['selected_unit_id'] = unit_id
     payload['items'] = [row]
@@ -120,7 +120,7 @@ def test_product_receipt_preserves_the_selected_unit_identity(receipt_case, chan
             return
         assert response.status_code == 200, response.json
         item = w.db.session.get(w.InOrder, response.json['id']).items[0]
-        assert (item.material_id, item.quantity, item.remark) == (material_id, 1, '原行备注')
+        assert (item.material_id, item.quantity, item.remark) == (material_id, 3.25, '原行备注')
         assert (item.material.unit_id, item.material.unit.name) == (unit_id, '整机台')
         assert w.Material.query.count() == 1
 

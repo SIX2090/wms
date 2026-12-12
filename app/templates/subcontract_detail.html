@@ -206,8 +206,8 @@
                         <th>产品名称</th>
                         <th class="text-center">单位</th>
                         <th class="text-end">数量</th>
-                        {% if price_dimension_enabled %}<th class="text-end">单价</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}
+                        <th class="text-end">单价</th>
+                        <th class="text-end">金额</th>
                     </tr>
                 </thead>
                 <tbody id="productTableBody">
@@ -218,8 +218,8 @@
                         <td class="product-name-cell">{{ item.material.name }}</td>
                         <td class="text-center product-unit-cell">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td class="text-end fw-medium product-qty-cell">{{ "%.2f"|format(item.quantity) }}</td>
-                        {% if price_dimension_enabled %}<td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>{% endif %}
+                        <td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>
+                        <td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>
                     </tr>
                     {% else %}
                     <tr>
@@ -235,8 +235,8 @@
                     <tr class="total-row">
                         <td colspan="4"></td>
                         <td class="text-end">合计：</td>
-                        {% if price_dimension_enabled %}<td></td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fs-6">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                        <td></td>
+                        <td class="text-end fs-6">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
                     </tr>
                 </tfoot>
                 {% endif %}
@@ -955,8 +955,8 @@ function addInlineProductRow(beforeRow, data) {
         '<td><input class="form-control form-control-sm inline-product-name" readonly value="' + escapeHtml(data && data.name) + '"></td>' +
         '<td><input class="form-control form-control-sm text-center inline-product-unit" readonly value="' + escapeHtml(data && data.unit) + '"></td>' +
         '<td><input type="number" class="form-control form-control-sm text-end inline-product-qty" min="0" step="0.01" value="' + escapeHtml(data && data.quantity || 1) + '"></td>' +
-        '<td{% if not price_dimension_enabled %} hidden{% endif %}><input type="number" class="form-control form-control-sm text-end inline-product-price" readonly title="单价按物料档案带出" min="0" step="0.01" value=""></td>' +
-        '<td{% if not price_dimension_enabled %} hidden{% endif %}><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>';
+        '<td><input type="number" class="form-control form-control-sm text-end inline-product-price" readonly title="单价按物料档案带出" min="0" step="0.01" value=""></td>' +
+        '<td><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>';
     if (beforeRow) {
         body.insertBefore(row, beforeRow);
     } else {

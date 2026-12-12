@@ -1,11 +1,8 @@
 """Quotations are commercial records; only a converted order can be shipped."""
-import hashlib
-import hmac
-import json
 from datetime import date
 from typing import Literal
 
-from flask import current_app, jsonify, render_template, request, url_for
+from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
@@ -49,21 +46,6 @@ class QuoteActionInput(BaseModel):
     revision: str = Field('', max_length=1024)
 
 
-def quote_revision(quote, user_id):
-    """Sign the exact persisted snapshot, including line order, without sending it back."""
-    from itsdangerous import Signer
-    snapshot = [user_id, quote.id, quote.status, quote.date.isoformat(),
-                quote.valid_until.isoformat(), quote.customer_id, quote.currency, quote.notes, quote.items]
-    serialized = json.dumps(snapshot, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-    digest = hashlib.sha256(serialized.encode('utf-8')).hexdigest()
-    return Signer(current_app.secret_key, salt='sales-quote-v2', digest_method=hashlib.sha256).sign(digest).decode('ascii')
-
-
-def _require_quote_revision(quote, supplied):
-    if not hmac.compare_digest(quote_revision(quote, current_user.id).encode('ascii'), supplied.encode('utf-8')):
-        raise ValueError('报价版本无效或已被他人更新，请刷新核对后再试')
-
-
 # no-test:reason=注册函数由销售报价和退货组件的真实 HTTP 请求覆盖
 def register_sales_quote_routes(app):
     @app.route('/sales/quotes')
@@ -85,6 +67,7 @@ def register_sales_quote_routes(app):
     @login_required
     def sales_quote_detail(id=None):
         from app import get_active_warehouses, get_default_warehouse
+        from itsdangerous import URLSafeSerializer
 
         quote = db.get_or_404(SalesQuotation, id) if id else None
         can_manage = current_user.role in ('admin', 'warehouse', 'sales')
@@ -93,7 +76,9 @@ def register_sales_quote_routes(app):
         can_write = can_manage and (not quote or quote.status == 'draft')
         show_price = True
         edit = can_write
-        revision = quote_revision(quote, current_user.id) if quote and can_write else ''
+        revision = URLSafeSerializer(app.secret_key, salt='sales-quote').dumps(
+            [current_user.id, quote.id, quote.items, quote.date.isoformat(), quote.valid_until.isoformat(),
+             quote.customer_id, quote.currency, quote.notes]) if quote and can_write else ''
         return render_template('sales_quote.html', quote=quote, today=date.today(), can_edit=edit,
                                revision=revision, show_price=show_price, warehouses=get_active_warehouses(),
                                default_warehouse=get_default_warehouse(),
@@ -108,6 +93,7 @@ def register_sales_quote_routes(app):
     def save_sales_quote(id=None):
         from pydantic import ValidationError
         from app import _acquire_order_write_lock, generate_order_no, material_selectable_filter
+        from itsdangerous import BadSignature, URLSafeSerializer
 
         try:
             payload = QuoteInput.model_validate(request.get_json(silent=True))
@@ -118,7 +104,13 @@ def register_sales_quote_routes(app):
                 quote, ok = _acquire_order_write_lock(SalesQuotation, id, 'draft')
                 if not ok:
                     return jsonify(status='error', msg='报价状态已改变，请刷新页面'), 409
-                _require_quote_revision(quote, payload.revision)
+                try:
+                    prior = URLSafeSerializer(app.secret_key, salt='sales-quote').loads(payload.revision)
+                except BadSignature:
+                    raise ValueError('报价版本无效，请刷新页面') from None
+                if prior != [current_user.id, quote.id, quote.items, quote.date.isoformat(), quote.valid_until.isoformat(),
+                             quote.customer_id, quote.currency, quote.notes]:
+                    raise ValueError('报价已被他人更新，请刷新核对')
             else:
                 quote = SalesQuotation(quote_no=generate_order_no('SQ'), operator_id=current_user.id)
             if not db.session.get(Customer, payload.customer_id):
@@ -130,9 +122,6 @@ def register_sales_quote_routes(app):
             quote.customer_id = payload.customer_id
             quote.date, quote.valid_until = payload.date, payload.valid_until
             quote.currency, quote.notes = payload.currency, payload.notes.strip()
-            from services.device_quantities import check_device_quantity
-            for line in payload.items:
-                check_device_quantity(materials[line.code.strip()], line.quantity)
             quote.items = [dict(material_id=materials[line.code.strip()].id, code=line.code.strip(),
                                 name=materials[line.code.strip()].name, quantity=line.quantity, price=line.price,
                                 tax_rate=line.tax_rate, amount=round_money_product(line.quantity, line.price))
@@ -184,7 +173,14 @@ def register_sales_quote_routes(app):
             if payload.action == 'confirm':
                 if quote.status != 'draft':
                     raise ValueError('只有草稿报价可以确认')
-                _require_quote_revision(quote, payload.revision)
+                from itsdangerous import BadSignature, URLSafeSerializer
+                try:
+                    prior = URLSafeSerializer(app.secret_key, salt='sales-quote').loads(payload.revision)
+                except BadSignature:
+                    raise ValueError('报价版本无效，请刷新页面') from None
+                if prior != [current_user.id, quote.id, quote.items, quote.date.isoformat(), quote.valid_until.isoformat(),
+                             quote.customer_id, quote.currency, quote.notes]:
+                    raise ValueError('报价已被他人更新，请刷新核对')
                 quote.status = 'confirmed'
                 return _commit_quote(quote, '确认销售报价')
             if quote.status != 'confirmed':

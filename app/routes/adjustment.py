@@ -511,12 +511,6 @@ def register_adjustment_routes(app):
                     if (material.status or 'active') == 'inactive' and material.id not in existing_material_ids:
                         db.session.rollback()
                         return api_error(f'物料 {material.code} 已停用，不能新增到调整单')
-                    from services.device_quantities import check_device_quantity
-                    try:
-                        check_device_quantity(material, item_data.get('quantity', 0))
-                    except ValueError as error:
-                        db.session.rollback()
-                        return api_error(f'{material.code}：{error}')
                     try:
                         quantity = round_to_2_decimals(item_data.get('quantity', 0))
                     except (TypeError, ValueError):
@@ -1013,10 +1007,6 @@ def register_adjustment_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
-            problem = import_quantity_error(ws, col_map, '调整单')
-            if problem:
-                return jsonify(status='error', msg=problem), 400
             required = {'adjustment_type', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（调整类型、物料编码、数量）。检测到的表头：{", ".join(header_row)}')

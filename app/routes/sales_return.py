@@ -2,8 +2,6 @@
 from datetime import date
 from uuid import uuid4
 
-from services.device_quantities import check_device_quantity
-
 from flask import abort, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,7 +76,7 @@ def register_sales_return_routes(app):
             shipments = shipments.filter(db.or_(OutOrder.source_sales_order_id == sales_id, OutOrder.id.in_(match)))
         if shipment_id:
             shipment = shipments.filter_by(id=shipment_id).first_or_404()
-            returned = returned_by_shipment(shipment.id, exclude_return_id=order.id if order else None, reserve_devices=True)
+            returned = returned_by_shipment(shipment.id)
             blockers = unassigned_shipment_returns(shipment)
             rows = []
             for row in shipment.items:
@@ -178,13 +176,11 @@ def register_sales_return_routes(app):
                 customer_ids.add(sales_return_customer(row, sales_line))
                 sales_orders.add(sales_line.sales_order if sales_line else None)
                 contracts.add((contract_id, contract_no, project))
-                check_device_quantity(row.material, item.quantity,
-                                      serialized=bool(row.sales_equipment_id or row.box_no))
                 quantity = normalize_stock_quantity(item.quantity)
                 if quantity <= 0 or abs(item.quantity - quantity) > 1e-6:
                     raise ValueError('退货数量必须大于零且最多保留两位小数')
                 detail = InOrderItem(in_order=order, material_id=row.material_id, quantity=quantity,
-                                     price=price, amount=round_money_product(quantity, price), box_no=row.box_no,
+                                     price=price, amount=round_money_product(quantity, price),
                                      contract_id=contract_id, contract_no=contract_no, project_name=project,
                                      source_sales_order_item_id=sales_line.id if sales_line else None)
                 db.session.add(detail)

@@ -97,7 +97,7 @@
           {% set wo = row.order %}
           {% set prog = row.progress %}
           <tr>
-            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" class="fw-semibold" target="_blank" rel="noopener">{{ wo.work_order_no }}</a>{% set terms = document_terms(wo) %}<small class="d-block text-muted">{{ terms[0] }} · {{ terms[1] }}</small></td>
+            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" class="fw-semibold" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
             <td class="small">
               {{ source_labels.get(wo.source_type or 'manual', wo.source_type or '') }}
               {% if wo.source_sales_order %}

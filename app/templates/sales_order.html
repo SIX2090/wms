@@ -23,7 +23,7 @@
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
             {% if current_user.role in ['admin', 'warehouse', 'purchase', 'sales'] %}
-            <a href="/sales/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新建销售订单</a>
+            <a href="/sales/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增销售单</a>
             <form id="importForm" action="/sales/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="importFile" name="file" accept=".xlsx" onchange="submitImportForm()">
@@ -40,24 +40,24 @@
             <div class="fs-5 fw-semibold">{{ summary.pending_count + summary.partial_count }}</div>
         </div>
     </div>
-    {% if price_dimension_enabled %}<div class="col-md-3">
+    <div class="col-md-3">
         <div class="border rounded p-2 bg-light">
             <div class="small text-muted">待发货金额</div>
             <div class="fs-5 fw-semibold">{{ summary.pending_amount_label|default('¥0.00') }}</div>
         </div>
-    </div>{% endif %}
+    </div>
     <div class="col-md-3">
         <div class="border rounded p-2 {% if summary.overdue_count > 0 %}border-danger bg-danger-subtle{% else %}bg-light{% endif %}">
             <div class="small text-muted">逾期未发货</div>
             <div class="fs-5 fw-semibold {% if summary.overdue_count > 0 %}text-danger{% endif %}">{{ summary.overdue_count }}</div>
         </div>
     </div>
-    {% if price_dimension_enabled %}<div class="col-md-3">
+    <div class="col-md-3">
         <div class="border rounded p-2 bg-light">
             <div class="small text-muted">本月销售金额</div>
             <div class="fs-5 fw-semibold">{{ summary.month_amount_label|default('¥0.00') }}</div>
         </div>
-    </div>{% endif %}
+    </div>
 </div>
 
 <div class="card mb-3">
@@ -72,7 +72,7 @@
                     <option value="" {% if not filters.status %}selected{% endif %}>全部状态</option>
                     <option value="draft" {% if filters.status == 'draft' %}selected{% endif %}>草稿</option>
                     <option value="confirmed" {% if filters.status == 'confirmed' %}selected{% endif %}>已确认</option>
-                    <option value="closed" {% if filters.status == 'closed' %}selected{% endif %}>已结案</option>
+                    <option value="closed" {% if filters.status == 'closed' %}selected{% endif %}>已完成</option>
                     <option value="cancelled" {% if filters.status == 'cancelled' %}selected{% endif %}>已取消</option>
                 </select>
             </div>
@@ -151,11 +151,11 @@
                         <th>合同编号</th>
                         <th>工程名称</th>
                         <th data-sortable="delivery_date" class="sortable-header">交货日期 {% if sort_by=='delivery_date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        {% if price_dimension_enabled %}<th class="text-end">未税金额</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end">税额</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end">含税金额</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end">已发货</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end">待发货</th>{% endif %}
+                        <th class="text-end">未税金额</th>
+                        <th class="text-end">税额</th>
+                        <th class="text-end">含税金额</th>
+                        <th class="text-end">已发货</th>
+                        <th class="text-end">待发货</th>
                         <th>发货状态</th>
                         <th data-sortable="status" class="sortable-header">订单状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                         <th width="90">操作</th>
@@ -180,11 +180,11 @@
                             {% endif %}
                         </td>
                         {% set currency_prefix = '¥' if order.currency == 'CNY' else ((order.currency or '币别待核') ~ ' ') %}
-                        {% if price_dimension_enabled %}<td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.untaxed_amount or 0) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.tax_amount or 0) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.shipped_amount or 0) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end {% if (order.remaining_amount or 0) > 0 %}text-warning fw-semibold{% endif %}">{{ currency_prefix }}{{ "%.2f"|format(order.remaining_amount or 0) }}</td>{% endif %}
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.untaxed_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.tax_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.total_amount or 0) }}</td>
+                        <td class="text-end">{{ currency_prefix }}{{ "%.2f"|format(order.shipped_amount or 0) }}</td>
+                        <td class="text-end {% if (order.remaining_amount or 0) > 0 %}text-warning fw-semibold{% endif %}">{{ currency_prefix }}{{ "%.2f"|format(order.remaining_amount or 0) }}</td>
                         <td>
                             {{ list_macros.shipment_badge(order.shipment_status) }}
                         </td>

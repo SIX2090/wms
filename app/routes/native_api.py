@@ -1681,12 +1681,6 @@ def register_native_api_routes(app):
                     else (warehouse_stock_map.get(material.id) or 0)
                 )
                 system_stock = round_to_2_decimals(default_book)
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, line.get('actual_stock'))
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_json_error(f'{material.code} {material.name}：{error}', 400)
                 actual_stock = round_to_2_decimals(parse_float_value(line.get('actual_stock'), 0))
                 db.session.add(InventoryCheckScanItem(
                     check_scan_id=check.id,
@@ -3781,8 +3775,6 @@ def register_native_api_routes(app):
             db.func.coalesce(db.func.sum(OpeningStock.quantity), 0)
         ).scalar()
 
-        from app import price_dimension_enabled
-        prices_visible = price_dimension_enabled()
         query = opening_stock_lines_query(warehouse.id, keyword)
         page_data = _mobile_paginate(query, page, page_size)
         actor = current_user if current_user.is_authenticated else get_bearer_user()
@@ -3798,8 +3790,8 @@ def register_native_api_routes(app):
                     'warehouse_name': o.warehouse.name if o.warehouse else '',
                     'date': o.date.isoformat() if o.date else '',
                     'quantity': normalize_stock_quantity(o.quantity or 0),
-                    **({'price': round_to_2_decimals(o.price or 0),
-                        'amount': round_to_2_decimals(o.amount or 0)} if prices_visible else {}),
+                    'price': round_to_2_decimals(o.price or 0),
+                    'amount': round_to_2_decimals(o.amount or 0),
                     'remark': o.remark or '',
                     'revision': opening_line_revision(o, actor.id),
                 }
@@ -3882,20 +3874,13 @@ def register_native_api_routes(app):
                 raw_quantity_for_compare = quantity
                 if quantity is None:
                     return api_json_error(f'数量 [{raw_qty}] 无效，必须是大于等于 0 的数字', 400)
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, raw_qty)
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_json_error(f'{material.code} {material.name}：{error}', 400)
                 quantity = normalize_stock_quantity(quantity)
             else:
                 quantity = normalize_stock_quantity(opening.quantity or 0)
                 raw_quantity_for_compare = quantity
 
             # 单价：缺省保留原值，允许 0
-            from app import price_dimension_enabled
-            if 'price' in payload and price_dimension_enabled():
+            if 'price' in payload:
                 raw_price = payload.get('price')
                 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
                     price = round_to_2_decimals(opening.price or 0)
@@ -4015,12 +4000,6 @@ def register_native_api_routes(app):
                 quantity = parse_float_value(raw_qty, None)
                 if quantity is None:
                     raise ValueError(f'第 {index} 行期初数量必须是大于等于 0 的有限数字')
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, raw_qty)
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_json_error(f'{material.code} {material.name}：{error}', 400)
                 quantity = normalize_stock_quantity(quantity)
                 raw_price = line.get('price')
                 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
@@ -4535,12 +4514,6 @@ def register_native_api_routes(app):
             return api_json_error('启用库位管理后，出库草稿必须填写仓库/库位', 400)
 
         try:
-            from services.device_quantities import check_device_quantity
-            try:
-                check_device_quantity(material, quantity)
-            except ValueError as error:
-                db.session.rollback()
-                return api_json_error(f'{material.code} {material.name}：{error}', 400)
             qty = round_to_2_decimals(quantity)
             price = round_to_2_decimals(material.price or 0)
             order = OutOrder(

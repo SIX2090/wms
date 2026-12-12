@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from '_contract_display.html' import order_contract_fields %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set can_manage_purchase_order = current_user.role in ['admin', 'purchase'] %}
@@ -55,14 +54,12 @@
             <div class="fs-5 fw-semibold {% if summary.overdue_count > 0 %}text-danger{% endif %}">{{ summary.overdue_count }}</div>
         </div>
     </div>
-{% if price_dimension_enabled %}
     <div class="col-md-3">
         <div class="border rounded p-2 bg-light">
             <div class="small text-muted">待入库金额</div>
             <div class="fs-5 fw-semibold">¥{{ "%.2f"|format(summary.pending_amount + summary.partial_amount) }}</div>
         </div>
     </div>
-{% endif %}
 </div>
 
 <div class="card mb-3">
@@ -143,7 +140,7 @@
                         <th class="text-end">待入库</th>
                         <th class="text-end">未下推</th>
                         <th>执行状态</th>
-                        {% if price_dimension_enabled %}<th data-sortable="total_amount" class="sortable-header">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
+                        <th data-sortable="total_amount" class="sortable-header">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                         <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                         <th width="90">操作</th>
                     </tr>
@@ -161,8 +158,8 @@
                             <a href="{{ url_for('purchase_request_detail', id=order.purchase_request.id) }}" target="_blank" rel="noopener">{{ order.purchase_request.request_no }}</a>
                             {% else %}-{% endif %}
                         </td>
-                        <td>{{ order_contract_fields(order, 0) }}</td>
-                        <td>{{ order_contract_fields(order, 1) }}</td>
+                        <td>{{ order.contract_no or '-' }}</td>
+                        <td>{{ order.project_name or '-' }}</td>
                         {% set stats = qty_stats.get(order.id, {}) %}
                         {% set effective_date = stats.get('effective_date', order.expected_date) %}
                         <td>
@@ -189,7 +186,7 @@
                             <span class="badge bg-light text-dark border">未下推</span>
                             {% endif %}
                         </td>
-                        {% if price_dimension_enabled %}<td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                        <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
                         <td>
                             {% if order.status == 'completed' %}
                             <span class="badge bg-success">{{ status_label(order.status) }}</span>

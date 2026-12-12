@@ -120,7 +120,7 @@
                             <th>联系电话</th>
                             <th data-sortable="deadline" class="sortable-header">交货期限 {% if sort_by=='deadline' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                             <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            {% if price_dimension_enabled %}<th data-sortable="total_amount" class="sortable-header">总金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
+                            <th data-sortable="total_amount" class="sortable-header">总金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                             <th>操作人</th>
                             <th>操作</th>
                         </tr>
@@ -147,7 +147,7 @@
                                 <span class="badge bg-danger">已取消</span>
                                 {% endif %}
                             </td>
-                            {% if price_dimension_enabled %}<td class="text-end">¥{{ '%.2f'|format(order.total_amount or 0) }}</td>{% endif %}
+                            <td class="text-end">¥{{ '%.2f'|format(order.total_amount or 0) }}</td>
                             <td>{{ order.operator.username if order.operator else '' }}</td>
                             <td>
                                 <a href="{{ filtered_detail_url('subcontract_detail', id=order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
@@ -237,7 +237,7 @@
 // （已移除 DataTable 初始化：项目未引入 DataTables 库；表头排序统一由 app.js 的 setupSortableHeaders() 绑定）
 
 // 全选/取消全选
-document.getElementById('selectAll')?.addEventListener('click', function() {
+document.getElementById('selectAll').addEventListener('click', function() {
     var checkboxes = document.querySelectorAll('.itemCheck');
     checkboxes.forEach(function(checkbox) {
         checkbox.checked = document.getElementById('selectAll').checked;
@@ -294,7 +294,7 @@ batchDeleteBtn.addEventListener('click', function() {
 }
 
 // 新增委外加工单
-document.getElementById('submitAdd')?.addEventListener('click', function() {
+document.getElementById('submitAdd').addEventListener('click', function() {
     var btn = this;
     var form = document.getElementById('addForm');
     var formData = new FormData(form);

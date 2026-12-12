@@ -7,29 +7,13 @@
     let prior = '';
     let requestKey;
 
-    const boxFilter = form.querySelector('[data-box-filter]');
-    boxFilter?.addEventListener('input', () => {
-        const query = boxFilter.value.trim().toLowerCase();
-        form.querySelectorAll('[data-return-box]').forEach(row => {
-            row.hidden = !row.dataset.returnBox.toLowerCase().includes(query);
-        });
-    });
-
     form.addEventListener('submit', async function (event) {
         event.preventDefault();
         if (saving) return;
-        const fields = new FormData(form);
-        const data = {
-            order_id: fields.get('order_id') ? Number(fields.get('order_id')) : null,
-            shipment_id: Number(fields.get('shipment_id')),
-            revision: fields.get('revision') || '',
-            date: fields.get('date'),
-            warehouse_id: Number(fields.get('warehouse_id')),
-            location: fields.get('location') || '',
-            remark: fields.get('remark') || '',
-        };
+        const data = Object.fromEntries(new FormData(form));
+        data.order_id = data.order_id ? Number(data.order_id) : null;
         data.items = Array.from(form.querySelectorAll('[data-source-id]:enabled'))
-            .filter(input => input.type === 'checkbox' ? input.checked : input.value !== '')
+            .filter(input => input.value !== '')
             .map(input => ({source_id: Number(input.dataset.sourceId), quantity: Number(input.value)}));
         if (!data.items.length) {
             status.textContent = '请填写至少一项退货数量';

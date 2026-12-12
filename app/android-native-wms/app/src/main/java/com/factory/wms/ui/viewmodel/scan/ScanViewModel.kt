@@ -750,10 +750,6 @@ class ScanViewModel(
             if (_uiState.value.locationEnabled == false) null else _uiState.value.selectedLocation.ifBlank { null }) else detail
         val current = _uiState.value.scanLines.toMutableList()
         val existingIndex = current.indexOfFirst { it.material_code == line.material_code && it.location_code.orEmpty() == line.location_code.orEmpty() }
-        if ((line.material_unit ?: current.getOrNull(existingIndex)?.material_unit)?.trim() == "台" && line.quantity % 1.0 != 0.0) {
-            _uiState.value = _uiState.value.copy(error = "设备数量必须为整台，请输入整数。")
-            return false
-        }
         if (existingIndex >= 0) {
             val existing = current[existingIndex]
             current[existingIndex] = existing.copy(quantity = existing.quantity + line.quantity)
@@ -900,10 +896,6 @@ class ScanViewModel(
         val index = matches.singleOrNull()
         if (index == null || current[index].quantity != expected.quantity) {
             _uiState.value = _uiState.value.copy(error = "清单已变化，请取消后重新打开修改数量")
-            return false
-        }
-        if (current[index].material_unit?.trim() == "台" && quantity % 1.0 != 0.0) {
-            _uiState.value = _uiState.value.copy(error = "设备数量必须为整台，请输入整数。")
             return false
         }
         current[index] = current[index].copy(quantity = quantity)

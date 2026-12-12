@@ -268,8 +268,6 @@ def _build_filtered_work_orders(args):
                     Material.code.like(like_pat),
                     Material.name.like(like_pat),
                     SalesOrder.order_no.like(like_pat),
-                    SalesOrder.contract_no.like(like_pat),
-                    SalesOrder.project_name.like(like_pat),
                 )
             )
         )
@@ -348,12 +346,11 @@ def register_work_order_routes(app):
         wb = Workbook()
         ws = wb.active
         ws.title = '生产工单'
-        from services.document_contracts import document_terms
         ws.append([
             '工单号', '来源类型', '来源销售订单', '母工单号', '物料编码', '物料名称', '规格型号',
             '单位', 'BOM编号', '计划数量', '已完工数量', '待完工数量', '完工率(%)',
             '发料齐套率(%)', '发料仓库', '入库仓库', '生产部门',
-            '计划开工日期', '计划完工日期', '是否逾期', '状态', '备注', '合同编号', '工程名称',
+            '计划开工日期', '计划完工日期', '是否逾期', '状态', '备注',
         ])
         for row in rows:
             wo = row['order']
@@ -382,7 +379,7 @@ def register_work_order_routes(app):
                 wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '',
                 '是' if prog['is_overdue'] else '否',
                 work_order_status_label(wo.status),
-                _excel_safe_text(wo.remark or ''), *map(_excel_safe_text, document_terms(wo)),
+                _excel_safe_text(wo.remark or ''),
             ])
         buf = io.BytesIO()
         wb.save(buf)
@@ -472,12 +469,6 @@ def register_work_order_routes(app):
 
         try:
             wo_no = generate_order_no('WO')
-            from services.device_quantities import check_device_quantity
-            try:
-                check_device_quantity(material, req.planned_quantity)
-            except ValueError as error:
-                db.session.rollback()
-                return api_error(str(error), 400)
             wo = WorkOrder(
                 work_order_no=wo_no,
                 source_type='parent_wo' if parent_wo else 'manual',
@@ -809,8 +800,6 @@ def register_work_order_routes(app):
         if fg and fg.spec:
             fg_label = f'{fg_label}（{fg.spec}）'
 
-        from services.document_contracts import document_terms
-        terms = document_terms(wo)
         return _render_generic_document_print({
             'title': '生产工单 / 领料对照单',
             'subtitle': 'MANUFACTURING WORK ORDER',
@@ -822,7 +811,6 @@ def register_work_order_routes(app):
             'status': wo.status,
             'status_label': work_order_status_label(wo.status),
             'info': [
-                ('合同编号', terms[0]), ('工程名称', terms[1]),
                 ('生产成品', fg_label),
                 ('计划/已完/待完', f'{progress["planned_quantity"]:g} / {progress["completed_quantity"]:g} / {progress["remaining_quantity"]:g} {fg_unit}'.strip()),
                 ('来源', source_text),
@@ -1109,12 +1097,6 @@ def register_work_order_routes(app):
             'receipt_warehouse_id': wo.receipt_warehouse_id,
         }
         wo.bom_id = req.bom_id
-        from services.device_quantities import check_device_quantity
-        try:
-            check_device_quantity(wo.material, req.planned_quantity)
-        except ValueError as error:
-            db.session.rollback()
-            return api_error(str(error), 400)
         wo.planned_quantity = round(float(req.planned_quantity), 4)
         wo.issue_warehouse_id = issue_wh.id
         wo.receipt_warehouse_id = receipt_wh.id
@@ -1949,12 +1931,6 @@ def register_work_order_routes(app):
 
         remaining = work_order_finished_receipt_remaining(wo)
         qty = req_payload.quantity
-        from services.device_quantities import check_device_quantity
-        try:
-            check_device_quantity(wo.material, remaining if qty is None else qty)
-        except ValueError as error:
-            db.session.rollback()
-            return api_error(str(error), 400)
         if qty is None:
             qty = float(Decimal(str(remaining)).quantize(Decimal('0.01'), rounding=ROUND_DOWN))
             if qty <= 0:
@@ -1976,13 +1952,6 @@ def register_work_order_routes(app):
         except ValueError:
             amount = round_to_2_decimals(qty * price)
 
-        sales_line = wo.source_sales_order_item
-        sales_order = sales_line.sales_order if sales_line else None
-        contract_fields = {}
-        if sales_line and sales_order and sales_line.material_id == wo.material_id:
-            source = sales_line if sales_line.contract_id or sales_line.contract_no else sales_order
-            contract_fields = dict(contract_id=source.contract_id, contract_no=source.contract_no,
-                                   project_name=source.project_name)
         try:
             order_no = generate_order_no('PI')
             in_order = InOrder(
@@ -1993,8 +1962,6 @@ def register_work_order_routes(app):
                 location='',
                 source_work_order_id=wo.id,
                 work_order_in_kind='finished_goods',
-                customer_id=sales_order.customer_id if contract_fields else None,
-                **contract_fields,
                 purpose=f'工单完工入库 {wo.work_order_no}',
                 remark=((req_payload.remark or '').strip() or f'来源生产工单 {wo.work_order_no}')[:200],
                 status='pending',
@@ -2010,7 +1977,6 @@ def register_work_order_routes(app):
                 price=price,
                 amount=amount,
                 remark=f'工单 {wo.work_order_no} 完工入库',
-                **contract_fields,
             ))
             log_operation('工单下推完工入库', f'工单 {wo.work_order_no} 生成产品入库草稿 {order_no}（×{qty}）', 'in_order', in_order.id)
             log_audit(

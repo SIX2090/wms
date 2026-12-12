@@ -329,11 +329,11 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ document_terms(order)[0] }}</span>
+                    <span class="info-value">{{ order.contract_no or '-' }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ document_terms(order)[1] }}</span>
+                    <span class="info-value">{{ order.project_name or '-' }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">仓库</span>
@@ -485,7 +485,7 @@
                         {% if editable_pending %}
                         <th width="40" data-col="chk" data-column-key="chk"><input type="checkbox" id="selectAll"></th>
                         {% endif %}
-                         {% if order.business_type in ('产品入库', '销售退货入库') %}<th class="resizable-th" data-col="colBoxNo" data-column-key="colBoxNo">{{ '原退箱体编号' if order.business_type == '销售退货入库' else '箱体编号' }}</th>{% endif %}
+                        {% if order.business_type == '产品入库' %}<th class="resizable-th" data-col="colBoxNo" data-column-key="colBoxNo">箱体编号</th>{% endif %}
                         <th class="resizable-th" data-col="colCode" data-column-key="colCode">物料编码</th>
                         <th class="resizable-th" data-col="colBrand" data-column-key="colBrand">品牌</th>
                         <th class="resizable-th" data-col="colName" data-column-key="colName">物料名称</th>
@@ -506,8 +506,8 @@
                         <th class="resizable-th" data-col="colSourceStatus" data-column-key="colSourceStatus">来源状态</th>
                         {% endif %}
                         {% if order.business_type == '销售退货入库' %}<th data-col="colSourceSales" data-column-key="colSourceSales">原销售订单</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colPrice" data-column-key="colPrice">单价</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colAmount" data-column-key="colAmount">金额</th>{% endif %}
+                        <th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colPrice" data-column-key="colPrice">单价</th>
+                        <th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colAmount" data-column-key="colAmount">金额</th>
                         <th class="resizable-th" data-col="colRemark" data-column-key="colRemark">备注</th>
                         <th class="text-center" width="80" data-col="label" data-column-key="label">标签</th>
                     </tr>
@@ -522,7 +522,7 @@
                         {% if editable_pending %}
                         <td data-column-key="chk"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>
                         {% endif %}
-                        {% if order.business_type in ('产品入库', '销售退货入库') %}<td class="{% if editable_pending and order.business_type == '产品入库' %}editable-cell{% endif %}" data-column-key="colBoxNo" data-field="box_no" data-value="{{ item.box_no or '' }}">{{ item.box_no or '' }}</td>{% endif %}
+                        {% if order.business_type == '产品入库' %}<td class="{% if editable_pending %}editable-cell{% endif %}" data-column-key="colBoxNo" data-field="box_no" data-value="{{ item.box_no or '' }}">{{ item.box_no or '' }}</td>{% endif %}
                         <td class="fw-medium" data-column-key="colCode">{{ item.material.code }}</td>
                         <td data-column-key="colBrand">{{ item.material.brand or '-' }}</td>
                         <td data-column-key="colName">{{ item.material.name }}</td>
@@ -530,8 +530,8 @@
                         {% if order.business_type == '其他入库' %}
                         <td class="text-center" data-column-key="colCustomerSupplied">{% if item.is_customer_supplied %}<span class="badge bg-info text-dark">客供</span>{% else %}<span class="text-muted">否</span>{% endif %}</td>
                         {% endif %}
-                        <td data-column-key="colContractNo">{{ line_terms(item, order)[1] or '待核对' }}</td>
-                        <td data-column-key="colProjectName">{{ line_terms(item, order)[2] or '待核对' }}</td>
+                        <td data-column-key="colContractNo">{{ item.contract_no or order.contract_no or '-' }}</td>
+                        <td data-column-key="colProjectName">{{ item.project_name or order.project_name or '-' }}</td>
                         <td class="text-center" data-column-key="colUnit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td class="text-end" data-column-key="colStock">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if warehouse_stock is not none else '-' }}</td>
                         <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="colBatchNo">{{ item.batch_no or '-' }}</td>
@@ -567,8 +567,8 @@
                         {% if order.business_type == '销售退货入库' %}
                         <td data-column-key="colSourceSales">{% set sales_source = item.source_sales_order_item.sales_order if item.source_sales_order_item else None %}{% if sales_source %}<a href="{{ url_for('sales_order_detail', id=sales_source.id) }}" target="_blank" rel="noopener">{{ sales_source.order_no }}</a>{% else %}<span class="text-muted">手工录入</span>{% endif %}</td>
                         {% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end{% if editable_pending and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colPrice" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount">¥{{ "%.2f"|format(item.amount) }}</td>{% endif %}
+                        <td class="text-end{% if editable_pending and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colPrice" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>
+                        <td class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount">¥{{ "%.2f"|format(item.amount) }}</td>
                         {% if editable_pending %}
                         <td class="editable-cell" data-column-key="colRemark" data-field="remark" data-value="{{ item.remark or '' }}">{{ item.remark or '' }}</td>
                         {% else %}
@@ -614,8 +614,8 @@
                         <td data-column-key="colSourceStatus"></td>
                         {% endif %}
                         {% if order.business_type == '销售退货入库' %}<td data-column-key="colSourceSales"></td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="{% if not price_dimension_enabled %}d-none{% endif %}" data-column-key="colPrice"></td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount" data-total="amount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>{% endif %}
+                        <td class="{% if not price_dimension_enabled %}d-none{% endif %}" data-column-key="colPrice"></td>
+                        <td class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount" data-total="amount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>
                         <td data-column-key="colRemark"></td>
                         <td data-column-key="label"></td>
                     </tr>
@@ -1223,8 +1223,8 @@ function addInlineMaterialRow(beforeRow) {
         <td data-column-key="colSourceStatus" class="text-muted">-</td>
         {% endif %}
         {% if order.business_type == '销售退货入库' %}<td data-column-key="colSourceSales"><span class="text-muted">手工录入</span></td>{% endif %}
-        {% if price_dimension_enabled %}<td data-column-key="colPrice"><input class="form-control material-price-field text-end" type="number" step="0.01" min="0"></td>{% endif %}
-        {% if price_dimension_enabled %}<td data-column-key="colAmount"><input class="form-control material-amount-field text-end fw-bold text-danger" readonly></td>{% endif %}
+        <td data-column-key="colPrice"><input class="form-control material-price-field text-end" type="number" step="0.01" min="0"></td>
+        <td data-column-key="colAmount"><input class="form-control material-amount-field text-end fw-bold text-danger" readonly></td>
         <td data-column-key="colRemark"><input class="form-control material-remark-field" type="text" maxlength="500"></td>
         <td data-column-key="label" class="text-center text-muted">-</td>
     `;

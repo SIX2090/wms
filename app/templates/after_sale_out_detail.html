@@ -4,8 +4,7 @@
 {% import '_list_macros.html' as ui %}
 {% set can_manage_after_sale = current_user.role in ['admin', 'warehouse'] %}
 
-{% set doc_label = '售后补发单' if return_boxes|default({}) else '售后出库单' %}
-{% block title %}{{ doc_label }}详情{% endblock %}
+{% block title %}售后出库单详情{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_manage_after_sale %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
@@ -19,12 +18,12 @@
 {% block content %}
 {% if push_source %}
 <div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <span><i class="bi bi-diagram-3"></i> 来源入库单：{{ push_source.source_document_no }}（关联原单）</span>
+    <span><i class="bi bi-diagram-3"></i> 来源入库单：{{ push_source.source_document_no }}（下推生成草稿）</span>
     <a class="btn btn-sm btn-outline-primary" href="{{ url_for('in_order_detail', id=push_source.source_document_id) }}" target="_blank" rel="noopener">查看来源单</a>
 </div>
 {% endif %}
 <div class="page-header d-flex justify-content-between align-items-center">
-    <h2><i class="bi bi-box-arrow-up"></i> {{ doc_label }}详情</h2>
+    <h2><i class="bi bi-box-arrow-up"></i> 售后出库单详情</h2>
     <div>
         <a data-wms-back href="{{ filtered_list_return('/after_sale_out') }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
@@ -66,8 +65,6 @@
                 <p><strong>出库日期：</strong>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</p>
             </div>
             <div class="col-md-3">
-                {% set terms = document_terms(order) %}
-                <p>合同编号 {{ terms[0] }}　工程名称 {{ terms[1] }}</p>
                 <p><strong>客户名称：</strong>{{ order.customer or '-' }}</p>
             </div>
             <div class="col-md-3">
@@ -121,14 +118,14 @@
                         <tr>
                             <th data-column-key="row_no">序号</th>
                             <th data-column-key="material_code">物料编码</th>
-                            {% if return_boxes|default({}) %}<th data-column-key="return_box_no">原退箱体编号</th><th data-column-key="replacement_box_no">实际补发箱号</th>{% else %}<th data-column-key="brand">品牌</th>{% endif %}
+                            <th data-column-key="brand">品牌</th>
                             <th data-column-key="material_name">物料名称</th>
                             <th data-column-key="spec">规格</th>
                             <th data-column-key="unit">单位</th>
                             <th data-column-key="stock" class="text-end">当前库存</th>
                             <th data-column-key="quantity">数量</th>
-                            {% if price_dimension_enabled %}<th data-column-key="price">单价</th>{% endif %}
-                            {% if price_dimension_enabled %}<th data-column-key="amount">金额</th>{% endif %}
+                            <th data-column-key="price">单价</th>
+                            <th data-column-key="amount">金额</th>
                             <th data-column-key="remark">备注</th>
                         </tr>
                     </thead>
@@ -137,14 +134,14 @@
                         <tr>
                             <td data-column-key="row_no">{{ loop.index }}</td>
                             <td data-column-key="material_code">{{ item.material.code if item.material else '-' }}</td>
-                            {% if return_boxes|default({}) %}<td data-column-key="return_box_no">{{ return_boxes.get(item.id) or '待核对' }}</td><td data-column-key="replacement_box_no">{{ item.replacement_box_no or '待核对' }}</td>{% else %}<td data-column-key="brand">{{ item.material.brand if item.material and item.material.brand else '-' }}</td>{% endif %}
+                            <td data-column-key="brand">{{ item.material.brand if item.material and item.material.brand else '-' }}</td>
                             <td data-column-key="material_name">{{ item.material.name if item.material else '-' }}</td>
                             <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                             <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
                             <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if item.material and warehouse_stock is not none else '-' }}</td>
                             <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>
-                            {% if price_dimension_enabled %}<td data-column-key="price">¥{{ "%.2f"|format(item.price or 0) }}</td>{% endif %}
-                            {% if price_dimension_enabled %}<td data-column-key="amount">¥{{ "%.2f"|format(item.amount or 0) }}</td>{% endif %}
+                            <td data-column-key="price">¥{{ "%.2f"|format(item.price or 0) }}</td>
+                            <td data-column-key="amount">¥{{ "%.2f"|format(item.amount or 0) }}</td>
                             <td data-column-key="remark">{{ item.remark or '' }}</td>
                         </tr>
                         {% else %}
@@ -155,14 +152,14 @@
                         <tr class="total-row">
                             <td data-column-key="row_no"><strong>合计：</strong></td>
                             <td data-column-key="material_code"></td>
-                            {% if return_boxes|default({}) %}<td data-column-key="return_box_no"></td><td data-column-key="replacement_box_no"></td>{% else %}<td data-column-key="brand"></td>{% endif %}
+                            <td data-column-key="brand"></td>
                             <td data-column-key="material_name"></td>
                             <td data-column-key="spec"></td>
                             <td data-column-key="unit"></td>
                             <td data-column-key="stock"></td>
                             <td data-column-key="quantity">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
-                            {% if price_dimension_enabled %}<td data-column-key="price"></td>{% endif %}
-                            {% if price_dimension_enabled %}<td data-column-key="amount"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>{% endif %}
+                            <td data-column-key="price"></td>
+                            <td data-column-key="amount"><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
                             <td data-column-key="remark"></td>
                         </tr>
                     </tfoot>
@@ -170,7 +167,7 @@
             </div>
         </div>
     </div>
-    {{ ui.operation_log_card(operation_logs, exchange=return_boxes|default({})) }}
+    {{ ui.operation_log_card(operation_logs) }}
 </div>
 {% endblock %}
 
@@ -181,7 +178,7 @@
 document.addEventListener('DOMContentLoaded', function() {
     new ExcelImportExport({
         tableId: 'itemTable',
-        fileName: '{{ doc_label }}明细',
+        fileName: '售后出库单明细',
         columns: [
             {label: '物料编码', field: 'material_code', required: true, example: 'MAT001'},
             {label: '物料名称', field: 'material_name', required: false, example: '螺丝'},
@@ -197,7 +194,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 function completeOrder(id) {
     return WMS.runDocumentAction('completeOrder', function() {
-        return showConfirm('确认完成此{{ doc_label }}？完成后将扣减库存。').then(function(ok) {
+        return showConfirm('确认完成此售后出库单？完成后将扣减库存。').then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/complete`, {})
             .then(data => {
@@ -214,7 +211,7 @@ function completeOrder(id) {
 
 function revertOrder(id, btn) {
     return WMS.withActionLock('afterSaleRevert:' + id, btn, function() {
-        return showConfirm('确认反提交该{{ doc_label }}？反提交后库存将恢复。').then(function(ok) {
+        return showConfirm('确认反提交该售后出库单？反提交后库存将恢复。').then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
             .then(data => {
@@ -232,7 +229,7 @@ function revertOrder(id, btn) {
 // 复制单据
 function copyOrder(id, btn) {
     return WMS.withActionLock('afterSaleCopy:' + id, btn, function() {
-        return showConfirm('确定要复制该{{ doc_label }}吗？系统会生成一张新的售后出库草稿。', {title: '复制{{ doc_label }}'}).then(function(ok) {
+        return showConfirm('确定要复制该售后出库单吗？系统会生成一张新的售后出库草稿。', {title: '复制售后出库单'}).then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/copy`)
             .then(data => {
@@ -256,7 +253,7 @@ function copyOrder(id, btn) {
 // 删除单据
 function deleteOrder(id, btn) {
     return WMS.withActionLock('afterSaleDelete:' + id, btn, function() {
-        return showConfirm('确定要删除该{{ doc_label }}吗？此操作不可恢复。', {title: '删除{{ doc_label }}'}).then(function(ok) {
+        return showConfirm('确定要删除该售后出库单吗？此操作不可恢复。', {title: '删除售后出库单'}).then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/delete`)
             .then(data => {

@@ -57,7 +57,6 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
         <h2>
             <i class="bi {{ icon }}"></i>
             {{ page_title }}
-            {% if project_terms %}<small>合同编号 {{ project_terms[0] }}　工程名称 {{ project_terms[1] }}</small>{% endif %}
             {% if order_id %}
             <span class="badge {{ 'bg-warning text-dark' if status == 'pending' else ('bg-success' if status in ['completed', 'active'] else 'bg-secondary') }}">
                 {% if status == 'pending' %}草稿{% elif status == 'completed' %}已完成{% elif status == 'active' %}激活{% elif status == 'inactive' %}停用{% else %}未知{% endif %}

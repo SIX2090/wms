@@ -241,12 +241,12 @@
                     <td data-column-key="amount">{% if item.material %}¥{{ "%.2f"|format(item.amount) }}{% else %}-{% endif %}</td>
                     {% endif %}
                     <td data-column-key="purpose">{{ item.in_order.purpose or '-' }}</td>
-                    <td data-column-key="contract_no">{{ line_terms(item, item.in_order)[1] or '待核对' }}</td>
-                    <td data-column-key="project_name">{{ line_terms(item, item.in_order)[2] or '待核对' }}</td>
+                    <td data-column-key="contract_no">{{ item.contract_no or item.in_order.contract_no or '-' }}</td>
+                    <td data-column-key="project_name">{{ item.project_name or item.in_order.project_name or '-' }}</td>
                     <td data-column-key="source_status" data-source-status="{{ item.source_purchase_order.status if item.source_purchase_order else '' }}">
                         {% if item.in_order.business_type == '销售退货入库' %}
                         {% if item.source_sales_order %}
-                        <span class="badge bg-secondary">{{ {'draft': '草稿', 'confirmed': '已确认', 'closed': '已结案', 'cancelled': '已取消'}.get(item.source_sales_order.status, '待核对') }}</span>
+                        <span class="badge bg-secondary">{{ {'draft': '草稿', 'confirmed': '已确认', 'cancelled': '已取消'}.get(item.source_sales_order.status, item.source_sales_order.status) }}</span>
                         {% else %}<span class="text-muted">-</span>{% endif %}
                         {% elif item.source_purchase_order %}
                             {% if item.source_purchase_order.status == 'completed' %}

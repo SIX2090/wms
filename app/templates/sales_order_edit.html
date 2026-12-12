@@ -62,15 +62,6 @@
 {% endblock %}
 
 {% block content %}
-{% if not price_dimension_enabled %}
-<style>
-#materialTable [data-column-key="price"],
-#materialTable [data-column-key="tax_rate"],
-#materialTable [data-column-key="untaxed"],
-#materialTable [data-column-key="tax"],
-#materialTable [data-column-key="included"] { display:none !important; }
-</style>
-{% endif %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-pencil-square"></i> 修改销售订单 {{ order.order_no }}</h2>
     <div class="d-flex gap-2">
@@ -214,7 +205,7 @@
             </div>
 
             <div class="table-responsive">
-                <table id="materialTable" data-prices="{{ 1 if price_dimension_enabled else 0 }}">
+                <table id="materialTable">
                     <thead>
                         <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
@@ -267,7 +258,7 @@
 
 {% include "partials/sales_batch_dialog.html" %}
 <div class="footer-bar">
-    <div {% if not price_dimension_enabled %}hidden{% endif %} style="font-size:13px;color:#334155;">含税金额合计：<strong id="footerTotal" style="color:#dc2626;font-size:16px;">0.00</strong></div>
+    <div style="font-size:13px;color:#334155;">含税金额合计：<strong id="footerTotal" style="color:#dc2626;font-size:16px;">0.00</strong></div>
 </div>
 {% endblock %}
 
@@ -282,7 +273,7 @@
     var materials = {{ material_list|tojson }};
     var defaultTaxRate = {{ default_tax_rate|default(0.13) }};
     var existingItems = {{ existing_items|tojson }};
-    var originalFinancialHeader = {{ ({'included': order.total_amount, 'untaxed': order.untaxed_amount, 'tax': order.tax_amount} if price_dimension_enabled else {})|tojson }};
+    var originalFinancialHeader = {{ {'included': order.total_amount, 'untaxed': order.untaxed_amount, 'tax': order.tax_amount}|tojson }};
     var editUrl = "{{ url_for('sales_order_edit', id=order.id) }}";
     var orderId = {{ order.id }};
     var body = document.getElementById('materialTableBody');
@@ -533,7 +524,7 @@
                 line_id: row.dataset.salesLineId || null,
                 code: row.querySelector('.material-code').value.trim(),
                 quantity: row.querySelector('.qty').value,
-                price: body.closest?.('table')?.dataset?.prices === '0' ? '' : row.querySelector('.price').value,
+                price: row.querySelector('.price').value,
                 tax_rate: row.querySelector('.tax-rate').value,
                 batch_no: document.documentElement?.dataset?.batchManagement === 'on' ? row.querySelector('.batch-no').value : '',
                 serial_no: row.querySelector('.serial-no').value,
@@ -624,7 +615,7 @@
         }
         addRow({
             code: last.querySelector('.material-code').value,
-            quantity: last.querySelector('.qty').value,
+            quantity: String(window.WMSMoney.round(last.querySelector('.qty').value)),
             price: price === '' ? '' : String(window.WMSMoney.round(price)),
             tax_rate: last.querySelector('.tax-rate').value,
             batch_no: last.querySelector('.batch-no').value,
@@ -781,7 +772,7 @@
             if (price == null || price === '') price = material.price == null ? 0 : material.price;
             addRow({
                 code: item.code || '',
-                quantity: String(item.quantity || 1),
+                quantity: String(window.WMSMoney.round(item.quantity || 1)),
                 price: String(window.WMSMoney.round(price)),
                 tax_rate: item.tax_rate != null ? item.tax_rate : defaultTaxRate,
                 batch_no: item.batch_no || '',
@@ -995,7 +986,7 @@
                     }
                     var newRow = addRow({
                         code: row.querySelector('.material-code').value,
-                        quantity: row.querySelector('.qty').value,
+                        quantity: String(window.WMSMoney.round(row.querySelector('.qty').value)),
                         price: priceVal === '' ? '' : String(window.WMSMoney.round(priceVal)),
                         tax_rate: row.querySelector('.tax-rate').value,
                         batch_no: row.querySelector('.batch-no').value,

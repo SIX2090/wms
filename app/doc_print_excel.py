@@ -183,8 +183,7 @@ DOC_EXCEL_PRINT_TYPES = {
         'header': [('单号', 'order_no'), ('日期', 'date'), ('客户', 'customer'),
                    ('联系人', 'contact'), ('电话', 'phone'), ('仓库', 'warehouse'),
                    ('售后原因', 'reason'), ('状态', 'status'), ('备注', 'remark')],
-        'columns': [('物料编码', 'material.code', 12), ('原退箱号', 'original_box_no', 14),
-                    ('实际补发箱号', 'replacement_box_no', 14),
+        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
                     ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
                     ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
                     ('单价', 'price', 10), ('金额', 'amount', 10),
@@ -548,7 +547,6 @@ def generate_builtin_template(target_code):
 
 
 _BUILTIN_LAYOUT_VERSIONS = {
-    'after_sale_out': 'exchange_v2',
     'subcontract_receive': 'fee_location_v3',
     'report_warehouse_monthly': 'fee_v2',
     'requisition': 'location_v2',
@@ -897,15 +895,6 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         }[target_code]
         overrides['status'] = status_label(getattr(order, 'status', None))
     if target_code == 'after_sale_out':
-        from models.documents import DocumentPushLine
-        from services.sales_returns import original_return_boxes
-        boxes = original_return_boxes(DocumentPushLine.query.filter_by(
-            target_document_type='after_sale_out', target_document_id=order.id, status='active').all())
-        if boxes:
-            spec = dict(spec, label='售后补发单')
-        missing = '待核对' if boxes else ''
-        print_items = [_project(item, item_fields, {'original_box_no': boxes.get(item.id) or missing,
-                                'replacement_box_no': item.replacement_box_no or missing}) for item in (print_items or [])]
         status = getattr(order, 'status', None)
         overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
     from app import price_dimension_enabled
@@ -916,22 +905,9 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     )
     _HIDE_ITEM_PRICE_FIELDS = (
         'price', 'amount', 'unit_cost', 'total_cost', 'estimated_price',
-        'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount', 'tax_included_amount', 'tax_rate',
+        'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount', 'tax_included_amount',
     )
     if not show_price and target_code != 'opening_stock':
-        # Rebuild the built-in quantity layout in memory. Keep the stored template intact.
-        if target_code != 'purchase_request' and os.path.basename(path) == _builtin_filename(target_code):
-            columns = [col for col in spec['columns'] if col[1] not in _HIDE_ITEM_PRICE_FIELDS]
-            header = [col for col in spec['header'] if col[1] not in _HIDE_ORDER_PRICE_FIELDS]
-            totals = [key for key in spec.get('totals', ()) if key != 'amount']
-            if len(columns) != len(spec['columns']) or len(header) != len(spec['header']) or 'amount' in spec.get('totals', ()):
-                workbook = Workbook()
-                workbook.active.title = spec['label']
-                _write_sheet_layout(workbook.active, spec['label'], header, columns, totals)
-                path = io.BytesIO()
-                workbook.save(path)
-                workbook.close()
-                path.seek(0)
         for _pf in _HIDE_ORDER_PRICE_FIELDS:
             if _pf in order_fields:
                 overrides[_pf] = ''

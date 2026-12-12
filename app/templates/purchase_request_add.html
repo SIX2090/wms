@@ -216,8 +216,8 @@
                             <th style="width: 50px;" data-column-key="unit">单位<span class="col-resize"></span></th>
                             <th style="width: 68px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
                             <th style="width: 72px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
-                            <th style="width: 76px;" data-column-key="estimated_price"{% if not price_dimension_enabled %} hidden{% endif %}>预估单价<span class="col-resize"></span></th>
-                            <th style="width: 80px;" class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}>预估金额<span class="col-resize"></span></th>
+                            <th style="width: 76px;" data-column-key="estimated_price">预估单价<span class="col-resize"></span></th>
+                            <th style="width: 80px;" class="amount-col" data-column-key="estimated_amount">预估金额<span class="col-resize"></span></th>
                             <th style="width: 102px;" data-column-key="supplier">推荐供应商<span class="col-resize"></span></th>
                             <th style="width: 104px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
                             <th style="width: 108px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
@@ -229,7 +229,7 @@
                     <tfoot>
                         <tr class="total-row">
                             <td colspan="8" class="text-end"><strong>合计：</strong></td>
-                            <td class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}><strong id="totalAmount" class="total-amount">¥0.00</strong></td>
+                            <td class="amount-col" data-column-key="estimated_amount"><strong id="totalAmount" class="total-amount">¥0.00</strong></td>
                             <td colspan="4"></td>
                         </tr>
                     </tfoot>
@@ -251,7 +251,7 @@ const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
 const suppliers = {{ suppliers|tojson }};
 const initialItems = {{ initial_items|default([])|tojson }};
-const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};
+const initialTotalAmount = {{ (order.total_amount if order else none)|tojson }};
 
 function requestLineId(row) {
     const original = row._requestOriginal;
@@ -352,8 +352,8 @@ function addNewRow(insertBeforeRow = null, data = {}) {
         <td data-column-key="unit"><input type="text" class="form-control unit-name" readonly></td>
         <td class="num-col" data-column-key="stock"><input type="text" class="form-control material-stock" readonly></td>
         <td class="num-col" data-column-key="quantity"><input type="number" class="form-control quantity" min="0" step="0.01"></td>
-        <td class="num-col" data-column-key="estimated_price"{% if not price_dimension_enabled %} hidden{% endif %}><input type="number" class="form-control estimated-price" min="0" step="0.01"></td>
-        <td class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}><input type="text" class="form-control estimated-amount" readonly></td>
+        <td class="num-col" data-column-key="estimated_price"><input type="number" class="form-control estimated-price" min="0" step="0.01"></td>
+        <td class="amount-col" data-column-key="estimated_amount"><input type="text" class="form-control estimated-amount" readonly></td>
         <td data-column-key="supplier">
             <div class="supplier-input">
                 <input type="text" class="form-control supplier-name" autocomplete="off">
