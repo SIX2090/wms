@@ -165,7 +165,7 @@
             {% endif %}
 
             {# BUG-2026-08-02-014：报表仓库必填下拉框；采购订单类 4 表与出库/领料明细表支持显式全部仓库 #}
-            {% if report_type == 'purchase_order_execution' %}
+            {% if report_type in ('purchase_order_execution',) %}
             <div class="col-md-4">
                 <label class="form-label" for="purchase_scope">查收货还是催到货</label>
                 <select name="purchase_scope" id="purchase_scope" class="form-select">

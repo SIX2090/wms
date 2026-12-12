@@ -440,6 +440,10 @@ def register_mrp_routes(app):
                 rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
                 if rem_fg <= 1e-6:
                     continue
+                # 混合算料不展开 MRP 草稿工单，须保留对应销售行的子件需求。
+                # 草稿仍占排产额度，生成工单时按来源行加锁复核。
+                if wo.source_type == 'mrp' and wo.status == 'draft':
+                    continue
                 if wo.source_sales_order_item_id:
                     wo_cover_by_so_item[wo.source_sales_order_item_id] = (
                         wo_cover_by_so_item.get(wo.source_sales_order_item_id, 0.0) + rem_fg

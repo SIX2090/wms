@@ -190,7 +190,7 @@
         <table class="table table-bordered table-hover table-sm mb-0" id="inOrderTable"{% if sort_by == 'total_amount' %} data-amount-order="{{ sort_order }}"{% endif %}>
             <thead>
                 <tr>
-                    <th data-column-key="chk" width="56" class="text-center" title="选择">选择<br><input aria-label="全选当前页单据" type="checkbox" id="checkAll" title="全选当前页"><br><label><input type="checkbox" id="receiptPrintAll"> 待打</label></th>
+                    <th data-column-key="chk" width="56" class="text-center" title="选择">选择<br><input aria-label="全选当前页单据" type="checkbox" id="checkAll" title="全选当前页"><br><label><input type="checkbox" id="receiptPrintAll" aria-label="当前页全部加入待打"> 待打</label></th>
                     <th data-column-key="row_no" width="70" title="序号">序号</th>
                     <th data-column-key="order_no" data-sortable="order_no" class="sortable-header" title="入库单号">入库单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="date" data-sortable="date" class="sortable-header" title="日期">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>

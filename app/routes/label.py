@@ -164,8 +164,9 @@ def register_label_routes(app):
         from datetime import datetime
         from flask import abort, send_file
         from sqlalchemy.orm import joinedload
-        from app import Material
+        from app import Material, price_dimension_enabled
         from flask_login import current_user
+        show_price = current_user.is_authenticated and price_dimension_enabled()
         from doc_print_excel import render_label_excel_print
         ids = request.args.get('ids', '').split(',')
         ids = [int(i) for i in ids if i.strip().isdigit()]
@@ -175,10 +176,12 @@ def register_label_routes(app):
             joinedload(Material.supplier)
         ).filter(Material.id.in_(ids)).all() if ids else []
 
+        # 旧下载链接无逐料份数，无匹配时沿用空白工作簿。
         try:
             if not current_user.is_authenticated and request.args.get('copies') is not None:
                 return jsonify(status='error', msg='设置标签份数需登录'), 403
-            materials = label_copy_rows(materials, ids, request.args.get('copies'))
+            if materials or request.args.get('copies') is not None:
+                materials = label_copy_rows(materials, ids, request.args.get('copies'))
         except ValueError as exc:
             return jsonify(status='error', msg=str(exc)), 400
         today = datetime.now().strftime('%Y-%m-%d')

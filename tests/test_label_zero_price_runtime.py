@@ -10,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 
 @pytest.fixture
 def label_price_gets(tmp_path, monkeypatch):
-    from app import app, db, User, Material, ExcelPrintTemplate
+    from app import app, db, User, Material, ExcelPrintTemplate, SystemSetting
 
     monkeypatch.setitem(app.config, 'TESTING', True)
     monkeypatch.setitem(app.config, 'WTF_CSRF_ENABLED', False)
@@ -35,6 +35,7 @@ def label_price_gets(tmp_path, monkeypatch):
         excel = ExcelPrintTemplate(name='零价', target_type='label', target_code='material_label',
                                    template_type='excel', is_default=True,
                                    excel_template_path='/static/uploads/print_templates/zero-price.xlsx')
+        db.session.add(SystemSetting(key='price_dimension_enabled', value='1'))
         db.session.add_all([user, *materials, excel])
         db.session.commit()
         # Set after INSERT so the model's default=0 does not replace explicit None.
@@ -88,3 +89,25 @@ def test_actual_excel_get_fills_zero_in_real_workbook(label_price_gets):
     workbook = load_workbook(io.BytesIO(response.data))
     rows = list(workbook.active.iter_rows(values_only=True))
     assert rows == [('Code', 'Price'), ('ZERO', '0.0'), ('NONE', None), ('POS', '12.5')]
+
+def test_quantity_mode_masks_prices_on_all_label_gets(label_price_gets):
+    from app import app, db, SystemSetting
+    client, ids, tid = label_price_gets
+    with app.app_context():
+        SystemSetting.query.filter_by(key='price_dimension_enabled').one().value = '0'
+        db.session.commit()
+    params = dict(ids=','.join(map(str, ids)), template_id=tid)
+    page = client.get('/label/batch_print', query_string=params)
+    rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', page.text)[1])
+    assert len(rows) == 3 and all(row['price'] == '' for row in rows)
+    params['copies'] = '0,0,3'
+    preview = client.get('/label/excel_preview', query_string=params)
+    assert preview.status_code == 200 and len(preview.json['labels']) == 3
+    assert '12.5' not in [cell['text'] for label in preview.json['labels'] for cell in label['cells']]
+    from io import BytesIO
+    from openpyxl import load_workbook
+    download = client.get('/label/batch_print_excel', query_string=params)
+    assert download.status_code == 200
+    book = load_workbook(BytesIO(download.data))
+    assert all(str(value) != '12.5' for sheet in book for row in sheet.values for value in row)
+    book.close()

@@ -116,7 +116,10 @@ def test_detail_revision_after_reopening_other_business_documents(case, family, 
     initial = revision(clients[1], detail)
     assert initial
     for action in (forward, back):
-        result = document_post(clients[0], f"{detail}/{action}")
+        payload = {}
+        if family == 'subcontract' and action == 'complete':
+            payload = {'json': {f"short_{ids['mats'][0]}": '试制件取消尾数'}}
+        result = document_post(clients[0], f"{detail}/{action}", **payload)
         assert result.status_code == 200, result.json
     assert revision(clients[1], detail) != initial
     rejected = clients[1].post(f"{detail}/{forward}", headers={"X-WMS-Document-Revision": initial})

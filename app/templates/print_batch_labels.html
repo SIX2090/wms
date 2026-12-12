@@ -257,7 +257,7 @@
             setLoadingStatus('templateStatus', '每种填非负整数，合计须为1至500张', true);
             return null;
         }
-        return '&copies=' + counts.join(',');
+        return counts.every(value => value === '1') ? '' : '&copies=' + counts.join(',');
     }
     function copiesChanged() {
         ++templateLoadVersion;

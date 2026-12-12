@@ -46,8 +46,8 @@
             const timer = new AbortController();
             const timeout = setTimeout(() => timer.abort(), 15000);
             try {
-                const response = await fetch(doc.url, {signal: timer.signal, cache: 'no-store', redirect: 'error'});
-                if (!response.ok) throw new Error('预览不可用');
+                const response = await WMS.api.getResponse(doc.url, {signal: timer.signal, cache: 'no-store'});
+                if (!response.ok || response.redirected) throw new Error('预览不可用');
                 const html = new DOMParser().parseFromString(await response.text(), 'text/html');
                 if (version !== generation) return;
                 if (!html.body.textContent.includes(doc.number)) throw new Error('单号不匹配');

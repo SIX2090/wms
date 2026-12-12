@@ -180,7 +180,7 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
     }
     const isPrint = url === '/in_order/batch_print';
     if (isPrint && ids.length !== 1) {
-        showToast('多张请点「跨页批打」，也可勾选待打列跨页选择', 'warning', 5000);
+        showToast('此按钮一次打印1张，多张请点「跨页批打」，也可勾选待打列跨页选择', 'warning', 5000);
         return;
     }
     if (ids.length > 100) {
