@@ -110,6 +110,26 @@ def test_production_terms():
     assert production_terms(work) == (None, '', '')
 
 
+def test_project_receipt_resolves_original_revision_and_contract(monkeypatch):
+    from db import db
+    from models import Contract
+    from models.documents import ProductionRequisition, ProjectBOMRevision
+    from services.document_contracts import document_terms
+
+    receipt = SimpleNamespace(source_project_requisition_id=4, source_work_order_id=7,
+                              items=[SimpleNamespace()])
+    source = SimpleNamespace(work_order_id=7, project_bom_revision_id=12)
+    records = {
+        (ProductionRequisition, 4): source,
+        (ProjectBOMRevision, 12): SimpleNamespace(contract_id=10),
+        (Contract, 10): SimpleNamespace(id=10, contract_no='C10', project_name='成套工程'),
+    }
+    monkeypatch.setattr(db, 'session', SimpleNamespace(get=lambda model, key: records.get((model, key))))
+    assert document_terms(receipt) == ('C10', '成套工程')
+    source.project_bom_revision_id = 13
+    assert document_terms(receipt) == ('待核对', '待核对')
+
+
 def test_line_terms():
     from services.document_contracts import line_terms
     header = SimpleNamespace(contract_id=1, contract_no='A', project_name='工程A')

@@ -25,6 +25,7 @@ def production_terms(order):
     if revision_id:
         from db import db
         from models import Contract
+        from models.documents import ProjectBOMRevision
         revision = db.session.get(ProjectBOMRevision, revision_id)
         contract = db.session.get(Contract, revision.contract_id) if revision else None
         if not contract or (terms[0] and terms[0] != contract.id) or (terms[1] and terms[1] != contract.contract_no):
