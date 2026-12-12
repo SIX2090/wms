@@ -5,7 +5,7 @@
 {% block content %}
 {% set can_edit = current_user.role in ['admin', 'production'] %}
 <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-  <div><h2><i class="bi bi-diagram-3"></i> 传统产品 BOM</h2><div class="small text-muted">按产品维护用料。合同工程总表请进入 <a href="/contract">工程 BOM / 缺料</a>。</div></div>
+  <div><h2><i class="bi bi-diagram-3"></i> BOM表管理</h2><div class="small text-muted">点击BOM编号进入表格式编辑；保存后可生成领料草稿。</div></div>
   <div class="flex-wrap gap-2 wms-responsive-actions">
     {% if can_edit %}
     <a href="/bom/add" class="btn btn-primary btn-sm" target="_blank" rel="noopener"><i class="bi bi-plus-lg"></i> 新增BOM</a>

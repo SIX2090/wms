@@ -15,7 +15,6 @@ def val_env():
     with w.app.app_context():
         w.db.drop_all()
         w.db.create_all()
-        w.set_system_setting('price_dimension_enabled', '1')
         pw = generate_password_hash('Test@12345')
         w.db.session.add(w.User(username='admin', role='admin', status='normal', password_hash=pw))
         unit = w.Unit(code='PCS', name='个')

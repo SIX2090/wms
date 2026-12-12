@@ -225,9 +225,6 @@ def main():
            'assert_warehouse_active': lambda *_args, **_kwargs: (True, ''),
            'generate_order_no': lambda *_args: 'ADJ-SYNTHETIC',
            'api_error': lambda msg: jsonify(status='error', msg=msg), 'log_operation': lambda *_args: None}
-    import runpy
-    device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
-    env['check_device_quantity'] = device_rules['check_device_quantity']
     nodes = [input_nodes[0], function('app/models/documents.py', 'has_actual_count'),
              *[function(path, name) for path, name in funcs]]
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<synthetic-real-sources>', 'exec'), env)

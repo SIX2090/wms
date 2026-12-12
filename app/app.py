@@ -1887,7 +1887,6 @@ def auto_migrate_database():
                 ('contract_id', 'INTEGER'),
                 ('contract_no', 'VARCHAR(50)'),
                 ('project_name', 'VARCHAR(200)'),
-                ('replacement_box_no', 'VARCHAR(100)'),
             ):
                 if _column not in _after_sale_item_cols:
                     cursor.execute(f"ALTER TABLE after_sale_out_order_item ADD COLUMN {_column} {_definition}")
@@ -6209,7 +6208,7 @@ def serialize_material_without_stock(material):
     因此直接从序列化结果移除 stock 字段，由人工判断数量，避免前端放行超量。
     """
     from utils import serialize_material
-    data = serialize_material(material, quantity_only=not price_dimension_enabled())
+    data = serialize_material(material)
     data.pop('stock', None)
     return data
 
@@ -8093,7 +8092,7 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
         'lead_time_days': int(getattr(material, 'lead_time_days', 0) or 0),
         'unit': material.unit.name if material.unit else '',
         'unit_id': material.unit.id if material.unit else None,
-        **({'price': float(material.price or 0)} if price_dimension_enabled() else {}),
+        'price': float(material.price or 0),
         'stock': float(format_quantity(stock) or 0),
         # BUG-2026-09-10-003：补最低库存/补货点——Android 查库存「库存充足/不足」
         # 徽标按 stock > min_stock 判断，此前 payload 不下发该字段导致恒按 0 比较，
@@ -8131,11 +8130,6 @@ def parse_api_lines(payload):
             return None, f'物料不存在：{code}'
         if material.status == 'inactive':
             return None, f'物料 {code} 已停用，不能用于新单据'
-        from services.device_quantities import check_device_quantity
-        try:
-            check_device_quantity(material, line.get('quantity'))
-        except ValueError as error:
-            return None, f"第 {index} 行 {code} {material.name} 数量 {line.get('quantity')}：{error}"
         parsed.append((material, quantity, line))
     return parsed, None
 
@@ -9589,12 +9583,6 @@ def _opening_stock_normalize_items(items, Material, Warehouse, normalize_stock_q
             return None, {'msg': f'第 {index} 行仓库 [{warehouse.name}] 已停用，禁止期初建账', 'code': 400}
 
         quantity = parse_float_value(item.get('quantity'), None)
-        if quantity is not None:
-            from services.device_quantities import check_device_quantity
-            try:
-                check_device_quantity(material, item.get('quantity'))
-            except ValueError as error:
-                return None, {'msg': f'第 {index} 行 {material.code}：{error}', 'code': 400}
         raw_price = item.get('price')
         price = (0 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip())
                  else parse_float_value(raw_price, None))
@@ -15664,7 +15652,6 @@ def _ai_extract_document_table_from_text(message):
             'quantity': quantity,
             'unit': unit,
             'remark': remark,
-            'raw_quantity': col(qty_idx),
             'raw_text': ' | '.join(cols)[:200],
             'confidence': 0.92,
         })
@@ -15880,7 +15867,6 @@ def _ai_normalize_document_extraction(raw, source_text=''):
             'code': code,
             'name': name,
             'spec': spec,
-            'raw_quantity': item.get('raw_quantity') or _ai_item_value(item, 'quantity'),
             'quantity': round_to_2_decimals(quantity),
             'unit': str(_ai_item_value(item, 'unit') or '').strip()[:20],
             'remark': '; '.join(part for part in remark_parts if part)[:300],
@@ -16062,15 +16048,6 @@ def _ai_match_extracted_items(items_raw, purchase_order_id=None):
         material, match_type = _ai_material_match_one(code, name, spec, barcode)
         raw_label = raw_text or ' '.join(part for part in (code, name, spec, barcode) if part)
         if material and quantity > 0:
-            from services.device_quantities import device_line_error
-            from services.document_ocr_numbers import exact_ocr_quantity
-            raw = exact_ocr_quantity(item.get('raw_quantity') or _ai_item_value(item, 'quantity'))
-            error = device_line_error(material, raw if raw is not None else quantity,
-                                      len(matched) + len(unmatched) + 1, document='识别明细')
-            if error:
-                unmatched.append(dict(title=raw_label, meta=error, quantity=str(raw), item=item,
-                                      spec=spec, material=material, match_type=match_type))
-                continue
             # Over-purchase blocking: check against purchase order remaining quantity
             if purchase_order_id and material.id in po_remaining:
                 remaining = po_remaining[material.id]
@@ -16836,22 +16813,16 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
         return None, error_msg
 
     matched = []
-    from services.device_quantities import device_line_error
-    for index, row in enumerate(rows or [], 1):
+    for row in rows or []:
         material_id = _clean_int(row.get('material_id'))
-        if not material_id:
+        quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+        if not material_id or quantity <= 0:
             continue
         material = Material.query.options(joinedload(Material.unit)).get(material_id)
         if not material:
             continue
         if getattr(material, 'status', None) == 'inactive':
             return None, f'物料已停用，无法生成草稿：{material.code} {material.name}'
-        error = device_line_error(material, row.get('quantity'), index, document='识别草稿')
-        if error:
-            return None, error
-        quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
-        if quantity <= 0:
-            continue
         _ai_learn_material_alias(row.get('raw') or '', material.id, source='ai_confirm')
         matched.append({'material': material, 'quantity': quantity, 'raw': material.code or material.name})
     if not matched:
@@ -28420,29 +28391,12 @@ def _apply_header_or_item_contract_filters(query, header_model, item_model, orde
         ).correlate(header_model).exists()
         return db.or_(header_col.contains(value, autoescape=True), item_exists)
 
-    header_number, header_project = header_model.contract_no, header_model.project_name
-    if header_model is InOrder and item_model is InOrderItem:
-        def _work_order_term(line_term, order_term):
-            return db.session.query(func.coalesce(func.nullif(line_term, ''), order_term)).select_from(
-                WorkOrder
-            ).join(SalesOrderItem, WorkOrder.source_sales_order_item_id == SalesOrderItem.id).join(
-                SalesOrder, SalesOrder.id == SalesOrderItem.sales_order_id,
-            ).filter(
-                WorkOrder.id == InOrder.source_work_order_id,
-                WorkOrder.material_id == SalesOrderItem.material_id,
-                InOrder.business_type == '产品入库',
-            ).correlate(InOrder).scalar_subquery()
-
-        header_number = func.coalesce(func.nullif(header_number, ''),
-                                      _work_order_term(SalesOrderItem.contract_no, SalesOrder.contract_no))
-        header_project = func.coalesce(func.nullif(header_project, ''),
-                                       _work_order_term(SalesOrderItem.project_name, SalesOrder.project_name))
     if contract_no_filter:
-        query = query.filter(_condition(header_number,
+        query = query.filter(_condition(header_model.contract_no,
                                         item_model.contract_no,
                                         contract_no_filter))
     if project_name_filter:
-        query = query.filter(_condition(header_project,
+        query = query.filter(_condition(header_model.project_name,
                                         item_model.project_name,
                                         project_name_filter))
     return query
@@ -29009,7 +28963,7 @@ def _print_status_label(status):
         'draft': '草稿', 'pending': '草稿', 'confirmed': '已确认',
         'approved': '已审批',
         'rejected': '已驳回',
-        'reverted': '已反审', 'reversed': '已撤回', 'shipped': '已发完', 'partial': '部分完成',
+        'reverted': '已反审', 'partial': '部分完成',
         'processing': '加工中',
         'completed': '已完成',
         'closed': '已关闭',
@@ -29024,12 +28978,6 @@ def _render_generic_document_print(payload):
     payload.setdefault('status_label', _print_status_label(payload.get('status')))
     payload.setdefault('total_quantity', sum(row.get('quantity', 0) or 0 for row in payload.get('rows', [])))
     payload.setdefault('total_amount', sum(row.get('amount', 0) or 0 for row in payload.get('rows', [])))
-    if not price_dimension_enabled():
-        money = ('单价', '金额', '成本', '加工费', '参考价', '税额', '含税价', '未税价')
-        payload['columns'] = [col for col in payload.get('columns', ())
-                              if 'money' not in col[2] and not any(word in col[1] for word in money)]
-        payload['info'] = [pair for pair in payload.get('info', ()) if not any(word in pair[0] for word in money)]
-        payload['total_amount'] = None
     return render_template('document_print.html', doc=payload)
 
 def _document_materials_json(warehouse=None, scoped=False, include_inactive=True, include_ids=None, limit=500):
@@ -29315,7 +29263,6 @@ def _render_requisition_form(requisition=None):
     return render_template(
         'document_table_form.html',
         doc_type='requisition',
-        project_terms=document_terms(requisition) if requisition else None,
         icon='bi-file-earmark-text',
         page_title='新增工单领料单' if requisition is None else ('编辑工单领料单' if can_edit else '查看工单领料单'),
         list_url=url_for('requisition_list'),
@@ -41761,8 +41708,6 @@ def _wh_stock_guards(material_id, warehouse, qty):
 
 
 from services.document_edit_guard import document_row_revision as _document_row_revision
-from services.document_contracts import document_terms, line_terms
-app.jinja_env.globals.update(document_terms=document_terms, line_terms=line_terms)
 app.jinja_env.globals['document_row_revision'] = _document_row_revision
 
 # ==================== Application entrypoint ====================

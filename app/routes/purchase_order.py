@@ -72,23 +72,6 @@ def _apply_purchase_order_status_date_filters(query, status, date_start, date_en
     return _apply_status_date_filters(query, PurchaseOrder, status_for_base_filter, date_start, date_end)
 
 
-def _device_push_error(rows, items, keys):
-    from services.device_quantities import device_line_error
-    by_id = {item.id: item for item in items}
-    for index, row in enumerate(rows, 1):
-        if not isinstance(row, dict):
-            continue
-        try:
-            item = by_id.get(int(next((row[k] for k in keys if row.get(k) not in (None, '')), 0)))
-        except (TypeError, ValueError):
-            continue
-        if item and row.get('quantity') not in ('', None):
-            error = device_line_error(item.material, row['quantity'], index, document='采购收货')
-            if error:
-                return error
-    return None
-
-
 def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_non_positive=False):
     """把「明细行列表」聚合为 {采购明细id: 累计数量}（同一 id 出现多次则累加）。
 
@@ -298,7 +281,6 @@ def register_purchase_order_routes(app):
     @purchase_order_read_required
     @login_required
     def export_purchase_order():
-        from services.document_contracts import line_terms
         from sqlalchemy.orm import joinedload
         from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
                          Supplier, _apply_header_or_item_contract_filters,
@@ -359,8 +341,8 @@ def register_purchase_order_routes(app):
                         item.quantity or 0,
                         received_qty,
                         remain_qty,
-                        *([item.price or 0, item.amount or 0] if show_price else []),
-                        *line_terms(item, order)[1:],
+                        (item.price or 0) if show_price else '',
+                        (item.amount or 0) if show_price else '',
                         order.remark or '',
                     ])
             else:
@@ -370,12 +352,12 @@ def register_purchase_order_routes(app):
                     order.supplier.name if order.supplier else '',
                     order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '',
                     purchase_order_status_label(order.status),
-                    '', '', '', '', 0, 0, 0, *([0, 0] if show_price else []), *line_terms(None, order)[1:], order.remark or '',
+                    '', '', '', '', 0, 0, 0, 0 if show_price else '', 0 if show_price else '', order.remark or '',
                 ])
         return _workbook_response(
             'purchase_orders.xlsx',
             '采购单',
-            ['采购单号', '日期', '供应商', '预计到货', '状态', '物料编码', '物料名称', '规格', '单位', '采购数量', '已入库', '未入库', *(['单价', '金额'] if show_price else []), '合同编号', '工程名称', '备注'],
+            ['采购单号', '日期', '供应商', '预计到货', '状态', '物料编码', '物料名称', '规格', '单位', '采购数量', '已入库', '未入库', '单价', '金额', '备注'],
             rows,
         )
 
@@ -427,10 +409,6 @@ def register_purchase_order_routes(app):
                 or request.args.get('confirm_create_materials') or ''
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
-            problem = import_quantity_error(ws, col_map, '采购订单')
-            if problem:
-                return jsonify(status='error', msg=problem), 400
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -774,16 +752,7 @@ def register_purchase_order_routes(app):
                     db.session.rollback()
                     return api_error('采购明细物料与原行不一致，请删除旧行后新增')
                 raw_quantity = parse_float_value(item_data.get('quantity'), None)
-                from app import price_dimension_enabled
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(material, item_data.get('quantity'))
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_error(f'第 {row_index + 1} 行 {material.code} {material.name}：{error}')
                 price_input = item_data.get('price')
-                if old_line is not None and not price_dimension_enabled():
-                    price_input = old_line.price
                 price_missing = price_input is None or (isinstance(price_input, str) and not price_input.strip())
                 if old_line is not None and old_line.price is None and not price_missing:
                     parsed_price, price_err = parse_non_negative_price(price_input, default=None, field_label='单价')
@@ -966,7 +935,6 @@ def register_purchase_order_routes(app):
     @purchase_order_read_required
     @login_required
     def print_purchase_order(id):
-        from services.document_contracts import line_terms
         from sqlalchemy.orm import joinedload, selectinload
         from app import (Material, PurchaseOrder, PurchaseOrderItem, _fmt_date,
                          _material_row_common, _operator_name,
@@ -983,8 +951,6 @@ def register_purchase_order_routes(app):
             _material_row_common(
                 item,
                 extra={
-                    'contract_no': line_terms(item, order)[1] or '待核对',
-                    'project_name': line_terms(item, order)[2] or '待核对',
                     'received_quantity': item_execution[item.id]['completed_quantity'],
                     'remaining_quantity': round_to_2_decimals(max(
                         (item.quantity or 0) - item_execution[item.id]['completed_quantity'], 0)),
@@ -1015,8 +981,6 @@ def register_purchase_order_routes(app):
                 ('name', '物料名称', ''),
                 ('spec', '规格', ''),
                 ('unit', '单位', 'center'),
-                ('contract_no', '合同编号', ''),
-                ('project_name', '工程名称', ''),
                 ('quantity', '采购数量', 'right'),
                 ('received_quantity', '已入库', 'right'),
                 ('remaining_quantity', '未入库', 'right'),
@@ -1094,10 +1058,6 @@ def register_purchase_order_routes(app):
             db.session.rollback()
             return api_error('部分采购单明细不存在，请刷新后重试')
 
-        error = _device_push_error(selected_items, source_items, ('purchase_order_item_id', 'item_id', 'id'))
-        if error:
-            db.session.rollback()
-            return api_error(error)
         supplier_ids = set()
         purchase_order_ids = set()
         conversion_items = []
@@ -1285,10 +1245,6 @@ def register_purchase_order_routes(app):
             if isinstance(submitted_items, list):
                 # BUG-2026-09-22-011：与选单下推（create_in_order_from_selection）共用
                 # 同一聚合口径，详见 _aggregate_submitted_qty_by_item_id 注释。
-                error = _device_push_error(submitted_items, order.items, ('item_id', 'id'))
-                if error:
-                    db.session.rollback()
-                    return api_error(error)
                 submitted_qty_by_id = _aggregate_submitted_qty_by_item_id(submitted_items)
                 if not submitted_qty_by_id:
                     return api_error('请选择要下推入库的采购明细')

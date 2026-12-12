@@ -63,15 +63,7 @@ def test_main_and_legacy_menus_follow_contract_purchase_report_and_approval_role
     desktop = page(client.get("/"))
     for selector in (".module-nav", ".legacy-menu"):
         menu = links(desktop.select_one(selector))
-        # Archive and engineering entries share the read-only contract listing.
-        # Authorize them separately and reject any unaccounted link to that path.
-        contract_links = [a.get_text(strip=True) for a in desktop.select(selector + ' a[href]')
-                          if urlsplit(a['href']).path == '/contract']
-        engineering = selector == '.module-nav' and role in {'admin', 'warehouse', 'production'}
-        assert contract_links.count('合同/工程档案') == int(role in CONTRACT_WRITE)
-        assert contract_links.count('工程 BOM / 缺料管理') == int(engineering)
-        assert len(contract_links) == int(role in CONTRACT_WRITE) + int(engineering)
-        assert ('/contract' in menu) == (role in CONTRACT_WRITE or engineering)
+        assert ("/contract" in menu) == (role in CONTRACT_WRITE)
         assert ("/purchase_order/add" in menu) == (role in PURCHASE_WRITE)
         assert ("/approval" in menu) == (role in APPROVAL_READ)
         if role == "warehouse":

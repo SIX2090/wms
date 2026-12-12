@@ -26,11 +26,7 @@
 {%- set generic_map = {
         'draft': ('bg-warning text-dark', '草稿'),
         'confirmed': ('bg-primary', '已确认'),
-        'closed': ('bg-success', '已结案'),
-        'partial': ('bg-info text-dark', '部分完成'),
-        'shipped': ('bg-success', '已发完'),
-        'processing': ('bg-info text-dark', '处理中'),
-        'reversed': ('bg-secondary', '已撤回'),
+        'closed': ('bg-success', '已完成'),
         'cancelled': ('bg-secondary', '已取消'),
         'pending': ('bg-warning text-dark', '待处理'),
         'completed': ('bg-success', '已完成'),
@@ -44,23 +40,22 @@
         'sales': {
             'draft': ('bg-warning text-dark', '草稿'),
             'confirmed': ('bg-primary', '已确认'),
-            'closed': ('bg-success', '已结案'),
+            'closed': ('bg-success', '已完成'),
             'cancelled': ('bg-secondary', '已取消'),
         },
         'outbound': {
-            'pending': ('bg-warning text-dark', '草稿'),
+            'pending': ('bg-warning text-dark', '未审核/待完成'),
             'completed': ('bg-success', '已完成'),
             'cancelled': ('bg-secondary', '已取消'),
             'reverted': ('bg-info text-dark', '已反审'),
         },
         'inbound': {
-            'pending': ('bg-warning text-dark', '草稿'),
+            'pending': ('bg-warning text-dark', '待审核'),
             'partial': ('bg-info text-dark', '部分入库'),
             'completed': ('bg-success', '已完成'),
             'cancelled': ('bg-secondary', '已取消'),
         },
         'purchase': {
-            'pending': ('bg-warning text-dark', '待到货'),
             'draft': ('bg-warning text-dark', '草稿'),
             'confirmed': ('bg-primary', '已确认'),
             'partial': ('bg-info text-dark', '部分到货'),
@@ -69,18 +64,18 @@
         },
     } -%}
 {%- set cmap = custom_map if custom_map is not none else (scheme_map.get(scheme) or generic_map) -%}
-{%- set entry = cmap.get(status) or generic_map.get(status) -%}
+{%- set entry = cmap.get(status) -%}
 {%- if entry -%}
 <span class="badge {{ entry[0] }}">{{ entry[1] }}</span>
 {%- else -%}
-<span class="badge bg-secondary">{{ '待核对' if status else '-' }}</span>
+<span class="badge bg-secondary">{{ status or '-' }}</span>
 {%- endif -%}
 {%- endmacro %}
 
 {# ----- 发货状态徽标（销售单专用） ----- #}
 {% macro shipment_badge(shipment_status) -%}
 {%- if shipment_status == 'shipped' -%}
-<span class="badge bg-success">已发完</span>
+<span class="badge bg-success">已发货</span>
 {%- elif shipment_status == 'closed' -%}
 <span class="badge bg-secondary">已结案</span>
 {%- elif shipment_status == 'partial' -%}
@@ -162,7 +157,7 @@
    参数：
      operation_logs: OperationLog 对象列表（仅展示最多 10 条，按 created_at desc 排序）
 #}
-{% macro operation_log_card(operation_logs, exchange=false) -%}
+{% macro operation_log_card(operation_logs) -%}
 <div class="card mt-3 shadow-sm">
     <div class="card-header bg-light">
         <i class="bi bi-clock-history"></i> <strong>操作日志</strong>
@@ -185,8 +180,8 @@
                     <tr>
                         <td><small>{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') if log.created_at else '-' }}</small></td>
                         <td><small>{{ log.user.username if log.user else '-' }}</small></td>
-                        <td><span class="badge bg-info text-dark">{{ (log.operation_type or '-')|replace('售后出库', '售后补发') if exchange else log.operation_type or '-' }}</span></td>
-                        <td><small class="text-muted">{{ (log.operation_content or '')|replace('售后出库单：', '售后补发单：') if exchange else log.operation_content or '' }}</small></td>
+                        <td><span class="badge bg-info text-dark">{{ log.operation_type or '-' }}</span></td>
+                        <td><small class="text-muted">{{ log.operation_content or '' }}</small></td>
                     </tr>
                 {% endfor %}
                 </tbody>

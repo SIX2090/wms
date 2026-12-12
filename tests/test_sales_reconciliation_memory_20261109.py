@@ -192,8 +192,6 @@ def main():
            'StockTransaction': StockTransaction, 'STOCK_COMPARE_EPSILON': 1e-6,
            'sales_status_label': lambda value: value,
            '_require_report_warehouse': require_synthetic_warehouse}
-    env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-    exec(compile(ast.Module(body=[function('app/app.py', 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
     source_tree = ast.parse((root / 'app/services/sales_report_print.py').read_text(encoding='utf-8-sig'))
     note_nodes = [node.value for node in source_tree.body if isinstance(node, ast.Assign)
                   and any(isinstance(target, ast.Name) and target.id == '_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE'

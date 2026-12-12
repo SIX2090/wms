@@ -17,7 +17,7 @@ class InvalidOCRNumber(ValueError):
     """A recognized numeric value cannot be represented safely for confirmation."""
 
 
-def exact_ocr_quantity(value):
+def _recognized_number(value):
     text = str(value or '').translate(_TRANSLATE).strip()
     text = re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))', '', text)
     try:
@@ -30,16 +30,7 @@ def exact_ocr_quantity(value):
     if not match:
         return None
     try:
-        return Decimal(match.group(0))
-    except DecimalException as exc:
-        raise InvalidOCRNumber('invalid quantity') from exc
-
-
-def _recognized_number(value):
-    exact = exact_ocr_quantity(value)
-    if exact is None:
-        return None
-    try:
+        exact = Decimal(match.group(0))
         rounded = exact.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         number = float(rounded)
         if not math.isfinite(number) or Decimal(str(number)) != rounded:

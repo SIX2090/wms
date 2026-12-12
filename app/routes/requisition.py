@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from services.document_contracts import document_terms
 from flask import jsonify, render_template, request, send_file
 from flask_login import login_required
 from pydantic import BaseModel, Field
@@ -44,14 +43,6 @@ class RequisitionReturnDraftRequest(BaseModel):
 
 # no-test:reason=路由注册辅助函数，能力由 requisition_* 各路由测试覆盖
 def register_requisition_routes(app):
-    def _project_matches(pattern):
-        from models.documents import SalesOrder, SalesOrderItem, WorkOrder, ProductionRequisition
-        from sqlalchemy import or_
-        return ProductionRequisition.work_order.has(or_(
-            WorkOrder.source_sales_order.has(or_(SalesOrder.contract_no.like(pattern), SalesOrder.project_name.like(pattern))),
-            WorkOrder.source_sales_order_item.has(or_(SalesOrderItem.contract_no.like(pattern), SalesOrderItem.project_name.like(pattern))),
-        ))
-
     @app.route('/requisition')
     @login_required
     def requisition_list():
@@ -78,7 +69,7 @@ def register_requisition_routes(app):
             search_like = f'%{search}%'
             status_from_search = _status_from_search_keyword(search, ('pending', 'completed'))
             conditions = [
-                ProductionRequisition.req_no.like(search_like), _project_matches(search_like),
+                ProductionRequisition.req_no.like(search_like),
                 ProductionRequisition.production_order.like(search_like),
                 ProductionRequisition.purpose.like(search_like),
                 ProductionRequisition.warehouse.like(search_like),
@@ -252,7 +243,7 @@ def register_requisition_routes(app):
             existing_material_counts = Counter(item.material_id for item in requisition.items) if order_id else Counter()
             ProductionRequisitionItem.query.filter_by(requisition_id=requisition.id).delete()
 
-            for index, item_data in enumerate(items_data, 1):
+            for item_data in items_data:
                 material = _material_from_payload(item_data)
                 if not material:
                     db.session.rollback()
@@ -262,11 +253,6 @@ def register_requisition_routes(app):
                     return api_error(f'物料 {material.code} 已停用，不能新增明细')
                 if material.status == 'inactive':
                     existing_material_counts[material.id] -= 1
-                from services.device_quantities import device_line_error
-                error = device_line_error(material, item_data.get('quantity'), index, document='工单领料单')
-                if error:
-                    db.session.rollback()
-                    return api_error(error)
                 quantity = round_to_2_decimals(parse_float_value(item_data.get('quantity'), 0))
                 if quantity <= 0:
                     db.session.rollback()
@@ -462,6 +448,7 @@ def register_requisition_routes(app):
             return api_error('只有草稿状态的工单领料单可以添加明细')
         try:
             material_code = (request.form.get('material_code') or '').strip()
+            quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 1))
             unit_id = request.form.get('unit_id')
 
             material = Material.query.filter_by(code=material_code).first()
@@ -469,12 +456,6 @@ def register_requisition_routes(app):
                 return api_error('物料编码不存在')
             if material.status == 'inactive':
                 return api_error(f'物料 {material.code} 已停用，不能新增明细')
-            from services.device_quantities import device_line_error
-            raw = request.form.get('quantity', 1)
-            error = device_line_error(material, raw, len(requisition.items) + 1, document=requisition.req_no)
-            if error:
-                return api_error(error)
-            quantity = round_to_2_decimals(parse_float_value(raw, 1))
             if quantity <= 0:
                 return api_error('工单领料数量必须大于 0')
 
@@ -539,12 +520,7 @@ def register_requisition_routes(app):
             return api_error('工单领料明细不属于当前工单领料单')
 
         try:
-            from services.device_quantities import device_line_error
-            raw = request.form.get('quantity', item.quantity)
-            error = device_line_error(item.material, raw, list(requisition.items).index(item) + 1, document=requisition.req_no)
-            if error:
-                return api_error(error)
-            quantity = round_to_2_decimals(parse_float_value(raw, item.quantity))
+            quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), item.quantity))
             if quantity <= 0:
                 return api_error('数量必须大于0')
             from services.stock_unit_guard import require_stock_unit
@@ -671,7 +647,8 @@ def register_requisition_routes(app):
                     continue
                 parts = [part.strip() for part in line.replace('\t', ',').split(',')]
                 material_code = parts[0] if parts else ''
-                if not material_code or len(parts) < 2:
+                quantity = round_to_2_decimals(parse_float_value(parts[1] if len(parts) > 1 else None, 0))
+                if not material_code or quantity <= 0:
                     errors.append(f'第 {line_no} 行格式不正确')
                     continue
                 material = Material.query.filter_by(code=material_code).first()
@@ -680,15 +657,6 @@ def register_requisition_routes(app):
                     continue
                 if material.status == 'inactive':
                     errors.append(f'第 {line_no} 行物料 {material_code} 已停用')
-                    continue
-                from services.device_quantities import device_line_error
-                error = device_line_error(material, parts[1], line_no, document=requisition.req_no)
-                if error:
-                    db.session.rollback()
-                    return api_error(error)
-                quantity = round_to_2_decimals(parse_float_value(parts[1], 0))
-                if quantity <= 0:
-                    errors.append(f'第 {line_no} 行数量必须大于零')
                     continue
                 required = required_by_material.get(material.id, 0) + quantity
                 if not allow_negative_stock() and not is_stock_sufficient(warehouse_stock.get(material.id, 0), required):
@@ -954,7 +922,7 @@ def register_requisition_routes(app):
             search_like = f'%{search}%'
             status_from_search = _status_from_search_keyword(search, ('pending', 'completed'))
             conditions = [
-                ProductionRequisition.req_no.like(search_like), _project_matches(search_like),
+                ProductionRequisition.req_no.like(search_like),
                 ProductionRequisition.production_order.like(search_like),
                 ProductionRequisition.purpose.like(search_like),
                 ProductionRequisition.warehouse.like(search_like),
@@ -993,14 +961,14 @@ def register_requisition_routes(app):
                         '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
                         item.remark or order.remark or '',
                         order.picker or '',
-                        order.location or '', *document_terms(order),
+                        order.location or '',
                     ])
             else:
-                rows.append([order.req_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.warehouse or '', order.production_order or '', order.purpose or '', order.bom.bom_no if order.bom else '', '', '', '', '', 0, 0, '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.picker or '', order.location or '', *document_terms(order)])
+                rows.append([order.req_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.warehouse or '', order.production_order or '', order.purpose or '', order.bom.bom_no if order.bom else '', '', '', '', '', 0, 0, '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.picker or '', order.location or ''])
         return _workbook_response(
             'requisitions.xlsx',
             '工单领料',
-            ['单据编号', '日期', '仓库', '工单', '用途', 'BOM编号', '物料编码', '物料名称', '规格', '单位', '数量', '已领数量', '状态', '备注', '领料人', '库位', '合同编号', '工程名称'],
+            ['单据编号', '日期', '仓库', '工单', '用途', 'BOM编号', '物料编码', '物料名称', '规格', '单位', '数量', '已领数量', '状态', '备注', '领料人', '库位'],
             rows,
         )
 
@@ -1048,10 +1016,6 @@ def register_requisition_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
-            problem = import_quantity_error(ws, col_map, '工单领料单')
-            if problem:
-                return jsonify(status='error', msg=problem), 400
             # 「仓库ID」不能被通用「仓库」子串匹配误当成名称列。
             warehouse_columns = [idx for idx, label in enumerate(header_row)
                                  if '仓库' in str(label) and 'id' not in str(label).lower()]
@@ -1157,7 +1121,7 @@ def register_requisition_routes(app):
         wb = Workbook()
         ws = wb.active
         ws.title = '工单领料单'
-        ws.append(['单据编号', '日期', '仓库', '工单', '用途', '物料编码', '物料名称', '规格', '单位', '数量', '备注', '领料人', '库位', '合同编号', '工程名称'])
+        ws.append(['单据编号', '日期', '仓库', '工单', '用途', '物料编码', '物料名称', '规格', '单位', '数量', '备注', '领料人', '库位'])
         if order.items:
             for item in order.items:
                 ws.append([_sanitize_excel_cell(v) for v in [
@@ -1173,7 +1137,7 @@ def register_requisition_routes(app):
                     item.quantity or 0,
                     item.remark or '',
                     order.picker or '',
-                    order.location or '', *document_terms(order),
+                    order.location or '',
                 ]])
         output = io.BytesIO()
         wb.save(output)

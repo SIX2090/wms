@@ -61,7 +61,6 @@ def test_transfer_item_edit_warehouse_stock(scene, available, sibling_quantity, 
     client, source, other, material = scene
     _stock(material, source, available, legacy=legacy)
     wms.set_system_setting('allow_negative_stock', '1' if negative else '0')
-    wms.set_system_setting('price_dimension_enabled', '1')
     order = wms.TransferOrder(transfer_no='TR-EDIT', status='pending',
                               from_warehouse=None if legacy else source.name,
                               from_location=source.code if legacy else source.name,

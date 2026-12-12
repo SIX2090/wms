@@ -204,10 +204,6 @@ db.session.flush()
            '_parse_item_expiry_date': lambda _value: (None, ''),
            'resolve_product_receipt_materials': lambda items: items}
     import runpy
-    device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
-    env['check_device_quantity'] = device_rules['check_device_quantity']
-    env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-    exec(compile(ast.Module(body=[find(app_tree, 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
     duplicate = runpy.run_path(str(root / 'app/services/document_duplicate.py'))
     env.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
     code = ast.fix_missing_locations(ast.Module(body=[find(app_tree, '_clean_int'), find(route_tree, '_parse_item_batch_no'),

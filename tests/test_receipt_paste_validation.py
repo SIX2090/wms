@@ -180,7 +180,6 @@ def material_lookup_case(monkeypatch):
     with w.app.app_context():
         assert str(w.db.engine.url) == 'sqlite:///:memory:'
         w.db.drop_all(); w.db.create_all()
-        w.set_system_setting('price_dimension_enabled', '1')
         user=w.User(username='paste-fixture',password_hash='fixture-only',role='warehouse',status='active')
         w.db.session.add(user)
         w.db.session.add_all([w.Material(code='M1',name='物料1',price=12),w.Material(code='M10',name='物料10'),

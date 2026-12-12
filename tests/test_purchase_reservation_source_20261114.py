@@ -34,7 +34,7 @@ for name in ('delete_in_order_item','in_order_item_delete_alias','delete_in_orde
              'update_in_order_item','add_in_order_item','copy_in_order','add_in_order','_product_header_project',
              'resolve_purchase_receipt_contract'):
     extract('app/routes/in_order.py',name)
-for name in ('_device_push_error','_aggregate_submitted_qty_by_item_id','create_in_order_from_purchase_order_selection'):
+for name in ('_aggregate_submitted_qty_by_item_id','create_in_order_from_purchase_order_selection'):
     extract('app/routes/purchase_order.py',name)
 '''
 

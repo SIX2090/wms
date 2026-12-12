@@ -85,8 +85,6 @@ def main():
         return RemoveImports().visit(node)
 
     def load_functions(env, *names):
-        import runpy
-        env["check_device_quantity"] = runpy.run_path(str(ROOT / "app/services/device_quantities.py"))["check_device_quantity"]
         if '_check_period_movement_alerts' in names and '_resolve_check_warehouse' not in names:
             names = ('_resolve_check_warehouse', *names)
         module = ast.fix_missing_locations(ast.Module(body=[source_function(n) for n in names], type_ignores=[]))

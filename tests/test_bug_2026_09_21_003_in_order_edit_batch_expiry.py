@@ -57,7 +57,6 @@ TPL = ROOT / "app" / "templates" / "in_order_add.html"
 def _reset_db():
     db.drop_all()
     db.create_all()
-    app_module.set_system_setting('price_dimension_enabled', '1')
 
 
 def _seed():

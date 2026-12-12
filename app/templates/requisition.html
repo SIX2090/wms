@@ -141,7 +141,7 @@
                             </td>
                             <td class="text-center">{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) }}</td>
                             <td>
-                                <a class="order-no" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" target="_blank" rel="noopener">{{ requisition.req_no }}</a>{% set terms = document_terms(requisition) %}<small class="d-block text-muted">{{ terms[0] }} · {{ terms[1] }}</small>
+                                <a class="order-no" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" target="_blank" rel="noopener">{{ requisition.req_no }}</a>
                             </td>
                             <td>{{ requisition.date }}</td>
                             <td>{{ requisition.warehouse or '-' }}</td>

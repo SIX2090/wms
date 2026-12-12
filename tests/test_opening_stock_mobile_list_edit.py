@@ -246,8 +246,6 @@ class TestMobileOpeningStockEdit:
         self.ctx.push()
         db.create_all()
         self._wipe()
-        from app import set_system_setting
-        set_system_setting('price_dimension_enabled', '1')
 
         unit = Unit(code="PCS", name="个")
         db.session.add(unit)

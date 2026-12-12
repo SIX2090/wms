@@ -63,16 +63,6 @@ class SalesEditHistoryContract(unittest.TestCase):
         nodes += functions('app/app.py', ('recalculate_sales_order', 'resolve_document_batch_no'))
         nodes += functions('app/routes/sales.py', ('_sales_edit_line_id', '_sales_edit_number_unchanged',
                            '_sales_edit_financial_values', 'sales_order_edit'))
-        # Price-edit cases execute the real on/off policy with a synthetic setting.
-        import runpy
-        cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
-        cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-        nodes += functions('app/app.py', ('price_dimension_enabled',))
-        for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
-            if isinstance(getattr(node, 'body', None), list):
-                node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
-                             and stmt.module in ('app', 'services.device_quantities')
-                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-sales-edit-source-with-fake-ORM>', 'exec'), cls.env)
 

@@ -20,7 +20,7 @@ def nodes(path,names):
         found=[n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name==name]
         assert len(found)==1,name
         node=found[0];node.decorator_list=[]
-        node.body=[stmt for stmt in node.body if not(isinstance(stmt,ast.ImportFrom) and stmt.module in ('app','sqlalchemy.orm','models.documents','services.sales_returns','services.document_contracts'))]
+        node.body=[stmt for stmt in node.body if not(isinstance(stmt,ast.ImportFrom) and stmt.module in ('app','sqlalchemy.orm'))]
         selected.append(node)
     return selected
 
@@ -30,14 +30,11 @@ def print_code():
     selected=nodes('app/app.py',('_operator_name','_material_unit_name','_material_row_common',
                                 '_fmt_date','_print_status_label','_render_generic_document_print'))
     selected+=nodes('app/routes/after_sale_out.py',('print_after_sale_out',))
-    selected+=nodes('app/app.py',('price_dimension_enabled',))
-    selected+=nodes('app/services/sales_returns.py',('original_return_boxes',))
-    selected+=nodes('app/services/document_contracts.py',('line_terms','document_terms'))
     return compile(ast.fix_missing_locations(ast.Module(body=selected,type_ignores=[])),
                    '<actual-print-getter-row-and-render-context>','exec')
 
 
-def print_context(header_amount,line_amount,prices=True):
+def print_context(header_amount,line_amount):
     class Loader:
         def joinedload(self,*args):return self
     class Order:
@@ -46,19 +43,13 @@ def print_context(header_amount,line_amount,prices=True):
         material=object()
     class Material:
         unit=object()
-    line=NS(id=2,replacement_box_no=None,material=NS(code='SYN',name='合成物料',spec='合成规格',unit=NS(name='PCS')),
+    line=NS(material=NS(code='SYN',name='合成物料',spec='合成规格',unit=NS(name='PCS')),
             quantity=1.15,price=3.5,amount=line_amount,remark='synthetic line')
-    order=NS(id=1,order_no='ASO-SYN-PRINT',date=date(2026,11,13),status='pending',
+    order=NS(order_no='ASO-SYN-PRINT',date=date(2026,11,13),status='pending',
              customer='合成客户',contact='',phone='',reason='合成售后',remark='synthetic header',
              total_amount=header_amount,items=[line],operator=NS(username='synthetic'))
     Order.query=NS(options=lambda *args:NS(get_or_404=lambda ident:order))
-    def select_links(**kwargs):
-        assert kwargs==dict(target_document_type='after_sale_out',target_document_id=1,status='active')
-        return NS(all=lambda:[])
-    def setting(key,default):
-        assert (key,default)==('price_dimension_enabled','0')
-        return '1' if prices else '0'
-    env=dict(DocumentPushLine=NS(query=NS(filter_by=select_links)),get_system_setting=setting,date=date,datetime=datetime,AfterSaleOutOrder=Order,AfterSaleOutOrderItem=Item,
+    env=dict(date=date,datetime=datetime,AfterSaleOutOrder=Order,AfterSaleOutOrderItem=Item,
              Material=Material,selectinload=lambda *args:Loader(),joinedload=lambda *args:Loader(),
              render_template=lambda name,**values:dict(template=name,**values))
     exec(print_code(),env)
@@ -86,12 +77,6 @@ class AfterSalePrintHistoryContract(unittest.TestCase):
                         self.assertEqual(doc['rows'][0]['price'],3.5)
                         self.assertEqual(doc['total_quantity'],1.15)
                         self.assertEqual(doc['number'],'ASO-SYN-PRINT')
-                        hidden=print_context(header,line,prices=False)['doc']
-                        self.assertIsNone(hidden['total_amount'])
-                        self.assertNotIn('总金额',dict(hidden['info']))
-                        self.assertFalse(any('money' in c[2] for c in hidden['columns']))
-                        self.assertEqual(hidden['total_quantity'],1.15)
-                        self.assertEqual(hidden['title'],'售后出库单')
 
 
 if __name__=='__main__':

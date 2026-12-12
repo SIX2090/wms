@@ -18,7 +18,6 @@ def case(monkeypatch):
         db.session.remove()
         db.drop_all()
         db.create_all()
-        wms.set_system_setting('price_dimension_enabled', '1')
         user = User(username='collision-test', role='admin', status='normal',
                     password_hash='unused-test-fixture', must_change_password=False)
         warehouses = [Warehouse(code='COL-A', name='碰号甲仓', status='active', is_default=True),

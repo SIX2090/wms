@@ -277,7 +277,6 @@ def test_update_copy_form_edit_and_batch_revert_behaviors():
 
     with _setup_ctx() as (w, client_as, ids):
         c = client_as("admin")
-        w.set_system_setting('price_dimension_enabled', '1')
         today = date.today().isoformat()
 
         # Create draft via JSON, then edit via form items_json -> must replace, not duplicate

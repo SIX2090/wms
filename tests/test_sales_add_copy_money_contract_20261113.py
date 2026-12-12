@@ -23,7 +23,7 @@ def capture_add(flow, quantity, price, default_price):
     namespace = runpy.run_path(str(ROOT/'tests/test_sales_edit_history_frontend_20261113.py'))
     block = namespace['block']
     source = (ROOT/'app/templates/sales_order_add.html').read_text(encoding='utf-8-sig')
-    markers = ('var unitName = function(', 'var findMaterial = function(', 'function copiedQuantity(', 'function recalcRow(',
+    markers = ('var unitName = function(', 'var findMaterial = function(', 'function recalcRow(',
                'function recalc(', 'function fillRow(', 'function addRow(', 'function renumber(',
                'function collect(', 'async function save(', 'function ensureBlankRows(')
     script = 'var salesSaveBusy = false;\n' + '\n'.join(block(source,m)+';' for m in markers)
@@ -100,13 +100,6 @@ class SalesAddCopyMoneyContract(unittest.TestCase):
                     model.env.update(SalesOrder=Order,generate_sales_order_no=lambda:'SO-SYN-COPY',
                                      stage_document_response=lambda *args:None,IntegrityError=type('SyntheticIntegrityError',(Exception,),{}))
                     nodes=functions('app/routes/sales.py',('sales_order_add',))
-                    nodes += functions('app/utils.py', ('parse_non_negative_price',))
-                    for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
-                        if isinstance(getattr(node, 'body', None), list):
-                            node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
-                                         and (stmt.module, tuple(a.name for a in stmt.names)) in {
-                                             ('services.device_quantities', ('check_device_quantity',)),
-                                             ('utils', ('parse_non_negative_price',))})]
                     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),
                                  '<actual-sales-add-with-explicit-fake-ORM>','exec'),model.env)
                     with patch.dict(sys.modules,{'flask_login':login}):

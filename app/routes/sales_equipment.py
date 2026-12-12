@@ -6,7 +6,6 @@ from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
 
 from db import db
 from models.documents import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, WorkOrder
@@ -91,7 +90,7 @@ def register_sales_equipment_routes(app):
         prepared = SalesEquipment.query.filter(SalesEquipment.sales_order_item_id.in_(lines)).order_by(
             SalesEquipment.id,
         ).all()
-        dispatch_rows = {row.sales_equipment_id: row for row in OutOrderItem.query.options(joinedload(OutOrderItem.out_order)).filter(
+        dispatch_rows = {row.sales_equipment_id: row for row in OutOrderItem.query.filter(
             OutOrderItem.sales_equipment_id.in_([device.id for device in prepared]),
         ).all()}
         receipts = db.session.query(InOrderItem, WorkOrder.source_sales_order_item_id, InOrder.order_no).join(
@@ -109,15 +108,10 @@ def register_sales_equipment_routes(app):
                                    **_device_data(device),
                                    used=device.id in dispatch_rows and (not draft or dispatch_rows[device.id].out_order_id != draft.id),
                                    in_draft=bool(draft and device.id in dispatch_rows and dispatch_rows[device.id].out_order_id == draft.id),
-                                   shipped=bool(device.id in dispatch_rows and dispatch_rows[device.id].out_order.status == 'completed'),
-                                   outbound_id=dispatch_rows[device.id].out_order_id if device.id in dispatch_rows else None,
                                ) for device in prepared], receipts=[dict(
                                    id=item.id, line_id=line_id, box_no=item.box_no, order_no=number,
                                    preferred=item.in_order_id == preferred_receipt,
-                               ) for item, line_id, number in receipts
-                                  if (item.box_no or '').strip()
-                                  and not any(device.receipt_item_id == item.id and device.id in dispatch_rows
-                                              for device in prepared)])
+                               ) for item, line_id, number in receipts if (item.box_no or '').strip()])
 
     @app.route('/sales/<int:id>/equipment/save', methods=['POST'])
     @require_role('warehouse', 'sales')

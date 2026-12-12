@@ -41,16 +41,6 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
             purchase_request_item_data_has_material=lambda row:isinstance(row,dict) and bool(row.get('material_id') or row.get('material_code') or row.get('material_name')))
         nodes=extract('app/utils.py',('parse_float_value','parse_non_negative_price','parse_date_value','round_money_product'))
         nodes+=extract('app/routes/purchase_request.py',('_request_edit_line_id','_request_edit_has_purchase','add_purchase_request'))
-        # Price-edit cases execute the real on/off policy with a synthetic setting.
-        import runpy
-        cls.env['device_line_error'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['device_line_error']
-        cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-        nodes += extract('app/app.py', ('price_dimension_enabled',))
-        for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
-            if isinstance(getattr(node, 'body', None), list):
-                node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
-                             and stmt.module in ('app', 'services.device_quantities')
-                             and all(alias.name in ('price_dimension_enabled', 'device_line_error') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),'<actual-PR-source-explicit-fake-ORM>','exec'),cls.env)
     def setUp(self):
         original=builtins.__import__

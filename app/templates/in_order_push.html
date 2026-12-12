@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ '生成售后补发' if order.business_type == '销售退货入库' else '下推领料单' }} - {{ order.order_no }}{% endblock %}
+{% block title %}下推领料单 - {{ order.order_no }}{% endblock %}
 
 {% block content %}
 <div class="container-fluid px-3 py-3">
@@ -26,7 +26,7 @@
         <div class="col-md-3">
             <label class="form-label">目标单据</label>
             <select id="targetType" class="form-select">
-                {% for key, config in target_types.items() %}<option value="{{ key }}" {% if request.args.get('target') == key %}selected{% endif %}>{{ '售后补发单' if is_exchange and key == 'after_sale_out' else config.label }}</option>{% endfor %}
+                {% for key, config in target_types.items() %}<option value="{{ key }}" {% if request.args.get('target') == key %}selected{% endif %}>{{ config.label }}</option>{% endfor %}
             </select>
         </div>
         <div class="col-md-3" id="purposeWrap">
@@ -74,13 +74,13 @@
     </div>
 
     <div class="table-responsive border">
-        <table class="table table-sm table-hover align-middle mb-0" id="pushTable" data-mobile-live-table>
+        <table class="table table-sm table-hover align-middle mb-0" id="pushTable">
             <thead class="table-light">
                 <tr>
-                    <th style="width:44px">选择</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>客供</th>
+                    <th style="width:44px"></th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>客供</th>
                     <th>合同编号</th><th>工程名称</th><th class="text-end">入库数量</th>
                     <th class="text-end">已下推</th><th class="text-end">可下推</th><th style="width:140px">本次下推</th>
-                    {% if is_exchange %}<th>替换物料编码</th><th>实际补发箱号</th>{% endif %}
+                    {% if is_exchange %}<th>替换物料编码</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -88,7 +88,7 @@
                 <tr data-search="{{ ((line.item.material.code if line.item.material else '') ~ ' ' ~ (line.item.material.name if line.item.material else '') ~ ' ' ~ (line.item.contract_no or '') ~ ' ' ~ (line.item.project_name or ''))|lower }}">
                     <td><input class="form-check-input line-check" type="checkbox" data-item-id="{{ line.item.id }}" {% if line.available_quantity <= 0 %}disabled{% endif %}></td>
                     <td>{{ line.item.material.code if line.item.material else '-' }}</td>
-                    <td>{% if order.business_type == '销售退货入库' and line.item.box_no %}原退箱号 {{ line.item.box_no }} · {% endif %}{{ line.item.material.name if line.item.material else '-' }}</td>
+                    <td>{{ line.item.material.name if line.item.material else '-' }}</td>
                     <td>{{ (line.item.material.spec or '-') if line.item.material else '-' }}</td>
                     <td>{{ line.item.material.unit.name if line.item.material and line.item.material.unit else '-' }}</td>
                     <td>{% if line.is_customer_supplied %}<span class="badge bg-info text-dark" title="客供料为客户资产，按客供料规则（CS-RULE-001）不可下推为普通出库单；如需从客供仓出库，请直接开客供仓出库单并关联对应合同/工程">客供（不可下推）</span>{% else %}否{% endif %}</td>
@@ -96,10 +96,8 @@
                     <td class="text-end">{{ '%g'|format(line.in_quantity) }}</td>
                     <td class="text-end">{{ '%g'|format(line.pushed_quantity) }}</td>
                     <td class="text-end fw-semibold">{{ '%g'|format(line.available_quantity) }}</td>
-                    <td><input type="number" class="form-control form-control-sm line-quantity" {% if is_exchange and line.item.box_no %}readonly{% endif %} min="0.000001" step="any" max="{{ line.available_quantity }}" value="{{ '%g'|format(line.available_quantity) }}" {% if line.available_quantity <= 0 %}disabled{% endif %}></td>
-                    {% if is_exchange %}<td><input type="text" class="form-control form-control-sm replacement-code" maxlength="50" aria-label="替换物料编码" placeholder="留空补发原物料"{% if line.available_quantity <= 0 %} disabled{% endif %}></td>
-                    <td><input class="form-control form-control-sm replacement-box" maxlength="100" aria-label="实际补发箱号" placeholder="填写实际发出箱号" {% if line.available_quantity <= 0 %}disabled{% endif %}>
-                    {% if line.item.box_no and line.available_quantity > 0 %}<button type="button" class="btn btn-link btn-sm original-device" data-box="{{ line.item.box_no }}">原机返还</button>{% endif %}</td>{% endif %}
+                    <td><input type="number" class="form-control form-control-sm line-quantity" min="0.000001" step="any" max="{{ line.available_quantity }}" value="{{ '%g'|format(line.available_quantity) }}" {% if line.available_quantity <= 0 %}disabled{% endif %}></td>
+                    {% if is_exchange %}<td><input type="text" class="form-control form-control-sm replacement-code" maxlength="50" aria-label="替换物料编码" placeholder="留空补发原物料"{% if line.available_quantity <= 0 %} disabled{% endif %}></td>{% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -124,7 +122,7 @@
     const targetLabels = {
         requisition: '下推领料单',
         other_out: '下推出库单',
-        after_sale_out: '下推{{ '售后补发单' if is_exchange else '售后出库单' }}'
+        after_sale_out: '下推售后出库单'
     };
     function refreshTargetFields() {
         const afterSale = targetType.value === 'after_sale_out';
@@ -213,7 +211,6 @@
                     source_item_id: Number(check.dataset.itemId),
                     {% if is_exchange %}
                     replacement_code: replacement?.value.trim() || '',
-                    replacement_box_no: check.closest('tr').querySelector('.replacement-box')?.value.trim() || '',
                     {% endif %}
                     quantity: rawVal
                 });
@@ -241,7 +238,7 @@
             }
             if (payload.target_type === 'after_sale_out') {
                 if (!payload.customer_id) {
-                    showToast('下推{{ '售后补发单' if is_exchange else '售后出库单' }}时请选择售后客户', 'warning');
+                    showToast('下推售后出库单时请选择售后客户', 'warning');
                     const el = document.getElementById('customerId');
                     if (el && typeof el.focus === 'function') el.focus();
                     submitting = false;
@@ -249,7 +246,7 @@
                     return;
                 }
                 if (!payload.reason) {
-                    showToast('下推{{ '售后补发单' if is_exchange else '售后出库单' }}时请填写售后原因', 'warning');
+                    showToast('下推售后出库单时请填写售后原因', 'warning');
                     const el = document.getElementById('reason');
                     if (el && typeof el.focus === 'function') el.focus();
                     submitting = false;
@@ -276,13 +273,5 @@
         }
     });
 })();
-{% if is_exchange %}
-document.querySelectorAll('.original-device').forEach(button => button.addEventListener('click', () => {
-    const row = button.closest('tr');
-    row.querySelector('.replacement-box').value = button.dataset.box;
-    row.querySelector('.replacement-code').value = '';
-    row.querySelector('.line-check').checked = true;
-}));
-{% endif %}
 </script>
 {% endblock %}

@@ -50,7 +50,7 @@ const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 const doc={getElementById:id=>fields[id],querySelector:s=>s==='meta[name="csrf-token"]'?{content:'fixture'}:s==='[name="customer"]'?fields.supplier:null,
  querySelectorAll:()=>[],createElement(){const e={};Object.defineProperty(e,'textContent',{set(v){e.innerHTML=esc(v);}});return e;},
  addEventListener:(n,f)=>events[n]=f};
-const ctx={receiptPage:{pricesVisible:true},document:doc,URLSearchParams,FormData,Map,Set,Number,Array,JSON,Error,escapeHtml:esc,escapeAttr:esc,
+const ctx={document:doc,URLSearchParams,FormData,Map,Set,Number,Array,JSON,Error,escapeHtml:esc,escapeAttr:esc,
  getCurrentSupplierId:()=>fields.supplier.value,showToast(){},confirm:()=>false,
  setTimeout:(f)=>{timers.push(f);return timers.length;},clearTimeout:id=>{if(id)timers[id-1]=null;},
  fetch:(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}))};

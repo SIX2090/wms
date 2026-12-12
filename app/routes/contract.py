@@ -33,21 +33,8 @@ def _contract_listing_query(search, status, sort_by, sort_order):
 
     query = Contract.query
     if search:
-        from models.documents import SalesOrder, SalesOrderItem, WorkOrder
-        from models.master_data import Customer
         like = f'%{search}%'
-        # Match each line's own project before falling back to its order.
-        related = db.session.query(SalesOrderItem.id).join(
-            SalesOrder, SalesOrder.id == SalesOrderItem.sales_order_id
-        ).join(Customer, Customer.id == SalesOrder.customer_id).outerjoin(
-            WorkOrder, WorkOrder.source_sales_order_item_id == SalesOrderItem.id
-        ).filter(
-            db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == Contract.id,
-            db.or_(SalesOrder.order_no.ilike(like), Customer.name.ilike(like),
-                   WorkOrder.work_order_no.ilike(like)),
-        ).correlate(Contract).exists()
         query = query.filter(db.or_(
-            related,
             Contract.contract_no.ilike(like),
             Contract.project_name.ilike(like),
             Contract.remark.ilike(like),

@@ -7,7 +7,6 @@ from sqlalchemy.orm import aliased, joinedload
 
 from db import db
 from models import Customer, DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem
-from services.device_quantities import check_device_quantity
 from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_money_product
 
 
@@ -187,7 +186,7 @@ def sales_return_links(order):
 
 
 # no-test:reason=分批退货的实库聚合由 test_check_shipment_return 覆盖
-def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_devices=False):
+def returned_by_shipment(shipment_id, *, exclude_return_id=None):
     query = db.session.query(DocumentPushLine.source_item_id, db.func.sum(InOrderItem.quantity)).join(
         InOrder, db.and_(InOrder.id == DocumentPushLine.target_document_id,
                          InOrder.order_no == DocumentPushLine.target_document_no),
@@ -196,19 +195,8 @@ def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_devices
         DocumentPushLine.source_document_type == SHIPMENT_KIND,
         DocumentPushLine.target_document_type == RETURN_KIND,
         DocumentPushLine.source_document_id == shipment_id, DocumentPushLine.status == 'active',
-        InOrder.business_type == '销售退货入库',
+        InOrder.business_type == '销售退货入库', InOrder.status == 'completed',
     )
-    if reserve_devices:
-        # A pending per-device return owns that shipment row until deletion/reselection.
-        device_line = db.session.query(OutOrderItem.id).filter(
-            OutOrderItem.out_order_id == shipment_id,
-            db.or_(OutOrderItem.sales_equipment_id.isnot(None),
-                   db.func.trim(OutOrderItem.box_no) != ''),
-        )
-        query = query.filter(db.or_(InOrder.status == 'completed', db.and_(
-            InOrder.status == 'pending', DocumentPushLine.source_item_id.in_(device_line))))
-    else:
-        query = query.filter(InOrder.status == 'completed')
     if exclude_return_id is not None:
         query = query.filter(InOrder.id != exclude_return_id)
     return dict(query.group_by(DocumentPushLine.source_item_id).all())
@@ -327,7 +315,7 @@ def check_shipment_return(order):
     if not shipment or shipment.status != 'completed' or shipment.business_type != '销售出库':
         return False, '原销售出库单不存在或未完成'
     rows = {row.id: row for row in shipment.items}
-    already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id, reserve_devices=True)
+    already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id)
     blockers = unassigned_shipment_returns(shipment)
     requested = {}
     for item in order.items:
@@ -338,11 +326,8 @@ def check_shipment_return(order):
         try:
             sales_line, contract_id, contract_no, _, unit_price = sales_return_terms(row)
             customer_id = sales_return_customer(row, sales_line)
-            check_device_quantity(row.material, item.quantity, serialized=bool(row.sales_equipment_id or row.box_no))
         except ValueError as error:
             return False, str(error)
-        if item.box_no and item.box_no != row.box_no:
-            return False, '退货箱号与原销售单明细不一致，请回原单核对'
         if order.customer_id != customer_id:
             return False, '退货客户与原销售出库客户不一致'
         if item.contract_no != contract_no or item.contract_id != contract_id:
@@ -358,8 +343,6 @@ def check_shipment_return(order):
         if (not isfinite(item.quantity) or item.quantity <= 0
                 or abs(item.quantity - normalize_stock_quantity(item.quantity)) > STOCK_COMPARE_EPSILON
                 or normalize_stock_quantity(requested[row.id]) > remaining):
-            if row.box_no:
-                return False, f'销售单 {shipment.order_no} 箱号 {row.box_no} 已退或被草稿占用，请核对原退货单'
             return False, f'原出库明细可退数量为 {remaining:g}，请核对退货数量'
     return True, ''
 
@@ -379,93 +362,3 @@ def sales_return_report_rows(orders):
         _, sale, party, reason = statement_return_source(item, links)
         currency = sales_statement_currency(sale.currency if sale else None)
         yield item, sale, party, currency, bool(reason or not links or not currency)
-
-
-def check_replacement_box(original, material_id, box, *, exclude_item_id=None):
-    """Check the actual device inside the locked return/push transaction."""
-    from models.documents import AfterSaleOutOrderItem, AfterSaleOutOrder
-    from services.sales_equipment import sales_equipment_box_key
-    key = sales_equipment_box_key(box)
-    if not key:
-        raise ValueError('请填写实际补发箱号')
-    if key == sales_equipment_box_key(original.box_no) and material_id != original.material_id:
-        raise ValueError('原机返还不能更换物料，请核对实际补发箱号')
-    query = AfterSaleOutOrderItem.query.join(AfterSaleOutOrder).filter(
-        AfterSaleOutOrderItem.replacement_box_no.isnot(None),
-        AfterSaleOutOrder.status.in_(('pending', 'completed')))
-    if original.contract_id:
-        query = query.filter(AfterSaleOutOrderItem.contract_id == original.contract_id)
-    elif original.contract_no:
-        query = query.filter(AfterSaleOutOrderItem.contract_no == original.contract_no)
-    else:
-        raise ValueError('退货明细缺少合同，请先核对原销售单')
-    if key != sales_equipment_box_key(original.box_no):
-        dispatched = OutOrderItem.query.join(OutOrder).filter(
-            OutOrder.business_type == '销售出库', OutOrder.status.in_(('pending', 'completed')),
-            OutOrderItem.box_no.isnot(None),
-            OutOrderItem.contract_id == original.contract_id if original.contract_id
-            else OutOrderItem.contract_no == original.contract_no)
-        if any(sales_equipment_box_key(row.box_no) == key for row in dispatched):
-            raise ValueError(f'箱号 {box} 已关联其他销售明细，请核对实际补发设备')
-    if exclude_item_id:
-        query = query.filter(AfterSaleOutOrderItem.id != exclude_item_id)
-    if any(sales_equipment_box_key(row.replacement_box_no) == key for row in query):
-        raise ValueError(f'箱号 {box} 已有补发单占用，请先核对原单')
-
-
-def original_return_boxes(push_links):
-    """A missing original box never turns an exchange into an independent issue."""
-    from models.documents import AfterSaleOutOrderItem
-    links = [link for link in push_links if link.source_document_type == RETURN_KIND
-             and link.target_document_type == 'after_sale_out' and link.status == 'active']
-    boxes = dict.fromkeys((link.target_item_id for link in links), '待核对')
-    if not links:
-        return boxes
-    by_target = defaultdict(list)
-    for link in links:
-        by_target[link.target_item_id].append(link)
-    origins = defaultdict(list)
-    for relation, source in db.session.query(DocumentPushLine, OutOrderItem).join(
-            OutOrderItem, OutOrderItem.id == DocumentPushLine.source_item_id).filter(
-                DocumentPushLine.source_document_type == SHIPMENT_KIND,
-                DocumentPushLine.target_document_type == RETURN_KIND,
-                DocumentPushLine.status == 'active',
-                DocumentPushLine.target_item_id.in_([link.source_item_id for link in links])):
-        origins[relation.target_item_id].append((relation, source))
-    for target in AfterSaleOutOrderItem.query.filter(AfterSaleOutOrderItem.id.in_(boxes)):
-        if len(by_target[target.id]) != 1:
-            continue
-        link = by_target[target.id][0]
-        returned = db.session.get(InOrderItem, link.source_item_id)
-        if not returned or returned.in_order_id != link.source_document_id:
-            continue
-        receipt = returned.in_order
-        exchange = target.after_sale_out_order
-        if (not exchange or exchange.id != link.target_document_id or link.target_document_no != exchange.order_no
-                or receipt.order_no != link.source_document_no or receipt.business_type != '销售退货入库'
-                or receipt.status != 'completed' or not receipt.customer_id or receipt.customer_id != exchange.customer_id):
-            continue
-        matches = origins[returned.id]
-        if len(matches) != 1:
-            continue
-        relation, source = matches[0]
-        shipment = source.out_order
-        if (shipment.id != relation.source_document_id or shipment.order_no != relation.source_document_no
-                or shipment.status != 'completed' or shipment.business_type != '销售出库'
-                or relation.target_document_id != receipt.id or relation.target_document_no != receipt.order_no
-                or returned.material_id != source.material_id
-                or (returned.source_sales_order_item_id and returned.source_sales_order_item_id != source.source_sales_order_item_id)):
-            continue
-        try:
-            line, contract_id, number, _, _ = sales_return_terms(source)
-            if sales_return_customer(source, line) != receipt.customer_id:
-                continue
-        except ValueError:
-            continue
-        if any((item.contract_id and item.contract_id != contract_id) or
-               (item.contract_no and item.contract_no != number) for item in (returned, target)):
-            continue
-        if returned.box_no and source.box_no and returned.box_no.strip() != source.box_no.strip():
-            continue
-        boxes[target.id] = (returned.box_no or source.box_no or '').strip() or '待核对'
-    return boxes
