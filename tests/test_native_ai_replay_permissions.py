@@ -85,3 +85,19 @@ def test_native_legacy_ai_requires_review_without_altering_its_receipt(native_ca
     assert w.MobileApiRequest.query.one().response_json == old
     assert w.OutOrder.query.count() == w.InOrder.query.count() == 0
     assert w.Material.query.one().stock == 0
+
+def test_visible_receipt_voice_matches(native_case, monkeypatch):
+    client, _uid = native_case
+    path, payload = prepare(monkeypatch, 'voice_out_draft')
+    monkeypatch.setattr('routes.native_api._match_voice_material', lambda *_: {
+        'status': 'success', 'root': 'B2', 'strategies_tried': ['exact'],
+        'matches': [{'material': w.Material.query.one(), 'score': 100, 'strategy': 'exact'}]})
+    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: True)
+    first = client.post(path, json=payload)
+    assert first.json['data']['matches'][0]['price'] == 0
+    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: False)
+    for key in (payload['request_id'], 'new-preview'):
+        reply = client.post(path, json={**payload, 'request_id': key})
+        match = reply.json['data']['matches'][0]
+        assert match['code'] == 'B2-M' and 'price' not in match
+    assert w.OutOrder.query.count() == 0

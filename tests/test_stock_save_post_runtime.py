@@ -59,9 +59,12 @@ def test_sales_return_save(scenario):
     _run(helper + r"""
 const mode=scenario;
 let submit,posts=0,calls=[],issues=[];
+const row={dataset:{returnBox:'004-L'}},field={dataset:{sourceId:'2'},value:'1',closest:()=>row};
+const filter={value:'',addEventListener(){}},summary={classList:{toggle(){}}};
 const button={disabled:false},form={dataset:{url:'/save',returnAdd:'/new'},
-    querySelectorAll:s=>s.startsWith('button')?[button]:[{dataset:{sourceId:'2'},value:'1'}],
-    querySelector:s=>s==='[data-box-filter]'?{addEventListener(){}}:{},addEventListener:(name,fn)=>submit=fn};
+    querySelectorAll:s=>s.startsWith('button')?[button]:s==='[data-return-box]'?[row]:[field],
+    querySelector:s=>s==='[data-box-filter]'?filter:s==='[data-return-summary]'?summary:{addEventListener(){}},
+    addEventListener:(name,fn)=>{if(name==='submit')submit=fn;}};
 const document={getElementById:()=>form},window={location:{href:'original'}};
 class FormData extends Map{constructor(){super([['order_id','1']]);}}
 function showDocumentCompletionIssue(url){issues.push(url);}
@@ -88,5 +91,43 @@ const WMS={api:{
     assert.equal(window.location.href,mode==='saved'?'/detail':mode==='new'?'/new':'original');
     assert.deepEqual(issues,['saved','new'].includes(mode)?[]:[mode==='missing'?'/in_order':'/in_order/8']);
     assert.equal(button.disabled,true);
+})();
+""", scenario)
+
+@pytest.mark.parametrize('scenario', ['checkbox', 'number'])
+def test_sales_return_hidden_selection(scenario):
+    handler = (APP / 'static/js/pages/sales-return.js').read_text(encoding='utf-8')
+    _run(r"""
+const rows=['004-L','003-L'].map(returnBox=>({dataset:{returnBox}}));
+const inputs=rows.map((row,i)=>({dataset:{sourceId:String(i+1)},type:scenario,checked:true,
+    value:'1',closest:()=>row,matches:()=>true}));
+let events={},calls=[],focused=false;
+const filter={value:'003',addEventListener:(k,f)=>events.filter=f,focus(){}};
+const clear={addEventListener:(k,f)=>events.clear=f,focus(){focused=true;}};
+const summary={classList:{toggle(){}}};
+const form={dataset:{url:'/save'},addEventListener:(k,f)=>events[k]=f,
+    querySelectorAll:s=>s.startsWith('button')?[]:s==='[data-return-box]'?rows:inputs,
+    querySelector:s=>({'[data-box-filter]':filter,'[data-return-summary]':summary,
+        '[data-show-all-returns]':clear}[s]||{})};
+const document={getElementById:()=>form};
+class FormData extends Map{constructor(){super();}}
+const WMS={api:{async post(url,data){calls.push(data.items);throw Error('stop');}}};
+""" + handler + r"""
+(async()=>{
+    assert.equal(rows[0].hidden,true);
+    assert.match(summary.textContent,/已选 2 行.*1 行被筛选隐藏/);
+    for(const value of ['','new'])await events.submit({preventDefault(){},submitter:{value}});
+    assert.equal(focused,true);
+    assert.equal(calls.length,0);
+    events.clear();
+    assert.equal(rows[0].hidden,false);
+    assert.equal(inputs[0].value,'1');
+    assert.equal(inputs[0].checked,true);
+    inputs[0].checked=false;
+    inputs[0].value='';
+    events.input({target:inputs[0]});
+    assert.equal(summary.textContent,'已选 1 行');
+    await events.submit({preventDefault(){}});
+    assert.deepEqual(calls,[[{source_id:2,quantity:1}]]);
 })();
 """, scenario)

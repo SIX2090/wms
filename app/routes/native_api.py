@@ -3798,6 +3798,7 @@ def register_native_api_routes(app):
                     'warehouse_name': o.warehouse.name if o.warehouse else '',
                     'date': o.date.isoformat() if o.date else '',
                     'quantity': normalize_stock_quantity(o.quantity or 0),
+                    'price_dimension_enabled': prices_visible,
                     **({'price': round_to_2_decimals(o.price or 0),
                         'amount': round_to_2_decimals(o.amount or 0)} if prices_visible else {}),
                     'remark': o.remark or '',
@@ -3895,7 +3896,8 @@ def register_native_api_routes(app):
 
             # 单价：缺省保留原值，允许 0
             from app import price_dimension_enabled
-            if 'price' in payload and price_dimension_enabled():
+            prices_visible = price_dimension_enabled()
+            if 'price' in payload and prices_visible:
                 raw_price = payload.get('price')
                 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
                     price = round_to_2_decimals(opening.price or 0)
@@ -3937,8 +3939,8 @@ def register_native_api_routes(app):
                 'id': opening.id,
                 'material_code': material.code or '',
                 'quantity': normalize_stock_quantity(opening.quantity or 0),
-                'price': round_to_2_decimals(opening.price or 0),
-                'amount': round_to_2_decimals(opening.amount or 0),
+                **({'price': round_to_2_decimals(opening.price or 0),
+                    'amount': round_to_2_decimals(opening.amount or 0)} if prices_visible else {}),
                 'delta': delta,
                 'revision': opening_line_revision(opening, actor_id),
             }
@@ -3994,7 +3996,9 @@ def register_native_api_routes(app):
             _OpeningOwnershipError, _begin_legacy_opening_write, _resolve_legacy_opening)
 
         try:
+            from app import price_dimension_enabled
             _begin_legacy_opening_write()
+            prices_visible = price_dimension_enabled()
             saved = []
             for index, line in enumerate(lines, start=1):
                 if not isinstance(line, dict):
@@ -4022,9 +4026,12 @@ def register_native_api_routes(app):
                     db.session.rollback()
                     return api_json_error(f'{material.code} {material.name}：{error}', 400)
                 quantity = normalize_stock_quantity(quantity)
-                raw_price = line.get('price')
+                opening, compat_doc, effective_date = _resolve_legacy_opening(
+                    material, warehouse, payload.get('date'), generate_order_no)
+                raw_price = line.get('price') if prices_visible else None
                 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
-                    price = parse_float_value(material.price or 0, None)
+                    base_price = opening.price if opening is not None else material.price
+                    price = parse_float_value(base_price or 0, None)
                 else:
                     price = parse_float_value(raw_price, None)
                 if price is None:
@@ -4033,8 +4040,6 @@ def register_native_api_routes(app):
                 amount = round_money_product(quantity, price)
                 remark = (line.get('remark') or '').strip() or None
 
-                opening, compat_doc, effective_date = _resolve_legacy_opening(
-                    material, warehouse, payload.get('date'), generate_order_no)
                 old = snapshot_audit_row(opening) if opening is not None else None
                 opening, delta = _apply_opening_stock_balance(
                     opening, material, quantity, price, amount, remark, warehouse, effective_date,
@@ -4045,7 +4050,8 @@ def register_native_api_routes(app):
                     new={**snapshot_audit_row(opening), 'stock_delta': delta}, actor=user,
                     target_name=compat_doc.doc_no, reason='移动端保存期初库存',
                 )
-                saved.append({'material_code': code, 'quantity': quantity, 'price': price})
+                saved.append({'material_code': code, 'quantity': quantity,
+                              **({'price': price} if prices_visible else {})})
             db.session.flush()
             response = api_json_success({'count': len(saved), 'lines': saved}, f'期初库存已保存，共 {len(saved)} 行')
             stage_document_response(response.get_json())
@@ -4482,6 +4488,9 @@ def register_native_api_routes(app):
         # 数量：用户确认值优先，其次语音解析值；都没有则 None（人工填，不猜）
         quantity = req.quantity if req.quantity is not None else parsed['quantity']
 
+        from app import price_dimension_enabled
+        prices_visible = price_dimension_enabled()
+
         def _match_to_json(item):
             material = item['material']
             return {
@@ -4491,7 +4500,7 @@ def register_native_api_routes(app):
                 'spec': material.spec or '',
                 'unit': material.unit.name if material.unit else '',
                 'category': material.category.name if material.category else '',
-                'price': round_to_2_decimals(material.price or 0),
+                **({'price': round_to_2_decimals(material.price or 0)} if prices_visible else {}),
                 'score': item['score'],
                 'strategy': item['strategy'],
             }

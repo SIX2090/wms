@@ -93,8 +93,8 @@ android {
         // 3.9.94(118)→3.9.95(119)：BUG-2026-12-10-006 修复 InOutSummaryCell 标签 2x 大字体居中折行防溢出。
         // 3.9.95(119)→3.9.95(120)：沿用版本名称，以新构建号完成已占位 APK 的稳定发布。
         // 回退后 120 和 121 均已绑定 APK 摘要，沿用 3.9.95 并使用新构建号。
-        versionCode = 123
-        versionName = "3.9.97"
+        versionCode = 124
+        versionName = "3.9.98"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

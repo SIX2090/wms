@@ -69,6 +69,16 @@ class NativeOpeningMissingValueTest {
         assertTrue(vm.uiState.value.error.orEmpty().contains("未获取"))
         assertNotNull(vm.uiState.value.editingItem)
     }
+    @Test fun hiddenPriceAllowsQuantityOnlyWhenOriginalQuantityIsKnown() {
+        assertFalse(item(2.0, null).canEditValues)
+        assertFalse(item(2.0, null).copy(priceDimensionEnabled = true).canEditValues)
+        assertFalse(item(null, null).copy(priceDimensionEnabled = false).canEditValues)
+        val row = item(2.0, null).copy(priceDimensionEnabled = false, revision = "signed")
+        vm.startEditing(row)
+        activity.get().setContent { WmsTheme { OpeningStockScreen(vm, canEdit = true) {} } }
+        compose.onAllNodesWithText("单价", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("保存").assertIsEnabled()
+    }
     @Test fun dialogExplainsUnavailableValuesAndDisablesSave() {
         vm.startEditing(item(null, null))
         activity.get().setContent { WmsTheme { OpeningStockScreen(vm, canEdit = true) {} } }

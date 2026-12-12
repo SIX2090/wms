@@ -2038,6 +2038,7 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_out_order(id):
+        from services.draft_stock_guard import DraftStockConflict
         from app import (OutOrder, StockTransaction, _acquire_order_write_lock,
                          _release_document_push_lines, api_error,
                          log_operation)
@@ -2091,6 +2092,9 @@ def register_out_order_routes(app):
             db.session.commit()
             log_operation(f'删除{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             return api_error('删除失败，请稍后重试')
@@ -2100,6 +2104,7 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_out_order():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (OutOrder, StockTransaction, _acquire_order_write_lock,
                          _release_document_push_lines, api_error,
                          log_operation)
@@ -2169,6 +2174,9 @@ def register_out_order_routes(app):
                 db.session.commit()
                 deleted_count += 1
                 log_operation(f'批量删除{order_label}', f'{order_label}：{order_no}', 'out_order', order_id, occurred_at=deleted_at)
+            except DraftStockConflict as exc:
+                db.session.rollback()
+                skipped.append(f'{order_no}({exc})')
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no}(错误)')

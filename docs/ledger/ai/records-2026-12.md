@@ -75,3 +75,9 @@
 
 - BUG-2026-12-12-007。新增独立离线维护脚本和隔离回归，保留常规升级和真实启动预警。无新增 AI 权限或线上入口。
 - 验证见 tests/test_repair_wms_foreign_keys.py 和 docs/SCHEMA_UPGRADE.md。生产只有只读核查，实际迁移与验收待另行授权。
+
+### 2026-12-12 库存草稿删除、移动期初、语音价格及退货筛选
+
+- BUG-2026-12-12-008、009、010。删除前核对流水净额，安卓关价允许仅改数量，退货提交先核对隐藏行。
+- AI-ASSISTANT-MOBILE-001-FIX-PRICE-20261212-001。语音出库候选和重试回执按当前价格开关过滤，无新增 AI 能力或权限，沿用原草稿限制。
+- 验证见 tests/test_native_ai_replay_permissions.py、tests/test_native_request_atomicity.py、tests/test_draft_stock_guard.py 和 tests/test_stock_save_post_runtime.py。生产未操作。

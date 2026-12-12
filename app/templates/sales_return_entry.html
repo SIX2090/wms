@@ -49,6 +49,10 @@
         <td>{% if row.error %}<span class="text-warning">{{ row.error }}</span>{% elif row.source.sales_equipment_id or row.source.box_no %}<label class="form-check-label"><input class="form-check-input" type="checkbox" value="1" data-source-id="{{ row.source.id }}"{% if row.quantity == 1 %} checked{% endif %}{% if row.available < 1 and row.quantity != 1 %} disabled{% endif %}> 退 1 台</label>{% else %}{% set whole_unit = row.source.material.unit and row.source.material.unit.name == '台' %}<input class="form-control" type="number" min="{{ 1 if whole_unit else '0.01' }}" step="{{ 1 if whole_unit else '0.01' }}" max="{{ row.available }}" data-source-id="{{ row.source.id }}" aria-label="退货数量 {{ row.source.material.code }} {{ row.contract_no }}" value="{{ row.quantity if row.quantity is not none else '' }}"{% if row.available <= 0 %} disabled{% endif %}>{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table></div>
+    <div class="d-flex flex-wrap align-items-center gap-2 my-2">
+      <span role="status" data-return-summary></span>
+      <button type="button" class="btn btn-outline-primary btn-sm" data-show-all-returns hidden>清除筛选，核对全部明细</button>
+    </div>
     <div class="text-danger mb-2" role="status" data-error></div>
     <p class="small text-muted">保存即完成销售退货入库，增加收货仓库存。</p>
     <button type="submit" class="btn btn-primary">保存</button>

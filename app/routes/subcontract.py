@@ -2254,6 +2254,7 @@ def register_subcontract_routes(app):
     @login_required
     def delete_subcontract_issue(id):
         """删除委外发料单"""
+        from services.draft_stock_guard import DraftStockConflict
         from app import (SubcontractIssue, SubcontractIssueItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
@@ -2283,6 +2284,9 @@ def register_subcontract_routes(app):
             db.session.commit()
             log_operation('删除委外发料单', f'发料单：{issue.issue_no}', 'subcontract_issue', id)
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'删除委外发料单失败: {e}')
@@ -2295,6 +2299,7 @@ def register_subcontract_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def batch_delete_subcontract_issue():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (SubcontractIssue, SubcontractIssueItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
@@ -2335,6 +2340,9 @@ def register_subcontract_routes(app):
             for issue_no in deleted:
                 log_operation('批量删除委外发料单', f'发料单：{issue_no}', 'subcontract_issue', None)
             return jsonify({'status': 'success', 'msg': f'删除成功，共删除 {len(deleted)} 张委外发料单'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'批量删除委外发料单失败: {e}')
@@ -3045,6 +3053,7 @@ def register_subcontract_routes(app):
     @login_required
     def delete_subcontract_receive(id):
         """删除委外收货单"""
+        from services.draft_stock_guard import DraftStockConflict
         from app import (SubcontractReceive, SubcontractReceiveItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
@@ -3076,6 +3085,9 @@ def register_subcontract_routes(app):
 
             log_operation('删除委外收货单', f'收货单：{receive.receive_no}', 'subcontract_receive', id)
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'删除委外收货单失败: {e}')
@@ -3088,6 +3100,7 @@ def register_subcontract_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def batch_delete_subcontract_receive():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (SubcontractReceive, SubcontractReceiveItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
@@ -3128,6 +3141,9 @@ def register_subcontract_routes(app):
             for receive_no in deleted:
                 log_operation('批量删除委外入库单', f'收货单：{receive_no}', 'subcontract_receive', None)
             return jsonify({'status': 'success', 'msg': f'删除成功，共删除 {len(deleted)} 张委外入库单'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'批量删除委外入库单失败: {e}')

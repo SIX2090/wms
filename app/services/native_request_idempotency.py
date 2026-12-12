@@ -102,6 +102,26 @@ def _release(state):
         current_app.logger.exception('Native request reservation release failed; retry remains fenced')
 
 
+def _visible_receipt(endpoint, response):
+    """Recheck the current price setting without rewriting the original receipt."""
+    if endpoint not in ('opening_stock', 'opening_stock_edit', 'voice_out_draft'):
+        return response
+    if response is None or not 200 <= response.status_code < 300:
+        return response
+    from app import price_dimension_enabled
+    if price_dimension_enabled():
+        return response
+    body = response.get_json()
+    data = body.get('data') if isinstance(body, dict) else None
+    if isinstance(data, dict):
+        for row in [data, *(data.get('lines') or []), *(data.get('matches') or [])]:
+            if isinstance(row, dict):
+                row.pop('price', None)
+                row.pop('amount', None)
+        response.set_data(current_app.json.dumps(body))
+    return response
+
+
 def native_request_idempotent(endpoint):
     """Replay exact content and atomically commit every native business result."""
     def decorator(view):
@@ -162,7 +182,7 @@ def native_request_idempotent(endpoint):
                         allowed = _mobile_capability_allowed(user, 'voice_out_draft', drafts=True)
                     if not allowed:
                         return _error('当前 AI 权限或功能开关已变化，无法读取该历史结果，请先核对权限', 403)
-                return replay
+                return _visible_receipt(endpoint, replay)
             session = db.session()
             session.info['native_request'] = state
             committed = False
@@ -202,7 +222,8 @@ def native_request_idempotent(endpoint):
                                 and isinstance(saved, dict) and saved.get('fingerprint') == fingerprint
                                 and isinstance(saved.get('response'), dict)):
                             committed = True
-                            return make_response(jsonify(saved['response']), stored.status_code)
+                            recovered = make_response(jsonify(saved['response']), stored.status_code)
+                            return _visible_receipt(endpoint, recovered)
                     except Exception:
                         current_app.logger.exception('Native committed receipt recovery could not be confirmed')
                 current_app.logger.exception('Native request transaction rolled back; retry with original key')

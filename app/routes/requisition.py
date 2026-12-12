@@ -839,6 +839,7 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def delete_requisition(id):
+        from services.draft_stock_guard import DraftStockConflict
         from app import (ProductionRequisition, ProductionRequisitionItem,
                          StockTransaction, _acquire_order_write_lock, api_error,
                          log_operation)
@@ -871,6 +872,9 @@ def register_requisition_routes(app):
             db.session.commit()
             log_operation('删除工单领料单', f'工单领料单：{requisition.req_no}', 'requisition', id)
             return jsonify({'status': 'success'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f"删除工单领料单失败: {e}")
@@ -881,6 +885,7 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def batch_delete_requisition():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (ProductionRequisition, ProductionRequisitionItem,
                          StockTransaction, _acquire_order_write_lock, api_error,
                          log_operation)
@@ -926,6 +931,9 @@ def register_requisition_routes(app):
             for req_no in deleted:
                 log_operation('批量删除工单领料单', f'工单领料单：{req_no}', 'requisition', None)
             return jsonify({'status': 'success'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             app.logger.error(f"批量删除工单领料单失败: {e}")

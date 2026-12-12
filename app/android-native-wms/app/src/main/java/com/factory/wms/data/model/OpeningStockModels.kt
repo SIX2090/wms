@@ -24,8 +24,13 @@ data class OpeningStockDto(
     val price: Double?,
     val amount: Double?,
     val remark: String? = null,
-    val revision: String? = null
-)
+    val revision: String? = null,
+    @SerializedName("price_dimension_enabled") val priceDimensionEnabled: Boolean? = null
+) {
+    // Old servers did not distinguish a missing value from an intentionally hidden price.
+    val showPrice: Boolean get() = priceDimensionEnabled != false
+    val canEditValues: Boolean get() = quantity != null && (!showPrice || price != null)
+}
 
 /** 期初库存单行明细（扫码录入）。 */
 data class OpeningStockLine(

@@ -8,16 +8,46 @@
     let requestKey;
 
     const boxFilter = form.querySelector('[data-box-filter]');
-    boxFilter?.addEventListener('input', () => {
+    const summary = form.querySelector('[data-return-summary]');
+    const showAll = form.querySelector('[data-show-all-returns]');
+    function selectedInputs() {
+        return Array.from(form.querySelectorAll('[data-source-id]:enabled'))
+            .filter(input => input.type === 'checkbox' ? input.checked : input.value !== '');
+    }
+    function updateSummary() {
+        const selected = selectedInputs();
+        const hidden = selected.filter(input => input.closest('[data-return-box]').hidden).length;
+        summary.textContent = '已选 ' + selected.length + ' 行' +
+            (hidden ? '，其中 ' + hidden + ' 行被筛选隐藏，请核对后保存。' : '');
+        summary.classList.toggle('text-danger', hidden > 0);
+        showAll.hidden = !boxFilter.value;
+        return hidden;
+    }
+    function filterRows() {
         const query = boxFilter.value.trim().toLowerCase();
         form.querySelectorAll('[data-return-box]').forEach(row => {
             row.hidden = !row.dataset.returnBox.toLowerCase().includes(query);
         });
+        updateSummary();
+    }
+    boxFilter.addEventListener('input', filterRows);
+    showAll.addEventListener('click', () => {
+        boxFilter.value = '';
+        filterRows();
+        boxFilter.focus();
     });
+    form.addEventListener('input', event => {
+        if (event.target.matches('[data-source-id]')) updateSummary();
+    });
+    filterRows();
 
     form.addEventListener('submit', async function (event) {
         event.preventDefault();
         if (saving) return;
+        if (updateSummary()) {
+            showAll.focus();
+            return;
+        }
         const fields = new FormData(form);
         const data = {
             order_id: fields.get('order_id') ? Number(fields.get('order_id')) : null,
@@ -28,8 +58,7 @@
             location: fields.get('location') || '',
             remark: fields.get('remark') || '',
         };
-        data.items = Array.from(form.querySelectorAll('[data-source-id]:enabled'))
-            .filter(input => input.type === 'checkbox' ? input.checked : input.value !== '')
+        data.items = selectedInputs()
             .map(input => ({source_id: Number(input.dataset.sourceId), quantity: Number(input.value)}));
         if (!data.items.length) {
             status.textContent = '请填写至少一项退货数量';

@@ -188,6 +188,28 @@ class TestDocumentAudit:
             assert [r["quantity"] for r in snapshot["movements"]] == [qty, -qty]
             assert all(r["warehouse_id"] == 1 for r in snapshot["movements"])
 
+    @pytest.mark.parametrize("batch", [False, True])
+    def test_delete_preserves_unbalanced_draft(self, client, batch):
+        from app import StockTransaction, InOrder
+        with app_module.app.app_context():
+            order = _make_completed_in_order("UNBALANCED", 10)
+            order.status = "pending"
+            ident = order.id
+            db.session.add(StockTransaction(material_id=1, quantity=10, warehouse_id=1,
+                                            transaction_type="original", reference_type="in_order", reference_id=ident))
+            db.session.commit()
+        url = "/in_order/batch_delete" if batch else f"/in_order/{ident}/delete"
+        response = client.post(url, json={"ids": [ident]})
+        assert response.json["status"] == "error" and "冲平" in response.json["msg"], response.json
+        if batch:
+            assert response.json["deleted"] == 0
+        else:
+            assert response.status_code == 409
+        with app_module.app.app_context():
+            assert db.session.get(InOrder, ident).status == "pending"
+            assert StockTransaction.query.filter_by(reference_type="in_order", reference_id=ident).one().quantity == 10
+            assert _latest_audit("delete_in_order") is None
+
     def test_revert_out_order_audits(self, client):
         with app_module.app.test_request_context():
             mat = Material.query.filter_by(code="M001").first()

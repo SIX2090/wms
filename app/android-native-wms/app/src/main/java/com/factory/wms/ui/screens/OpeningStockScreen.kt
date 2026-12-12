@@ -268,7 +268,7 @@ fun OpeningStockScreen(
             },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    if (item.quantity == null || item.price == null) {
+                    if (!item.canEditValues) {
                         Text("原数量或单价未获取，请刷新后重试", color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium)
                         Spacer(modifier = Modifier.height(10.dp))
@@ -297,7 +297,7 @@ fun OpeningStockScreen(
                             modifier = Modifier
                                 .padding(top = QuantityStepperButtonTopOffset)
                                 .size(WmsDimens.TouchTargetMin),
-                            enabled = item.quantity != null && item.price != null,
+                            enabled = item.canEditValues,
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = CardCyan.copy(alpha = 0.1f)
@@ -309,7 +309,7 @@ fun OpeningStockScreen(
                         OutlinedTextField(
                             value = editBuiltQty,
                             onValueChange = { editBuiltQty = it },
-                            enabled = item.quantity != null && item.price != null,
+                            enabled = item.canEditValues,
                             label = { Text("数量（确切值）") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
@@ -332,7 +332,7 @@ fun OpeningStockScreen(
                             modifier = Modifier
                                 .padding(top = QuantityStepperButtonTopOffset)
                                 .size(WmsDimens.TouchTargetMin),
-                            enabled = item.quantity != null && item.price != null,
+                            enabled = item.canEditValues,
                             shape = RoundedCornerShape(12.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = CardCyan)
                         ) {
@@ -342,23 +342,25 @@ fun OpeningStockScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    OutlinedTextField(
-                        value = editBuiltPrice,
-                        onValueChange = { editBuiltPrice = it },
-                        enabled = item.quantity != null && item.price != null,
-                        label = { Text("单价") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CardCyan,
-                            focusedLabelColor = CardCyan
+                    if (item.showPrice) {
+                        OutlinedTextField(
+                            value = editBuiltPrice,
+                            onValueChange = { editBuiltPrice = it },
+                            enabled = item.canEditValues,
+                            label = { Text("单价") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CardCyan,
+                                focusedLabelColor = CardCyan
+                            )
                         )
-                    )
+                    }
 
                     // 差额预告：用户改之前就知道总账会怎么动（期初是账的起点，改之前要心里有数）
                     val newQty = editBuiltQty.toDoubleOrNull()
@@ -378,18 +380,15 @@ fun OpeningStockScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        // AI-APP-FIX-107 / BUG-2026-09-26-006：价格与数量对称非空解析。
-                        // 原写法 `?: 0.0`——用户清空单价框点保存，单价被静默抹成 0
-                        // （期初金额直接错账）。现由 enabled 对称校验兜底，走到这里必然合法。
                         val qty = editBuiltQty.toDoubleOrNull() ?: return@Button
-                        val price = editBuiltPrice.toDoubleOrNull() ?: return@Button
+                        val price = if (item.showPrice) {
+                            editBuiltPrice.toDoubleOrNull() ?: return@Button
+                        } else null
                         viewModel.submitEdit(qty, price)
                     },
-                    // 数量非法禁用、价格非法此前却静默清零——校验不对称是错账根源；
-                    // 现两侧一致（合法 0 价仍允许，如赠品/试制品）。
-                    enabled = item.quantity != null && item.price != null &&
-                        (editBuiltQty.toDoubleOrNull() ?: -1.0) >= 0.0 &&
-                        (editBuiltPrice.toDoubleOrNull() ?: -1.0) >= 0.0 &&
+                    enabled = item.canEditValues &&
+                        editBuiltQty.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true &&
+                        (!item.showPrice || editBuiltPrice.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true) &&
                         !uiState.updating,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CardCyan)
@@ -1533,7 +1532,9 @@ internal fun BuiltItemCard(item: OpeningStockDto, onClick: (() -> Unit)?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = true)
             }
             val meta = listOfNotNull(item.date?.takeIf { it.isNotBlank() }?.let { "建账日 $it" },
-                item.price?.let { "单价 ¥%.2f".format(it) } ?: "单价未获取").joinToString("   ")
+                if (item.showPrice) {
+                    item.price?.let { "单价 ¥%.2f".format(it) } ?: "单价未获取"
+                } else null).joinToString("   ")
             Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val quantity = item.quantity?.let { q ->

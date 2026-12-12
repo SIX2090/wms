@@ -773,6 +773,7 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_after_sale_out_order(id):
+        from services.draft_stock_guard import DraftStockConflict
         from datetime import datetime
         from app import (AfterSaleOutOrder, StockTransaction, _acquire_order_write_lock,
                          _release_document_push_lines, api_error, log_operation)
@@ -808,6 +809,9 @@ def register_after_sale_out_routes(app):
             db.session.commit()
             log_operation('删除' + label, f'{label}：{order.order_no}', 'after_sale_out_order', order.id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             return api_error('删除失败，请稍后重试')
@@ -905,6 +909,7 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_after_sale_out():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, StockTransaction,
                          _acquire_order_write_lock, api_error,
                          _release_document_push_lines, log_operation)
@@ -950,6 +955,9 @@ def register_after_sale_out_routes(app):
                 db.session.delete(order)
                 db.session.commit()
                 deleted_count += 1
+            except DraftStockConflict as exc:
+                db.session.rollback()
+                skipped.append(f'{order_no or f"ID:{order_id}"}({exc})')
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no or f"ID:{order_id}"}(错误)')

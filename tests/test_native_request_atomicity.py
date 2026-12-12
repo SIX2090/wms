@@ -270,3 +270,34 @@ def test_wrapped(native_case, monkeypatch, endpoint):
     assert changed.status_code == 409
     assert snapshot() == saved
     assert w.MobileApiRequest.query.count() == 1
+
+@pytest.mark.parametrize('price', [0, 37.89])
+def test_visible_receipt_opening_stock(native_case, monkeypatch, price):
+    client, _uid = native_case
+    w.Material.query.one().price = 18
+    w.db.session.commit()
+    path = '/api/opening_stock'
+    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: True)
+    original = {'warehouse_code': 'B2-A', 'request_id': 'initial-opening',
+                'lines': [{'material_code': 'B2-M', 'quantity': 2, 'price': price}]}
+    first = client.post(path, json=original)
+    assert first.status_code == 200, first.json
+    assert first.json['data']['lines'][0]['price'] == price
+    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: False)
+    replay = client.post(path, json=original)
+    assert replay.json['data']['lines'] == [{'material_code': 'B2-M', 'quantity': 2}]
+    row = client.get(path, query_string={'warehouse_id': w.Warehouse.query.one().id}).json['data']['items'][0]
+    assert row['price_dimension_enabled'] is False
+    assert 'price' not in row and 'amount' not in row
+    edited = client.post(path + '/' + str(row['id']), json={
+        'request_id': 'edit-opening', 'quantity': 3, 'price': 99, 'revision': row['revision']})
+    assert edited.status_code == 200, edited.json
+    assert 'price' not in edited.json['data'] and 'amount' not in edited.json['data']
+    assert w.OpeningStock.query.one().price == price
+    hidden = client.post(path, json={'warehouse_code': 'B2-A', 'request_id': 'save-hidden',
+                                     'lines': [{'material_code': 'B2-M', 'quantity': 4, 'price': 91}]})
+    assert hidden.status_code == 200, hidden.json
+    assert hidden.json['data']['lines'] == [{'material_code': 'B2-M', 'quantity': 4}]
+    opening = w.OpeningStock.query.one()
+    assert opening.price == price and opening.amount == pytest.approx(4 * price)
+    assert w.Material.query.one().stock == 4

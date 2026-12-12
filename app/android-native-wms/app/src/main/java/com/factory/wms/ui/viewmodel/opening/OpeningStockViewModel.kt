@@ -487,22 +487,23 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
      * 成功后重新拉一次列表——差额调整会影响其他行的侧写（金额/流水），
      * 本地 patch 容易与服务端口径漂移，重拉最稳。
      */
-    fun submitEdit(newQuantity: Double, newPrice: Double) {
+    fun submitEdit(newQuantity: Double, newPrice: Double?) {
         val state = _uiState.value
         val item = state.editingItem ?: return
         val lineId = item.id ?: return
         if (state.updating) return
-        if (newQuantity < 0 || newPrice < 0) {
+        if (!newQuantity.isFinite() || newQuantity < 0 ||
+            (item.showPrice && (newPrice == null || !newPrice.isFinite() || newPrice < 0))) {
             _uiState.value = state.copy(error = "数量与单价不能小于 0")
             return
         }
         val oldQuantity = item.quantity
         val oldPrice = item.price
-        if (oldQuantity == null || oldPrice == null) {
+        if (!item.canEditValues) {
             _uiState.value = state.copy(error = "原数量或单价未获取，请刷新后重试")
             return
         }
-        if (newQuantity == oldQuantity && newPrice == oldPrice) {
+        if (newQuantity == oldQuantity && (!item.showPrice || newPrice == oldPrice)) {
             _uiState.value = state.copy(editingItem = null)
             return
         }
@@ -513,7 +514,7 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
                 lineId = lineId,
                 request = OpeningStockUpdateRequest(
                     quantity = newQuantity,
-                    price = newPrice,
+                    price = if (item.showPrice) newPrice else null,
                     revision = item.revision
                 )
             ).fold(

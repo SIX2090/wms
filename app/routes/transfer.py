@@ -773,6 +773,7 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_transfer(id):
+        from services.draft_stock_guard import DraftStockConflict
         from app import (TransferOrder, TransferOrderItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify
@@ -809,6 +810,9 @@ def register_transfer_routes(app):
 
             log_operation('删除调拨单', f'调拨单：{transfer.transfer_no}', 'transfer', id)
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             return api_error('删除失败，请稍后重试')
@@ -818,6 +822,7 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_transfer():
+        from services.draft_stock_guard import DraftStockConflict
         from app import (TransferOrder, TransferOrderItem, StockTransaction,
                          _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify, request
@@ -871,6 +876,9 @@ def register_transfer_routes(app):
                 db.session.delete(transfer)
                 db.session.commit()
                 deleted_count += 1
+            except DraftStockConflict as exc:
+                db.session.rollback()
+                skipped.append(f'{transfer_no or f"ID:{transfer_id}"}({exc})')
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{transfer_no or f"ID:{transfer_id}"}(错误)')

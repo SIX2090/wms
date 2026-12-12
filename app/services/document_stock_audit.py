@@ -58,6 +58,16 @@ def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None
         'movements': [snapshot_audit_row(row) for row in movements.order_by(StockTransaction.id)],
     }
     if deleting:
+        # Cancelled adjustments retain their ledger. Other drafts physically remove it.
+        if kind != 'adjustment' and snapshot['movements']:
+            from app import db, location_management_enabled
+            from services.draft_stock_guard import validate_draft_movements
+            legacy_owners = {}
+            if any(row['warehouse_id'] is None for row in snapshot['movements']):
+                from services.warehouse_identity import legacy_warehouse_location_owners
+                legacy_owners = dict(db.session.execute(legacy_warehouse_location_owners()).all())
+            validate_draft_movements(snapshot['movements'], use_locations=location_management_enabled(),
+                                     legacy_owners=legacy_owners)
         if deleted_header:
             snapshot.update(deleted_header)
         stage_order_audit(operation or 'delete_' + kind, order, old=snapshot, reason=reason or '草稿删除',

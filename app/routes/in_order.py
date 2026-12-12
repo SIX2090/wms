@@ -3476,6 +3476,7 @@ def register_in_order_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_in_order(id):
+        from services.draft_stock_guard import DraftStockConflict
         from sqlalchemy.orm import selectinload
         from app import (_purchase_reservation_error, InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem, StockTransaction,
                          _acquire_order_write_lock,
@@ -3546,6 +3547,9 @@ def register_in_order_routes(app):
             log_operation('删除入库单', f'入库单：{order.order_no}', 'in_order', id, occurred_at=deleted_at)
             app.logger.info(f'入库单删除：{order.order_no}')
             return jsonify({'status': 'success', 'msg': '删除成功'})
+        except DraftStockConflict as exc:
+            db.session.rollback()
+            return jsonify({'status': 'error', 'msg': str(exc)}), 409
         except Exception as e:
             db.session.rollback()
             return api_error('删除失败，请稍后重试')
@@ -3862,6 +3866,7 @@ def register_in_order_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_in_order():
+        from services.draft_stock_guard import DraftStockConflict
         from sqlalchemy.orm import joinedload, selectinload
         from app import (_purchase_reservation_error, InOrder, PurchaseOrder, StockTransaction, _acquire_order_write_lock,
                          _source_has_active_push, api_error, log_operation,
@@ -3952,6 +3957,9 @@ def register_in_order_routes(app):
                 affected_purchase_order_ids.update(order_purchase_order_ids)
                 deleted_count += 1
                 log_operation('批量删除入库单', f'入库单：{order_no}', 'in_order', order_id, occurred_at=deleted_at)
+            except DraftStockConflict as exc:
+                db.session.rollback()
+                skipped.append(f'{order_no}({exc})')
             except Exception:
                 db.session.rollback()
                 skipped.append(f'{order_no}(错误)')
