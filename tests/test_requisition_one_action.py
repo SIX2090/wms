@@ -104,6 +104,7 @@ const WMS={api:{postRaw(url,payload){
 }}};
 function fetch(url,options){return WMS.api.postRaw(url,options).then(data=>({json:()=>Promise.resolve(data)}));}
 const isSaleOrder=false,isOtherOut=false,isPurchaseReturn=false,purchaseReturnRequiresOrder=false;
+const salesQuantityOnly=false;
 const partyField='supplier_id',partyLabel='供应商',supplierRequired=true,returnAddUrl='/out_order/add';
 let outOrderSubmitting=false;
 function clearInOrderValidation(){}

@@ -5,7 +5,7 @@
     var searches = new WeakMap();
     var pageSize = 2000;
 
-    async function refresh(target, warehouse) {
+    async function refresh(target, warehouse, options) {
         var ticket = {};
         active.set(target, ticket);
         var current = function() { return active.get(target) === ticket; };
@@ -13,7 +13,8 @@
         try {
             for (var page = 1; ; page++) {
                 var response = await global.WMS.api.getRaw('/material/api/all?page=' + page + '&per_page=' + pageSize +
-                    (warehouse ? '&warehouse=' + encodeURIComponent(warehouse) : ''));
+                    (warehouse ? '&warehouse=' + encodeURIComponent(warehouse) : '') +
+                    (options?.quantityOnly ? '&quantity_only=1' : ''));
                 if (!current()) return false;
                 if (!response || response.status !== 'success' || !Array.isArray(response.materials) ||
                     !Number.isSafeInteger(response.total) || response.total < 0 ||
@@ -76,7 +77,7 @@
         return option ? option.textContent.trim() : field.value;
     }
 
-    async function search(target, input, render) {
+    async function search(target, input, render, options) {
         var ticket = {};
         var word = input.value.trim();
         var warehouse = warehouseFromForm();
@@ -90,7 +91,8 @@
         var items;
         try {
             var response = await global.WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(word) +
-                '&limit=50&warehouse=' + encodeURIComponent(warehouse));
+                '&limit=50&warehouse=' + encodeURIComponent(warehouse) +
+                (options?.quantityOnly ? '&quantity_only=1' : ''));
             if (!current()) return;
             if (!response || response.status !== 'success' || !Array.isArray(response.data) ||
                 response.data.some(function(item) { return !item || typeof item.code !== 'string' || typeof item.name !== 'string'; })) {
@@ -109,7 +111,7 @@
         render(items);
     }
 
-    function bindWarehouse(target, syncMaterialFields) {
+    function bindWarehouse(target, syncMaterialFields, options) {
         var field = document.querySelector('[name="warehouse_id"], [name="warehouse"], [name="from_warehouse"], select[name="from_location"]');
         if (!field || !field.addEventListener || field.dataset && field.dataset.stockScopeBound) return;
         if (field.dataset) field.dataset.stockScopeBound = 'true';
@@ -121,7 +123,7 @@
             }
             document.querySelectorAll('.material-stock').forEach(function(input) { input.value = ''; });
             try {
-                if (!await refresh(target, warehouse)) return;
+                if (!await refresh(target, warehouse, options)) return;
                 document.querySelectorAll('.material-code').forEach(function(input) {
                     var material = target.find(function(item) { return item.code === input.value.trim(); });
                     var row = input.closest('tr');

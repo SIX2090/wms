@@ -6183,7 +6183,7 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
             committed[material_id] = quantity
     return committed
 
-def serialize_material_with_stock(material, warehouse, stock_map=None):
+def serialize_material_with_stock(material, warehouse, stock_map=None, *, quantity_only=False):
     """单据页物料序列化：stock 改为单据仓库口径（审计 B11/A11）。
 
     旧 serialize_material 给的是全局 Material.stock，多仓下前端看到合计库存、
@@ -6193,7 +6193,7 @@ def serialize_material_with_stock(material, warehouse, stock_map=None):
     16 秒级卡死，2026-10-18 实测 out_order/add 16015ms）；不传时才自己查。
     """
     from utils import serialize_material
-    data = serialize_material(material)
+    data = serialize_material(material, quantity_only=quantity_only)
     if stock_map is None and warehouse is not None:
         stock_map = get_warehouse_stock_quantities(warehouse)
     if stock_map is not None:

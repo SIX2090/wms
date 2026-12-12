@@ -21,9 +21,12 @@ def refresh_source(source, page):
     return function(source, 'refreshMaterials')
 
 
-@pytest.mark.parametrize('page', PAGES)
+@pytest.mark.parametrize('page', PAGES + ['out_order_add_quantity_only'])
 @pytest.mark.parametrize('action', ['pages', 'empty', 'later_error', 'shape', 'changing', 'duplicates', 'order', 'latest_error', 'stale_error', 'busy', 'invalid_row', 'bad_array', 'http', 'business'])
 def test_refresh_fetches_every_page_before_replacing_cache(page, action):
+    quantity_only = page == 'out_order_add_quantity_only'
+    if quantity_only:
+        page = 'out_order_add'
     source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
     asset = ROOT / 'app/static/js/material-cache.js'
     program = r"""
@@ -32,12 +35,13 @@ const calls=[],pending=[],messages=[],button={disabled:false,innerHTML:'刷新�
 const ctx={document:{querySelector:s=>s.startsWith('meta')?{content:'token'}:button,getElementById:()=>({textContent:''})},FormData:class{},URLSearchParams,
  fetch:(url,options)=>{calls.push({url,options});return new Promise((resolve,reject)=>pending.push({resolve,reject}));},
  showToast:(message,type)=>messages.push({message,type}),notifyMaterialRefresh:(message,type,silent)=>{if(!silent)messages.push({message,type});}};ctx.window=ctx;
-vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext('const materials=[{id:9999,code:"KEEP",name:"已选物料"}];',ctx);if(p.asset)vm.runInContext(p.asset,ctx);vm.runInContext(p.refresh,ctx);
+vm.createContext(ctx);ctx.salesQuantityOnly=p.quantityOnly;vm.runInContext(p.api,ctx);vm.runInContext('const materials=[{id:9999,code:"KEEP",name:"已选物料"}];',ctx);if(p.asset)vm.runInContext(p.asset,ctx);vm.runInContext(p.refresh,ctx);
 const rows=(start,count)=>Array.from({length:count},(_,i)=>({id:start+i,code:'M'+(start+i),name:'料'+(start+i),unit:'个',stock:3}));
 const codes=()=>Array.from(vm.runInContext('materials',ctx),x=>x.code);
 async function finish(index,items,total=items.length,page=1,error=null){let data={status:'success',materials:items,total,page,per_page:2000,pages:Math.ceil(total/2000)};if(error==='business')data.status='error';pending[index].resolve({ok:error!=='http',status:error==='http'?503:200,json:()=>Promise.resolve(data)});for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));}
 (async()=>{
  ctx.refreshMaterials();assert.equal(calls.length,1);
+ assert.equal(new URL(calls[0].url,'https://fixture').searchParams.get('quantity_only'),p.quantityOnly?'1':null);
  if(['order','latest_error','stale_error','busy'].includes(p.action)){
   ctx.refreshMaterials();
   if(p.action==='busy'){await finish(0,rows(1,1));if(p.page==='out_order_add')assert(button.disabled,'old finally must not unlock an active newer refresh');assert.deepEqual(codes(),['KEEP']);await finish(1,rows(2005,1));}
@@ -61,7 +65,7 @@ async function finish(index,items,total=items.length,page=1,error=null){let data
     binary = shutil.which('node')
     assert binary, 'Node.js is required for material cache runtime tests'
     result = subprocess.run([binary, '--max-old-space-size=64', '-e', program],
-                            input=json.dumps(dict(page=page, action=action, refresh=refresh_source(source, page),
+                            input=json.dumps(dict(page=page, action=action, refresh=refresh_source(source, page), quantityOnly=quantity_only,
                                                   api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
                                                   asset=asset.read_text(encoding='utf-8') if asset.exists() else '')),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)

@@ -33,14 +33,15 @@ PROGRAM=r'''
 const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const calls=[],pending=[],messages=[],issues=[];let bar;
 const fields=Object.fromEntries(Object.entries({date:'2026-10-20',department_id:p.embedded?'':'3',picker:'fixture picker',warehouse_id:'2',business_type:p.kind==='normal'?'领料单':p.kind==='sale'?'销售出库':p.kind==='other'?'其他出库':'采购退货出库',order_id:'',order_no:'OUT-OLD-FIXTURE',remark:'old remarks',customer:'fixture customer'}).map(([name,value])=>[name,{value,focus(){}}]));
-const row={dataset:p.kind==='sale'?{salesSourceId:'73'}:{},querySelector:s=>{const data={'.material-code':'M-OLD','.material-qty':'2.5','.material-price':'0','.line-contract-no':'old contract','.line-project-name':'old project','.material-remark':'old line'};return s in data?{value:data[s],style:{}}:null;}};
+const row={dataset:p.kind==='sale'?{salesSourceId:'73',outOrderItemId:'51'}:{},querySelector:s=>{const data={'.material-code':'M-OLD','.material-qty':'2.5','.material-price':'0','.line-contract-no':'old contract','.line-project-name':'old project','.material-remark':'old line'};return s in data?{value:data[s],style:{}}:null;}};
 function node(tag,attrs={}){return{tag,attrs,disabled:false,children:[],getAttribute:k=>attrs[k]??null,setAttribute(k,v){attrs[k]=v;},
  removeAttribute(k){delete attrs[k];},get childNodes(){return this.children;},replaceChildren(...children){this.children=children;},classList:{add(){},contains(){return false;}},appendChild(child){this.children.push(child);},addEventListener(type,fn){this[type]=fn;},click(){if(this.clickHandler)this.clickHandler();}};}
 const buttons=p.buttons.map(attrs=>node('button',attrs));const primary=buttons.find(n=>n.attrs['data-wms-save-complete']);
 const content={insertBefore:n=>bar=n};
 const document={body:{classList:{contains:c=>c==='embedded-page'&&p.embedded,add(){}}},querySelector:s=>{if(s==='meta[name="csrf-token"]')return {content:'fixture-token'};const name=(s.match(/name="([^"]+)"/)||[])[1];if(name)return fields[name]||null;if(s==='meta[name="csrf-token"]')return {content:'fixture-token'};if(s==='button[data-wms-save-complete]')return primary||null;if(s==='.embedded-content')return content;if(s==='#addForm, #docForm')return{};return null;},querySelectorAll:s=>s==='#materialTableBody tr'?[row]:buttons.concat(bar?bar.children:[]),getElementById:()=>null,createElement:tag=>{const n=node(tag);n.addEventListener=(type,fn)=>{if(type==='click')n.clickHandler=fn;};return n;}};
 const ctx={document,Headers,FormData,URL,URLSearchParams,location:{origin:'http://fixture',pathname:'/out_order/add',search:p.embedded?'?embedded=1':'',href:'http://fixture/out_order/add'+(p.embedded?'?embedded=1':'')},showToast:(message,type)=>messages.push({message,type}),confirm:()=>true,fetch:(url,options)=>{calls.push({url,options,body:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));},isWmsEmbeddedPage:()=>p.embedded,isWmsListPage:()=>false,pageHasOwnButton:()=>false,trimWmsActionbarDividers:rows=>rows,createDocumentNavigationGroup:()=>null,saveCurrentPage:()=>assert.fail('toolbar must proxy actual primary submit')};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);
-vm.runInContext('const isSaleOrder='+JSON.stringify(p.kind==='sale')+',isOtherOut='+JSON.stringify(p.kind==='other')+',isPurchaseReturn='+JSON.stringify(p.kind==='return')+',purchaseReturnRequiresOrder=false,returnAddUrl='+JSON.stringify(p.returnAddUrl)+';let outOrderSubmitting=false;',ctx);
+vm.runInContext('const isSaleOrder='+JSON.stringify(p.kind==='sale')+',isOtherOut='+JSON.stringify(p.kind==='other')+',isPurchaseReturn='+JSON.stringify(p.kind==='return')+',purchaseReturnRequiresOrder=false,returnAddUrl='+JSON.stringify(p.returnAddUrl)+';const priceDimensionEnabled='+JSON.stringify(!p.quantityOnly)+';let outOrderSubmitting=false;',ctx);
+vm.runInContext(p.quantityMode,ctx);
 vm.runInContext(p.helpers,ctx);vm.runInContext(p.submit,ctx);
 for(const button of buttons)button.clickHandler=()=>vm.runInContext(button.attrs.onclick,ctx);
 ctx.showDocumentCompletionIssue=(url,result)=>issues.push({url,result});
@@ -53,7 +54,7 @@ function response(stage){const outcome=p.scenario;const status=outcome==='comple
  else if(p.kind==='normal'){assert(primary);click=()=>primary.click();}
  else if(p.kind==='other')click=()=>ctx.submitForm(false,false);
  else click=()=>buttons.find(n=>n.attrs.onclick==='submitForm()').click();
- const original=ctx.location.href;click();await settle();click();assert.equal(calls.length,1,'double click does not duplicate the save');assert.equal(calls[0].url,'/out_order/add');assert.equal(calls[0].body.items[0].quantity,2.5);assert.equal(calls[0].body.items[0].price,0);assert.equal(calls[0].body.items[0].source_sales_order_item_id,p.kind==='sale'?'73':undefined);assert.equal(calls[0].body.department_id,p.embedded?'':'3');assert.equal(calls[0].body.date,'2026-10-20');assert.equal(calls[0].body.order_no,'OUT-OLD-FIXTURE');assert.equal(calls[0].options.headers['X-CSRFToken'],'fixture-token');
+ const original=ctx.location.href;click();await settle();click();assert.equal(calls.length,1,'double click does not duplicate the save');assert.equal(calls[0].url,'/out_order/add');assert.equal(calls[0].body.items[0].quantity,2.5);assert.equal(calls[0].body.items[0].price,p.quantityOnly?undefined:0);assert.equal(calls[0].body.items[0].out_order_item_id,p.quantityOnly?51:undefined);assert.equal(calls[0].body.items[0].source_sales_order_item_id,p.kind==='sale'?'73':undefined);assert.equal(calls[0].body.department_id,p.embedded?'':'3');assert.equal(calls[0].body.date,'2026-10-20');assert.equal(calls[0].body.order_no,'OUT-OLD-FIXTURE');assert.equal(calls[0].options.headers['X-CSRFToken'],'fixture-token');
  pending[0].resolve(response('save'));await settle();
  if(p.scenario==='save_error'){assert.equal(calls.length,1);assert.equal(ctx.location.href,original);assert(!buttons.some(n=>n.disabled));return;}
  if(p.nextEntry){
@@ -74,7 +75,7 @@ function response(stage){const outcome=p.scenario;const status=outcome==='comple
 '''
 
 
-def run(scenario='success',embedded=False,kind='normal',submit_override=None,next_entry=False):
+def run(scenario='success',embedded=False,kind='normal',submit_override=None,next_entry=False,quantity_only=False):
     source=(ROOT/'app/templates/out_order_add.html').read_text(encoding='utf-8')
     declarations, content=source.split('{% block content %}',1)
     permission=next(line for line in declarations.splitlines() if line.startswith('{% set can_create_out '))
@@ -90,6 +91,9 @@ def run(scenario='success',embedded=False,kind='normal',submit_override=None,nex
     helpers += '\n' + (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')
     return_add_url = {'sale': '/out_order/add?type=sale', 'return': '/out_order/add?type=purchase_return'}.get(kind, '/out_order/add')
     payload=dict(scenario=scenario,embedded=embedded,kind=kind,buttons=buttons,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helpers=helpers,submit=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+(submit_override or function(source,'submitForm')),nextEntry=next_entry,returnAddUrl=return_add_url)
+    payload.update(quantityOnly=quantity_only, quantityMode=next(
+        line for line in source.splitlines() if line.startswith('const salesQuantityOnly =')
+    ))
     node=shutil.which('node');assert node,'Node required for actual requisition submit'
     result=subprocess.run([node,'--max-old-space-size=64','-e',PROGRAM],input=json.dumps(payload),capture_output=True,text=True,encoding='utf-8',timeout=15)
     assert result.returncode==0,result.stdout+result.stderr
@@ -118,6 +122,10 @@ def test_outbound_save_and_add_reopens_fresh_form_in_same_mode(kind, embedded):
 
 def test_outbound_failed_save_and_add_stays_on_form():
     run('save_error', kind='sale', embedded=True, next_entry=True)
+
+
+def test_quantity_only_sales_form_submits_row_identity_without_price():
+    run(kind='sale', quantity_only=True)
 
 
 def test_fresh_get_has_today_new_number_no_old_id_or_details(monkeypatch):

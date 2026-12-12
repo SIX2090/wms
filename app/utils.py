@@ -251,7 +251,7 @@ def serialize_customer(customer):
     }
 
 
-def serialize_material(material):
+def serialize_material(material, *, quantity_only=False):
     if not material:
         return None
     
@@ -273,7 +273,7 @@ def serialize_material(material):
         'purpose': material.purpose or '',
         'supply_type': getattr(material, 'supply_type', None) or '',
         'lead_time_days': int(getattr(material, 'lead_time_days', 0) or 0),
-        'price': float(material.price or 0),
+        **({} if quantity_only else {'price': float(material.price or 0)}),
         'stock': float(format_quantity(material.stock or 0) or 0),
         'unit': unit_obj,
     }

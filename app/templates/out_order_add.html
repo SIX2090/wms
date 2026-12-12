@@ -448,6 +448,7 @@ const purchaseReturnRequiresOrder = {{ purchase_return_requires_order|default(tr
 const returnAddUrl = {{ (return_add_url or '/out_order/add')|tojson }};
 const prefill = {{ (prefill or {})|tojson }};
 const priceDimensionEnabled = {{ (price_dimension_enabled if price_dimension_enabled is defined else true)|tojson }};
+const salesQuantityOnly = isSaleOrder && !priceDimensionEnabled;
 let activeDropdown = null;
 let activeIndex = -1;
 
@@ -478,7 +479,7 @@ function fillMaterialFields(row, material, options = {}) {
     row.querySelector('.material-stock').value = formatStock(material.stock);
 
     const priceInput = row.querySelector('.material-price');
-    if (priceInput && (options.forcePrice || priceInput.value === '')) {
+    if (priceInput && !priceInput.readOnly && (options.forcePrice || priceInput.value === '')) {
         const price = parseFloat(material.price);
         priceInput.value = Number.isFinite(price) ? price.toFixed(2) : '0.00';
     }
@@ -590,7 +591,7 @@ function _initOutOrderRow(row, rowIndex) {
         <td data-column-key="spec"><input type="text" class="form-control material-spec" readonly></td>
         <td data-column-key="unit"><input type="text" class="form-control material-unit" readonly></td>
         <td data-column-key="quantity"><input type="number" class="form-control material-qty" min="0" step="0.01"></td>
-        <td data-column-key="price"${priceCellClass}><input type="number" class="form-control material-price" min="0" step="0.01"></td>
+        <td data-column-key="price"${priceCellClass}><input type="number" class="form-control material-price" min="0" step="0.01"${isSaleOrder && !showPrice ? ' readonly' : ''}></td>
         <td data-column-key="amount" class="${amountCellClass}"><input type="text" class="form-control material-amount" readonly></td>
         <td data-column-key="stock" class="num-col"><input type="text" class="form-control material-stock" readonly></td>
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50"></td>
@@ -697,7 +698,7 @@ function showDropdown(row, showAll = false, candidates) {
         dropdown.style.display = 'none';
         WMS.materialCache.search(materials, input, function(items) {
             showDropdown(row, showAll, items);
-        });
+        }, {quantityOnly: salesQuantityOnly});
         return;
     }
 
@@ -846,6 +847,7 @@ function copyValuesToRow(source, target) {
         if (input && output) output.value = input.value;
     });
     target.dataset.salesSourceId = source.dataset.salesSourceId || '';
+    target.dataset.outOrderItemId = source.dataset.outOrderItemId || '';
     calcAmount(target);
     ensureIssueEntryRow();
 }
@@ -1049,10 +1051,10 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         const code = row.querySelector('.material-code').value.trim();
         if (code) {
             WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
-            WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
+            if (!salesQuantityOnly) WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
         }
         const qty = parseFloat(row.querySelector('.material-qty').value);
-        const rawPriceStr = (row.querySelector('.material-price').value || '').trim();
+        const rawPriceStr = salesQuantityOnly ? '' : (row.querySelector('.material-price').value || '').trim();
         const price = rawPriceStr === '' ? 0 : parseFloat(rawPriceStr);
         
         if (!code) {
@@ -1086,7 +1088,8 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             largeQtyCount++;
         }
         
-        items.push({ code, quantity: qty, price: price || 0,
+        items.push({ code, quantity: qty,
+            ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0}),
             ...(isSaleOrder && row.dataset.salesSourceId ? {source_sales_order_item_id: row.dataset.salesSourceId} : {}), contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim(), ...(isPurchaseReturn && row.querySelector('.line-source-in-item-id')?.value ? { source_in_order_item_id: row.querySelector('.line-source-in-item-id').value } : {}) });
     }
     
@@ -1233,7 +1236,7 @@ document.addEventListener('click', function(e) {
 });
 
 document.addEventListener('DOMContentLoaded', function() {
-    WMS.materialCache.bindWarehouse(materials);
+    WMS.materialCache.bindWarehouse(materials, null, {quantityOnly: salesQuantityOnly});
     {% if not is_other_out and not is_sale_order and not is_purchase_return %}
     WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !outOrderSubmitting);
     {% endif %}
@@ -1247,13 +1250,14 @@ document.addEventListener('DOMContentLoaded', function() {
     editItems.forEach((item) => {
         const row = findEmptyRow() || addNewRow();
         row.dataset.salesSourceId = item.source_sales_order_item_id || '';
+        row.dataset.outOrderItemId = item.out_order_item_id || '';
         row.querySelector('.material-code').value = item.material_code;
         const matchedMaterial = findMaterialByCode(item.material_code);
         if (matchedMaterial) {
             fillMaterialFields(row, matchedMaterial);
         }
         row.querySelector('.material-qty').value = item.quantity;
-        row.querySelector('.material-price').value = item.price;
+        if (!salesQuantityOnly) row.querySelector('.material-price').value = item.price;
         row.querySelector('.line-contract-no').value = item.contract_no;
         row.querySelector('.line-project-name').value = item.project_name;
         row.querySelector('.material-remark').value = item.remark;
@@ -1324,7 +1328,9 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     if (window.WMS && window.WMS.DocumentGrid) {
-        const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: true });
+        const lookup = WMS.DocumentGrid.createMaterialLookup({
+            materials, requireWarehouse: true, quantityOnly: salesQuantityOnly
+        });
         window.outOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
@@ -1343,7 +1349,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 { key: 'contract_no', selector: '.line-contract-no', label: '合同编号', headerAliases: ['合同号'], maxLength: 50 },
                 { key: 'project_name', selector: '.line-project-name', label: '工程名称', headerAliases: ['项目名称'], maxLength: 200 },
                 { key: 'remark', selector: '.material-remark', label: '备注', maxLength: 500 }
-            ],
+            ].filter(column => !salesQuantityOnly || !['price', 'amount'].includes(column.key)),
             isCellLocked: (row, colDef) => {
                 if (colDef.key === 'material_code') {
                     if (isSaleOrder && row.dataset && row.dataset.salesSourceId) return true;
@@ -1394,12 +1400,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 const srcIn = row.querySelector('.line-source-in-item-id');
                 return {
                     salesSourceId: row.dataset ? (row.dataset.salesSourceId || '') : '',
+                    outOrderItemId: row.dataset ? (row.dataset.outOrderItemId || '') : '',
                     sourceInItemId: srcIn ? (srcIn.value || '') : ''
                 };
             },
             restoreRowMeta: (row, meta) => {
                 if (!meta) return;
                 if (row.dataset) row.dataset.salesSourceId = meta.salesSourceId || '';
+                if (row.dataset) row.dataset.outOrderItemId = meta.outOrderItemId || '';
                 const srcIn = row.querySelector('.line-source-in-item-id');
                 if (srcIn) srcIn.value = meta.sourceInItemId || '';
             },
@@ -1410,7 +1418,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentDraft) {
         const draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '').trim() || 'default';
         window.outOrderDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'out_order:' + draftBusinessType + ':' + (currentOrderId || 'new'),
+            scope: 'out_order:' + draftBusinessType + ':' + (currentOrderId || 'new') + (salesQuantityOnly ? ':quantity-only' : ''),
             form: 'addForm',
             bodyId: 'materialTableBody',
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),
@@ -1418,6 +1426,16 @@ document.addEventListener('DOMContentLoaded', function() {
             renumberRows: renumberRows,
             recalcRow: (row) => calcAmount(row),
             recalcTotal: () => { if (typeof calcTotal === 'function') calcTotal(); },
+            captureRowMeta: salesQuantityOnly ? row => ({
+                outOrderItemId: row.dataset.outOrderItemId || '',
+                salesSourceId: row.dataset.salesSourceId || ''
+            }) : undefined,
+            restoreRowMeta: salesQuantityOnly ? (row, meta) => {
+                if (meta) {
+                    row.dataset.outOrderItemId = meta.outOrderItemId || '';
+                    row.dataset.salesSourceId = meta.salesSourceId || '';
+                }
+            } : undefined,
             restoreMaterialCode: (row, code) => {
                 const input = row.querySelector('.material-code');
                 if (input) input.value = code || '';
@@ -1489,7 +1507,8 @@ function refreshMaterials(options) {
         btn.disabled = true;
         btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i> 刷新中...';
     }
-    return WMS.materialCache.refresh(materials, WMS.materialCache.warehouseFromForm()).then(function(applied) {
+    return WMS.materialCache.refresh(materials, WMS.materialCache.warehouseFromForm(),
+        {quantityOnly: salesQuantityOnly}).then(function(applied) {
         if (applied) notifyMaterialRefresh('物料列表已更新，共 ' + materials.length + ' 条', 'success', silent);
     }).catch(function(err) {
         notifyMaterialRefresh('刷新失败：' + err.message, 'danger', silent);
@@ -2011,8 +2030,8 @@ function showPasteModal() {
     modal.innerHTML = `
         <div style="background:white;border-radius:8px;padding:24px;width:600px;max-width:90%;max-height:80vh;display:flex;flex-direction:column;">
             <h5 style="margin:0 0 16px 0;font-size:16px;font-weight:600;">Excel粘贴导入</h5>
-            <p style="color:#666;font-size:13px;margin:0 0 12px 0;">从 Excel 复制数据后粘贴到下方，可以带模板表头。列顺序为物料编码、数量、单价，单价可留空。</p>
-            <textarea id="pasteArea" style="flex:1;min-height:200px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:monospace;resize:vertical;" placeholder="示例：\nM001    100    5.50\nM002    200    3.00\nM003    50     10.00"></textarea>
+            <p style="color:#666;font-size:13px;margin:0 0 12px 0;">从 Excel 复制数据后粘贴到下方，可以带模板表头。列顺序为${salesQuantityOnly ? '物料编码、数量。' : '物料编码、数量、单价，单价可留空。'}</p>
+            <textarea id="pasteArea" style="flex:1;min-height:200px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:monospace;resize:vertical;" placeholder="示例：\nM001    100${salesQuantityOnly ? '' : '    5.50'}"></textarea>
             <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
                 <button type="button" class="btn btn-secondary" onclick="document.getElementById('pasteModal').remove()">取消</button>
                 <button type="button" class="btn btn-primary" onclick="parsePastedData()">确认导入</button>
@@ -2037,7 +2056,8 @@ async function parsePastedData() {
     const splitRow = line => (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/)).map(s => s.trim());
     const headers = ['物料编码', '数量', '单价'];
     const firstRow = splitRow(lines[0]);
-    const hasHeader = firstRow.length === headers.length && headers.every((label, index) => label === firstRow[index]);
+    const hasHeader = firstRow.length === headers.length && headers.every((label, index) => label === firstRow[index]) ||
+        salesQuantityOnly && firstRow.length === 2 && headers.slice(0, 2).every((label, index) => label === firstRow[index]);
     if (hasHeader && lines.length === 1) {
         showToast('请填写物料明细后再粘贴', 'warning');
         return;
@@ -2060,7 +2080,7 @@ async function parsePastedData() {
             if (parts.length < 2 || !parts[0]) { reject(line, idx, '请填写物料编码和数量'); return; }
             const code = parts[0];
             const qty = Number(parts[1]);
-            const price = parts.length >= 3 && parts[2] !== '' ? Number(parts[2]) : null;
+            const price = !salesQuantityOnly && parts.length >= 3 && parts[2] !== '' ? Number(parts[2]) : null;
             const decimal = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/;
             if (!decimal.test(parts[1]) || !Number.isFinite(qty) || qty <= 0) {
                 reject(line, idx, '数量必须大于0，最多两位小数'); return;
@@ -2075,6 +2095,7 @@ async function parsePastedData() {
             const params = new URLSearchParams();
             missing.slice(offset, offset + 200).forEach(code => params.append('code', code));
             params.set('warehouse', warehouseContext);
+            if (salesQuantityOnly) params.set('quantity_only', '1');
             const found = await WMS.api.get('/material/api/by_codes?' + params.toString());
             if (!pasteArea.isConnected) return;
             if (warehouseContext !== WMS.materialCache.warehouseFromForm() || WMS.materialCache.isRefreshing(materials)) {
@@ -2094,8 +2115,10 @@ async function parsePastedData() {
             const sourceInput = row.querySelector('.line-source-in-item-id');
             if (sourceInput) sourceInput.value = '';
             row.querySelector('.material-qty').value = String(Number(entry.qty.toFixed(2)));
-            const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
-            row.querySelector('.material-price').value = price.toFixed(2);
+            if (!salesQuantityOnly) {
+                const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
+                row.querySelector('.material-price').value = price.toFixed(2);
+            }
 
             calcAmount(row);
             successCount++;

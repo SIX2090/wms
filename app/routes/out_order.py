@@ -816,7 +816,7 @@ def register_out_order_routes(app):
         from app import (Customer, InOrder, Material, OutOrder, OutOrderItem, Supplier, Unit,
                          generate_order_no, get_active_warehouses,
                          get_default_warehouse, get_warehouse_stock_quantities,
-                         location_management_enabled, purchase_return_requires_order,
+                         location_management_enabled, price_dimension_enabled, purchase_return_requires_order,
                          sales_outbound_requires_order,
                          serialize_customer, serialize_material_with_stock,
                          serialize_supplier, serialize_unit,
@@ -851,6 +851,7 @@ def register_out_order_routes(app):
                     materials.append(_it.material)
                     _loaded_ids.add(_it.material.id)
         is_sale_order = order.business_type == '销售出库' if order else order_type in ('sale', 'sales')
+        sales_quantity_only = is_sale_order and not price_dimension_enabled()
         is_other_out = order.business_type == '其他出库' if order else order_type in ('other', 'other_out')
         # P1-7 / D-05 采购退货出库：type=purchase_return 进入；使用供应商选择器并关联来源采购入库单。
         is_purchase_return = order.business_type == '采购退货出库' if order else order_type in ('purchase_return', 'return_out')
@@ -904,8 +905,11 @@ def register_out_order_routes(app):
         entry_type = '其他出库' if is_other_out else ('销售出库' if is_sale_order else ('采购退货出库' if is_purchase_return else '领料单'))
         return_add_url, return_list_url = _OUT_ORDER_URLS[entry_type]
         return render_template('out_order_add.html',
-                             materials=[serialize_material_with_stock(material, stock_warehouse, stock_map)
-                                        for material in materials],
+                             materials=[
+                                 serialize_material_with_stock(
+                                     material, stock_warehouse, stock_map, quantity_only=sales_quantity_only,
+                                 ) for material in materials
+                             ],
                              units=[serialize_unit(unit) for unit in units],
                              customers=[serialize_customer(customer) for customer in customers],
                              suppliers=[serialize_supplier(supplier) for supplier in suppliers],
@@ -954,7 +958,7 @@ def register_out_order_routes(app):
                                  'source_in_order_item_id': item.source_in_order_item_id,
                                  'source_sales_order_item_id': item.source_sales_order_item_id,
                                  'quantity': item.quantity,
-                                 'price': item.price,
+                                 **({'out_order_item_id': item.id} if sales_quantity_only else {'price': item.price}),
                                  'contract_no': item.contract_no or '',
                                  'project_name': item.project_name or '',
                                  'remark': item.remark or '',
@@ -979,7 +983,7 @@ def register_out_order_routes(app):
                          OutOrder, OutOrderItem, SalesOrder, api_error,
                          generate_order_no, get_default_warehouse, is_future_date,
                          location_management_enabled, log_operation,
-                         parse_date_value, parse_float_value,
+                         parse_date_value, parse_float_value, price_dimension_enabled,
                          purchase_return_requires_order,
                          recalculate_order_total, resolve_item_contract,
                          round_to_2_decimals, validate_inventory_warehouse,
@@ -1230,6 +1234,8 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '出库单至少需要一条明细'}), 400
 
+            sales_quantity_only = business_type == '销售出库' and not price_dimension_enabled()
+            original_rows = {row.id: row for row in order.items} if sales_quantity_only else {}
             if submitted_items:
                 # SALES-AUDIT-005：编辑重建明细前，按 material_id 保留
                 # source_sales_order_item_id 映射，否则重建后丢失来源关联，
@@ -1265,19 +1271,6 @@ def register_out_order_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {material_code} 的数量必须大于0')
 
-                raw_price = submitted_item.get('price')
-                if raw_price in (None, ''):
-                    price = round_to_2_decimals(max(0.0, float(material.price or 0)))
-                else:
-                    try:
-                        parsed_price = float(raw_price)
-                    except (TypeError, ValueError):
-                        db.session.rollback()
-                        return api_error(f'物料 {material_code} 的单价格式不正确')
-                    if not math.isfinite(parsed_price) or parsed_price < 0:
-                        db.session.rollback()
-                        return api_error(f'物料 {material_code} 的单价不能小于0')
-                    price = round_to_2_decimals(parsed_price)
                 # SALES-AUDIT-005：优先用前端回传的来源，其次按 material_id 恢复
                 candidates = source_item_by_material.get(material.id, set())
                 preserved_source_id = submitted_item.get('source_sales_order_item_id')
@@ -1301,6 +1294,43 @@ def register_out_order_routes(app):
                     return api_error('同一物料有多条销售来源，请重新打开出库单并核对明细', 409)
                 if not preserved_source_id:
                     preserved_source_id = next(iter(candidates), None)
+
+                raw_price = submitted_item.get('price')
+                if business_type == '销售出库' and not sales_quantity_only and 'out_order_item_id' in submitted_item:
+                    db.session.rollback()
+                    return api_error('价格显示设置已变化，请刷新出库单后重试', 409)
+                if sales_quantity_only:
+                    # 数量模式只回传行标识，由服务端恢复本单原物料价格。
+                    raw_price = None
+                    original_row_id = submitted_item.get('out_order_item_id')
+                    if original_row_id is not None:
+                        original_row = original_rows.get(original_row_id) if type(original_row_id) is int else None
+                        if original_row is None:
+                            db.session.rollback()
+                            return api_error('出库明细已变化，请刷新后重试', 409)
+                        if original_row.material_id == material.id:
+                            raw_price = original_row.price if original_row.price is not None else 0
+                    elif 'out_order_item_id' not in submitted_item:
+                        # 兼容尚未传行标识的旧客户端，同物料同来源出现多个价格时要求刷新。
+                        prices = {row.price or 0 for row in original_rows.values()
+                                  if row.material_id == material.id
+                                  and row.source_sales_order_item_id == preserved_source_id}
+                        if len(prices) > 1:
+                            db.session.rollback()
+                            return api_error('同一物料有不同单价，请刷新出库单后重试', 409)
+                        raw_price = next(iter(prices), None)
+                if raw_price in (None, ''):
+                    price = round_to_2_decimals(max(0.0, float(material.price or 0)))
+                else:
+                    try:
+                        parsed_price = float(raw_price)
+                    except (TypeError, ValueError):
+                        db.session.rollback()
+                        return api_error(f'物料 {material_code} 的单价格式不正确')
+                    if not math.isfinite(parsed_price) or parsed_price < 0:
+                        db.session.rollback()
+                        return api_error(f'物料 {material_code} 的单价不能小于0')
+                    price = round_to_2_decimals(parsed_price)
                 # P1-7 / D-01 采购退货出库：来源采购入库行校验（表头来源单/来源行/物料一致与可退量）。
                 source_in_order_item_id = None
                 src_ii_id = submitted_item.get('source_in_order_item_id')

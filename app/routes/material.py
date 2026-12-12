@@ -333,8 +333,12 @@ def register_material_routes(app):
         if selectable is not None:
             query = query.filter(selectable)
         rows = query.options(joinedload(Material.unit)).order_by(Material.code).all()
-        return jsonify(status='success', data=[serialize_material_with_stock(material, warehouse, stock_map)
-                       if warehouse else serialize_material(material) for material in rows],
+        quantity_only = request.args.get('quantity_only') == '1'
+        return jsonify(status='success', data=[
+                           serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
+                           if warehouse else serialize_material(material, quantity_only=quantity_only)
+                           for material in rows
+                       ],
                        total=len(rows), page=1, page_size=len(codes), total_pages=1)
 
     @app.route('/material/api/all')
@@ -364,10 +368,14 @@ def register_material_routes(app):
         pagination = _q.options(joinedload(Material.unit)).order_by(
             Material.code.asc()
         ).paginate(page=page, per_page=per_page, error_out=False)
+        quantity_only = request.args.get('quantity_only') == '1'
         return jsonify({
             'status': 'success',
-            'materials': [serialize_material_with_stock(m, warehouse, stock_map)
-                          if warehouse else serialize_material(m) for m in pagination.items],
+            'materials': [
+                serialize_material_with_stock(m, warehouse, stock_map, quantity_only=quantity_only)
+                if warehouse else serialize_material(m, quantity_only=quantity_only)
+                for m in pagination.items
+            ],
             'total': pagination.total,
             'page': pagination.page,
             'per_page': pagination.per_page,

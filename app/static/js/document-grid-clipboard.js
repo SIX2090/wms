@@ -2668,6 +2668,7 @@
                     const params = new URLSearchParams();
                     codes.slice(offset, offset + step).forEach(code => params.append('code', code));
                     if (warehouse) params.set('warehouse', warehouse);
+                    if (options?.quantityOnly) params.set('quantity_only', '1');
                     const list = await root.WMS.api.get('/material/api/by_codes?' + params.toString());
                     if (!Array.isArray(list)) {
                         throw new Error('物料查询结果无效，请重试');
