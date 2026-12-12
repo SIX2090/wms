@@ -12,11 +12,8 @@
     const fileMode = byId('bomFileMode');
     const list = byId('bomList');
     const manualMode = byId('bomManualMode');
-    const codeInput = byId('bomCode');
-    const amount = byId('bomAmount');
     const manualStatus = byId('bomManualStatus');
     const add = byId('bomAdd');
-    let selected = null;
     let previewNumber = 0;
     let pending = null;
     let requestKey = null;
@@ -31,132 +28,187 @@
 
     function showEntryMode() {
         invalidate();
-        byId('bomManual').hidden = !manualMode.checked;
         byId('bomManualHelp').hidden = !manualMode.checked;
-        manualStatus.hidden = !manualMode.checked;
         byId('bomPastePanel').hidden = !byId('bomEditMode').checked;
         byId('bomFilePanel').hidden = !fileMode.checked;
-        list.hidden = fileMode.checked || (!manualMode.checked && !current && !rows.rows.length);
-        byId('bomPreview').disabled = !current && !rows.rows.length;
+        list.hidden = fileMode.checked;
     }
 
-    function resetMaterial() {
-        selected = null;
-        byId('bomName').textContent = '待查询';
-        byId('bomSpec').textContent = byId('bomUnit').textContent = '—';
-        amount.value = '';
-        amount.disabled = add.disabled = true;
-        add.textContent = '加入清单';
-        manualStatus.textContent = '';
-    }
+    const codeOf = row => row.querySelector('.bom-code');
+    const amountOf = row => row.querySelector('.bom-quantity');
+    const empty = row => !row.dataset.code && !codeOf(row).value.trim();
 
-    function findRow(code) {
-        return Array.from(rows.rows).find(entry => entry.dataset.code === code);
-    }
-
-    async function lookup() {
-        invalidate();
-        resetMaterial();
-        const code = codeInput.value.trim();
-        if (!code) {
-            manualStatus.textContent = '请先输入物料编码。';
-            codeInput.focus();
-            return;
+    function updateGrid() {
+        let count = 0;
+        for (const row of rows.rows) {
+            const number = row.sectionRowIndex + 1;
+            row.querySelector('.bom-index').textContent = number;
+            codeOf(row).setAttribute('aria-label', '第 ' + number + ' 行物料编码');
+            if (row.dataset.code) count++;
         }
-        const number = previewNumber;
-        manualStatus.textContent = '正在查询物料…';
-        try {
-            const matches = await WMS.api.get('/material/api/by_codes?quantity_only=1&code=' + encodeURIComponent(code));
-            if (number !== previewNumber) return;
-            const material = matches.find(item => item.code === code) || (matches.length === 1 ? matches[0] : null);
-            if (!material) throw new Error(matches.length ? '请按档案核对编码大小写。' : '没有找到启用的物料，请核对编码。');
-            if (!material.unit?.name) throw new Error('请先在物料档案中补充库存单位。');
-            selected = material;
-            codeInput.value = material.code;
-            byId('bomName').textContent = material.name;
-            byId('bomSpec').textContent = material.spec || '未填写';
-            byId('bomUnit').textContent = material.unit.name;
-            const row = findRow(material.code);
-            amount.disabled = add.disabled = false;
-            if (row) {
-                amount.value = row.querySelector('.bom-quantity').value;
-                add.textContent = '更新总量';
+        byId('bomCount').textContent = '已选 ' + count + ' 种物料';
+        byId('bomPreview').disabled = !current && !count;
+    }
+
+    function fill(row, material, quantity) {
+        const code = material.code;
+        row.classList.remove('bom-choosing');
+        row.dataset.code = code;
+        row.dataset.unit = material.unit;
+        codeOf(row).value = code;
+        row.querySelector('.bom-name').textContent = material.name;
+        row.querySelector('.bom-spec').textContent = material.spec || '未填写';
+        row.querySelector('.bom-unit').textContent = material.unit;
+        row.querySelector('.bom-remove').setAttribute('aria-label', '移除 ' + code);
+        const amount = amountOf(row);
+        amount.disabled = false;
+        amount.value = quantity;
+        amount.setAttribute('aria-label', code + '工程用量');
+    }
+
+    function bindRow(row) {
+        const input = codeOf(row);
+        const amount = amountOf(row);
+        const dropdown = row.querySelector('.bom-options');
+        let generation = 0;
+        function choose(material) {
+            invalidate();
+            picker.hide();
+            generation++;
+            if (!material.unit) {
+                manualStatus.textContent = '请先在物料档案中补充库存单位。';
+                return;
             }
-            manualStatus.textContent = row ? '清单已有该编码。请填写新的总用量，更新后替换原数量。' : '请核对名称、规格和单位，再填写工程总用量。';
+            const duplicate = Array.from(rows.rows).find(other => other !== row && other.dataset.code === material.code);
+            if (duplicate) {
+                row.classList.remove('bom-choosing');
+                input.value = row.dataset.code;
+                amount.disabled = !row.dataset.code;
+                manualStatus.textContent = material.code + ' 已在第 ' + (duplicate.sectionRowIndex + 1)
+                    + ' 行，原用量 ' + (amountOf(duplicate).value || '未填') + '。请在原行填写合计用量，回车返回。';
+                duplicate.scrollIntoView({block: 'center', container: 'nearest'});
+                const originalAmount = amountOf(duplicate);
+                if (!originalAmount.disabled) {
+                    originalAmount.focus();
+                    originalAmount.select();
+                    originalAmount.addEventListener('blur', () => { originalAmount.resumeRow = null; }, {once: true});
+                    originalAmount.resumeRow = row;
+                } else {
+                    codeOf(duplicate).focus();
+                }
+                return;
+            }
+            fill(row, material, row.dataset.code === material.code ? amount.value : '');
+            manualStatus.textContent = '';
+            updateGrid();
             amount.focus();
             amount.select();
-        } catch (error) {
-            if (number === previewNumber) manualStatus.textContent = error.message || '查询失败，请重试。';
         }
+        input.addEventListener('input', () => {
+            generation++;
+            picker.hide();
+            row.classList.toggle('bom-choosing', !!row.dataset.code);
+            amount.disabled = true;
+            manualStatus.textContent = '';
+        });
+        input.addEventListener('blur', () => {
+            generation++;
+            picker.hide();
+        });
+        input.addEventListener('keydown', event => {
+            if (event.isComposing || event.keyCode === 229) event.stopImmediatePropagation();
+        }, true);
+        const picker = WMS.MaterialPicker.create({
+            input, dropdown,
+            emptyText: '未找到启用的物料，请核对编码、名称或规格。',
+            async fetchMaterials(keyword) {
+                const seq = generation;
+                const result = await WMS.api.getRaw('/api/material/search?quantity_only=1&kw=' + encodeURIComponent(keyword));
+                if (seq !== generation || input !== document.activeElement || keyword !== input.value.trim()) {
+                    throw new Error('已切换物料');
+                }
+                WMS.positionDropdown(input, dropdown, {minWidth: 450});
+                manualStatus.textContent = result.truncated ? '共 ' + result.total + ' 条匹配，请细化关键词。' : '';
+                const exact = result.data.find(item => item.code === keyword);
+                return exact ? [exact, ...result.data.filter(item => item !== exact)] : result.data;
+            },
+            onSelect: choose,
+        });
+        input.addEventListener('keydown', async event => {
+            if (event.key === 'Escape') {
+                row.classList.remove('bom-choosing');
+                input.value = row.dataset.code;
+                amount.disabled = !row.dataset.code;
+                generation++;
+                return;
+            }
+            if (event.key !== 'Enter' || event.defaultPrevented) return;
+            event.preventDefault();
+            const code = input.value.trim();
+            if (!code) return;
+            const seq = ++generation;
+            try {
+                const matches = await WMS.api.get('/material/api/by_codes?quantity_only=1&code=' + encodeURIComponent(code));
+                if (seq !== generation || input !== document.activeElement) return;
+                const exact = matches.find(item => item.code === code) || (matches.length === 1 ? matches[0] : null);
+                if (exact) choose({...exact, unit: exact.unit?.name});
+                else manualStatus.textContent = '未找到完整编码，请核对或从候选中选择物料。';
+            } catch (error) {
+                if (seq === generation) manualStatus.textContent = error.message || '查询失败，请重试。';
+            }
+        });
+        amount.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || event.isComposing) return;
+            event.preventDefault();
+            if (!amount.reportValidity()) return;
+            const next = amount.resumeRow?.isConnected ? amount.resumeRow : row.nextElementSibling || appendRow();
+            codeOf(next).focus();
+            codeOf(next).select();
+        });
     }
 
-    function applyManual() {
-        if (!selected || !amount.reportValidity()) return;
-        invalidate();
-        const {code, name, spec, unit} = selected;
-        const message = (findRow(code) ? '已更新' : '已加入') + ' ' + code + ' ' + name + '，总用量 ' + amount.value + ' ' + unit.name + '。';
-        addOrUpdate({code, name, spec, unit: unit.name, quantity: amount.value});
-        codeInput.value = '';
-        resetMaterial();
-        manualStatus.textContent = message + '可继续录入，或核对清单变更。';
-        byId('bomPreview').disabled = false;
-        codeInput.focus();
+    function appendRow() {
+        const row = byId('bomRowTemplate').content.firstElementChild.cloneNode(true);
+        rows.append(row);
+        bindRow(row);
+        const number = rows.rows.length;
+        row.querySelector('.bom-index').textContent = number;
+        codeOf(row).setAttribute('aria-label', '第 ' + number + ' 行物料编码');
+        return row;
+    }
+
+    function incompleteRow() {
+        for (const row of rows.rows) {
+            if (empty(row)) continue;
+            if (codeOf(row).value !== row.dataset.code || amountOf(row).disabled) {
+                manualStatus.textContent = '第 ' + (row.sectionRowIndex + 1) + ' 行请选定物料，按 Esc 可恢复原编码。';
+                codeOf(row).focus();
+                return true;
+            }
+        }
+        return false;
     }
 
     if (fileMode) {
-        manualMode.addEventListener('change', showEntryMode);
-        codeInput.addEventListener('input', () => {
-            invalidate();
-            resetMaterial();
-        });
-        byId('bomLookup').addEventListener('click', lookup);
-        add.addEventListener('click', applyManual);
-        byId('bomManual').addEventListener('keydown', event => {
-            if (event.key !== 'Enter' || event.isComposing || event.target.tagName !== 'INPUT') return;
-            event.preventDefault();
-            if (event.target === codeInput) lookup();
-            else applyManual();
-        });
-        byId('bomEditMode').addEventListener('change', showEntryMode);
-        fileMode.addEventListener('change', showEntryMode);
+        for (const row of rows.rows) bindRow(row);
+        const blankCount = current ? 1 : 5;
+        for (let i = 0; i < blankCount; i++) appendRow();
+        updateGrid();
+        for (const mode of page.querySelectorAll('[name=bomMode]')) mode.addEventListener('change', showEntryMode);
         byId('bomFile').addEventListener('change', invalidate);
         paste.addEventListener('input', invalidate);
+        add.addEventListener('click', () => {
+            const row = Array.from(rows.rows).find(empty) || appendRow();
+            codeOf(row).focus();
+        });
         showEntryMode();
-    }
-
-    function addOrUpdate(values) {
-        const row = findRow(values.code);
-        if (row) {
-            row.querySelector('.bom-quantity').value = values.quantity;
-            row.dataset.unit = values.unit;
-            row.cells[1].textContent = values.name;
-            row.cells[2].textContent = values.spec || '未填写';
-            row.cells[3].textContent = values.unit;
-            return;
-        }
-        const added = rows.insertRow();
-        added.dataset.code = values.code;
-        added.dataset.unit = values.unit;
-        for (const value of [values.code, values.name, values.spec || '未填写', values.unit]) added.insertCell().textContent = value;
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0.01';
-        input.step = '0.01';
-        input.setAttribute('aria-label', values.code + '工程用量');
-        input.className = 'form-control form-control-sm bom-quantity';
-        input.value = values.quantity;
-        added.insertCell().append(input);
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'btn btn-sm btn-outline-danger bom-remove';
-        remove.textContent = '移除';
-        added.insertCell().append(remove);
     }
 
     function editedRows() {
         const changed = [];
         const found = new Set();
         for (const row of rows.rows) {
+            if (empty(row)) continue;
             const code = row.dataset.code;
             const quantity = row.querySelector('.bom-quantity').value;
             const original = initial.get(code);
@@ -205,25 +257,23 @@
         status.scrollIntoView({block: 'start', container: 'nearest'});
     }
 
-    rows.addEventListener('input', () => {
-        invalidate();
-        if (selected) resetMaterial();
-    });
+    rows.addEventListener('input', invalidate);
     rows.addEventListener('click', event => {
         const button = event.target.closest('.bom-remove');
-        if (button) {
-            button.closest('tr').remove();
-            if (selected) resetMaterial();
-            showEntryMode();
-            status.textContent = rows.rows.length || !current ? '已从本次清单移除，尚未保存。'
-                : '清单已空，确认保存后将移除全部物料。';
-        }
+        if (!button) return;
+        button.closest('tr').remove();
+        invalidate();
+        if (!rows.rows.length) appendRow();
+        updateGrid();
+        manualStatus.textContent = current && !Array.from(rows.rows).some(row => row.dataset.code)
+            ? '清单已空，确认保存后将移除全部物料。' : '已移除该行，尚未保存。';
     });
     byId('bomPasteApply')?.addEventListener('click', async () => {
         invalidate();
+        if (incompleteRow()) return;
         const lines = paste.value.split(/\r?\n/).filter(line => line.trim());
         if (!lines.length) {
-            pasteStatus.textContent = '请先从 Excel 复制三列数据，粘贴到输入框。';
+            pasteStatus.textContent = '请先从 Excel 复制用料数据，粘贴到输入框。';
             return;
         }
         const records = new Map();
@@ -266,8 +316,14 @@
             if (number === previewNumber) pasteStatus.textContent = error.message || '核对物料失败，请重试。';
             return;
         }
-        records.forEach(addOrUpdate);
-        if (selected) resetMaterial();
+        const existing = new Map(Array.from(rows.rows).map(row => [row.dataset.code, row]));
+        const blanks = Array.from(rows.rows).filter(empty).reverse();
+        for (const item of records.values()) {
+            fill(existing.get(item.code) || blanks.pop() || appendRow(), item, item.quantity);
+        }
+        if (!empty(rows.lastElementChild)) appendRow();
+        updateGrid();
+        manualStatus.textContent = '';
         paste.value = '';
         list.hidden = false;
         byId('bomPreview').disabled = false;
@@ -275,12 +331,9 @@
         list.scrollIntoView({block: 'start', container: 'nearest'});
     });
     byId('bomPreview')?.addEventListener('click', () => {
-        if (codeInput.value.trim()) {
-            manualMode.checked = true;
-            showEntryMode();
-            manualStatus.textContent = '手工输入的物料尚未加入清单，请先加入或清空编码。';
-            codeInput.focus();
-            return;
+        if (incompleteRow()) return;
+        for (const row of rows.rows) {
+            if (!empty(row) && !amountOf(row).reportValidity()) return;
         }
         if (paste.value.trim()) {
             byId('bomEditMode').checked = true;

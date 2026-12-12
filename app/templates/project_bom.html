@@ -1,6 +1,26 @@
 {% extends 'base.html' %}
 {% set uses_date_picker = true %}
 {% block title %}工程 BOM - {{ contract.contract_no }}{% endblock %}
+{% block extra_css %}
+<style>
+    #bomGrid { max-height: 55vh; overflow: auto; }
+    #bomGrid thead th { position: sticky; top: 0; z-index: 2; background: #eef3fa; }
+    #bomGrid table { min-width: 840px; }
+    #bomGrid th[data-column-key="row_no"] { width: 6%; }
+    #bomGrid th[data-column-key="material_code"] { width: 21%; }
+    #bomGrid th:nth-child(3) { width: 22%; }
+    #bomGrid th:nth-child(4) { width: 18%; }
+    #bomGrid th:nth-child(5) { width: 10%; }
+    #bomGrid th:nth-child(6) { width: 14%; }
+    #bomGrid .bom-code { min-width: 0; }
+    #bomGrid .bom-quantity { min-width: 100px; }
+    #bomGrid .bom-choosing :is(.bom-name, .bom-spec, .bom-unit, .bom-quantity) { visibility: hidden; }
+    #bomGrid .bom-options { display: none; z-index: 1050; }
+    #bomGrid .material-dropdown-item { cursor: pointer; display: grid; grid-template-columns: 1fr 2fr 2fr; gap: 8px; padding: 8px; }
+    #bomGrid .material-dropdown-item:is(.active, :hover) { background: #dbeafe; }
+    #bomGrid .material-dropdown-item .meta { color: #475569 !important; }
+</style>
+{% endblock %}
 {% block content %}
 <div id="projectBom" class="container-fluid py-3"
      data-preview="{{ url_for('preview_project_bom', id=contract.id) }}"
@@ -55,7 +75,7 @@
             </label>
         </div>
         <div id="bomManualHelp">
-            在下表输入物料编码，按<strong>回车</strong>或点“查询”。核对名称、规格和单位后填工程总用量，再按<strong>回车</strong>加入清单，继续录下一行。
+            逐行输入编码、名称或规格，按 ↑ ↓ 选料，回车后填工程总用量，再回车到下一行。同一物料跨页出现时，请先合计用量。
         </div>
         <div id="bomPastePanel" hidden>
             {% if current %}<p>可直接修改下表用量或移除物料。粘贴相同编码会更新总量，其他行保留。例如从 30 增至 35，填 <strong>35</strong>。</p>{% endif %}
@@ -93,41 +113,44 @@
     </section>
     {% endif %}
     <div id="bomList"{% if not current and not editing %} hidden{% endif %}>
-        <h2 class="h6 fw-bold">用料明细</h2>
-        {% if editing %}<div id="bomManualStatus" class="mb-2 text-primary" role="status"></div>{% endif %}
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+            <h2 class="h6 fw-bold mb-0">用料明细</h2>
+            {% if editing %}
+            <button type="button" id="bomAdd" class="btn btn-sm btn-outline-primary">＋ 添加物料</button>
+            <span id="bomCount" class="small"></span>
+            {% endif %}
+        </div>
         {% if not items and current and not editing %}<p>此版本没有用料明细。</p>{% endif %}
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
-                <thead><tr><th data-column-key="material_code">物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if editing %}<th>操作</th>{% endif %}</tr></thead>
+        {% macro material_row(item=None, number="") %}
+            <tr data-code="{{ item.code if item else '' }}" data-unit="{{ item.unit_name if item else '' }}">
+                <td class="bom-index">{{ number }}</td>
                 {% if editing %}
-                <tbody id="bomManual" class="table-light">
-                    <tr>
-                        <td>
-                            <div class="d-flex gap-1">
-                                <input id="bomCode" class="form-control form-control-sm" aria-label="输入物料编码" placeholder="输入编码后回车" maxlength="50" autocomplete="off" size="16">
-                                <button type="button" id="bomLookup" class="btn btn-sm btn-outline-primary text-nowrap">查询</button>
-                            </div>
-                        </td>
-                        <td id="bomName">待查询</td><td id="bomSpec">—</td><td id="bomUnit">—</td>
-                        <td><input type="number" step="0.01" min="0.01" max="999999999" required id="bomAmount" class="form-control form-control-sm" aria-label="输入工程用量" placeholder="填总量" disabled></td>
-                        <td><button type="button" id="bomAdd" class="btn btn-sm btn-primary text-nowrap" disabled>加入清单</button></td>
-                    </tr>
-                </tbody>
-                {% endif %}
+                <td>
+                    <input class="form-control form-control-sm bom-code" value="{{ item.code if item else '' }}"
+                           placeholder="编码 / 名称 / 规格" aria-label="输入物料编码" maxlength="100" autocomplete="off">
+                    <div class="bom-options bg-white border shadow rounded"></div>
+                </td>
+                {% else %}<td>{{ item.code }}</td>{% endif %}
+                <td class="bom-name">{{ item.name if item else '' }}</td>
+                <td class="bom-spec">{{ (item.spec or '未填写') if item else '' }}</td>
+                <td class="bom-unit">{{ item.unit_name if item else '' }}</td>
+                {% if editing %}
+                <td><input type="number" step="0.01" min="0.01" max="999999999" required class="form-control form-control-sm bom-quantity"
+                           aria-label="{{ item.code if item else '输入' }}工程用量" {% if item %}value="{{ item.quantity|quantity }}"{% else %}disabled{% endif %}></td>
+                <td><button type="button" class="btn btn-sm btn-outline-danger bom-remove" aria-label="移除 {{ item.code if item else '空行' }}">移除</button></td>
+                {% else %}<td>{{ item.quantity|quantity }}</td>{% endif %}
+            </tr>
+        {% endmacro %}
+        {% if editing %}<template id="bomRowTemplate">{{ material_row() }}</template>{% endif %}
+        <div class="table-responsive mb-2" id="bomGrid">
+            <table class="table table-sm table-bordered align-middle mb-0">
+                <thead><tr><th data-column-key="row_no">行号</th><th data-column-key="material_code">物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if editing %}<th>操作</th>{% endif %}</tr></thead>
                 <tbody id="projectBomRows">
-                {% for item in items %}
-                <tr data-code="{{ item.code }}">
-                    <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec or '未填写' }}</td>
-                    <td>{{ item.unit_name }}</td>
-                    {% if editing %}
-                    <td><input type="number" step="0.01" min="0.01" class="form-control form-control-sm bom-quantity" aria-label="{{ item.code }}工程用量" value="{{ item.quantity|quantity }}"></td>
-                    <td><button type="button" class="btn btn-sm btn-outline-danger bom-remove" aria-label="移除 {{ item.code }}">移除</button></td>
-                    {% else %}<td>{{ item.quantity|quantity }}</td>{% endif %}
-                </tr>
-                {% endfor %}
+                {% for item in items %}{{ material_row(item, loop.index) }}{% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if editing %}<div id="bomManualStatus" class="mb-2 text-primary" role="status"></div>{% endif %}
         {% if editing %}
         <button type="button" id="bomPreview" class="btn btn-primary"{% if not current %} disabled{% endif %}>核对清单变更</button>
         {% endif %}

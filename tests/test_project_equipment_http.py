@@ -40,7 +40,9 @@ def test_project_bom_guidance_and_version_visibility(engineering_case):
     assert '下载 Excel 空白模板' in page and '确认建立首版' in page
     assert '不含表头' in page and '保存清单不会自动采购或扣库存' in page
     assert 'id="bomManualMode" autocomplete="off" checked' in page
-    assert 'id="bomCode"' in page and 'id="bomAmount"' in page and 'id="bomAdd"' in page
+    assert 'id="bomRowTemplate"' in page and 'id="bomAdd"' in page
+    assert 'form-control-sm bom-code' in page and 'form-control-sm bom-quantity' in page
+    assert 'data-column-key="row_no">行号' in page and 'id="bomCount"' in page
     assert 'id="bomPreview" class="btn btn-primary" disabled' in page and 'id="projectOperations"' not in page
     assert '<th data-column-key="material_code">物料编码</th><th>物料名称</th><th>规格</th>' in page
     assert '<th>变更</th><th>物料编码</th><th>物料名称</th><th>规格</th>' in page
@@ -51,6 +53,11 @@ def test_project_bom_guidance_and_version_visibility(engineering_case):
     assert len(matched) == 1 and matched[0]['spec'] == '3P 32A'
     assert matched[0]['name'] == '重试物料' and matched[0]['unit']['name'] == '工程测试件'
     assert 'price' not in matched[0]
+    for keyword in ('重试物料', '3P 32A'):
+        result = client.get('/api/material/search', query_string={'kw': keyword, 'quantity_only': 1}).get_json()
+        assert [(item['code'], item['spec'], item['unit']) for item in result['data']] == [
+            ('RETRY', '3P 32A', '工程测试件')]
+        assert 'price' not in result['data'][0]
     book = load_workbook(BytesIO(client.get(root + '/export').data))
     assert list(book.active.values) == [('物料编码', '物料名称', '规格', '单位', '工程用量')]
     book.active.append(['RETRY', None, None, '工程测试件', 30])
@@ -71,14 +78,14 @@ def test_project_bom_guidance_and_version_visibility(engineering_case):
     assert '未保存的修改不计入' in current and '生成工程领料草稿' in current
     history = client.get(root + f"?version={first['id']}").get_data(as_text=True)
     assert '历史版本 1' in history and '当前生效的是版本 2' in history and 'id="bomRestore"' in history
-    assert 'id="bomCode"' not in history and '3P 32A' in history
+    assert 'form-control-sm bom-code' not in history and '3P 32A' in history
     assert 'id="bomPaste"' not in history and 'id="projectOperations"' not in history
     with w.app.app_context():
         w.User.query.filter_by(username='retry-test').one().role = 'warehouse'
         w.db.session.commit()
     readonly = client.get(root).get_data(as_text=True)
     assert '清单由生产人员或管理员维护' in readonly and 'id="bomSave"' not in readonly
-    assert 'id="bomCode"' not in readonly and 'id="bomAdd"' not in readonly
+    assert 'form-control-sm bom-code' not in readonly and 'id="bomAdd"' not in readonly
     assert 'id="bomFile"' not in readonly and 'id="projectOperations"' in readonly
 
 
