@@ -33,6 +33,39 @@ def engineering_case(receipt_case):
     return client, keys
 
 
+def test_project_bom_guidance_and_version_visibility(engineering_case):
+    client, (contract_id, _, _, _) = engineering_case
+    root = f'/contract/{contract_id}/project-bom'
+    page = client.get(root).get_data(as_text=True)
+    assert '下载 Excel 空白模板' in page and '确认建立首版' in page
+    assert '不含表头' in page and '保存清单不会自动采购或扣库存' in page
+    assert 'id="bomList" hidden' in page and 'id="projectOperations"' not in page
+    book = load_workbook(BytesIO(client.get(root + '/export').data))
+    assert list(book.active.values) == [('物料编码', '物料名称', '规格', '单位', '工程用量')]
+    book.active.append(['RETRY', None, None, '工程测试件', 30])
+    data = BytesIO()
+    book.save(data)
+    data.seek(0)
+    preview = client.post(root + '/preview', data={'file': (data, '工程用料.xlsx')}).get_json()
+    assert preview['payload']['mode'] == 'replace' and preview['changes'][0]['after'] == 30
+    assert '确认建立首版' in client.get(root).get_data(as_text=True)
+    first = _post(client, root + '/save', preview['payload'], 'first-version')
+    _post(client, root + '/save', {'mode': 'patch', 'revision_id': first['id'],
+                                   'items': [{'code': 'RETRY', 'quantity': 35}]}, 'update-total')
+    current = client.get(root).get_data(as_text=True)
+    assert '文件里缺少的原物料会被移除' in current and '确认保存新版' in current
+    assert '未保存的修改不计入' in current and '生成工程领料草稿' in current
+    history = client.get(root + f"?version={first['id']}").get_data(as_text=True)
+    assert '历史版本 1' in history and '当前生效的是版本 2' in history and 'id="bomRestore"' in history
+    assert 'id="bomPaste"' not in history and 'id="projectOperations"' not in history
+    with w.app.app_context():
+        w.User.query.filter_by(username='retry-test').one().role = 'warehouse'
+        w.db.session.commit()
+    readonly = client.get(root).get_data(as_text=True)
+    assert '清单由生产人员或管理员维护' in readonly and 'id="bomSave"' not in readonly
+    assert 'id="bomFile"' not in readonly and 'id="projectOperations"' in readonly
+
+
 def test_engineering_project_revision_request_and_requisition(engineering_case):
     client, (contract_id, _, warehouse_id, raw_id) = engineering_case
     root = f'/contract/{contract_id}/project-bom'

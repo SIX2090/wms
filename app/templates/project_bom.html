@@ -9,14 +9,24 @@
     {% set can_edit = contract.status == 'active' and current_user.role in ('admin', 'production') %}
     {% set viewing_history = selected and current and selected.id != current.id %}
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
-        <div><h1 class="h4">工程 BOM</h1><p class="mb-1">{{ contract.contract_no }} · {{ contract.project_name }}</p>
-        {% if not current and can_edit %}<p class="mb-0">尚未建立工程 BOM，请粘贴用料或导入 Excel，核对后保存首版。</p>{% endif %}
+        <div><h1 class="h4">工程 BOM（工程用料总表）</h1><p class="mb-1">{{ contract.contract_no }} · {{ contract.project_name }}</p>
         {% if selected %}<p class="text-muted small mb-0">版本 {{ selected.number }} · {{ selected.operator.username if selected.operator else '—' }} · {{ selected.created_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}</div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-outline-secondary" href="{{ url_for('contract_list') }}">合同工程</a>
-            <a class="btn btn-outline-primary" href="{{ url_for('export_project_bom', id=contract.id, version=selected.id if selected else None) }}">导出 Excel</a>
+            <a class="btn btn-outline-primary" href="{{ url_for('export_project_bom', id=contract.id, version=selected.id if selected else None) }}">{{ '导出此版 Excel' if selected else '下载 Excel 空白模板' }}</a>
         </div>
     </div>
+    {% set editing = can_edit and not viewing_history %}
+    <div class="bg-primary-subtle rounded p-3 mb-3">
+        <p class="mb-1"><strong>这个工程一共要用多少料？</strong> 按物料编码汇总整个合同工程的用量，每种物料填一行。</p>
+        <p class="mb-1">例如，10 台配电柜每台用 3 只断路器，工程用量填 <strong>30</strong> 只。即使这次只领 5 只，这里也填 30。</p>
+        <p class="mb-0">保存清单不会自动采购或扣库存。保存后可选领料仓核算缺料，再按需办理请购或领料。</p>
+    </div>
+    {% if viewing_history %}
+    <p class="alert alert-info">你查看的是历史版本 {{ selected.number }}，当前生效的是版本 {{ current.number }}。{% if can_edit %}可用这份清单生成新版，确认前现有版本不变。{% endif %}</p>
+    {% elif not can_edit %}
+    <p>{% if not current %}尚未建立工程 BOM。{% endif %}{{ '合同未启用，清单只读。' if contract.status != 'active' else '清单由生产人员或管理员维护。' }}</p>
+    {% endif %}
     {% if sales_changed %}<div class="alert alert-warning">销售数量已变化，待技术核对。当前生效 BOM 仍为版本 {{ current.number }}。</div>{% endif %}
     {% if versions %}
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3" aria-label="工程 BOM 版本">
@@ -27,44 +37,85 @@
     </div>
     {% endif %}
     {% if selected and (selected.note or selected.source_name) %}<p class="small">{{ selected.source_name }} {{ selected.note }}</p>{% endif %}
-    <div class="table-responsive">
-        <table class="table table-sm align-middle">
-            <thead><tr><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if can_edit and not viewing_history %}<th>移除</th>{% endif %}</tr></thead>
-            <tbody id="projectBomRows">
-            {% for item in items %}
-            <tr data-code="{{ item.code }}">
-                <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec }}</td>
-                <td>{{ item.unit_name }}</td>
-                {% if can_edit and not viewing_history %}
-                <td><input type="number" step="0.01" min="0.01" class="form-control form-control-sm bom-quantity" aria-label="{{ item.code }}工程用量" value="{{ item.quantity|quantity }}"></td>
-                <td><button type="button" class="btn btn-sm btn-outline-danger bom-remove" aria-label="移除 {{ item.code }}">移除</button></td>
-                {% else %}<td>{{ item.quantity|quantity }}</td>{% endif %}
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% if can_edit and not viewing_history %}
-    <div class="d-flex flex-wrap gap-3 mb-3">
-        <div><label for="bomPaste" class="form-label">追加或修改物料</label>
-            <textarea class="form-control" id="bomPaste" rows="3" placeholder="粘贴 Excel：物料编码、库存单位、工程用量"></textarea>
-            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="bomPasteApply">填入表格</button>
+    {% if editing %}
+    <section class="bg-white border rounded p-3 mb-3" aria-labelledby="bomEntryTitle">
+        <h2 class="h6 fw-bold mb-3" id="bomEntryTitle">{{ '修改工程用料' if current else '首次建表' }} · 选择一种录入方式</h2>
+        <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="录入方式">
+            <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomEditMode">
+                <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomEditMode" autocomplete="off" checked>
+                {{ '修改或粘贴部分物料' if current else '从 Excel 粘贴三列' }}
+            </label>
+            <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomFileMode">
+                <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomFileMode" autocomplete="off">
+                {{ '用 Excel 替换整表' if current else '上传完整 Excel' }}
+            </label>
         </div>
-        <div><label for="bomFile" class="form-label">完整新版 Excel</label>
+        <div id="bomPastePanel">
+            {% if current %}<p>可直接修改下表用量或移除物料。粘贴相同编码会更新总量，其他行保留。例如从 30 增至 35，填 <strong>35</strong>。</p>{% endif %}
+            <div class="row g-3">
+                <div class="col-lg-7">
+                    <label for="bomPaste" class="form-label fw-semibold">按示例顺序复制三列数据，不含表头</label>
+                    <textarea class="form-control" id="bomPaste" rows="3" placeholder="在这里粘贴 Excel 单元格，可一次粘贴多行" aria-describedby="bomExample"></textarea>
+                    <button type="button" class="btn btn-primary mt-2" id="bomPasteApply">填入下方清单</button>
+                    <div id="bomPasteStatus" class="mt-2" role="status"></div>
+                </div>
+                <div class="col-lg-5" id="bomExample">
+                    <p class="mb-2 fw-semibold">填写示例 <span class="fw-normal text-secondary">（请换成实际物料编码）</span></p>
+                    <table class="table table-sm table-bordered mb-1" aria-label="粘贴示例">
+                        <thead><tr><th>物料编码</th><th>库存单位</th><th>工程用量</th></tr></thead>
+                        <tbody><tr><td>DLQ001</td><td>只</td><td>30</td></tr><tr><td>DX002</td><td>米</td><td>125.5</td></tr></tbody>
+                    </table>
+                    <div class="small text-secondary">单位按物料档案填写。用量须大于 0，最多两位小数。</div>
+                </div>
+            </div>
+        </div>
+        <div id="bomFilePanel" hidden>
+            <p class="mb-2">{{ '先导出此版 Excel，修改后上传完整清单。' if current else '先下载右上角的空白模板，保留表头，从第 2 行开始填写。' }}请使用 .xlsx 文件。</p>
+            <p>填写“物料编码”“单位”“工程用量”三列，名称和规格由系统按编码匹配。相同编码请合并，用量大于 0，最多两位小数。</p>
+            {% if current %}<p class="alert alert-warning"><strong>确认后将替换整张清单。</strong> 文件里缺少的原物料会被移除。只改几行时，请选“修改或粘贴部分物料”。</p>{% endif %}
+            <label for="bomFile" class="form-label">选择完整用料清单</label>
             <input id="bomFile" class="form-control" type="file" accept=".xlsx">
-            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="bomImport">预览整表更新</button>
+            <button type="button" class="btn btn-primary mt-2" id="bomImport">预览整表变更</button>
         </div>
+        <div class="mt-2">核对物料和数量后，点击“{{ '确认保存新版' if current else '确认建立首版' }}”才生效。</div>
+    </section>
+    {% endif %}
+    <div id="bomList"{% if not items and not current %} hidden{% endif %}>
+        <h2 class="h6 fw-bold">用料明细</h2>
+        {% if not items and current and not editing %}<p>此版本没有用料明细。</p>{% endif %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead><tr><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if editing %}<th>移除</th>{% endif %}</tr></thead>
+                <tbody id="projectBomRows">
+                {% for item in items %}
+                <tr data-code="{{ item.code }}">
+                    <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec }}</td>
+                    <td>{{ item.unit_name }}</td>
+                    {% if editing %}
+                    <td><input type="number" step="0.01" min="0.01" class="form-control form-control-sm bom-quantity" aria-label="{{ item.code }}工程用量" value="{{ item.quantity|quantity }}"></td>
+                    <td><button type="button" class="btn btn-sm btn-outline-danger bom-remove" aria-label="移除 {{ item.code }}">移除</button></td>
+                    {% else %}<td>{{ item.quantity|quantity }}</td>{% endif %}
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if editing %}
+        <button type="button" id="bomPreview" class="btn btn-primary">核对清单变更</button>
+        {% endif %}
     </div>
-    <label class="form-label" for="bomNote">变更说明</label>
-    <input id="bomNote" class="form-control mb-2" maxlength="500">
-    <button type="button" id="bomPreview" class="btn btn-primary">核对变更</button>
-    {% elif can_edit and viewing_history %}
-    <button type="button" id="bomRestore" data-id="{{ selected.id }}" class="btn btn-outline-primary">以此版生成新版</button>
+    {% if can_edit and viewing_history %}
+    <button type="button" id="bomRestore" data-id="{{ selected.id }}" class="btn btn-outline-primary">预览以此版生成的变更</button>
     {% endif %}
     {% if can_edit %}
     <div id="bomStatus" class="my-3" role="status"></div>
     <div id="bomDiff" class="card card-body my-3" hidden>
-        <h2 class="h6">变更明细</h2><ul id="bomChanges"></ul>
+        <h2 class="h6 fw-bold" id="bomDiffTitle">变更明细</h2>
+        <ul id="bomChanges"></ul>
+        {% if editing %}
+        <label class="form-label" for="bomNote">变更说明（选填）</label>
+        <input id="bomNote" class="form-control mb-3" maxlength="500" placeholder="{{ '例如，按修订图纸增加 5 只断路器' if current else '例如，按首版施工图汇总用料' }}">
+        {% endif %}
         <div><button type="button" id="bomSave" class="btn btn-primary">{{ '确认保存新版' if current else '确认建立首版' }}</button></div>
     </div>
     {% endif %}
@@ -73,6 +124,15 @@
 <section id="projectOperations" class="container-fluid py-3" data-shortage="{{ url_for('project_bom_shortage', id=contract.id) }}"
          data-work-order="{{ work_order.id if work_order else '' }}">
     <h2 class="h5">工程缺料和领料</h2>
+    <p class="mb-2">按已保存的生效版本核算，未保存的修改不计入。选择领料仓和需料日期（留空按今天），点击“核算缺料”。</p>
+    <details class="mb-3">
+        <summary class="text-primary">怎么看“可请购”和“可领”？</summary>
+        <p class="my-2"><strong>可请购</strong>是尚需采购的数量。剩余需求扣除本仓可用、已请购未转订单和有效在途后，还有缺口才需要请购。</p>
+        <p class="mb-2"><strong>可领</strong>是工程还允许领的数量，已扣除净领料量（已领减已退）和草稿占用。实际发料还要看本仓可用库存。</p>
+        {% if contract.status == 'active' and current_user.role in ('admin', 'production', 'purchase', 'warehouse') %}
+        <p>勾选物料，在“本次数量”填这次要办的数量。请购不能超过“可请购”，领料不能超过“可领”。生成草稿不会扣库存。</p>
+        {% endif %}
+    </details>
     <div class="d-flex flex-wrap gap-2 align-items-end">
         <div><label for="projectWarehouse" class="form-label">领料仓</label>
             <select id="projectWarehouse" class="form-select" required>
@@ -93,12 +153,12 @@
         </table>
     </div>
     {% if contract.status == 'active' %}
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
         {% if current_user.role in ('admin', 'production', 'purchase', 'warehouse') %}
         <button type="button" class="btn btn-outline-primary" data-project-draft="{{ url_for('create_project_purchase_request', id=contract.id) }}">生成采购申请草稿</button>
         {% endif %}
         {% if current_user.role in ('admin', 'production', 'warehouse') %}
-        <button type="button" class="btn btn-outline-primary" data-project-draft="{{ url_for('create_project_requisition', id=contract.id) }}">按工程 BOM 领料</button>
+        <button type="button" class="btn btn-outline-primary" data-project-draft="{{ url_for('create_project_requisition', id=contract.id) }}">生成工程领料草稿</button>
         {% endif %}
     </div>
     {% endif %}
