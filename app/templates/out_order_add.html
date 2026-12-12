@@ -94,7 +94,7 @@
 {% block content %}
 {% if is_other_out and can_create_out %}
 {% set _has_existing = order_id %}
-{% with toolbar_mode='out', has_complete_action=false, return_list_url=return_list_url or '/other_out_order', order_id=order_id, order_no=order_no %}
+{% with toolbar_mode='out', return_list_url=return_list_url or '/other_out_order', order_id=order_id, order_no=order_no %}
 {% include "_other_order_toolbar.html" %}
 {% endwith %}
 {% endif %}
@@ -122,10 +122,11 @@
         </button>
             <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
         {% else %}
-        <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
-            <i class="bi bi-save"></i> {{ '保存草稿' if is_sale_order else '保存' }}
+        <button type="button" class="btn btn-primary" data-wms-save-complete="out" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
+            <i class="bi bi-save"></i> 保存
         </button>
-        <button type="button" class="btn btn-success" data-wms-save-new onclick="submitForm(true)">
+        <span data-wms-save-note class="small text-muted align-self-center">保存即完成出库，扣减本仓库存。</span>
+        <button type="button" class="btn btn-success" data-wms-save-new onclick="submitForm(true, true)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
         {% endif %}
@@ -920,11 +921,11 @@ function handleOtherOrderToolbar(action, ev) {
         return;
     }
     if (action === 'save') {
-        submitForm(false);
+        submitForm(false, true);
         return;
     }
     if (action === 'save-and-new') {
-        submitForm(true);
+        submitForm(true, true);
         return;
     }
     if (action === 'delete') {
@@ -1157,7 +1158,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
     
     outOrderSubmitting = true;
-    const buttons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy]'));
+    const buttons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"]'));
     const restoreButtons = documentButtonsBusy(buttons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
@@ -1184,7 +1185,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             }
             return WMS.api.postRaw('/out_order/' + saved.id + '/complete', {
                 confirmed_duplicate_order_nos: confirmedDuplicates
-            }, { handlesErrors: true }).then(done => {
+            }, { handlesErrors: true, headers: saved.revision ? { 'X-WMS-Document-Revision': saved.revision } : {} }).then(done => {
                 if (done && done.status === 'success') {
                     showDocumentSavedToast('已完成 ' + (saved.order_no || ''));
                     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn && data.business_type === '领料单') {
@@ -1192,7 +1193,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                             ? preserveEmbeddedUrl(returnAddUrl) : returnAddUrl;
                         return;
                     }
-                    const detailUrl = `/out_order/${saved.id}`;
+                    const detailUrl = saveAndNew ? (saved.return_add_url || returnAddUrl) : `/out_order/${saved.id}`;
                     window.location.href = typeof preserveEmbeddedUrl === 'function'
                         ? preserveEmbeddedUrl(detailUrl) : detailUrl;
                 } else {

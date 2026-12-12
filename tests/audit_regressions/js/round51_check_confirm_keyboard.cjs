@@ -58,7 +58,7 @@ function observe(){const modal=modals.get('completeConfirmModal');return{calls:[
  completed:vm.runInContext('!!submitForm.completed',ctx),navigation:ctx.location.href,messages:[...messages]};}
 async function run(){
  const first=ctx.runComplete('/check/7/complete',false,7);assert.equal(calls.length,1);
- assert.deepEqual(calls[0].body,{force:false});assert.equal(calls[0].csrf,'qa51-public-csrf');
+ assert.deepEqual(calls[0].body,{force:false,post_differences:true});assert.equal(calls[0].csrf,'qa51-public-csrf');
  pending[0].resolve({ok:true,status:200,json:()=>Promise.resolve({status:'confirm',code:'period_movement',
   msg:'合成盘点期间发生变动，请核对',count:1,samples:[{code:'QA51-M',name:'合成物料',net:3}]})});
  await first;await settle();assert(modals.has('completeConfirmModal'));assert.equal(calls.length,1);

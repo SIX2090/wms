@@ -32,6 +32,60 @@ def _complete(client, check_id, confirm=False):
     return response
 
 
+@pytest.mark.parametrize('actual', [90, 100, 110])
+def test_post_adjustment_in_transaction(scene, actual):
+    client, other, wh, material = scene
+    check_id = _count(client, wh, material, [{'actual_stock': 40}, {'actual_stock': actual - 40}])
+    path = f'/check/{check_id}/complete'
+    assert material.stock == 100
+    response = document_post(client, path, json={'post_differences': True}).json
+    assert response['status'] == 'success', response
+    assert w.db.session.get(w.InventoryCheck, check_id).status == 'completed'
+    assert material.stock == actual
+    assert w.get_warehouse_stock_quantities(wh)[material.id] == actual
+    assert w.get_warehouse_stock_quantities(other).get(material.id, 0) == 0
+    orders = w.AdjustmentOrder.query.all()
+    assert len(orders) == int(actual != 100)
+    if orders:
+        assert orders[0].status == 'completed' and orders[0].source_id == check_id
+        assert response['differences_posted'] is True
+        assert response['adjustment_ids'] == [orders[0].id]
+        assert w.StockTransaction.query.filter_by(reference_type='adjustment').one().quantity == actual - 100
+    assert document_post(client, path, json={'post_differences': True}).json['status'] == 'error'
+    assert material.stock == actual
+    if orders:
+        assert document_post(client, f'/check/{check_id}/revert', json={}).json['status'] == 'error'
+        assert document_post(client, f'/adjustment/{orders[0].id}/revert', json={}).json['status'] == 'success'
+        assert material.stock == 100
+
+
+def test_inventory_check_rolls_back_first_posting_when_second_fails(scene, monkeypatch):
+    from services import warehouse_stock_service
+    client, _, wh, material = scene
+    extra = w.Material(code='SURPLUS', name='盘盈物料', stock=0)
+    w.db.session.add(extra)
+    w.db.session.commit()
+    check_id = _count(client, wh, material, [
+        {'actual_stock': 90}, {'material_id': extra.id, 'actual_stock': 4}])
+    original = warehouse_stock_service.apply_stock_delta
+    quantities = []
+
+    def reject_loss(item, quantity, **kwargs):
+        quantities.append(quantity)
+        if quantity < 0:
+            return False, '模拟盘亏失败'
+        return original(item, quantity, **kwargs)
+
+    monkeypatch.setattr(warehouse_stock_service, 'apply_stock_delta', reject_loss)
+    response = document_post(client, f'/check/{check_id}/complete', json={'post_differences': True}).json
+    assert response['status'] == 'error' and '模拟盘亏失败' in response['msg']
+    assert quantities == [4, -10]
+    assert w.db.session.get(w.InventoryCheck, check_id).status == 'pending'
+    assert material.stock == 100 and extra.stock == 0
+    assert w.AdjustmentOrder.query.count() == 0
+    assert w.StockTransaction.query.filter_by(reference_type='adjustment').count() == 0
+
+
 def test_adjustment_delete_error(scene):
     client, other, wh, material = scene
     check = _count(client, wh, material, [{'actual_stock': 110}])

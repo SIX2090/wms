@@ -62,9 +62,10 @@
     <h2><i class="bi bi-box-arrow-up"></i> {{ page_title or '新增售后出库单' }}</h2>
     <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
         {% if can_edit_after_sale_out %}
-        <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
+        <button type="button" class="btn btn-primary" data-wms-save-complete="after_sale_out" data-wms-save-complete-label="保存" onclick="submitForm()">
             <i class="bi bi-save"></i> 保存
         </button>
+        <span data-wms-save-note class="small text-muted align-self-center">保存即完成售后出库，扣减本仓库存。</span>
         {% endif %}
         <a data-wms-back href="{{ filtered_list_return('/after_sale_out') }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
@@ -641,7 +642,7 @@ async function submitForm() {
     };
 
     afterSaleOutSaveBusy = true;
-    const buttons = Array.from(document.querySelectorAll('button[onclick="submitForm()"]'));
+    const buttons = Array.from(document.querySelectorAll('button[onclick="submitForm()"], [data-wms-save-complete-proxy]'));
     const disabled = buttons.map(button => button.disabled);
     buttons.forEach(button => { button.disabled = true; });
     let succeeded = false;
@@ -650,7 +651,8 @@ async function submitForm() {
         if (result && result.status === 'success') {
             succeeded = true;
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
-            showToast('保存成功', 'success');
+            if (!await completeSavedStockDocument('/after_sale_out', result)) return;
+            showToast('售后出库已完成', 'success');
             setTimeout(function() { window.location.href = `/after_sale_out/${result.id}`; }, 400);
         } else {
             showToast('保存失败：' + ((result && result.msg) || '服务器响应无效，请重试'), 'danger');

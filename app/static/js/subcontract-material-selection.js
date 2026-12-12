@@ -97,7 +97,7 @@
                 });
                 var result = await WMS.api.postRaw(options.url, data);
                 completed = !!(result && result.status === 'success');
-                options.onResult(result);
+                await options.onResult(result);
             } catch (error) {
                 global.showToast('新增失败：' + (error.message || '请稍后重试'), 'danger');
             } finally {

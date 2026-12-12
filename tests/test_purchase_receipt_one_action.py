@@ -49,10 +49,10 @@ def test_purchase_toolbar_single_action():
 
 
 @pytest.mark.parametrize('kind', ['产品入库', '销售退货入库'])
-def test_other_receipts_keep_draft_actions(kind):
+def test_other_receipts_post_both_save_actions(kind):
     rendered = _header(SOURCE.name, is_other_in=False, business_type=kind)
-    assert 'onclick="submitForm(false, false)"' in rendered
-    assert 'onclick="submitForm(true, false)"' in rendered
+    assert 'onclick="submitForm(false, true)"' in rendered
+    assert 'onclick="submitForm(true, true)"' in rendered
 
 
 @pytest.mark.parametrize('scenario', [
@@ -192,11 +192,11 @@ main().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
     (False, 'requisition', None, None),
     (True, 'requisition', '保存完成并新增领料单', None),
     (False, 'requisition', None, 'production'),
-    (False, '1', None, 'sales'),
+    (True, 'out', '保存', 'sales'),
 ])
 def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label, ordinary_form):
     native_save_label = None
-    expected_ordinary_label = '保存草稿' if ordinary_form in {'production', 'sales'} else '保存'
+    expected_ordinary_label = '保存草稿' if ordinary_form == 'production' else '保存'
     if ordinary_form:
         draft_only = ordinary_form == 'production'
         rendered_header = _header(
@@ -206,7 +206,7 @@ def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label, ord
             is_other_out=False,
             is_sale_order=ordinary_form == 'sales',
         )
-        native_save = BeautifulSoup(rendered_header, 'html.parser').select_one('button[data-wms-save]')
+        native_save = BeautifulSoup(rendered_header, 'html.parser').select_one('button[data-wms-save-complete]' if combined else 'button[data-wms-save]')
         native_save_label = native_save.get_text()
         assert native_save_label.strip() == expected_ordinary_label
 

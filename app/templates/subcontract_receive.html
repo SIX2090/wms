@@ -252,6 +252,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <span class="small text-muted">保存即完成收货，增加本仓库存。</span>
                 <button type="button" class="btn btn-primary" id="submitAdd">保存</button>
             </div>
         </div>
@@ -527,15 +528,14 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
     warehouse: document.getElementById('receiveWarehouse'),
     resolveInputs: function() { $('#itemTableBody .material-input').trigger('input'); },
     url: '/subcontract/receive/add',
-    onResult: function(data) {
+    onResult: async function(data) {
         if (data && data.status === 'success') {
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
-            if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
-                WMS.alert('新增成功', { title: '操作成功' }).then(function() { location.reload(); });
-            } else {
-                alert('新增成功'); // allow-alert: 刷新或跳转前保留人工关闭，避免结果或令牌一闪而过
-                location.reload();
-            }
+            const root = '/subcontract/receive';
+            const modal = document.getElementById('addModal');
+            const container = modal.querySelector('.modal-body');
+            if (!await completeSavedStockDocument(root, data, root + '?detail_id=' + data.id, container)) return;
+            location.reload();
         } else {
             showToast('新增失败: ' + ((data && data.msg) || '未知错误'), 'danger');
         }

@@ -326,12 +326,12 @@ def _stage_inventory_check_audit(check, operation, previous_status, *, created=(
             'actual_stock': item.actual_stock, 'difference': item.difference,
             'area': item.area, 'counted_by': item.counted_by, 'counted_at': item.counted_at,
         } for item in check.items],
-        'moves_inventory': False,
+        'moves_inventory': any(order.status == 'completed' for order in created),
     }
     for drafts, snapshot in ((created, new), (removed, old)):
         if drafts:
             snapshot['adjustments'] = [{
-                'id': draft.id, 'number': draft.adjustment_no, 'warehouse': draft.warehouse,
+                'id': draft.id, 'number': draft.adjustment_no, 'warehouse': draft.warehouse, 'status': draft.status,
                 'items': [{'material_id': line.material_id, 'quantity': line.quantity,
                            'location': line.location} for line in draft.items],
             } for draft in drafts]
@@ -966,6 +966,8 @@ def register_check_routes(app):
                 db.session.rollback()
                 return api_error('实盘数量不能为负数，请先修正盘点明细')
             snapshot, risks = _check_complete_snapshot(check, locked_wh.id)
+            if complete_input.post_differences:
+                snapshot = 'post:' + snapshot
             if risks['uncounted']:
                 db.session.rollback()
                 return jsonify({
@@ -1011,14 +1013,27 @@ def register_check_routes(app):
                 return jsonify({'status': 'error', 'msg': error}), 400
 
             check.status = 'completed'
+            if complete_input.post_differences and drafts:
+                from routes.adjustment import post_adjustment_in_transaction
+                db.session.flush()
+                for order in drafts:
+                    order.remark = f'由盘点单 {check.check_no} 完成时自动过账'
+                    error = post_adjustment_in_transaction(order)
+                    if error:
+                        db.session.rollback()
+                        return api_error(f'盘点未完成，全部差异已回滚。{error}')
             _stage_inventory_check_audit(check, 'complete_check', 'pending', created=drafts)
             db.session.commit()
             draft_nos = ', '.join(order.adjustment_no for order in drafts)
             if drafts:
-                log_operation('盘点完成', f'盘点单：{check.check_no}，生成调整草稿：{draft_nos}', 'check', id)
+                if complete_input.post_differences:
+                    message = f'盘点完成，库存差异已过账。调整单：{draft_nos}'
+                else:
+                    message = f'盘点完成，已生成库存调整草稿：{draft_nos}。盘点自身不改动库存；差异需待生成的调整单提交后才体现在库存。'
+                log_operation('盘点完成', f'盘点单：{check.check_no}，{message}', 'check', id)
                 return jsonify({
                     'status': 'success',
-                    'msg': f'盘点完成，已生成库存调整草稿：{draft_nos}。盘点自身不改动库存；差异需待生成的调整单提交后才体现在库存。',
+                    'msg': message, 'differences_posted': complete_input.post_differences,
                     'adjustment_ids': [order.id for order in drafts],
                     'adjustment_nos': [order.adjustment_no for order in drafts],
                 })

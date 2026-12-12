@@ -81,7 +81,7 @@ function showDocumentSaveUncertain(root, data) {
                 var isReceipt = root === '/in_order';
                 var status = order.order_status === 'completed'
                     ? (isReceipt ? '已入库。' : '已完成。')
-                    : (isReceipt ? '单据已保留，尚未入库。' : '单据已保留，尚未完成领料。');
+                    : (isReceipt ? '单据已保留，尚未入库。' : '单据已保留，尚未出库。');
                 hint.textContent = order.order_no + ' ' + status;
                 button.replaceWith(documentNoticeLink(root + '/' + order.id, '查看 ' + order.order_no));
             }).catch(function() {
@@ -93,15 +93,35 @@ function showDocumentSaveUncertain(root, data) {
     panel.focus();
 }
 
-function showDocumentCompletionIssue(detailUrl, result) {
+// 只在人工点击保存且取得服务端单据号后执行。失败或丢包时锁定原单，避免再次建单。
+async function completeSavedStockDocument(root, saved, detailUrl, container) {
+    const id = saved && saved.id;
+    const valid = Number.isSafeInteger(id) && id > 0;
+    const target = valid ? root + '/' + id : root;
+    let result;
+    try {
+        if (!valid) throw new Error('未收到有效单据编号，请到列表核对');
+        const options = { handlesErrors: true };
+        if (saved.revision) options.headers = { 'X-WMS-Document-Revision': saved.revision };
+        result = await WMS.api.postRaw(target + '/complete', {}, options);
+        if (result && result.status === 'success') return true;
+    } catch (error) {
+        result = error;
+    }
+    showDocumentCompletionIssue(valid && detailUrl || target, result, container);
+    return false;
+}
+
+function showDocumentCompletionIssue(detailUrl, result, container) {
     var panel = documentSaveNotice('wmsCompletionIssue');
+    if (container) container.prepend(panel);
     var status = result && result.status;
     // A rejected request does not prove the document's current state (e.g. a repeat completion).
     var rejected = status === 'error' || status === 'warning' || status === 'confirm' ||
         (typeof status === 'number' && status >= 400 && status < 500 && status !== 408);
     var heading = document.createElement('h5');
     heading.textContent = result && result.order_status === 'pending'
-        ? (detailUrl.indexOf('/in_order/') === 0 ? '单据已保留，尚未入库' : '单据已保留，尚未完成领料')
+        ? (detailUrl.indexOf('/in_order/') === 0 ? '单据已保留，尚未入库' : '单据已保留，尚未过账')
         : rejected ? '单据已保存，本次完成请求未成功' : '单据已保存，完成结果待核对';
     var reference = document.createElement('p');
     var number = document.querySelector('[name="order_no"], [name="adjustment_no"]');

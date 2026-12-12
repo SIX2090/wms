@@ -3,7 +3,6 @@
 参数:
   - toolbar_mode: 'in' (入库模式) 或 'out' (出库模式)
   - return_list_url: 列表页 URL
-  - has_complete_action: 是否有"完成入库"动作（仅入库需要）
   - order_id: 当前单据 ID（用于导航，新单为 None/空）
   - order_no: 当前单据编号
 #}
@@ -25,10 +24,8 @@
     <div class="other-order-toolbar">
         <div class="toolbar-left">
             <button type="button" class="tool-btn" data-wms-new data-action="new"><i class="bi bi-plus-lg"></i> 新增</button>
-            <button type="button" class="tool-btn" data-wms-save data-action="save"><i class="bi bi-save"></i> 保存</button>
-            {% if has_complete_action %}
-            <button type="button" class="tool-btn" data-action="save-and-complete"><i class="bi bi-check-circle"></i> 完成入库</button>
-            {% endif %}
+            <button type="button" class="tool-btn" data-wms-save-complete="other" data-wms-save-complete-label="保存" data-action="save"><i class="bi bi-save"></i> 保存</button>
+            <span class="small text-muted">保存即完成{{ '出库，扣减' if toolbar_mode == 'out' else '入库，增加' }}本仓库存。</span>
             {% if toolbar_mode == 'out' %}
             <button type="button" class="tool-btn" data-action="save-and-new"><i class="bi bi-plus-square"></i> 保存并新增</button>
             {% endif %}

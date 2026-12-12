@@ -42,32 +42,32 @@ const document={body:{classList:{contains:c=>c==='embedded-page'&&p.embedded,add
 const ctx={document,Headers,FormData,URL,URLSearchParams,location:{origin:'http://fixture',pathname:'/out_order/add',search:p.embedded?'?embedded=1':'',href:'http://fixture/out_order/add'+(p.embedded?'?embedded=1':'')},showToast:(message,type)=>messages.push({message,type}),confirm:()=>true,fetch:(url,options)=>{calls.push({url,options,body:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));},isWmsEmbeddedPage:()=>p.embedded,isWmsListPage:()=>false,pageHasOwnButton:()=>false,trimWmsActionbarDividers:rows=>rows,createDocumentNavigationGroup:()=>null,saveCurrentPage:()=>assert.fail('toolbar must proxy actual primary submit')};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);
 vm.runInContext('const isSaleOrder='+JSON.stringify(p.kind==='sale')+',isOtherOut='+JSON.stringify(p.kind==='other')+',isPurchaseReturn='+JSON.stringify(p.kind==='return')+',purchaseReturnRequiresOrder=false,returnAddUrl='+JSON.stringify(p.returnAddUrl)+';const priceDimensionEnabled='+JSON.stringify(!p.quantityOnly)+';let outOrderSubmitting=false;',ctx);
 vm.runInContext(p.quantityMode,ctx);
-vm.runInContext(p.helpers,ctx);vm.runInContext(p.submit,ctx);
+vm.runInContext(p.helpers,ctx);vm.runInContext(p.toolbar,ctx);vm.runInContext(p.submit,ctx);
 for(const button of buttons)button.clickHandler=()=>vm.runInContext(button.attrs.onclick,ctx);
 ctx.showDocumentCompletionIssue=(url,result)=>issues.push({url,result});
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));};
 function response(stage){const outcome=p.scenario;const status=outcome==='complete_http'&&stage==='complete'?500:200;const body=stage==='save'?{status:outcome==='save_error'?'error':'success',id:7,order_no:'OUT-7',msg:'fixture refusal'}:{status:outcome==='complete_error'?'error':outcome==='warning'?'warning':'success',msg:'fixture refusal'};return{ok:status===200,status,json:()=>Promise.resolve(body)};}
 (async()=>{
  let click;
- if(p.nextEntry){const control=buttons.find(n=>n.attrs.onclick==='submitForm(true)');assert(control,'form exposes save and add');click=()=>control.click();}
+ if(p.nextEntry){const control=buttons.find(n=>n.attrs.onclick==='submitForm(true, true)');assert(control,'form exposes save and add');click=()=>control.click();}
  else if(p.embedded){ctx.insertGlobalActionBar();const proxy=bar.children.find(n=>n.attrs['data-wms-save-complete-proxy']==='1');assert(proxy,'production toolbar has a primary proxy');assert.equal(proxy.title,'保存');click=()=>proxy.click();}
  else if(p.kind==='normal'){assert(primary);click=()=>primary.click();}
- else if(p.kind==='other')click=()=>ctx.submitForm(false,false);
- else click=()=>buttons.find(n=>n.attrs.onclick==='submitForm()').click();
+ else if(p.kind==='other')click=()=>ctx.handleOtherOrderToolbar('save');
+ else {assert(primary);click=()=>primary.click();}
  const original=ctx.location.href;click();await settle();click();assert.equal(calls.length,1,'double click does not duplicate the save');assert.equal(calls[0].url,'/out_order/add');assert.equal(calls[0].body.items[0].quantity,2.5);assert.equal(calls[0].body.items[0].price,p.quantityOnly?undefined:0);assert.equal(calls[0].body.items[0].out_order_item_id,p.quantityOnly?51:undefined);assert.equal(calls[0].body.items[0].source_sales_order_item_id,p.kind==='sale'?'73':undefined);assert.equal(calls[0].body.department_id,p.embedded?'':'3');assert.equal(calls[0].body.date,'2026-10-20');assert.equal(calls[0].body.order_no,'OUT-OLD-FIXTURE');assert.equal(calls[0].options.headers['X-CSRFToken'],'fixture-token');
  pending[0].resolve(response('save'));await settle();
  if(p.scenario==='save_error'){assert.equal(calls.length,1);assert.equal(ctx.location.href,original);assert(!buttons.some(n=>n.disabled));return;}
+ assert.equal(calls.length,2);assert.equal(calls[1].url,'/out_order/7/complete');assert.deepEqual(calls[1].body,{});click();assert.equal(calls.length,2,'complete in flight does not resave');
+ if(p.scenario==='complete_network')pending[1].reject(Error('fixture offline'));else pending[1].resolve(response('complete'));await settle();
+ const result=new URL(ctx.location.href,ctx.location.origin);
  if(p.nextEntry){
   const target=new URL(ctx.location.href,ctx.location.origin), expected=new URL(p.returnAddUrl,ctx.location.origin);
-  assert.equal(calls.length,1,'saving a draft does not complete it');
+  assert.equal(calls.length,2,'save and add completes the document');
   if(p.embedded)expected.searchParams.set('embedded','1');
   assert.equal(target.href,expected.href);
   return;
  }
- if(p.kind!=='normal'){assert.equal(calls.length,1);assert.equal(new URL(ctx.location.href,ctx.location.origin).pathname,'/out_order/7');return;}
- assert.equal(calls.length,2);assert.equal(calls[1].url,'/out_order/7/complete');assert.deepEqual(calls[1].body,{});click();assert.equal(calls.length,2,'complete in flight does not resave');
- if(p.scenario==='complete_network')pending[1].reject(Error('fixture offline'));else pending[1].resolve(response('complete'));await settle();
- const result=new URL(ctx.location.href,ctx.location.origin);
+ if(p.kind!=='normal'){assert.equal(calls.length,2);assert.equal(new URL(ctx.location.href,ctx.location.origin).pathname,'/out_order/7');return;}
  if(p.scenario==='success'){assert.equal(result.pathname,'/out_order/add','completed ordinary requisition must open a fresh entry page');assert.equal(result.search,p.embedded?'?embedded=1':'');assert.equal(result.searchParams.get('order_id'),null);assert.equal(result.searchParams.get('date'),null);assert.equal(result.searchParams.get('items'),null);assert(messages.some(m=>m.type==='success'));}
  else{assert.equal(ctx.location.href,original,'keep the result visible until the operator opens the detail');assert.equal(issues.length,1);assert.equal(issues[0].url,'/out_order/7');assert.equal(issues[0].result.message||issues[0].result.msg,p.scenario==='complete_network'?'fixture offline':'fixture refusal');assert(!calls.some(c=>c.url.includes('force')));assert(buttons.every(b=>b.disabled));}
  click();await settle();assert.equal(calls.length,2,'navigation phase stays locked');
@@ -90,7 +90,7 @@ def run(scenario='success',embedded=False,kind='normal',submit_override=None,nex
     helpers=config+'\n'+'\n'.join(function(shared,name) for name in ['getWmsActionModule','isFormPage','withEmbeddedParam','preserveEmbeddedUrl','escapeHtml','insertGlobalActionBar'])
     helpers += '\n' + (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')
     return_add_url = {'sale': '/out_order/add?type=sale', 'return': '/out_order/add?type=purchase_return'}.get(kind, '/out_order/add')
-    payload=dict(scenario=scenario,embedded=embedded,kind=kind,buttons=buttons,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helpers=helpers,submit=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+(submit_override or function(source,'submitForm')),nextEntry=next_entry,returnAddUrl=return_add_url)
+    payload=dict(toolbar=function(source,'handleOtherOrderToolbar'),scenario=scenario,embedded=embedded,kind=kind,buttons=buttons,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helpers=helpers,submit=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+(submit_override or function(source,'submitForm')),nextEntry=next_entry,returnAddUrl=return_add_url)
     payload.update(quantityOnly=quantity_only, quantityMode=next(
         line for line in source.splitlines() if line.startswith('const salesQuantityOnly =')
     ))

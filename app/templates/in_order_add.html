@@ -27,7 +27,7 @@
 
 {% block content %}
 {% if is_other_in and can_create_in %}
-{% with has_complete_action=true, return_list_url=return_list_url or '/other_in_order', order_id=order_id, order_no=order_no %}
+{% with toolbar_mode='in', return_list_url=return_list_url or '/other_in_order', order_id=order_id, order_no=order_no %}
 {% include "_other_order_toolbar.html" %}
 {% endwith %}
 {% endif %}
@@ -48,18 +48,16 @@
             <i class="bi bi-check-circle"></i> 保存
         </button>
         {% elif can_create_in %}
-        <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm(false, false)">
-            <i class="bi bi-save"></i> 保存草稿
+        <button type="button" class="btn btn-success" data-wms-save-complete="product" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
+            <i class="bi bi-save"></i> 保存
         </button>
-        <button type="button" class="btn btn-success" onclick="submitForm(false, true)">
-            <i class="bi bi-check-circle"></i> 完成入库
-        </button>
+        <span data-wms-save-note class="small text-muted align-self-center">保存即完成入库，增加本仓库存。</span>
         {% endif %}
         <a data-wms-back href="{{ return_list_url or '/in_order' }}" class="btn btn-secondary">
             <i class="bi bi-x-lg"></i> 取消
         </a>
         {% if can_create_in and business_type != '采购入库' %}
-        <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, false)">
+        <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
         {% endif %}

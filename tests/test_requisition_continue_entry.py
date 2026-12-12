@@ -86,5 +86,6 @@ function fetch(url, options) {
     if mode in ('force', 'force_missing'):
         expected = {'force': True}
         if doc_type == 'check':
+            expected['post_differences'] = True
             expected['confirmation_token'] = 'snapshot-for-this-document'
         assert actual['calls'][0]['body'] == expected

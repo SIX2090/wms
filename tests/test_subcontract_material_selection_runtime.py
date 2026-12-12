@@ -24,7 +24,7 @@ def test_real_input_and_save(page, scenario):
     shared=ROOT/"app/static/js/subcontract-material-selection.js"
     payload=dict(page=page, scenario=scenario, binding=binding, submit=submit,
                  shared=shared.read_text(encoding="utf-8") if shared.exists() else "",
-                 api=(ROOT/"app/static/js/api.js").read_text(encoding="utf-8"))
+                 api=(ROOT/"app/static/js/document-save-feedback.js").read_text(encoding="utf-8")+"\n"+(ROOT/"app/static/js/api.js").read_text(encoding="utf-8"))
     result=subprocess.run([shutil.which("node"), "-e", HARNESS], input=json.dumps(payload),
                           encoding="utf-8", capture_output=True, timeout=20,
                           env=dict(os.environ, NODE_OPTIONS="--max-old-space-size=96"))
@@ -95,7 +95,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),p=JSON.p
 let events={},button={disabled:false},requests=[],messages=[],reloads=0,gets=[],postResolvers=[],pending=[],mode=p.scenario;
 function node(value=''){return {value,events:{},isConnected:true,addEventListener(n,f){(this.events[n]??=[]).push(f)},dispatch(n){(this.events[n]||[]).forEach(f=>f({target:this}))}}}
 let rows=[];function row(code='',id=''){let r={};for(const [k,v] of Object.entries({material_code:code,material_id:id,quantity:'2',unit_id:'1',item_remark:'quote & 中文',scrap_quantity:'0',price:'3'}))r[k]=node(v);r.material_code.row=r;rows.push(r);return r;}
-const first=row();const warehouse=node('2'),modal=node();modal.id='addModal';
+const first=row();const warehouse=node('2'),modal=node();modal.id='addModal';modal.querySelector=()=>null;
 const form=node();form.id='addForm';form.querySelectorAll=()=>rows.map(r=>r.material_code);
 function allEntries(){return [['csrf_token','fixture'],['warehouse_id',warehouse.value],['subcontract_order_id','9'],...rows.flatMap(r=>Object.entries(r).filter(([k])=>p.page==='receive'||!['scrap_quantity','price'].includes(k)).map(([k,n])=>[k,n.value]))]}
 class FormData{constructor(f){this.form=f;this.rows=allEntries().map(x=>x.slice())}entries(){return this.rows[Symbol.iterator]()}get(k){return this.rows.find(x=>x[0]===k)?.[1]??null}getAll(k){return this.rows.filter(x=>x[0]===k).map(x=>x[1])}delete(k){this.rows=this.rows.filter(x=>x[0]!==k)}append(k,v){this.rows.push([k,String(v)])}}
@@ -110,7 +110,7 @@ const document={getElementById:id=>id==='addForm'?form:id==='addModal'?modal:id=
 const cache=[{id:1,code:'A001',name:'Bearing',unit:{id:1}},{id:2,code:'B001',name:'Bolt',unit:{id:1}},{id:3,code:'B002',name:'Bolt',unit:{id:1}},{id:4,code:'P001',name:'A001',unit:{id:1}}];
 const ctx={document,$,FormData,Promise,URLSearchParams,Number,Set,Map,JSON,materialsCache:cache,console,
  showToast:(m,t)=>messages.push({m,t}),alert(){},location:{reload(){reloads++}},confirm:()=>false,setTimeout(){},
- fetch:(url,options)=>{requests.push({url,options});return new Promise((resolve,reject)=>{let req={url,options,resolve,reject};if(options.method==='GET'){gets.push(req);pending.push(req)}else if(mode==='post_pending')postResolvers.push(req);else resolve(response(mode==='post_failure'?{status:'error',msg:'post denied'}:{status:'success'}));})}};
+ fetch:(url,options)=>{requests.push({url,options});return new Promise((resolve,reject)=>{let req={url,options,resolve,reject};if(options.method==='GET'){gets.push(req);pending.push(req)}else if(mode==='post_pending'&&!url.endsWith('/complete'))postResolvers.push(req);else resolve(response(mode==='post_failure'?{status:'error',msg:'post denied'}:{status:'success',id:7}));})}};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);if(p.shared)vm.runInContext(p.shared,ctx);vm.runInContext(p.binding,ctx);ctx.bindMaterialInput($('#itemTableBody'));vm.runInContext(p.submit,ctx);
 function input(value,r=first){r.material_code.value=value;$(r.material_code).trigger('input');form.dispatch('input')}
 function response(data,status=200){return{ok:status===200,status,json:()=>Promise.resolve(data)}}
@@ -141,14 +141,14 @@ const tick=()=>new Promise(r=>setImmediate(r));const save=()=>events.save.call(b
  const failure=['network','http','http_success','unauthorized','expired','business','shape','bad_name','wrong_code','bad_id','duplicate_result','unknown'];
  answer(pending.shift(),failure.includes(mode)?mode:['multirow','retry'].includes(mode)?'unknown':'success');await tick();
  if(mode==='batch'||mode==='later_batch_failure'){assert.equal(gets.length,2);assert.equal(new URL(gets[0].url,'http://x').searchParams.getAll('code').length,200);assert.equal(new URL(gets[1].url,'http://x').searchParams.getAll('code').length,1);answer(pending.shift(),mode==='later_batch_failure'?'network':'success');await tick()}
- if(mode==='post_pending'){assert.equal(postResolvers.length,1);save();await tick();assert.equal(postResolvers.length,1);postResolvers[0].resolve(response({status:'success'}))}
+ if(mode==='post_pending'){assert.equal(postResolvers.length,1);save();await tick();assert.equal(postResolvers.length,1);postResolvers[0].resolve(response({status:'success',id:7}))}
  await work;await tick();
  let posts=requests.filter(r=>r.options.method==='POST');
  const blocked=[...failure,'change','change_back','quantity','warehouse','remove','replace','close','close_reopen','multirow','later_batch_failure','retry'];
  if(blocked.includes(mode)){assert.equal(posts.length,0);assert.equal(reloads,0);assert(messages.length>0);}
- else {assert.equal(posts.length,1);const body=posts[0].options.body;assert(body instanceof FormData);assert.equal(body.get('warehouse_id'),'2');assert.equal(body.get('csrf_token'),'fixture');assert.equal(body.get('item_remark'),'quote & 中文');assert.equal(body.getAll('material_id').length,rows.length);assert(body.getAll('material_id').every(id=>Number(id)>=1000));assert.equal(new Headers(posts[0].options.headers).get('X-CSRFToken'),'fixture');assert.equal(reloads,mode==='post_failure'?0:1)}
+ else {assert.equal(posts.length,mode==='post_failure'?1:2);if(posts.length===2)assert.equal(posts[1].url,'/subcontract/'+p.page+'/7/complete');const body=posts[0].options.body;assert(body instanceof FormData);assert.equal(body.get('warehouse_id'),'2');assert.equal(body.get('csrf_token'),'fixture');assert.equal(body.get('item_remark'),'quote & 中文');assert.equal(body.getAll('material_id').length,rows.length);assert(body.getAll('material_id').every(id=>Number(id)>=1000));assert.equal(new Headers(posts[0].options.headers).get('X-CSRFToken'),'fixture');assert.equal(reloads,mode==='post_failure'?0:1)}
  assert.equal(button.disabled,!blocked.includes(mode)&&mode!=='post_failure');
- if(button.disabled){save();await tick();assert.equal(requests.filter(r=>r.options.method==='POST').length,1,'success stays locked until navigation')}
- if(mode==='retry'||mode==='post_failure'){mode='outside';let again=save();await tick();answer(pending.shift());await again;assert.equal(requests.filter(r=>r.options.method==='POST').length,p.scenario==='retry'?1:2)}
+ if(button.disabled){save();await tick();assert.equal(requests.filter(r=>r.options.method==='POST').length,2,'success stays locked until navigation')}
+ if(mode==='retry'||mode==='post_failure'){mode='outside';let again=save();await tick();answer(pending.shift());await again;assert.equal(requests.filter(r=>r.options.method==='POST').length,p.scenario==='retry'?2:3)}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1});
 '''

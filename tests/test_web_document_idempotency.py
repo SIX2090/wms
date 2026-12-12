@@ -23,6 +23,28 @@ def receipt_case(monkeypatch):
     with w.app.app_context():w.db.session.remove()
 
 
+@pytest.mark.parametrize('changed', [False, True])
+def test_saved_stock_revision_only_posts_the_saved_lines(receipt_case, changed):
+    client, payload = receipt_case
+    headers = {'X-Idempotency-Key': 'save-post'}
+    saved = client.post('/in_order/add', json=payload, headers=headers).json
+    assert saved['revision']
+    if changed:
+        with w.app.app_context():
+            w.InOrder.query.one().items[0].quantity = 2
+            w.db.session.commit()
+    assert client.post('/in_order/add', json=payload, headers=headers).json == saved
+    response = client.post(f"/in_order/{saved['id']}/complete", json={},
+                           headers={'X-WMS-Document-Revision': saved['revision']})
+    if changed:
+        assert response.status_code == 409 and response.json['code'] == 'DOCUMENT_EDIT_CONFLICT'
+    else:
+        assert response.json['status'] == 'success', response.json
+    with w.app.app_context():
+        assert w.Material.query.one().stock == (0 if changed else 1)
+        assert w.InOrder.query.one().status == ('pending' if changed else 'completed')
+
+
 def test_web_document_idempotent(receipt_case):
     client,payload=receipt_case
     headers={'X-Idempotency-Key':'same-request'}

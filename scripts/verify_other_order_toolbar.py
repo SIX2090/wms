@@ -73,7 +73,7 @@ with flask_app.app_context():
     body = rv.data.decode('utf-8', errors='ignore')
     expect_toolbar(body, '/other_in_order/add', True)
     expect_buttons(body, {
-        'new': 1, 'save': 1, 'save-and-complete': 1, 'delete': 1,
+        'new': 1, 'save': 1, 'delete': 1,
         'print': 1, 'import': 1, 'export': 1,
         'import-export-template': 1, 'smart-share': 1,
         'nav-first': 1, 'nav-prev': 1, 'nav-next': 1, 'nav-last': 1,

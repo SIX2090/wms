@@ -116,18 +116,23 @@ const flush=()=>new Promise(r=>setImmediate(r));
  assert.equal(sent.length,1);assert(buttons.every(b=>b.disabled));await ctx.submitForm();assert.equal(sent.length,1,'repeat save cannot create duplicate');
  const req=sent[0],h=new Headers(req.o.headers);assert.equal(req.u,'/after_sale_out/add');assert.equal(req.o.method,'POST');assert.equal(req.o.credentials,'same-origin');assert.equal(h.get('X-CSRFToken'),'fixture-csrf');assert.equal(h.get('Content-Type'),'application/json');assert.equal(h.get('X-Requested-With'),'XMLHttpRequest');
  assert.deepEqual(JSON.parse(req.o.body),{...fields,location:p.location?'A-01':'',items:[{line_id:p.line_id,code:'MAT-FIXTURE',quantity:2,price:3.5,remark:'fixture line remark'}]});
- resolveRequest();await first;await flush();
+ resolveRequest();await flush();
+ if(mode==='success'){
+  assert.equal(sent.length,2);assert.equal(sent[1].u,'/after_sale_out/9/complete');
+  assert.deepEqual(JSON.parse(sent[1].o.body),{});resolveRequest();
+ }
+ await first;await flush();
  if(mode==='success'){
   assert.equal(messages.at(-1).t,'success');assert.equal(href,'original');assert.equal(timers.length,1);assert.equal(timers[0].delay,400);
-  await ctx.submitForm();assert.equal(sent.length,1,'navigation delay remains locked');timers[0].fn();assert.equal(href,'/after_sale_out/9');
+  await ctx.submitForm();assert.equal(sent.length,2,'navigation delay remains locked');timers[0].fn();assert.equal(href,'/after_sale_out/9');
  }else{
   assert.equal(href,'original');assert.equal(messages.at(-1).t,'danger');assert.equal(timers.filter(t=>t.delay===400).length,0);assert.deepEqual(buttons.map(b=>b.disabled),[false,true]);
   if(['business','http_json'].includes(mode))assert(messages.at(-1).m.includes('specific server reason'));if(mode==='html')assert(messages.at(-1).m.includes('503'));
-  mode='success';const retry=ctx.submitForm();await flush();resolveRequest();await retry;assert.equal(sent.length,2);assert.equal(messages.at(-1).t,'success');
+  mode='success';const retry=ctx.submitForm();await flush();resolveRequest();await flush();assert.equal(sent[2].u,'/after_sale_out/9/complete');resolveRequest();await retry;assert.equal(sent.length,3);assert.equal(messages.at(-1).t,'success');
  }
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
-    run_node(program, dict(script=script, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
+    run_node(program, dict(script=(ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8') + '\n' + script, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
                            scenario=scenario, role=role, location=location, edit=edit, line_id=line_id))
 
 

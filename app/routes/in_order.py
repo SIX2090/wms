@@ -1913,7 +1913,8 @@ def register_in_order_routes(app):
                 update_purchase_order_status(purchase_order)
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+                response_payload = {'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no}
+                stage_document_response(response_payload, stock_family='in_order', stock_document=order)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
@@ -1922,7 +1923,7 @@ def register_in_order_routes(app):
 
             log_operation('保存入库单', f'入库单：{order.order_no}', 'in_order', order.id)
             app.logger.info(f'入库单创建成功：{order.order_no}')
-            return jsonify({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             app.logger.exception(f'保存入库单失败: {e}')

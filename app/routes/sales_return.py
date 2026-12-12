@@ -207,7 +207,7 @@ def register_sales_return_routes(app):
                 raise ValueError(message)
             response = dict(status='success', id=order.id, order_no=order.order_no,
                             redirect_url=url_for('in_order_detail', id=order.id))
-            stage_document_response(response)
+            stage_document_response(response, stock_family='in_order', stock_document=order)
             db.session.add(OperationLog(user_id=current_user.id, operation_type='保存销售退货草稿',
                                         operation_content=f'{shipment.order_no} → {order.order_no}',
                                         target_type='in_order', target_id=order.id, ip_address=get_request_ip()))

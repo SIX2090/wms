@@ -237,6 +237,8 @@ class ForecastInput(BaseModel):
 
 
 class CheckCompleteInput(BaseModel):
+    # 旧页面明确告知只建草稿，必须由已展示自动过账提示的入口发起。
+    post_differences: bool = Field(default=False, strict=True)
     force: bool = False
     confirmation_token: StrictStr | None = Field(default=None, max_length=1024)
 

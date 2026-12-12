@@ -242,7 +242,7 @@
             <div class="mobile-batch-header">
                 <strong>待提交明细 <span id="batchCount">0</span></strong>
                 <button type="button" class="btn btn-primary" id="batchSubmitBtn" disabled>
-                    <i class="bi bi-check2-all"></i> 提交待处理明细
+                    <i class="bi bi-check2-all"></i> 保存并完成{{ '入库' if mode == 'in' else '出库' }}
                 </button>
             </div>
             <p id="batchContext" class="small text-muted mb-2" aria-live="polite"></p>
@@ -280,7 +280,7 @@
         <div class="mobile-confirm-list" id="confirmList">
             <p class="mobile-confirm-empty">加载中...</p>
         </div>
-        <p class="mobile-confirm-tip">提示：草稿由「扫码提交」产生，需人工确认后才会正式入库/出库并自动打印。</p>
+        <p class="mobile-confirm-tip">仅处理仍待确认的单据。批量保存结果不明时，请先核对原单状态。</p>
     </section>
     {% endif %}
 </div>
@@ -756,7 +756,9 @@
             };
         });
 
-        setStatus('正在提交' + lines.length + '条明细，生成待确认草稿...', '');
+        var savedNumber = '';
+        var label = mode === 'in' ? '入库' : '出库';
+        setStatus('正在办理' + lines.length + '条' + label + '明细…', '');
         WMS.api.postRaw('/mobile/api/scan_batch_draft', {
             request_id: pendingBatchRequestId || (pendingBatchRequestId = newRequestId()),
             mode: mode,
@@ -768,9 +770,26 @@
             if (data.status !== 'success') throw data;
             pendingBatchRequestId = null;
             batchQueue = [];
-            setStatus((data.msg || '已生成待确认草稿') + '，请到「待确认」页确认后正式入库/出库', 'success');
-            addHistory(data.msg || '已生成待确认草稿', null);
+            var order = data.data || {};
+            savedNumber = order.order_no || '本批单据';
+            if (order.order_type !== mode || !Number.isSafeInteger(order.order_id) || order.order_id <= 0 ||
+                !order.document_revision || order.item_count !== lines.length) {
+                throw new Error('单据回执与本批明细不符');
+            }
+            return WMS.api.postRaw('/mobile/api/scan_draft_confirm/' + order.order_id, {
+                order_type: mode, request_id: newRequestId(), document_revision: order.document_revision
+            }, {headers: {'X-WMS-Document-Revision': order.document_revision}});
+        }).then(function(done) {
+            if (!done || done.status !== 'success') throw done;
+            var message = savedNumber + ' 已完成' + label;
+            setStatus(message, 'success');
+            addHistory(message, null);
         }).catch(function(error) {
+            if (savedNumber) {
+                setStatus(savedNumber + ' 已保存，' + label + '结果待核对。' +
+                    ((error && (error.msg || error.message)) || '') + '请核对原单和待确认列表，勿重复建单。', 'error');
+                return;
+            }
             if ([400, 403, 404, 422].includes(error && error.status)) pendingBatchRequestId = null;
             setStatus((error && (error.msg || error.message)) || '批量提交失败，明细已保留', 'error');
         }).finally(function() {

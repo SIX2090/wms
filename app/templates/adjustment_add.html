@@ -242,11 +242,11 @@
         </h2>
         <div class="d-flex gap-2 flex-wrap">
             {% if not readonly %}
-            <button data-document-action="submitAdjustment" type="button" class="btn btn-primary btn-sm" data-wms-save onclick="submitForm(false)">
-                <i class="bi bi-save"></i> 保存草稿
+            <button data-document-action="submitAdjustment" type="button" class="btn btn-primary btn-sm" data-wms-save-complete="adjustment" data-wms-save-complete-label="保存" onclick="submitForm(true)">
+                <i class="bi bi-save"></i> 保存
             </button>
-            {% endif %}
-            {% if not readonly or (source_locked and adjustment.status == 'pending' and current_user.role in ['admin', 'warehouse']) %}
+            <span data-wms-save-note class="small text-muted align-self-center">保存即按明细增减本仓库存。</span>
+            {% elif source_locked and adjustment.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
             <button data-document-action="completeAdjustment" type="button" class="btn btn-success btn-sm" onclick="completeAdjustment()">
                 <i class="bi bi-check-circle"></i> 确认调整库存
             </button>
@@ -742,7 +742,8 @@ function submitForm(completeAfterSave) {
                     setTimeout(function() { window.location.href = nextUrl; resolve(); }, 500);
                 });
             }
-            return WMS.api.postRaw('/adjustment/' + res.id + '/complete', {})
+            const options = res.revision ? { headers: { 'X-WMS-Document-Revision': res.revision } } : undefined;
+            return WMS.api.postRaw('/adjustment/' + res.id + '/complete', {}, options)
                 .then(function(completeRes) {
                     if (completeRes && completeRes.status === 'success') {
                         showToast(completeRes.msg || '库存调整已完成', 'success');

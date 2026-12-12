@@ -88,6 +88,7 @@ def main():
         status = db.Column(db.String)
 
     class Material(db.Model):
+        stock = db.Column(db.Float, default=0)
         id = db.Column(db.Integer, primary_key=True)
         code = db.Column(db.String)
         name = db.Column(db.String)
@@ -141,9 +142,10 @@ def main():
         remark = db.Column(db.String)
 
     class AdjustmentOrderItem(db.Model):
+        material = db.relationship(Material)
         id = db.Column(db.Integer, primary_key=True)
         adjustment_order_id = db.Column(db.Integer, db.ForeignKey('adjustment_order.id'))
-        material_id = db.Column(db.Integer)
+        material_id = db.Column(db.Integer, db.ForeignKey('material.id'))
         quantity = db.Column(db.Float)
         unit_id = db.Column(db.Integer)
         location = db.Column(db.String)
@@ -200,6 +202,11 @@ def main():
              ('app/routes/check.py', '_accept_check_confirmation'), ('app/request_input.py', 'json_object_body'),
              ('app/routes/check.py', '_stage_inventory_check_audit'),
              ('app/services/document_stock_audit.py', 'stage_order_audit'),
+             ('app/services/document_stock_audit.py', 'snapshot_audit_row'),
+             ('app/services/document_stock_audit.py', 'stock_document_audit_checkpoint'),
+             ('app/services/document_stock_audit.py', 'stage_stock_document_snapshot'),
+             ('app/services/stocktake.py', 'validate_stocktake_adjustment'),
+             ('app/routes/adjustment.py', 'post_adjustment_in_transaction'),
              ('app/routes/check.py', 'complete_check')]
     settings = {'location': False, 'inspect_lock': False, 'locked_out': False}
     env = {'app': app, 'db': db, 'g': g, 'has_request_context': has_request_context,
@@ -223,6 +230,19 @@ def main():
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<synthetic-real-sources>', 'exec'), env)
     InventoryCheckItem.has_actual_count = property(env['has_actual_count'])
     env['validate_inventory_warehouse'] = lambda name: (env['_resolve_check_warehouse'](name), None)
+    env['resolve_inventory_warehouse_id'] = lambda name: env['_resolve_check_warehouse'](name).id
+
+    def synthetic_delta(material, quantity, **fields):
+        if settings.get('reject_loss') and quantity < 0:
+            return False, 'synthetic loss rejected'
+        material.stock += quantity
+        db.session.add(StockTransaction(
+            material_id=material.id, warehouse_id=env['resolve_inventory_warehouse_id'](fields['warehouse']),
+            quantity=quantity, created_at=datetime.datetime.now(), transaction_type=fields['transaction_type'],
+            reference_type=fields['reference_type'], reference_id=fields['reference_id']))
+        return True, None
+
+    env['apply_stock_delta'] = synthetic_delta
     guard_tree = ast.parse((root / 'app/services/document_edit_guard.py').read_text(encoding='utf-8-sig'))
     # The actual guard reads the audit clock from the same isolated transaction as the check.
     core_models = types.ModuleType('models.core')
@@ -431,8 +451,50 @@ def main():
                 self.assertEqual(db.session.get(InventoryCheck, 2).status, 'completed')
                 self.assertEqual(AdjustmentOrder.query.filter_by(source_id=2).count(), 1)
 
+        def test_post_adjustment_in_transaction_with_signed_risk_and_rollback(self):
+            with app.app_context():
+                db.session.add_all([Material(id=3, code='PLUS', name='盘盈', stock=5),
+                                    Material(id=4, code='MINUS', name='盘亏', stock=5),
+                                    InventoryCheck(id=3, check_no='CK-AUTO', status='pending', warehouse='合成仓',
+                                                   frozen_at=datetime.datetime(2020, 1, 1), operator_id=1)])
+                for mid, count in [(3, 8), (4, 4)]:
+                    db.session.add(InventoryCheckItem(inventory_check_id=3, material_id=mid, system_stock=5,
+                                                       actual_stock=count, difference=count-5, area='', reason='合成',
+                                                       counted_by=1, counted_at=None))
+                db.session.commit()
+            client = app.test_client()
+            with client.session_transaction() as session:
+                session['_user_id'], session['_fresh'] = '1', True
+            headers = {'X-CSRFToken': client.get('/synthetic/csrf').get_json()['token']}
+            path = '/synthetic/check/3/complete'
+            previous = client.post(path, json={}, headers=headers).get_json()
+            body = {'force': True, 'post_differences': True, 'confirmation_token': previous['confirmation_token']}
+            warning = client.post(path, json=body, headers=headers).get_json()
+            self.assertEqual(warning['status'], 'confirm')
+            body['confirmation_token'] = warning['confirmation_token']
+            settings['reject_loss'] = True
+            rejected = client.post(path, json=body, headers=headers).get_json()
+            self.assertIn('synthetic loss rejected', rejected['msg'])
+            with app.app_context():
+                self.assertEqual(db.session.get(Material, 3).stock, 5)
+                self.assertEqual(db.session.get(InventoryCheck, 3).status, 'pending')
+                self.assertEqual(AdjustmentOrder.query.filter_by(source_id=3).count(), 0)
+                self.assertEqual(StockTransaction.query.filter_by(reference_type='adjustment').count(), 0)
+                self.assertEqual(OperationAudit.query.filter_by(operation='complete_adjustment').count(), 0)
+            settings['reject_loss'] = False
+            done = client.post(path, json=body, headers=headers).get_json()
+            self.assertTrue(done['differences_posted'], done)
+            self.assertEqual(client.post(path, json=body, headers=headers).get_json()['status'], 'error')
+            with app.app_context():
+                self.assertEqual([db.session.get(Material, mid).stock for mid in (3, 4)], [8, 4])
+                self.assertEqual(AdjustmentOrder.query.filter_by(source_id=3, status='completed').count(), 2)
+                self.assertEqual(StockTransaction.query.filter_by(reference_type='adjustment', warehouse_id=1).count(), 2)
+                self.assertEqual(OperationAudit.query.filter_by(operation='complete_adjustment').count(), 2)
+                audit = OperationAudit.query.filter_by(operation='complete_check', target_id=3).one()
+                self.assertTrue(json.loads(audit.new_data)['moves_inventory'])
+
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Integration)
-    if suite.countTestCases() != 2:
+    if suite.countTestCases() != 3:
         raise RuntimeError('synthetic test list incomplete')
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     with app.app_context():

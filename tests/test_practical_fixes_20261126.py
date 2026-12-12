@@ -169,6 +169,7 @@ def test_fix2_check_complete_notice_without_stock_change(env):
     assert wms.db.session.get(wms.Material, mat.id).stock == pytest.approx(100.0)
     assert wms.StockTransaction.query.count() == 1
 
+    notice = "保存盘点草稿不改库存。完成盘点时自动过账差异，历史单据以关联调整单状态为准。"
     detail_resp = ctx["client"].get(f"/check/{check.id}")
     assert detail_resp.status_code == 200
     assert notice in detail_resp.get_data(as_text=True)

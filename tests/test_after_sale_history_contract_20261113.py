@@ -86,7 +86,7 @@ class AfterSaleHistoryContract(unittest.TestCase):
         push=NS(query=NS(filter_by=lambda **kwargs:NS(first=lambda:NS(id=99) if self.active_push else None)))
         self.env.update(AfterSaleOutOrder=Order,AfterSaleOutOrderItem=Item,Material=material_model,DocumentPushLine=push,
             SalesOrder=object(),OutOrder=object(),request=NS(get_json=lambda **kwargs:self.payload,form={}),
-            g=NS(document_edit_guard=True),stage_document_response=lambda x:None,app=NS(logger=NS(error=deny)),
+            g=NS(document_edit_guard=True),stage_document_response=lambda x,**kwargs:None,app=NS(logger=NS(error=deny)),
             db=NS(session=NS(get=lambda model,ident:self.order if model is Order and ident==1 else None,
                 add=add,delete=lambda row:self.order.items.remove(row),flush=lambda:None,commit=commit,rollback=rollback)))
         return line

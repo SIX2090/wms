@@ -1885,8 +1885,11 @@ def register_subcontract_routes(app):
             for idx, material_id in enumerate(material_ids):
                 quantity = round_to_2_decimals(parse_float_value(quantities[idx] if idx < len(quantities) else None, 0))
                 material_code = (material_codes[idx] if idx < len(material_codes) else '').strip()
-                if (not material_id and not material_code) or quantity <= 0:
+                if not material_id and not material_code:
                     continue
+                if quantity <= 0:
+                    db.session.rollback()
+                    return api_error(f'第{idx + 1}行发料数量必须大于0')
                 material = None
                 if material_id:
                     try:
@@ -1896,7 +1899,8 @@ def register_subcontract_routes(app):
                 if not material and material_code:
                     material = Material.query.filter_by(code=material_code).first()
                 if not material:
-                    continue
+                    db.session.rollback()
+                    return api_error(f'第{idx + 1}行物料不存在，请重新选择')
                 unit_id = unit_ids[idx] if idx < len(unit_ids) else ''
                 db.session.add(SubcontractIssueItem(
                     issue_id=issue.id,
@@ -1908,7 +1912,8 @@ def register_subcontract_routes(app):
                 added += 1
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success', 'msg': '委外发料单创建成功', 'id': issue.id})
+                response_payload = {'status': 'success', 'msg': '委外发料单创建成功', 'id': issue.id}
+                stage_document_response(response_payload, stock_family='subcontract_issue', stock_document=issue)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
@@ -1916,7 +1921,7 @@ def register_subcontract_routes(app):
                 return jsonify({'status': 'error', 'msg': '创建失败，请稍后重试'}), 500
             
             log_operation('新增委外发料单', f'发料单：{issue_no}', 'subcontract_issue', issue.id)
-            return jsonify({'status': 'success', 'msg': '委外发料单创建成功', 'id': issue.id})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             return api_error('创建失败，请稍后重试')
@@ -2639,8 +2644,9 @@ def register_subcontract_routes(app):
                 if raw_qty is None:
                     db.session.rollback()
                     return api_error('收货数量必须是大于 0 的有限数字')
-                if raw_qty <= 0:
-                    continue
+                if round_to_2_decimals(raw_qty) <= 0:
+                    db.session.rollback()
+                    return api_error(f'第{idx + 1}行收货数量必须大于0')
                 raw_scrap = 0.0 if raw_scrap_in in (None, '') else parse_float_value(raw_scrap_in, None)
                 if raw_scrap is None or raw_scrap < 0:
                     db.session.rollback()
@@ -2661,7 +2667,8 @@ def register_subcontract_routes(app):
                 if not material and material_code:
                     material = Material.query.filter_by(code=material_code).first()
                 if not material:
-                    continue
+                    db.session.rollback()
+                    return api_error(f'第{idx + 1}行物料不存在，请重新选择')
                 if material.status == 'inactive':
                     db.session.rollback()
                     return api_error(f'物料 {material.code} 已停用，不能收货')
@@ -2682,7 +2689,8 @@ def register_subcontract_routes(app):
             receive.total_scrap = total_scrap
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success', 'msg': '委外收货单创建成功', 'id': receive.id})
+                response_payload = {'status': 'success', 'msg': '委外收货单创建成功', 'id': receive.id}
+                stage_document_response(response_payload, stock_family='subcontract_receive', stock_document=receive)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
@@ -2690,7 +2698,7 @@ def register_subcontract_routes(app):
                 return jsonify({'status': 'error', 'msg': '创建失败，请稍后重试'}), 500
             
             log_operation('新增委外收货单', f'收货单：{receive_no}', 'subcontract_receive', receive.id)
-            return jsonify({'status': 'success', 'msg': '委外收货单创建成功', 'id': receive.id})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             return api_error('创建失败，请稍后重试')

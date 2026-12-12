@@ -184,7 +184,8 @@ db.session.flush()
     synthetic_app = Flask('synthetic_candidate')
     user = types.SimpleNamespace(id=1, is_authenticated=True)
     warehouse = types.SimpleNamespace(name='合成仓')
-    env = {'request': request, 'g': g, 'jsonify': jsonify, 'json': json, 'hashlib': hashlib, 'Counter': Counter,
+    env = {'document_row_revision': lambda family, row: f'{family}:{row.id}',
+           'request': request, 'g': g, 'jsonify': jsonify, 'json': json, 'hashlib': hashlib, 'Counter': Counter,
            'math': math, 'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'localcontext': localcontext,
            'wraps': wraps, 'IntegrityError': IntegrityError, 'OperationalError': OperationalError,
            'db': types.SimpleNamespace(session=session), 'MobileApiRequest': Receipt, 'current_user': user,

@@ -223,10 +223,11 @@ def register_transfer_routes(app):
                 ))
 
             db.session.flush()
-            stage_document_response({'status': 'success', 'msg': '保存成功', 'id': transfer.id, 'order_no': transfer.transfer_no})
+            response_payload = {'status': 'success', 'msg': '保存成功', 'id': transfer.id, 'order_no': transfer.transfer_no}
+            stage_document_response(response_payload, stock_family='transfer', stock_document=transfer)
             db.session.commit()
             log_operation('保存调拨单', f'调拨单：{transfer.transfer_no}', 'transfer', transfer.id)
-            return jsonify({'status': 'success', 'msg': '保存成功', 'id': transfer.id, 'order_no': transfer.transfer_no})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'保存调拨单表格失败: {e}')

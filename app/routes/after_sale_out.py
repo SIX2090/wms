@@ -496,14 +496,15 @@ def register_after_sale_out_routes(app):
                 order.total_amount = round_to_2_decimals(total_amount)
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+                response_payload = {'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no}
+                stage_document_response(response_payload, stock_family='after_sale_out', stock_document=order)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return api_error('保存失败，请稍后重试')
             log_operation('保存售后出库单', f'售后出库单：{order.order_no}', 'after_sale_out_order', order.id)
-            return jsonify({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             return api_error('保存失败，请稍后重试')

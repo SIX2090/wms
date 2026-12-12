@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from db import db
 from models.core import MobileApiRequest
+from services.document_edit_guard import document_row_revision
 
 
 def web_document_idempotent(view):
@@ -102,8 +103,14 @@ def _document_idempotent(view, *, mobile, command=False):
     return _wrapped
 
 
-def stage_document_response(payload):
+def stage_document_response(payload, *, stock_family=None, stock_document=None):
     """Persist the exact success payload inside the caller's business transaction."""
+    # 新建后立即过账只能使用本次保存的明细。已有单据的写锁守卫会在审计落库后签发响应头。
+    if stock_family and not getattr(g, 'document_edit_guard', False):
+        db.session.flush()
+        db.session.refresh(stock_document)
+        db.session.expire(stock_document, ['items'])
+        payload['revision'] = document_row_revision(stock_family, stock_document)
     pending = getattr(g, 'web_document_receipt', None)
     if pending is None:
         return

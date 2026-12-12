@@ -106,7 +106,7 @@ console.log(JSON.stringify({clicks,calls,messages,prevented}));
     ('transfer', '完成调拨', 'completeDocument()'),
     ('adjustment', '确认调整库存', 'completeAdjustment()'),
 ])
-def test_stock_document_has_one_draft_and_one_completion(existing, doc, label, finish):
+def test_stock_document_only_check_keeps_incremental_save(existing, doc, label, finish):
     if doc == 'adjustment':
         record = SimpleNamespace(id=7, status='pending') if existing else None
         html = _header('adjustment_add.html', adjustment=record, readonly=False,
@@ -117,20 +117,15 @@ def test_stock_document_has_one_draft_and_one_completion(existing, doc, label, f
                        complete_url='/complete', can_complete=existing, complete_label=label,
                        order_id=7 if existing else '', document_print_menu=lambda *_: '')
     buttons = BeautifulSoup(html, 'html.parser').select('button[onclick]')
-    assert [(btn.get_text(strip=True), btn['onclick']) for btn in buttons] == [
-        ('保存草稿', 'submitForm(false)'), (label, finish),
-    ]
+    expected = [('保存草稿', 'submitForm(false)'), (label, finish)] if doc == 'check' else [('保存', 'submitForm(true)')]
+    assert [(btn.get_text(strip=True), btn['onclick']) for btn in buttons] == expected
+    if doc != 'check':
+        assert buttons[0]['data-wms-save-complete'] == doc
 
 
 @pytest.mark.parametrize('filename,context,expected', [
     ('purchase_order_add.html', {'current_user': SimpleNamespace(role='purchase')}, [False]),
     ('purchase_request_add.html', {}, []),
-    ('in_order_add.html', {'business_type': '产品入库'}, [False, False]),
-    ('out_order_add.html', {'is_sale_order': True}, []),
-    ('out_order_add.html', {'is_purchase_return': True}, []),
-    ('after_sale_out_add.html', {'can_edit_after_sale_out': True}, []),
-    ('adjustment_add.html', {}, [False]),
-    ('document_table_form.html', {'can_save': True, 'doc_type': 'transfer', 'complete_url': '/complete'}, [False]),
     ('document_table_form.html', {'can_save': True, 'doc_type': 'check'}, [False]),
 ])
 def test_real_template_ctrl_s_uses_ordinary_save(filename, context, expected):
@@ -145,6 +140,12 @@ def test_sales_save_button_works_without_inline_handler(filename):
 
 
 @pytest.mark.parametrize('filename,context', [
+    ('in_order_add.html', {'business_type': '产品入库'}),
+    ('out_order_add.html', {'is_sale_order': True}),
+    ('out_order_add.html', {'is_purchase_return': True}),
+    ('after_sale_out_add.html', {'can_edit_after_sale_out': True}),
+    ('adjustment_add.html', {}),
+    ('document_table_form.html', {'can_save': True, 'doc_type': 'transfer', 'complete_url': '/complete'}),
     ('in_order_add.html', {'business_type': '采购入库'}),
     ('out_order_add.html', {}),
     ('document_table_form.html', {'can_save': True, 'doc_type': 'requisition', 'complete_url': '/complete'}),
@@ -159,8 +160,10 @@ def test_combined_action_and_readonly_pages_do_not_submit(filename, context):
 
 
 @pytest.mark.parametrize('mode', ['in', 'out'])
-def test_other_order_toolbar_only_uses_save(mode):
-    assert _run(_header('_other_order_toolbar.html', toolbar_mode=mode, has_complete_action=True))['calls'] == ['save']
+def test_other_order_toolbar_never_posts_on_ctrl_s(mode):
+    html = _header('_other_order_toolbar.html', toolbar_mode=mode)
+    assert _run(html)['calls'] == []
+    assert len(BeautifulSoup(html, 'html.parser').select('[data-wms-save-complete][data-action=save]')) == 1
 
 
 @pytest.mark.parametrize('html,options', [

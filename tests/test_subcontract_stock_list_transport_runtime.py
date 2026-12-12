@@ -86,7 +86,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(re
 let requests=[],messages=[],alerts=[],reloads=0,timers=[],handlers={},scenario=p.scenario;
 const file={files:scenario==='empty'?[]:[{name:'fixture.xlsx'}],value:'fixture.xlsx'};
 const form={id:'addForm',action:'/subcontract/'+p.page+'/import',addEventListener(){},querySelectorAll:()=>[]};
-const addModal={id:'addModal',addEventListener(){}},saveButton={disabled:false},warehouse={value:scenario==='empty'?'':'2'};
+const addModal={id:'addModal',querySelector:()=>null,addEventListener(){}},saveButton={disabled:false},warehouse={value:scenario==='empty'?'':'2'};
 
 const dataRows=[['warehouse_id','2'],['subcontract_order_id','9'],['material_id','3'],['material_id','4'],['material_code','M3'],['material_code','M4'],['quantity','2'],['quantity','3'],['unit_id','1'],['unit_id','1'],['item_remark','甲&乙'],['item_remark','中文']];
 if(p.page==='receive')dataRows.push(['scrap_quantity','0'],['scrap_quantity','1'],['price','2'],['price','3']);
@@ -107,7 +107,7 @@ const ctx={document,$:wrapper,FormData,Headers,Promise,URL,registerDetailRowActi
   return response(scenario==='filledBin'?'success':scenario,url==='/api/material/all');
  }};
 function resolveResponse(kind,resolve){const status=kind==='http'?409:kind==='html'?502:kind==='unauthorized'?401:kind==='expired'?419:200;
-resolve({status,ok:status===200,json:()=>kind==='html'?Promise.reject(SyntaxError('HTML')):Promise.resolve(kind==='null'?null:kind==='shape'?{status:'success',data:{items:[]}}:['business','http'].includes(kind)?{status:'error',msg:'fixture reason'}:{status:'success',msg:'fixture ok',data:[{id:3,code:'M3',unit:{id:1}}]})});}
+resolve({status,ok:status===200,json:()=>kind==='html'?Promise.reject(SyntaxError('HTML')):Promise.resolve(kind==='null'?null:kind==='shape'?{status:'success',data:{items:[]}}:['business','http'].includes(kind)?{status:'error',msg:'fixture reason'}:{status:'success',id:7,msg:'fixture ok',data:[{id:3,code:'M3',unit:{id:1}}]})});}
 function response(kind,material){if(kind==='network')return Promise.reject(Error('offline'));return new Promise(resolve=>resolveResponse(kind,resolve));}
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.actionHelper,ctx);vm.runInContext(p.selectionHelper,ctx);vm.runInContext(p.script,ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
@@ -119,7 +119,8 @@ async function invoke(){
  return ctx[name](7, ['requiredBin','filledBin'].includes(scenario)?{parentElement:{querySelector:()=>field}}:undefined);
 }
 function verifyRequest(request){const headers=new Headers(request.options.headers);assert.equal(request.options.method,'POST');assert.equal(request.options.credentials,'same-origin');assert.equal(headers.get('X-CSRFToken'),'fixture-csrf');assert.equal(headers.get('X-Requested-With'),'XMLHttpRequest');
- if(['add','import'].includes(p.action)){assert(request.options.body instanceof FormData);assert.equal(request.options.body.form,form);assert(!headers.has('Content-Type'));assert.deepEqual(request.options.body.getAll('quantity'),['2','3']);assert.deepEqual(request.options.body.getAll('material_id'),['3','4']);assert.equal(request.options.body.get('warehouse_id'),'2');if(p.page==='receive')assert.deepEqual(request.options.body.getAll('scrap_quantity'),['0','1']);}
+ if(p.action==='add'&&request.url.endsWith('/complete'))assert.deepEqual(JSON.parse(request.options.body),{});
+ else if(['add','import'].includes(p.action)){assert(request.options.body instanceof FormData);assert.equal(request.options.body.form,form);assert(!headers.has('Content-Type'));assert.deepEqual(request.options.body.getAll('quantity'),['2','3']);assert.deepEqual(request.options.body.getAll('material_id'),['3','4']);assert.equal(request.options.body.get('warehouse_id'),'2');if(p.page==='receive')assert.deepEqual(request.options.body.getAll('scrap_quantity'),['0','1']);}
  else if(p.action==='complete')assert.deepEqual(JSON.parse(request.options.body),scenario==='filledBin'?{location:'R1'}:{});else assert.equal(request.options.body,undefined);
 }
 (async()=>{
@@ -133,7 +134,9 @@ function verifyRequest(request){const headers=new Headers(request.options.header
  requests=[];messages=[];
  await invoke();await flush();await flush();
  if(['cancel','empty','requiredBin'].includes(scenario)){assert.equal(requests.length,0);assert.equal(reloads,0);return;}
- assert.equal(requests.length,1);requests.forEach(verifyRequest);
+ const posted = p.action==='add'&&scenario==='success';
+ assert.equal(requests.length,posted?2:1);requests.forEach(verifyRequest);
+ if(posted)assert.equal(requests[1].url,'/subcontract/'+p.page+'/7/complete');
  const endpoint='/subcontract/'+p.page;
  const expected=p.action==='add'?endpoint+'/add':p.action==='import'?endpoint+'/import':p.action==='delete'?endpoint+'/delete/7':endpoint+'/7/'+p.action;
  assert.equal(requests[0].url,expected);
@@ -153,5 +156,5 @@ function verifyRequest(request){const headers=new Headers(request.options.header
     node = shutil.which('node')
     assert node, 'Node required for real page/runtime verification'
     env = dict(os.environ, NODE_OPTIONS='--max-old-space-size=64')
-    result = subprocess.run([node, '-e', program], input=json.dumps(dict(page=page, action=action, scenario=scenario, script=source, selectionHelper=(ROOT / 'app/static/js/subcontract-material-selection.js').read_text(encoding='utf-8'), api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'), actionHelper=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))), capture_output=True, encoding='utf-8', env=env, timeout=15)
+    result = subprocess.run([node, '-e', program], input=json.dumps(dict(page=page, action=action, scenario=scenario, script=source, selectionHelper=(ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')+'\n'+(ROOT / 'app/static/js/subcontract-material-selection.js').read_text(encoding='utf-8'), api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'), actionHelper=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))), capture_output=True, encoding='utf-8', env=env, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

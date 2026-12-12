@@ -27,14 +27,19 @@
         saving = true;
         buttons.forEach(button => { button.disabled = true; });
         status.textContent = '';
+        let saved = false;
         try {
             const result = await WMS.api.post(form.dataset.url, data, {headers: {'X-Idempotency-Key': requestKey}});
+            saved = true;
+            if (!await completeSavedStockDocument('/in_order', result)) return;
             window.location.href = event.submitter?.value === 'new' ? form.dataset.returnAdd : result.redirect_url;
         } catch (error) {
             status.textContent = error.message || '保存失败，请重试';
         } finally {
-            saving = false;
-            buttons.forEach(button => { button.disabled = false; });
+            if (!saved) {
+                saving = false;
+                buttons.forEach(button => { button.disabled = false; });
+            }
         }
     });
 })();

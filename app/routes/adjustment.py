@@ -35,6 +35,57 @@ from services.web_document_idempotency import web_document_idempotent, stage_doc
 from utils import require_role
 
 
+def post_adjustment_in_transaction(adjustment):
+    """调用方持有写锁或新建本单。失败返回原因，由调用方统一回滚。"""
+    from datetime import date
+    from app import assert_warehouse_active, location_management_enabled, validate_inventory_warehouse
+    from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
+    from services.warehouse_stock_service import apply_stock_delta
+
+    if adjustment.status != 'pending':
+        return '只有草稿状态的调整单可以完成'
+    if adjustment.date and adjustment.date > date.today():
+        return '调整日期不能晚于今天'
+    warehouse_ok, message = assert_warehouse_active(adjustment.warehouse, allow_empty=False)
+    if not warehouse_ok:
+        return message
+    if not adjustment.items:
+        return '调整单没有明细，无法完成'
+    warehouse, error = validate_inventory_warehouse(adjustment.warehouse)
+    error = error or validate_stocktake_adjustment(adjustment, warehouse)
+    if error:
+        return error
+    use_location = location_management_enabled()
+    for item in adjustment.items:
+        if not item.material_id or not item.material:
+            return '调整单物料不存在，请核对明细'
+        if use_location and not (item.location or '').strip():
+            return f'库位管理已启用，物料 {item.material.code or item.material_id} 请填写库位'
+
+    checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')
+    for item in adjustment.items:
+        quantity = item.quantity or 0
+        if not quantity:
+            continue
+        ok, error = apply_stock_delta(
+            item.material, quantity,
+            transaction_type='adjustment_in' if quantity > 0 else 'adjustment_out',
+            reference_type='adjustment', reference_id=adjustment.id,
+            remark=item.reason or adjustment.remark or '',
+            warehouse=adjustment.warehouse, location=item.location,
+        )
+        if not ok:
+            return error or '调整库存失败'
+
+    adjustment.status = 'completed'
+    stage_stock_document_snapshot(
+        adjustment, deleting=False, operation='complete_adjustment',
+        checkpoint=checkpoint, reason='完成库存调整',
+        reference_type='adjustment', target_name=adjustment.adjustment_no,
+    )
+    return None
+
+
 _DELETABLE_ADJUSTMENT_STATUSES = ('pending', 'cancelled')
 
 
@@ -598,11 +649,12 @@ def register_adjustment_routes(app):
                 db.session.add(adjustment)
 
             db.session.flush()
-            stage_document_response({'status': 'success', 'msg': '保存成功', 'id': adjustment.id, 'adjustment_no': adjustment.adjustment_no})
+            response_payload = {'status': 'success', 'msg': '保存成功', 'id': adjustment.id, 'adjustment_no': adjustment.adjustment_no}
+            stage_document_response(response_payload, stock_family='adjustment', stock_document=adjustment)
             db.session.commit()
 
             log_operation('保存库存调整单', f'调整单：{adjustment.adjustment_no}', 'adjustment', adjustment.id)
-            return jsonify({'status': 'success', 'msg': '保存成功', 'id': adjustment.id, 'adjustment_no': adjustment.adjustment_no})
+            return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'库存调整单保存失败: {e}')
@@ -614,10 +666,7 @@ def register_adjustment_routes(app):
     @login_required
     def complete_adjustment(id):
         from sqlalchemy.orm import selectinload
-        from app import (AdjustmentOrder, _acquire_order_write_lock, api_error,
-                         location_management_enabled, log_operation)
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import apply_stock_delta
+        from app import AdjustmentOrder, _acquire_order_write_lock, api_error, log_operation
         adjustment = AdjustmentOrder.query.get_or_404(id)
         if adjustment.status != 'pending':
             return api_error('只有草稿状态的调整单可以完成')
@@ -632,77 +681,10 @@ def register_adjustment_routes(app):
             if not ok:
                 return api_error('该调整单已提交，不能重复操作')
             adjustment = locked
-            from datetime import date as _today_date
-            if adjustment.date and adjustment.date > _today_date.today():
-                db.session.rollback()
-                return api_error('调整日期不能晚于今天')
-            audit_checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')
-            from app import assert_warehouse_active
-            warehouse_ok, warehouse_message = assert_warehouse_active(adjustment.warehouse, allow_empty=False)
-            if not warehouse_ok:
-                db.session.rollback()
-                return api_error(warehouse_message)
-            if not adjustment.items:
-                db.session.rollback()
-                return api_error('调整单没有明细，无法完成')
-            from app import validate_inventory_warehouse
-            warehouse, error = validate_inventory_warehouse(adjustment.warehouse)
-            error = error or validate_stocktake_adjustment(adjustment, warehouse)
+            error = post_adjustment_in_transaction(adjustment)
             if error:
                 db.session.rollback()
                 return api_error(error)
-            # BUG-2026-08-02-010 修复：开启库位管理时同步库位库存，避免总库存与库位库存之和产生偏差。
-            # P1-1 已为 AdjustmentOrder 加 warehouse 字段，loc_key 优先 adjustment.warehouse
-            # （单据级仓库），无则回退 item.location（行级库位）。
-            use_location = location_management_enabled()
-            # P1-BUGFIX: 开启库位管理时 item 级 location 必填（AGENTS.md 规则二），
-            # 防止存量草稿或绕过前端校验的请求把仓库名当作库位维度调整。
-            if use_location:
-                for item in adjustment.items:
-                    if not item.material_id:
-                        continue
-                    if not (item.location or '').strip():
-                        db.session.rollback()
-                        return api_error(f'库位管理已启用，物料 {item.material.code if item.material else item.material_id} 请填写库位')
-            for item in adjustment.items:
-                if not item.material_id:
-                    continue
-                quantity = item.quantity or 0
-                # P2-3 收敛：总账+流水+库位账改经单点入口 apply_stock_delta
-                # （库位键 location or warehouse、失败即回滚，与原双写语义逐字一致）。
-                if quantity > 0:
-                    ok, err = apply_stock_delta(
-                        item.material, quantity,
-                        transaction_type='adjustment_in',
-                        reference_type='adjustment',
-                        reference_id=adjustment.id,
-                        remark=item.reason or adjustment.remark or '',
-                        warehouse=adjustment.warehouse,
-                        location=item.location,
-                    )
-                    if not ok:
-                        db.session.rollback()
-                        return api_error(err)
-                elif quantity < 0:
-                    ok, err = apply_stock_delta(
-                        item.material, quantity,
-                        transaction_type='adjustment_out',
-                        reference_type='adjustment',
-                        reference_id=adjustment.id,
-                        remark=item.reason or adjustment.remark or '',
-                        warehouse=adjustment.warehouse,
-                        location=item.location,
-                    )
-                    if not ok:
-                        db.session.rollback()
-                        return api_error(err)
-
-            adjustment.status = 'completed'
-            stage_stock_document_snapshot(
-                adjustment, deleting=False, operation='complete_adjustment',
-                checkpoint=audit_checkpoint, reason='完成库存调整',
-                reference_type='adjustment', target_name=adjustment.adjustment_no,
-            )
             db.session.commit()
             log_operation('完成库存调整', f'调整单：{adjustment.adjustment_no}', 'adjustment', id)
             return jsonify({'status': 'success', 'msg': '库存调整已完成'})

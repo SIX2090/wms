@@ -53,7 +53,7 @@ const reply=async(i,value)=>{pending[i].resolve(value);await settle();};
 const bad='<img src=x onerror="alert(1)">';
 (async()=>{
  vm.runInContext("runComplete('/synthetic/7/complete',false,7)",ctx);
- assert.deepEqual(calls,[{force:false}]);
+ assert.deepEqual(calls,[input.doc==='check'?{force:false,post_differences:true}:{force:false}]);
  const initial={status:'confirm',msg:'未盘 2 行；动销 1 项；未知流水 1 条 '+bad,
                 samples:[{code:bad,name:bad}],count:2,total:3};
  if(!['missing','blank','numeric','boolean'].includes(input.scenario))initial.confirmation_token='synthetic-token-1';
@@ -76,13 +76,13 @@ const bad='<img src=x onerror="alert(1)">';
    assert.equal(timers.length,0);return;
  }
  const firstButton=button;firstButton.onclick();firstButton.onclick();await settle();
- if(input.doc==='check')assert.deepEqual(calls[1],{force:true,confirmation_token:'synthetic-token-1'});
+ if(input.doc==='check')assert.deepEqual(calls[1],{force:true,post_differences:true,confirmation_token:'synthetic-token-1'});
  else assert.deepEqual(calls[1],{force:true});
  assert.equal(calls.length,2,'重复点击必须受互斥保护');
  if(input.scenario==='changed'){
    await reply(1,{status:'confirm',msg:'风险已变化，未盘 3 行；动销 2 项',confirmation_token:'synthetic-token-2'});
    assert(modal);assert(modal.innerHTML.includes('风险已变化'));assert.equal(calls.length,2);
-   button.onclick();await settle();assert.deepEqual(calls[2],{force:true,confirmation_token:'synthetic-token-2'});
+   button.onclick();await settle();assert.deepEqual(calls[2],{force:true,post_differences:true,confirmation_token:'synthetic-token-2'});
    await reply(2,{status:'success',msg:'完成'});assert.equal(timers.length,1);
  } else {await reply(1,{status:'success',msg:'完成'});assert.equal(timers.length,1);}
 })().catch(err=>{process.stderr.write(err.stack);process.exitCode=1;});

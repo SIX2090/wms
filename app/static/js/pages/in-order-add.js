@@ -591,10 +591,6 @@ function handleOtherOrderToolbar(action, ev) {
         return;
     }
     if (action === 'save') {
-        submitForm(false, false);
-        return;
-    }
-    if (action === 'save-and-complete') {
         submitForm(false, true);
         return;
     }
@@ -889,7 +885,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
 
     inOrderSubmitting = true;
-    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy]'));
+    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"]'));
     const restoreButtons = documentButtonsBusy(submitButtons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
@@ -936,7 +932,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
 
         return WMS.api.postRaw('/in_order/' + data.id + '/complete', {
             confirmed_duplicate_order_nos: confirmedDuplicates
-        }, { handlesErrors: true })
+        }, { handlesErrors: true, headers: data.revision ? { 'X-WMS-Document-Revision': data.revision } : {} })
             .then(completeRes => {
                 if (completeRes && completeRes.status === 'success') {
                     showDocumentSavedToast('已入库 ' + (data.order_no || '') +

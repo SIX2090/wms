@@ -64,7 +64,10 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             {% endif %}
         </h2>
         <div class="d-flex gap-2 flex-wrap">
-            {% if doc_type == 'requisition' and can_save and complete_url %}
+            {% if doc_type == 'transfer' and can_save and complete_url %}
+            <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="transfer" data-wms-save-complete-label="保存" onclick="submitForm(true)"><i class="bi bi-save"></i> 保存</button>
+            <span data-wms-save-note class="small text-muted align-self-center">保存即完成调拨，同时更新调出仓和调入仓库存。</span>
+            {% elif doc_type == 'requisition' and can_save and complete_url %}
             <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="requisition" data-wms-save-complete-label="保存" onclick="submitForm(true)"><i class="bi bi-check-circle"></i> 保存</button>
             <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
             {% else %}
@@ -304,7 +307,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             {% endif %}
             {% if doc_type == 'check' and (status == 'completed' or linked_adjustments or (batch_meta and batch_meta.diff_material_count)) %}
             <div class="alert alert-info py-2 px-3 mb-2 small" id="checkInventoryEffectNotice" role="note">
-                <i class="bi bi-info-circle me-1"></i>盘点自身不改动库存；差异需待生成的调整单提交后才体现在库存。
+                <i class="bi bi-info-circle me-1"></i>保存盘点草稿不改库存。完成盘点时自动过账差异，历史单据以关联调整单状态为准。
             </div>
             {% endif %}
             {# INV-BATCH-001-D：盘点批次进度与回查（PC 盘点单即批次） #}
@@ -1060,7 +1063,7 @@ function submitForm(completeAfterSave) {
             }
             const actionUrl = completeUrl.replace(/\/0(?=\/|$)/, '/' + res.id);
             endDocumentAction();
-            return runComplete(actionUrl, false, res.id);
+            return runComplete(actionUrl, false, res.id, undefined, res.revision);
         })
         .catch(err => showToast((err && err.message) || '保存失败', 'danger', 3600))
         .finally(endDocumentAction);
@@ -1094,9 +1097,10 @@ function escapeHtmlText(s){
     });
 }
 // BUG-2026-09-06-001/002：完成前风险二次确认；盘点确认还需携带后端风险快照令牌。
-function runComplete(actionUrl, force, orderId, confirmationToken) {
+function runComplete(actionUrl, force, orderId, confirmationToken, revision) {
     if (!documentRoleAllowed || readonly || !beginDocumentAction()) return Promise.resolve();
     const body = {force: !!force};
+    if (docType === 'check') body.post_differences = true;
     if (docType === 'check' && force) {
         if (typeof confirmationToken !== 'string' || !confirmationToken.trim()) {
             endDocumentAction();
@@ -1105,7 +1109,8 @@ function runComplete(actionUrl, force, orderId, confirmationToken) {
         }
         body.confirmation_token = confirmationToken;
     }
-    return WMS.api.postRaw(actionUrl, body)
+    const options = revision ? { headers: { 'X-WMS-Document-Revision': revision } } : undefined;
+    return WMS.api.postRaw(actionUrl, body, options)
         .then(done => {
             if (!done) throw new Error('服务器返回无效数据');
             if (done.status === 'success') {
@@ -1129,7 +1134,7 @@ function runComplete(actionUrl, force, orderId, confirmationToken) {
                 return;
             }
             if (done.status === 'confirm') {
-                showCompleteConfirm(done, actionUrl, orderId);
+                showCompleteConfirm(done, actionUrl, orderId, revision);
                 return;
             }
             submitForm.completed = true;
@@ -1142,7 +1147,7 @@ function runComplete(actionUrl, force, orderId, confirmationToken) {
         })
         .finally(endDocumentAction);
 }
-function showCompleteConfirm(payload, actionUrl, orderId) {
+function showCompleteConfirm(payload, actionUrl, orderId, revision) {
     const confirmationToken = payload.confirmation_token;
     const missingCheckToken = docType === 'check' &&
         (typeof confirmationToken !== 'string' || !confirmationToken.trim());
@@ -1179,13 +1184,13 @@ function showCompleteConfirm(payload, actionUrl, orderId) {
     document.body.appendChild(modal);
     document.getElementById('forceCompleteBtn').onclick = function () {
         modal.remove();
-        runComplete(actionUrl, true, orderId, confirmationToken);
+        runComplete(actionUrl, true, orderId, confirmationToken, revision);
     };
 }
 function completeDocument() {
     if (readonly || !documentRoleAllowed || submitForm.pending || submitForm.completed) return;
     const message = docType === 'check'
-        ? '确认保存实盘数量并完成本次盘点？有差异时会生成库存调整草稿，完成调整单后才会更新库存。'
+        ? '确认保存实盘数量并完成本次盘点？盘盈和盘亏将自动生成调整单并立即更新本仓库存。'
         : '确认完成该单据？';
     const proceed = function(ok) {
         if (!ok) return;

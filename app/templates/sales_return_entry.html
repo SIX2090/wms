@@ -47,7 +47,8 @@
       </tr>{% endfor %}</tbody>
     </table></div>
     <div class="text-danger mb-2" role="status" data-error></div>
-    <button type="submit" class="btn btn-primary">保存退货草稿</button>
+    <p class="small text-muted">保存即完成销售退货入库，增加收货仓库存。</p>
+    <button type="submit" class="btn btn-primary">保存</button>
     {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">保存并继续退货</button>{% endif %}
     <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
   </form>
