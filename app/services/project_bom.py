@@ -104,7 +104,8 @@ def project_bom_difference(revision, candidate):
         if old_quantity != new_quantity or (old and new and old['unit_id'] != new['unit_id']):
             changes.append({
                 'code': (new or old)['code'], 'name': (new or old)['name'],
-                'unit': (new or old)['unit_name'], 'before': old_quantity, 'after': new_quantity,
+                'spec': (new or old)['spec'], 'unit': (new or old)['unit_name'],
+                'before': old_quantity, 'after': new_quantity,
                 'change': round(new_quantity - old_quantity, 2),
             })
     return changes

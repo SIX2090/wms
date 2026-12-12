@@ -41,38 +41,50 @@
     <section class="bg-white border rounded p-3 mb-3" aria-labelledby="bomEntryTitle">
         <h2 class="h6 fw-bold mb-3" id="bomEntryTitle">{{ '修改工程用料' if current else '首次建表' }} · 选择一种录入方式</h2>
         <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="录入方式">
+            <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomManualMode">
+                <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomManualMode" autocomplete="off" checked>
+                手工输入
+            </label>
             <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomEditMode">
-                <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomEditMode" autocomplete="off" checked>
-                {{ '修改或粘贴部分物料' if current else '从 Excel 粘贴三列' }}
+                <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomEditMode" autocomplete="off">
+                从 Excel 粘贴物料
             </label>
             <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomFileMode">
                 <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomFileMode" autocomplete="off">
                 {{ '用 Excel 替换整表' if current else '上传完整 Excel' }}
             </label>
         </div>
-        <div id="bomPastePanel">
+        <div id="bomManualHelp">
+            在下表输入物料编码，按<strong>回车</strong>或点“查询”。核对名称、规格和单位后填工程总用量，再按<strong>回车</strong>加入清单，继续录下一行。
+        </div>
+        <div id="bomPastePanel" hidden>
             {% if current %}<p>可直接修改下表用量或移除物料。粘贴相同编码会更新总量，其他行保留。例如从 30 增至 35，填 <strong>35</strong>。</p>{% endif %}
             <div class="row g-3">
-                <div class="col-lg-7">
-                    <label for="bomPaste" class="form-label fw-semibold">按示例顺序复制三列数据，不含表头</label>
-                    <textarea class="form-control" id="bomPaste" rows="3" placeholder="在这里粘贴 Excel 单元格，可一次粘贴多行" aria-describedby="bomExample"></textarea>
+                <div class="col-lg-5">
+                    <label for="bomPaste" class="form-label fw-semibold">按示例复制五列数据，不含表头</label>
+                    <textarea class="form-control" id="bomPaste" rows="3" placeholder="也可只粘贴编码、库存单位、工程用量三列" aria-describedby="bomExample"></textarea>
                     <button type="button" class="btn btn-primary mt-2" id="bomPasteApply">填入下方清单</button>
                     <div id="bomPasteStatus" class="mt-2" role="status"></div>
                 </div>
-                <div class="col-lg-5" id="bomExample">
+                <div class="col-lg-7" id="bomExample">
                     <p class="mb-2 fw-semibold">填写示例 <span class="fw-normal text-secondary">（请换成实际物料编码）</span></p>
-                    <table class="table table-sm table-bordered mb-1" aria-label="粘贴示例">
-                        <thead><tr><th>物料编码</th><th>库存单位</th><th>工程用量</th></tr></thead>
-                        <tbody><tr><td>DLQ001</td><td>只</td><td>30</td></tr><tr><td>DX002</td><td>米</td><td>125.5</td></tr></tbody>
-                    </table>
-                    <div class="small text-secondary">单位按物料档案填写。用量须大于 0，最多两位小数。</div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered text-nowrap mb-1" aria-label="粘贴示例">
+                            <thead><tr><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th></tr></thead>
+                            <tbody>
+                                <tr><td>DLQ001</td><td>小型断路器</td><td>3P 32A</td><td>只</td><td>30</td></tr>
+                                <tr><td>DX002</td><td>铜芯绝缘导线</td><td>2.5 mm²</td><td>米</td><td>125.5</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-secondary">名称和规格按编码从物料档案带出。用量须大于 0，最多两位小数。</div>
                 </div>
             </div>
         </div>
         <div id="bomFilePanel" hidden>
             <p class="mb-2">{{ '先导出此版 Excel，修改后上传完整清单。' if current else '先下载右上角的空白模板，保留表头，从第 2 行开始填写。' }}请使用 .xlsx 文件。</p>
             <p>填写“物料编码”“单位”“工程用量”三列，名称和规格由系统按编码匹配。相同编码请合并，用量大于 0，最多两位小数。</p>
-            {% if current %}<p class="alert alert-warning"><strong>确认后将替换整张清单。</strong> 文件里缺少的原物料会被移除。只改几行时，请选“修改或粘贴部分物料”。</p>{% endif %}
+            {% if current %}<p class="alert alert-warning"><strong>确认后将替换整张清单。</strong> 文件里缺少的原物料会被移除。只改几行时，请选“手工输入”或“从 Excel 粘贴物料”。</p>{% endif %}
             <label for="bomFile" class="form-label">选择完整用料清单</label>
             <input id="bomFile" class="form-control" type="file" accept=".xlsx">
             <button type="button" class="btn btn-primary mt-2" id="bomImport">预览整表变更</button>
@@ -80,16 +92,32 @@
         <div class="mt-2">核对物料和数量后，点击“{{ '确认保存新版' if current else '确认建立首版' }}”才生效。</div>
     </section>
     {% endif %}
-    <div id="bomList"{% if not items and not current %} hidden{% endif %}>
+    <div id="bomList"{% if not current and not editing %} hidden{% endif %}>
         <h2 class="h6 fw-bold">用料明细</h2>
+        {% if editing %}<div id="bomManualStatus" class="mb-2 text-primary" role="status"></div>{% endif %}
         {% if not items and current and not editing %}<p>此版本没有用料明细。</p>{% endif %}
         <div class="table-responsive">
             <table class="table table-sm align-middle">
-                <thead><tr><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if editing %}<th>移除</th>{% endif %}</tr></thead>
+                <thead><tr><th data-column-key="material_code">物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>工程用量</th>{% if editing %}<th>操作</th>{% endif %}</tr></thead>
+                {% if editing %}
+                <tbody id="bomManual" class="table-light">
+                    <tr>
+                        <td>
+                            <div class="d-flex gap-1">
+                                <input id="bomCode" class="form-control form-control-sm" aria-label="输入物料编码" placeholder="输入编码后回车" maxlength="50" autocomplete="off" size="16">
+                                <button type="button" id="bomLookup" class="btn btn-sm btn-outline-primary text-nowrap">查询</button>
+                            </div>
+                        </td>
+                        <td id="bomName">待查询</td><td id="bomSpec">—</td><td id="bomUnit">—</td>
+                        <td><input type="number" step="0.01" min="0.01" max="999999999" required id="bomAmount" class="form-control form-control-sm" aria-label="输入工程用量" placeholder="填总量" disabled></td>
+                        <td><button type="button" id="bomAdd" class="btn btn-sm btn-primary text-nowrap" disabled>加入清单</button></td>
+                    </tr>
+                </tbody>
+                {% endif %}
                 <tbody id="projectBomRows">
                 {% for item in items %}
                 <tr data-code="{{ item.code }}">
-                    <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec }}</td>
+                    <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec or '未填写' }}</td>
                     <td>{{ item.unit_name }}</td>
                     {% if editing %}
                     <td><input type="number" step="0.01" min="0.01" class="form-control form-control-sm bom-quantity" aria-label="{{ item.code }}工程用量" value="{{ item.quantity|quantity }}"></td>
@@ -101,7 +129,7 @@
             </table>
         </div>
         {% if editing %}
-        <button type="button" id="bomPreview" class="btn btn-primary">核对清单变更</button>
+        <button type="button" id="bomPreview" class="btn btn-primary"{% if not current %} disabled{% endif %}>核对清单变更</button>
         {% endif %}
     </div>
     {% if can_edit and viewing_history %}
@@ -111,7 +139,12 @@
     <div id="bomStatus" class="my-3" role="status"></div>
     <div id="bomDiff" class="card card-body my-3" hidden>
         <h2 class="h6 fw-bold" id="bomDiffTitle">变更明细</h2>
-        <ul id="bomChanges"></ul>
+        <div class="table-responsive">
+            <table class="table table-sm text-nowrap">
+                <thead><tr><th>变更</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>库存单位</th><th>原用量</th><th>新用量</th></tr></thead>
+                <tbody id="bomChanges"></tbody>
+            </table>
+        </div>
         {% if editing %}
         <label class="form-label" for="bomNote">变更说明（选填）</label>
         <input id="bomNote" class="form-control mb-3" maxlength="500" placeholder="{{ '例如，按修订图纸增加 5 只断路器' if current else '例如，按首版施工图汇总用料' }}">
@@ -147,8 +180,8 @@
         <button id="projectCalculate" type="button" class="btn btn-outline-primary">核算缺料</button>
     </div>
     <div class="table-responsive mt-3">
-        <table class="table table-sm">
-            <thead><tr><th>选</th><th>物料</th><th>需求</th><th>已领</th><th>已退</th><th>本仓可用</th><th>请购未转</th><th>有效在途</th><th title="逾期、未确认或计划到其他仓的供给">其他采购承诺</th><th>已收</th><th>缺口</th><th>可请购</th><th>可领</th><th>多领</th><th>本次数量</th></tr></thead>
+        <table class="table table-sm text-nowrap">
+            <thead><tr><th>选</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>需求</th><th>已领</th><th>已退</th><th>本仓可用</th><th>请购未转</th><th>有效在途</th><th title="逾期、未确认或计划到其他仓的供给">其他采购承诺</th><th>已收</th><th>缺口</th><th>可请购</th><th>可领</th><th>多领</th><th>本次数量</th></tr></thead>
             <tbody id="projectQuantities"></tbody>
         </table>
     </div>

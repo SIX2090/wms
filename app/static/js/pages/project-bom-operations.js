@@ -58,7 +58,7 @@
                 check.setAttribute('aria-label', '选择 ' + item.code);
                 row.dataset.id = item.material_id;
                 row.insertCell().append(check);
-                for (const text of [item.code + ' ' + item.name, item.total, item.issued, item.returned,
+                for (const text of [item.code, item.name, item.spec || '未填写', item.total, item.issued, item.returned,
                     item.stock, item.unordered, item.inbound, item.other_supply, item.received,
                     item.shortage, item.requestable, item.available_to_issue, item.surplus]) {
                     row.insertCell().textContent = text;

@@ -121,7 +121,8 @@ def register_project_bom_operations(app):
         documents += [dict(number=doc.order_no, status=doc.status, url=url_for('purchase_order_detail', id=doc.id))
                       for doc in purchases.order_by(PurchaseOrder.id.desc()).limit(30).all()]
         return jsonify(status='success', revision_id=revision.id, version=revision.number, documents=documents,
-                       rows=[dict(material_id=row.id, code=row.code, name=row.name, **balances[row.id])
+                       rows=[dict(material_id=row.id, code=row.code, name=row.name,
+                                  spec=row.spec or '', **balances[row.id])
                              for row in materials])
 
     @app.route('/contract/<int:id>/project-bom/purchase-request', methods=['POST'])
