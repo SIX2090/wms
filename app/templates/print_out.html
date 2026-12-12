@@ -88,8 +88,18 @@
                     {% if order.business_type == '销售出库' %}
                     {% set src = item.source_sales_order_item %}
                     {% set sale = src.sales_order if src else none %}
-                    <div>合同：{{ item.contract_no or (src.contract_no if src) or (sale.contract_no if sale) or order.contract_no or '未关联' }}</div>
-                    <div>项目：{{ item.project_name or (src.project_name if src) or (sale.project_name if sale) or (sale.project_no if sale) or order.project_name or '未登记' }}</div>
+                    {% set delivery = namespace(number='', project='') %}
+                    {% for row in (item, src, sale, order) if row %}
+                        {% set contract = row.contract %}
+                        {% set number = row.contract_no or (contract.contract_no if contract) %}
+                        {% if number and not delivery.number %}{% set delivery.number = number %}{% endif %}
+                        {% if number == delivery.number and number and not delivery.project %}
+                            {% set delivery.project = row.project_name or
+                                (contract.project_name if contract and contract.contract_no == number) or row.project_no %}
+                        {% endif %}
+                    {% endfor %}
+                    <div>合同：{{ delivery.number or '未关联' }}</div>
+                    <div>项目：{{ delivery.project or (order.project_name if not delivery.number) or '未登记' }}</div>
                     {% endif %}
                 </td>
                 <td>{{ item.equipment_spec or ((item.material.spec or '-') if item.material else '-') }}</td>
