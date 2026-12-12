@@ -21,6 +21,22 @@ class OpeningStockRevisionTest {
     }
 
     @Test
+    fun hiddenPriceFlagAllowsQuantityAndRevisionOnly() {
+        val item = gson.fromJson(
+            """{"id":7,"quantity":0,"price_dimension_enabled":false,"revision":"row-A"}""",
+            OpeningStockDto::class.java
+        )
+        assertFalse(item.showPrice)
+        assertEquals(true, item.canEditValues)
+        val body = gson.toJsonTree(OpeningStockUpdateRequest(
+            quantity = 3.0, price = null, revision = item.revision
+        )).asJsonObject
+        assertEquals(setOf("quantity", "revision"), body.keySet())
+        assertEquals("row-A", body.get("revision").asString)
+        assertEquals(3.0, body.get("quantity").asDouble, 0.0)
+    }
+
+    @Test
     fun missingServerSnapshotDoesNotInventOne() {
         val item = gson.fromJson("""{"id":7,"quantity":5}""", OpeningStockDto::class.java)
         val body = gson.toJsonTree(OpeningStockUpdateRequest(quantity = 8.0, revision = item.revision)).asJsonObject

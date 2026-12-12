@@ -90,12 +90,15 @@ def main():
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or (part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
-                                                     'services.document_stock_audit','services.sales_returns','services.device_quantities')
+                                                     'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
                                   and not (name == '_out_label' and part.module == 'models'))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                      'source-function:' + filename + ':' + name, 'exec'), ns)
 
     import runpy
+    draft_rules = runpy.run_path(str(root / 'app/services/draft_stock_guard.py'))
+    for name in ('DraftStockConflict', 'validate_draft_movements'):
+        ns[name] = draft_rules[name]
     device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
     ns['check_device_quantity'] = device_rules['check_device_quantity']
     ns['device_line_error'] = device_rules['device_line_error']

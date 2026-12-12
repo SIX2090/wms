@@ -132,9 +132,25 @@ class TestRevertLegacyUnattributedStock:
         with app_module.app.app_context():
             assert db.session.get(InOrder, tid).status == "pending"
 
+        # The simulated original belongs to reference 999, so this order has
+        # only the reversal. A global net zero must not authorize deletion.
+        blocked = client.post(f"/in_order/{tid}/delete")
+        assert blocked.status_code == 409 and "冲平" in blocked.get_json()["msg"]
+        with app_module.app.app_context():
+            assert db.session.get(InOrder, tid).status == "pending"
+            original = StockTransaction.query.filter_by(reference_id=999).one()
+            reversal = StockTransaction.query.filter_by(reference_id=tid).one()
+            assert (original.quantity, reversal.quantity) == (50, -50)
+            # Synthetic reconciliation after the original voucher is identified.
+            original.reference_id = tid
+            original.warehouse_id = Warehouse.query.filter_by(name="仓库A").one().id
+            db.session.commit()
         r2 = client.post(f"/in_order/{tid}/delete")
         d2 = r2.get_json()
         assert d2["status"] == "success", d2
+        with app_module.app.app_context():
+            assert StockTransaction.query.count() == 0
+            assert Material.query.filter_by(code="M001").one().stock == 0
 
     def test_t2_batch_revert_legacy_unattributed(self, client):
         """T2：历史 NULL location 流水，批量反提交成功（reverted == 1）。"""

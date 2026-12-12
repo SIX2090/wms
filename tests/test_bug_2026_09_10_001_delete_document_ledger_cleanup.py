@@ -230,7 +230,9 @@ def test_batch_delete_requisition_cleans_transactions(client):
 # 调拨单
 # ---------------------------------------------------------------------------
 
-def _seed_transfer(material, warehouse, user, transfer_no):
+def _seed_transfer(material, warehouse, user, transfer_no, *, reversed_pair=True):
+    if Warehouse.query.filter_by(name="仓库B").first() is None:
+        db.session.add(Warehouse(code="WHB", name="仓库B", status="active"))
     transfer = TransferOrder(
         transfer_no=transfer_no, from_warehouse=warehouse.name, to_warehouse="仓库B",
         from_location=warehouse.name, to_location="仓库B",
@@ -244,8 +246,27 @@ def _seed_transfer(material, warehouse, user, transfer_no):
                       "transfer_out", -4, location=warehouse.name)
     _seed_transaction(material, warehouse, user, "transfer", transfer.id,
                       "transfer_in", 4, location="仓库B")
+    if reversed_pair:
+        _seed_transaction(material, warehouse, user, "transfer", transfer.id,
+                          "transfer_out", -4, location="仓库B")
+        _seed_transaction(material, warehouse, user, "transfer", transfer.id,
+                          "transfer_in", 4, location=warehouse.name)
     db.session.commit()
     return transfer.id
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_transfer_global_zero_is_not_a_reversal(client, batch):
+    with app_module.app.app_context():
+        material, warehouse, user = _ids()
+        ident = _seed_transfer(material, warehouse, user, "TR-NET", reversed_pair=False)
+    url = "/transfer/batch_delete" if batch else f"/transfer/{ident}/delete"
+    response = client.post(url, json={"ids": [ident]})
+    assert "冲平" in response.get_json()["msg"], response.get_json()
+    with app_module.app.app_context():
+        assert db.session.get(TransferOrder, ident).status == "pending"
+        rows = StockTransaction.query.filter_by(reference_type="transfer", reference_id=ident).all()
+        assert sorted((r.location, r.quantity) for r in rows) == [("仓库A", -4), ("仓库B", 4)]
 
 
 def test_delete_transfer_cleans_transactions(client):
@@ -482,6 +503,14 @@ def test_delete_out_order_does_not_touch_other_documents(client):
         db.session.commit()
         keep_id, drop_id = keep.id, drop.id
 
+    blocked = client.post(f"/out_order/{drop_id}/delete")
+    assert blocked.status_code == 409 and "冲平" in blocked.get_json()["msg"]
+    with app_module.app.app_context():
+        assert db.session.get(OutOrder, drop_id) is not None
+        assert StockTransaction.query.filter_by(reference_type="out_order", reference_id=drop_id).one().quantity == 1
+        material, warehouse, user = _ids()
+        _seed_transaction(material, warehouse, user, "out_order", drop_id, "out", -1)
+        db.session.commit()
     resp = client.post(f"/out_order/{drop_id}/delete")
     assert resp.get_json()["status"] == "success", resp.get_json()
     with app_module.app.app_context():

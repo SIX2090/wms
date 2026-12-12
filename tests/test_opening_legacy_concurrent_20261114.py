@@ -15,6 +15,10 @@ from tests.test_native_request_concurrent import file_case
 def test_legacy_native_writers_resolve_ownership_under_sqlite_fence(file_case, with_keys, ambiguous):
     engine, _, uid, mid, warehouse, code = file_case
     with w.app.app_context():
+        # This concurrency case asserts the supplied unit price. Hidden-price saves
+        # deliberately ignore it and have their own receipt/stock regressions.
+        w.set_system_setting('price_dimension_enabled', '1')
+        w.db.session.commit()
         wh = w.Warehouse.query.filter_by(code=warehouse).one()
         if ambiguous:
             for index in range(2):
