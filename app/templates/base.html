@@ -640,9 +640,7 @@
                     <a class="flyout-link" href="/work_order"><i class="bi bi-gear-wide-connected"></i> 生产工单</a>
                     <a class="flyout-link" href="/mrp"><i class="bi bi-cpu"></i> MRP 物料需求计划</a>
                     <a class="flyout-link" href="/requisition"><i class="bi bi-file-earmark-text"></i> 工单领料</a>
-                    {% if current_user.role in ('admin', 'warehouse') %}
                     <a class="flyout-link" href="/contract"><i class="bi bi-diagram-3"></i> 工程 BOM / 缺料管理</a>
-                    {% endif %}
                     <a class="flyout-link" href="/subcontract"><i class="bi bi-truck"></i> 委外管理</a>
                     <div class="flyout-divider"></div>
                     <a class="flyout-link" href="/report/view/requisition"><i class="bi bi-file-earmark-text"></i> 工单领退料明细表</a>
