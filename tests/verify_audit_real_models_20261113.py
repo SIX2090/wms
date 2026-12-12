@@ -88,9 +88,10 @@ def main():
         for child in ast.walk(node):
             if hasattr(child, 'body') and isinstance(child.body, list):
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
-                              or part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
+                              or (part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
-                                                     'services.document_stock_audit','services.sales_returns','services.device_quantities')]
+                                                     'services.document_stock_audit','services.sales_returns','services.device_quantities')
+                                  and not (name == '_out_label' and part.module == 'models'))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                      'source-function:' + filename + ':' + name, 'exec'), ns)
 

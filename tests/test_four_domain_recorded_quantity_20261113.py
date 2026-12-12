@@ -21,7 +21,7 @@ ns.update(current_user=actual_login_user, request=actual_request, defaultdict=de
 for name in ('subcontract_receipt_balances', 'refresh_subcontract_receipts'):
     extract('app/services/subcontract_receipts.py', name)
 for filename,names in [('requisition.py',('revert_requisition',)),
-                       ('after_sale_out.py',('revert_after_sale_out_order',)),
+                       ('after_sale_out.py',('_out_label','revert_after_sale_out_order')),
                        ('subcontract.py',('revert_subcontract_issue','revert_subcontract_receive'))]:
     for name in names:extract('app/routes/'+filename,name)
 '''
