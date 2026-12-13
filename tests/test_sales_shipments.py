@@ -176,3 +176,26 @@ def test_shipment_multiple_terms_and_paging(shipped):
     last = soup(c.get(link))
     assert len(last.select('tbody tr')) == 1
     assert 'PAGE-0' in last.text and 'LINE-C、HT-04' in last.text and '行工程、四期工程' in last.text
+
+
+def test_shipment_platform_profiles_are_account_scoped(shipped):
+    clients, ids, data = shipped
+
+    def profile(c):
+        page = soup(c.get(URL + '/new'))
+        panel = page.select_one('#shipmentPlatforms')
+        assert {b['data-platform'] for b in panel.select('button[type=button]')} == {'hll', 'kye'}
+        assert page.select_one('dialog#platformPreview #applyPlatform')
+        key = panel['data-profile']
+        assert len(key) == 64 and key.isalnum()
+        return key
+
+    warehouse = profile(clients('warehouse'))
+    assert warehouse == profile(clients('warehouse'))
+    assert warehouse != profile(clients('sales'))
+    for role in ('finance', 'purchase'):
+        denied = clients(role).get(URL + '/new', headers={'Accept': 'application/json'})
+        assert denied.status_code == 403 and b'data-profile' not in denied.data
+    assert clients('finance').get(URL + '/new').status_code == 403
+    redirect = clients('purchase').get(URL + '/new')
+    assert redirect.status_code == 302 and redirect.location == '/'

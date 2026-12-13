@@ -1,4 +1,5 @@
 """发货登记独立于库存，签收货物和签回纸质送货单分别记录。"""
+import hmac
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -185,7 +186,9 @@ def register_sales_shipment_routes(app):
             if not order:
                 abort(400, '请选取已完成的销售出库单')
             notes = _source_rows([order])
-        return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(),
+        # Keep local carrier profiles separate across WMS accounts. Never send carrier cookies to WMS.
+        profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
+        return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(), profile=profile,
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
 
     @app.route('/sales/shipments/save', methods=['POST'])

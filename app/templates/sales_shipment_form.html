@@ -41,7 +41,12 @@
     <div class="card-footer text-muted small">一趟车可添加多张送货单，每张分别登记签回。分批发货时，可再次选择同一张送货单。</div>
   </div>
   <div class="card mb-3">
-    <div class="card-header"><strong>运输信息</strong></div>
+    <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}">
+      <strong class="me-auto">运输信息</strong>
+      <button class="btn btn-sm btn-outline-primary" type="button" data-platform="hll">货拉拉选单</button>
+      <button class="btn btn-sm btn-outline-primary" type="button" data-platform="kye">跨越速运选单</button>
+    </div>
+    <div id="platformTip" class="px-3 pt-2 text-secondary small" role="status" hidden></div>
     <div class="card-body row g-3">
       <label class="col-sm-6 col-lg-3">发货日期<input class="form-control" name="shipped_on" type="date" required value="{{ row.shipped_on if row else today }}"></label>
       <label class="col-sm-6 col-lg-3">物流公司 / 承运方式<input name="carrier" class="form-control" required list="carriers" maxlength="80" value="{{ row.carrier if row else '' }}" placeholder="选择或输入">
@@ -64,6 +69,21 @@
     <button class="btn btn-primary" type="submit">保存发货信息</button>
   </div>
 </form>
+<dialog id="platformPreview" class="border rounded shadow p-3" style="width:min(720px,96vw);margin:auto">
+  <h3 class="h5" id="platformTitle"></h3>
+  <p class="small text-secondary">仅填入勾选的字段。请核对原值与平台信息，未识别的内容可稍后手填。物流签收不会改变送货单回单。</p>
+  <label id="destinationChoice" class="mb-2 w-100">终点对应的送货单<select id="destinationRow" class="form-select"></select></label>
+  <div class="table-responsive">
+    <table class="table align-middle" data-disable-auto-resize="true">
+      <thead><tr><th>填入</th><th>字段</th><th>原值</th><th>平台信息</th></tr></thead>
+      <tbody id="platformFields"></tbody>
+    </table>
+  </div>
+  <div class="d-flex justify-content-end gap-2">
+    <button type="button" class="btn btn-outline-secondary" id="cancelPlatform">取消</button>
+    <button type="button" class="btn btn-primary" id="applyPlatform">确认填入</button>
+  </div>
+</dialog>
 <dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(1120px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
   <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>
   <form id="sourceSearch" class="d-flex align-items-center gap-2 mb-2 flex-wrap">

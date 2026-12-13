@@ -114,6 +114,105 @@
     };
     if (picker.hasAttribute('data-auto')) byId('pickNote').click();
 
+    // WebView2 sends only the chosen order back to the frame that opened it.
+    const platforms = byId('shipmentPlatforms');
+    const preview = byId('platformPreview');
+    const target = byId('destinationRow');
+    const names = {hll: '货拉拉', kye: '跨越速运'};
+    let pending;
+    function platformTip(message) {
+        const tip = byId('platformTip');
+        tip.textContent = message;
+        tip.hidden = !message;
+    }
+    platforms.onclick = event => {
+        const carrier = event.target.dataset.platform;
+        if (!names[carrier]) return;
+        if (!window.wmsShipmentBrowser || !window.chrome?.webview) {
+            platformTip('请用 Windows「WMS 发货工作台」打开本系统，在发货信息里登录平台选单。普通浏览器可继续手工登记。');
+            return;
+        }
+        platformTip('');
+        const request = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            b => b.toString(16).padStart(2, '0')).join('');
+        pending = {request, carrier};
+        window.chrome.webview.postMessage(['shipment', carrier, platforms.dataset.profile, request,
+            form.elements.freight ? 1 : 0].join(':'));
+    };
+    if (window.wmsShipmentBrowser && window.chrome?.webview) {
+        window.chrome.webview.addEventListener('message', event => {
+            const response = event.data;
+            if (!pending || response?.request !== pending.request || response.carrier !== pending.carrier) return;
+            pending = null;
+            if (response.order?.waybill) showOrder(names[response.carrier], response.order);
+        });
+    }
+
+    function showOrder(carrier, order) {
+        const previous = form.elements.waybill.value.trim().toUpperCase();
+        if (previous && previous !== order.waybill.toUpperCase()) {
+            platformTip('所选订单与当前物流单号不同。请核对原单，确认需要更换时先清空物流单号和原运费。');
+            return;
+        }
+        const fields = byId('platformFields');
+        fields.replaceChildren();
+        byId('platformTitle').textContent = carrier + ' · 核对订单信息';
+        const items = [];
+        const display = (key, value) => key === 'signed' ? (value === '1' ? '已签收' : '未签收') : value || '—';
+        function add(key, label, value, input) {
+            if (!value || typeof value !== 'string') return;
+            const tr = fields.insertRow();
+            const check = document.createElement('input');
+            check.className = 'form-check-input';
+            check.type = 'checkbox';
+            check.setAttribute('aria-label', '填入' + label);
+            tr.insertCell().append(check);
+            tr.insertCell().textContent = label;
+            const before = tr.insertCell();
+            const after = tr.insertCell();
+            before.className = after.className = 'text-wrap text-break';
+            after.textContent = display(key, value);
+            const item = {check, value};
+            items.push(item);
+            const bind = element => {
+                item.input = element;
+                before.textContent = element ? display(key, element.value) : '未选择送货单';
+                const identity = key === 'carrier' || key === 'waybill';
+                check.disabled = identity || !element;
+                check.checked = !!element && (identity || !element.value || element.value === value || key === 'signed');
+            };
+            bind(input);
+            if (key === 'destination') {
+                target.onchange = () => {
+                    bind(target.value ? field(rows.rows[Number(target.value)], 'destination') : null);
+                    check.checked = !check.disabled;
+                };
+            }
+        }
+        target.replaceChildren(new Option('保持原终点', ''));
+        Array.from(rows.rows).forEach((line, index) => {
+            const label = [field(line, 'number').value, field(line, 'customer').value,
+                field(line, 'project_name').value].filter(Boolean).join(' · ');
+            target.add(new Option((index + 1) + '. ' + (label || '手工行'), String(index)));
+        });
+        byId('destinationChoice').hidden = !order.destination || rows.rows.length < 2;
+        add('carrier', '物流公司', carrier, form.elements.carrier);
+        add('waybill', '物流单号', order.waybill, form.elements.waybill);
+        add('origin', '起点', order.origin, form.elements.origin);
+        add('destination', '终点', order.destination, rows.rows.length === 1 ? field(rows.rows[0], 'destination') : null);
+        if (form.elements.freight) add('freight', '实际运费', order.freight, form.elements.freight);
+        if (order.signed === '1') add('signed', '物流签收', order.signed, form.elements.signed);
+        byId('applyPlatform').onclick = () => {
+            for (const item of items) {
+                if (item.check.checked && item.input) item.input.value = item.value;
+            }
+            preview.close();
+            platformTip('请核对物流单号、地址及运费，确认后点击「保存发货信息」。');
+        };
+        byId('cancelPlatform').onclick = () => preview.close();
+        preview.showModal();
+    }
+
     form.onsubmit = async event => {
         event.preventDefault();
         const save = form.querySelector('[type=submit]');

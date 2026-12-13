@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+// WMS and each carrier have separate WebView2 data directories. No local HTTP listener.
+internal sealed class ShipmentBrowser : Form
+{
+    internal const string Hll = "https://www.hllep.com/";
+    internal const string Kye = "https://uc.ky-express.com/#/login/password?sourceFrom=website";
+    private readonly string origin;
+    private readonly string storage;
+    private bool busy;
+    private string activeScope;
+    private readonly Dictionary<string, Form> portals = new Dictionary<string, Form>();
+
+    [STAThread]
+    private static void Main()
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        using (var start = new Form { Text = "WMS 发货工作台", StartPosition = FormStartPosition.CenterScreen,
+            ClientSize = new Size(480, 126), MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog })
+        {
+            var server = new TextBox { Left = 18, Top = 42, Width = 440, Text = "http://127.0.0.1:8080" };
+            var open = new Button { Left = 355, Top = 78, Width = 105, Height = 32, Text = "打开 WMS" };
+            start.Controls.AddRange(new Control[] { server, open, new Label { Left = 18, Top = 15, AutoSize = true,
+                Text = "请输入公司 WMS 的 HTTPS 地址，或使用本机服务地址" } });
+            start.AcceptButton = open;
+            open.Click += (s, e) => {
+                Uri uri;
+                if (!Uri.TryCreate(server.Text.Trim(), UriKind.Absolute, out uri) || uri.UserInfo != "" ||
+                    !(uri.Scheme == "https" || (uri.IsLoopback && uri.Scheme == "http")))
+                {
+                    MessageBox.Show(start, "请核对 WMS 地址。非本机地址须使用 HTTPS。");
+                    return;
+                }
+                start.Tag = uri.GetLeftPart(UriPartial.Authority);
+                start.DialogResult = DialogResult.OK;
+            };
+            if (start.ShowDialog() == DialogResult.OK)
+                Application.Run(new ShipmentBrowser((string)start.Tag));
+        }
+    }
+
+    internal ShipmentBrowser(string address)
+    {
+        origin = address;
+        Text = "WMS 发货工作台   " + origin;
+        WindowState = FormWindowState.Maximized;
+        using (var hash = SHA256.Create())
+            storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WmsShipmentBrowser", BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(origin))).Replace("-", ""));
+        FormClosed += (s, e) => ClosePortals();
+        Shown += async (s, e) => {
+            try
+            {
+                var core = await CreateView(this, "wms");
+                core.NavigationStarting += (sender, ev) => { ev.Cancel = !SameServer(ev.Uri); };
+                core.NewWindowRequested += (sender, ev) => {
+                    ev.Handled = true;
+                    if (SameServer(ev.Uri)) core.Navigate(ev.Uri);
+                };
+                core.WebMessageReceived += (sender, msg) => Receive(msg, core.PostWebMessageAsJson);
+                core.FrameCreated += (sender, ev) => {
+                    var frame = ev.Frame;
+                    frame.WebMessageReceived += (f, msg) => Receive(msg, frame.PostWebMessageAsJson);
+                };
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true;");
+                core.Navigate(origin + "/login");
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, "无法打开 WMS，请核对网址并确认已安装 Microsoft Edge WebView2 运行时。");
+                Close();
+            }
+        };
+    }
+
+    private bool SameServer(string url)
+    {
+        Uri uri;
+        return Uri.TryCreate(url, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Authority) == origin;
+    }
+
+    private async Task<CoreWebView2> CreateView(Form window, string profile)
+    {
+        var view = new WebView2 { Dock = DockStyle.Fill };
+        window.Controls.Add(view);
+        view.BringToFront();
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(storage, profile));
+        await view.EnsureCoreWebView2Async(env);
+        var core = view.CoreWebView2;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        return core;
+    }
+
+    internal static bool Portal(string url, bool hll)
+    {
+        Uri uri;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme != "https" ||
+            !uri.IsDefaultPort || uri.UserInfo != "") return false;
+        string[] domains = hll ? new[] { "hllep.com", "huolala.cn" } : new[] { "ky-express.com", "kye-erp.com" };
+        return Array.Exists(domains, d => uri.IdnHost == d || uri.IdnHost.EndsWith("." + d, StringComparison.Ordinal));
+    }
+
+    private void Receive(CoreWebView2WebMessageReceivedEventArgs msg, Action<string> reply)
+    {
+        if (busy || !SameServer(msg.Source) ||
+            !Regex.IsMatch(new Uri(msg.Source).AbsolutePath, @"^/sales/shipments/(new|[0-9]+)$")) return;
+        var request = Regex.Match(msg.WebMessageAsJson,
+            "^\"shipment:(hll|kye):([a-f0-9]{64}):([a-f0-9]{32}):(0|1)\"$");
+        if (!request.Success) return;
+        busy = true;
+        // Leave the WebView2 callback before showing a modal window.
+        BeginInvoke(new Action(() => {
+            try
+            {
+                string carrier = request.Groups[1].Value;
+                var result = PickOrder(carrier, request.Groups[2].Value);
+                if (result != null && request.Groups[4].Value == "0") result.Remove("freight");
+                reply(new JavaScriptSerializer().Serialize(new {
+                    request = request.Groups[3].Value, carrier = carrier, order = result
+                }));
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, "选单窗口已失效，请回到原发货单重新选择。");
+            }
+            finally { busy = false; }
+        }));
+    }
+
+    private Dictionary<string, string> PickOrder(string carrier, string scope)
+    {
+        bool hll = carrier == "hll";
+        var home = hll ? Hll : Kye;
+        if (activeScope != scope)
+        {
+            ClosePortals();
+            activeScope = scope;
+        }
+        Form dialog;
+        if (!portals.TryGetValue(carrier, out dialog) || dialog.IsDisposed)
+        {
+            dialog = new Form { Text = hll ? "货拉拉企业版" : "跨越速运",
+                WindowState = FormWindowState.Maximized, StartPosition = FormStartPosition.CenterParent };
+            portals[carrier] = dialog;
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
+            var back = new Button { Text = "返回", AutoSize = true };
+            var reload = new Button { Text = "刷新", AutoSize = true };
+            var pick = new Button { Text = "选取当前订单", AutoSize = true, Enabled = false,
+                BackColor = Color.RoyalBlue, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var cancel = new Button { Text = "取消", AutoSize = true };
+            var tip = new Label { Text = "登录后打开一张订单详情，或用鼠标选中订单行的文字，再点「选取当前订单」。",
+                AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
+            bar.Controls.AddRange(new Control[] { back, reload, pick, cancel, tip });
+            dialog.Controls.Add(bar);
+            cancel.Click += (s, e) => dialog.DialogResult = DialogResult.Cancel;
+            dialog.Shown += async (s, e) => {
+                try
+                {
+                    if (dialog.Controls.Count > 1) return;
+                    var core = await CreateView(dialog, carrier + "-" + scope);
+                    if (dialog.IsDisposed) return;
+                    core.Settings.IsWebMessageEnabled = false;
+                    core.NavigationStarting += (sender, ev) => {
+                        if (!Portal(ev.Uri, hll))
+                        {
+                            ev.Cancel = true;
+                            tip.Text = "已阻止非本平台链接。请在平台订单页操作。";
+                            return;
+                        }
+                        pick.Enabled = false;
+                        dialog.Text = (hll ? "货拉拉企业版" : "跨越速运") + "    " + new Uri(ev.Uri).IdnHost;
+                    };
+                    core.NewWindowRequested += (sender, ev) => {
+                        ev.Handled = true;
+                        if (Portal(ev.Uri, hll)) core.Navigate(ev.Uri);
+                        else tip.Text = "仅支持在本平台内打开订单。";
+                    };
+                    core.NavigationCompleted += (sender, ev) => {
+                        pick.Enabled = ev.IsSuccess && Portal(core.Source, hll);
+                        tip.Text = ev.IsSuccess ? "打开订单详情，或选中一张订单行的文字，再点「选取当前订单」。"
+                            : "页面未能加载，请检查网络后刷新。";
+                    };
+                    back.Click += (sender, ev) => { if (core.CanGoBack) core.GoBack(); };
+                    reload.Click += (sender, ev) => core.Reload();
+                    pick.Click += async (sender, ev) => {
+                        pick.Enabled = false;
+                        try
+                        {
+                            string source = core.Source;
+                            if (!Portal(source, hll)) return;
+                            string script;
+                            using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("read-order.js"))
+                            using (var reader = new StreamReader(input)) script = reader.ReadToEnd();
+                            var json = await core.ExecuteScriptAsync(script);
+                            if (dialog.IsDisposed || source != core.Source) return;
+                            var order = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(json);
+                            if (order == null || !order.ContainsKey("waybill"))
+                            {
+                                tip.Text = "未识别到唯一单号。请打开详情或只选中一张订单（含单号和字段名）。";
+                                return;
+                            }
+                            dialog.Tag = order;
+                            dialog.DialogResult = DialogResult.OK;
+                        }
+                        catch (Exception) { tip.Text = "订单读取失败，可重新选择，或取消后手工登记。"; }
+                        finally { if (!dialog.IsDisposed) pick.Enabled = true; }
+                    };
+                    core.Navigate(home);
+                }
+                catch (Exception)
+                {
+                    if (dialog.IsDisposed) return;
+                    portals.Remove(carrier);
+                    tip.Text = "平台窗口打开失败，请关闭后重试，或手工登记。";
+                }
+            };
+        }
+        // Keep the live view (including session-only login) for the next order in this client.
+        dialog.Tag = null;
+        dialog.DialogResult = DialogResult.None;
+        var result = dialog.ShowDialog(this);
+        if (!portals.ContainsKey(carrier)) dialog.Dispose();
+        return result == DialogResult.OK ? (Dictionary<string, string>)dialog.Tag : null;
+    }
+
+    private void ClosePortals()
+    {
+        foreach (var portal in portals.Values) portal.Dispose();
+        portals.Clear();
+    }
+}
