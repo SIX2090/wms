@@ -1,0 +1,172 @@
+/* 光能觉醒 · 仅桌面布局，未运行脚本时同样可登录。 */
+@media (min-width: 768px) {
+    :root {
+        --login-accent: #0068ed;
+        --login-ink: #082d56;
+        --edge: clamp(24px, 4vw, 96px);
+    }
+    body { background: #d3eaff; }
+    #particles-canvas, .scene-motion, .login-page::before, .login-page::after,
+    .brand-kicker, .brand-subtitle, .login-logo, #light-skip { display: none; }
+    .light-stage, .light-stage video, .light-stage::after {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+    }
+    .light-stage {
+        display: block;
+        background: url(warehouse.webp) center / cover;
+    }
+    #light-idle { object-fit: cover; }
+    .light-stage::after {
+        content: "";
+        background: linear-gradient(#edf8ffed, #d1ecff33 24%, #e4f6ff14 75%, #ebf7ffef),
+            radial-gradient(ellipse 36% 32% at 29% 52%, #fafdffff 2%, #e8f6ffc9 42%, transparent);
+    }
+    #light-intro { display: none; object-fit: contain; background: #0b3154; z-index: 1; }
+    .light-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: clamp(54px, 9vh, 86px);
+        padding: 0 var(--edge);
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 3;
+    }
+    .light-brand, #light-tools:not([hidden]) { display: flex; align-items: center; gap: 10px; }
+    .light-brand b { font: italic 1000 27px Arial, sans-serif; letter-spacing: -1px; color: #063875; }
+    .light-brand span { border-left: 1px solid #8caec9; padding-left: 18px; margin-left: 8px; letter-spacing: .16em; font-weight: 600; }
+    #light-tools button, #light-eye {
+        border: 0;
+        border-radius: 8px;
+        color: #124578;
+        background: transparent;
+        height: 36px;
+        min-width: 36px;
+        font-size: 19px;
+    }
+    #light-tools button:hover, #light-eye:hover { background: #fff9; color: #0066d2; }
+    #light-tools input { width: 84px; accent-color: #007afd; margin-right: 12px; }
+    .light-playing .light-head { position: fixed; background: linear-gradient(#e7f6ffff, #e7f6ffcc 65%, transparent); }
+    .light-playing #light-sound[aria-label="开启声音"]::after { content: " 开启声音"; font-size: 14px; }
+    .light-playing #light-skip { display: block; background: #ffffffc9; padding: 0 14px; font-size: 15px; }
+    .light-playing #light-replay { display: none; }
+    .light-playing #light-intro { display: block; }
+    .light-playing .light-stage { z-index: 2; }
+    .light-playing .login-page { opacity: 0; pointer-events: none; }
+    .login-page {
+        width: 100%;
+        grid-template-columns: minmax(0, 1fr) clamp(370px, 31vw, 460px);
+        grid-template-rows: 1fr auto;
+        gap: 8px 6vw;
+        padding: clamp(58px, 9vh, 92px) 8.5vw 6px var(--edge);
+    }
+    .login-page > .wms-copyright {
+        background: transparent;
+        color: #244667;
+        padding: 5px;
+        text-shadow: 0 1px 3px white;
+        grid-column: 1 / -1;
+        margin-left: 4.5vw;
+    }
+    .brand-panel {
+        display: flex;
+        max-width: none;
+        flex-direction: column;
+        align-items: center;
+        padding: 0;
+        text-align: center;
+        color: #07386e;
+        text-shadow: 0 1px 6px white, 0 0 18px white;
+    }
+    .brand-title {
+        width: min(87%, 35vw, 68vh, 740px);
+        aspect-ratio: 1100/248;
+        margin: 0 auto 2.6vh;
+        font-size: 0;
+        background: url(mark.webp) center / contain no-repeat;
+        filter: drop-shadow(0 7px 9px #0b4e8038);
+    }
+    .light-title { order: 1; display: block; }
+    .light-title strong { font-size: clamp(18px, min(2.27vw, 4.4vh), 48px); letter-spacing: .23em; padding-left: .23em; }
+    .light-title span { display: block; color: #155995; font: 600 clamp(9px, .87vw, 18px)/2 Arial; text-transform: uppercase; letter-spacing: .24em; }
+    .light-title div {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: clamp(12px, 1.03vw, 18px);
+        margin-top: 3vh;
+        color: #102f54;
+    }
+    .light-title i { width: 5px; height: 5px; border-radius: 50%; background: #ff980e; margin: 0 1.18vw; box-shadow: 0 0 4px white; }
+    .login-card {
+        width: 100%;
+        margin: 0;
+        border-radius: 22px;
+        border: 1px solid white;
+        background: linear-gradient(125deg, #fffffff7, #eaf6ffeb);
+        box-shadow: 0 20px 56px #08366545, inset 0 1px 1px white;
+        --pad: clamp(22px, 2.35vw, 36px);
+    }
+    .login-card::before { content: ""; display: block; height: 3px; background: linear-gradient(90deg, transparent, #078fff, transparent); }
+    .login-card-header { border: none; padding: clamp(14px, 2.6vh, 30px) var(--pad) 0; }
+    .login-card-header::before { content: "欢迎登录"; font-size: 26px; font-weight: 700; }
+    .login-mode { color: #185887; }
+    .login-body { padding: 16px var(--pad) 20px; }
+    .login-tabs { gap: 0; border-bottom: 1px solid #c6dcf2; margin-bottom: 16px; }
+    .login-tabs button { flex: 1; padding-bottom: 8px; }
+    .login-tabs .active, .login-links button:not(:disabled) { color: #0066db; }
+    .login-tabs .active::after { width: 100%; height: 2px; }
+    .login-mode-hint { color: #49617a; }
+    .login-field {
+        min-height: clamp(42px, 5.7vh, 54px);
+        background: #ffffffce;
+        border: 1px solid #c1d7ef;
+        border-radius: 9px;
+        padding: 0 12px;
+        gap: 9px;
+        margin-bottom: 12px;
+    }
+    .login-field:focus-within { border-color: #2186ff; box-shadow: 0 0 0 3px #1684ff19; }
+    .login-field i, .login-field input::placeholder { color: #577596; }
+    #loginForm { display: flex; flex-direction: column; }
+    #loginForm div.login-field { order: 1; min-height: 20px; margin: 12px auto 0; border: none; background: transparent; }
+    .login-date, #loginForm div.login-field i { color: #446585; font-size: 13px; }
+    .login-options { margin: 0 0 14px; }
+    #loginBtn {
+        background: linear-gradient(110deg, #0084fc, #0c4cda) !important;
+        border: none !important;
+        border-radius: 10px !important;
+        box-shadow: 0 8px 18px #136be838 !important;
+        font-size: 16px !important;
+        font-weight: 700 !important;
+        letter-spacing: .18em;
+    }
+    #loginBtn:hover { filter: brightness(1.08); }
+    #loginBtn:disabled { opacity: .6; }
+    #loginBtn:not(:disabled)::after { content: " →"; }
+    .login-links, .login-tools { margin-top: 10px; }
+    .login-tools { padding-top: 10px; border-color: #cbdfef; }
+    .login-tools i { display: inline; font-size: 15px; margin-right: 4px; }
+    .login-help { margin-top: 6px; padding: 0; background: transparent; border: none; font-size: 12px; }
+}
+@media (min-width: 768px) and (max-height: 750px) {
+    .login-card-header { padding-top: 10px; }
+    .login-card-header::before { font-size: 22px; }
+    .login-body { padding-block: 8px 12px; }
+    .login-field, .login-options { margin-bottom: 9px; }
+    #loginForm div.login-field, .login-links, .login-tools { margin-top: 5px; }
+    .login-tools { padding-top: 6px; }
+}
+@media (min-width: 768px) and (max-width: 1080px) {
+    .login-page { padding-right: var(--edge); column-gap: 3vw; }
+    .light-title span { letter-spacing: .14em; }
+    .light-brand span { font-size: 13px; }
+    .light-brand svg { width: 28px; }
+    #light-tools { gap: 3px; }
+    #light-tools input { width: 64px; margin-right: 0; }
+}

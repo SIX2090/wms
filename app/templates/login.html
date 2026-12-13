@@ -9,6 +9,7 @@
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='cdn/bootstrap-icons-1.10.0.css') }}" rel="stylesheet">
     <style>
+        .light-stage, .light-head, .light-title { display: none; }
         :root {
             --login-accent: #ff4d5f;
             --login-accent-dark: #e73348;
@@ -571,8 +572,34 @@
     </style>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/copyright.css') }}?v={{ static_asset_version('css/copyright.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
     {% include '_button_theme.html' %}
+    {% macro light_asset(name) -%}
+        {{ url_for('static', filename='login/' ~ name) }}?v={{ static_asset_version('login/' ~ name) if static_asset_version is defined else '2.1' }}
+    {%- endmacro %}
+    <link rel="stylesheet" href="{{ light_asset('light.css') }}">
+    <noscript><style>.login-tabs, #loginModeHint { display: none }</style></noscript>
 </head>
 <body>
+    <div class="light-stage" aria-hidden="true">
+        <video id="light-idle" muted loop playsinline preload="none" data-src="{{ light_asset('idle.mp4') }}"></video>
+        <video id="light-intro" playsinline preload="none" data-src="{{ light_asset('intro.mp4') }}"></video>
+    </div>
+    <header class="light-head">
+        <div class="light-brand">
+            <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+                <linearGradient id="brand" x2=".9" y2="1"><stop stop-color="#18b6ff"/><stop offset="1" stop-color="#034cce"/></linearGradient>
+                <path fill="url(#brand)" d="M20 1 37 10.5 30 14.6 20 9 10 14.6 3 10.5ZM3 14 9 17.4V26l4 2.3V19.7l5.6 3.3v16L3 30ZM37 14v16l-15.6 9V23l5.6-3.3v8.6l4-2.3v-8.6Z"/>
+                <path d="m20 12.7 6.9 3.8-6.9 4-6.9-4Z" fill="#ff9815"/>
+            </svg>
+            <b>WMS</b><span>智能仓储管理系统</span>
+        </div>
+        <nav id="light-tools" hidden aria-label="动画控制">
+            <button type="button" id="light-sound" aria-label="声音"><i class="bi bi-volume-up"></i></button>
+            <input id="light-volume" type="range" min="0" max="100" value="60" aria-label="音量">
+            <button type="button" id="light-replay" title="重播动画" aria-label="重播动画"><i class="bi bi-arrow-counterclockwise"></i></button>
+            <button type="button" id="light-full" title="全屏" aria-label="全屏"><i class="bi bi-fullscreen"></i></button>
+            <button type="button" id="light-skip">跳过 <small>Esc</small></button>
+        </nav>
+    </header>
     <!-- 科技粒子背景 -->
     <canvas id="particles-canvas"></canvas>
     <main class="login-page">
@@ -583,6 +610,11 @@
         </div>
 
         <section class="brand-panel" aria-label="系统介绍">
+            <div class="light-title">
+                <strong>智能仓储管理系统</strong>
+                <span>Warehouse Management System</span>
+                <div>采购管理<i></i>库存管理<i></i>生产管理<i></i>销售管理</div>
+            </div>
             <div class="brand-kicker">
                 <i class="bi bi-shield-check"></i>
                 采购、库存、入库、出库一体化
@@ -625,7 +657,12 @@
                 <form id="loginForm" method="POST" autocomplete="on">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="next" value="{{ next }}">
-                    <input type="hidden" name="login_mode" id="loginMode" value="user">
+                    <input type="hidden" name="login_mode" id="loginMode" value="user" disabled>
+                    <noscript>
+                        <label>登录身份
+                            <select name="login_mode"><option value="user">业务账号</option><option value="admin">管理员</option></select>
+                        </label>
+                    </noscript>
                     <label class="login-field">
                         <i class="bi bi-person"></i>
                         <span class="sr-only">用户名</span>
@@ -635,6 +672,7 @@
                         <i class="bi bi-key"></i>
                         <span class="sr-only">密码</span>
                         <input type="password" name="password" placeholder="请输入密码" aria-label="密码" required autocomplete="current-password">
+                        <button id="light-eye" hidden type="button" aria-label="显示密码" aria-pressed="false"><i class="bi bi-eye"></i></button>
                     </label>
                     <div class="login-field">
                         <i class="bi bi-calendar3"></i>
@@ -710,7 +748,25 @@
             admin: '仅管理员账号可使用管理员模式；非管理员账号会被安全拒绝。'
         };
 
+        const loginMode = document.getElementById('loginMode');
+        loginMode.disabled = false;
+        const passwordField = document.querySelector('input[name="password"]');
+        const eye = document.getElementById('light-eye');
+        function showPassword(show) {
+            passwordField.type = show ? 'text' : 'password';
+            eye.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+            eye.setAttribute('aria-pressed', String(show));
+            eye.firstElementChild.className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+        }
+        eye.addEventListener('click', () => showPassword(passwordField.type === 'password'));
+
         function selectLoginMode(tab) {
+            if (loginMode.value !== tab.dataset.loginMode && matchMedia('(min-width: 768px)').matches) {
+                showPassword(false);
+                passwordField.value = '';
+                document.querySelector('input[name="username"]').value = '';
+                document.querySelector('input[name="remember"]').checked = false;
+            }
             document.querySelectorAll('[data-login-mode]').forEach(function (item) {
                 const selected = item === tab;
                 item.classList.toggle('active', selected);
@@ -802,127 +858,133 @@
         toggleHelp('forgotPasswordButton', 'forgotPasswordHelp');
         toggleHelp('browserHelpButton', 'browserHelp');
 
-        // 科技粒子动画
-        const canvas = document.getElementById('particles-canvas');
-        const ctx = canvas.getContext('2d');
+    </script>
+    <script defer src="{{ light_asset('light.js') }}"></script>
+    <script>
+        // 科技粒子动画仅用于原手机布局
+        function startMobileParticles() {
+            const canvas = document.getElementById('particles-canvas');
+            const ctx = canvas.getContext('2d');
         
-        let particles = [];
-        let mouse = {
-            x: null,
-            y: null,
-            radius: 150
-        };
+            let particles = [];
+            let mouse = {
+                x: null,
+                y: null,
+                radius: 150
+            };
         
-        // 初始化画布大小
-        function resizeCanvas() {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
-        }
-        resizeCanvas();
-        window.addEventListener('resize', resizeCanvas);
-        
-        // 鼠标移动监听
-        window.addEventListener('mousemove', (event) => {
-            mouse.x = event.x;
-            mouse.y = event.y;
-        });
-        
-        // 粒子类
-        class Particle {
-            constructor() {
-                this.x = Math.random() * canvas.width;
-                this.y = Math.random() * canvas.height;
-                this.size = Math.random() * 3 + 1;
-                this.baseX = this.x;
-                this.baseY = this.y;
-                this.density = (Math.random() * 30) + 1;
-                this.speedX = (Math.random() - 0.5) * 0.5;
-                this.speedY = (Math.random() - 0.5) * 0.5;
-                this.color = `rgba(${Math.random() * 50 + 100}, ${Math.random() * 100 + 150}, ${Math.random() * 150 + 200}, ${Math.random() * 0.5 + 0.3})`;
+            // 初始化画布大小
+            function resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
             }
-            
-            draw() {
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                ctx.fillStyle = this.color;
-                ctx.fill();
-            }
-            
-            update() {
-                // 鼠标交互（仅在光标已移入且距离 > 0 时排斥，避免 null/0 产生 NaN）
-                if (mouse.x !== null && mouse.y !== null) {
-                    let dx = mouse.x - this.x;
-                    let dy = mouse.y - this.y;
-                    let distance = Math.sqrt(dx * dx + dy * dy);
-                    if (distance > 0 && distance < mouse.radius) {
-                        let forceDirectionX = dx / distance;
-                        let forceDirectionY = dy / distance;
-                        let maxDistance = mouse.radius;
-                        let force = (maxDistance - distance) / maxDistance;
-                        let directionX = forceDirectionX * force * this.density;
-                        let directionY = forceDirectionY * force * this.density;
-                        this.x -= directionX;
-                        this.y -= directionY;
-                    }
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+        
+            // 鼠标移动监听
+            window.addEventListener('mousemove', (event) => {
+                mouse.x = event.x;
+                mouse.y = event.y;
+            });
+        
+            // 粒子类
+            class Particle {
+                constructor() {
+                    this.x = Math.random() * canvas.width;
+                    this.y = Math.random() * canvas.height;
+                    this.size = Math.random() * 3 + 1;
+                    this.baseX = this.x;
+                    this.baseY = this.y;
+                    this.density = (Math.random() * 30) + 1;
+                    this.speedX = (Math.random() - 0.5) * 0.5;
+                    this.speedY = (Math.random() - 0.5) * 0.5;
+                    this.color = `rgba(${Math.random() * 50 + 100}, ${Math.random() * 100 + 150}, ${Math.random() * 150 + 200}, ${Math.random() * 0.5 + 0.3})`;
                 }
+            
+                draw() {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                    ctx.fillStyle = this.color;
+                    ctx.fill();
+                }
+            
+                update() {
+                    // 鼠标交互（仅在光标已移入且距离 > 0 时排斥，避免 null/0 产生 NaN）
+                    if (mouse.x !== null && mouse.y !== null) {
+                        let dx = mouse.x - this.x;
+                        let dy = mouse.y - this.y;
+                        let distance = Math.sqrt(dx * dx + dy * dy);
+                        if (distance > 0 && distance < mouse.radius) {
+                            let forceDirectionX = dx / distance;
+                            let forceDirectionY = dy / distance;
+                            let maxDistance = mouse.radius;
+                            let force = (maxDistance - distance) / maxDistance;
+                            let directionX = forceDirectionX * force * this.density;
+                            let directionY = forceDirectionY * force * this.density;
+                            this.x -= directionX;
+                            this.y -= directionY;
+                        }
+                    }
                 
-                // 自动移动
-                this.x += this.speedX;
-                this.y += this.speedY;
+                    // 自动移动
+                    this.x += this.speedX;
+                    this.y += this.speedY;
                 
-                // 边界检测
-                if (this.x < 0) this.x = canvas.width;
-                if (this.x > canvas.width) this.x = 0;
-                if (this.y < 0) this.y = canvas.height;
-                if (this.y > canvas.height) this.y = 0;
+                    // 边界检测
+                    if (this.x < 0) this.x = canvas.width;
+                    if (this.x > canvas.width) this.x = 0;
+                    if (this.y < 0) this.y = canvas.height;
+                    if (this.y > canvas.height) this.y = 0;
                 
-                this.draw();
+                    this.draw();
+                }
             }
-        }
         
-        // 初始化粒子
-        function init() {
-            particles = [];
-            let numberOfParticles = (canvas.width * canvas.height) / 9000;
-            for (let i = 0; i < numberOfParticles; i++) {
-                particles.push(new Particle());
+            // 初始化粒子
+            function init() {
+                particles = [];
+                let numberOfParticles = (canvas.width * canvas.height) / 9000;
+                for (let i = 0; i < numberOfParticles; i++) {
+                    particles.push(new Particle());
+                }
             }
-        }
-        init();
+            init();
         
-        // 连接粒子
-        function connect() {
-            let opacityValue = 1;
-            for (let a = 0; a < particles.length; a++) {
-                for (let b = a; b < particles.length; b++) {
-                    let distance = Math.sqrt(
-                        Math.pow(particles[a].x - particles[b].x, 2) + 
-                        Math.pow(particles[a].y - particles[b].y, 2)
-                    );
+            // 连接粒子
+            function connect() {
+                let opacityValue = 1;
+                for (let a = 0; a < particles.length; a++) {
+                    for (let b = a; b < particles.length; b++) {
+                        let distance = Math.sqrt(
+                            Math.pow(particles[a].x - particles[b].x, 2) +
+                            Math.pow(particles[a].y - particles[b].y, 2)
+                        );
                     
-                    if (distance < 120) {
-                        opacityValue = 1 - (distance / 120);
-                        ctx.strokeStyle = `rgba(100, 180, 255, ${opacityValue * 0.3})`;
-                        ctx.lineWidth = 1;
-                        ctx.beginPath();
-                        ctx.moveTo(particles[a].x, particles[a].y);
-                        ctx.lineTo(particles[b].x, particles[b].y);
-                        ctx.stroke();
+                        if (distance < 120) {
+                            opacityValue = 1 - (distance / 120);
+                            ctx.strokeStyle = `rgba(100, 180, 255, ${opacityValue * 0.3})`;
+                            ctx.lineWidth = 1;
+                            ctx.beginPath();
+                            ctx.moveTo(particles[a].x, particles[a].y);
+                            ctx.lineTo(particles[b].x, particles[b].y);
+                            ctx.stroke();
+                        }
                     }
                 }
             }
-        }
         
-        // 动画循环
-        function animate() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            for (let i = 0; i < particles.length; i++) {
-                particles[i].update();
+            // 动画循环
+            function animate() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                for (let i = 0; i < particles.length; i++) {
+                    particles[i].update();
+                }
+                connect();
+                requestAnimationFrame(animate);
             }
-            connect();
-            requestAnimationFrame(animate);
+            animate();
         }
-        animate();
+        if (!matchMedia('(min-width: 768px)').matches) startMobileParticles();
     </script>
 <script src="{{ url_for('static', filename='js/pages/mobile-entry.js') }}?v={{ static_asset_version('js/pages/mobile-entry.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 </body>
