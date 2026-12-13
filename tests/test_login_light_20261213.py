@@ -13,6 +13,9 @@ def test_login_light_form_fallback():
         account_lock_minutes=lambda: 10, get_flashed_messages=lambda **kw: [("danger", "登录失败")],
         url_for=lambda endpoint, **kw: "/static/" + kw.get("filename", ""),
     )
+    # 读屏名称跟随登录、锁定、提交状态文本，排除 CSS 装饰箭头。
+    assert 'id="loginBtn" aria-labelledby="loginBtnText"' in html
+    assert '<span id="loginBtnText">登录</span>' in html
     assert html.count('id="loginForm"') == 1
     assert 'name="csrf_token" value="test-token"' in html
     assert 'name="password"' in html and 'name="remember"' in html

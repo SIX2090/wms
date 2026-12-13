@@ -709,7 +709,7 @@
                             后再尝试
                         </span>
                     </div>
-                    <button type="submit" class="btn-login" id="loginBtn" {% if locked %}disabled{% endif %}>
+                    <button type="submit" class="btn-login" id="loginBtn" aria-labelledby="loginBtnText" {% if locked %}disabled{% endif %}>
                         <span id="loginBtnText">{% if locked %}已锁定，请稍候{% else %}登录{% endif %}</span>
                     </button>
                 </form>
