@@ -1465,14 +1465,22 @@ def test_pc_audit_approved_contract_updates_20261126():
     assert ex["remaining_to_receive"] == 0
 
     _login_web(client, admin)
+    supplier = app_module.Supplier(code="S-C7", name="契约供应商")
+    db.session.add(supplier)
+    db.session.commit()
+    r_missing = client.post(
+        f"/purchase_request/{pr.id}/create_purchase_order",
+        json={"items": [{"purchase_request_item_id": pr_item.id, "quantity": 60}]},
+    )
+    assert r_missing.status_code == 400 and "供应商" in r_missing.get_json()["msg"]
     r_over = client.post(
         f"/purchase_request/{pr.id}/create_purchase_order",
-        json={"items": [{"purchase_request_item_id": pr_item.id, "quantity": 70}]},
+        json={"supplier_id": supplier.id, "items": [{"purchase_request_item_id": pr_item.id, "quantity": 70}]},
     )
     assert r_over.get_json()["status"] == "error"
     r_exact = client.post(
         f"/purchase_request/{pr.id}/create_purchase_order",
-        json={"items": [{"purchase_request_item_id": pr_item.id, "quantity": 60}]},
+        json={"supplier_id": supplier.id, "items": [{"purchase_request_item_id": pr_item.id, "quantity": 60}]},
     )
     assert r_exact.status_code == 200 and r_exact.get_json()["status"] == "success"
 

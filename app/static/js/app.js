@@ -2013,11 +2013,8 @@ function showImportModalForModule(module) {
             try {
                 res = await WMS.api.postRaw(module.importUrl, formData);
             } catch (error) {
-                if (module.importUrl !== '/sales/import' || !error?.data?.requires_confirm ||
-                    !WMS.handleImportUnknownMaterialsConfirm) throw error;
-                res = await WMS.handleImportUnknownMaterialsConfirm(error, {
-                    url: module.importUrl, file: fileInput.files[0]
-                });
+                if (!WMS.retrySalesImport) throw error;
+                res = await WMS.retrySalesImport(error, module.importUrl, fileInput.files[0]);
                 if (res?.cancelled) return;
             }
             if (res && res.status === 'success') {

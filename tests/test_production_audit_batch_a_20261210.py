@@ -228,7 +228,7 @@ def _patch_sync_env(monkeypatch, *, wo=None, req_rows=None, in_rows=None, code='
     monkeypatch.setitem(sys.modules, 'models', fake_models)
     monkeypatch.setattr(sa_orm, 'selectinload', lambda *a: None)
     fake_session = SimpleNamespace(
-        get=lambda m, ident: wo if m is fake_models.WorkOrder else SimpleNamespace(code=code),
+        get=lambda m, ident, *, with_for_update=False, populate_existing=False: wo if m is fake_models.WorkOrder else SimpleNamespace(code=code),
         flush=lambda: None,
     )
     monkeypatch.setattr(wsync, 'db', SimpleNamespace(session=fake_session))
@@ -259,7 +259,8 @@ def test_check_work_order_return_remaining(monkeypatch):
     from types import SimpleNamespace
 
     req_completed = SimpleNamespace(items=[SimpleNamespace(material_id=10, quantity=3.0)])
-    wsync = _patch_sync_env(monkeypatch, req_rows=[req_completed], in_rows=[], code='RM-RET')
+    wo = SimpleNamespace(id=1, completed_quantity=0, status='released')
+    wsync = _patch_sync_env(monkeypatch, wo=wo, req_rows=[req_completed], in_rows=[], code='RM-RET')
 
     assert wsync.check_work_order_return_remaining(None) == (True, '')
     assert wsync.check_work_order_return_remaining(

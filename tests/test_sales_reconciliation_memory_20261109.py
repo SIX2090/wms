@@ -175,7 +175,7 @@ def main():
         node = found[0]
         node.decorator_list = []
         node.body = [n for n in node.body if not (isinstance(n, ast.ImportFrom) and n.module in
-                    ('app', 'openpyxl', 'services.sales_report_print', 'doc_print_excel'))]
+                    ('app', 'openpyxl', 'services.sales_report_print', 'services.document_contracts', 'doc_print_excel'))]
         return node
 
     flask_app = Flask('synthetic-sales-summary')
@@ -219,6 +219,9 @@ def main():
     env.update(Workbook=Workbook, send_file=lambda output, **_kwargs: env['synthetic_workbook'].active.rows,
                jsonify=lambda value: value)
     nodes = [function('app/utils.py', 'round_to_2_decimals'),
+             function('app/services/document_contracts.py', 'line_terms'),
+             function('app/services/document_contracts.py', 'document_terms'),
+             function('app/services/document_contracts.py', 'production_terms'),
              function('app/services/sales_report_print.py', '_reconciliation_amounts'),
              function('app/services/sales_report_print.py', '_reconciliation_excel_amount'),
              function('app/services/sales_report_print.py', '_reconciliation_quantities'),

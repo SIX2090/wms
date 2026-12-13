@@ -100,6 +100,13 @@
         });
     }
 
+    global.WMS.retrySalesImport = async function(error, url, file) {
+        if (url !== '/sales/import' || !error?.data?.requires_confirm) throw error;
+        const result = await global.WMS.handleImportUnknownMaterialsConfirm(error, { url, file });
+        if (!result) throw error;
+        return result;
+    };
+
     global.WMS.handleImportUnknownMaterialsConfirm = async function(error, options) {
         var payload = error && error.data;
         if (!payload || !payload.requires_confirm || !Array.isArray(payload.unknown_materials)) {
