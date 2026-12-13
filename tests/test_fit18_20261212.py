@@ -146,7 +146,7 @@ def test_purchase_commitment_posted(menu_documents):
         for wh, qty in [('MENU-A', 30), ('菜单乙仓', 50)]:
             doc = w.InOrder(order_no='R-' + str(qty), supplier_id=supplier, date=date.today(),
                             status='completed', warehouse=wh, source_purchase_order_id=order.id)
-            doc.items.append(w.InOrderItem(material_id=ids['material'], quantity=qty,
+            doc.items.append(w.InOrderItem(material_id=ids['material'], quantity=qty, price=5, amount=qty * 5,
                                             source_purchase_order_item_id=line.id))
             w.db.session.add(doc)
         w.db.session.commit()
