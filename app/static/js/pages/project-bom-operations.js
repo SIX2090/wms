@@ -45,6 +45,7 @@
         try {
             const current = sequence;
             const query = new URLSearchParams({warehouse_id: warehouse.value, expected_date: due.value});
+            if (panel.dataset.workOrder) query.set('work_order', panel.dataset.workOrder);
             const result = await WMS.api.getRaw(panel.dataset.shortage + '?' + query);
             if (result.status !== 'success') throw new Error(result.msg);
             if (current !== sequence) return;

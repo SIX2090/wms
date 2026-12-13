@@ -34965,9 +34965,10 @@ def _build_requisition_variance_report(filters):
     } if project_revision_ids else {}
     project_plans = {}
     for revision in revisions.values():
-        current = project_plans.get(revision.contract_id)
+        key = (revision.contract_id, revision.work_order_id)
+        current = project_plans.get(key)
         if current is None or revision.number > current.number:
-            project_plans[revision.contract_id] = revision
+            project_plans[key] = revision
 
     # 构建只读多级 BOM 树，绝不改写任何物料成本
     bom_nodes = {}
@@ -35005,11 +35006,12 @@ def _build_requisition_variance_report(filters):
     scoped_returns = {}
     scopes_by_req = {}
     scopes_by_work = {}
-    source_labels = {
-        ('project', cid): contract_no for cid, contract_no in db.session.query(Contract.id, Contract.contract_no)
-        .filter(Contract.id.in_(project_plans)).all()
-    } if project_plans else {}
+    contract_numbers = dict(db.session.query(Contract.id, Contract.contract_no).filter(
+        Contract.id.in_({cid for cid, _ in project_plans})).all()) if project_plans else {}
+    source_labels = {}
     for revision in project_plans.values():
+        source_scope = ('project', revision.contract_id, revision.work_order_id)
+        source_labels[source_scope] = contract_numbers.get(revision.contract_id, '')
         for item in revision.items:
             if filters.get('material_id') and item.material_id != filters['material_id']:
                 continue
@@ -35019,7 +35021,7 @@ def _build_requisition_variance_report(filters):
             })
             entry['planned_qty'] = round(entry['planned_qty'] + _safe_float(item.quantity), 4)
             project_material_versions.setdefault(item.code, set()).add(revision.number)
-            scoped_plans[('project', revision.contract_id), item.material_id] = _safe_float(item.quantity)
+            scoped_plans[source_scope, item.material_id] = _safe_float(item.quantity)
     seen_work_orders = set()
     seen_mo_ids = set()
     req_nos = []
@@ -35027,7 +35029,9 @@ def _build_requisition_variance_report(filters):
         req_nos.append(req.req_no)
         project_revision = revisions.get(req.project_bom_revision_id)
         if project_revision:
-            source_scope = ('project', project_revision.contract_id)
+            source_scope = ('project', project_revision.contract_id, project_revision.work_order_id)
+            if project_revision.work_order_id and req.work_order:
+                source_labels[source_scope] = req.work_order.work_order_no
         elif req.work_order_id:
             source_scope = ('mo', req.work_order_id)
             source_labels[source_scope] = req.work_order.work_order_no if req.work_order else req.req_no

@@ -9,13 +9,13 @@ def _case(case, count=1):
     cid, _, wh, mid = keys
     sale, lines = _sales_fixture(keys, [2] * count)
     root = f'/contract/{cid}/project-bom'
-    version = _post(client, root + '/save', {'mode': 'replace', 'items': [
-        {'code': 'RETRY', 'quantity': 6}]}, 'plan')
-    body = dict(revision_id=version['id'], warehouse_id=wh, items=[dict(material_id=mid, quantity=6)])
     works = _post(client, f'/sales/{sale}/create_work_order', {
         'issue_warehouse_id': wh, 'receipt_warehouse_id': wh,
         'items': [dict(sales_order_item_id=i, quantity=2) for i in lines]}, 'orders')['work_orders']
     ids = [row['id'] for row in works]
+    version = _post(client, root + f'/save?work_order={ids[0]}', {'mode': 'replace', 'items': [
+        {'code': 'RETRY', 'quantity': 6}]}, 'plan')
+    body = dict(work_order_id=ids[0], revision_id=version['id'], warehouse_id=wh, items=[dict(material_id=mid, quantity=6)])
     return client, root, body, ids
 
 
@@ -39,23 +39,36 @@ def _stock(keys):
         w.db.session.commit()
 
 
-def test_contract_pool_can_finish_two_work_orders_and_protect_revert(engineering_case):
+def test_two_work_orders_use_separate_boms_and_issue_balances(engineering_case):
     from services.work_order_sync import work_order_net_materials
 
     client, root, body, ids = _case(engineering_case, 2)
     _stock(engineering_case[1])
     _release(client, ids)
+    second = _post(client, root + f'/save?work_order={ids[1]}', {'mode': 'replace', 'items': [
+        {'code': 'RETRY', 'quantity': 2}]}, 'plan-2')
+    picker = client.get(root).get_data(as_text=True)
+    assert all(f'work_order={wid}' in picker for wid in ids)
+    assert client.get(root + f"/shortage?warehouse_id={body['warehouse_id']}").status_code == 409
+    for wid, qty in zip(ids, (6, 2)):
+        res = client.get(root + f"/shortage?work_order={wid}&warehouse_id={body['warehouse_id']}")
+        assert res.json['rows'][0]['total'] == qty
+    _reject(client, root + '/requisition', dict(body, work_order_id=None), 'missing', '工单')
+    _reject(client, root + '/requisition', dict(body, work_order_id=ids[1]), 'wrong', '工单')
     doc = _post(client, root + '/requisition', body, 'contract')
     path = f"/requisition/{doc['id']}"
-    _reject(client, f'/work_order/{ids[1]}/create_finished_in', {'quantity': 1}, 'early', '领料')
+    _reject(client, f'/work_order/{ids[0]}/create_finished_in', {'quantity': 1}, 'early', '领料')
     _post(client, path + '/complete', {}, 'post')
     with w.app.app_context():
-        assert w.db.session.get(w.ProductionRequisition, doc['id']).work_order_id is None
-        assert all(work_order_net_materials(wid)[engineering_case[1][3]] == 6 for wid in ids)
+        assert w.db.session.get(w.ProductionRequisition, doc['id']).work_order_id == ids[0]
+        assert work_order_net_materials(ids[0])[engineering_case[1][3]] == 6
+        assert work_order_net_materials(ids[1]).get(engineering_case[1][3], 0) == 0
         assert w.StockTransaction.query.filter_by(reference_type='requisition').count() == 1
-    for wid in ids:
-        receipt = _post(client, f'/work_order/{wid}/create_finished_in', {'quantity': 1}, f'fg-{wid}')
-        _post(client, f"/in_order/{receipt['id']}/complete?force=1", {}, f'receive-{wid}')
+    _reject(client, f'/work_order/{ids[1]}/create_finished_in', {'quantity': 1}, 'cross', '领料')
+    receipt = _post(client, f'/work_order/{ids[0]}/create_finished_in', {'quantity': 2}, 'fg')
+    _post(client, f"/in_order/{receipt['id']}/complete?force=1", {}, 'receive')
+    other = client.get(root + f"/shortage?work_order={ids[1]}&warehouse_id={body['warehouse_id']}").json
+    assert other['revision_id'] == second['id'] and other['rows'][0]['net'] == 0
     _reject(client, path + '/revert', {}, 'reverse', '完工')
     with w.app.app_context():
         assert w.db.session.get(w.Material, engineering_case[1][3]).stock == 0
@@ -175,3 +188,54 @@ def test_contract_finish_error(engineering_case):
             _reject(client, path, {'quantity': 1}, 'pending-last', '领齐')
         _post(client, f"/in_order/{receipt['id']}/complete?force=1", {}, f'posted-{i}')
     _reject(client, f"/requisition/{req['id']}/revert", {}, 'unissue', '领齐')
+
+
+def test_last_receipt_is_checked_before_other_work_is_done(engineering_case):
+    client, root, body, ids = _case(engineering_case, 2)
+    _stock(engineering_case[1])
+    _release(client, ids)
+    body['items'][0]['quantity'] = 2
+    req = _post(client, root + '/requisition', body, 'part')
+    _post(client, f"/requisition/{req['id']}/complete", {}, 'issue')
+    path = f'/work_order/{ids[0]}/create_finished_in'
+    _reject(client, path, {'quantity': 2}, 'early', '领齐')
+    first = _post(client, path, {'quantity': 1}, 'first')
+    _post(client, f"/in_order/{first['id']}/complete?force=1", {}, 'done')
+    _reject(client, path, {'quantity': 1}, 'last', '领齐')
+
+
+def test_bom_export_and_upload_are_work_order_scoped(engineering_case):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    client, root, body, ids = _case(engineering_case, 2)
+    with w.app.app_context():
+        number = w.db.session.get(w.WorkOrder, ids[0]).work_order_no
+    exported = client.get(root + f'/export?work_order={ids[0]}')
+    assert number in exported.headers['Content-Disposition']
+    table = load_workbook(BytesIO(exported.data)).active
+    assert table.cell(2, 6).value == number
+    result = client.post(root + f'/preview?work_order={ids[1]}',
+                         data={'file': (BytesIO(exported.data), 'wrong.xlsx')})
+    assert result.status_code == 400 and '工单' in result.json['msg']
+    result = client.post(root + f'/preview?work_order={ids[0]}', data={
+        'file': (BytesIO(exported.data), 'correct.xlsx'), 'revision_id': str(body['revision_id'])})
+    assert result.status_code == 200 and result.json['changes'] == []
+
+
+def test_project_sheet_separate_personal_drafts(engineering_case):
+    client, root, body, ids = _case(engineering_case, 2)
+    drafts = []
+    for index, wid in enumerate(ids):
+        content = dict(revision_id=body['revision_id'] if not index else None, token='', scope='工程',
+                       note='按本工单图纸核对总量', rows=[dict(id='same', code='RETRY', qty=str(3+index), unit='工程测试件',
+                                           mode='无需预留', ack=True)])
+        data = _post(client, root + f'/draft?work_order={wid}', content, f'draft-{wid}')
+        drafts.append(dict(content, token=data['token']))
+    for index, wid in enumerate(ids):
+        _post(client, root + f'/publish?work_order={wid}', drafts[index], f'publish-{wid}')
+    for index, wid in enumerate(ids):
+        page = client.get(root + f'/workbench?work_order={wid}')
+        assert page.status_code == 200
+        balance = client.get(root + f"/shortage?work_order={wid}&warehouse_id={body['warehouse_id']}")
+        assert balance.json['rows'][0]['total'] == 3+index

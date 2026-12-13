@@ -376,7 +376,9 @@
                 {...pending, note: byId('bomNote')?.value ?? pending.note},
                 {headers: {'X-Idempotency-Key': requestKey}});
             if (result.status !== 'success') throw new Error(result.msg);
-            location.href = location.pathname;
+            const next = new URL(location.href);
+            next.searchParams.delete('version');
+            location.href = next.href;
         } catch (error) {
             status.textContent = error.message || '保存失败，请重试';
         } finally {

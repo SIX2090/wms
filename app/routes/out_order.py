@@ -237,11 +237,13 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
     if business_type == '销售出库':
         columns.append(('工程名称', 18))
         if not show_price:
-            columns = [col for col in columns if col[0] not in ('单价', '金额')]
+            # Keep the paper header and signature layout, with actual delivery fields.
+            replacements = {'单价': ('来源销售单', 16), '金额': ('备注', 14)}
+            columns = [replacements.get(col[0], col) for col in columns]
     indexes = {name: col for col, (name, _) in enumerate(columns, start=1)}
     last_column = len(columns)
     date_column = indexes['数量']
-    signature_column = indexes.get('单价', indexes['合同编号'])
+    signature_column = indexes.get('单价') or indexes['来源销售单']
     numeric_columns = {indexes[name] for name in ('数量', '单价', '金额') if name in indexes}
 
     thin = Side(style='thin', color='000000')
@@ -310,6 +312,11 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             delivery = sales_delivery_identity(item, order)
             values['合同编号'] = delivery['contract_no']
             values['工程名称'] = delivery['project_name']
+            if not show_price:
+                source = getattr(item, 'source_sales_order_item', None)
+                sale = getattr(source, 'sales_order', None) or getattr(order, 'source_sales_order', None)
+                values['来源销售单'] = getattr(sale, 'order_no', None) or ''
+                values['备注'] = getattr(item, 'remark', None) or ''
         if show_brand:
             values['品牌'] = getattr(material, 'brand', None) or ''
         if box_numbers:

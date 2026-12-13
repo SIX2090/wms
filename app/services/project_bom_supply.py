@@ -10,7 +10,7 @@ from models.documents import (
 from models.inventory import StockTransaction
 from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
-from services.project_bom import latest_project_bom
+from services.project_bom import _bom_works, _work_versions, latest_project_bom
 from services.purchase_fulfillment import (
     purchase_receipt_totals_in_warehouse, purchase_return_disposition_totals, remaining_confirmed_receipt,
 )
@@ -29,6 +29,10 @@ def project_work_order_contract(work_order):
         if not contract or contract.contract_no != number:
             return None
     return cid
+
+
+def _has_engineering_plan(contract_id):
+    return bool(contract_id and ProjectBOMRevision.query.filter_by(contract_id=contract_id).first())
 
 
 def project_mrp_scope(sales_ids, work_ids):
@@ -56,19 +60,30 @@ def _legacy_project_work_order_ids(contract_id):
     ).filter(db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == contract_id)
 
 
-def _project_issue_source(contract_id):
-    return db.or_(
-        ProjectBOMRevision.contract_id == contract_id,
-        db.and_(ProductionRequisition.project_bom_revision_id.is_(None),
-                ProductionRequisition.work_order_id.in_(_legacy_project_work_order_ids(contract_id))),
-    )
+def _revision_work_id(revision):
+    if revision.work_order_id:
+        return revision.work_order_id
+    works = _bom_works(revision.contract_id)
+    return works[0].id if len(works) == 1 else None
 
 
-def _net_issued(contract_id, *, excluding=None, changing_return=None):
+def _project_issue_source(contract_id, wid):
+    version = db.and_(ProjectBOMRevision.contract_id == contract_id,
+                      db.or_(ProjectBOMRevision.work_order_id == wid,
+                             ProjectBOMRevision.work_order_id.is_(None)))
+    if wid is None:
+        return db.and_(ProductionRequisition.work_order_id.is_(None), version)
+    return db.and_(ProductionRequisition.work_order_id == wid,
+                   db.or_(ProductionRequisition.project_bom_revision_id.is_(None), version))
+
+
+def _net_issued(revision, *, excluding=None, changing_return=None):
+    wid = _revision_work_id(revision)
+    contract_id = revision.contract_id
     issued = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
         ProductionRequisition, ProductionRequisition.id == StockTransaction.reference_id,
     ).outerjoin(ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id).filter(
-        _project_issue_source(contract_id), StockTransaction.reference_type == 'requisition',
+        _project_issue_source(contract_id, wid), StockTransaction.reference_type == 'requisition',
         ProductionRequisition.status == 'completed', ProductionRequisition.id != (excluding or 0),
     ).group_by(StockTransaction.material_id).all()
     returned = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
@@ -78,32 +93,32 @@ def _net_issued(contract_id, *, excluding=None, changing_return=None):
     ).filter(
         StockTransaction.reference_type == 'in_order', InOrder.status == 'completed',
         InOrder.id != (changing_return or 0),
-        db.or_(ProjectBOMRevision.contract_id == contract_id,
-               db.and_(InOrder.source_project_requisition_id.is_(None),
+        db.or_(_project_issue_source(contract_id, wid),
+               db.and_(wid is not None, InOrder.source_project_requisition_id.is_(None),
                        InOrder.work_order_in_kind == 'production_return',
-                       InOrder.source_work_order_id.in_(_legacy_project_work_order_ids(contract_id)))),
+                       InOrder.source_work_order_id == wid)),
     ).group_by(StockTransaction.material_id).all()
     return {material_id: round(-quantity, 2) for material_id, quantity in issued}, dict(returned)
 
 
 def _contract_revision(work):
     contract_id = project_work_order_contract(work) if work else None
-    return latest_project_bom(contract_id) if contract_id else None
+    return latest_project_bom(contract_id, work.id) if contract_id else None
 
 
 def _contract_net(revision, **exclude):
-    issued, returned = _net_issued(revision.contract_id, **exclude)
+    issued, returned = _net_issued(revision, **exclude)
     return {mid: round(value - returned.get(mid, 0), 2) for mid, value in issued.items()}
 
 
 def _contract_material_lines(work, fallback, cache=None):
-    """Read the shared live BOM for display, never copy demand into each order."""
+    """Display only the selected work order’s current plan and actual movements."""
     cid = project_work_order_contract(work)
     if not cid:
         return fallback
-    if cache is not None and cid in cache:
-        return cache[cid] if cache[cid] is not None else fallback
-    revision = latest_project_bom(cid)
+    if cache is not None and work.id in cache:
+        return cache[work.id] if cache[work.id] is not None else fallback
+    revision = latest_project_bom(cid, work.id)
     result = None
     if revision:
         balances = project_issue_quantities(revision)
@@ -122,24 +137,25 @@ def _contract_material_lines(work, fallback, cache=None):
                                issued_qty=balance['issued'], returned_qty=balance['returned'],
                                project_version=revision.number, pending_issue=balance['pending_issue']))
     if cache is not None:
-        cache[cid] = result
+        cache[work.id] = result
     return result if result is not None else fallback
 
 
-def _pending_issues(contract_id, exclude_id):
+def _pending_issues(revision, exclude_id):
+    contract_id, wid = revision.contract_id, _revision_work_id(revision)
     return dict(db.session.query(
         ProductionRequisitionItem.material_id, db.func.sum(ProductionRequisitionItem.quantity),
     ).join(ProductionRequisition).outerjoin(
         ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
     ).filter(
-        _project_issue_source(contract_id), ProductionRequisition.status == 'pending',
+        _project_issue_source(contract_id, wid), ProductionRequisition.status == 'pending',
         ProductionRequisition.id != (exclude_id or 0),
     ).group_by(ProductionRequisitionItem.material_id).all())
 
 
 def project_issue_quantities(revision, *, exclude_id=None):
-    issued, returned = _net_issued(revision.contract_id)
-    pending = _pending_issues(revision.contract_id, exclude_id)
+    issued, returned = _net_issued(revision)
+    pending = _pending_issues(revision, exclude_id)
     desired = {row.material_id: row.quantity for row in revision.items}
     return {mid: _issue_balance(desired.get(mid, 0), issued.get(mid, 0), returned.get(mid, 0), pending.get(mid, 0))
             for mid in desired.keys() | issued.keys() | returned.keys() | pending.keys()}
@@ -158,10 +174,13 @@ def _project_request_lines(contract_id):
     ).filter(ProjectBOMRevision.contract_id == contract_id)
 
 
-def _purchase_coverage(contract_id, warehouse, required_date):
+def _purchase_coverage(revision, warehouse, required_date):
     from app import _purchase_completed_receipts_subquery
 
-    requests = {line.id: line for line in _project_request_lines(contract_id).all()}
+    versions = _work_versions(revision.contract_id, _revision_work_id(revision)).with_entities(ProjectBOMRevision.id)
+    lines_query = _project_request_lines(revision.contract_id).filter(
+        PurchaseRequestItem.project_bom_revision_id.in_(versions))
+    requests = {line.id: line for line in lines_query}
     if not requests:
         return {}
     lines = db.session.query(PurchaseOrderItem, PurchaseOrder).join(PurchaseOrder).filter(
@@ -235,7 +254,7 @@ def _single_project(revision, warehouse, required_date):
     from app import get_committed_quantities, get_warehouse_stock_quantities_for_materials
 
     balances = project_issue_quantities(revision)
-    coverage = _purchase_coverage(revision.contract_id, warehouse, required_date)
+    coverage = _purchase_coverage(revision, warehouse, required_date)
     material_ids = balances.keys() | coverage.keys()
     stock = get_warehouse_stock_quantities_for_materials(warehouse, material_ids=material_ids)
     committed = get_committed_quantities(warehouse.id)
@@ -251,7 +270,7 @@ def _single_project(revision, warehouse, required_date):
 def shared_project_balances(projects):
     """Allocate only the current simulation. Never reserve stock or share project orders."""
     used = defaultdict(float)
-    for project in sorted(projects, key=lambda p: (p['due'] or date.max, p['delivery'] or date.max, p['number'])):
+    for project in sorted(projects, key=lambda p: (p['due'] or date.max, p['delivery'] or date.max, p['number'], p.get('wid') or 0)):
         for mid, row in project['rows'].items():
             available = max(0, round(row['stock'] - used[mid], 2))
             need = max(0, round(row['total'] - row['net'] - row['unordered'] - row['inbound'], 2))
@@ -282,12 +301,8 @@ def _active_projects(warehouse_id):
         contract = db.session.get(Contract, cid)
         if not contract or contract.status != 'active' or (number and contract.contract_no != number):
             continue
-        if cid not in projects:
-            projects[cid] = dict(number=contract.contract_no, due=None, delivery=None)
-        plan = projects[cid]
-        for field, value in [('due', work.planned_start_date), ('delivery', order.delivery_date)]:
-            if value and (not plan[field] or value < plan[field]):
-                plan[field] = value
+        projects[(cid, work.id)] = dict(number=contract.contract_no, wid=work.id,
+                                        due=work.planned_start_date, delivery=order.delivery_date)
     # An explicit pre-production material date is local to the chosen issue warehouse.
     seen = set()
     for entry in ProjectFollowUp.query.filter_by(stage='备料').order_by(ProjectFollowUp.id.desc()):
@@ -300,23 +315,27 @@ def _active_projects(warehouse_id):
         contract = db.session.get(Contract, cid)
         if not contract or contract.status != 'active':
             continue
-        if cid not in projects:
+        active = [plan for (key, _), plan in projects.items() if key == cid]
+        if active:
+            for plan in active:
+                plan['due'] = entry.due
+        elif not _bom_works(cid):
             delivery = db.session.query(db.func.min(SalesOrder.delivery_date)).join(SalesOrderItem).filter(
                 SalesOrder.status == 'confirmed', db.func.coalesce(SalesOrderItem.contract_id,
                                                                   SalesOrder.contract_id) == cid).scalar()
-            projects[cid] = dict(number=contract.contract_no, delivery=delivery)
-        projects[cid]['due'] = entry.due
+            projects[(cid, None)] = dict(number=contract.contract_no, delivery=delivery, due=entry.due)
     return projects
 
 
 def _warehouse_projects(warehouse, *, focus=None, required_date=None):
     projects = _active_projects(warehouse.id)
-    if focus and focus.contract_id not in projects:
+    focus_key = (focus.contract_id, _revision_work_id(focus)) if focus else None
+    if focus and focus_key not in projects:
         contract = db.session.get(Contract, focus.contract_id)
-        projects[focus.contract_id] = dict(number=contract.contract_no, due=None, delivery=None)
-    for cid, project in projects.items():
-        selected = focus and cid == focus.contract_id
-        revision = focus if selected else latest_project_bom(cid)
+        projects[focus_key] = dict(number=contract.contract_no, due=None, delivery=None, wid=focus_key[1])
+    for (cid, wid), project in projects.items():
+        selected = (cid, wid) == focus_key
+        revision = focus if selected else latest_project_bom(cid, wid)
         project['revision'] = revision
         # A what-if receipt cutoff must not reorder two projects between page views.
         cutoff = project['due'] or project['delivery'] or (required_date if selected else None) or date.today()
@@ -326,7 +345,8 @@ def _warehouse_projects(warehouse, *, focus=None, required_date=None):
 
 
 def calculate_project_shortages(revision, warehouse, required_date):
-    return _warehouse_projects(warehouse, focus=revision, required_date=required_date)[revision.contract_id]['rows']
+    key = (revision.contract_id, _revision_work_id(revision))
+    return _warehouse_projects(warehouse, focus=revision, required_date=required_date)[key]['rows']
 
 
 def _project_purchase_balance(usage, supply, available):
@@ -361,10 +381,16 @@ def validate_project_requisition(requisition):
     saved, contract_id = resolve_project_requisition(requisition)
     if getattr(requisition, 'project_bom_revision_id', None) and saved is None:
         return '工程 BOM 版本不存在'
-    if saved is None and (not contract_id or latest_project_bom(contract_id) is None):
+    if saved is None and not _has_engineering_plan(contract_id):
         return ''
     if saved is None:
         return '关联工单已有工程 BOM，请在领料详情核对当前版本后再完成'
+    if not requisition.work_order_id and not saved.work_order_id:
+        current = latest_project_bom(contract_id)
+        if current and saved.id != current.id:
+            return '工程 BOM 已更新，请先核对新版和对应工单'
+    if not requisition.work_order_id or _revision_work_id(saved) != requisition.work_order_id:
+        return '工程领料须与总表所属工单一致，请核对工单和版本'
     if saved.contract_id != contract_id:
         return '工程 BOM 与工单所属合同不一致'
     work_order = getattr(requisition, 'work_order', None)
@@ -378,7 +404,7 @@ def validate_project_requisition(requisition):
     contract = Contract.query.filter_by(id=contract_id).with_for_update().first()
     if not contract or contract.status != 'active':
         return '合同工程未启用'
-    latest = latest_project_bom(contract.id)
+    latest = latest_project_bom(contract.id, requisition.work_order_id)
     if latest is None or latest.id != saved.id:
         return '工程 BOM 已更新，请在领料详情核对新版后再完成'
     expected_units = {line.material_id: line.unit_id for line in latest.items}

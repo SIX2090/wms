@@ -8,7 +8,7 @@ from models.documents import (
 )
 from models.master_data import Contract, Material, Warehouse
 from services.document_contracts import line_terms
-from services.project_bom import latest_project_bom, project_sales_quantities
+from services.project_bom import _bom_works, latest_project_bom, project_sales_quantities
 from services.project_bom_supply import _warehouse_projects, _project_request_lines, project_issue_quantities
 from services.sales_fulfillment import contract_fulfillment_rows, sales_dispatch_snapshot
 from services.subcontract_receipts import subcontract_receipt_balances
@@ -93,7 +93,10 @@ def _work(groups, sources, role):
         g = work_map.get(doc.work_order_id) if doc.work_order_id else groups.get(rev.contract_id) if rev else None
         if not g or (rev and g['contract'].id != rev.contract_id):
             continue
-        if doc.status == 'pending' and rev and rev.id != latest_project_bom(rev.contract_id).id:
+        current = latest_project_bom(rev.contract_id, doc.work_order_id) if rev else None
+        if rev and not doc.work_order_id:
+            g['issues'].add(f'{doc.req_no} 未标明工单，须核对原始领料凭证')
+        if doc.status == 'pending' and rev and (not current or rev.id != current.id):
             g['issues'].add(f'{doc.req_no} 领料草稿仍用旧版 BOM')
         kind = '补料' if doc.requisition_kind == 'supplement' else '领料'
         g['details'].append((kind, doc.req_no, f'/requisition/{doc.id}', _quantities(doc)))
@@ -151,34 +154,40 @@ def _procurement(g, role):
                                  f'{doc.warehouse} · {code} × {item.quantity:g} · {doc.date} · {_purchase_status(doc.status)}'))
 
 
-def _materials(g, plan, role):
+def _materials(g, plan, role, work=None):
     cid = g['contract'].id
-    revision = plan.get('revision') or latest_project_bom(cid)
+    wid = work.id if work else None
+    prefix = f'{work.work_order_no} ' if work else ''
+    revision = plan.get('revision') or latest_project_bom(cid, wid)
     if not revision:
-        g['issues'].add('未确认工程 BOM')
+        g['issues'].add(prefix + '未确认工程 BOM')
+        g['missing_bom'] = True
         return
-    g['version'] = revision.number
-    if revision.sales_quantities != project_sales_quantities(cid):
+    g['version'] = f"{g['version']}、V{revision.number}" if g['version'] else revision.number
+    if revision.sales_quantities != project_sales_quantities(cid, wid):
         g['issues'].add('销售需求已变更，请复核 BOM')
     url = f'/contract/{cid}/project-bom'
-    link = f'V{revision.number}'
+    if work:
+        url += f'?work_order={wid}'
+    link = f'{prefix}V{revision.number}'
     g['details'].append(('工程 BOM', link, url, f'确认于 {revision.created_at:%Y-%m-%d} · {revision.note}'))
     if plan:
         g['details'].append(('试算顺序', link, url,
                              f"需料日 {plan['due'] or '未定'} · 交期 {plan['delivery'] or '未定'}"))
     balances = plan.get('rows') or project_issue_quantities(revision)
-    if not plan and g['pending'] and any(wo.status in ('draft', 'released', 'in_progress') for wo in g['works']):
+    if not plan and work and work.status in ('draft', 'released', 'in_progress'):
         g['issues'].add('本仓无在执行的排产，未分配库存')
     for mid, row in balances.items():
         mat = db.session.get(Material, mid)
-        name = f'{mat.code} {mat.name}（{mat.unit.name if mat.unit else "单位待核"}）' if mat else f'物料 ID {mid}'
+        name = f'{prefix}{mat.code} {mat.name}（{mat.unit.name if mat.unit else "单位待核"}）' if mat else f'物料 ID {mid}'
         text = (f"{name} 需 {row['total']:g}，实领 {row['issued']:g}，退 {row['returned']:g}，"
                 f"草稿 {row['pending_issue']:g}，待领 {row['available_to_issue']:g}")
         if row['surplus'] or row['pending_issue'] + row['net'] > row['total']:
             g['issues'].add(f'{name} 超计划领料或重复占用')
-        if row['available_to_issue'] and any(wo.completed_quantity for wo in g['works']):
+        if row['available_to_issue'] and work and work.status == 'completed':
             g['issues'].add(f'{name} 已有完工仍待领，请核对用量')
-        if row['available_to_issue'] and any(r['shipped'] for r in g['sales']):
+        if (row['available_to_issue'] and work and work.status == 'completed'
+                and work.source_sales_order_item and work.source_sales_order_item.shipped_quantity):
             g['issues'].add(f'{name} 已有发货仍待领料，请核对')
         if 'shortage' in row:
             if row['shortage']:
@@ -192,7 +201,6 @@ def _materials(g, plan, role):
                      f"未确认 {row['unconfirmed']:g}，逾期 {row['overdue']:g}，"
                      f"退货待补 {row['replacement']:g}，终止 {row['terminated']:g}")
         g['details'].append(('物料', link, url, text))
-    _procurement(g, role)
 
 
 def _history(g):
@@ -244,7 +252,13 @@ def project_progress_rows(warehouse, role, search='', view=''):
         if not any(search.casefold() in field.casefold() for field in fields):
             continue
         _history(g)
-        _materials(g, plans.get(cid, {}), role)
+        works = _bom_works(cid)
+        g['missing_bom'] = False
+        for work in works or [None]:
+            _materials(g, plans.get((cid, work.id if work else None), {}), role, work)
+        if len(works) > 1 and latest_project_bom(cid):
+            g['issues'].add('历史总表未标明工单，未自动分配，请核对')
+        _procurement(g, role)
         g['due'] = min(g['dates'], default=None)
         g['overdue'] = bool(g['due'] and g['due'] < today)
         g['soon'] = bool(g['due'] and today <= g['due'] <= today + timedelta(days=7))

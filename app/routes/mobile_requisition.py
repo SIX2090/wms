@@ -232,11 +232,11 @@ def _create_requisition_from_work_order_tx(wo_id: int, req_payload, *, actor, lo
         db.session.rollback()
         return False, {}, '工单发料仓库不存在或已停用，无法生成领料草稿', 400
 
-    from services.project_bom import latest_project_bom
+    from services.project_bom_supply import _has_engineering_plan
     from services.project_bom_supply import project_work_order_contract
 
     contract_id = project_work_order_contract(wo)
-    if contract_id and latest_project_bom(contract_id):
+    if _has_engineering_plan(contract_id):
         db.session.rollback()
         return False, {}, '此工单请从工程 BOM / 缺料页面按最新版生成领料，再扫码核料', 409
 

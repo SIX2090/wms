@@ -528,6 +528,17 @@ def test_use_variance_reads_versioned_engineering_plan_once(project):
     assert rows[0]['variance_qty'] == 0
     assert 'GROUP-FIRST +2' in rows[0]['remark'] and 'GROUP-SECOND' not in rows[0]['remark']
 
+    # Two independent work sheets for the same contract and material must each count once.
+    for req in models.ProductionRequisition.query.filter(models.ProductionRequisition.req_no.like('REQ-GROUP-%')):
+        candidate = prepare_project_bom_rows(None, [_line('A', 10)], replace=True)
+        sheet = save_project_bom_revision(contract, None, candidate, operator_id=user.id,
+                                          source_name='工单总表', note='', work_order_id=req.work_order_id)
+        req.project_bom_revision_id = sheet.id
+    db.session.flush()
+    _, rows, _ = scope['_build_requisition_variance_report']({'all_warehouses': True, 'production_order': 'GROUP-'})
+    assert (rows[0]['planned_qty'], rows[0]['net_issued_qty']) == (20, 20)
+    assert 'GROUP-FIRST +2' in rows[0]['remark'] and 'GROUP-SECOND' not in rows[0]['remark']
+
 
 
 def test_freeze_subcontract_bom(project, monkeypatch):

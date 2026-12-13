@@ -160,7 +160,7 @@
     $('#sync').textContent = '正在保存…';
     dirty = true;
     inFlight = WMS.api
-      .postRaw(init.root + '/draft', payload(''))
+      .postRaw(init.root + '/draft' + (init.workId ? '?work_order=' + init.workId : ''), payload(''))
       .then((res) => {
         if (!res.token) throw Error('请重新登录并核对草稿');
         init.token = res.token;
@@ -200,7 +200,7 @@
       const body = payload(note),
         serial = JSON.stringify(body);
       if (submission?.serial !== serial) submission = { serial, key: uid() };
-      const res = await WMS.api.postRaw(init.root + '/publish', body, {
+      const res = await WMS.api.postRaw(init.root + '/publish' + (init.workId ? '?work_order=' + init.workId : ''), body, {
         headers: { 'X-Idempotency-Key': submission.key },
       });
       if (!res.id) throw Error('未收到保存结果，刷新前请备份');
@@ -413,7 +413,7 @@
     const n = ++requestNo;
     try {
       const result = await WMS.api.getRaw(init.root + '/shortage', {
-        query: { warehouse_id: warehouse, expected_date: due },
+        query: { warehouse_id: warehouse, expected_date: due, ...(init.workId ? {work_order: init.workId} : {}) },
       });
       if (n !== requestNo) return;
       if (result.revision_id !== init.revision) throw Error('生效版已变化，请刷新后重新核算');
@@ -497,7 +497,7 @@
         });
         const location = $('#location')?.value.trim() || '';
         if (issue && init.location && !location) throw Error('请填写发料库位');
-        const body = { revision_id: init.revision, warehouse_id: +warehouse, expected_date: due, items, location };
+        const body = { revision_id: init.revision, warehouse_id: +warehouse, expected_date: due, items, location, work_order_id: init.workId || null };
         if (!issue) {
           const warnings = [];
           body.reviewed_orders = {};

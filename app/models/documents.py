@@ -321,6 +321,8 @@ class ProjectBOMRevision(db.Model):
     __tablename__ = 'project_bom_revision'
     __table_args__ = (db.UniqueConstraint('contract_id', 'number', name='uq_project_bom_number'),)
 
+    work_order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), index=True)
+
     id = db.Column(db.Integer, primary_key=True)
     contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'), nullable=False)
     number = db.Column(db.Integer, nullable=False)

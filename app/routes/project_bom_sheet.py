@@ -10,14 +10,16 @@ from models.documents import ProjectBOMRevision, ProjectBOMSheet
 from models.master_data import Contract, Material, MaterialCategory, Unit
 from services.document_stock_audit import stage_order_audit
 from services.project_bom import (
-    latest_project_bom, project_bom_difference, project_sales_quantities, save_project_bom_revision,
+    _select_work, _work_versions, latest_project_bom, project_bom_difference, project_sales_quantities, save_project_bom_revision,
 )
 from services.project_bom_sheet import PIECE_UNITS, SheetInput, calculate_sheet_totals
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role
 
 
-def _draft_key(contract_id):
+def _draft_key(contract_id, wid=None):
+    if wid:
+        return f'draft:{contract_id}:{current_user.id}:wo:{wid}'
     return f'draft:{contract_id}:{current_user.id}'
 
 
@@ -59,15 +61,20 @@ def _write_sheet(contract_id, sheet, publish):
     contract, locked = _acquire_order_write_lock(Contract, contract_id, 'active')
     if not locked:
         return _reject('合同未启用或正在修改', 409)
-    current = latest_project_bom(contract_id)
-    draft = db.session.get(ProjectBOMSheet, _draft_key(contract_id))
+    try:
+        work = _select_work(contract_id, request.args.get('work_order'))
+    except ValueError as error:
+        return _reject(str(error), 409)
+    wid = work.id if work else None
+    current = latest_project_bom(contract_id, wid)
+    draft = db.session.get(ProjectBOMSheet, _draft_key(contract_id, wid))
     if sheet.revision_id != (current.id if current else None) or sheet.token != (draft.token if draft else ''):
         return _reject('版本或个人草稿已更新，请先导出本页再刷新核对', 409)
     content = sheet.model_dump(include={'rows', 'scope'})
     if not publish:
         content['cursor'] = sheet.cursor.model_dump() if sheet.cursor else None
         if not draft:
-            draft = ProjectBOMSheet(key=_draft_key(contract_id), contract_id=contract_id, owner_id=current_user.id)
+            draft = ProjectBOMSheet(key=_draft_key(contract_id, wid), contract_id=contract_id, owner_id=current_user.id)
             db.session.add(draft)
         draft.token, draft.content, draft.revision_id = uuid4().hex, content, sheet.revision_id
         token = draft.token
@@ -79,10 +86,10 @@ def _write_sheet(contract_id, sheet, publish):
         return _reject(str(error))
     changes = project_bom_difference(current, candidate)
     prior = db.session.get(ProjectBOMSheet, f'version:{current.id}') if current else None
-    if prior and _sheet_content(prior.content) == content and not changes and current.sales_quantities == project_sales_quantities(contract_id):
+    if prior and _sheet_content(prior.content) == content and not changes and current.sales_quantities == project_sales_quantities(contract_id, wid):
         return _reject('内容与当前版本一致')
     revision = save_project_bom_revision(contract, current, candidate, operator_id=current_user.id,
-                                         source_name='工程 BOM 工作台', note=sheet.note.strip())
+                                         source_name='工程 BOM 工作台', note=sheet.note.strip(), work_order_id=wid)
     db.session.add(ProjectBOMSheet(key=f'version:{revision.id}', contract_id=contract_id,
                                    owner_id=current_user.id, revision_id=revision.id, token='', content=content))
     if draft:
@@ -107,20 +114,26 @@ def register_project_sheet_routes(app):
         contract = Contract.query.get_or_404(id)
         if contract.status != 'active':
             return _reject('合同已停用，请在生效总表查看历史版本', 409)
-        revisions = ProjectBOMRevision.query.filter_by(contract_id=id).order_by(ProjectBOMRevision.number).all()
+        try:
+            work = _select_work(id, request.args.get('work_order'))
+        except ValueError as error:
+            return _reject(str(error), 409)
+        wid = work.id if work else None
+        revisions = _work_versions(id, wid).order_by(ProjectBOMRevision.number).all()
         current = revisions[-1] if revisions else None
         sources = {s.revision_id: s for s in ProjectBOMSheet.query.filter_by(contract_id=id, token='').all()}
-        draft = db.session.get(ProjectBOMSheet, _draft_key(id))
+        draft = db.session.get(ProjectBOMSheet, _draft_key(id, wid))
         materials = db.session.query(Material.code, Material.name, Material.spec, Unit.name, MaterialCategory.name
                                      ).join(Unit, Material.unit_id == Unit.id).outerjoin(
             MaterialCategory, Material.category_id == MaterialCategory.id
         ).filter(Material.status == 'active').order_by(Material.code).all()
         data = dict(
-            root=url_for('project_bom_page', id=id), revision=current.id if current else None,
+            root=url_for('project_bom_page', id=id), workId=wid, workNo=work.work_order_no if work else '',
+            revision=current.id if current else None,
             versions=[_version_data(v, sources.get(v.id)) for v in revisions],
             draft=_sheet_content(draft.content) if draft else None, token=draft.token if draft else '',
             stale=bool(draft and draft.revision_id != (current.id if current else None)),
-            salesChanged=bool(current and current.sales_quantities != project_sales_quantities(id)),
+            salesChanged=bool(current and current.sales_quantities != project_sales_quantities(id, wid)),
             units=PIECE_UNITS, materials=[(c, n, s or '', u, cat or '') for c, n, s, u, cat in materials],
             location=location_management_enabled(),
             warehouses=[(w.id, w.name) for w in get_active_warehouses()], today=date.today().isoformat(),

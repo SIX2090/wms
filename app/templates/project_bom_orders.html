@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}选择工单 · {{ contract.contract_no }}{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <h1 class="h4">{{ contract.contract_no }} · {{ contract.project_name }}</h1>
+  <p>选择工单查看用料总表。版本号在合同内顺序编号，每张工单的总表独立生效。各单独立核算领退料，最后一批完工前须领齐本单所有物料。</p>
+  {% if unassigned %}<div class="alert alert-warning">有未标明工单的历史总表，未分摊到下列工单。请先核对原始资料。
+    <a href="{{ url_for('export_project_bom', id=contract.id, version=unassigned.id) }}">下载原表 V{{ unassigned.number }}</a></div>{% endif %}
+  <div class="table-responsive"><table class="table table-hover align-middle">
+    <thead><tr><th>工单号</th><th>成品</th><th>计划量</th><th>发料仓</th><th>状态</th><th>用料总表</th></tr></thead>
+    <tbody>{% for work, revision in choices %}
+    <tr><td><a href="{{ url_for('work_order_detail', id=work.id) }}">{{ work.work_order_no }}</a></td>
+      <td>{{ work.material.code }} · {{ work.material.name }} {{ work.material.spec or '' }}</td>
+      <td>{{ '%g'|format(work.planned_quantity) }}</td><td>{{ work.issue_warehouse.name if work.issue_warehouse else '待选' }}</td>
+      <td>{{ {'draft':'草稿','released':'已下达','in_progress':'生产中','completed':'已完工','closed':'已结案'}.get(work.status,'待核') }}</td>
+      <td><a class="btn btn-outline-primary btn-sm" href="{{ url_for('project_bom_page', id=contract.id, work_order=work.id) }}">{{ '查看总表 V' ~ revision.number if revision else '未建总表' }}</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

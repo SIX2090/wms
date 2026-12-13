@@ -141,7 +141,7 @@ def register_requisition_routes(app):
 
             saved, contract_id = resolve_project_requisition(requisition)
             g.project_requisition_saved = saved
-            g.project_requisition_latest = latest_project_bom(contract_id) if contract_id else None
+            g.project_requisition_latest = latest_project_bom(contract_id, requisition.work_order_id) if contract_id else None
         return _render_requisition_form(requisition)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

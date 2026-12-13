@@ -605,14 +605,14 @@ def register_work_order_routes(app):
             status=wo.status,
         )
         from models.documents import ProjectBOMRevision
-        from services.project_bom_supply import _contract_revision, _project_issue_source
+        from services.project_bom_supply import _contract_revision, _project_issue_source, project_work_order_contract
 
         project = _contract_revision(wo)
         requisitions = ProductionRequisition.query
         if project:
             requisitions = requisitions.outerjoin(
                 ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
-            ).filter(_project_issue_source(project.contract_id))
+            ).filter(_project_issue_source(project.contract_id, wo.id))
         else:
             requisitions = requisitions.filter_by(work_order_id=wo.id)
         linked_requisitions = requisitions.order_by(ProductionRequisition.id.desc()).all()
@@ -698,6 +698,7 @@ def register_work_order_routes(app):
             'work_order_detail.html',
             order=wo,
             project_contract_id=project.contract_id if project else None,
+            bom_contract_id=project_work_order_contract(wo),
             progress=progress,
             material_lines=progress['lines'],
             bom_warning=bom_warning,
@@ -804,7 +805,7 @@ def register_work_order_routes(app):
                 'name': ln.get('material_name', ''),
                 'spec': ln.get('spec', ''),
                 'unit': unit_txt,
-                'per_unit_qty': ln.get('per_unit_qty') if not ln.get('project_version') else '合同总量',
+                'per_unit_qty': ln.get('per_unit_qty') if not ln.get('project_version') else '工单总量',
                 'scrap_pct': f"{(ln.get('scrap_rate', 0) or 0) * 100:.1f}%",
                 'quantity': ln.get('planned_qty', 0),
                 'issued_qty': ln.get('issued_qty', 0),
@@ -1251,7 +1252,7 @@ def register_work_order_routes(app):
             old_data={'status': 'draft'}, new_data={'status': 'released', 'material_rows': len(wo.materials)},
         )
         db.session.commit()
-        note = (f'按合同总 BOM V{project.number} 共用 {len(project.items)} 项用料' if project
+        note = (f'按工单总 BOM V{project.number} 计划 {len(project.items)} 项用料' if project
                 else f'共锁定 {len(wo.materials)} 项用料需求')
         return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已下达，{note}'})
 
@@ -1386,6 +1387,11 @@ def register_work_order_routes(app):
         wo, locked = _acquire_order_write_lock(WorkOrder, id, 'draft')
         if not locked:
             return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
+        from models.documents import ProjectBOMRevision, ProjectBOMSheet
+        if (ProjectBOMRevision.query.filter_by(work_order_id=wo.id).first()
+                or ProjectBOMSheet.query.filter(ProjectBOMSheet.key.like(f'draft:%:wo:{wo.id}')).first()):
+            db.session.rollback()
+            return api_error('工单已有用料总表或个人草稿，不能删除', 409)
         has_linked = _work_order_has_linked_docs(wo.id)
         ok, _, msg = can_transition_work_order(wo.status, 'delete', has_linked_docs=has_linked)
         if not ok:
@@ -1613,11 +1619,11 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error('工单发料仓库不存在或已停用，无法生成领料草稿', 400)
 
-        from services.project_bom import latest_project_bom
+        from services.project_bom_supply import _has_engineering_plan
         from services.project_bom_supply import project_work_order_contract
 
         contract_id = project_work_order_contract(wo)
-        if contract_id and latest_project_bom(contract_id):
+        if _has_engineering_plan(contract_id):
             db.session.rollback()
             return api_error('此工单请从工程 BOM / 缺料页面按最新版生成领料', 409)
 

@@ -13,7 +13,7 @@ from models.documents import (
 from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
 from services.document_stock_audit import stage_order_audit
-from services.project_bom import latest_project_bom
+from services.project_bom import _select_work, _work_versions, latest_project_bom
 from services.project_bom_supply import (
     calculate_project_shortages, project_issue_quantities, project_requested_quantities,
     project_work_order_contract, resolve_project_requisition,
@@ -45,25 +45,28 @@ def _error(message, status=400):
     return jsonify(status='error', msg=message), status
 
 
-def _project_document_context(contract_id, payload):
+def _project_document_context(contract_id, payload, *, purchasing=False):
     from app import _acquire_order_write_lock, validate_inventory_warehouse
 
     contract, locked = _acquire_order_write_lock(Contract, contract_id, 'active')
     if not locked:
         raise ValueError('合同工程未启用或正在修改')
-    revision = latest_project_bom(contract.id)
-    if not revision or revision.id != payload.revision_id:
+    work_order = _select_work(contract.id, payload.work_order_id)
+    revision = latest_project_bom(contract.id, work_order.id if work_order else None)
+    if revision and revision.id != payload.revision_id:
+        raise ValueError('工单与工程 BOM 版本不一致或已更新，请重新核对')
+    if not revision:
         raise ValueError('工程 BOM 已更新，请重新核对')
     warehouse, error = validate_inventory_warehouse(None, payload.warehouse_id)
     if error:
         raise ValueError(error)
-    work_order = db.session.get(WorkOrder, payload.work_order_id) if payload.work_order_id else None
     if payload.work_order_id and (
         work_order is None or project_work_order_contract(work_order) != contract.id
     ):
         raise ValueError('来源工单与当前合同工程不一致')
-    if work_order and work_order.status not in ('released', 'in_progress'):
-        raise ValueError('来源工单未下达或已完工，请从合同总 BOM 办理工程用料')
+    allowed = ('draft', 'released', 'in_progress') if purchasing else ('released', 'in_progress')
+    if work_order and work_order.status not in allowed:
+        raise ValueError('来源工单状态不允许当前操作，领料前请先下达工单')
     if work_order and work_order.issue_warehouse_id != warehouse.id:
         name = work_order.issue_warehouse.name if work_order.issue_warehouse else '未设置'
         raise ValueError(f'工单发料仓为{name}，当前选择{warehouse.name}。请核对工单发料仓。')
@@ -118,7 +121,12 @@ def register_project_bom_operations(app):
         from app import validate_inventory_warehouse
 
         contract = Contract.query.get_or_404(id)
-        revision = latest_project_bom(contract.id)
+        try:
+            work = _select_work(id, request.args.get('work_order'))
+        except ValueError as error:
+            return _error(str(error), 409)
+        wid = work.id if work else None
+        revision = latest_project_bom(contract.id, wid)
         if not revision:
             return _error('请先保存工程 BOM')
         warehouse, error = validate_inventory_warehouse(None, request.args.get('warehouse_id', type=int))
@@ -137,14 +145,15 @@ def register_project_bom_operations(app):
                     row.pop('warning', None)
                     row.pop('review_key', None)
         materials = Material.query.filter(Material.id.in_(balances)).order_by(Material.code).all()
+        versions = _work_versions(id, wid).with_entities(ProjectBOMRevision.id)
         request_query = PurchaseRequest.query.join(PurchaseRequestItem).join(
             ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
-        ).filter(ProjectBOMRevision.contract_id == id)
+        ).filter(ProjectBOMRevision.id.in_(versions))
         purchases = PurchaseOrder.query.join(PurchaseOrderItem).join(
             PurchaseRequestItem, PurchaseRequestItem.id == PurchaseOrderItem.purchase_request_item_id,
         ).join(
             ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
-        ).filter(ProjectBOMRevision.contract_id == id)
+        ).filter(ProjectBOMRevision.id.in_(versions))
         documents = [dict(number=doc.request_no, status=doc.status, url=url_for('purchase_request_detail', id=doc.id))
                      for doc in request_query.order_by(PurchaseRequest.id.desc()).all()]
         documents += [dict(number=doc.order_no, status=doc.status, url=url_for('purchase_order_detail', id=doc.id))
@@ -164,7 +173,7 @@ def register_project_bom_operations(app):
 
         try:
             payload = ProjectDocumentInput.model_validate(request.get_json(silent=True) or {})
-            contract, revision, warehouse, _ = _project_document_context(id, payload)
+            contract, revision, warehouse, _ = _project_document_context(id, payload, purchasing=True)
             balances = calculate_project_shortages(revision, warehouse, payload.expected_date or date.today())
             selected = project_requested_quantities(payload.items, balances, field='requestable')
             _review_orders(balances)
@@ -259,7 +268,15 @@ def register_project_bom_operations(app):
             db.session.rollback()
             return _error('领料单缺少有效的工程 BOM 归属', 409)
         contract = Contract.query.filter_by(id=contract_id).with_for_update().first()
-        latest = latest_project_bom(contract.id) if contract and contract.status == 'active' else None
+        try:
+            work = _select_work(contract_id, requisition.work_order_id)
+        except ValueError as error:
+            db.session.rollback()
+            return _error(str(error), 409)
+        if (work and not requisition.work_order_id) or (saved and saved.work_order_id not in (None, requisition.work_order_id)):
+            db.session.rollback()
+            return _error('领料归属不明或与工单总表不一致，请核对原单', 409)
+        latest = latest_project_bom(contract.id, requisition.work_order_id) if contract and contract.status == 'active' else None
         if not latest or latest.id != payload.revision_id:
             db.session.rollback()
             return _error('工程 BOM 版本已变化，请重新核对', 409)

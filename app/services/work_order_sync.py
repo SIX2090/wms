@@ -44,7 +44,7 @@ def work_order_finished_receipt_remaining(work_order, *, exclude_id=None, includ
 
 
 def work_order_net_materials(work_order_id, *, excluding=None, changing_return=None):
-    """Use posted movements of the contract BOM or the standalone work order. Drafts never qualify."""
+    """Use only this work order’s posted movements. Drafts never qualify."""
     from models import InOrder, InOrderItem, ProductionRequisition, StockTransaction
 
     from models import WorkOrder
@@ -71,37 +71,39 @@ def work_order_net_materials(work_order_id, *, excluding=None, changing_return=N
 
 def _contract_finish_error(revision, *, work=None, quantity=0, exclude_receipt=None,
                            include_pending=False, excluding=None, changing_return=None, returns=None):
-    """One contract pool. Compare remaining quantities per work order, never sum different products."""
+    """Block the last receipt on this work order, independent of sibling work orders."""
     from models import WorkOrder
     from models.master_data import Contract
     from services.project_bom import latest_project_bom
-    from services.project_bom_supply import _contract_net, _legacy_project_work_order_ids
+    from services.project_bom_supply import _contract_net, _revision_work_id
 
     cid = revision.contract_id
     db.session.get(Contract, cid, with_for_update=True)
-    current = latest_project_bom(cid)
-    orders = WorkOrder.query.filter(WorkOrder.id.in_(_legacy_project_work_order_ids(cid))).all()
-    if work is None and not any(row.completed_quantity or row.status == 'completed' for row in orders):
+    wid = _revision_work_id(revision)
+    if not wid or (work and work.id != wid):
+        return '工程领料的工单归属不明，请核对原单'
+    row = db.session.get(WorkOrder, wid, with_for_update=True)
+    if not row:
+        return '来源工单不存在'
+    current = latest_project_bom(cid, wid)
+    if work is None and not (row.completed_quantity or row.status == 'completed'):
         return ''
     net = _contract_net(current, excluding=excluding, changing_return=changing_return)
     for mid, returned in (returns or {}).items():
         net[mid] = round(net.get(mid, 0) - returned, 4)
     if not any(net.get(item.material_id, 0) > _QTY_EPS for item in current.items):
-        return '合同没有实际净领料，禁止完工入库，已有完工时也不能将净领料归零'
-    for row in orders:
-        if row.status == 'closed':
-            continue
-        remaining = work_order_finished_receipt_remaining(
-            row, exclude_id=exclude_receipt, include_pending=include_pending)
-        if remaining > (quantity if work and row.id == work.id else 0) + _QTY_EPS:
-            return ''
+        return '本工单没有实际净领料，禁止完工入库，已有完工时也不能将净领料归零'
+    remaining = work_order_finished_receipt_remaining(
+        row, exclude_id=exclude_receipt, include_pending=include_pending)
+    if remaining > quantity + _QTY_EPS:
+        return ''
     missing = []
     for item in current.items:
         gap = round(item.quantity - net.get(item.material_id, 0), 4)
         if gap > _QTY_EPS:
             missing.append(f'{item.code} {item.name} 缺 {gap:g} {item.unit_name}')
     if missing:
-        return '合同最后一批完工须按总 BOM 逐项领齐，已全部完工也须保持领齐。' + '，'.join(missing)
+        return '本工单最后一批完工须按本单总 BOM 逐项领齐，已全部完工也须保持领齐。' + '，'.join(missing)
     return ''
 
 
@@ -112,6 +114,11 @@ def _finish_material_error(work, quantity, *, exclude_id=None, include_pending=F
     if revision:
         return _contract_finish_error(revision, work=work, quantity=quantity,
                                       exclude_receipt=exclude_id, include_pending=include_pending)
+    from services.project_bom_supply import project_work_order_contract
+    from models.documents import ProjectBOMRevision
+    cid = project_work_order_contract(work)
+    if cid and ProjectBOMRevision.query.filter_by(contract_id=cid).first():
+        return '本工单尚无明确归属的 BOM 总表，请先核对本单用料和领料'
     if not any(qty > _QTY_EPS for qty in work_order_net_materials(work.id).values()):
         return '本工单没有实际净领料，禁止完工入库。请先完成关联领料单'
     return ''
@@ -266,7 +273,7 @@ def sync_work_order_execution_from_db(work_order_id):
             planned_qty=0.0,
             issued_qty=new_issued,
             returned_qty=new_returned,
-            remark='合同总 BOM 领料' if any(
+            remark='工单总 BOM 领料' if any(
                 req.project_bom_revision_id and req.status == 'completed'
                 and any(item.material_id == mid for item in req.items) for req in requisitions
             ) else '计划外超领',

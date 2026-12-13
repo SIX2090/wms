@@ -8,7 +8,7 @@
 {% block content %}
 <div class="container-fluid py-3">
 {% if order.status in ('released', 'in_progress') %}
-<p class="small text-muted">{% if project_contract_id %}按合同总 BOM 发料。合同实际净领料为零时禁止完工，允许分批入库，最后一批前须逐项领齐。{% else %}完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。{% endif %}</p>
+<p class="small text-muted">{% if project_contract_id %}按本工单总 BOM 发料。本工单实际净领料为零时禁止完工，允许分批入库，最后一批前须逐项领齐。{% else %}完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。{% endif %}</p>
 {% endif %}
   <div class="page-header mb-3">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
@@ -31,7 +31,7 @@
       </div>
       <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
         <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
-        {% if project_contract_id %}<a href="{{ url_for('project_bom_page', id=project_contract_id, work_order=order.id) }}" class="btn btn-outline-primary btn-sm">工程 BOM / 缺料</a>{% endif %}
+        {% if bom_contract_id %}<a href="{{ url_for('project_bom_page', id=bom_contract_id, work_order=order.id) }}" class="btn btn-outline-primary btn-sm">工程 BOM / 缺料</a>{% endif %}
         <a href="{{ url_for('work_order_print', id=order.id) }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm"><i class="bi bi-printer"></i> 打印工单</a>
         <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.reload()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
         {% if can_manage_wo %}
@@ -162,7 +162,7 @@
     <div class="card-header d-flex justify-content-between align-items-center">
       {% if not project_contract_id %}<strong>{{ '下达后预计用料预览（按当前 BOM 展开）' if order.status == 'draft' else '工单计划用料明细（下达快照）' }}</strong>{% endif %}
       {% if material_lines and material_lines[0].project_version %}
-      <strong>合同总 BOM V{{ material_lines[0].project_version }} · 同合同共用，请勿跨工单累加</strong>
+      <strong>本工单总 BOM V{{ material_lines[0].project_version }} · 仅统计本工单</strong>
       {% endif %}
       <span>计划 {{ progress.planned_count }} 项，未领齐 {{ progress.missing_count }} 项</span>
       {% if progress.over_issue_count > 0 %}
@@ -193,7 +193,7 @@
             <td>{{ line.material_name }}</td>
             <td>{{ line.spec or '-' }}</td>
             <td>{{ line.unit or '-' }}</td>
-            <td class="text-end">{{ '合同总量' if line.project_version else line.per_unit_qty }}</td>
+            <td class="text-end">{{ '工单总量' if line.project_version else line.per_unit_qty }}</td>
             <td class="text-end">{% if line.project_version %}—{% else %}{{ '%.1f'|format((line.scrap_rate or 0) * 100) }}%{% endif %}</td>
             <td class="text-end fw-semibold">{{ line.planned_qty|quantity }}</td>
             <td class="text-end">{{ line.issued_qty|quantity }}</td>
@@ -219,7 +219,7 @@
     <div class="col-md-6">
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <strong>{{ '合同共用领料单' if project_contract_id else '关联工单领料单' }}</strong>
+          <strong>{{ '本工单工程领料单' if project_contract_id else '关联工单领料单' }}</strong>
           {% if project_contract_id %}<span class="text-muted small">工程退料从原领料单办理</span>{% endif %}
           <span class="text-muted small">共 {{ linked_requisitions|length }} 张</span>
         </div>
@@ -727,7 +727,10 @@ if (editForm) {
       else maybeSyncProgress();
     });
     window.addEventListener('blur', markLeft);
-    window.addEventListener('focus', maybeSyncProgress);
+    // Focus fires before the click that opens a receipt. Let the modal take priority.
+    window.addEventListener('focus', function() {
+      window.setTimeout(maybeSyncProgress, 350);
+    });
   }
 })();
 </script>

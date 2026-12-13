@@ -35,7 +35,7 @@
     {% endif %}
   </form>
   <p class="text-muted small">选定仓库只用于缺料试算。按需料日（未登记备料时取最早计划开工日）、订单交期、合同号分配本仓可用库存，日期未定排后，不锁库存。到货、发货按各自实际仓库显示。点击工程展开来源。</p>
-  {% if warehouse %}<p>{{ groups|length }} 个工程 · {{ groups|selectattr('short')|list|length }} 个缺料 · {{ groups|selectattr('overdue')|list|length }} 个逾期 · {{ groups|rejectattr('version')|list|length }} 个未确认 BOM（不计入已核算缺料）</p>{% endif %}
+  {% if warehouse %}<p>{{ groups|length }} 个工程 · {{ groups|selectattr('short')|list|length }} 个缺料 · {{ groups|selectattr('overdue')|list|length }} 个逾期 · {{ groups|selectattr('missing_bom')|list|length }} 个未确认 BOM（不计入已核算缺料）</p>{% endif %}
   {% for g in groups %}
   {% set c = g.contract %}
   <details id="project-{{ c.id }}" {% if groups|length == 1 %}open{% endif %}>

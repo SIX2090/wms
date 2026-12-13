@@ -15,7 +15,7 @@ from models.master_data import Contract
 from models.documents import ProjectBOMRevision, ProjectBOMSheet
 from services.document_stock_audit import stage_order_audit
 from services.project_bom import (
-    _project_bom_row, latest_project_bom, prepare_project_bom_rows,
+    _bom_works, _project_bom_row, _select_work, _work_versions, latest_project_bom, prepare_project_bom_rows,
     project_bom_difference, project_sales_quantities, save_project_bom_revision,
 )
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
@@ -45,7 +45,7 @@ def _error(message, status=400, **details):
 
 def _candidate(contract_id, current, payload):
     if payload.mode == 'restore':
-        old = ProjectBOMRevision.query.filter_by(id=payload.restore_id, contract_id=contract_id).first()
+        old = _work_versions(contract_id, current.work_order_id if current else None).filter_by(id=payload.restore_id).first() if current else None
         if not old:
             raise ValueError('所选工程 BOM 版本不存在')
         items = [ProjectMaterialInput(code=row.code, quantity=row.quantity, unit=row.unit_name)
@@ -55,7 +55,7 @@ def _candidate(contract_id, current, payload):
     return prepare_project_bom_rows(current, items, replace=payload.mode != 'patch')
 
 
-def _xlsx_rows(file):
+def _xlsx_rows(file, work=None):
     has_extension, message = validate_excel_extension(file.filename)
     if not has_extension:
         raise ValueError(message)
@@ -67,6 +67,7 @@ def _xlsx_rows(file):
         data = workbook.active.values
         header = [str(value or '').strip() for value in next(data, ())]
         code_index = header.index('物料编码')
+        work_index = header.index('工单号') if '工单号' in header else None
         amount_index = header.index('数量') if '数量' in header else header.index('工程用量')
         unit_index = header.index('单位') if '单位' in header else None
 
@@ -76,6 +77,9 @@ def _xlsx_rows(file):
         result = []
         for line, row in enumerate(data, 2):
             if any(value is not None and str(value).strip() for value in row):
+                source = str(_cell(row, work_index) or '').strip()
+                if source and (not work or source != work.work_order_no):
+                    raise ValueError(f'第 {line} 行工单号 {source} 与所选工单不一致，请核对原表')
                 code, unit = _cell(row, code_index), _cell(row, unit_index)
                 result.append(ProjectMaterialInput(
                     excel_row=line, code=str(code if code is not None else ''),
@@ -101,26 +105,27 @@ def register_project_bom_routes(app):
     @login_required
     def project_bom_page(id):
         from app import get_active_warehouses, location_management_enabled
-        from models.documents import WorkOrder
-        from services.project_bom_supply import project_work_order_contract
-
         contract = Contract.query.get_or_404(id)
-        issue_work_order_id = request.args.get('work_order', type=int)
-        work_order = db.session.get(WorkOrder, issue_work_order_id) if issue_work_order_id else None
-        if work_order and project_work_order_contract(work_order) != contract.id:
-            return _error('工单不属于此合同工程', 409)
-        current = latest_project_bom(id)
+        works = _bom_works(id)
+        if len(works) > 1 and 'work_order' not in request.args:
+            return render_template('project_bom_orders.html', contract=contract,
+                                   choices=[(wo, latest_project_bom(id, wo.id)) for wo in works],
+                                   unassigned=latest_project_bom(id))
+        try:
+            work_order = _select_work(id, request.args.get('work_order'))
+        except ValueError as error:
+            return _error(str(error), 409)
+        wid = work_order.id if work_order else None
+        versions = _work_versions(id, wid).order_by(ProjectBOMRevision.number.desc()).all()
+        current = versions[0] if versions else None
         revision_id = request.args.get('version', type=int)
-        selected = (ProjectBOMRevision.query.filter_by(id=revision_id, contract_id=id).first_or_404()
+        selected = (_work_versions(id, wid).filter_by(id=revision_id).first_or_404()
                     if revision_id else current)
-        versions = ProjectBOMRevision.query.filter_by(contract_id=id).order_by(
-            ProjectBOMRevision.number.desc(),
-        ).all()
         return render_template(
             'project_bom.html', contract=contract, current=current, selected=selected,
             has_sources=current and db.session.get(ProjectBOMSheet, f'version:{current.id}') is not None,
             versions=versions, items=[_project_bom_row(row) for row in selected.items] if selected else [],
-            sales_changed=current and current.sales_quantities != project_sales_quantities(id),
+            sales_changed=current and current.sales_quantities != project_sales_quantities(id, wid),
             warehouses=get_active_warehouses(), work_order=work_order,
             location_enabled=location_management_enabled(),
         )
@@ -132,11 +137,17 @@ def register_project_bom_routes(app):
         from pydantic import ValidationError
 
         contract = Contract.query.get_or_404(id)
-        current = latest_project_bom(id)
+        try:
+            work = _select_work(id, request.args.get('work_order'))
+            wid = work.id if work else None
+            current = latest_project_bom(id, wid)
+        except ValueError as error:
+            db.session.rollback()
+            return _error(str(error), 409)
         try:
             if request.files.get('file'):
                 file = request.files['file']
-                rows = _xlsx_rows(file)
+                rows = _xlsx_rows(file, work)
                 payload = ProjectBOMInput(
                     mode='patch' if current else 'replace', revision_id=request.form.get('revision_id') or None,
                     items=rows, source_name=Path(file.filename).name[:250],
@@ -178,7 +189,13 @@ def register_project_bom_routes(app):
         contract, locked = _acquire_order_write_lock(Contract, id, 'active')
         if not locked:
             return _error('合同未启用或当前正在修改，请刷新后重试', 409)
-        current = latest_project_bom(id)
+        try:
+            work = _select_work(id, request.args.get('work_order'))
+            wid = work.id if work else None
+            current = latest_project_bom(id, wid)
+        except ValueError as error:
+            db.session.rollback()
+            return _error(str(error), 409)
         if current and db.session.get(ProjectBOMSheet, f'version:{current.id}'):
             db.session.rollback()
             return _error('本工程已启用多来源明细，请在工程 BOM 工作台修改', 409)
@@ -195,12 +212,12 @@ def register_project_bom_routes(app):
         if not candidate and current is None:
             db.session.rollback()
             return _error('请填写工程用料')
-        if current and not changes and current.sales_quantities == project_sales_quantities(id):
+        if current and not changes and current.sales_quantities == project_sales_quantities(id, wid):
             response = {'status': 'success', 'id': current.id, 'number': current.number, 'msg': '工程 BOM 内容一致'}
         else:
             revision = save_project_bom_revision(
                 contract, current, candidate, operator_id=current_user.id,
-                source_name=payload.source_name, note=payload.note,
+                source_name=payload.source_name, note=payload.note, work_order_id=wid,
             )
             stage_order_audit('update', revision, target_name=contract.contract_no,
                               old={'version': current.number if current else None},
@@ -215,16 +232,33 @@ def register_project_bom_routes(app):
     def export_project_bom(id):
         Contract.query.get_or_404(id)
         version = request.args.get('version', type=int)
-        revision = (ProjectBOMRevision.query.filter_by(id=version, contract_id=id).first_or_404()
-                    if version else latest_project_bom(id))
+        work = None
+        if version and 'work_order' not in request.args:
+            revision = ProjectBOMRevision.query.filter_by(id=version, contract_id=id).first_or_404()
+        else:
+            try:
+                work = _select_work(id, request.args.get('work_order'))
+            except ValueError as error:
+                return _error(str(error), 409)
+            versions = _work_versions(id, work.id if work else None)
+            revision = (versions.filter_by(id=version).first_or_404() if version else
+                        versions.order_by(ProjectBOMRevision.number.desc()).first())
+        if revision and revision.work_order_id:
+            from models.documents import WorkOrder
+            work = db.session.get(WorkOrder, revision.work_order_id)
         book = Workbook()
         sheet = book.active
-        sheet.append(['物料编码', '物料名称', '规格', '单位', '工程用量'])
+        sheet.append(['物料编码', '物料名称', '规格', '单位', '工程用量'] + (['工单号'] if work else []))
+        if work:
+            sheet.column_dimensions['F'].width = 22
         for row in revision.items if revision else ():
             sheet.append([row.code, row.name, row.spec, row.unit_name, row.quantity])
+            if work:
+                sheet.cell(sheet.max_row, 6, work.work_order_no).data_type = 's'
             for cell in sheet[sheet.max_row][:4]:
                 cell.data_type = 's'
         stream = BytesIO()
         book.save(stream)
         stream.seek(0)
-        return send_file(stream, as_attachment=True, download_name=f'工程BOM-{id}.xlsx')
+        suffix = f'-{work.work_order_no}' if work else ''
+        return send_file(stream, as_attachment=True, download_name=f'工程BOM-{id}{suffix}.xlsx')
