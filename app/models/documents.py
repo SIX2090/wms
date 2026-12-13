@@ -46,6 +46,8 @@ __all__ = [
     'SalesOrder',
     'SalesOrderItem',
     'SalesQuotation',
+    'SalesShipment',
+    'ShipmentNote',
     'SubcontractIssue',
     'SubcontractIssueItem',
     'SubcontractItem',
@@ -1419,3 +1421,36 @@ def retain_document_sequences(session, flush_context, instances):
             for number in (*history.deleted, getattr(record, field)):
                 retain_document_number(session.connection(), number, prefixes)
             break
+
+
+class SalesShipment(db.Model):
+    """一趟运输只记一次运费，允许分次发货及合并送货。"""
+    __tablename__ = 'sales_shipment'
+    __table_args__ = (db.UniqueConstraint('carrier', 'waybill', name='uq_shipment_waybill'),)
+    id = db.Column(db.Integer, primary_key=True)
+    request_key = db.Column(db.String(32), nullable=False, unique=True)
+    version = db.Column(db.Integer, nullable=False, default=1)
+    __mapper_args__ = {'version_id_col': version}
+    shipped_on = db.Column(db.Date, nullable=False, index=True)
+    carrier = db.Column(db.String(80), nullable=False)
+    waybill = db.Column(db.String(100))
+    origin = db.Column(db.String(200), nullable=False)
+    freight = db.Column(db.Numeric(12, 2))
+    payment = db.Column(db.String(30), nullable=False)
+    signed = db.Column(db.Boolean, nullable=False)
+    remark = db.Column(db.String(500), nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    operator = db.relationship('User')
+    notes = db.relationship('ShipmentNote', cascade='all, delete-orphan', order_by='ShipmentNote.id')
+
+
+class ShipmentNote(db.Model):
+    """保存发货当时的单号和客户。原单反提交或删除后仍可追溯，不阻断原单操作。"""
+    __tablename__ = 'shipment_note'
+    id = db.Column(db.Integer, primary_key=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey('sales_shipment.id'), nullable=False, index=True)
+    source_id = db.Column(db.Integer, index=True)
+    number = db.Column(db.String(80), nullable=False)
+    customer = db.Column(db.String(100), nullable=False)
+    destination = db.Column(db.String(200), nullable=False)
+    returned_on = db.Column(db.Date)

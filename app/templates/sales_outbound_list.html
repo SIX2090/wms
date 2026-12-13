@@ -104,6 +104,9 @@
                             <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
                             </a>
+                            {% if order.business_type == '销售出库' and order.status == 'completed' and current_user is defined and current_user.role in ['admin', 'warehouse', 'sales'] %}
+                            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_shipment_form', source_id=order.id) }}"><i class="bi bi-truck"></i> 下推发货</a>
+                            {% endif %}
                             {% if order.status == 'pending' and current_user.role in ['admin', 'warehouse'] %}
                             <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-action="complete" data-id="{{ order.id }}" data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}">
                                 <i class="bi bi-check-circle"></i>

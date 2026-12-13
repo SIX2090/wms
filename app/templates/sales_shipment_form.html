@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% block title %}{{ '编辑发货信息' if row else '登记发货' }}{% endblock %}
+{% macro note_line(n) %}
+<tr data-source="{{ n.source_id or '' }}">
+  <td><input class="form-control form-control-sm" name="number" aria-label="送货单号" maxlength="80" value="{{ n.number }}" placeholder="纸质单号（选填）" {% if n.source_id %}readonly{% endif %}></td>
+  <td><input class="form-control form-control-sm" name="customer" aria-label="客户" maxlength="100" value="{{ n.customer }}" required {% if n.source_id %}readonly{% endif %}></td>
+  <td><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required></td>
+  <td><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
+  <td><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
+  <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>
+</tr>
+{% endmacro %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-center mb-3">
+  <h2 class="h4 mb-0">{{ '编辑发货信息' if row else '登记发货' }}</h2>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
+</div>
+<form id="shipmentForm" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
+      data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
+  {% if not row and notes and notes[0].linked %}
+  <div class="alert alert-warning">该送货单已有发货记录。分批发货可继续登记，补运费或签回请<a href="{{ url_for('sales_shipment_list', source_id=notes[0].source_id) }}">编辑原记录</a>。</div>
+  {% endif %}
+  <div class="card mb-3">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+      <strong class="me-auto">送货单与回单</strong>
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="manualNote">添加手工行</button>
+      <button class="btn btn-sm btn-outline-primary" type="button" id="pickNote">选择送货单</button>
+    </div>
+    <div class="table-responsive">
+      <table data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:820px">
+        <thead class="table-light"><tr><th>送货单号</th><th>客户</th><th style="width:30%">终点</th><th>送货单回单</th><th>签回日期</th><th>操作</th></tr></thead>
+        <tbody id="noteRows">
+          {% for n in notes %}{{ note_line(n) }}{% else %}{{ note_line({}) }}{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <template id="manualLine">{{ note_line({}) }}</template>
+    <div class="card-footer text-muted small">一趟车可添加多张送货单，每张分别登记签回。分批发货时，可再次选择同一张送货单。</div>
+  </div>
+  <div class="card mb-3">
+    <div class="card-header"><strong>运输信息</strong></div>
+    <div class="card-body row g-3">
+      <label class="col-sm-6 col-lg-3">发货日期<input class="form-control" name="shipped_on" type="date" required value="{{ row.shipped_on if row else today }}"></label>
+      <label class="col-sm-6 col-lg-3">物流公司 / 承运方式<input name="carrier" class="form-control" required list="carriers" maxlength="80" value="{{ row.carrier if row else '' }}" placeholder="选择或输入">
+        <datalist id="carriers"><option>货拉拉</option><option>跨越速运</option><option>自送</option><option>客户自提</option></datalist>
+      </label>
+      <label class="col-sm-6 col-lg-3">物流单号<input name="waybill" class="form-control" maxlength="100" value="{{ row.waybill or '' if row else '' }}" placeholder="可扫码或粘贴，允许后补"></label>
+      <label class="col-sm-6 col-lg-3">起点<input name="origin" class="form-control" required maxlength="200" value="{{ row.origin if row else (notes[0].origin if notes else '') }}" placeholder="实际发货地址"></label>
+      {% if show_price %}
+      <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="待补" value="{{ row.freight if row and row.freight is not none else '' }}"></label>
+      {% endif %}
+      <label class="col-sm-6 col-lg-3">付款方式<input name="payment" class="form-control" maxlength="30" list="payments" value="{{ row.payment if row else '' }}" placeholder="选择或输入">
+        <datalist id="payments"><option>月结</option><option>现付</option><option>到付</option></datalist>
+      </label>
+      <label class="col-sm-6 col-lg-3">物流签收<select name="signed" class="form-select"><option value="0">未签收</option><option value="1" {% if row and row.signed %}selected{% endif %}>已签收</option></select></label>
+      <label class="col-sm-6 col-lg-3">备注<input class="form-control" name="remark" maxlength="500" value="{{ row.remark if row else '' }}"></label>
+    </div>
+  </div>
+  <div class="d-flex align-items-center gap-3 justify-content-end">
+    <span class="text-danger" id="shipmentError" role="alert"></span>
+    <button class="btn btn-primary" type="submit">保存发货信息</button>
+  </div>
+</form>
+<dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(920px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
+  <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>
+  <form id="sourceSearch" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+    <input type="search" class="form-control w-auto flex-grow-1" name="q" aria-label="搜索送货单" placeholder="送货单号、客户或仓库">
+    <label><input name="unlinked" type="checkbox" class="form-check-input"> 仅未登记</label>
+    <button class="btn btn-sm btn-outline-primary">查询</button>
+  </form>
+  <div class="table-responsive" style="max-height:48vh">
+    <table data-disable-auto-resize="true" class="table text-nowrap table-hover align-middle">
+      <thead class="table-light sticky-top"><tr><th>选择</th><th>送货单号</th><th>日期</th><th>客户</th><th>仓库</th><th>发货登记</th></tr></thead>
+      <tbody id="availableNotes"></tbody>
+    </table>
+  </div>
+  <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
+    <button id="prevNotes" class="btn btn-outline-secondary btn-sm">上一页</button>
+    <span id="noteCount" role="status"></span>
+    <button id="nextNotes" class="btn btn-outline-secondary btn-sm">下一页</button>
+    <button id="addNotes" class="btn btn-primary ms-auto">确认下推</button>
+  </div>
+</dialog>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}"></script>
+{% endblock %}

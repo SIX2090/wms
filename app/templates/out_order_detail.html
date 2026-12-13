@@ -166,6 +166,10 @@
                 </div>
             </div>
             <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
+                {% if order.business_type == '销售出库' and order.status == 'completed' and current_user is defined and current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_shipment_form', source_id=order.id) }}"><i class="bi bi-truck"></i> 下推发货</a>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list', source_id=order.id) }}">查看发货信息</a>
+                {% endif %}
                 {% if can_edit_out %}
                 {% if order.business_type == '销售出库' and order.status == 'completed' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_return_new', shipment_id=order.id) }}">发起销售退货</a>

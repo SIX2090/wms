@@ -254,6 +254,10 @@ def register_sales_routes(app):
 
     register_sales_fulfillment_routes(app)
 
+    from routes.sales_shipment import register_sales_shipment_routes
+
+    register_sales_shipment_routes(app)
+
     @app.route('/workflow/sales-to-delivery')
     @login_required
     def sales_delivery_workflow():

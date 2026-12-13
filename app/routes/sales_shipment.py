@@ -1,0 +1,215 @@
+"""发货登记独立于库存，签收货物和签回纸质送货单分别记录。"""
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+from flask import abort, jsonify, render_template, request, url_for
+from flask_login import current_user, login_required
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.exc import StaleDataError
+
+from db import db
+from models import Customer, OperationLog, OutOrder, SalesShipment, ShipmentNote
+from services.warehouse_identity import resolve_warehouse_text
+from utils import require_role
+
+
+class ShipmentNoteInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    source_id: int | None = Field(None, gt=0, le=2147483647)
+    number: str = Field('', max_length=80)
+    customer: str = Field(min_length=1, max_length=100)
+    destination: str = Field(min_length=1, max_length=200)
+    returned_on: date | None = None
+
+
+class ShipmentInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    id: int | None = Field(None, gt=0, le=2147483647)
+    version: int | None = Field(None, gt=0)
+    key: str = Field(pattern=r'^[0-9a-f]{32}$')
+    shipped_on: date
+    carrier: str = Field(min_length=1, max_length=80)
+    waybill: str = Field('', max_length=100)
+    origin: str = Field(min_length=1, max_length=200)
+    freight: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    payment: str = Field('', max_length=30)
+    signed: bool = False
+    remark: str = Field('', max_length=500)
+    notes: list[ShipmentNoteInput] = Field(min_length=1, max_length=200)
+
+
+def _sources():
+    return OutOrder.query.filter_by(business_type='销售出库', status='completed')
+
+
+def _source_rows(orders):
+    customers = {c.name: c.address for c in Customer.query.filter(
+        Customer.name.in_({o.customer for o in orders})).all()}
+    origins = {}
+    for name in {o.warehouse for o in orders}:
+        warehouse = resolve_warehouse_text(name)
+        origins[name] = (warehouse.location if warehouse else None) or name or ''
+    linked = {n.source_id: n.number for n in ShipmentNote.query.filter(
+        ShipmentNote.source_id.in_([o.id for o in orders])).all()}
+    return [dict(source_id=o.id, number=o.order_no, customer=o.customer or '',
+                 destination=customers.get(o.customer) or '', warehouse=o.warehouse or '',
+                 origin=origins[o.warehouse], day=str(o.date or ''), linked=linked.get(o.id) == o.order_no)
+            for o in orders]
+
+
+def _checked_notes(notes):
+    sources = {o.id: o for o in _sources().filter(
+        OutOrder.id.in_([n.source_id for n in notes if n.source_id])).all()}
+    numbers = set()
+    for note in notes:
+        if note.source_id:
+            order = sources.get(note.source_id)
+            if not order or order.order_no != note.number or (order.customer or '') != note.customer:
+                raise ValueError('送货单状态、单号或客户已变更，请重新选取已完成的销售出库单')
+        if note.number and note.number in numbers:
+            raise ValueError('同一次发货不能重复选择同一张送货单')
+        numbers.add(note.number)
+    return [ShipmentNote(**n.model_dump()) for n in notes]
+
+
+def register_sales_shipment_routes(app):
+    @app.route('/sales/shipments')
+    @login_required
+    @require_role('warehouse', 'sales', 'finance')
+    def sales_shipment_list():
+        from app import price_dimension_enabled
+        q = request.args.get('q', '').strip()
+        receipt = request.args.get('receipt', '')
+        query = SalesShipment.query
+        source_id = request.args.get('source_id', type=int)
+        if 'source_id' in request.args:
+            if not source_id:
+                abort(400)
+            source = _sources().filter_by(id=source_id).first_or_404()
+            query = query.filter(SalesShipment.notes.any(db.and_(
+                ShipmentNote.source_id == source.id, ShipmentNote.number == source.order_no)))
+        if q:
+            query = query.filter(db.or_(
+                SalesShipment.waybill.icontains(q, autoescape=True),
+                SalesShipment.carrier.icontains(q, autoescape=True),
+                SalesShipment.origin.icontains(q, autoescape=True),
+                SalesShipment.notes.any(db.or_(
+                    ShipmentNote.number.icontains(q, autoescape=True),
+                    ShipmentNote.customer.icontains(q, autoescape=True),
+                    ShipmentNote.destination.icontains(q, autoescape=True)))))
+        missing = SalesShipment.notes.any(ShipmentNote.returned_on.is_(None))
+        if receipt in ('pending', 'returned'):
+            query = query.filter(missing if receipt == 'pending' else ~missing)
+        start, end = (request.args.get(k, '') for k in ('start', 'end'))
+        try:
+            if start:
+                query = query.filter(SalesShipment.shipped_on >= date.fromisoformat(start))
+            if end:
+                query = query.filter(SalesShipment.shipped_on <= date.fromisoformat(end))
+        except ValueError:
+            abort(400)
+        page = query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
+            SalesShipment.shipped_on.desc(), SalesShipment.id.desc()).paginate(
+                page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
+        ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
+        live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
+        return render_template('sales_shipments.html', pagination=page, live=live,
+                               show_price=price_dimension_enabled(), can_write=current_user.role != 'finance',
+                               source_number=source.order_no if source_id else '',
+                               filters=dict(q=q, receipt=receipt, start=start, end=end, source_id=source_id))
+
+    @app.route('/sales/shipments/sources')
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_sources():
+        query = _sources()
+        q = request.args.get('q', '').strip()
+        if q:
+            query = query.filter(db.or_(OutOrder.order_no.icontains(q, autoescape=True),
+                                        OutOrder.customer.icontains(q, autoescape=True),
+                                        OutOrder.warehouse.icontains(q, autoescape=True)))
+        if request.args.get('unlinked') == '1':
+            query = query.filter(~ShipmentNote.query.filter(
+                ShipmentNote.source_id == OutOrder.id, ShipmentNote.number == OutOrder.order_no).exists())
+        page = query.order_by(OutOrder.date.desc(), OutOrder.id.desc()).paginate(
+            page=max(1, request.args.get('page', 1, type=int)), per_page=20, error_out=False)
+        return jsonify(status='success', data=_source_rows(page.items), total=page.total,
+                       page=page.page, page_size=page.per_page, total_pages=page.pages)
+
+    @app.route('/sales/shipments/new')
+    @app.route('/sales/shipments/<int:id>')
+    @login_required
+    @require_role('sales', 'warehouse')
+    def sales_shipment_form(id=None):
+        from app import price_dimension_enabled
+        if current_user.role == 'finance':
+            abort(403)
+        row = SalesShipment.query.get_or_404(id) if id is not None else None
+        notes = []
+        if row:
+            notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
+                          destination=n.destination, returned_on=str(n.returned_on or '')) for n in row.notes]
+        elif 'source_id' in request.args:
+            order = _sources().filter_by(id=request.args.get('source_id', type=int)).first()
+            if not order:
+                abort(400, '请选取已完成的销售出库单')
+            notes = _source_rows([order])
+        return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(),
+                               show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
+
+    @app.route('/sales/shipments/save', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_save():
+        from pydantic import ValidationError
+        from app import price_dimension_enabled
+        try:
+            data = ShipmentInput.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请核对发货日期、承运方、起终点、客户、运费和回单信息'), 400
+        if 'freight' in data.model_fields_set and not price_dimension_enabled():
+            return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
+        try:
+            if data.id:
+                row = db.session.get(SalesShipment, data.id)
+                if not row or row.version != data.version or row.request_key != data.key:
+                    return jsonify(status='error', msg='该记录已变更，请刷新后核对'), 409
+                row.version += 1  # 即便只改子表的回单，也校验并递增整单版本
+            else:
+                row = SalesShipment(request_key=data.key)
+                db.session.add(row)
+            row.operator_id = current_user.id
+            row.shipped_on = data.shipped_on
+            row.carrier = data.carrier
+            row.waybill = data.waybill.upper() or None
+            row.origin = data.origin
+            if 'freight' in data.model_fields_set:
+                row.freight = data.freight
+            row.payment = data.payment
+            row.signed = data.signed
+            row.remark = data.remark
+            db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
+            if any(n.returned_on and not data.shipped_on <= n.returned_on <= date.today() for n in data.notes):
+                raise ValueError('签回日期不能早于发货日期或晚于今天')
+            row.notes = _checked_notes(data.notes)
+            action = '修改' if data.id else '新增'
+            db.session.add(OperationLog(user_id=current_user.id, target_type='sales_shipment',
+                target_id=row.id, operation_type=action, ip_address=request.remote_addr,
+                operation_content=f'{action}发货信息 #{row.id}，{len(row.notes)} 张送货单，'
+                                  f'已签回 {sum(bool(n.returned_on) for n in row.notes)} 张'))
+            saved_id = row.id
+            db.session.commit()
+        except ValueError as error:
+            db.session.rollback()
+            return jsonify(status='error', msg=str(error)), 400
+        except (IntegrityError, StaleDataError):
+            db.session.rollback()
+            return jsonify(status='error', msg='重复提交、运单已登记或记录已更新，请回到发货信息核对原记录'), 409
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception('发货登记失败')
+            return jsonify(status='error', msg='发货信息未保存，请稍后重试'), 503
+        return jsonify(status='success', data=dict(id=saved_id, url=url_for('sales_shipment_list')))
