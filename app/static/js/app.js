@@ -750,7 +750,11 @@ window.WmsTabs = (function() {
         try { restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null'); } catch (error) { restored = null; }
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
         if (window.location.pathname === '/' && !savedTabs.length) { open(currentUrl, currentTitle); return; }
-        savedTabs.slice(0, MAX_TABS).forEach(function(tab) { if (tab.url && tab.title) open(tab.url, tab.title); });
+        savedTabs.slice(0, MAX_TABS).forEach(function(tab) {
+            // 工程进度入口暂时隐藏，旧会话也不自动打开该页。
+            if (!tab.url || !tab.title || new URL(tab.url, window.location.origin).pathname === '/contract/progress') return;
+            open(tab.url, tab.title);
+        });
         const currentKey = makeKey(currentUrl);
         if (tabs.has(currentKey)) activate(currentKey); else open(currentUrl, currentTitle);
     }

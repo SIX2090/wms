@@ -313,6 +313,21 @@ def test_excel_missing_row_needs_explicit_confirmation(engineering_case):
     assert {row[0]: row[-1] for row in list(result.active.values)[1:]} == {'RETRY': 4, 'ADDED': 2}
 
 
+@pytest.mark.parametrize('path', ['/', '/?embedded=1', '/contract?embedded=1'])
+def test_hide_project_progress_entries(engineering_case, path):
+    client, _ = engineering_case
+    response = client.get(path)
+    assert response.status_code == 200
+    assert '/contract/progress' not in response.text
+    if path == '/':
+        assert '业务流程' in response.text
+        assert 'href="/in_order/add"' in response.text and 'href="/out_order/add"' in response.text
+    elif path.startswith('/contract'):
+        assert '合同/工程档案' in response.text
+    else:
+        assert '待办工单领料' in response.text
+
+
 def test_register_project_progress(engineering_case):
     client, keys = engineering_case
     cid, _, wid, _ = keys

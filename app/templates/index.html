@@ -500,7 +500,6 @@
             </div>
             {% endif %}
             {% if current_user.role in ('admin','warehouse','production') %}
-            <a class="summary-card" href="/contract/progress"><div class="label">按合同查用料、缺料及到货</div></a>
             <a class="summary-card" href="/requisition?status=pending"><div class="label">待办工单领料</div></a>
             {% endif %}
             {% if current_user.role in ('admin','warehouse') %}

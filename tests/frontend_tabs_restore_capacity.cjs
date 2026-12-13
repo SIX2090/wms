@@ -41,6 +41,19 @@ function run(count){
 }
 const count=Number(process.argv[2]);const result=run(count);assert.equal(result.before,count);assert.equal(result.after,count);assert.equal(result.lost.length,0);console.log(JSON.stringify(result));
 
+function checkHiddenProgressTab() {
+ const storage={};
+ const original=makeRuntime(storage);
+ original.tabs.open(urls[0],'采购申请');
+ original.tabs.open('/contract/progress?warehouse_id=1#detail','工程进度与缺料');
+ original.tabs.open('/out_order/add','领料单');
+ const restored=makeRuntime(storage);
+ restored.tabs.restore();
+ assert.deepEqual(JSON.parse(storage.wms_open_tabs).tabs.map(t=>t.url),[urls[0],'/out_order/add']);
+ assert.equal(restored.nodes.tabFrameWrap.children.length,2);
+}
+checkHiddenProgressTab();
+
 async function checkEditedTabs() {
  const web=makeRuntime({});
  const {tabs,nodes,ctx}=web;
