@@ -105,26 +105,50 @@ def _quantities(doc):
         f'{item.material.code} × {item.quantity:g}' for item in doc.items if item.material)
 
 
+def _purchase_status(value):
+    return {'pending': '待处理', 'draft': '草稿', 'approved': '已审批', 'rejected': '已驳回',
+            'ordered': '已下单', 'confirmed': '已确认', 'partial': '部分到货', 'closed': '已结案',
+            'completed': '已完成', 'cancelled': '已取消'}.get(value, '状态待核')
+
+
 def _procurement(g, role):
     requests = _project_request_lines(g['contract'].id).all()
     for line in requests:
         doc = line.purchase_request
         g['details'].append(('请购', doc.request_no, f'/purchase_request/{doc.id}',
-                             f'{line.material_code} × {line.quantity:g} · 需求 {doc.expected_date or "未定"} · {doc.status}'))
-    if not requests or role not in ('admin', 'warehouse', 'purchase'):
+                             f'{line.material_code} × {line.quantity:g} · 需求 {doc.expected_date or "未定"} · {_purchase_status(doc.status)}'))
+    if not requests or role not in ('admin', 'warehouse', 'purchase', 'production'):
         return
     lines = PurchaseOrderItem.query.filter(PurchaseOrderItem.purchase_request_item_id.in_([r.id for r in requests]))
     for line in lines:
         po = db.session.get(PurchaseOrder, line.purchase_order_id)
         code = db.session.get(Material, line.material_id).code
+        receipts = InOrderItem.query.filter_by(source_purchase_order_item_id=line.id).all()
+        posted = sum(item.quantity for item in receipts if item.in_order.status == 'completed')
+        need = line.purchase_request_item_id
+        due = next(r.purchase_request.expected_date for r in requests if r.id == need)
+        from services.purchase_fulfillment import remaining_confirmed_receipt
+        pending = max(0, line.quantity - posted)
+        confirmed = remaining_confirmed_receipt(line, posted, pending)
+        if pending and po.status not in ('completed', 'closed', 'cancelled'):
+            if not due:
+                g['issues'].add(f'{code} 需料日未定')
+            if confirmed < pending or not line.confirmed_receipt_date:
+                g['issues'].add(f'{code} 有待确认到货数量')
+            if due and line.confirmed_receipt_date and line.confirmed_receipt_date > due and confirmed:
+                g['issues'].add(f'{code} 供应商确认交期晚于需料日')
+        if role == 'production':
+            g['details'].append(('到料', code, '', f'实收 {posted:g} · 待收 {pending:g} · 已确认待收 {confirmed:g} · '
+                                 f'预计 {po.expected_date or "未定"} · 供应商确认 {line.confirmed_receipt_date or "未定"}'))
+            continue
         vendor = po.supplier.name if po.supplier else '供应商待核'
         text = (f'{vendor} · {code} × {line.quantity:g} · 预计 {po.expected_date or "未定"} · '
-                f'确认 {line.confirmed_receipt_date or "未定"} · {po.status}')
+                f'确认 {line.confirmed_receipt_date or "未定"} · {_purchase_status(po.status)}')
         g['details'].append(('采购', po.order_no, f'/purchase_order/{po.id}', text))
-        for item in InOrderItem.query.filter_by(source_purchase_order_item_id=line.id):
+        for item in receipts:
             doc = db.session.get(InOrder, item.in_order_id)
             g['details'].append(('采购入库', doc.order_no, f'/in_order/{doc.id}',
-                                 f'{doc.warehouse} · {code} × {item.quantity:g} · {doc.date} · {doc.status}'))
+                                 f'{doc.warehouse} · {code} × {item.quantity:g} · {doc.date} · {_purchase_status(doc.status)}'))
 
 
 def _materials(g, plan, role):

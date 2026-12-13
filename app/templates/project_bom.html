@@ -191,7 +191,7 @@
         <p class="my-2"><strong>可请购</strong>是尚需采购的数量。剩余需求扣除本仓可用、已请购未转订单和有效在途后，还有缺口才需要请购。</p>
         <p class="mb-2"><strong>可领</strong>是工程还允许领的数量，已扣除净领料量（已领减已退）和草稿占用。实际发料还要看本仓可用库存。</p>
         {% if contract.status == 'active' and current_user.role in ('admin', 'production', 'purchase', 'warehouse') %}
-        <p>勾选物料，在“本次数量”填这次要办的数量。请购不能超过“可请购”，领料不能超过“可领”。生成草稿不会扣库存。</p>
+        <p>按合同总 BOM 发料，同合同各工单共享用料。勾选后可批量填数，未勾选时填全部可办行。允许减少本次数量。请购不能超过“可请购”，领料不能超过“可领”。生成草稿不会扣库存。</p>
         {% endif %}
     </details>
     <div class="d-flex flex-wrap gap-2 align-items-end">
@@ -203,8 +203,10 @@
                 {% endfor %}
             </select>
         </div>
-        <div><label for="projectDue" class="form-label">需料日期</label><input class="form-control" id="projectDue" type="date" value="{{ (work_order.planned_start_date or work_order.planned_end_date or '') if work_order else '' }}"></div>
+        <div><label for="projectDue" class="form-label">需料日期</label><input class="form-control" id="projectDue" type="date" value="{{ (work_order.planned_start_date or '') if work_order else '' }}"></div>
         {% if location_enabled %}<div><label for="projectLocation" class="form-label">发料库位</label><input class="form-control" id="projectLocation" maxlength="50"></div>{% endif %}
+        <button type="button" class="btn btn-outline-secondary" data-fill-project="purchase">按可请购量填入</button>
+        <button type="button" class="btn btn-outline-secondary" data-fill-project="issue">按本仓可领量填入</button>
         <button id="projectCalculate" type="button" class="btn btn-outline-primary">核算缺料</button>
     </div>
     <div class="table-responsive mt-3">

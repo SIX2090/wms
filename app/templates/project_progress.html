@@ -35,17 +35,20 @@
     {% endif %}
   </form>
   <p class="text-muted small">选定仓库只用于缺料试算。按需料日（未登记备料时取最早计划开工日）、订单交期、合同号分配本仓可用库存，日期未定排后，不锁库存。到货、发货按各自实际仓库显示。点击工程展开来源。</p>
-  {% if warehouse %}<p>{{ groups|length }} 个工程 · {{ groups|selectattr('short')|list|length }} 个缺料 · {{ groups|selectattr('overdue')|list|length }} 个逾期</p>{% endif %}
+  {% if warehouse %}<p>{{ groups|length }} 个工程 · {{ groups|selectattr('short')|list|length }} 个缺料 · {{ groups|selectattr('overdue')|list|length }} 个逾期 · {{ groups|rejectattr('version')|list|length }} 个未确认 BOM（不计入已核算缺料）</p>{% endif %}
   {% for g in groups %}
   {% set c = g.contract %}
   <details id="project-{{ c.id }}" {% if groups|length == 1 %}open{% endif %}>
     <summary>
       <strong>{{ c.contract_no }}　{{ c.project_name }}</strong> · {{ g.customers|join('、') or '暂无确认订单' }}
-      <span class="badge text-bg-secondary">{{ '未完成' if g.pending else '订单无待发' }}</span>
+      <span class="badge text-bg-secondary">{{ '待确认订单' if not g.sales else ('未完成' if g.pending else '订单无待发') }}</span>
       {% if g.due %}<span class="{{ 'text-danger' if g.overdue else 'text-muted' }}">最近待办 {{ g.due }}</span>{% endif %}
       <span class="small"> · {{ g.sales|length }} 条销售明细{% if g.version %} · BOM V{{ g.version }}{% endif %}</span>
       {% if g.issues %}<div class="text-danger small">{{ g.issues|join('；') }}</div>{% endif %}
     </summary>
+    {% if current_user.role in ('admin','production','warehouse') %}
+    <a class="btn btn-sm btn-outline-primary my-2" href="/contract/{{ c.id }}/project-bom">{{ '总 BOM · 领料与请购' if g.version else '查看或建立工程 BOM' }}</a>
+    {% endif %}
     <div class="table-responsive">
       <table class="table table-sm align-middle">
         <thead><tr><th>环节</th><th>来源 / 状态</th><th>数量及进度</th></tr></thead>

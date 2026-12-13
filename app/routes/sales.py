@@ -1144,8 +1144,9 @@ def register_sales_routes(app):
             active_bom_by_code,
         )
         from services.document_contracts import document_terms, line_terms
+        from app import get_active_warehouses
         return render_template(
-            'sales_order_detail.html', contract_labels=document_terms(order), line_terms=line_terms,
+            'sales_order_detail.html', wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
             source_quote=source_quote,
             order=order,
             related_sales_out_orders=related_sales_out_orders,
@@ -2680,8 +2681,13 @@ def register_sales_routes(app):
         sheet = workbook.active
         sheet.title = '销售对账'
         show_price = price_dimension_enabled()
-        sheet.append(['销售订单号', '仓库', '订单已发货数量', '出库完成数量', *(['订单已发货金额'] if show_price else []), '对账状态'])
-        workbook.create_sheet('归属说明').append([_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE])
+        # Preserve the six-column priced reconciliation used by existing finance imports.
+        common = ['销售订单号', '仓库', '订单已发货数量', '出库完成数量']
+        notes = workbook.create_sheet('归属说明')
+        notes.append([_RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE])
+        detailed = not show_price or request.args.get('detail') == '1'
+        extra = ['库存流水数量', '数量差异', '流水差异', '客户', '合同编号', '工程名称', '关联出库单号', '待核原因']
+        sheet.append(common + (['订单已发货金额'] if show_price else []) + (extra if detailed else []) + ['对账状态'])
         for row in context['rows']:
             order = row['order']
             warehouse_reason = row['warehouse_reason']
@@ -2695,10 +2701,17 @@ def register_sales_routes(app):
                 status = '不一致'
             if warehouse_reason:
                 status += '：' + warehouse_reason
-            sheet.append([_sanitize_excel_cell(v) for v in [
-                order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty'],
-                *([_reconciliation_excel_amount(order.shipped_amount)] if show_price else []), status
-            ]])
+            summary = [order.order_no, order.warehouse or '', row['shipped_qty'], row['completed_qty']]
+            if show_price:
+                summary.append(_reconciliation_excel_amount(order.shipped_amount))
+            if detailed:
+                summary.extend([
+                    row.get('inventory_qty'), row.get('quantity_diff'), row.get('inventory_diff'),
+                    getattr(getattr(order, 'customer', None), 'name', ''), getattr(order, 'contract_no', ''),
+                    getattr(order, 'project_name', ''), row['outbound_numbers'],
+                    warehouse_reason or ('' if row['ok'] else status)
+                ])
+            sheet.append([_sanitize_excel_cell(v) for v in summary + [status]])
         output = io.BytesIO()
         workbook.save(output)
         output.seek(0)

@@ -351,6 +351,8 @@ def sales_reconciliation_context():
         row_ok = quantity_ok and amount_ok and inventory_ok
         rows.append({
             'order': order,
+            'outbound_numbers': '、'.join(sorted({doc.order_no for doc, _ in matched_pairs
+                                                if not warehouse_reason and getattr(doc, 'order_no', None)})),
             'shipped_qty': round_to_2_decimals(shipped_qty) if shipped_qty is not None else None,
             'completed_qty': round_to_2_decimals(completed_qty) if completed_qty is not None else None,
             'inventory_qty': round_to_2_decimals(inventory_qty) if inventory_qty is not None else None,

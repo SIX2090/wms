@@ -41,6 +41,7 @@
             status.textContent = '请选择领料仓。';
             return;
         }
+        const currentRequest = sequence;
         try {
             const current = sequence;
             const query = new URLSearchParams({warehouse_id: warehouse.value, expected_date: due.value});
@@ -83,9 +84,32 @@
             }
             status.textContent = '工程 BOM 版本 ' + snapshot.version + '，请勾选本次物料并填写数量。';
         } catch (error) {
-            status.textContent = error.message || '核算失败';
+            if (currentRequest === sequence) status.textContent = error.message || '核算失败';
         }
     });
+
+    for (const button of panel.querySelectorAll('[data-fill-project]')) {
+        button.addEventListener('click', () => {
+            if (!snapshot) {
+                status.textContent = '请先核算当前发料仓。';
+                return;
+            }
+            const rows = Array.from(quantities.rows);
+            const checked = rows.filter(row => row.querySelector('input').checked);
+            const items = new Map(snapshot.rows.map(item => [item.material_id, item]));
+            let filled = 0;
+            for (const row of checked.length ? checked : rows) {
+                const item = items.get(Number(row.dataset.id));
+                const qty = button.dataset.fillProject === 'issue'
+                    ? Math.max(0, Math.min(item.stock, item.available_to_issue)) : item.requestable;
+                row.querySelector('input[type=number]').value = qty > 0 ? qty : '';
+                row.querySelector('input[type=checkbox]').checked = qty > 0;
+                if (qty > 0) filled++;
+            }
+            status.textContent = '已填入 ' + filled + ' 行，请核对数量后生成草稿。' +
+                (!due.value ? '需料日期未定，请核对生产安排。' : '');
+        });
+    }
 
     for (const button of panel.querySelectorAll('[data-project-draft]')) {
         button.addEventListener('click', async () => {

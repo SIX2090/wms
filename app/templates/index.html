@@ -476,6 +476,14 @@
                 </div>
             </div>
             {% endif %}
+            {% if current_user.role in ('admin','warehouse','production') %}
+            <a class="summary-card" href="/contract/progress"><div class="label">按合同查用料、缺料及到货</div></a>
+            <a class="summary-card" href="/requisition?status=pending"><div class="label">待办工单领料</div></a>
+            {% endif %}
+            {% if current_user.role in ('admin','warehouse') %}
+            <a class="summary-card" href="/in_order?status=pending&amp;business_type=产品入库"><div class="label">待办产品入库</div></a>
+            <a class="summary-card" href="/sales/outbound_selection"><div class="label">销售选单发货</div></a>
+            {% endif %}
             {% if current_user.role == 'sales' %}
             <a class="summary-card" href="{{ url_for('sales_order_list', status='confirmed', shipment_status='open') }}">
                 <div class="label">待发货销售订单</div>

@@ -458,6 +458,7 @@ async function createSelectedOutbound() {
         navigating = true;
         window.location.href = data.redirect_url;
     } catch (error) {
+        if (error?.message?.includes('仍有待发货数量')) loadSelectable();
         const msg = '生成失败：' + ((error && error.message) || '请求失败，请稍后重试');
         showValidation([msg]);
         document.getElementById('entryStatus').textContent = msg;
@@ -474,6 +475,9 @@ async function createSelectedOutbound() {
 });
 document.getElementById('searchFilter').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') loadSelectable();
+});
+window.addEventListener?.('wms:refresh-selection', function() {
+    if (!createSelectedOutbound.pending && !document.querySelector('.select-row:checked')) loadSelectable();
 });
 window.submitForm = function() { createSelectedOutbound(); };
 loadSelectable();

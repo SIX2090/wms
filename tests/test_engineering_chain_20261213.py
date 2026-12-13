@@ -1,0 +1,177 @@
+"""Contract issue, order ownership and quantity boundaries in a synthetic two-warehouse case."""
+import pytest
+import app as w
+from tests.test_project_equipment_http import _post, _sales_fixture, engineering_case, receipt_case
+
+
+def _case(case, count=1):
+    client, keys = case
+    cid, _, wh, mid = keys
+    sale, lines = _sales_fixture(keys, [2] * count)
+    root = f'/contract/{cid}/project-bom'
+    version = _post(client, root + '/save', {'mode': 'replace', 'items': [
+        {'code': 'RETRY', 'quantity': 6}]}, 'plan')
+    body = dict(revision_id=version['id'], warehouse_id=wh, items=[dict(material_id=mid, quantity=6)])
+    works = _post(client, f'/sales/{sale}/create_work_order', {
+        'issue_warehouse_id': wh, 'receipt_warehouse_id': wh,
+        'items': [dict(sales_order_item_id=i, quantity=2) for i in lines]}, 'orders')['work_orders']
+    ids = [row['id'] for row in works]
+    return client, root, body, ids
+
+
+def _release(client, ids):
+    for wid in ids:
+        _post(client, f'/work_order/{wid}/release', {}, f'release-{wid}')
+
+
+def _reject(client, path, body, key, message):
+    result = client.post(path, json=body, headers={'X-Idempotency-Key': key})
+    assert result.status_code in (400, 409) and message in result.json['msg'], result.json
+
+
+def _stock(keys):
+    with w.app.app_context():
+        mat = w.db.session.get(w.Material, keys[3])
+        from services.warehouse_stock_service import apply_stock_delta
+        ok, error = apply_stock_delta(mat, 6, transaction_type='in', reference_type='opening_stock',
+                                      warehouse=w.db.session.get(w.Warehouse, keys[2]), operator_id=w.User.query.one().id)
+        assert ok, error
+        w.db.session.commit()
+
+
+def test_contract_pool_can_finish_two_work_orders_and_protect_revert(engineering_case):
+    from services.work_order_sync import work_order_net_materials
+
+    client, root, body, ids = _case(engineering_case, 2)
+    _stock(engineering_case[1])
+    _release(client, ids)
+    doc = _post(client, root + '/requisition', body, 'contract')
+    path = f"/requisition/{doc['id']}"
+    _reject(client, f'/work_order/{ids[1]}/create_finished_in', {'quantity': 1}, 'early', '领料')
+    _post(client, path + '/complete', {}, 'post')
+    with w.app.app_context():
+        assert w.db.session.get(w.ProductionRequisition, doc['id']).work_order_id is None
+        assert all(work_order_net_materials(wid)[engineering_case[1][3]] == 6 for wid in ids)
+        assert w.StockTransaction.query.filter_by(reference_type='requisition').count() == 1
+    for wid in ids:
+        receipt = _post(client, f'/work_order/{wid}/create_finished_in', {'quantity': 1}, f'fg-{wid}')
+        _post(client, f"/in_order/{receipt['id']}/complete?force=1", {}, f'receive-{wid}')
+    _reject(client, path + '/revert', {}, 'reverse', '完工')
+    with w.app.app_context():
+        assert w.db.session.get(w.Material, engineering_case[1][3]).stock == 0
+
+
+def test_engineering_save_uses_revision_balance(engineering_case):
+    from services.work_order_sync import check_work_order_requisition_over_issue
+
+    client, root, body, ids = _case(engineering_case)
+    _release(client, ids)
+    doc = _post(client, root + '/requisition', dict(body, work_order_id=ids[0]), 'save')
+    with w.app.app_context():
+        req = w.db.session.get(w.ProductionRequisition, doc['id'])
+        assert check_work_order_requisition_over_issue(req) == (True, False, '')
+        req.items[0].quantity = 7
+        ok, _, error = check_work_order_requisition_over_issue(req)
+        assert not ok and '可办理量' in error
+        w.db.session.rollback()
+
+
+def test_issue_coverage_counts_materials_without_mixing_units():
+    from services.work_order_service import compute_work_order_progress
+
+    lines = [dict(material_id=1, unit_id=1, planned_qty=100, issued_qty=150),
+             dict(material_id=2, unit_id=2, planned_qty=1, issued_qty=0)]
+    result = compute_work_order_progress(1, 0, lines)
+    assert result['kit_rate'] == 50 and result['missing_count'] == 1
+    assert result['over_issue_count'] == 1
+    assert compute_work_order_progress(1, 0, [dict(planned_qty=0, issued_qty=1)])['kit_rate'] is None
+
+
+def test_order_exposes_independent_warehouses(engineering_case):
+    client, keys = engineering_case
+    order, _ = _sales_fixture(keys, [2])
+    page = client.get(f'/sales/{order}').get_data(as_text=True)
+    assert 'woIssueWarehouse' in page and 'woReceiptWarehouse' in page
+
+
+def test_engineering_operating_controls(engineering_case):
+    client, root, body, ids = _case(engineering_case)
+    _release(client, ids)
+    page = client.get(root).get_data(as_text=True)
+    assert '按可请购量填入' in page and '按本仓可领量填入' in page
+
+
+def test_reconciliation_keeps_physical_columns(engineering_case):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    client, keys = engineering_case
+    order, _ = _sales_fixture(keys, [2])
+    result = client.get(f'/sales/reconciliation/export?warehouse_id={keys[2]}')
+    assert result.status_code == 200
+    sheet = load_workbook(BytesIO(result.data)).active
+    assert {'库存流水数量', '数量差异', '流水差异', '关联出库单号'} <= set(next(sheet.values))
+
+
+def test_combined_receipt_traces_each_device(engineering_case):
+    from datetime import date
+    from models.documents import SalesEquipment
+
+    client, keys = engineering_case
+    sale, lines = _sales_fixture(keys, [3])
+    with w.app.app_context():
+        line = w.db.session.get(w.SalesOrderItem, lines[0])
+        wo = w.WorkOrder(work_order_no='WO-PACK', status='completed', planned_quantity=2,
+                         completed_quantity=2, material_id=line.material_id, source_sales_order_id=sale,
+                         source_sales_order_item_id=line.id, issue_warehouse_id=keys[2], receipt_warehouse_id=keys[2])
+        w.db.session.add(wo)
+        w.db.session.flush()
+        doc = w.InOrder(order_no='PI-PACK', date=date.today(), warehouse=line.sales_order.warehouse,
+                        business_type='产品入库', status='completed', source_work_order_id=wo.id)
+        doc.items.append(w.InOrderItem(material_id=line.material_id, quantity=2, price=0, amount=0))
+        w.db.session.add(doc)
+        w.db.session.flush()
+        item_id = doc.items[0].id
+        w.db.session.commit()
+    path = f'/sales/{sale}/equipment'
+    devices = [dict(line_id=lines[0], receipt_item_id=item_id, box_no=f'CAB-{i}') for i in range(3)]
+    _reject(client, path + '/draft', {'devices': devices}, 'excess', '数量')
+    from tests.test_document_edit_conflicts import revision
+    draft = _post(client, path + '/draft', {'devices': devices[:2]}, 'combined')
+    path = f"/out_order/{draft['id']}"
+    result = client.post(path+'/complete?force=1', headers={'X-WMS-Document-Revision': revision(client, path)})
+    assert result.status_code == 200 and result.json['status'] == 'success', result.json
+    with w.app.app_context():
+        assert SalesEquipment.query.filter_by(receipt_item_id=item_id).count() == 2
+        assert w.db.session.get(w.SalesOrderItem, lines[0]).shipped_quantity == 2
+
+
+def test_default_excel_delivery_has_reference():
+    from types import SimpleNamespace
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from routes.out_order import _build_out_order_excel
+
+    doc = SimpleNamespace(order_no='OU-TRACK', business_type='销售出库', items=[])
+    content = _build_out_order_excel(doc, show_price=False)
+    ws = load_workbook(content if hasattr(content, 'read') else BytesIO(content)).active
+    assert 'OU-TRACK' in str(list(ws.values))
+    assert '单价' not in list(ws.values)[2] and '金额' not in list(ws.values)[2]
+
+
+def test_contract_finish_error(engineering_case):
+    client, root, body, ids = _case(engineering_case)
+    _stock(engineering_case[1])
+    _release(client, ids)
+    path = f'/work_order/{ids[0]}/create_finished_in'
+    body['items'][0]['quantity'] = 3
+    for i in range(2):
+        req = _post(client, root + '/requisition', dict(body, work_order_id=ids[0]), f'issue-{i}')
+        _post(client, f"/requisition/{req['id']}/complete", {}, f'complete-{i}')
+        if not i:
+            _reject(client, path, {'quantity': 2}, 'not-ready', '领齐')
+        receipt = _post(client, path, {'quantity': 1}, f'partial-{i}')
+        if not i:
+            _reject(client, path, {'quantity': 1}, 'pending-last', '领齐')
+        _post(client, f"/in_order/{receipt['id']}/complete?force=1", {}, f'posted-{i}')
+    _reject(client, f"/requisition/{req['id']}/revert", {}, 'unissue', '领齐')

@@ -426,6 +426,36 @@
   </div>
   {% endif %}
 
+  <div class="modal fade" id="woPlanModal" tabindex="-1" aria-label="下推生产工单">
+    <div class="modal-dialog"><form class="modal-content" onsubmit="submitWorkPlan(event)">
+      <div class="modal-header"><h5>下推生产工单 · {{ order.order_no }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+      <div class="modal-body">
+        <p>销售发货仓 {{ order.warehouse }} · 客户交期 {{ order.delivery_date or '未定' }}</p>
+        {% for key, title in [('Issue','发料仓'), ('Receipt','成品入库仓')] %}
+        <label class="form-label d-block">{{ title }}
+          <select class="form-select" required id="wo{{ key }}Warehouse">
+            <option value="">请选择{{ title }}</option>
+            {% for wh in wo_warehouses %}
+            <option value="{{ wh.id }}" {% if wo_warehouses|length == 1 or (key == 'Receipt' and wh.id == order.warehouse_id) %}selected{% endif %}>{{ wh.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endfor %}
+        <label>计划开工<input type="date" class="form-control" id="woStart"></label>
+        <label>计划完工<input type="date" class="form-control" id="woEnd" value="{{ order.delivery_date or '' }}"></label>
+        <p class="mt-3">本次排产数量（填 0 暂不安排）</p>
+        {% for line in pushable_wo_lines if line.pushable_quantity > 0 %}
+        <label class="d-block">{{ line.material_code }} · {{ line.material_name }}（{{ line.unit }}）
+          <input class="form-control" data-wo-line="{{ line.sales_order_item_id }}" type="number" min="0" step="0.01" required max="{{ line.pushable_quantity }}" value="{{ line.pushable_quantity }}">
+        </label>
+        {% endfor %}
+        <div class="text-danger" role="alert" id="woPlanError"></div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-secondary" type="button" data-bs-dismiss="modal">取消</button>
+        <button type="submit" class="btn btn-primary">生成工单草稿</button></div>
+    </form></div>
+  </div>
   <div class="modal fade" id="closeSalesOrderModal" tabindex="-1" aria-labelledby="closeSalesOrderModalLabel" aria-hidden="true">
     <div class="modal-dialog">
       <div class="modal-content">
@@ -501,20 +531,34 @@ function createOutbound() {
   return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。');
 }
 function createWorkOrders() {
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('woPlanModal')).show();
+}
+function submitWorkPlan(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const items = Array.from(form.querySelectorAll('[data-wo-line]')).map(input => ({
+    sales_order_item_id: Number(input.dataset.woLine), quantity: Number(input.value)
+  })).filter(row => row.quantity > 0);
+  const error = document.getElementById('woPlanError');
+  if (!items.length) {
+    error.textContent = '本次没有可排数量，请核对工单和发货进度。';
+    return;
+  }
+  const payload = {items, issue_warehouse_id: Number(document.getElementById('woIssueWarehouse').value),
+    receipt_warehouse_id: Number(document.getElementById('woReceiptWarehouse').value),
+    planned_start_date: document.getElementById('woStart').value || null,
+    planned_end_date: document.getElementById('woEnd').value || null};
   return runSalesDetailAction(function() {
-    return showConfirm('按本单剩余可排数量生成生产工单草稿？已发货优先冲抵同一销售行已完工数量。生成后需人工下达并经领料/完工入库流转。', { title: '下推生产工单' }).then(function(confirmed) {
-      if (!confirmed) return;
-      return WMS.api.postRaw('{{ url_for('create_work_order_from_sales', id=order.id) }}', {}).then(function(d) {
-        if (d && d.status === 'success') {
-          showToast(d.msg || '已生成生产工单草稿', 'success');
-          return waitForSalesDetailNavigation(function() {
-            if (d.redirect_url) location.href = d.redirect_url;
-            else location.reload();
-          });
-        }
-        showToast((d && d.msg) || '下推失败', 'danger', 4000);
-      }).catch(function(err) { showToast('下推失败：' + (err.message || '请稍后重试'), 'danger', 4000); });
-    });
+    error.textContent = '';
+    return WMS.api.postRaw('{{ url_for('create_work_order_from_sales', id=order.id) }}', payload).then(function(d) {
+      if (d && d.status === 'success') {
+        return waitForSalesDetailNavigation(function() {
+          if (d.redirect_url) location.href = d.redirect_url;
+          else location.reload();
+        });
+      }
+      error.textContent = d?.msg || '下推失败';
+    }).catch(function(err) { error.textContent = err.message || '下推失败，请稍后重试'; });
   });
 }
 function openCloseSalesOrderModal() {

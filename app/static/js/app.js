@@ -519,6 +519,7 @@ window.WmsTabs = (function() {
 
     function activate(key) {
         if (!tabs.has(key)) return;
+        const returning = activeKey !== key && tabs.get(key).openedBefore;
         activeKey = key;
         tabs.forEach(function(tab, tabKey) {
             const active = tabKey === key;
@@ -528,6 +529,17 @@ window.WmsTabs = (function() {
             tab.frame.classList.toggle('active', active);
         });
         const activeTab = tabs.get(key);
+        activeTab.openedBefore = true;
+        if (returning && !tabIsDirty(activeTab)) {
+            const win = activeTab.frame.contentWindow;
+            const doc = activeTab.frame.contentDocument;
+            const lists = ['/', '/work_order', '/sales', '/purchase_order', '/purchase_request',
+                '/in_order', '/out_order', '/requisition', '/sales/dashboard'];
+            if (doc && doc.readyState === 'complete' && doc.location.pathname === '/sales/outbound_selection')
+                win.dispatchEvent(new win.Event('wms:refresh-selection'));
+            else if (doc && doc.readyState === 'complete' && lists.includes(doc.location.pathname) &&
+                !doc.querySelector('input:checked, .modal.show, [contenteditable=true]')) win.location.reload();
+        }
         updateActiveMenu(activeTab.menuUrl || activeTab.url);
         persistTabs();
     }
