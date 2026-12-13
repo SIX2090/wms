@@ -22,17 +22,30 @@
             if (!form.elements.origin.value) form.elements.origin.value = note.origin;
         }
         rows.append(line);
+        if (window.initFlatpickrDates) window.initFlatpickrDates(line);
+    }
+
+    function removeNote(line) {
+        const picker = field(line, 'returned_on')._flatpickr;
+        if (picker) picker.destroy();
+        line.remove();
     }
 
     byId('manualNote').onclick = () => appendNote();
     rows.addEventListener('click', event => {
-        if (event.target.matches('[data-remove]')) event.target.closest('tr').remove();
+        if (!event.target.matches('[data-remove]')) return;
+        removeNote(event.target.closest('tr'));
     });
     rows.addEventListener('change', event => {
         if (event.target.name !== 'returned') return;
         const date = field(event.target.closest('tr'), 'returned_on');
         date.disabled = !event.target.checked;
-        date.value = date.disabled ? '' : form.dataset.today;
+        const value = date.disabled ? '' : form.dataset.today;
+        const picker = date._flatpickr;
+        if (picker) {
+            (picker.mobileInput || picker.altInput).disabled = date.disabled;
+            picker.setDate(value);
+        } else date.value = value;
     });
 
     function countSelection() {
@@ -94,7 +107,7 @@
     byId('addNotes').onclick = () => {
         for (const line of Array.from(rows.rows)) {
             if (!line.dataset.source && !['number', 'customer', 'destination', 'returned_on'].some(
-                key => field(line, key).value)) line.remove();
+                key => field(line, key).value)) removeNote(line);
         }
         checked.forEach(appendNote);
         picker.close();

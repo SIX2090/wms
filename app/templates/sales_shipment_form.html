@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% set uses_date_picker = true %}
 {% block title %}{{ '编辑发货信息' if row else '登记发货' }}{% endblock %}
 {% macro note_line(n) %}
 <tr data-source="{{ n.source_id or '' }}">
