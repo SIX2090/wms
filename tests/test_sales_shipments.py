@@ -199,3 +199,70 @@ def test_shipment_platform_profiles_are_account_scoped(shipped):
     assert clients('finance').get(URL + '/new').status_code == 403
     redirect = clients('purchase').get(URL + '/new')
     assert redirect.status_code == 302 and redirect.location == '/'
+
+
+def test_sales_shipment_kye(shipped, monkeypatch):
+    from services import kye_api
+    clients, _, _ = shipped
+    warehouse = clients('warehouse')
+    url = URL + '/kye'
+    page = soup(warehouse.get(URL + '/new'))
+    assert page.select_one('#kyeLookup')['data-url'] == url
+    called = []
+    bill = 'KY1234567890123'
+
+    def lookup(number, *, show_price):
+        called.append((number, show_price))
+        return dict(waybill=number, origin='起点', destination='终点')
+
+    monkeypatch.setattr(kye_api, 'query_kye_shipment', lookup)
+    monkeypatch.setattr(kye_api, 'query_kye_receipts', lambda n: dict(files=['https://photo.ky-express.com/a']))
+    from services import runtime_status
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: True)
+    assert warehouse.post(url, json=dict(waybill=bill)).status_code == 503
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: False)
+    for payload in ({}, {'waybill': '坏单号'}, {'waybill': bill, 'customerCode': '123'},
+                    {'waybill': bill, 'action': 'save'}, {'waybill': bill, 'show_price': True}):
+        assert warehouse.post(url, json=payload).status_code == 400
+    for role in ('purchase', 'finance', 'production'):
+        assert clients(role).post(url, json=dict(waybill=bill)).status_code == 403
+    assert not called
+    result = warehouse.post(url, json=dict(waybill='  ' + bill.lower()))
+    assert result.status_code == 200 and result.json['data']['origin'] == '起点'
+    assert 'no-store' in result.headers['Cache-Control']
+    assert called == [(bill, True)]
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert clients('sales').post(url, json=dict(waybill=bill)).status_code == 200
+    assert called[-1] == (bill, False)
+    assert warehouse.post(url, json=dict(waybill=bill, action='receipt')).json['data']['files']
+    with w.app.app_context():
+        from models import SalesShipment
+        assert SalesShipment.query.count() == 0
+
+
+def test_pending_shipment_fee(shipped):
+    clients, _, data = shipped
+    c = clients('warehouse')
+    paid = dict(data, waybill='KY012340', freight='0')
+    assert c.post(URL + '/save', json=paid).status_code == 200
+    pending = dict(data, waybill='KY012341', key=uuid4().hex, freight=None)
+    record = c.post(URL + '/save', json=pending).json['data']
+    path = URL + '?pending_fee=1'
+    page = soup(c.get(path))
+    assert 'KY012341' in page.text and 'KY012340' not in page.text
+    assert page.select_one('[name=pending_fee][checked]')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    hidden = soup(c.get(path))
+    assert not hidden.select_one('[name=pending_fee]')
+    assert 'KY012341' in hidden.text and 'KY012340' in hidden.text
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1')
+        w.db.session.commit()
+    pending.update(id=record['id'], version=1, freight='165.50', signed=True)
+    assert c.post(URL + '/save', json=pending).status_code == 200
+    assert 'KY012341' not in soup(c.get(path)).text
+    assert '165.50' in soup(c.get(URL + '?receipt=pending')).text

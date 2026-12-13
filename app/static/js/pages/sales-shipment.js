@@ -128,6 +128,7 @@
     platforms.onclick = event => {
         const carrier = event.target.dataset.platform;
         if (!names[carrier]) return;
+        cancelLookup();
         if (!window.wmsShipmentBrowser || !window.chrome?.webview) {
             platformTip('请用 Windows「WMS 发货工作台」打开本系统，在发货信息里登录平台选单。普通浏览器可继续手工登记。');
             return;
@@ -148,12 +149,122 @@
         });
     }
 
-    function showOrder(carrier, order) {
+    const lookup = byId('kyeLookup');
+    const receipts = byId('kyeReceipts');
+    const files = byId('kyeFiles');
+    const bill = () => form.elements.waybill.value.trim().toUpperCase();
+    let importedBill = '';
+    let lookupVersion = 0;
+    let receiptVersion = 0;
+    function cancelLookup() {
+        lookupVersion++;
+        lookup.disabled = false;
+    }
+    for (const input of [form.elements.waybill, form.elements.carrier]) {
+        input.addEventListener('input', () => {
+            cancelLookup();
+            platformTip('');
+        });
+    }
+    form.elements.waybill.addEventListener('input', () => {
+        if (importedBill && importedBill !== bill()) {
+            form.elements.freight.value = '';
+            importedBill = '';
+            platformTip('单号已更改，已清除刚才带入的运费，请重新核对。');
+        }
+    });
+    if (form.elements.freight) form.elements.freight.addEventListener('input', () => { importedBill = ''; });
+    lookup.onclick = async () => {
+        const waybill = bill();
+        if (!waybill) {
+            platformTip('请先输入跨越运单号。');
+            form.elements.waybill.focus();
+            return;
+        }
+        const carrier = form.elements.carrier.value.trim();
+        if (carrier && !['跨越', '跨越速运', '跨越物流'].includes(carrier)) {
+            platformTip('当前承运方不是跨越，请先核对物流公司和单号。');
+            return;
+        }
+        pending = null;
+        const version = ++lookupVersion;
+        lookup.disabled = true;
+        platformTip('正在查询跨越运单…');
+        try {
+            const order = await WMS.api.post(lookup.dataset.url, {waybill}, {handlesErrors: true});
+            if (version !== lookupVersion || bill() !== waybill || preview.open) return;
+            platformTip('');
+            showOrder(names.kye, order, true);
+        } catch (err) {
+            if (version === lookupVersion) platformTip(err.message || '跨越查单失败，请稍后重试或手工登记。');
+        } finally {
+            if (version === lookupVersion) lookup.disabled = false;
+        }
+    };
+    form.elements.waybill.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (/^KY\d+$/.test(bill()) || form.elements.carrier.value.includes('跨越')) lookup.click();
+    });
+    preview.addEventListener('close', () => {
+        receiptVersion++;
+        files.replaceChildren();
+        receipts.onclick = null;
+    });
+    function showKyeDetails(order) {
+        const messages = [...order.warnings];
+        if (order.sandbox) messages.unshift('沙盒测试，仅预览，不会填入发货单。');
+        if (order.freight) messages.push('实收费用仅供核对，结算以跨越对账单为准。');
+        byId('kyeNotice').textContent = messages.join(' ');
+        byId('kyeNotice').hidden = !messages.length;
+        byId('kyeTimeline').hidden = !order.tracking.length;
+        byId('kyeTimeline').open = false;
+        byId('kyeEvents').replaceChildren(...order.tracking.map(step => {
+            const li = document.createElement('li');
+            li.textContent = step;
+            return li;
+        }));
+        receipts.disabled = false;
+        receipts.onclick = async () => {
+            const version = ++receiptVersion;
+            receipts.disabled = true;
+            files.textContent = '正在查询回单…';
+            try {
+                const result = await WMS.api.post(lookup.dataset.url,
+                    {waybill: order.waybill, action: 'receipt'}, {handlesErrors: true});
+                if (version !== receiptVersion) return;
+                if (result.waybill !== order.waybill || result.sandbox !== order.sandbox) {
+                    throw new Error('回单与当前查询不符，请重新查单。');
+                }
+                files.replaceChildren();
+                result.files.forEach((url, index) => {
+                    const link = document.createElement('a');
+                    const embedded = url.startsWith('data:image/');
+                    link.href = url;
+                    link.rel = 'noopener noreferrer';
+                    link.target = '_blank';
+                    link.textContent = (embedded ? '下载回单 ' : '打开回单 ') + (index + 1);
+                    if (embedded) link.download = order.waybill + '-' + (index + 1) +
+                        (url.startsWith('data:image/png') ? '.png' : '.jpg');
+                    files.append(link);
+                });
+            } catch (err) {
+                if (version === receiptVersion) files.textContent = err.message || '未查询到回单。';
+            } finally {
+                if (version === receiptVersion) receipts.disabled = false;
+            }
+        };
+    }
+
+    function showOrder(carrier, order, fromApi = false) {
         const previous = form.elements.waybill.value.trim().toUpperCase();
         if (previous && previous !== order.waybill.toUpperCase()) {
             platformTip('所选订单与当前物流单号不同。请核对原单，确认需要更换时先清空物流单号和原运费。');
             return;
         }
+        byId('kyeDetails').hidden = !fromApi;
+        if (fromApi) showKyeDetails(order);
+        byId('applyPlatform').hidden = fromApi && order.sandbox;
         const fields = byId('platformFields');
         fields.replaceChildren();
         byId('platformTitle').textContent = carrier + ' · 核对订单信息';
@@ -200,11 +311,27 @@
         add('waybill', '物流单号', order.waybill, form.elements.waybill);
         add('origin', '起点', order.origin, form.elements.origin);
         add('destination', '终点', order.destination, rows.rows.length === 1 ? field(rows.rows[0], 'destination') : null);
-        if (form.elements.freight) add('freight', '实际运费', order.freight, form.elements.freight);
+        if (form.elements.freight) {
+            const confirm = byId('confirmFreight');
+            const amount = typeof order.freight === 'string' ? order.freight : '';
+            byId('feeConfirmation').hidden = !amount || (fromApi && order.sandbox);
+            confirm.checked = false;
+            confirm.onchange = null;
+            if (amount) {
+                add('freight', fromApi ? '实收费用（元）' : '实际运费', amount, form.elements.freight);
+                const money = items[items.length - 1].check;
+                money.checked = false;
+                money.disabled = true;
+                confirm.onchange = () => { money.checked = confirm.checked; };
+            }
+        }
         if (order.signed === '1') add('signed', '物流签收', order.signed, form.elements.signed);
         byId('applyPlatform').onclick = () => {
+            if (fromApi && (order.sandbox || bill() !== order.waybill)) return;
             for (const item of items) {
-                if (item.check.checked && item.input) item.input.value = item.value;
+                if (!item.check.checked || !item.input) continue;
+                item.input.value = item.value;
+                if (item.input === form.elements.freight) importedBill = order.waybill.toUpperCase();
             }
             preview.close();
             platformTip('请核对物流单号、地址及运费，确认后点击「保存发货信息」。');
@@ -223,6 +350,8 @@
             error.textContent = '请选择送货单或添加手工行';
             return;
         }
+        cancelLookup();
+        pending = null;
         const data = {key: form.dataset.key, id: Number(form.dataset.id) || null,
             version: Number(form.dataset.version) || null, signed: form.elements.signed.value === '1'};
         for (const key of ['shipped_on', 'carrier', 'origin', 'waybill', 'payment', 'remark']) {

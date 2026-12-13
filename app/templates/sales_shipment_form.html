@@ -52,10 +52,16 @@
       <label class="col-sm-6 col-lg-3">物流公司 / 承运方式<input name="carrier" class="form-control" required list="carriers" maxlength="80" value="{{ row.carrier if row else '' }}" placeholder="选择或输入">
         <datalist id="carriers"><option>货拉拉</option><option>跨越速运</option><option>自送</option><option>客户自提</option></datalist>
       </label>
-      <label class="col-sm-6 col-lg-3">物流单号<input name="waybill" class="form-control" maxlength="100" value="{{ row.waybill or '' if row else '' }}" placeholder="可扫码或粘贴，允许后补"></label>
+      <div class="col-sm-6 col-lg-3">
+        <label for="shipmentWaybill">物流单号</label>
+        <div class="input-group">
+          <input id="shipmentWaybill" name="waybill" class="form-control" maxlength="100" value="{{ row.waybill or '' if row else '' }}" placeholder="扫码或粘贴，允许后补">
+          <button class="btn btn-primary" type="button" id="kyeLookup" data-url="{{ url_for('sales_shipment_kye') }}">跨越查单</button>
+        </div>
+      </div>
       <label class="col-sm-6 col-lg-3">起点<input name="origin" class="form-control" required maxlength="200" value="{{ row.origin if row else (notes[0].origin if notes else '') }}" placeholder="实际发货地址"></label>
       {% if show_price %}
-      <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="待补" value="{{ row.freight if row and row.freight is not none else '' }}"></label>
+      <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="订单完成后补录" value="{{ row.freight if row and row.freight is not none else '' }}"></label>
       {% endif %}
       <label class="col-sm-6 col-lg-3">付款方式<input name="payment" class="form-control" maxlength="30" list="payments" value="{{ row.payment if row else '' }}" placeholder="选择或输入">
         <datalist id="payments"><option>月结</option><option>现付</option><option>到付</option></datalist>
@@ -72,6 +78,20 @@
 <dialog id="platformPreview" class="border rounded shadow p-3" style="width:min(720px,96vw);margin:auto">
   <h3 class="h5" id="platformTitle"></h3>
   <p class="small text-secondary">仅填入勾选的字段。请核对原值与平台信息，未识别的内容可稍后手填。物流签收不会改变送货单回单。</p>
+  <div id="kyeDetails" hidden>
+    <div id="kyeNotice" class="alert alert-warning py-2 small" role="status"></div>
+    <details id="kyeTimeline" class="mb-2">
+      <summary>运输轨迹（最新在前）</summary>
+      <ol id="kyeEvents" class="small mt-2 overflow-auto" style="max-height:10rem"></ol>
+    </details>
+    <div class="d-flex gap-2 flex-wrap align-items-center mb-2">
+      <button id="kyeReceipts" class="btn btn-sm btn-outline-primary" type="button">查询跨越回单</button>
+      <span id="kyeFiles" class="d-flex flex-wrap gap-2 small" role="status"></span>
+    </div>
+  </div>
+  {% if show_price %}<label id="feeConfirmation" class="form-check mb-2" hidden>
+    <input class="form-check-input" type="checkbox" id="confirmFreight"> 我已核实平台订单完成，按核对后的金额填入运费
+  </label>{% endif %}
   <label id="destinationChoice" class="mb-2 w-100">终点对应的送货单<select id="destinationRow" class="form-select"></select></label>
   <div class="table-responsive">
     <table class="table align-middle" data-disable-auto-resize="true">

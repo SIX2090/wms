@@ -2,6 +2,7 @@
 import hmac
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 from uuid import uuid4
 
 from flask import abort, jsonify, render_template, request, url_for
@@ -16,6 +17,12 @@ from models import Customer, OperationLog, OutOrder, OutOrderItem, SalesShipment
 from services.document_contracts import line_terms
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
+
+
+class KyeQuery(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
+    action: Literal['lookup', 'receipt'] = 'lookup'
 
 
 class ShipmentNoteInput(BaseModel):
@@ -122,6 +129,10 @@ def register_sales_shipment_routes(app):
                     ShipmentNote.project_name.icontains(q, autoescape=True),
                     ShipmentNote.customer.icontains(q, autoescape=True),
                     ShipmentNote.destination.icontains(q, autoescape=True)))))
+        show_price = price_dimension_enabled()
+        pending_fee = show_price and request.args.get('pending_fee') == '1'
+        if pending_fee:
+            query = query.filter(SalesShipment.freight.is_(None))
         missing = SalesShipment.notes.any(ShipmentNote.returned_on.is_(None))
         if receipt in ('pending', 'returned'):
             query = query.filter(missing if receipt == 'pending' else ~missing)
@@ -139,9 +150,9 @@ def register_sales_shipment_routes(app):
         ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
         return render_template('sales_shipments.html', pagination=page, live=live,
-                               show_price=price_dimension_enabled(), can_write=current_user.role != 'finance',
+                               show_price=show_price, can_write=current_user.role != 'finance',
                                source_number=source.order_no if source_id else '',
-                               filters=dict(q=q, receipt=receipt, start=start, end=end,
+                               filters=dict(q=q, receipt=receipt, start=start, end=end, pending_fee='1' if pending_fee else None,
                                             source_id=source_id, embedded=request.args.get('embedded')))
 
     @app.route('/sales/shipments/sources')
@@ -190,6 +201,33 @@ def register_sales_shipment_routes(app):
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
         return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(), profile=profile,
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
+
+    @app.route('/sales/shipments/kye', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_kye():
+        from app import price_dimension_enabled
+        from pydantic import ValidationError
+        from services import kye_api, runtime_status
+
+        try:
+            query = KyeQuery.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请输入一张跨越运单的完整单号'), 400
+        if runtime_status.external_operations_paused():
+            return jsonify(status='error', msg='当前已暂停外部接口，请手工登记'), 503
+        bill = query.waybill.upper()
+        try:
+            if query.action == 'receipt':
+                result = kye_api.query_kye_receipts(bill)
+            else:
+                result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled())
+        except kye_api.KyeError as exc:
+            app.logger.warning('跨越速运查询失败，操作类型=%s', query.action)
+            return jsonify(status='error', msg=str(exc)), 502
+        response = jsonify(status='success', data=result)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
 
     @app.route('/sales/shipments/save', methods=['POST'])
     @login_required
