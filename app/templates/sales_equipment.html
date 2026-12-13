@@ -34,7 +34,7 @@
     <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
         <label for="equipmentReceipt">完工入库箱号</label>
         <select id="equipmentReceipt" class="form-select w-auto">
-            {% for receipt in receipts %}<option value="{{ receipt.id }}"{% if receipt.preferred %} selected{% endif %}>{{ receipt.order_no }} · {{ receipt.box_no }}</option>{% endfor %}
+            {% for receipt in receipts %}<option value="{{ receipt.id }}"{% if receipt.preferred %} selected{% endif %}>{{ receipt.order_no }} · 行 {{ receipt.id }} · {{ receipt.box_no or '待补箱号' }} · 余 {{ receipt.remaining|quantity }} 台</option>{% endfor %}
         </select>
         <button type="button" class="btn btn-outline-secondary" id="addReceiptEquipment">添加此箱</button>
     </div>

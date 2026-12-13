@@ -39,7 +39,7 @@
             input.dataset.field = field;
             input.setAttribute('aria-label', title);
             input.value = device[field] || '';
-            input.readOnly = !editable || Boolean(device.used) || (field === 'box_no' && Boolean(device.receipt_item_id));
+            input.readOnly = !editable || Boolean(device.used) || (field === 'box_no' && Boolean(device.receipt_item_id && device.box_no));
             row.insertCell().append(input);
         }
         row.insertCell().textContent = '1';
@@ -77,6 +77,16 @@
     }
 
     prepared.forEach(append);
+    const preferred = receipts.filter(r => r.preferred && !r.box_no);
+    if (preferred.length === 1 && !prepared.some(row => row.line_id === preferred[0].line_id)) {
+        const receipt = preferred[0];
+        const line = lines.find(item => item.id === receipt.line_id);
+        const count = Math.min(receipt.remaining, line.quantity - line.shipped);
+        if (Number.isInteger(count) && count > 0 && count <= 200) {
+            for (let i = 0; i < count; i++) append({line_id: receipt.line_id, receipt_item_id: receipt.id});
+            status.textContent = '已带入 ' + receipt.order_no + '，请逐台填箱号，只勾选本次发货设备。';
+        }
+    }
     byId('selectEquipment').addEventListener('change', event => {
         for (const input of rows.querySelectorAll('[type=checkbox]:not(:disabled)')) input.checked = event.target.checked;
     });

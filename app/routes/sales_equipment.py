@@ -67,7 +67,7 @@ def _apply_devices_to_draft(outbound, selected):
                 source_document_no=receipt.in_order.order_no, source_item_id=receipt.id,
                 target_document_type='sales_out', target_document_id=outbound.id,
                 target_document_no=outbound.order_no, target_item_id=row.id, pushed_quantity=1,
-                request_id=request_id, created_by=current_user.id,
+                request_id=f'{request_id}-{device.id}', created_by=current_user.id,
             ))
     db.session.flush()
     db.session.expire(outbound, ['items'])
@@ -99,10 +99,12 @@ def register_sales_equipment_routes(app):
         ).join(WorkOrder, InOrder.source_work_order_id == WorkOrder.id).filter(
             WorkOrder.source_sales_order_item_id.in_(lines), InOrder.status == 'completed',
             InOrder.business_type == '产品入库', InOrder.warehouse == order.warehouse,
-            InOrderItem.material_id == WorkOrder.material_id, InOrderItem.box_no.isnot(None),
+            InOrderItem.material_id == WorkOrder.material_id, InOrderItem.quantity >= 1,
             db.or_(InOrder.customer_id.is_(None), InOrder.customer_id == order.customer_id),
         ).order_by(InOrder.id.desc(), InOrderItem.id).all()
         draft = find_pending_sales_outbound_by_source_line(order)
+        from collections import Counter
+        registered = Counter(device.receipt_item_id for device in prepared)
         preferred_receipt = request.args.get('from_product_receipt', type=int)
         return render_template('sales_equipment.html', order=order, lines=list(lines.values()),
                                draft=draft, prepared=[dict(
@@ -112,12 +114,14 @@ def register_sales_equipment_routes(app):
                                    shipped=bool(device.id in dispatch_rows and dispatch_rows[device.id].out_order.status == 'completed'),
                                    outbound_id=dispatch_rows[device.id].out_order_id if device.id in dispatch_rows else None,
                                ) for device in prepared], receipts=[dict(
-                                   id=item.id, line_id=line_id, box_no=item.box_no, order_no=number,
+                                   id=item.id, line_id=line_id, box_no=item.box_no or '', order_no=number,
+                                   remaining=item.quantity - registered[item.id],
                                    preferred=item.in_order_id == preferred_receipt,
                                ) for item, line_id, number in receipts
-                                  if (item.box_no or '').strip()
-                                  and not any(device.receipt_item_id == item.id and device.id in dispatch_rows
-                                              for device in prepared)])
+                                  if ((not (item.box_no or '').strip() and registered[item.id] < item.quantity)
+                                      or ((item.box_no or '').strip() and not any(
+                                          device.receipt_item_id == item.id and device.id in dispatch_rows
+                                          for device in prepared)))])
 
     @app.route('/sales/<int:id>/equipment/save', methods=['POST'])
     @require_role('warehouse', 'sales')

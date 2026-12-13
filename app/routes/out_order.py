@@ -158,11 +158,15 @@ def _out_order_stock_error(order):
                     or source.material_id != items[link.target_item_id].material_id):
                 return _PUSH_EDIT_MESSAGE
             if equipment_order and link.source_document_type == 'product_in_order':
-                from app import resolve_inventory_warehouse_id
+                from app import WorkOrder, resolve_inventory_warehouse_id
                 target = items[link.target_item_id]
-                if (source.in_order.status != 'completed'
+                original_box = (source.box_no or '').strip()
+                work_id = source.in_order.source_work_order_id
+                work = db.session.get(WorkOrder, work_id) if work_id else None
+                if (source.in_order.status != 'completed' or source.in_order.business_type != '产品入库'
+                        or not work or work.source_sales_order_item_id != target.source_sales_order_item_id
                         or resolve_inventory_warehouse_id(source.in_order.warehouse) != warehouse.id
-                        or (source.box_no or '').strip() != target.box_no):
+                        or not target.box_no or (original_box and original_box != target.box_no)):
                     return '完工入库来源的状态、仓库或箱号已变化，请重新核对逐台出库草稿'
             allocated[link.target_item_id] += link.pushed_quantity
         if any(normalize_stock_quantity(items[item_id].quantity) != normalize_stock_quantity(quantity)
@@ -232,11 +236,13 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
                     ('单价', 10), ('金额', 10), ('合同编号', 12)])
     if business_type == '销售出库':
         columns.append(('工程名称', 18))
+        if not show_price:
+            columns = [col for col in columns if col[0] not in ('单价', '金额')]
     indexes = {name: col for col, (name, _) in enumerate(columns, start=1)}
     last_column = len(columns)
     date_column = indexes['数量']
-    signature_column = indexes['单价']
-    numeric_columns = {indexes[name] for name in ('数量', '单价', '金额')}
+    signature_column = indexes.get('单价', indexes['合同编号'])
+    numeric_columns = {indexes[name] for name in ('数量', '单价', '金额') if name in indexes}
 
     thin = Side(style='thin', color='000000')
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -252,6 +258,9 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_column)
     ws['A1'] = _out_order_title(getattr(order, 'business_type', None))
+    if business_type == '销售出库' and getattr(order, 'order_no', None):
+        ws['A1'] = f"{ws['A1'].value}    单号 {order.order_no}"
+        ws.print_title_rows = '1:3'
     ws['A1'].font = title_font
     ws['A1'].alignment = center
     ws.row_dimensions[1].height = 26
@@ -312,6 +321,8 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             ws.cell(row=row, column=indexes[name], value=_sanitize_excel_cell(value))
         ws.cell(row=row, column=indexes['数量'], value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.##'
         for name, field in (('单价', 'price'), ('金额', 'amount')):
+            if name not in indexes:
+                continue
             value = float(getattr(item, field, None) or 0) if show_price else ''
             ws.cell(row=row, column=indexes[name], value=value).number_format = '0.00'
         for col in range(1, last_column + 1):
