@@ -11,7 +11,8 @@ from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from db import db
-from models import Customer, OperationLog, OutOrder, SalesShipment, ShipmentNote
+from models import Customer, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
+from services.document_contracts import line_terms
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
 
@@ -21,6 +22,8 @@ class ShipmentNoteInput(BaseModel):
     source_id: int | None = Field(None, gt=0, le=2147483647)
     number: str = Field('', max_length=80)
     customer: str = Field(min_length=1, max_length=100)
+    contract_no: str = Field('', max_length=50)
+    project_name: str = Field('', max_length=200)
     destination: str = Field(min_length=1, max_length=200)
     returned_on: date | None = None
 
@@ -45,6 +48,14 @@ def _sources():
     return OutOrder.query.filter_by(business_type='销售出库', status='completed')
 
 
+def _shipment_terms(order):
+    # 按送货单行保留配对顺序。相同合同、工程只显示一次，缺值不借用另一行。
+    pairs = list(dict.fromkeys(line_terms(item, order)[1:] for item in order.items or [None]))
+    if len(pairs) == 1:
+        return pairs[0]
+    return tuple('、'.join(value or '—' for value in column) for column in zip(*pairs))
+
+
 def _source_rows(orders):
     customers = {c.name: c.address for c in Customer.query.filter(
         Customer.name.in_({o.customer for o in orders})).all()}
@@ -54,14 +65,20 @@ def _source_rows(orders):
         origins[name] = (warehouse.location if warehouse else None) or name or ''
     linked = {n.source_id: n.number for n in ShipmentNote.query.filter(
         ShipmentNote.source_id.in_([o.id for o in orders])).all()}
-    return [dict(source_id=o.id, number=o.order_no, customer=o.customer or '',
-                 destination=customers.get(o.customer) or '', warehouse=o.warehouse or '',
-                 origin=origins[o.warehouse], day=str(o.date or ''), linked=linked.get(o.id) == o.order_no)
-            for o in orders]
+    rows = []
+    for o in orders:
+        number, project = _shipment_terms(o)
+        rows.append(dict(source_id=o.id, number=o.order_no, customer=o.customer or '',
+                         contract_no=number, project_name=project,
+                         destination=customers.get(o.customer) or '', warehouse=o.warehouse or '',
+                         origin=origins[o.warehouse], day=str(o.date or ''), linked=linked.get(o.id) == o.order_no))
+    return rows
 
 
-def _checked_notes(notes):
-    sources = {o.id: o for o in _sources().filter(
+def _checked_notes(notes, previous):
+    saved = {(n.source_id, n.number): (n.contract_no, n.project_name) for n in previous
+             if n.source_id and n.contract_no is not None and n.project_name is not None}
+    sources = {o.id: o for o in _sources().options(selectinload(OutOrder.items)).filter(
         OutOrder.id.in_([n.source_id for n in notes if n.source_id])).all()}
     numbers = set()
     for note in notes:
@@ -69,6 +86,8 @@ def _checked_notes(notes):
             order = sources.get(note.source_id)
             if not order or order.order_no != note.number or (order.customer or '') != note.customer:
                 raise ValueError('送货单状态、单号或客户已变更，请重新选取已完成的销售出库单')
+            # 签回时保留发货时的合同、工程，新增来源从原单取值，不信任浏览器传值。
+            note.contract_no, note.project_name = saved.get((note.source_id, note.number)) or _shipment_terms(order)
         if note.number and note.number in numbers:
             raise ValueError('同一次发货不能重复选择同一张送货单')
         numbers.add(note.number)
@@ -98,6 +117,8 @@ def register_sales_shipment_routes(app):
                 SalesShipment.origin.icontains(q, autoescape=True),
                 SalesShipment.notes.any(db.or_(
                     ShipmentNote.number.icontains(q, autoescape=True),
+                    ShipmentNote.contract_no.icontains(q, autoescape=True),
+                    ShipmentNote.project_name.icontains(q, autoescape=True),
                     ShipmentNote.customer.icontains(q, autoescape=True),
                     ShipmentNote.destination.icontains(q, autoescape=True)))))
         missing = SalesShipment.notes.any(ShipmentNote.returned_on.is_(None))
@@ -119,18 +140,24 @@ def register_sales_shipment_routes(app):
         return render_template('sales_shipments.html', pagination=page, live=live,
                                show_price=price_dimension_enabled(), can_write=current_user.role != 'finance',
                                source_number=source.order_no if source_id else '',
-                               filters=dict(q=q, receipt=receipt, start=start, end=end, source_id=source_id))
+                               filters=dict(q=q, receipt=receipt, start=start, end=end,
+                                            source_id=source_id, embedded=request.args.get('embedded')))
 
     @app.route('/sales/shipments/sources')
     @login_required
     @require_role('warehouse', 'sales')
     def sales_shipment_sources():
-        query = _sources()
+        query = _sources().options(selectinload(OutOrder.items))
         q = request.args.get('q', '').strip()
         if q:
-            query = query.filter(db.or_(OutOrder.order_no.icontains(q, autoescape=True),
-                                        OutOrder.customer.icontains(q, autoescape=True),
-                                        OutOrder.warehouse.icontains(q, autoescape=True)))
+            query = query.filter(db.or_(
+                OutOrder.order_no.icontains(q, autoescape=True),
+                OutOrder.customer.icontains(q, autoescape=True),
+                OutOrder.warehouse.icontains(q, autoescape=True),
+                OutOrder.contract_no.icontains(q, autoescape=True),
+                OutOrder.project_name.icontains(q, autoescape=True),
+                OutOrder.items.any(db.or_(OutOrderItem.contract_no.icontains(q, autoescape=True),
+                                          OutOrderItem.project_name.icontains(q, autoescape=True)))))
         if request.args.get('unlinked') == '1':
             query = query.filter(~ShipmentNote.query.filter(
                 ShipmentNote.source_id == OutOrder.id, ShipmentNote.number == OutOrder.order_no).exists())
@@ -151,6 +178,7 @@ def register_sales_shipment_routes(app):
         notes = []
         if row:
             notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
+                          contract_no=n.contract_no or '', project_name=n.project_name or '',
                           destination=n.destination, returned_on=str(n.returned_on or '')) for n in row.notes]
         elif 'source_id' in request.args:
             order = _sources().filter_by(id=request.args.get('source_id', type=int)).first()
@@ -194,7 +222,7 @@ def register_sales_shipment_routes(app):
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
             if any(n.returned_on and not data.shipped_on <= n.returned_on <= date.today() for n in data.notes):
                 raise ValueError('签回日期不能早于发货日期或晚于今天')
-            row.notes = _checked_notes(data.notes)
+            row.notes = _checked_notes(data.notes, row.notes)
             action = '修改' if data.id else '新增'
             db.session.add(OperationLog(user_id=current_user.id, target_type='sales_shipment',
                 target_id=row.id, operation_type=action, ip_address=request.remote_addr,

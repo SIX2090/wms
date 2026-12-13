@@ -114,3 +114,65 @@ def test_sales_shipment_manual_and_visibility(shipped):
     with w.app.app_context():
         from models import SalesShipment
         assert str(w.db.session.get(SalesShipment, saved['id']).freight) == '913.47'
+
+
+def test_shipment_contract_project(shipped):
+    clients, ids, data = shipped
+    c = clients('warehouse')
+    first, second = data['notes']
+    with w.app.app_context():
+        order = w.db.session.get(w.OutOrder, second['source_id'])
+        order.items[0].contract_no = 'HT-02'
+        order.items[0].project_name = '二期工程'
+        w.db.session.commit()
+    rows = c.get(URL + '/sources?q=二期工程').get_json()
+    assert rows['total'] == 1 and rows['data'][0]['contract_no'] == 'HT-02'
+    direct = soup(c.get(URL + '/new?source_id=' + str(first['source_id'])))
+    assert direct.select_one('#noteRows [name=project_name]')['value'] == '行工程'
+    first.update(contract_no='错误合同', project_name='错误工程')
+    data['notes'].append(dict(customer='纸单客户', destination='上海', contract_no='HT-03', project_name='三期工程'))
+    saved = c.post(URL + '/save', json=data).get_json()['data']
+    page = soup(c.get(URL + '?q=HT-03'))
+    assert '错误合同' not in page.text and '错误工程' not in page.text
+    for tr, pair in zip(page.select('tbody tr'), [('LINE-C', '行工程'), ('HT-02', '二期工程'),
+                                                 ('HT-03', '三期工程')], strict=True):
+        assert all(value in tr.text for value in pair)
+    assert 'KY123' in soup(c.get(URL + '?q=二期工程')).text
+    assert 'KY123' not in soup(c.get(URL + '?q=四期工程')).text
+    form = soup(c.get(URL + '/' + str(saved['id'])))
+    assert [n['value'] for n in form.select('#noteRows [name=contract_no]')] == ['LINE-C', 'HT-02', 'HT-03']
+    with w.app.app_context():
+        w.db.session.get(w.OutOrder, first['source_id']).items[0].project_name = '新名称'
+        w.db.session.commit()
+    data.update(id=saved['id'], version=1)
+    first['returned_on'] = data['shipped_on']
+    assert c.post(URL + '/save', json=data).status_code == 200
+    assert '行工程' in soup(c.get(URL)).text
+
+
+def test_shipment_multiple_terms_and_paging(shipped):
+    clients, ids, data = shipped
+    c = clients('sales')
+    data['notes'] = data['notes'][:1]
+    source = data['notes'][0]['source_id']
+    with w.app.app_context():
+        order = w.db.session.get(w.OutOrder, source)
+        order.contract_no, order.project_name = '单头合同', '单头工程'
+        for number, name in [('LINE-C', '行工程'), ('HT-04', '四期工程')]:
+            w.db.session.add(w.OutOrderItem(out_order_id=source, material_id=ids['material'], quantity=1,
+                                            price=1, amount=1, contract_no=number, project_name=name))
+        w.db.session.commit()
+    row = c.get(URL + '/sources?q=HT-04').get_json()['data'][0]
+    assert row['contract_no'] == 'LINE-C、HT-04' and row['project_name'] == '行工程、四期工程'
+    for i in range(31):
+        result = c.post(URL + '/save', json=dict(data, key=uuid4().hex, waybill=f'PAGE-{i}'))
+        assert result.status_code == 200
+    day = data['shipped_on']
+    params = dict(q='四期工程', receipt='pending', start=day, end=day, source_id=str(source), embedded='1')
+    page = soup(c.get(URL, query_string=params))
+    link = page.find('a', string='下一页')['href']
+    from urllib.parse import parse_qsl, urlsplit
+    assert dict(parse_qsl(urlsplit(link).query)) == dict(params, page='2')
+    last = soup(c.get(link))
+    assert len(last.select('tbody tr')) == 1
+    assert 'PAGE-0' in last.text and 'LINE-C、HT-04' in last.text and '行工程、四期工程' in last.text

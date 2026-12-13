@@ -1452,5 +1452,7 @@ class ShipmentNote(db.Model):
     source_id = db.Column(db.Integer, index=True)
     number = db.Column(db.String(80), nullable=False)
     customer = db.Column(db.String(100), nullable=False)
+    contract_no = db.Column(db.Text)
+    project_name = db.Column(db.Text)
     destination = db.Column(db.String(200), nullable=False)
     returned_on = db.Column(db.Date)

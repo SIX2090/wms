@@ -5,6 +5,8 @@
 <tr data-source="{{ n.source_id or '' }}">
   <td><input class="form-control form-control-sm" name="number" aria-label="送货单号" maxlength="80" value="{{ n.number }}" placeholder="纸质单号（选填）" {% if n.source_id %}readonly{% endif %}></td>
   <td><input class="form-control form-control-sm" name="customer" aria-label="客户" maxlength="100" value="{{ n.customer }}" required {% if n.source_id %}readonly{% endif %}></td>
+  <td><input class="form-control form-control-sm" name="contract_no" aria-label="合同编号" maxlength="50" value="{{ n.contract_no }}" {% if n.source_id %}readonly{% endif %}></td>
+  <td><input class="form-control form-control-sm" name="project_name" aria-label="工程名称" maxlength="200" value="{{ n.project_name }}" {% if n.source_id %}readonly{% endif %}></td>
   <td><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required></td>
   <td><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
   <td><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
@@ -28,8 +30,8 @@
       <button class="btn btn-sm btn-outline-primary" type="button" id="pickNote">选择送货单</button>
     </div>
     <div class="table-responsive">
-      <table data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:820px">
-        <thead class="table-light"><tr><th>送货单号</th><th>客户</th><th style="width:30%">终点</th><th>送货单回单</th><th>签回日期</th><th>操作</th></tr></thead>
+      <table data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
+        <thead class="table-light"><tr><th>送货单号</th><th>客户</th><th>合同编号</th><th style="width:18%">工程名称</th><th style="width:20%">终点</th><th>送货单回单</th><th>签回日期</th><th>操作</th></tr></thead>
         <tbody id="noteRows">
           {% for n in notes %}{{ note_line(n) }}{% else %}{{ note_line({}) }}{% endfor %}
         </tbody>
@@ -62,16 +64,16 @@
     <button class="btn btn-primary" type="submit">保存发货信息</button>
   </div>
 </form>
-<dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(920px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
+<dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(1120px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
   <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>
   <form id="sourceSearch" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
-    <input type="search" class="form-control w-auto flex-grow-1" name="q" aria-label="搜索送货单" placeholder="送货单号、客户或仓库">
+    <input type="search" class="form-control w-auto flex-grow-1" name="q" aria-label="搜索送货单" placeholder="送货单号、客户、合同编号、工程名称或仓库">
     <label><input name="unlinked" type="checkbox" class="form-check-input"> 仅未登记</label>
     <button class="btn btn-sm btn-outline-primary">查询</button>
   </form>
   <div class="table-responsive" style="max-height:48vh">
     <table data-disable-auto-resize="true" class="table text-nowrap table-hover align-middle">
-      <thead class="table-light sticky-top"><tr><th>选择</th><th>送货单号</th><th>日期</th><th>客户</th><th>仓库</th><th>发货登记</th></tr></thead>
+      <thead class="table-light sticky-top"><tr><th>选择</th><th>送货单号</th><th>日期</th><th>客户</th><th>合同编号</th><th>工程名称</th><th>仓库</th><th>发货登记</th></tr></thead>
       <tbody id="availableNotes"></tbody>
     </table>
   </div>

@@ -15,7 +15,7 @@
   <form class="card-body d-flex flex-wrap gap-2 align-items-center" method="get">
     {% if request.args.get('embedded') %}<input type="hidden" name="embedded" value="1">{% endif %}
     {% if source_number %}<input type="hidden" name="source_id" value="{{ filters.source_id }}"><span class="badge text-bg-primary">送货单 {{ source_number }}</span>{% endif %}
-    <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm w-auto flex-grow-1" aria-label="查询发货信息" placeholder="送货单号、客户、运单号、物流公司或地址">
+    <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm w-auto flex-grow-1" aria-label="查询发货信息" placeholder="送货单号、客户、合同编号、工程名称、运单号、物流公司或地址">
     <label class="small" for="start">发货日期</label>
     <input type="date" name="start" id="start" value="{{ filters.start }}" class="form-control form-control-sm w-auto">
     至 <input type="date" name="end" value="{{ filters.end }}" aria-label="截至日期" class="form-control form-control-sm w-auto">
@@ -30,10 +30,10 @@
   <div class="table-responsive">
     <table data-disable-auto-resize="true" class="table table-hover align-middle mb-0 text-nowrap">
       <thead class="table-light"><tr>
-        <th>发货日期</th><th>物流公司 / 运单号</th><th>起点</th><th>送货单 / 客户</th><th>终点</th>
+        <th>发货日期</th><th>物流公司 / 运单号</th><th>起点</th><th>送货单 / 客户</th><th>合同编号</th><th>工程名称</th><th>终点</th>
         <th>送货单回单</th><th>物流签收</th>
         {% if show_price %}<th class="text-end">运费（元）</th>{% endif %}
-        <th>付款方式</th><th>备注</th><th>最后经办</th>{% if can_write %}<th>操作</th>{% endif %}
+        <th>付款方式</th><th>备注</th><th>最后经办</th>
       </tr></thead>
       <tbody>
       {% for row in pagination.items %}
@@ -41,7 +41,9 @@
         {% for n in row.notes %}
         <tr>
           {% if loop.first %}
-          <td rowspan="{{ span }}">{{ row.shipped_on }}</td>
+          <td rowspan="{{ span }}">{{ row.shipped_on }}
+            {% if can_write %}<br><a class="btn btn-outline-primary btn-sm mt-1" href="{{ url_for('sales_shipment_form', id=row.id) }}">编辑 / 签回</a>{% endif %}
+          </td>
           <td rowspan="{{ span }}">{{ row.carrier }}<br><strong>{{ row.waybill or '—' }}</strong></td>
           <td rowspan="{{ span }}" class="text-wrap" style="min-width:9rem">{{ row.origin }}</td>
           {% endif %}
@@ -53,6 +55,8 @@
             {% endif %}
             <div class="text-secondary small">{{ n.customer }}</div>
           </td>
+          <td class="text-wrap text-break" style="min-width:7rem">{{ n.contract_no or '—' }}</td>
+          <td class="text-wrap text-break" style="min-width:9rem">{{ n.project_name or '—' }}</td>
           <td class="text-wrap" style="min-width:9rem">{{ n.destination }}</td>
           <td>{% if n.returned_on %}<span class="badge bg-success">已签回</span><br>{{ n.returned_on }}
               {% else %}<span class="badge bg-warning text-dark">未签回</span>{% endif %}</td>
@@ -62,21 +66,20 @@
           <td rowspan="{{ span }}">{{ row.payment or '—' }}</td>
           <td rowspan="{{ span }}" class="text-wrap" style="max-width:16rem">{{ row.remark or '—' }}</td>
           <td rowspan="{{ span }}">{{ row.operator.username if row.operator else '—' }}</td>
-          {% if can_write %}<td rowspan="{{ span }}"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_shipment_form', id=row.id) }}">编辑 / 签回</a></td>{% endif %}
           {% endif %}
         </tr>
         {% endfor %}
       {% else %}
-        <tr><td colspan="{{ 10 + show_price|int + can_write|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
+        <tr><td colspan="{{ 12 + show_price|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
   {% if pagination.pages > 1 %}
   <nav class="card-footer d-flex gap-3 justify-content-center" aria-label="发货信息分页">
-    {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
+    {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
     第 {{ pagination.page }} / {{ pagination.pages }} 页
-    {% if pagination.has_next %}<a href="{{ url_for('sales_shipment_list', page=pagination.next_num, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">下一页</a>{% endif %}
+    {% if pagination.has_next %}<a href="{{ url_for('sales_shipment_list', page=pagination.next_num, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">下一页</a>{% endif %}
   </nav>
   {% endif %}
 </div>

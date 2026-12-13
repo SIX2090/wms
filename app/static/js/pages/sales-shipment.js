@@ -15,7 +15,7 @@
         const line = byId('manualLine').content.firstElementChild.cloneNode(true);
         if (note) {
             line.dataset.source = note.source_id;
-            for (const key of ['number', 'customer', 'destination']) {
+            for (const key of ['number', 'customer', 'contract_no', 'project_name', 'destination']) {
                 field(line, key).value = note[key];
                 field(line, key).readOnly = key !== 'destination';
             }
@@ -80,7 +80,7 @@
                     countSelection();
                 };
                 tr.insertCell().append(box);
-                for (const value of [note.number, note.day, note.customer, note.warehouse,
+                for (const value of [note.number, note.day, note.customer, note.contract_no, note.project_name, note.warehouse,
                     note.linked ? '已登记，可分批' : '未登记']) tr.insertCell().textContent = value;
                 tr.onclick = e => { if (e.target !== box) box.click(); };
             }
@@ -106,7 +106,7 @@
     byId('closePicker').onclick = () => picker.close();
     byId('addNotes').onclick = () => {
         for (const line of Array.from(rows.rows)) {
-            if (!line.dataset.source && !['number', 'customer', 'destination', 'returned_on'].some(
+            if (!line.dataset.source && !['number', 'customer', 'contract_no', 'project_name', 'destination', 'returned_on'].some(
                 key => field(line, key).value)) removeNote(line);
         }
         checked.forEach(appendNote);
@@ -133,6 +133,8 @@
         data.notes = Array.from(rows.rows, line => ({
             source_id: Number(line.dataset.source) || null, number: field(line, 'number').value,
             customer: field(line, 'customer').value, destination: field(line, 'destination').value,
+            contract_no: line.dataset.source ? undefined : field(line, 'contract_no').value,
+            project_name: line.dataset.source ? undefined : field(line, 'project_name').value,
             returned_on: field(line, 'returned_on').value || null
         }));
         save.disabled = true;
