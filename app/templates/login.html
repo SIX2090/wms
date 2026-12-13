@@ -4,12 +4,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WMS · 登录</title>
+    <title>制造业务管理系统 · 登录</title>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='cdn/bootstrap-icons-1.10.0.css') }}" rel="stylesheet">
     <style>
-        .light-stage, .light-head, .light-title { display: none; }
+        .light-stage, .light-head { display: none; }
         :root {
             --login-accent: #ff4d5f;
             --login-accent-dark: #e73348;
@@ -116,28 +116,22 @@
             max-width: 760px;
             padding-top: 7vh;
         }
-        .brand-kicker {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 14px;
-            border-radius: 999px;
-            border: 1px solid rgba(255,255,255,0.32);
-            background: rgba(255,255,255,0.12);
-            backdrop-filter: blur(10px);
-            font-size: 14px;
-            margin-bottom: 24px;
-        }
         .brand-title {
-            font-size: clamp(42px, 5vw, 74px);
+            font-size: clamp(32px, 4vw, 64px);
             line-height: 1.08;
             font-weight: 700;
             letter-spacing: 0;
             margin: 0;
             text-shadow: 0 12px 34px rgba(0,0,0,0.34);
         }
+        .brand-english {
+            margin-top: 8px;
+            font-size: clamp(14px, 1.5vw, 22px);
+            line-height: 1.4;
+            letter-spacing: .025em;
+        }
         .brand-subtitle {
-            margin: 26px 0 0;
+            margin: 20px 0 0;
             display: flex;
             align-items: center;
             gap: 28px;
@@ -171,7 +165,8 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 16px;
+            gap: 8px;
+            flex-wrap: wrap;
             border-bottom: 1px solid #eef2f7;
         }
         .login-logo {
@@ -193,6 +188,7 @@
             box-shadow: 0 8px 20px rgba(255, 77, 95, 0.28);
         }
         .login-mode {
+            white-space: nowrap;
             display: inline-flex;
             align-items: center;
             gap: 6px;
@@ -490,13 +486,8 @@
                 max-width: none;
                 padding: 0 4px;
             }
-            .brand-kicker {
-                margin-bottom: 12px;
-                padding: 6px 10px;
-                font-size: 12px;
-            }
             .brand-title {
-                font-size: 28px;
+                font-size: clamp(22px, 7vw, 28px);
                 line-height: 1.16;
             }
             .brand-subtitle {
@@ -514,11 +505,12 @@
                 padding-right: 18px;
             }
             .login-card-header {
-                padding-top: 18px;
+                padding-top: 14px;
                 padding-bottom: 10px;
             }
             .login-logo {
-                font-size: 18px;
+                gap: 6px;
+                font-size: clamp(15px, 4.6vw, 18px);
             }
             .login-logo-mark {
                 width: 32px;
@@ -569,6 +561,11 @@
                 padding: 0 8px;
             }
         }
+        @media (max-width: 560px) and (max-height: 620px) {
+            .login-page { padding-top: 8px; gap: 10px; }
+            .brand-english { margin-top: 4px; }
+            .brand-subtitle { margin-top: 6px; }
+        }
     </style>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/copyright.css') }}?v={{ static_asset_version('css/copyright.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
     {% include '_button_theme.html' %}
@@ -582,6 +579,11 @@
     <div class="light-stage" aria-hidden="true">
         <video id="light-idle" muted loop playsinline preload="none" data-src="{{ light_asset('idle.mp4') }}"></video>
         <video id="light-intro" playsinline preload="none" data-src="{{ light_asset('intro.mp4') }}"></video>
+        <div class="intro-title">
+            <strong>制造业务管理系统</strong>
+            <span lang="en">Manufacturing Operations System</span>
+            <span>销售 · 采购 · 生产 · 仓储</span>
+        </div>
     </div>
     <header class="light-head">
         <div class="light-brand">
@@ -590,7 +592,10 @@
                 <path fill="url(#brand)" d="M20 1 37 10.5 30 14.6 20 9 10 14.6 3 10.5ZM3 14 9 17.4V26l4 2.3V19.7l5.6 3.3v16L3 30ZM37 14v16l-15.6 9V23l5.6-3.3v8.6l4-2.3v-8.6Z"/>
                 <path d="m20 12.7 6.9 3.8-6.9 4-6.9-4Z" fill="#ff9815"/>
             </svg>
-            <b>WMS</b><span>智能仓储管理系统</span>
+            <div>
+                <b>制造业务管理系统</b>
+                <span lang="en">Manufacturing Operations System</span>
+            </div>
         </div>
         <nav id="light-tools" hidden aria-label="动画控制">
             <button type="button" id="light-sound" aria-label="声音"><i class="bi bi-volume-up"></i></button>
@@ -610,29 +615,16 @@
         </div>
 
         <section class="brand-panel" aria-label="系统介绍">
-            <div class="light-title">
-                <strong>智能仓储管理系统</strong>
-                <span>Warehouse Management System</span>
-                <div>采购管理<i></i>库存管理<i></i>生产管理<i></i>销售管理</div>
-            </div>
-            <div class="brand-kicker">
-                <i class="bi bi-shield-check"></i>
-                采购、库存、入库、出库一体化
-            </div>
-            <h1 class="brand-title">WMS</h1>
-            <div class="brand-subtitle">
-                <span>选单</span>
-                <span>下推</span>
-                <span>联查</span>
-                <span>执行跟踪</span>
-            </div>
+            <h1 class="brand-title">制造业务管理系统</h1>
+            <div class="brand-english" lang="en">Manufacturing Operations System</div>
+            <div class="brand-subtitle">销售 · 采购 · 生产 · 仓储</div>
         </section>
 
         <section class="login-card" aria-label="登录面板">
             <div class="login-card-header">
                 <div class="login-logo">
                     <span class="login-logo-mark"><i class="bi bi-box-seam"></i></span>
-                    <span>WMS</span>
+                    <span>制造业务管理系统</span>
                 </div>
                 <div class="login-mode">
                     <i class="bi bi-shield-fill-check"></i>

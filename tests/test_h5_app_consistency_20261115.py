@@ -55,11 +55,11 @@ def test_mobile_desktop_optout_and_login_brand_are_explicit(http_case):
     profile=client.get('/mobile/me').get_data(as_text=True)
     assert 'href="/?desktop=1" data-mobile-desktop' in profile
     login=http_case[0](role=None).get('/login?next=/mobile').get_data(as_text=True)
-    assert '<title>WMS · 登录</title>' in login
+    assert '<title>制造业务管理系统 · 登录</title>' in login
     assert 'name="next" value="/mobile"' in login
     assert 'js/pages/mobile-entry.js' in login
     desktop=client.get('/?desktop=1').get_data(as_text=True)
-    assert '<title>WMS · 首页</title>' in desktop
+    assert '<title>制造业务管理系统 · 首页</title>' in desktop
     assert '打开仓库工作台' in desktop
     assert 'js/pages/mobile-entry.js' in desktop
 

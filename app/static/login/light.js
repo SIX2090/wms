@@ -84,6 +84,7 @@
         if (playing || !desktop.matches || document.hidden) return;
         showPassword(false);
         if (!intro.src || intro.error) intro.src = intro.dataset.src;
+        intro.classList.remove('show-title');
         intro.currentTime = 0;
         intro.muted = mutedPreference;
         paintSound();
@@ -92,6 +93,8 @@
         document.body.classList.add('light-playing');
         play();
     }
+    // 片尾含旧字标，在粒子汇聚前按媒体时间切到新标题，保留原声和跳过时机。
+    intro.ontimeupdate = () => intro.classList.toggle('show-title', intro.currentTime >= 2.6);
     intro.onended = intro.onerror = finish;
     byId('skip').onclick = finish;
     byId('replay').onclick = start;
