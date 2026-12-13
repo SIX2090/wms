@@ -7778,7 +7778,9 @@ def add_login_log(status, username, user=None, fail_reason=None):
 def unauthorized():
     if wants_json_error_response():
         return jsonify({'status': 'error', 'msg': '未登录或登录已过期'}), 401
-    flash('请先登录后再继续', 'warning')
+    # 首页是正常登录入口，多余的警告会让桌面登录页跳过开场动画。
+    if request.path != '/':
+        flash('请先登录后再继续', 'warning')
     next_target = get_next_target()
     return redirect(url_for('login', next=next_target))
 

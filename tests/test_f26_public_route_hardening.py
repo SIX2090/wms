@@ -88,3 +88,30 @@ def test_qrcode_image_requires_login():
     client = app_module.app.test_client()
     resp = client.get("/api/qrcode/hello")
     assert resp.status_code == 401, "匿名访问二维码生成应被拒（401）"
+
+
+def test_home_redirect_allows_login_intro_without_hiding_errors():
+    """BUG-2026-12-13-005：从域名首次进入和直达登录页一样，不生成阻止开场的提示。"""
+    client = app_module.app.test_client()
+    for path in ("/", "/?desktop=1"):
+        page = client.get(path, follow_redirects=True)
+        assert [r.status_code for r in page.history] == [302]
+        assert page.status_code == 200 and page.request.path == "/login"
+        assert page.request.args["next"] == path
+        html = page.get_data(as_text=True)
+        assert 'id="light-intro"' in html and 'id="loginForm"' in html
+        assert 'class="alert ' not in html
+
+    with client.session_transaction() as session:
+        session["_flashes"] = [("danger", "登录失败")]
+    assert "登录失败" in client.get("/", follow_redirects=True).get_data(as_text=True)
+
+
+def test_login_required_still_warns_for_protected_links_and_denies_json():
+    client = app_module.app.test_client()
+    page = client.get("/inventory_check", follow_redirects=True)
+    assert page.request.path == "/login"
+    assert page.request.args["next"] == "/inventory_check"
+    assert "请先登录后再继续" in page.get_data(as_text=True)
+    denied = client.get("/", headers={"Accept": "application/json"})
+    assert denied.status_code == 401 and denied.is_json
