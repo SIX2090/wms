@@ -76,7 +76,7 @@
             </label>
             <label class="d-flex align-items-center gap-2 border rounded py-2 px-3" for="bomFileMode">
                 <input type="radio" class="form-check-input mt-0" name="bomMode" id="bomFileMode" autocomplete="off">
-                {{ '用 Excel 替换整表' if current else '上传完整 Excel' }}
+                {{ '用 Excel 更新清单' if current else '上传完整 Excel' }}
             </label>
         </div>
         <div id="bomManualHelp">
@@ -107,12 +107,12 @@
             </div>
         </div>
         <div id="bomFilePanel" hidden>
-            <p class="mb-2">{{ '先导出此版 Excel，修改后上传完整清单。' if current else '先下载右上角的空白模板，保留表头，从第 2 行开始填写。' }}请使用 .xlsx 文件。</p>
+            <p class="mb-2">{{ '可只上传有变动的行。' if current else '先下载右上角的空白模板，保留表头，从第 2 行开始填写。' }}请使用 .xlsx 文件。</p>
             <p>填写“物料编码”“单位”“工程用量”三列，名称和规格由系统按编码匹配。相同编码请合并，用量大于 0，最多两位小数。</p>
-            {% if current %}<p class="alert alert-warning"><strong>确认后将替换整张清单。</strong> 文件里缺少的原物料会被移除。只改几行时，请选“手工输入”或“从 Excel 粘贴物料”。</p>{% endif %}
-            <label for="bomFile" class="form-label">选择完整用料清单</label>
+            {% if current %}<p class="alert alert-warning"><strong>文件缺行默认保留。</strong> 只更新文件中列出的物料。需要删除时，请在手工输入中移除并核对。</p>{% endif %}
+            <label for="bomFile" class="form-label">选择用料清单</label>
             <input id="bomFile" class="form-control" type="file" accept=".xlsx">
-            <button type="button" class="btn btn-primary mt-2" id="bomImport">预览整表变更</button>
+            <button type="button" class="btn btn-primary mt-2" id="bomImport">预览清单变更</button>
         </div>
         <div class="mt-2">核对物料和数量后，点击“{{ '确认保存新版' if current else '确认建立首版' }}”才生效。</div>
     </section>

@@ -27,6 +27,7 @@ class ProjectMaterialInput(BaseModel):
     unit: str = Field(default='', max_length=50)
     quantity: str | int | float | None = None
     remove: bool = False
+    excel_row: PositiveInt | None = Field(default=None, exclude=True)
 
 
 class ProjectBOMInput(BaseModel):
@@ -73,11 +74,11 @@ def _xlsx_rows(file):
             return row[index] if index is not None and index < len(row) else None
 
         result = []
-        for row in data:
+        for line, row in enumerate(data, 2):
             if any(value is not None and str(value).strip() for value in row):
                 code, unit = _cell(row, code_index), _cell(row, unit_index)
                 result.append(ProjectMaterialInput(
-                    code=str(code if code is not None else ''),
+                    excel_row=line, code=str(code if code is not None else ''),
                     quantity=_cell(row, amount_index), unit=str(unit or ''),
                 ))
         if not result:
@@ -137,7 +138,7 @@ def register_project_bom_routes(app):
                 file = request.files['file']
                 rows = _xlsx_rows(file)
                 payload = ProjectBOMInput(
-                    mode='replace', revision_id=request.form.get('revision_id') or None,
+                    mode='patch' if current else 'replace', revision_id=request.form.get('revision_id') or None,
                     items=rows, source_name=Path(file.filename).name[:250],
                 )
             else:
@@ -147,10 +148,18 @@ def register_project_bom_routes(app):
             return _error(str(error))
         except (OSError, KeyError, TypeError, BadZipFile, InvalidFileException):
             return _error('无法读取工程 BOM 文件')
+        changes = project_bom_difference(current, candidate)
+        missing, unchanged = [], []
+        if current and request.files.get('file'):
+            submitted = {row.code.strip() for row in rows}
+            changed = {row['code'] for row in changes}
+            for row in candidate.values():
+                if row['code'] not in changed:
+                    (unchanged if row['code'] in submitted else missing).append(row)
         return jsonify(
             status='success', revision_id=current.id if current else None,
             stale=payload.revision_id != (current.id if current else None),
-            changes=project_bom_difference(current, candidate),
+            changes=changes, missing=missing, unchanged=unchanged,
             payload=payload.model_dump(mode='json'),
         )
 

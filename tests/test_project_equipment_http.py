@@ -72,7 +72,7 @@ def test_project_bom_guidance_and_version_visibility(engineering_case):
     _post(client, root + '/save', {'mode': 'patch', 'revision_id': first['id'],
                                    'items': [{'code': 'RETRY', 'quantity': 35}]}, 'update-total')
     current = client.get(root).get_data(as_text=True)
-    assert '文件里缺少的原物料会被移除' in current and '确认保存新版' in current
+    assert '文件缺行默认保留' in current and '文件里缺少的原物料会被移除' not in current and '确认保存新版' in current
     shortage = client.get(root + f'/shortage?warehouse_id={warehouse_id}').get_json()['rows'][0]
     assert (shortage['code'], shortage['name'], shortage['spec']) == ('RETRY', '重试物料', '3P 32A')
     assert '未保存的修改不计入' in current and '生成工程领料草稿' in current
@@ -263,3 +263,33 @@ def test_finished_product_receipts_never_exceed_work_order(engineering_case):
     assert client.post(f"/in_order/{final['id']}/complete", json={'force': True}).status_code == 200
     with w.app.app_context():
         assert w.db.session.get(w.WorkOrder, work_id).completed_quantity == 10
+
+
+def test_excel_missing_row_needs_explicit_confirmation(engineering_case):
+    client, (key, *_) = engineering_case
+    root = f'/contract/{key}/project-bom'
+    first = _post(client, root + '/save', dict(mode='replace', items=[dict(code='RETRY', quantity=4)]), 'v1')
+    with w.app.app_context():
+        raw = w.Material.query.filter_by(code='RETRY').one()
+        w.db.session.add(w.Material(code='ADDED', name='新料', unit_id=raw.unit_id, status='active'))
+        w.db.session.commit()
+    book = load_workbook(BytesIO(client.get(root + '/export').data))
+    sheet = book.active
+    sheet.delete_rows(2)
+    sheet.append(['ADDED', None, None, '工程测试件', 2])
+
+    def preview():
+        buf = BytesIO()
+        book.save(buf)
+        buf.seek(0)
+        return client.post(root + '/preview', data={'file': (buf, '变化.xlsx'), 'revision_id': str(first['id'])}).json
+
+    result = preview()
+    assert [x['code'] for x in result['changes']] == ['ADDED']
+    assert result['missing'][0]['code'] == 'RETRY' and result['payload']['mode'] == 'patch'
+    sheet.append([None])
+    sheet.append(['UNKNOWN', None, None, None, 1])
+    assert '第 4 行' in preview()['msg']
+    _post(client, root + '/save', result['payload'], 'v2')
+    result = load_workbook(BytesIO(client.get(root + '/export').data))
+    assert {row[0]: row[-1] for row in list(result.active.values)[1:]} == {'RETRY': 4, 'ADDED': 2}

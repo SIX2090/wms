@@ -233,7 +233,7 @@
             if (number !== previewNumber) return;
             if (result.status !== 'success') throw new Error(result.msg);
             pending = {...result.payload, revision_id: result.revision_id};
-            const source = pending.mode === 'replace' ? '整表导入 · ' + pending.source_name
+            const source = pending.source_name ? 'Excel 更新 · ' + pending.source_name
                 : pending.mode === 'restore' ? '采用历史版本' : '用料清单';
             byId('bomDiffTitle').textContent = source + '（' + result.changes.length + ' 项变更）';
             save.textContent = result.revision_id ? '确认保存新版' : '确认建立首版';
@@ -247,8 +247,18 @@
                     row.insertCell().textContent = value;
                 }
             }
+            for (const [label, lines] of [['缺行，保留待核', result.missing], ['保留', result.unchanged]]) {
+                for (const line of lines || []) {
+                    const row = byId('bomChanges').insertRow();
+                    if (lines === result.missing) row.className = 'table-warning';
+                    for (const value of [label, line.code, line.name, line.spec || '未填写', line.unit_name, line.quantity, line.quantity]) {
+                        row.insertCell().textContent = value;
+                    }
+                }
+            }
             status.textContent = result.stale ? '工程 BOM 已更新。以下变更已与最新版本比较，请重新核对后再保存。'
                 : result.changes.length ? '尚未保存。请逐项核对以下变更，确认后生效。' : '工程用量一致。若销售数量有变化，可确认用量仍适用。';
+            if (result.missing?.length) status.textContent += ' 文件缺少 ' + result.missing.length + ' 行，保留原用量，请核对。';
             byId('bomDiff').hidden = false;
         } catch (error) {
             if (number !== previewNumber) return;
@@ -347,7 +357,7 @@
     byId('bomImport')?.addEventListener('click', () => {
         const file = byId('bomFile').files[0];
         if (!file) {
-            status.textContent = '请选择完整的 .xlsx 用料清单。';
+            status.textContent = '请选择 .xlsx 用料清单。';
             return;
         }
         const body = new FormData();

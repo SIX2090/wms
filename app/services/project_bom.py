@@ -61,6 +61,7 @@ def prepare_project_bom_rows(revision, submitted, *, replace):
     previous_codes = {row['code']: mid for mid, row in before.items()}
     for index, row in enumerate(submitted, 1):
         code = str(row.code or '').strip()
+        index = getattr(row, 'excel_row', None) or index
         label = f'第 {index} 行（{code or "无编码"}）'
         if not code:
             raise ValueError(f'{label} 请填写物料编码')
