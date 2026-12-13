@@ -298,6 +298,25 @@ class SalesEquipment(db.Model):
     spec = db.Column(db.String(100), nullable=False, default='')
     receipt_item_id = db.Column(db.Integer, db.ForeignKey('in_order_item.id', ondelete='SET NULL'))
 
+class ProjectFollowUp(db.Model):
+    """Append-only manual milestones. Quantities always come from source orders."""
+    __tablename__ = 'project_follow_up'
+
+    id = db.Column(db.Integer, primary_key=True)
+    contract_id = db.Column(db.Integer, db.ForeignKey('contract.id'), nullable=False, index=True)
+    stage = db.Column(db.String(30), nullable=False)
+    owner = db.Column(db.String(50), nullable=False)
+    due = db.Column(db.Date)
+    state = db.Column(db.String(20), nullable=False)
+    note = db.Column(db.String(500), nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    issue_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))
+    subcontract_order_id = db.Column(db.Integer, db.ForeignKey('subcontract_order.id'), unique=True)
+    subcontract = db.relationship('SubcontractOrder', backref='project_links')
+    operator = db.relationship('User')
+
+
 class ProjectBOMRevision(db.Model):
     __tablename__ = 'project_bom_revision'
     __table_args__ = (db.UniqueConstraint('contract_id', 'number', name='uq_project_bom_number'),)

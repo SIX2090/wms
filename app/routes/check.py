@@ -1538,6 +1538,8 @@ def register_check_routes(app):
             required = {'material_code', 'actual_stock'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、实际库存）。检测到的表头：{", ".join(header_row)}')
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             checks_by_no = {}
             checks_item_counts = {}
             # BUG-2026-09-03-001：每个导入盘点单缓存其仓库级账面映射，避免逐行重算流水聚合
@@ -1576,6 +1578,12 @@ def register_check_routes(app):
                     skip_details.append(f'第{row_idx}行：库位管理已启用，请填写库位/区域')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'CK')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 check = checks_by_no.get(order_no)
                 if not check:
                     if InventoryCheck.query.filter_by(check_no=order_no).first():

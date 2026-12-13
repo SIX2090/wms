@@ -69,6 +69,10 @@ def register_contract_routes(app):
     def _bom_reference(contract_id):
         from models.documents import ProjectBOMRevision, ProjectBOMSheet
 
+        from models.documents import ProjectFollowUp
+
+        if ProjectFollowUp.query.filter_by(contract_id=contract_id).first():
+            return '已有工程跟进记录'
         if ProjectBOMRevision.query.with_entities(ProjectBOMRevision.id).filter_by(contract_id=contract_id).first():
             return '已有工程 BOM 版本'
         if ProjectBOMSheet.query.with_entities(ProjectBOMSheet.key).filter_by(contract_id=contract_id).first():
@@ -77,7 +81,10 @@ def register_contract_routes(app):
 
     from routes.project_bom import register_project_bom_routes
 
+    from routes.project_progress import register_project_progress
+
     register_project_bom_routes(app)
+    register_project_progress(app)
 
     @app.route('/contract')
     @login_required

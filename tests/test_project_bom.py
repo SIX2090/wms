@@ -591,3 +591,61 @@ def test_work_order_finished_receipt_remaining(project):
     receipt.work_order_in_kind = None
     receipt.business_type = '产品入库'
     assert work_order_finished_receipt_remaining(work) == 1
+
+
+def test_shared_project_balances(project):
+    from datetime import date
+    from services.project_bom_supply import shared_project_balances
+
+    today = date.today()
+    late = date.fromordinal(today.toordinal() + 1)
+    def case(number, due, delivery):
+        return dict(number=number, due=due, delivery=delivery, rows={
+            1: dict(total=6, net=0, unordered=0, inbound=0, stock=2, shortage=4, requestable=4),
+        })
+    a, b = case('A', today, late), case('B', today, late)
+    shared_project_balances([b, a])
+    assert (a['rows'][1]['shortage'], b['rows'][1]['shortage']) == (4, 6)
+    assert b['rows'][1]['allocated'] == 0 and b['rows'][1]['prior'] == 2
+    for b in (case('B', today, today), case('B', today, None)):
+        a = case('A', late if not b['delivery'] else today, late)
+        shared_project_balances([a, b])
+        assert b['rows'][1]['allocated'] == 2
+        assert a['rows'][1]['requestable'] == 6
+
+
+def test_work_order_net_materials(project):
+    from services.work_order_sync import check_work_order_finished_receipt
+    _, user = project
+    fg, raw = models.Material.query.order_by(models.Material.id).all()
+    wh = models.Warehouse(code='RAW', name='RAW')
+    db.session.add(wh)
+    db.session.flush()
+    wo = models.WorkOrder(work_order_no='CHECK', status='released', material_id=fg.id, planned_quantity=1,
+                          issue_warehouse_id=wh.id, receipt_warehouse_id=wh.id)
+    db.session.add(wo)
+    db.session.flush()
+    doc = models.InOrder(order_no='FIN', source_work_order_id=wo.id, warehouse=wh.name, status='pending',
+                         business_type='产品入库', work_order_in_kind='finished_goods', operator_id=user.id)
+    doc.items.append(models.InOrderItem(material_id=fg.id, quantity=1, price=0, amount=0))
+    req = models.ProductionRequisition(req_no='ISSUE', work_order_id=wo.id, warehouse=wh.name, status='pending')
+    req.items.append(models.ProductionRequisitionItem(material_id=raw.id, quantity=1))
+    db.session.add_all([doc, req])
+    db.session.flush()
+    assert '领料' in check_work_order_finished_receipt(doc)
+    req.status = 'completed'
+    db.session.add(models.StockTransaction(material_id=raw.id, warehouse_id=wh.id, quantity=-1,
+                                            transaction_type='out', reference_type='requisition', reference_id=req.id))
+    db.session.flush()
+    assert check_work_order_finished_receipt(doc) == ''
+    from services.work_order_sync import check_work_order_requisition_revert_allowed
+    wo.completed_quantity = 1
+    db.session.flush()
+    allowed, message = check_work_order_requisition_revert_allowed(req)
+    assert not allowed and '归零' in message
+    ret = models.InOrder(order_no='RET', source_work_order_id=wo.id, warehouse=wh.name, status='completed',
+                         business_type='其他入库', work_order_in_kind='production_return', operator_id=user.id)
+    ret.items.append(models.InOrderItem(material_id=raw.id, quantity=1, price=0, amount=0))
+    db.session.add(ret)
+    db.session.flush()
+    assert '领料' in check_work_order_finished_receipt(doc)

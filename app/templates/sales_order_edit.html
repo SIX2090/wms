@@ -502,11 +502,17 @@
             '<td data-column-key="included" class="amount-col included">0.00</td>' +
             '<td data-column-key="batch_no"><input class="form-control batch-no" value="' + escAttr(existing.batch_no || '') + '"></td>' +
             '<td data-column-key="serial_no"><input class="form-control serial-no" value="' + escAttr(existing.serial_no || '') + '"></td>' +
-            '<td data-column-key="contract_no"><input class="form-control line-contract-no" maxlength="50" value="' + escAttr(existing.contract_no || '') + '"></td>' +
+            '<td data-column-key="contract_no"><input class="form-control line-contract-no" data-sales-contract="1" maxlength="50" value="' + escAttr(existing.contract_no || '') + '"></td>' +
             '<td data-column-key="project_name"><input class="form-control line-project-name" maxlength="200" value="' + escAttr(existing.project_name || '') + '"></td>' +
             '<td data-column-key="remark"><input class="form-control line-remark" value="' + escAttr(existing.remark || '') + '"></td>';
         body.appendChild(row);
 
+        if (existing.contract_id) {
+            var archive = row.querySelector('.line-contract-no').dataset;
+            archive.archiveContractId = String(existing.contract_id);
+            archive.archiveContractNo = existing.contract_no || '';
+            archive.archiveProject = existing.project_name || '';
+        }
         var codeInput = row.querySelector('.material-code');
         if (existing.code) { codeInput.value = existing.code; fillRow(row, existing.material || findMaterial(existing.code)); }
         codeInput.addEventListener('input', function() {
@@ -546,6 +552,10 @@
                 project_name: row.querySelector('.line-project-name').value.trim(),
                 remark: row.querySelector('.line-remark').value
             };
+            var archive = row.querySelector('.line-contract-no').dataset;
+            if (archive && archive.archiveContractId && archive.archiveContractNo === item.contract_no) {
+                item.contract_id = Number(archive.archiveContractId);
+            }
             // BUG-2026-10-25-002：填充行的默认数量/税率不是录入内容，显式零价仍是内容。
             var hasContent = item.code || [item.price, item.batch_no, item.serial_no,
                 item.contract_no, item.project_name, item.remark

@@ -47,8 +47,9 @@ def pending(self,quantity=1.01,counter=1.01,location_on=False):
         self.txn(warehouse.id,10,'material_initial',self.material.id)
         if location_on:
             db.session.add(ns['LocationInventory'](material_id=self.material.id,warehouse_id=warehouse.id,location='SAME',quantity=10))
-    po=ns['PurchaseOrder'](order_no='SYN-RESERVATION-PO',status='pending',total_amount=7.77)
-    order=ns['InOrder'](order_no='SYN-RESERVATION-IN',warehouse=self.a.name,location='SAME',
+    supplier=ns['Supplier'](code='SYN-RESERVATION-SUP',name='合成预留供应商')
+    po=ns['PurchaseOrder'](order_no='SYN-RESERVATION-PO',status='pending',total_amount=7.77,supplier=supplier)
+    order=ns['InOrder'](order_no='SYN-RESERVATION-IN',warehouse=self.a.name,location='SAME',supplier=supplier,
         status='pending',business_type='采购入库',total_amount=7.77,remark='original')
     db.session.add_all([po,order])
     db.session.flush()

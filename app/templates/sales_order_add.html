@@ -404,7 +404,7 @@
             '<td data-column-key="included" class="amount-col included"></td>' +
             '<td data-column-key="batch_no"><input class="form-control batch-no"></td>' +
             '<td data-column-key="serial_no"><input class="form-control serial-no"></td>' +
-            '<td data-column-key="contract_no"><input class="form-control line-contract-no" maxlength="50"></td>' +
+            '<td data-column-key="contract_no"><input class="form-control line-contract-no" data-sales-contract="1" maxlength="50"></td>' +
             '<td data-column-key="project_name"><input class="form-control line-project-name" maxlength="200"></td>' +
             '<td data-column-key="remark"><input class="form-control line-remark"></td>';
         body.appendChild(row);
@@ -454,6 +454,10 @@
                 project_name: row.querySelector('.line-project-name').value.trim(),
                 remark: row.querySelector('.line-remark').value
             };
+            var archive = row.querySelector('.line-contract-no').dataset;
+            if (archive && archive.archiveContractId && archive.archiveContractNo === item.contract_no) {
+                item.contract_id = Number(archive.archiveContractId);
+            }
             // BUG-2026-10-25-002：空白行可跳过，缺编码的半填行必须由用户补全或删除。
             var hasContent = item.code || [item.quantity, item.price, item.tax_rate,
                 item.batch_no, item.serial_no, item.contract_no, item.project_name, item.remark

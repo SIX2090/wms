@@ -32,6 +32,7 @@ class ProjectDocumentInput(BaseModel):
     warehouse_id: PositiveInt
     expected_date: date | None = None
     work_order_id: PositiveInt | None = None
+    reviewed_orders: dict[int, str] = Field(default_factory=dict)
     location: str = Field(default='', max_length=50)
     items: list[MaterialQuantity] = Field(min_length=1)
 
@@ -64,6 +65,24 @@ def _project_document_context(contract_id, payload):
     ):
         raise ValueError('工单的合同工程、状态或领料仓与当前操作不一致')
     return contract, revision, warehouse, work_order
+
+
+def _review_orders(rows):
+    """Bind the review to current commitments, not to the material code alone."""
+    import hashlib
+    import json
+
+    for row in rows.values():
+        orders = row.get('open_orders', [])
+        at_risk = round(sum(doc['remaining'] - doc['eligible'] for doc in orders), 2)
+        row['overlap'] = min(row['requestable'], max(0, at_risk))
+        if row['overlap']:
+            snapshot = json.dumps([orders, row['requestable']], sort_keys=True)
+            row['review_key'] = hashlib.sha256(snapshot.encode()).hexdigest()
+            row['warning'] = '；'.join(
+                f"{doc['number']} {doc['vendor'] if current_user.role in ('admin', 'purchase', 'warehouse') else ''} 已购 {doc['ordered']:g}、未到 {doc['remaining']:g}、"
+                f"交期 {doc['due']}" for doc in orders
+            )
 
 
 def _purchase_items(order, revision, contract, warehouse, selected):
@@ -107,6 +126,13 @@ def register_project_bom_operations(app):
         except ValueError:
             return _error('需料日期无效')
         balances = calculate_project_shortages(revision, warehouse, due)
+        _review_orders(balances)
+        if current_user.role not in ('admin', 'warehouse', 'purchase'):
+            for row in balances.values():
+                row.pop('open_orders', None)
+                if current_user.role != 'production':
+                    row.pop('warning', None)
+                    row.pop('review_key', None)
         materials = Material.query.filter(Material.id.in_(balances)).order_by(Material.code).all()
         request_query = PurchaseRequest.query.join(PurchaseRequestItem).join(
             ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
@@ -117,9 +143,9 @@ def register_project_bom_operations(app):
             ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
         ).filter(ProjectBOMRevision.contract_id == id)
         documents = [dict(number=doc.request_no, status=doc.status, url=url_for('purchase_request_detail', id=doc.id))
-                     for doc in request_query.order_by(PurchaseRequest.id.desc()).limit(30).all()]
+                     for doc in request_query.order_by(PurchaseRequest.id.desc()).all()]
         documents += [dict(number=doc.order_no, status=doc.status, url=url_for('purchase_order_detail', id=doc.id))
-                      for doc in purchases.order_by(PurchaseOrder.id.desc()).limit(30).all()]
+                      for doc in purchases.order_by(PurchaseOrder.id.desc()).all()]
         return jsonify(status='success', revision_id=revision.id, version=revision.number, documents=documents,
                        rows=[dict(material_id=row.id, code=row.code, name=row.name,
                                   spec=row.spec or '', **balances[row.id])
@@ -138,6 +164,11 @@ def register_project_bom_operations(app):
             contract, revision, warehouse, _ = _project_document_context(id, payload)
             balances = calculate_project_shortages(revision, warehouse, payload.expected_date or date.today())
             selected = project_requested_quantities(payload.items, balances, field='requestable')
+            _review_orders(balances)
+            for mid in selected:
+                key = balances[mid].get('review_key')
+                if key and payload.reviewed_orders.get(mid) != key:
+                    raise ValueError('有未到采购订单，请重新核算并核对重复采购风险后再追加')
             order = PurchaseRequest(
                 request_no=generate_order_no('PR'), applicant=current_user.username, status='pending',
                 expected_date=payload.expected_date, operator_id=current_user.id, total_amount=0,
@@ -151,7 +182,7 @@ def register_project_bom_operations(app):
             return _error(str(error), 409)
         stage_order_audit('create_project_purchase_request', order, target_name=order.request_no,
                           new={'contract_id': id, 'revision_id': revision.id, 'warehouse': warehouse.name,
-                               'materials': selected})
+                               'materials': selected, 'reviewed_orders': payload.reviewed_orders})
         result = dict(status='success', id=order.id, order_no=order.request_no, msg='已生成工程采购申请草稿',
                       url=url_for('purchase_request_detail', id=order.id))
         stage_document_response(result)

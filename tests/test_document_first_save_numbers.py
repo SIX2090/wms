@@ -16,6 +16,8 @@ def test_new_document_ignores_preview_and_replays_same_request(case, endpoint, m
     data = payload('request', ids, 'STALE-PREVIEW')
     data['header'].update(product_code='NEW-PRODUCT', product_name='合成产品', warehouse=ids['names'][0])
     data.update(warehouse=ids['names'][0], bom_no='STALE-PREVIEW', req_no='STALE-PREVIEW')
+    if model_name == 'PurchaseOrder':
+        data['supplier_name'] = '编号测试供应商'
     headers = {'X-Idempotency-Key': 'first-save'}
     first = clients[0].post(endpoint, json=data, headers=headers)
     assert first.status_code == 200 and first.json['status'] == 'success', first.json

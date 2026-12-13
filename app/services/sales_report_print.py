@@ -1064,6 +1064,7 @@ def sales_trend_context():
 
 
 def sales_execution_context():
+    from services.document_contracts import document_terms
     from sqlalchemy.orm import selectinload
     from app import (
         Customer, InOrder, InOrderItem, SalesOrder, Warehouse, db,
@@ -1176,8 +1177,9 @@ def sales_execution_context():
         review = [] if currency else ['币别待核']
         if order.id in return_review:
             review.append('退货来源待核')
-        rows.append(dict(metrics, order=order, currency=currency, contract_no=order.contract_no or '',
-                         project_name=order.project_name or '', review='；'.join(review)))
+        number, project = document_terms(order)
+        rows.append(dict(metrics, order=order, currency=currency, contract_no=number,
+                         project_name=project, review='；'.join(review)))
     return _sales_execution_payload(filters, rows, line_view=False)
 
 
@@ -1288,6 +1290,7 @@ def collect_sales_report_print(report_kind):
     key = 'summary_' + scope if report_kind == 'summary' else report_kind
     title, specs = SALES_REPORT_PRINT_SPECS[key]
     context = SALES_CONTEXT_BUILDERS[report_kind]()
+    from services.document_contracts import document_terms, line_terms
     if not isinstance(context, dict):
         raise ValueError('报表筛选条件无效，请检查日期和仓库')
     if report_kind == 'summary':
@@ -1299,6 +1302,7 @@ def collect_sales_report_print(report_kind):
                     material = item.material
                     if material_code and (not material or material.code != material_code):
                         continue
+                    _, number, project = line_terms(item, order)
                     rows.append(dict(order_no=order.order_no, date=order.date,
                         customer=order.customer.name if order.customer else '-',
                         salesperson=order.salesperson.name if order.salesperson else '-',
@@ -1310,7 +1314,7 @@ def collect_sales_report_print(report_kind):
                         price=item.price or 0, tax_rate=item.tax_rate or 0,
                         untaxed_amount=item.untaxed_amount or 0, tax_amount=item.tax_amount or 0,
                         amount=item.tax_included_amount or item.amount or 0,
-                        contract_no=order.contract_no or '', project_name=order.project_name or '',
+                        contract_no=number, project_name=project,
                         status=sales_status_label(order.status),
                         shipment_status=sales_shipment_status_label(order.shipment_status)))
         else:
@@ -1336,8 +1340,8 @@ def collect_sales_report_print(report_kind):
             row = {key: value for key, value in original.items() if key != 'order'}
             row.update(order_no=order.order_no, date=order.date, warehouse=order.warehouse or '',
                 customer=order.customer.name if order.customer else '-', status=sales_status_label(order.status))
-            row.setdefault('contract_no', order.contract_no or '')
-            row.setdefault('project_name', order.project_name or '')
+            if 'contract_no' not in row:
+                row['contract_no'], row['project_name'] = document_terms(order)
             if report_kind == 'execution' and not price_dimension_enabled():
                 row['execution_rate'] = row['quantity_execution_rate']
             if report_kind == 'reconciliation':

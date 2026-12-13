@@ -35,7 +35,8 @@ def test_request_push_keeps_zero_and_only_defaults_a_missing_estimate(money_case
 
 def purchase(case, price):
     w = case.w
-    order = w.PurchaseOrder(order_no='S-ZERO-PO', date=date.today(), status='pending', total_amount=0)
+    supplier = w.Supplier(code='S-ZERO-PO-S', name='合成收货供应商')
+    order = w.PurchaseOrder(order_no='S-ZERO-PO', date=date.today(), status='pending', total_amount=0, supplier=supplier)
     w.db.session.add(order);w.db.session.flush()
     item = w.PurchaseOrderItem(purchase_order_id=order.id, material_id=case.ids['material'],
                                quantity=2, received_quantity=0, price=price, amount=0)

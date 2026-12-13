@@ -311,13 +311,12 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
         for identity, order_id, number, actual_warehouse, material_id in documents:
             legacy_refs[order_id, material_id, kind].add((identity, number, actual_warehouse))
 
+    from services.document_contracts import line_terms
     rows = []
     for line in lines:
         order = line.sales_order
-        anchor = line.contract or (order.contract if not line.contract_id and not line.contract_no else None)
-        number = (line.contract_no or (anchor.contract_no if anchor else '') or
-                  (order.contract_no if not line.contract_id else '') or '')
-        name = line.project_name or (anchor.project_name if anchor else '') or order.project_name or ''
+        cid, number, name = line_terms(line, order)
+        anchor = line.contract if line.contract_id else order.contract
         item = line.material
         item_text = f'{item.code} {item.name}' if item else ''
         if contract.casefold() not in number.casefold() or project.casefold() not in name.casefold():
@@ -330,7 +329,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
         closed = order.shipment_status == 'closed'
         currency = sales_statement_currency(order.currency)
         review = [] if currency else ['币别待核']
-        if not number or (line.contract_id and not line.contract):
+        if not number or (cid and (not anchor or number != anchor.contract_no or name != anchor.project_name)):
             review.append('合同归属待核')
         if abs(amounts['shipped'] - (line.shipped_quantity or 0)) > STOCK_COMPARE_EPSILON:
             review.append('实发回写与来源出库差异')

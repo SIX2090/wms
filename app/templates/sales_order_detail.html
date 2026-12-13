@@ -136,11 +136,11 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ order.contract_no or '-' }}</span>
+                    <span class="info-value">{{ contract_labels[0] if contract_labels else order.contract_no or '-' }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ order.project_name or '-' }}{% if order.contract_id %} <a href="{{ url_for('project_bom_page', id=order.contract_id) }}">工程 BOM</a>{% endif %}</span>
+                    <span class="info-value">{{ contract_labels[1] if contract_labels else order.project_name or '-' }}{% if order.contract_id and (not contract_labels or order.contract_no == contract_labels[0]) %} <a href="{{ url_for('project_bom_page', id=order.contract_id) }}">工程 BOM</a>{% endif %}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">币别</span>
@@ -273,8 +273,9 @@
             {% endif %}
             {% if batch_management_enabled %}<td>{{ item.batch_no or '-' }}</td>{% endif %}
             <td>{{ item.serial_no or '-' }}</td>
-            <td>{{ item.contract_no or order.contract_no or '-' }}</td>
-            <td>{{ item.project_name or order.project_name or '-' }}</td>
+            {% set cid, number, project = line_terms(item, order) if line_terms is defined else (item.contract_id, item.contract_no, item.project_name) %}
+            <td>{{ number or '-' }}</td>
+            <td>{{ project or '-' }}{% if cid and cid != order.contract_id %} <a href="{{ url_for('project_bom_page', id=cid) }}">工程 BOM</a>{% endif %}</td>
             <td>{{ item.remark or '' }}</td>
             {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
             {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) %}

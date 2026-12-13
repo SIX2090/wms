@@ -82,6 +82,40 @@ def test_single_material_count_contract_and_backdated_order(reports):
         assert client.get('/report/api/ledger', query_string={**ids, 'material_id': invalid_id, 'material_code': 'M01'}).status_code == 400
 
 
+def test_ledger_and_daily_summary_price_visibility(reports):
+    client, ids = reports
+    scope = dict(warehouse_id=ids['warehouse_id'], start_date='2026-09-01', include_prices=1)
+    for enabled in (False, True, False):
+        with m.app.app_context():
+            m.db.session.get(m.Material, ids['material_id']).price = 12
+            m.set_system_setting('price_dimension_enabled', '1' if enabled else '0')
+            m.db.session.commit()
+        ledger = client.get('/report/api/ledger', query_string={**scope, **ids}).get_json()
+        # 台账的 summary.amount 是期末结存数量，行上的 amount 才是金额。
+        assert ledger['summary'] == {'count': 3, 'quantity': 13, 'amount': 7}
+        assert all(('amount' in row) is enabled for row in ledger['data'])
+        if enabled:
+            assert ledger['data'][1]['amount'] == 96
+
+        daily = client.get('/report/api/summary', query_string=scope).get_json()
+        assert daily['total'] == 1
+        assert daily['summary']['quantity'] == 13
+        assert daily['summary']['net_quantity_total'] == 7
+        for name in ('summary_labels', 'summary_types', 'summary'):
+            assert ('amount' in daily[name]) is enabled
+        for field, value in [('in_amount', 20), ('out_amount', 6), ('net_amount', 14)]:
+            assert (field in daily['data'][0]) is enabled
+            assert (field in {c['field'] for c in daily['columns']}) is enabled
+            assert (field + '_total' in daily['summary']) is enabled
+            if enabled:
+                assert daily['data'][0][field] == daily['summary'][field + '_total'] == value
+        book = client.get('/report/api/summary', query_string={**scope, 'export': 'excel'})
+        headers, row = list(load_workbook(BytesIO(book.data)).active.values)
+        assert row[headers.index('净变动数量')] == 7
+        for title in ('入库金额', '领料金额', '净变动金额'):
+            assert (title in headers) is enabled
+
+
 def test_prior_history_is_complete_even_above_detail_limit(reports, monkeypatch):
     client, ids = reports
     monkeypatch.setattr(m, 'LEDGER_ROW_LIMIT', 1)
@@ -233,6 +267,27 @@ def test_print_preview_and_template_download_use_same_status_and_prices(reports,
         headers = next(row for row in rows if '物料编码' in row)
         assert '明细备注' in headers
         assert ('单价' in headers) is enabled
+
+@pytest.mark.parametrize(('kind', 'money_label'), [('summary', '入库金额'), ('inventory', '单价')])
+def test_registered_quantity_template_follows_price_switch(reports, tmp_path, monkeypatch, kind, money_label):
+    client, ids = reports
+    monkeypatch.setattr(m.app, 'static_folder', str(tmp_path))
+    args = {'warehouse_id': ids['warehouse_id']}
+    for enabled in (False, True, False):
+        with m.app.app_context():
+            m.set_system_setting('price_dimension_enabled', '1' if enabled else '0')
+            m.db.session.commit()
+        preview = client.get(f'/report/{kind}/print_preview', query_string=args)
+        download = client.get(f'/report/{kind}/print_excel', query_string=args)
+        assert download.status_code == preview.status_code == 200
+        rows = list(load_workbook(BytesIO(download.data)).active.values)
+        assert any(money_label in row for row in rows) is enabled
+        assert (money_label in preview.get_data(as_text=True)) is enabled
+        with m.app.app_context():
+            registered = m.ExcelPrintTemplate.query.filter_by(target_code='report_' + kind, is_default=True).one()
+            assert registered.excel_template_path.endswith('_quantity.xlsx')
+            args['template_id'] = registered.id
+
 
 @pytest.mark.parametrize(('kind', 'pieces'), [('in_detail', 10), ('out_detail', 3)])
 def test_resolve_report_print_layout(reports, tmp_path, monkeypatch, kind, pieces):

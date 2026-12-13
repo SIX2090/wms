@@ -1071,6 +1071,8 @@ def register_after_sale_out_routes(app):
                 if explicit_no:
                     order_places[explicit_no] = place
                 row_places[row_idx] = place
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -1086,6 +1088,16 @@ def register_after_sale_out_routes(app):
                     skip_details.append(f'第{row_idx}行：客户、物料编码为空或数量不正确')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'ASO')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '客户': _get_excel_cell(row, col_map, 'customer'),
+                    '联系人': _get_excel_cell(row, col_map, 'contact'),
+                    '电话': _get_excel_cell(row, col_map, 'phone'),
+                    '售后原因': _get_excel_cell(row, col_map, 'reason'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if not order:
                     if AfterSaleOutOrder.query.filter_by(order_no=order_no).first():

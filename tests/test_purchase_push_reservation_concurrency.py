@@ -30,7 +30,8 @@ def purchase_race(tmp_path, monkeypatch):
             material = w.Material(code='PUR', name='合成收货物料', stock=0)
             w.db.session.add_all([*users, wh, material])
             w.db.session.flush()
-            orders = [w.PurchaseOrder(order_no=name, date=date.today(), status='pending')
+            supplier = w.Supplier(code='PUSH-S', name='合成收货供应商')
+            orders = [w.PurchaseOrder(order_no=name, date=date.today(), status='pending', supplier=supplier)
                       for name in ('PO-FIRST', 'PO-SECOND')]
             w.db.session.add_all(orders)
             w.db.session.flush()

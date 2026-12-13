@@ -278,6 +278,13 @@ def _build_filtered_work_orders(args):
     today = date.today()
     rows = []
     for wo in orders:
+        if args.get('zero_issue') == '1':
+            from services.work_order_sync import work_order_net_materials
+
+            if not (wo.completed_quantity or wo.status == 'completed'):
+                continue
+            if any(value > 1e-6 for value in work_order_net_materials(wo.id).values()):
+                continue
         mat_lines = [
             {
                 'material_id': line.material_id,
@@ -301,6 +308,7 @@ def _build_filtered_work_orders(args):
         'status': status,
         'warehouse_id': warehouse_id,
         'overdue': '1' if overdue_only else '',
+        'zero_issue': '1' if args.get('zero_issue') == '1' else '',
     }
 
 
@@ -1978,6 +1986,12 @@ def register_work_order_routes(app):
         if qty - remaining > 1e-6:
             db.session.rollback()
             return api_error(f'本次完工入库 {qty:g} 超过工单剩余可入库量 {remaining:g}', 400)
+
+        from services.work_order_sync import work_order_net_materials
+
+        if not any(qty > 1e-6 for qty in work_order_net_materials(wo.id).values()):
+            db.session.rollback()
+            return api_error('本工单没有实际净领料，禁止完工入库。请先完成关联领料单', 400)
 
         price_val = req_payload.price if req_payload.price is not None else float(getattr(wo.material, 'price', 0) or 0)
         price = round_to_2_decimals(max(0.0, price_val))

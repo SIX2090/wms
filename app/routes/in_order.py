@@ -1276,6 +1276,13 @@ def register_in_order_routes(app):
         if not ok:
             return fail(wh_msg)
 
+        if order.source_purchase_order_id or any(item.source_purchase_order_item_id for item in order.items):
+            from services.in_order_completion import check_purchase_order_not_closed_for_inbound
+            order.supplier_id = new_supplier_id
+            valid, message = check_purchase_order_not_closed_for_inbound(order)
+            if not valid:
+                return fail(message)
+
         # 全部校验通过后再统一写回 ORM 对象，杜绝中途失败脏字段残留
         order.supplier_id = new_supplier_id
         order.customer_id = new_customer_id
@@ -1814,6 +1821,11 @@ def register_in_order_routes(app):
                         source_order = source_item.purchase_order
                         if not source_order or source_order.status not in ('pending', 'partial'):
                             return fail('只能选择未入库或部分入库的采购单明细')
+                        if not source_order or not source_order.supplier:
+                            return fail('来源采购订单缺少有效供应商，请先核对原单')
+                        if order.supplier_id and order.supplier_id != source_order.supplier_id:
+                            return fail('采购入库单供应商与来源采购订单不一致，请先核对原单')
+                        order.supplier_id = source_order.supplier_id
                         reservation_error = _purchase_reservation_error(source_item)
                         if reservation_error:
                             return fail(reservation_error)
@@ -2072,6 +2084,11 @@ def register_in_order_routes(app):
                 return fail(f'采购单来源明细无效：{material.code}')
             if source_item.purchase_order and source_item.purchase_order.status in ('closed', 'cancelled'):
                 return fail('来源采购订单已关闭或取消，不能新增入库明细')
+            if not source_item.purchase_order or not source_item.purchase_order.supplier:
+                return fail('来源采购订单缺少有效供应商，请先核对原单')
+            if order.supplier_id and order.supplier_id != source_item.purchase_order.supplier_id:
+                return fail('采购入库单供应商与来源采购订单不一致，请先核对原单')
+            order.supplier_id = source_item.purchase_order.supplier_id
             reservation_error = _purchase_reservation_error(source_item)
             if reservation_error:
                 return fail(reservation_error)
@@ -2613,6 +2630,9 @@ def register_in_order_routes(app):
                     if not source_item or not source_order or source_order.status not in ('pending', 'partial'):
                         db.session.rollback()
                         return api_error('原入库单的采购来源已完成或关闭，请从采购订单重新下推生成入库单')
+                    if not source_order.supplier or source.supplier_id != source_order.supplier_id:
+                        db.session.rollback()
+                        return api_error('原入库单的采购来源缺少有效供应商或供应商不一致，请先核对原单')
                     reservation_error = _purchase_reservation_error(source_item)
                     if reservation_error:
                         db.session.rollback()

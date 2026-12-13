@@ -1048,6 +1048,8 @@ def register_adjustment_routes(app):
                         return api_error(f'第{row_idx}行：库存调整单 {explicit_no} 不能混用盘盈和盘亏，请按方向拆单')
                     order_warehouses[explicit_no] = warehouse_name
                 row_headers[row_idx] = (warehouse_name, adjustment_type)
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -1064,6 +1066,12 @@ def register_adjustment_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空或数量不正确')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'ADJ')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if not order:
                     if AdjustmentOrder.query.filter_by(adjustment_no=order_no).first():

@@ -11,13 +11,24 @@ from models.inventory import StockTransaction
 from models.master_data import Contract
 from models.documents import ProjectBOMRevision
 from services.project_bom import latest_project_bom
-from services.purchase_fulfillment import purchase_receipt_totals_in_warehouse, remaining_confirmed_receipt
+from services.purchase_fulfillment import (
+    purchase_receipt_totals_in_warehouse, purchase_return_disposition_totals, remaining_confirmed_receipt,
+)
 
 
 def project_work_order_contract(work_order):
     line = work_order.source_sales_order_item
     order = work_order.source_sales_order or (line.sales_order if line else None)
-    return (line.contract_id if line else None) or (order.contract_id if order else None)
+    if line and order and getattr(line, 'sales_order_id', None) and line.sales_order_id != order.id:
+        return None
+    from services.document_contracts import line_terms
+
+    cid, number, _ = line_terms(line, order)
+    if cid and number:
+        contract = db.session.get(Contract, cid)
+        if not contract or contract.contract_no != number:
+            return None
+    return cid
 
 
 def project_mrp_scope(sales_ids, work_ids):
@@ -131,14 +142,17 @@ def _purchase_coverage(contract_id, warehouse, required_date):
     same_warehouse_posted = purchase_receipt_totals_in_warehouse(
         [line.id for line, _ in lines if line.confirmed_warehouse_id == warehouse_id], warehouse,
     )
+    replacements = purchase_return_disposition_totals([line.id for line, _ in lines], 'replace') if lines else {}
     converted = defaultdict(float)
-    coverage = defaultdict(lambda: dict(unordered=0, inbound=0, other_supply=0, received=0))
+    coverage = defaultdict(_empty_supply)
     for line, order in lines:
         request = requests[line.purchase_request_item_id]
         converted[request.id] += line.quantity
         covered = coverage[line.material_id]
         posted = received.get(line.id, 0)
         covered['received'] += posted
+        covered['ordered'] += line.quantity
+        covered['terminated'] += terminated.get(line.id, 0)
         if order.status not in ('pending', 'partial'):
             continue
         outstanding = max(0, round(line.quantity - posted - terminated.get(line.id, 0), 2))
@@ -146,6 +160,17 @@ def _purchase_coverage(contract_id, warehouse, required_date):
         eligible = (line.confirmed_warehouse_id == warehouse_id and order.supplier_id
                     and arrival_date and date.today() <= arrival_date <= required_date)
         confirmed = remaining_confirmed_receipt(line, same_warehouse_posted.get(line.id, 0), outstanding) if eligible else 0
+        promised = remaining_confirmed_receipt(line, same_warehouse_posted.get(line.id, 0), outstanding)
+        due = arrival_date or order.expected_date
+        covered['unconfirmed'] += outstanding - promised
+        covered['overdue'] += outstanding if due and due < date.today() else 0
+        covered['replacement'] += min(outstanding, replacements.get(line.id, 0))
+        if outstanding:
+            covered['open_orders'].append(dict(
+                id=order.id, number=order.order_no, vendor=order.supplier.name if order.supplier else '待核对',
+                ordered=line.quantity, remaining=outstanding, due=due.isoformat() if due else '未确定',
+                eligible=confirmed, confirmed=promised, warehouse_id=line.confirmed_warehouse_id,
+            ))
         covered['inbound'] += confirmed
         covered['other_supply'] += outstanding - confirmed
     for request in requests.values():
@@ -159,7 +184,12 @@ def _purchase_coverage(contract_id, warehouse, required_date):
     return coverage
 
 
-def calculate_project_shortages(revision, warehouse, required_date):
+def _empty_supply():
+    return dict(unordered=0, inbound=0, other_supply=0, received=0, ordered=0, terminated=0,
+                replacement=0, unconfirmed=0, overdue=0, open_orders=[])
+
+
+def _single_project(revision, warehouse, required_date):
     from app import get_committed_quantities, get_warehouse_stock_quantities_for_materials
 
     balances = project_issue_quantities(revision)
@@ -170,10 +200,91 @@ def calculate_project_shortages(revision, warehouse, required_date):
     result = {}
     for material_id in material_ids:
         usage = balances.get(material_id) or _issue_balance(0, 0, 0, 0)
-        supply = coverage.get(material_id) or dict(unordered=0, inbound=0, other_supply=0, received=0)
+        supply = coverage.get(material_id) or _empty_supply()
         available = max(0, round(stock.get(material_id, 0) - committed.get(material_id, 0), 2))
         result[material_id] = {**usage, **supply, **_project_purchase_balance(usage, supply, available)}
     return result
+
+
+def shared_project_balances(projects):
+    """Allocate only the current simulation. Never reserve stock or share project orders."""
+    used = defaultdict(float)
+    for project in sorted(projects, key=lambda p: (p['due'] or date.max, p['delivery'] or date.max, p['number'])):
+        for mid, row in project['rows'].items():
+            available = max(0, round(row['stock'] - used[mid], 2))
+            need = max(0, round(row['total'] - row['net'] - row['unordered'] - row['inbound'], 2))
+            allocated = min(available, need)
+            gap = round(need - allocated, 2)
+            row.update(single_shortage=row['shortage'], prior=used[mid], allocated=allocated,
+                       shortage=gap, requestable=gap, required_date=str(project['due'] or ''),
+                       delivery_date=str(project['delivery'] or ''))
+            used[mid] = round(used[mid] + allocated, 2)
+
+
+def _active_projects(warehouse_id):
+    """Do not assign an unscheduled project to an arbitrary warehouse."""
+    from services.document_contracts import line_terms
+
+    from models.documents import ProjectFollowUp
+
+    projects = {}
+    for work in WorkOrder.query.filter(WorkOrder.status.in_(('draft', 'released', 'in_progress')),
+                                       WorkOrder.issue_warehouse_id == warehouse_id):
+        line = work.source_sales_order_item
+        order = work.source_sales_order or (line.sales_order if line else None)
+        if not order or order.status != 'confirmed' or (line and line.sales_order_id != order.id):
+            continue
+        cid, number, _ = line_terms(line, order)
+        if not cid:
+            continue
+        contract = db.session.get(Contract, cid)
+        if not contract or contract.status != 'active' or (number and contract.contract_no != number):
+            continue
+        if cid not in projects:
+            projects[cid] = dict(number=contract.contract_no, due=None, delivery=None)
+        plan = projects[cid]
+        for field, value in [('due', work.planned_start_date), ('delivery', order.delivery_date)]:
+            if value and (not plan[field] or value < plan[field]):
+                plan[field] = value
+    # An explicit pre-production material date is local to the chosen issue warehouse.
+    seen = set()
+    for entry in ProjectFollowUp.query.filter_by(stage='备料').order_by(ProjectFollowUp.id.desc()):
+        cid = entry.contract_id
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if entry.state == '完成' or entry.issue_warehouse_id != warehouse_id:
+            continue
+        contract = db.session.get(Contract, cid)
+        if not contract or contract.status != 'active':
+            continue
+        if cid not in projects:
+            delivery = db.session.query(db.func.min(SalesOrder.delivery_date)).join(SalesOrderItem).filter(
+                SalesOrder.status == 'confirmed', db.func.coalesce(SalesOrderItem.contract_id,
+                                                                  SalesOrder.contract_id) == cid).scalar()
+            projects[cid] = dict(number=contract.contract_no, delivery=delivery)
+        projects[cid]['due'] = entry.due
+    return projects
+
+
+def _warehouse_projects(warehouse, *, focus=None, required_date=None):
+    projects = _active_projects(warehouse.id)
+    if focus and focus.contract_id not in projects:
+        contract = db.session.get(Contract, focus.contract_id)
+        projects[focus.contract_id] = dict(number=contract.contract_no, due=None, delivery=None)
+    for cid, project in projects.items():
+        selected = focus and cid == focus.contract_id
+        revision = focus if selected else latest_project_bom(cid)
+        project['revision'] = revision
+        # A what-if receipt cutoff must not reorder two projects between page views.
+        cutoff = project['due'] or project['delivery'] or (required_date if selected else None) or date.today()
+        project['rows'] = _single_project(revision, warehouse, cutoff) if revision else {}
+    shared_project_balances(projects.values())
+    return projects
+
+
+def calculate_project_shortages(revision, warehouse, required_date):
+    return _warehouse_projects(warehouse, focus=revision, required_date=required_date)[revision.contract_id]['rows']
 
 
 def _project_purchase_balance(usage, supply, available):

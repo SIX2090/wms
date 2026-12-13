@@ -84,13 +84,16 @@ class SalesEditHistoryContract(unittest.TestCase):
                 deny()
             return original_import(name, *args, **kwargs)
 
+        import runpy
+        contracts = ModuleType('services.sales_contracts')
+        contracts.__dict__.update(runpy.run_path(str(ROOT / 'app/services/sales_contracts.py')))
         sqlalchemy = ModuleType('sqlalchemy')
         sqlalchemy.inspect = lambda *args, **kwargs: None
         for guard in (patch.object(builtins, '__import__', side_effect=guarded_import),
                       patch.object(sqlite3, 'connect', deny), patch.object(sqlite3.dbapi2, 'connect', deny),
                       patch.object(socket.socket, 'connect', deny), patch.object(socket.socket, 'connect_ex', deny),
                       patch.object(socket, 'getaddrinfo', deny), patch.object(subprocess, 'Popen', deny),
-                      patch.dict(sys.modules, {'sqlalchemy': sqlalchemy})):
+                      patch.dict(sys.modules, {'sqlalchemy': sqlalchemy, 'services.sales_contracts': contracts})):
             guard.start()
             self.addCleanup(guard.stop)
 
@@ -153,6 +156,8 @@ class SalesEditHistoryContract(unittest.TestCase):
                             SimpleNamespace(first=lambda: self.materials.get(kwargs['code'])))),
                         OutOrder=SimpleNamespace(query=Query('out_header'), source_sales_order_id=Field(), purpose=Field()),
                         InOrder=SimpleNamespace(query=Query('in_header')),
+                        WorkOrder=SimpleNamespace(query=Query('work_order'), source_sales_order_id=Field(),
+                                                  source_sales_order_item_id=Field()),
                         OutOrderItem=SimpleNamespace(query=Query('out_line'), source_sales_order_item_id=Field()),
                         InOrderItem=SimpleNamespace(query=Query('in_line'), source_sales_order_item_id=Field()),
                         g=SimpleNamespace(document_edit_guard=True),

@@ -17,7 +17,7 @@
         <a href="{{ url_for('work_order_add_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新建生产工单</a>
         {% endif %}
         {% if current_user.role != 'sales' %}
-        <a href="{{ url_for('work_order_export', search=filters.search, status=filters.status, warehouse_id=filters.warehouse_id or '', overdue=filters.overdue) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+        <a href="{{ url_for('work_order_export', search=filters.search, status=filters.status, warehouse_id=filters.warehouse_id or '', overdue=filters.overdue, zero_issue=filters.zero_issue) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
         {% endif %}
       </div>
     </div>
@@ -63,6 +63,10 @@
           <div class="form-check mb-1">
             <input class="form-check-input" type="checkbox" name="overdue" value="1" id="overdueFilter" {% if filters.overdue == '1' %}checked{% endif %}>
             <label class="form-check-label small" for="overdueFilter">仅看逾期工单</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="zero_issue" value="1" id="zeroIssue" {% if filters.zero_issue == '1' %}checked{% endif %}>
+            <label class="form-check-label small" for="zeroIssue">已完工未领料</label>
           </div>
         </div>
         <div class="col-md-2 d-flex gap-2">
@@ -147,7 +151,7 @@
     </div>
     {% if pagination is defined %}
     <div class="card-footer bg-white py-2">
-      {{ list_macros.pager(pagination, 'work_order_list', base_kwargs={'search': filters.search, 'status': filters.status, 'warehouse_id': filters.warehouse_id or '', 'overdue': filters.overdue, 'embedded': request.args.get('embedded')}) }}
+      {{ list_macros.pager(pagination, 'work_order_list', base_kwargs={'search': filters.search, 'status': filters.status, 'warehouse_id': filters.warehouse_id or '', 'overdue': filters.overdue, 'zero_issue': filters.zero_issue, 'embedded': request.args.get('embedded')}) }}
     </div>
     {% endif %}
   </div>

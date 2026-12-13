@@ -159,7 +159,7 @@ def register_purchase_request_routes(app):
     @app.route('/purchase_request/<int:id>')
     @login_required
     def purchase_request_detail(id):
-        from app import (PurchaseOrder, PurchaseRequest, build_purchase_request_execution,
+        from app import (PurchaseOrder, PurchaseRequest, Supplier, build_purchase_request_execution,
                          purchase_request_item_has_material)
         request_order = PurchaseRequest.query.get_or_404(id)
         valid_items = [item for item in request_order.items if purchase_request_item_has_material(item)]
@@ -177,6 +177,12 @@ def register_purchase_request_routes(app):
             related_purchase_orders=related_purchase_orders,
             item_execution=item_execution,
             item_purchase_orders=item_purchase_orders,
+            fallback_suppliers=Supplier.query.order_by(Supplier.code).all() if (
+                request_order.status == 'approved' and any(
+                    not item.supplier_id and not (item.material and item.material.supplier_id)
+                    for item in valid_items
+                )
+            ) else [],
         )
 
     @app.route('/purchase_request/<int:id>/print')
@@ -233,7 +239,7 @@ def register_purchase_request_routes(app):
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         from app import (PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
-                         PurchaseRequestItem, STOCK_COMPARE_EPSILON, _acquire_order_write_lock,
+                         PurchaseRequestItem, Supplier, STOCK_COMPARE_EPSILON, _acquire_order_write_lock,
                          api_error, build_purchase_request_execution, generate_order_no,
                          log_operation, parse_float_value, purchase_request_item_has_material,
                          round_to_2_decimals, update_purchase_order_status)
@@ -334,9 +340,18 @@ def register_purchase_request_routes(app):
                 return api_error(f'包含已停用物料（{"、".join(inactive_codes[:5])}），不能下推生成采购单')
 
             grouped_items = {}
+            fallback = str(payload.get('supplier_id') or '').strip() if isinstance(payload, dict) else ''
             for req_item in push_items:
-                supplier_id = req_item.supplier_id or (req_item.material.supplier_id if req_item.material else None) or 0
+                supplier_id = req_item.supplier_id or (req_item.material.supplier_id if req_item.material else None)
+                if not supplier_id and fallback.isdecimal() and len(fallback) <= 18:
+                    supplier_id = int(fallback)
+                if not supplier_id:
+                    db.session.rollback()
+                    return api_error('所选明细缺少供应商，请为缺少供应商的明细选择供应商后再生成采购单')
                 grouped_items.setdefault(supplier_id, []).append(req_item)
+            if Supplier.query.filter(Supplier.id.in_(grouped_items.keys())).count() != len(grouped_items):
+                db.session.rollback()
+                return api_error('采购申请明细的供应商无效，请核对供应商档案')
             if len(grouped_items) > 1:
                 created_orders = []
                 for supplier_id, group_items in grouped_items.items():
@@ -1113,6 +1128,8 @@ def register_purchase_request_routes(app):
                     unknown_summary, '采购申请单', preview_only=False, total_rows=len(precheck_rows)
                 )
                 return jsonify(payload), status_code
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -1127,6 +1144,17 @@ def register_purchase_request_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空或数量不正确')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'PR')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '申请人': _get_excel_cell(row, col_map, 'applicant'),
+                    '部门': _get_excel_cell(row, col_map, 'department'),
+                    '紧急程度': _get_excel_cell(row, col_map, 'urgency'),
+                    '期望到货': _get_excel_cell(row, col_map, 'expected_date'),
+                    '申请原因': _get_excel_cell(row, col_map, 'reason'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if not order:
                     if PurchaseRequest.query.filter_by(request_no=order_no).first():

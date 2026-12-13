@@ -231,6 +231,9 @@ class TestBug20260907014:
 
     def test_T6_api_pagination_response(self):
         """API：page=2&page_size=1 → total=3、len(data)=1、total_pages=3、truncated=False。"""
+        with app_module.app.app_context():
+            app_module.set_system_setting('price_dimension_enabled', '1')
+            db.session.commit()
         client = app_module.app.test_client()
         client.post("/login", data={"username": "admin", "password": "admin"})
         r = client.get(

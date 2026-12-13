@@ -43,6 +43,38 @@ def work_order_finished_receipt_remaining(work_order, *, exclude_id=None, includ
     return max(0, round(float(work_order.planned_quantity or 0) - float(receipts.scalar() or 0), 4))
 
 
+def work_order_net_materials(work_order_id, *, excluding=None, changing_return=None):
+    """Use posted, signed movements of this work order only. Drafts never qualify."""
+    from models import InOrder, InOrderItem, ProductionRequisition, StockTransaction
+
+    movements = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
+        ProductionRequisition, ProductionRequisition.id == StockTransaction.reference_id,
+    ).filter(
+        StockTransaction.reference_type == 'requisition', ProductionRequisition.status == 'completed',
+        ProductionRequisition.work_order_id == work_order_id, ProductionRequisition.id != (excluding or 0),
+    ).group_by(StockTransaction.material_id)
+    net = {mid: -quantity for mid, quantity in movements}
+    returned = db.session.query(InOrderItem.material_id, db.func.sum(InOrderItem.quantity)).join(InOrder).filter(
+        InOrder.source_work_order_id == work_order_id, InOrder.work_order_in_kind == 'production_return',
+        InOrder.status == 'completed', InOrder.id != (changing_return or 0),
+    ).group_by(InOrderItem.material_id)
+    for mid, quantity in returned:
+        net[mid] = round(net.get(mid, 0) - quantity, 4)
+    return net
+
+
+def _protect_finished_work(work_order_id, *, excluding=None, changing_return=None, quantities=None):
+    from models import WorkOrder
+
+    work = db.session.get(WorkOrder, work_order_id, with_for_update=True, populate_existing=True)
+    if not work or not (work.completed_quantity or work.status == 'completed'):
+        return True, ''
+    net = work_order_net_materials(work_order_id, excluding=excluding, changing_return=changing_return)
+    if not any(qty - (quantities or {}).get(mid, 0) > _QTY_EPS for mid, qty in net.items()):
+        return False, '工单已有完工入库，不能使净领料归零。请先核对并反提交相关完工入库单'
+    return True, ''
+
+
 def check_work_order_finished_receipt(order, *, include_pending=False):
     """Check a linked receipt inside the caller's locked transaction."""
     work_order_id = getattr(order, 'source_work_order_id', None)
@@ -62,6 +94,8 @@ def check_work_order_finished_receipt(order, *, include_pending=False):
     quantity = sum(float(item.quantity or 0) for item in order.items)
     if quantity - remaining > _QTY_EPS:
         return f'本次完工入库 {quantity:g} 超过工单剩余可入库量 {remaining:g}'
+    if not include_pending and not any(qty > _QTY_EPS for qty in work_order_net_materials(work_order_id).values()):
+        return '本工单没有实际净领料，禁止完工入库。请先完成关联领料单'
     return ''
 
 
@@ -328,6 +362,11 @@ def check_work_order_return_remaining(in_order):
     if not current_by_mat:
         return True, ''
 
+    if wo_id and kind == 'production_return':
+        allowed, reason = _protect_finished_work(wo_id, changing_return=in_order.id, quantities=current_by_mat)
+        if not allowed:
+            return False, reason
+
     # 分支 1：关联生产工单的退料入库（work_order_in_kind == 'production_return'）
     if wo_id and kind == 'production_return' and not project_request_id:
         issued_by_mat = {}
@@ -503,4 +542,5 @@ def check_work_order_requisition_revert_allowed(requisition):
                 mat = db.session.get(Material, mid)
                 code = mat.code if mat else str(mid)
                 return False, f'物料 {code} 已退料 {ret_qty:g}，反提交本领料单后将导致剩余实领({other_issued.get(mid, 0.0):g})小于已退料，请先反提交对应退料单'
+        return _protect_finished_work(wo_id, excluding=requisition.id)
     return True, ''

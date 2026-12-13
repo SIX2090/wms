@@ -381,7 +381,7 @@
     if (!r) return t;
     return {
       ...t,
-      stock: r.stock,
+      stock: r.allocated,
       net: r.net,
       issued: r.issued,
       returned: r.returned,
@@ -498,6 +498,19 @@
         const location = $('#location')?.value.trim() || '';
         if (issue && init.location && !location) throw Error('请填写发料库位');
         const body = { revision_id: init.revision, warehouse_id: +warehouse, expected_date: due, items, location };
+        if (!issue) {
+          const warnings = [];
+          body.reviewed_orders = {};
+          items.forEach((item, i) => {
+            const r = balances.get(rows[i].code);
+            if (r.review_key) {
+              body.reviewed_orders[item.material_id] = r.review_key;
+              warnings.push(r.code + ' ' + r.warning + '，可能重复 ' + Math.min(item.quantity, r.overlap));
+            }
+          });
+          if (warnings.length && !window.confirm(warnings.join('\n') +
+              '\n取消后可催料、调整原单或换供应商。确认仍要追加采购申请？')) return;
+        }
         const path = init.root + (issue ? '/requisition' : '/purchase-request'),
           intent = path + JSON.stringify(body);
         if (!orderKeys.has(intent)) orderKeys.set(intent, uid());
@@ -584,7 +597,7 @@
     short: '可请购',
     applied: '申请未转',
     transit: '有效在途',
-    stock: '本仓可用',
+    stock: '试算分配',
     other: '其他采购承诺',
     received: '已到货',
     over: '超额',

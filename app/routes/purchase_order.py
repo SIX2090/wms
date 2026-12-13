@@ -385,7 +385,7 @@ def register_purchase_order_routes(app):
     @login_required
     def import_purchase_order():
         from flask_login import current_user
-        from app import (Material, PurchaseOrder, PurchaseOrderItem,
+        from app import (Contract, Material, PurchaseOrder, PurchaseOrderItem,
                          _find_or_create_material, _find_or_create_supplier,
                          _get_excel_cell, _get_excel_number, _import_result,
                          _order_no_from_row, _parse_excel_date, _read_import_sheet,
@@ -411,6 +411,8 @@ def register_purchase_order_routes(app):
             'unit': ['单位'],
             'quantity': ['数量', '采购数量'],
             'price': ['单价', '价格'],
+            'contract_no': ['合同编号', '合同单号'],
+            'project_name': ['工程名称'],
             'remark': ['备注'],
         }
         try:
@@ -463,6 +465,8 @@ def register_purchase_order_routes(app):
                     unknown_summary, '采购单', preview_only=False, total_rows=len(precheck_rows)
                 )
                 return jsonify(payload), status_code
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -477,6 +481,14 @@ def register_purchase_order_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空或数量不正确')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'PO')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '供应商': _get_excel_cell(row, col_map, 'supplier'),
+                    '预计到货': _get_excel_cell(row, col_map, 'expected_date'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if not order:
                     if PurchaseOrder.query.filter_by(order_no=order_no).first():
@@ -484,11 +496,14 @@ def register_purchase_order_routes(app):
                         skip_details.append(f'第{row_idx}行：采购单号 {order_no} 已存在')
                         continue
                     supplier_name = _get_excel_cell(row, col_map, 'supplier')
+                    if not supplier_name:
+                        db.session.rollback()
+                        return api_error(f'第{row_idx}行：采购单 {order_no} 必须填写供应商')
                     supplier = _find_or_create_supplier(supplier_name)
                     order = PurchaseOrder(
                         order_no=order_no,
                         date=_parse_excel_date(_get_excel_cell(row, col_map, 'date')),
-                        supplier_id=supplier.id if supplier else None,
+                        supplier_id=supplier.id,
                         expected_date=_parse_excel_date(_get_excel_cell(row, col_map, 'expected_date'), None) if _get_excel_cell(row, col_map, 'expected_date') else None,
                         status='pending',
                         remark=_get_excel_cell(row, col_map, 'remark'),
@@ -517,6 +532,15 @@ def register_purchase_order_routes(app):
                     return api_error(f'第 {row_idx} 行：{price_err}')
                 price = round_to_2_decimals(parsed_price)
                 amount = round_money_product(quantity, price)
+                contract_no = _get_excel_cell(row, col_map, 'contract_no')
+                project_name = _get_excel_cell(row, col_map, 'project_name')
+                contract = Contract.query.filter_by(contract_no=contract_no, status='active').first() if contract_no else None
+                if (contract_no or project_name) and not contract:
+                    db.session.rollback()
+                    return api_error(f'第{row_idx}行：请填写合同档案中有效的合同编号')
+                if project_name and project_name != contract.project_name:
+                    db.session.rollback()
+                    return api_error(f'第{row_idx}行：工程名称与合同档案不一致，请核对合同编号')
                 order.total_amount = round_to_2_decimals((order.total_amount or 0) + amount)
                 db.session.add(PurchaseOrderItem(
                     purchase_order_id=order.id,
@@ -525,6 +549,9 @@ def register_purchase_order_routes(app):
                     received_quantity=0,
                     price=price,
                     amount=amount,
+                    contract_id=contract.id if contract else None,
+                    contract_no=contract.contract_no if contract else None,
+                    project_name=contract.project_name if contract else None,
                     remark=_get_excel_cell(row, col_map, 'remark'),
                 ))
                 item_count += 1
@@ -631,9 +658,11 @@ def register_purchase_order_routes(app):
             try:
                 supplier_id = int(supplier_id) if supplier_id not in (None, '', 'null', 'None') else None
             except (TypeError, ValueError):
-                supplier_id = None
+                return api_error('请选择有效的供应商')
             supplier = db.session.get(Supplier, supplier_id) if supplier_id else None
-            if supplier_id and not supplier:
+            if supplier_id is not None and not supplier:
+                return api_error('请选择有效的供应商')
+            if supplier and supplier_name and supplier_name not in (supplier.name, supplier.code):
                 return api_error('请选择有效的供应商')
             if not supplier and supplier_name:
                 supplier = _find_or_create_supplier(supplier_name)
@@ -692,6 +721,10 @@ def register_purchase_order_routes(app):
                     valid_items.append(item_data)
             if not valid_items:
                 return api_error('请至少添加一条采购明细')
+
+            if not supplier_id:
+                db.session.rollback()
+                return api_error('采购单必须填写供应商')
 
             # BUG-2026-09-22-009：加写锁后复核状态与下游引用，防止「检查通过 →
             # 并发入库单落地 → 本请求仍在重建明细」的竞态（与删除路径
@@ -1116,7 +1149,10 @@ def register_purchase_order_routes(app):
             if not valid_qty:
                 db.session.rollback()
                 return api_error(qty_msg)
-            supplier_ids.add(order.supplier_id or 0)
+            if not order.supplier:
+                db.session.rollback()
+                return api_error(f'采购单 {order.order_no} 缺少有效供应商，请先核对原单')
+            supplier_ids.add(order.supplier_id)
             purchase_order_ids.add(order.id)
             conversion_items.append((item, order, receive_qty))
         if len(supplier_ids) > 1:
@@ -1201,6 +1237,8 @@ def register_purchase_order_routes(app):
         ]
         if inactive_codes:
             return api_error(f'原采购单包含已停用物料（{"、".join(inactive_codes[:5])}），不能直接复制')
+        if not source.supplier:
+            return api_error('原采购单缺少有效供应商，请先核对原单')
         try:
             new_order = PurchaseOrder(
                 order_no=generate_order_no('PO'),

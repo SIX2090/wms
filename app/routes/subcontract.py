@@ -1362,6 +1362,8 @@ def register_subcontract_routes(app):
         # 仅待处理状态可删除，避免删除已发料/已收货/进行中的委外单造成库存与单据不一致
         if order.status != 'pending':
             return api_error('只有待处理状态的委外加工单可以删除')
+        if order.project_links:
+            return api_error('请先在工程进度解除委外单关联')
         # 已有发料/收货单据关联的委外单不能删除，否则会破坏外键与库存追溯链
         if order.issue_orders:
             return api_error('该委外加工单已有关联发料单，不能删除')
@@ -1378,6 +1380,9 @@ def register_subcontract_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该委外加工单状态已变更，请刷新后重试'}), 409
             order = locked
+            if order.project_links:
+                db.session.rollback()
+                return api_error('请先在工程进度解除委外单关联')
             if order.issue_orders:
                 db.session.rollback()
                 return api_error('该委外加工单已有关联发料单，不能删除')
@@ -1414,6 +1419,8 @@ def register_subcontract_routes(app):
                 continue
             if order.status != 'pending':
                 return api_error(f'委外加工单“{order.order_no}”非待处理状态，不能删除')
+            if order.project_links:
+                return api_error('请先在工程进度解除委外单关联')
             if order.issue_orders:
                 return api_error(f'委外加工单“{order.order_no}”已有关联发料单，不能删除')
             if order.receive_orders:
@@ -1434,7 +1441,7 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'委外加工单 {oid} 状态已变更，请刷新后重试')
                 order = locked
-                if order.issue_orders or order.receive_orders:
+                if order.issue_orders or order.receive_orders or order.project_links:
                     db.session.rollback()
                     return api_error(f'委外加工单“{order.order_no}”已有关联单据，不能删除')
                 SubcontractItem.query.filter_by(subcontract_order_id=oid).delete()
@@ -1647,6 +1654,8 @@ def register_subcontract_routes(app):
             required = {'supplier', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（加工厂商、物料编码、数量）。检测到的表头：{", ".join(header_row)}')
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -1667,6 +1676,16 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'第{row_idx}行：{error}')
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'SC')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '加工厂商': _get_excel_cell(row, col_map, 'supplier'),
+                    '联系人': _get_excel_cell(row, col_map, 'contact'),
+                    '电话': _get_excel_cell(row, col_map, 'phone'),
+                    '交货期限': _get_excel_cell(row, col_map, 'deadline'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if order and order.warehouse != warehouse.name:
                     db.session.rollback()
@@ -2486,6 +2505,8 @@ def register_subcontract_routes(app):
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -2508,6 +2529,14 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'第{row_idx}行：{error}')
                 issue_no = _order_no_from_row(row, col_map, 'order_no', 'SF')
+                conflict = import_header_conflict(headers_by_no, issue_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '加工厂商': _get_excel_cell(row, col_map, 'supplier'),
+                    '委外单号': _get_excel_cell(row, col_map, 'subcontract_no'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 issue = orders_by_no.get(issue_no)
                 location = _get_excel_cell(row, col_map, 'location') or (issue.location if issue else '')
                 if location_management_enabled() and not location:
@@ -3294,6 +3323,8 @@ def register_subcontract_routes(app):
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、收货数量）。检测到的表头：{", ".join(header_row)}')
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -3316,6 +3347,14 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'第{row_idx}行：{error}')
                 receive_no = _order_no_from_row(row, col_map, 'order_no', 'SR')
+                conflict = import_header_conflict(headers_by_no, receive_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '加工厂商': _get_excel_cell(row, col_map, 'supplier'),
+                    '委外单号': _get_excel_cell(row, col_map, 'subcontract_no'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 receive = orders_by_no.get(receive_no)
                 location = _get_excel_cell(row, col_map, 'location') or (receive.location if receive else '')
                 if location_management_enabled() and not location:

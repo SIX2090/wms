@@ -1069,6 +1069,8 @@ def register_requisition_routes(app):
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -1083,6 +1085,16 @@ def register_requisition_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空或数量不正确')
                     continue
                 order_no = _order_no_from_row(row, col_map, 'order_no', 'REQ')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': _get_excel_cell(row, col_map, 'date'),
+                    '工单': _get_excel_cell(row, col_map, 'production_order'),
+                    'BOM编号': _get_excel_cell(row, col_map, 'bom_no'),
+                    '领料人': _get_excel_cell(row, col_map, 'picker'),
+                    '用途': _get_excel_cell(row, col_map, 'purpose'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 order = orders_by_no.get(order_no)
                 if not order and ProductionRequisition.query.filter_by(req_no=order_no).first():
                     skip += 1

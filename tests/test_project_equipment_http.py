@@ -241,6 +241,24 @@ def test_finished_product_receipts_never_exceed_work_order(engineering_case):
         work_id = work_order.id
         w.db.session.commit()
     path = f'/work_order/{work_id}/create_finished_in'
+    blocked = client.post(path, json={'quantity': 8}, headers={'X-Idempotency-Key': 'zero-materials'})
+    assert blocked.status_code == 400 and '领料' in blocked.json['msg']
+    with w.app.app_context():
+        assert w.InOrder.query.filter_by(source_work_order_id=work_id).count() == 0
+        material = w.Material(code='FINISHED-RAW', name='配料')
+        store = w.db.session.get(w.Warehouse, warehouse_id)
+        issue = w.ProductionRequisition(req_no='CAP-ISSUE', work_order_id=work_id,
+                                        warehouse=store.name, status='completed')
+        w.db.session.add_all([material, issue])
+        w.db.session.flush()
+        issue.items.append(w.ProductionRequisitionItem(material_id=material.id, quantity=1, issued_quantity=1))
+        from services.warehouse_stock_service import apply_stock_delta
+        actor = w.User.query.filter_by(username='retry-test').one().id
+        assert apply_stock_delta(material, 1, transaction_type='in', reference_type='opening_stock',
+                                 warehouse=store, operator_id=actor)[0]
+        assert apply_stock_delta(material, -1, transaction_type='out', reference_type='requisition',
+                                 reference_id=issue.id, warehouse=store, operator_id=actor)[0]
+        w.db.session.commit()
     first = _post(client, path, {'quantity': 8}, 'cap-first')
     assert client.post(f"/in_order/{first['id']}/complete", json={'force': True}).status_code == 200
     rejected = client.post(path, json={'quantity': 5}, headers={'X-Idempotency-Key': 'cap-exceed'})
@@ -293,3 +311,96 @@ def test_excel_missing_row_needs_explicit_confirmation(engineering_case):
     _post(client, root + '/save', result['payload'], 'v2')
     result = load_workbook(BytesIO(client.get(root + '/export').data))
     assert {row[0]: row[-1] for row in list(result.active.values)[1:]} == {'RETRY': 4, 'ADDED': 2}
+
+
+def test_register_project_progress(engineering_case):
+    client, keys = engineering_case
+    cid, _, wid, _ = keys
+    _sales_fixture(keys, [2, 3])
+    path = f'/contract/{cid}/progress'
+    data = dict(version=0, stage='异常', state='受阻', owner='装配负责人', note='缺少接触器',
+                due=(date.today() - timedelta(days=1)).isoformat())
+    result = _post(client, path, data, 'log-first')
+    assert _post(client, path, data, 'log-first') == result
+    stale = client.post(path, json=data, headers={'X-Idempotency-Key': 'another-editor'})
+    assert stale.status_code == 409 and '刷新' in stale.json['msg']
+    query = f'/contract/progress?warehouse_id={wid}&q=CABINET-SO&view=overdue'
+    assert client.get('/contract/progress?format=xlsx').status_code == 400
+    response = client.get(query)
+    assert '缺少接触器' in response.text and '装配负责人' in response.text
+    book = load_workbook(BytesIO(client.get(query + '&format=xlsx').data))
+    assert sum(row[5] == '接单与交付' for row in book.active.values) == 2
+    _post(client, path, dict(data, state='完成', version=result['id']), 'log-done')
+    assert '缺少接触器' not in client.get(query).text
+
+
+def test_project_progress_rows(engineering_case):
+    client, (cid, _, wid, _) = engineering_case
+    with w.app.app_context():
+        sub = w.SubcontractOrder(order_no='SUB-TEST', warehouse='重试仓')
+        w.db.session.add(sub)
+        w.db.session.commit()
+    path = f'/contract/{cid}/progress'
+    link = dict(version=0, stage='委外', state='关联', number='SUB-TEST', note='喷涂', owner='技术')
+    result = _post(client, path, link, 'sub-link')
+    query = f'/contract/progress?warehouse_id={wid}'
+    assert '/subcontract/' in client.get(query).text
+    _post(client, path, dict(link, version=result['id'], state='解除'), 'sub-unlink')
+    with w.app.app_context():
+        assert not w.SubcontractOrder.query.one().project_links
+
+
+def test_unconfirmed_po_requires_latest_review(engineering_case):
+    client, (cid, _, wid, mid) = engineering_case
+    base = f'/contract/{cid}/project-bom'
+    revision = _post(client, base + '/save', dict(mode='replace', items=[dict(code='RETRY', quantity=6)]), 'bom')
+    payload = dict(revision_id=revision['id'], warehouse_id=wid, items=[dict(material_id=mid, quantity=3)])
+    request = _post(client, base + '/purchase-request', payload, 'first-req')
+    with w.app.app_context():
+        origin = w.db.session.get(w.PurchaseRequest, request['id']).items[0]
+        vendor = w.Supplier(code='ACT', name='供应商甲')
+        order = w.PurchaseOrder(order_no='PO-A', status='pending', supplier=vendor)
+        w.db.session.add(order)
+        w.db.session.flush()
+        w.db.session.add(w.PurchaseOrderItem(purchase_order_id=order.id, purchase_request_item_id=origin.id,
+                                             material_id=mid, quantity=3))
+        w.db.session.commit()
+    row = client.get(base + f'/shortage?warehouse_id={wid}').json['rows'][0]
+    assert row['overlap'] == 3 and row['unconfirmed'] == 3 and row['inbound'] == 0
+    assert 'PO-A' in row['warning'] and '供应商甲' in row['warning']
+    denied = client.post(base + '/purchase-request', json=payload, headers={'X-Idempotency-Key': 'missing-review'})
+    assert denied.status_code == 409 and '重复采购' in denied.json['msg']
+    payload['reviewed_orders'] = {str(mid): row['review_key']}
+    assert _post(client, base + '/purchase-request', payload, 'extra-req')['id'] != request['id']
+
+
+def test_registered_need_dates_allocate_stock_once(engineering_case):
+    client, (cid, customer, wid, mid) = engineering_case
+    with w.app.app_context():
+        second = w.Contract(contract_no='B-CABINET', project_name='乙')
+        w.db.session.add(second)
+        w.db.session.flush()
+        other = second.id
+        store = w.db.session.get(w.Warehouse, wid)
+        from services.warehouse_stock_service import apply_stock_delta
+        ok, error = apply_stock_delta(w.db.session.get(w.Material, mid), 2, warehouse=store,
+                                      transaction_type='in', reference_type='in_order',
+                                      operator_id=w.User.query.one().id, remark='试算用库存')
+        assert ok, error
+        w.db.session.commit()
+    for project, days in ((cid, 1), (other, 2)):
+        _post(client, f'/contract/{project}/project-bom/save',
+              dict(mode='replace', items=[dict(code='RETRY', quantity=6)]), f'bom-{project}')
+        _post(client, f'/contract/{project}/progress',
+              dict(stage='备料', state='进行中', version=0, issue_warehouse_id=wid,
+                   due=str(date.today() + timedelta(days=days)), owner='计划员', note='排程'), f'plan-{project}')
+    def shortage(project):
+        result = client.get(f'/contract/{project}/project-bom/shortage?warehouse_id={wid}')
+        assert result.status_code == 200
+        return result.json['rows'][0]
+    first, last = shortage(cid), shortage(other)
+    assert (first['shortage'], last['shortage']) == (4, 6)
+    assert first['allocated'] + last['allocated'] == 2
+    assert last['single_shortage'] == first['single_shortage'] == 4
+    with w.app.app_context():
+        assert w.StockTransaction.query.filter_by(material_id=mid).count() == 1

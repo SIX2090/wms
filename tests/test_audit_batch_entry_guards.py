@@ -77,7 +77,7 @@ def _make_in_order(receive=10, po_qty=10):
                                 quantity=po_qty, price=10, received_quantity=0)
     db.session.add(po_item)
     db.session.flush()
-    order = InOrder(order_no='IN-1', date=date.today(), business_type='采购入库',
+    order = InOrder(order_no='IN-1', date=date.today(), business_type='采购入库', supplier_id=po.supplier_id,
                     warehouse='主仓', status='pending', operator_id=1)
     db.session.add(order)
     db.session.flush()

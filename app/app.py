@@ -12602,6 +12602,9 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
     if order.status == 'closed':
         return None, '该采购单已关闭，不能继续入库'
 
+    if not order.supplier:
+        return None, '采购单缺少有效供应商，请先核对原单'
+
     warehouse_obj, warehouse_error = validate_inventory_warehouse(warehouse) if warehouse else (get_default_warehouse(), None)
     if not warehouse_obj:
         return None, warehouse_error or '请选择入库仓库'
@@ -31292,14 +31295,14 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     include_prices = (
         report_type not in (
             'in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'purchase_in_detail', 'inventory_turnover', 'warehouse_monthly',
-            'inventory', 'inventory_analysis', 'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary',
+            'summary', 'ledger', 'inventory', 'inventory_analysis', 'inventory_aging', 'purchase_order_execution', 'supplier_purchase_summary',
             'material_purchase_summary', 'requisition', 'subcontract', 'check',
             *_NEW_REPORT_TYPES,
         ) or price_dimension_enabled()
     )
     print_snapshot = (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type == 'inventory_aging' or report_type in _NEW_REPORT_TYPES) and request.args.get('web_print') == '1'
     sort_field = (request.args.get('sort_field') or '').strip()
-    if not include_prices and sort_field in ('amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
+    if not include_prices and sort_field in ('amount', 'in_amount', 'out_amount', 'net_amount', 'price', 'received_amount', 'remaining_amount', 'avg_price',
                                              'returned_amount', 'min_price', 'untaxed_amount', 'tax_amount',
                                              'fee_amount', 'diff_amount', 'stock_value', 'return_amount',
                                              'age_0_30_amount', 'age_31_90_amount', 'age_91_180_amount', 'age_180_plus_amount'):
@@ -31611,7 +31614,7 @@ def _build_report_excel_download(report_type, filters):
     raw_sheet_title = (definition.get('title') if definition else '') or '报表'
     sheet_title = re.sub(r'[\\/*?:\[\]]', '_', str(raw_sheet_title))[:31] or '报表'
     hide_money_columns = (
-        report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition')
+        report_type in ('summary', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition')
         and not filters.get('include_prices', True)
     )
     workbook = Workbook(write_only=True)
@@ -33336,6 +33339,8 @@ def _collect_ledger_rows(filters):
     for row in rows:
         row.pop('_ts', None)
         row.pop('_txn_id', None)
+        if not filters.get('include_prices', True):
+            row.pop('amount', None)  # 只移除行金额，台账 summary.amount 表示期末结存数量。
     return rows
 
 def _purchase_order_item_query(filters):
@@ -37376,9 +37381,10 @@ def _build_report_payload(report_type, filters):
     if builder is None or definition is None:
         raise ValueError('unsupported report type')
 
+    price_aggregate = report_type in ('summary', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')
     if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
             or report_type in _NEW_REPORT_TYPES or report_type in ('inventory', 'inventory_analysis', 'inventory_aging', 'requisition')
-            or report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')) and not filters.get('include_prices', True):
+            or price_aggregate) and not filters.get('include_prices', True):
         definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
                                         for key in ('summary_labels', 'summary_types')})
 
@@ -37387,9 +37393,10 @@ def _build_report_payload(report_type, filters):
     sql_builder = SQL_PAGED_REPORT_BUILDERS.get(report_type)
     if sql_builder is not None:
         columns, rows, summary, total = sql_builder(filters)
-        if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary') and not filters.get('include_prices', True):
+        if price_aggregate and not filters.get('include_prices', True):
             from services.report_print_preview import visible_report_data
             columns, rows = visible_report_data(columns, rows, include_prices=False)
+            _, (summary,) = visible_report_data([], [summary], include_prices=False)
         truncated = bool(filters['export'] == 'excel' and total > len(rows))
         # 导出路径的截断已由 total > len(rows) 显式表达，
         # g 标记读后即清，防止同一上下文二次查询串值（与内存路径一致）

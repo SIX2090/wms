@@ -23,9 +23,13 @@
     const due = byId('projectDue');
     const quantities = byId('projectQuantities');
     let snapshot = null;
+    let sequence = 0;
     const requestKeys = new Map();
     const clear = () => {
+        sequence++;
         snapshot = null;
+        byId('projectDocuments').replaceChildren();
+        status.textContent = '';
         quantities.replaceChildren();
     };
     warehouse.addEventListener('change', clear);
@@ -38,9 +42,11 @@
             return;
         }
         try {
+            const current = sequence;
             const query = new URLSearchParams({warehouse_id: warehouse.value, expected_date: due.value});
             const result = await WMS.api.getRaw(panel.dataset.shortage + '?' + query);
             if (result.status !== 'success') throw new Error(result.msg);
+            if (current !== sequence) return;
             snapshot = result;
             const showDocuments = byId('projectDocuments');
             showDocuments.replaceChildren();
@@ -63,6 +69,9 @@
                     item.shortage, item.requestable, item.available_to_issue, item.surplus]) {
                     row.insertCell().textContent = text;
                 }
+                row.cells[7].textContent = item.stock + ' / 分配 ' + item.allocated;
+                row.cells[7].title = '前序工程试算占用 ' + item.prior + '，单独测算缺 ' + item.single_shortage;
+                if (item.warning) row.cells[10].textContent += ' · ' + item.warning;
                 const quantityInput = document.createElement('input');
                 quantityInput.type = 'number';
                 quantityInput.className = 'form-control form-control-sm';
@@ -93,6 +102,18 @@
             const body = {revision_id: snapshot.revision_id, warehouse_id: Number(warehouse.value),
                 expected_date: due.value || null, work_order_id: Number(panel.dataset.workOrder) || null,
                 location: byId('projectLocation')?.value || '', items};
+            if (button.dataset.projectDraft.endsWith('/purchase-request')) {
+                const warnings = [];
+                body.reviewed_orders = {};
+                for (const line of items) {
+                    const r = snapshot.rows.find(x => x.material_id === line.material_id);
+                    if (!r?.review_key) continue;
+                    body.reviewed_orders[line.material_id] = r.review_key;
+                    warnings.push(r.code + ' ' + r.warning + '，可能重复 ' + Math.min(r.overlap, line.quantity));
+                }
+                if (warnings.length && !window.confirm(warnings.join('\n') +
+                    '\n取消后可催料、调整原单或换供应商。确认仍要追加采购申请？')) return;
+            }
             const identity = button.dataset.projectDraft + JSON.stringify(body);
             if (!requestKeys.has(identity)) requestKeys.set(identity, crypto.randomUUID());
             button.disabled = true;

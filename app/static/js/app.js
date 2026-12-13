@@ -2009,7 +2009,17 @@ function showImportModalForModule(module) {
             var formData = new FormData();
             formData.append('file', fileInput.files[0]);
             fileInput.disabled = true;
-            var res = await WMS.api.postRaw(module.importUrl, formData);
+            var res;
+            try {
+                res = await WMS.api.postRaw(module.importUrl, formData);
+            } catch (error) {
+                if (module.importUrl !== '/sales/import' || !error?.data?.requires_confirm ||
+                    !WMS.handleImportUnknownMaterialsConfirm) throw error;
+                res = await WMS.handleImportUnknownMaterialsConfirm(error, {
+                    url: module.importUrl, file: fileInput.files[0]
+                });
+                if (res?.cancelled) return;
+            }
             if (res && res.status === 'success') {
                 showToast(res.msg || '导入成功', 'success');
                 modal.hide();
@@ -3665,7 +3675,7 @@ function initNavigationShortcuts() {
         if (!inputs) return;
         if (inputs.contractNo) inputs.contractNo.value = contract.contract_no || '';
         if (inputs.projectName) inputs.projectName.value = contract.project_name || '';
-        if (global.WMS.purchaseReceiptContractLookup) {
+        if (global.WMS.purchaseReceiptContractLookup || inputs.contractNo?.dataset?.salesContract === '1') {
             setReceiptSelection(inputs.contractNo, contract.id, contract.contract_no, contract.project_name);
         }
     }
@@ -3750,7 +3760,7 @@ function initNavigationShortcuts() {
         if (!global.WMS || !global.WMS.api || !global.WMS.api.getContracts) return;
         input.dataset.contractAutocompleteBound = '1';
 
-        var fields = global.WMS.purchaseReceiptContractLookup && findRowInputs(input);
+        var fields = (global.WMS.purchaseReceiptContractLookup || input.dataset.salesContract === '1') && findRowInputs(input);
         var isReceiptNumber = fields && fields.contractNo === input && fields.projectName;
         var completionVersion = 0;
 

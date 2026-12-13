@@ -125,6 +125,10 @@ def check_purchase_order_not_closed_for_inbound(order, *, lock_purchase_orders=T
             False,
             f'关联采购订单 {"、".join(closed_nos)} 已关闭，请先重新打开采购单后再完成入库',
         )
+    if len(pos) != len(po_ids) or any(not po.supplier for po in pos):
+        return False, '来源采购订单缺少有效供应商，请先核对原单'
+    if any(po.supplier_id != order.supplier_id for po in pos):
+        return False, '采购入库单供应商与来源采购订单不一致，请先核对原单'
     return True, None
 
 

@@ -120,6 +120,7 @@ def test_d01_summary_excludes_pending_drafts_by_default(env):
         wms.InOrderItem(in_order_id=pending_in.id, material_id=mat.id, quantity=50, price=10.0, amount=500.0),
         wms.OutOrderItem(out_order_id=pending_out.id, material_id=mat.id, quantity=30, price=10.0, amount=300.0),
     ])
+    wms.set_system_setting('price_dimension_enabled', '1')
     wms.db.session.commit()
 
     resp_default = ctx["client"].get("/report/api/summary", query_string={"warehouse_id": wh1.id})

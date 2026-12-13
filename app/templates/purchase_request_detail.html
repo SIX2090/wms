@@ -166,6 +166,14 @@
                 </div>
                 {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                 <div class="d-flex align-items-center gap-2 flex-wrap">
+                    {% if fallback_suppliers %}
+                    <select id="fallbackSupplier" class="form-select form-select-sm w-auto" aria-label="未指定供应商的明细使用">
+                        <option value="">缺少供应商的明细请选择供应商</option>
+                        {% for supplier in fallback_suppliers %}
+                        <option value="{{ supplier.id }}">{{ supplier.code }} · {{ supplier.name }}</option>
+                        {% endfor %}
+                    </select>
+                    {% endif %}
                     <span id="pushSelectionSummary" class="text-muted small">已选 0 行</span>
                     <div class="btn-group btn-group-sm">
                         <button type="button" class="btn btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }})">
@@ -452,7 +460,10 @@ function createPurchaseOrder(id, selectedOnly) {
         }
         return showConfirm('确认由此采购申请生成采购单？', { title: '生成采购单' }).then(function(confirmed) {
             if (!confirmed) return;
-            return WMS.api.postRaw(`/purchase_request/${id}/create_purchase_order`, selectedOnly ? { items: selectedItems } : undefined)
+            const supplier = document.getElementById('fallbackSupplier');
+            const body = selectedOnly ? { items: selectedItems } : {};
+            if (supplier && supplier.value) body.supplier_id = supplier.value;
+            return WMS.api.postRaw(`/purchase_request/${id}/create_purchase_order`, Object.keys(body).length ? body : undefined)
             .then(data => {
                 if (!data || data.status !== 'success') throw new Error((data && data.msg) || '生成失败');
                 showToast(data.msg || '采购单生成成功', 'success');

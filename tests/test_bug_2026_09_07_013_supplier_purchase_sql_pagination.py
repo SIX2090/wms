@@ -213,6 +213,9 @@ class TestBug20260907013:
 
     def test_T6_api_pagination_response(self):
         """API：page=2&page_size=1 → total=2、len(data)=1、total_pages=2、truncated=False。"""
+        with app_module.app.app_context():
+            app_module.set_system_setting('price_dimension_enabled', '1')
+            db.session.commit()
         client = app_module.app.test_client()
         client.post("/login", data={"username": "admin", "password": "admin"})
         r = client.get(
@@ -226,6 +229,27 @@ class TestBug20260907013:
         assert data['total_pages'] == 2
         assert data['truncated'] is False, "SQL 聚合不应触发明细截断"
         assert data['summary']['amount'] == 280
+
+    def test_purchase_aggregate_price_visibility(self):
+        client = app_module.app.test_client()
+        client.post("/login", data={"username": "admin", "password": "admin"})
+        for enabled in (True, False):
+            with app_module.app.app_context():
+                app_module.set_system_setting('price_dimension_enabled', '1' if enabled else '0')
+                db.session.commit()
+            for kind in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary'):
+                params = dict(warehouse_id=self.wh_a_id, page_size=1, include_prices=1)
+                body = client.get('/report/api/' + kind, query_string=params).get_json()
+                assert len(body['data']) == 1 and body['total_pages'] > 1
+                assert body['summary']['quantity'] == 21
+                for name in ('summary', 'summary_labels', 'summary_types'):
+                    assert ('amount' in body[name]) is enabled
+                assert ('amount' in body['data'][0]) is enabled
+                if enabled:
+                    assert body['summary']['amount'] == 280
+                else:
+                    assert not any('price' in key or 'amount' in key for key in body['data'][0])
+                    assert not any(c.get('type') == 'money' for c in body['columns'])
 
     def test_T7_sql_path_matches_memory_path(self):
         """SQL 路径与内存路径分桶结果一致（按供应商比对，防口径漂移）。

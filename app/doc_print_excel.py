@@ -1094,6 +1094,10 @@ _STATEMENT_PRINT_REPORT_TYPES = (
 
 def _dynamic_report_template(report_type, template):
     target = report_target_code(report_type)
+    # 首次关价打印登记的数量版也是内置模板，开价后应按当前列重新选择。
+    if report_type in ('inventory', 'summary') and template.excel_template_path == (
+            f'/static/uploads/print_templates/builtin_{target}_quantity.xlsx'):
+        return True
     if report_type == 'inventory':
         return template.excel_template_path == f'/static/uploads/print_templates/{_builtin_filename(target)}'
     if report_type == 'warehouse_monthly':

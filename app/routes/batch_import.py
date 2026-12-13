@@ -219,6 +219,8 @@ def register_batch_import_routes(app):
             skip = 0
             skip_details = []
             warnings = []
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             current_order = None
             current_items = []
             for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
@@ -346,6 +348,17 @@ def register_batch_import_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：同一单据不能包含不同仓库')
                         continue
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': get_val('date'),
+                    '客户': get_val('customer'),
+                    '部门': get_val('department'),
+                    '领料人': get_val('picker'),
+                    '用途': get_val('purpose'),
+                    '库位': get_val('location'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 material_code = get_val('material_code')
                 if material_code:
                     material_name = sanitize_text_input(get_val('material_name'), max_len=100)
@@ -681,6 +694,8 @@ def register_batch_import_routes(app):
             skip = 0
             skip_details = []
             warnings = []
+            from services.import_headers import import_header_conflict
+            headers_by_no = {}
             current_order = None
             current_items = []
             for row_idx, row in enumerate(data_rows, start=2):
@@ -848,6 +863,22 @@ def register_batch_import_routes(app):
                         continue
                     db.session.add(current_order)
                     db.session.flush()
+                elif get_val('warehouse') and get_val('warehouse') != current_order.warehouse:
+                    row_wh, row_error = validate_inventory_warehouse(get_val('warehouse'))
+                    if row_error or not row_wh or row_wh.name != current_order.warehouse:
+                        db.session.rollback()
+                        return api_error(f'第{row_idx}行：单号 {order_no} 的仓库与首行不一致，请核对或分单导入')
+                conflict = import_header_conflict(headers_by_no, order_no, row_idx, {
+                    '日期': get_val('date'),
+                    '业务类型': get_val('business_type') or row_kind,
+                    '供应商': get_val('supplier') or (get_val('party') if row_kind == '采购入库' else ''),
+                    '客户': get_val('customer') or (get_val('party') if row_kind == '其他入库' else ''),
+                    '用途': get_val('purpose'),
+                    '库位': get_val('location'),
+                })
+                if conflict:
+                    db.session.rollback()
+                    return api_error(conflict)
                 material_code = get_val('material_code')
                 if material_code:
                     customer_supplied = row_customer_supplied
@@ -907,9 +938,13 @@ def register_batch_import_routes(app):
                         continue
                     if amt == 0:
                         amt = round_money_product(qty, prc)
-                    # BUG-2026-09-18-013：Excel 明细无逐行合同列，走表头兜底；
-                    # 与逐行新增（add_in_order_item）同一收口函数，避免口径分叉。
-                    _c_id, _c_no, _p_name = resolve_item_contract(current_order)
+                    # 逐行保留合同。另一合同未填工程时不能继承首行工程。
+                    line_contract = get_val('contract_no')
+                    _c_id, _c_no, _p_name = resolve_item_contract(
+                        current_order if not line_contract or line_contract == current_order.contract_no else None,
+                        user_contract_no=line_contract,
+                        user_project_name=get_val('project_name'),
+                    )
                     # P0 批次/有效期捕获：与 Web 录入共用同一解析器，保证
                     # 「Excel 导入」与「页面粘贴」两种口径完全一致。
                     # 延迟导入：routes.in_order 模块级只依赖 flask/db/utils，不触发循环导入。
