@@ -9,11 +9,11 @@
   <div class="table-responsive"><table class="table table-hover align-middle">
     <thead><tr><th>工单号</th><th>成品</th><th>计划量</th><th>发料仓</th><th>状态</th><th>用料总表</th></tr></thead>
     <tbody>{% for work, revision in choices %}
-    <tr><td><a href="{{ url_for('work_order_detail', id=work.id) }}">{{ work.work_order_no }}</a></td>
+    <tr><td><a target="_blank" rel="noopener" href="{{ url_for('work_order_detail', id=work.id) }}">{{ work.work_order_no }}</a></td>
       <td>{{ work.material.code }} · {{ work.material.name }} {{ work.material.spec or '' }}</td>
       <td>{{ '%g'|format(work.planned_quantity) }}</td><td>{{ work.issue_warehouse.name if work.issue_warehouse else '待选' }}</td>
       <td>{{ {'draft':'草稿','released':'已下达','in_progress':'生产中','completed':'已完工','closed':'已结案'}.get(work.status,'待核') }}</td>
-      <td><a class="btn btn-outline-primary btn-sm" href="{{ url_for('project_bom_page', id=contract.id, work_order=work.id) }}">{{ '查看总表 V' ~ revision.number if revision else '未建总表' }}</a></td>
+      <td><a class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener" href="{{ url_for('project_bom_page', id=contract.id, work_order=work.id) }}">{{ '查看总表 V' ~ revision.number if revision else '未建总表' }}</a></td>
     </tr>{% endfor %}</tbody>
   </table></div>
 </div>

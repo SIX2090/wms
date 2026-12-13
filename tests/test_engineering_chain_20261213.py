@@ -49,6 +49,10 @@ def test_two_work_orders_use_separate_boms_and_issue_balances(engineering_case):
         {'code': 'RETRY', 'quantity': 2}]}, 'plan-2')
     picker = client.get(root).get_data(as_text=True)
     assert all(f'work_order={wid}' in picker for wid in ids)
+    from bs4 import BeautifulSoup
+    links = BeautifulSoup(picker, 'html.parser').select('tbody tr a[href]')
+    assert len(links) == 2 * len(ids)
+    assert all(a.get('target') == '_blank' and 'noopener' in a.get('rel', []) for a in links)
     assert client.get(root + f"/shortage?warehouse_id={body['warehouse_id']}").status_code == 409
     for wid, qty in zip(ids, (6, 2)):
         res = client.get(root + f"/shortage?work_order={wid}&warehouse_id={body['warehouse_id']}")
