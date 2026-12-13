@@ -8,7 +8,7 @@
 {% block content %}
 <div class="container-fluid py-3">
 {% if order.status in ('released', 'in_progress') %}
-<p class="small text-muted">完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。</p>
+<p class="small text-muted">{% if project_contract_id %}按合同总 BOM 发料。合同实际净领料为零时禁止完工，允许分批入库，最后一批前须逐项领齐。{% else %}完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。{% endif %}</p>
 {% endif %}
   <div class="page-header mb-3">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
@@ -91,7 +91,7 @@
   <div class="row g-3 mb-3">
     <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">生产成品</span><strong>{{ order.material.code if order.material else '-' }} · {{ order.material.name if order.material else '' }}</strong></div></div>
     <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">计划 / 已完工 / 待完工</span><strong>{{ progress.planned_quantity|quantity }} / {{ progress.completed_quantity|quantity }} / {{ progress.remaining_quantity|quantity }}</strong></div></div>
-    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">完工率 / 用料齐套率</span><strong>{{ progress.completion_rate }}% / {{ progress.material_issue_rate }}%</strong></div></div>
+    <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">完工率 / 用料齐套率</span><strong>{{ progress.completion_rate }}% / {{ (progress.kit_rate|string ~ '%') if progress.kit_rate is not none else '未确定' }}</strong></div></div>
     <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">发料仓 → 入库仓</span><strong>{{ order.issue_warehouse.name if order.issue_warehouse else '-' }} → {{ order.receipt_warehouse.name if order.receipt_warehouse else '-' }}</strong></div></div>
   </div>
 
@@ -160,7 +160,11 @@
 
   <div class="card mb-3">
     <div class="card-header d-flex justify-content-between align-items-center">
-      <strong>{{ '下达后预计用料预览（按当前 BOM 展开）' if order.status == 'draft' else '工单计划用料明细（下达快照）' }}</strong>
+      {% if not project_contract_id %}<strong>{{ '下达后预计用料预览（按当前 BOM 展开）' if order.status == 'draft' else '工单计划用料明细（下达快照）' }}</strong>{% endif %}
+      {% if material_lines and material_lines[0].project_version %}
+      <strong>合同总 BOM V{{ material_lines[0].project_version }} · 同合同共用，请勿跨工单累加</strong>
+      {% endif %}
+      <span>计划 {{ progress.planned_count }} 项，未领齐 {{ progress.missing_count }} 项</span>
       {% if progress.over_issue_count > 0 %}
       <span class="badge bg-danger">存在 {{ progress.over_issue_count }} 项超领物料</span>
       {% endif %}
@@ -189,8 +193,8 @@
             <td>{{ line.material_name }}</td>
             <td>{{ line.spec or '-' }}</td>
             <td>{{ line.unit or '-' }}</td>
-            <td class="text-end">{{ line.per_unit_qty }}</td>
-            <td class="text-end">{{ '%.1f'|format((line.scrap_rate or 0) * 100) }}%</td>
+            <td class="text-end">{{ '合同总量' if line.project_version else line.per_unit_qty }}</td>
+            <td class="text-end">{% if line.project_version %}—{% else %}{{ '%.1f'|format((line.scrap_rate or 0) * 100) }}%{% endif %}</td>
             <td class="text-end fw-semibold">{{ line.planned_qty|quantity }}</td>
             <td class="text-end">{{ line.issued_qty|quantity }}</td>
             <td class="text-end">{{ line.returned_qty|quantity }}</td>
@@ -215,7 +219,7 @@
     <div class="col-md-6">
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <strong>关联工单领料单</strong>
+          <strong>{{ '合同共用领料单' if project_contract_id else '关联工单领料单' }}</strong>
           {% if project_contract_id %}<span class="text-muted small">工程退料从原领料单办理</span>{% endif %}
           <span class="text-muted small">共 {{ linked_requisitions|length }} 张</span>
         </div>

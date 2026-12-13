@@ -276,6 +276,8 @@ def _build_filtered_work_orders(args):
 
     orders = query.order_by(WorkOrder.id.desc()).all()
     today = date.today()
+    from services.project_bom_supply import _contract_material_lines
+    contract_lines = {}
     rows = []
     for wo in orders:
         if args.get('zero_issue') == '1':
@@ -288,6 +290,7 @@ def _build_filtered_work_orders(args):
         mat_lines = [
             {
                 'material_id': line.material_id,
+                'unit_id': line.unit_id,
                 'planned_qty': line.planned_qty,
                 'issued_qty': line.issued_qty,
                 'returned_qty': line.returned_qty,
@@ -297,7 +300,7 @@ def _build_filtered_work_orders(args):
         prog = compute_work_order_progress(
             wo.planned_quantity,
             wo.completed_quantity,
-            mat_lines,
+            _contract_material_lines(wo, mat_lines, contract_lines),
             planned_end_date=wo.planned_end_date,
             today=today,
             status=wo.status,
@@ -382,7 +385,7 @@ def register_work_order_routes(app):
                 prog['completed_quantity'],
                 prog['remaining_quantity'],
                 prog['completion_rate'],
-                prog['material_issue_rate'],
+                prog['kit_rate'],
                 _excel_safe_text(wo.issue_warehouse.name if wo.issue_warehouse else ''),
                 _excel_safe_text(wo.receipt_warehouse.name if wo.receipt_warehouse else ''),
                 _excel_safe_text(wo.department.name if wo.department else ''),
@@ -591,6 +594,8 @@ def register_work_order_routes(app):
                     'returned_qty': float(line.returned_qty or 0),
                 })
 
+        from services.project_bom_supply import _contract_material_lines
+        raw_lines = _contract_material_lines(wo, raw_lines)
         progress = compute_work_order_progress(
             wo.planned_quantity,
             wo.completed_quantity,
@@ -599,9 +604,18 @@ def register_work_order_routes(app):
             today=date.today(),
             status=wo.status,
         )
-        linked_requisitions = ProductionRequisition.query.filter_by(
-            work_order_id=wo.id
-        ).order_by(ProductionRequisition.id.desc()).all()
+        from models.documents import ProjectBOMRevision
+        from services.project_bom_supply import _contract_revision, _project_issue_source
+
+        project = _contract_revision(wo)
+        requisitions = ProductionRequisition.query
+        if project:
+            requisitions = requisitions.outerjoin(
+                ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
+            ).filter(_project_issue_source(project.contract_id))
+        else:
+            requisitions = requisitions.filter_by(work_order_id=wo.id)
+        linked_requisitions = requisitions.order_by(ProductionRequisition.id.desc()).all()
         linked_in_orders = InOrder.query.filter_by(
             source_work_order_id=wo.id
         ).order_by(InOrder.id.desc()).all()
@@ -680,14 +694,10 @@ def register_work_order_routes(app):
                 existing_child_qty,
             )
 
-        from services.project_bom import latest_project_bom
-        from services.project_bom_supply import project_work_order_contract
-
-        contract_id = project_work_order_contract(wo)
         return render_template(
             'work_order_detail.html',
             order=wo,
-            project_contract_id=contract_id if contract_id and latest_project_bom(contract_id) else None,
+            project_contract_id=project.contract_id if project else None,
             progress=progress,
             material_lines=progress['lines'],
             bom_warning=bom_warning,
@@ -769,6 +779,8 @@ def register_work_order_routes(app):
                     'returned_qty': float(line.returned_qty or 0),
                 })
 
+        from services.project_bom_supply import _contract_material_lines
+        raw_lines = _contract_material_lines(wo, raw_lines)
         progress = compute_work_order_progress(
             wo.planned_quantity,
             wo.completed_quantity,
@@ -792,7 +804,7 @@ def register_work_order_routes(app):
                 'name': ln.get('material_name', ''),
                 'spec': ln.get('spec', ''),
                 'unit': unit_txt,
-                'per_unit_qty': ln.get('per_unit_qty', 0),
+                'per_unit_qty': ln.get('per_unit_qty') if not ln.get('project_version') else '合同总量',
                 'scrap_pct': f"{(ln.get('scrap_rate', 0) or 0) * 100:.1f}%",
                 'quantity': ln.get('planned_qty', 0),
                 'issued_qty': ln.get('issued_qty', 0),
@@ -838,7 +850,8 @@ def register_work_order_routes(app):
                 ('发料仓 → 入库仓', f'{wo.issue_warehouse.name if wo.issue_warehouse else "-"} → {wo.receipt_warehouse.name if wo.receipt_warehouse else "-"}'),
                 ('生产部门', wo.department.name if wo.department else '未指定'),
                 ('计划开工', _fmt_date(wo.planned_start_date) or '-'),
-                ('完工/齐套率', f'{progress["completion_rate"]}% / {progress["material_issue_rate"]}%'),
+                ('完工/齐套率', f'{progress["completion_rate"]}% / ' + (
+                    f'{progress["kit_rate"]}%' if progress['kit_rate'] is not None else '未确定')),
                 ('制单人', wo.operator.username if wo.operator else '-'),
             ],
             'remark': '；'.join(remark_parts),
@@ -1216,6 +1229,8 @@ def register_work_order_routes(app):
                 return api_error('所选 BOM 存在循环依赖，禁止下达工单', 400)
             snapshot_rows = snap['lines']
 
+        from services.project_bom_supply import _contract_revision
+        project = _contract_revision(wo)
         wo.materials.clear()
         for row in snapshot_rows:
             if not row.get('material_id'):
@@ -1236,7 +1251,9 @@ def register_work_order_routes(app):
             old_data={'status': 'draft'}, new_data={'status': 'released', 'material_rows': len(wo.materials)},
         )
         db.session.commit()
-        return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已下达，共锁定 {len(wo.materials)} 项用料需求'})
+        note = (f'按合同总 BOM V{project.number} 共用 {len(project.items)} 项用料' if project
+                else f'共锁定 {len(wo.materials)} 项用料需求')
+        return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已下达，{note}'})
 
     @app.route('/work_order/<int:id>/unrelease', methods=['POST'])
     @require_role('warehouse', 'production')
@@ -1420,6 +1437,8 @@ def register_work_order_routes(app):
         order_wh = db.session.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
         if order_wh and order_wh.status != 'active':
             order_wh = None
+        if not req.issue_warehouse_id and Warehouse.query.filter_by(status='active').limit(2).count() > 1:
+            return api_error('多个仓库可用，请明确选择发料仓及成品入库仓', 400)
         issue_wh = db.session.get(Warehouse, req.issue_warehouse_id) if req.issue_warehouse_id else (order_wh or fallback_wh)
         receipt_wh = db.session.get(Warehouse, req.receipt_warehouse_id) if req.receipt_warehouse_id else (order_wh or fallback_wh)
         if not issue_wh or issue_wh.status != 'active' or not receipt_wh or receipt_wh.status != 'active':
@@ -1987,11 +2006,12 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(f'本次完工入库 {qty:g} 超过工单剩余可入库量 {remaining:g}', 400)
 
-        from services.work_order_sync import work_order_net_materials
+        from services.work_order_sync import _finish_material_error
 
-        if not any(qty > 1e-6 for qty in work_order_net_materials(wo.id).values()):
+        error = _finish_material_error(wo, qty, include_pending=True)
+        if error:
             db.session.rollback()
-            return api_error('本工单没有实际净领料，禁止完工入库。请先完成关联领料单', 400)
+            return api_error(error, 400)
 
         price_val = req_payload.price if req_payload.price is not None else float(getattr(wo.material, 'price', 0) or 0)
         price = round_to_2_decimals(max(0.0, price_val))

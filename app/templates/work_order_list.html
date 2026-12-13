@@ -126,7 +126,7 @@
                 <span class="small">{{ prog.completion_rate }}%</span>
               </div>
             </td>
-            <td class="text-end small">{{ prog.material_issue_rate }}%</td>
+            <td class="text-end small">{{ (prog.kit_rate|string ~ '%') if prog.kit_rate is not none else '未确定' }}{% if prog.lines and prog.lines[0].project_version %} · 合同{% endif %}</td>
             <td class="small">{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }} → {{ wo.receipt_warehouse.name if wo.receipt_warehouse else '-' }}</td>
             <td class="small">
               {{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}

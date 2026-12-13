@@ -273,7 +273,13 @@ def compute_work_order_progress(
     if total_planned_mat > _QTY_EPS:
         issue_rate = round(min(100.0, (total_capped_net / total_planned_mat) * 100.0), 1)
     else:
-        issue_rate = 100.0 if line_views else 0.0
+        issue_rate = 0.0
+
+    planned_lines = [line for line in line_views if line['planned_qty'] > _QTY_EPS]
+    missing = sum(line['remaining_to_issue'] > _QTY_EPS for line in planned_lines)
+    kit_rate = round(100 * (len(planned_lines) - missing) / len(planned_lines), 1) if planned_lines else None
+    if len({line.get('unit_id', line.get('unit')) for line in planned_lines}) > 1:
+        issue_rate = kit_rate
 
     return {
         'planned_quantity': _round(planned, 4),
@@ -281,6 +287,7 @@ def compute_work_order_progress(
         'remaining_quantity': _round(remaining, 4),
         'completion_rate': completion_rate,
         'material_issue_rate': issue_rate,
+        'kit_rate': kit_rate, 'missing_count': missing, 'planned_count': len(planned_lines),
         'over_issue_count': over_issue_count,
         'is_overdue': is_overdue,
         'lines': line_views,

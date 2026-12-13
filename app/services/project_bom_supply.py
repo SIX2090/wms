@@ -8,7 +8,7 @@ from models.documents import (
     PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem, SalesOrder, SalesOrderItem, WorkOrder,
 )
 from models.inventory import StockTransaction
-from models.master_data import Contract
+from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
 from services.project_bom import latest_project_bom
 from services.purchase_fulfillment import (
@@ -17,8 +17,8 @@ from services.purchase_fulfillment import (
 
 
 def project_work_order_contract(work_order):
-    line = work_order.source_sales_order_item
-    order = work_order.source_sales_order or (line.sales_order if line else None)
+    line = getattr(work_order, 'source_sales_order_item', None)
+    order = getattr(work_order, 'source_sales_order', None) or (line.sales_order if line else None)
     if line and order and getattr(line, 'sales_order_id', None) and line.sales_order_id != order.id:
         return None
     from services.document_contracts import line_terms
@@ -64,24 +64,66 @@ def _project_issue_source(contract_id):
     )
 
 
-def _net_issued(contract_id):
+def _net_issued(contract_id, *, excluding=None, changing_return=None):
     issued = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
         ProductionRequisition, ProductionRequisition.id == StockTransaction.reference_id,
     ).outerjoin(ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id).filter(
         _project_issue_source(contract_id), StockTransaction.reference_type == 'requisition',
+        ProductionRequisition.status == 'completed', ProductionRequisition.id != (excluding or 0),
     ).group_by(StockTransaction.material_id).all()
     returned = db.session.query(StockTransaction.material_id, db.func.sum(StockTransaction.quantity)).join(
         InOrder, InOrder.id == StockTransaction.reference_id,
     ).outerjoin(ProductionRequisition, ProductionRequisition.id == InOrder.source_project_requisition_id).outerjoin(
         ProjectBOMRevision, ProductionRequisition.project_bom_revision_id == ProjectBOMRevision.id,
     ).filter(
-        StockTransaction.reference_type == 'in_order',
+        StockTransaction.reference_type == 'in_order', InOrder.status == 'completed',
+        InOrder.id != (changing_return or 0),
         db.or_(ProjectBOMRevision.contract_id == contract_id,
                db.and_(InOrder.source_project_requisition_id.is_(None),
                        InOrder.work_order_in_kind == 'production_return',
                        InOrder.source_work_order_id.in_(_legacy_project_work_order_ids(contract_id)))),
     ).group_by(StockTransaction.material_id).all()
     return {material_id: round(-quantity, 2) for material_id, quantity in issued}, dict(returned)
+
+
+def _contract_revision(work):
+    contract_id = project_work_order_contract(work) if work else None
+    return latest_project_bom(contract_id) if contract_id else None
+
+
+def _contract_net(revision, **exclude):
+    issued, returned = _net_issued(revision.contract_id, **exclude)
+    return {mid: round(value - returned.get(mid, 0), 2) for mid, value in issued.items()}
+
+
+def _contract_material_lines(work, fallback, cache=None):
+    """Read the shared live BOM for display, never copy demand into each order."""
+    cid = project_work_order_contract(work)
+    if not cid:
+        return fallback
+    if cache is not None and cid in cache:
+        return cache[cid] if cache[cid] is not None else fallback
+    revision = latest_project_bom(cid)
+    result = None
+    if revision:
+        balances = project_issue_quantities(revision)
+        lines = {item.material_id: item for item in revision.items}
+        result = []
+        for mid, balance in sorted(balances.items()):
+            item = lines.get(mid)
+            if not item and not (balance['issued'] or balance['returned']):
+                continue
+            removed = None if item else db.session.get(Material, mid)
+            source = item or removed
+            result.append(dict(material_id=mid, material_code=source.code if source else str(mid),
+                               material_name=source.name if source else '原物料', spec=source.spec if source else '',
+                               unit=item.unit_name if item else '', unit_id=source.unit_id if source else None,
+                               per_unit_qty=None, scrap_rate=None, planned_qty=balance['total'],
+                               issued_qty=balance['issued'], returned_qty=balance['returned'],
+                               project_version=revision.number, pending_issue=balance['pending_issue']))
+    if cache is not None:
+        cache[cid] = result
+    return result if result is not None else fallback
 
 
 def _pending_issues(contract_id, exclude_id):
@@ -326,6 +368,10 @@ def validate_project_requisition(requisition):
     if saved.contract_id != contract_id:
         return '工程 BOM 与工单所属合同不一致'
     work_order = getattr(requisition, 'work_order', None)
+    if requisition.work_order_id and (not work_order or project_work_order_contract(work_order) != saved.contract_id):
+        return '来源工单与工程 BOM 合同不一致'
+    if work_order and work_order.status not in ('released', 'in_progress'):
+        return '来源工单未下达或已完工，请核对领料归属'
     if work_order and (not work_order.issue_warehouse
                        or work_order.issue_warehouse.name != requisition.warehouse):
         return '领料仓与工单发料仓不一致'
@@ -335,6 +381,10 @@ def validate_project_requisition(requisition):
     latest = latest_project_bom(contract.id)
     if latest is None or latest.id != saved.id:
         return '工程 BOM 已更新，请在领料详情核对新版后再完成'
+    expected_units = {line.material_id: line.unit_id for line in latest.items}
+    for item in requisition.items:
+        if item.material_id in expected_units and (item.unit_id or item.material.unit_id) != expected_units[item.material_id]:
+            return '领料单位与工程 BOM 不一致，请核对物料单位'
     balances = project_issue_quantities(latest, exclude_id=requisition.id)
     try:
         project_requested_quantities(requisition.items, balances, field='available_to_issue')

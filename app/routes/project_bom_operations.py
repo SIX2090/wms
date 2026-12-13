@@ -60,10 +60,13 @@ def _project_document_context(contract_id, payload):
     work_order = db.session.get(WorkOrder, payload.work_order_id) if payload.work_order_id else None
     if payload.work_order_id and (
         work_order is None or project_work_order_contract(work_order) != contract.id
-        or work_order.issue_warehouse_id != warehouse.id
-        or work_order.status not in ('released', 'in_progress')
     ):
-        raise ValueError('工单的合同工程、状态或领料仓与当前操作不一致')
+        raise ValueError('来源工单与当前合同工程不一致')
+    if work_order and work_order.status not in ('released', 'in_progress'):
+        raise ValueError('来源工单未下达或已完工，请从合同总 BOM 办理工程用料')
+    if work_order and work_order.issue_warehouse_id != warehouse.id:
+        name = work_order.issue_warehouse.name if work_order.issue_warehouse else '未设置'
+        raise ValueError(f'工单发料仓为{name}，当前选择{warehouse.name}。请核对工单发料仓。')
     return contract, revision, warehouse, work_order
 
 
@@ -229,7 +232,7 @@ def register_project_bom_operations(app):
             return _error(str(error), 409)
         stage_order_audit('create_project_requisition', order, target_name=order.req_no,
                           new={'contract_id': id, 'revision_id': revision.id, 'warehouse': warehouse.name,
-                               'materials': selected})
+                               'materials': selected, 'work_order_id': order.work_order_id})
         result = dict(status='success', id=order.id, order_no=order.req_no, msg='已生成工程领料草稿',
                       url=url_for('requisition_detail', id=order.id))
         stage_document_response(result)

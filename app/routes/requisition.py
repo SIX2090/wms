@@ -293,7 +293,7 @@ def register_requisition_routes(app):
 
             db.session.flush()
             db.session.expire(requisition, ['items'])
-            if getattr(requisition, 'work_order_id', None):
+            if requisition.work_order_id or requisition.project_bom_revision_id:
                 from services.work_order_sync import check_work_order_requisition_over_issue
                 wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
                 if not wo_ok:
@@ -502,7 +502,7 @@ def register_requisition_routes(app):
             db.session.add(item)
             db.session.flush()
             db.session.expire(requisition, ['items'])
-            if getattr(requisition, 'work_order_id', None):
+            if requisition.work_order_id or requisition.project_bom_revision_id:
                 from services.work_order_sync import check_work_order_requisition_over_issue
                 wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
                 if not wo_ok:
@@ -566,7 +566,7 @@ def register_requisition_routes(app):
             item.quantity = quantity
             db.session.flush()
             db.session.expire(requisition, ['items'])
-            if getattr(requisition, 'work_order_id', None):
+            if requisition.work_order_id or requisition.project_bom_revision_id:
                 from services.work_order_sync import check_work_order_requisition_over_issue
                 wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
                 if not wo_ok:
@@ -706,7 +706,7 @@ def register_requisition_routes(app):
                 return api_error(errors[0] if errors else '未添加任何明细')
             db.session.flush()
             db.session.expire(requisition, ['items'])
-            if getattr(requisition, 'work_order_id', None):
+            if requisition.work_order_id or requisition.project_bom_revision_id:
                 from services.work_order_sync import check_work_order_requisition_over_issue
                 wo_ok, is_over, wo_msg = check_work_order_requisition_over_issue(requisition)
                 if not wo_ok:
@@ -782,7 +782,7 @@ def register_requisition_routes(app):
                 if not wo_ok:
                     db.session.rollback()
                     return api_error(wo_msg, 400)
-            if has_wo_link or has_direct_return:
+            if has_wo_link or has_direct_return or requisition.project_bom_revision_id:
                 from services.work_order_sync import check_work_order_requisition_revert_allowed
                 rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
                 if not rev_ok:

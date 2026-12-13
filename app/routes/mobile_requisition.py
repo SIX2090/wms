@@ -498,6 +498,8 @@ def register_mobile_requisition_routes(app):
                 }
                 for line in (wo.materials or ())
             ]
+            from services.project_bom_supply import _contract_material_lines
+            raw_lines = _contract_material_lines(wo, raw_lines)
             prog = compute_work_order_progress(
                 wo.planned_quantity,
                 wo.completed_quantity,
@@ -520,7 +522,8 @@ def register_mobile_requisition_routes(app):
                 'material_name': fg.name if fg else '',
                 'planned_quantity': round(float(wo.planned_quantity or 0), 2),
                 'completed_quantity': round(float(wo.completed_quantity or 0), 2),
-                'material_issue_rate': prog.get('material_issue_rate', 0),
+                'material_issue_rate': prog.get('kit_rate') or 0,
+                'contract_bom': bool(raw_lines and raw_lines[0].get('project_version')),
                 'remaining_line_count': rem_lines,
                 'has_bom_lines': bool(raw_lines),
                 'pending_req_count': len(nos),
@@ -632,6 +635,8 @@ def register_mobile_requisition_routes(app):
                 }
                 for line in (wo.materials or ())
             ]
+            from services.project_bom_supply import _contract_material_lines
+            raw_lines = _contract_material_lines(wo, raw_lines)
             prog = compute_work_order_progress(
                 wo.planned_quantity,
                 wo.completed_quantity,
