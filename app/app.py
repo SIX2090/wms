@@ -32412,6 +32412,7 @@ def _out_detail_row(item):
     if material is None:
         return None
     from services.sales_fulfillment import sales_delivery_identity
+    delivery = sales_delivery_identity(item, order)
     department_name = order.department.name if order.department else ''
     customer_text = (order.customer or '') if order.business_type in OUT_NON_REQUISITION_BUSINESS_TYPES else (
         department_name or order.customer or '')
@@ -32423,7 +32424,8 @@ def _out_detail_row(item):
         # 用户无法分辨某行是领料、其他出库还是采购退货，也无法核对筛选是否生效。
         # 空类型按领料口径展示（与 out_order_list「空类型按领料计」一致）。
         'business_type': order.business_type or '领料单',
-        **sales_delivery_identity(item, order),
+        'contract_no': delivery['contract_no'],
+        'project_name': delivery['project_name'],
         'customer': customer_text,
         'picker': order.picker or '',
         'warehouse': order.warehouse or '',

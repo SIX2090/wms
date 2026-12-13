@@ -1149,5 +1149,5 @@
 - 根因及影响：合同项目快照不全时导出误取单头，自定义打印外层漏列项目。标签入口未读取逐料张数，旧标签缺单位。
 - 修复：销售行仅回填同合同工程，查单显示客户编码并以中文提示失效仓。按请求顺序初始化标签张数，内置90×50增加单位，入库A4加页码。
 - 同类点已排查：销售列表、单据与明细导出、系统及指定模板打印、价格开关，标签网页、预览、下载和令牌校验。
-- 回归：test_sales_delivery_identity、test_sales_excel_project_and_label_reprint、test_builtin_material_label_supports_card_and_legacy_list_and_custom_size，逐张解码及100行长单复算。
+- 回归：test_sales_delivery_identity、test_sales_excel_project_and_label_reprint、test_builtin_material_label_supports_card_and_legacy_list_and_custom_size，逐张解码及100行长单复算。首轮 CI 暴露明细字段未显式映射及箱体销售出库日期合并区变化，恢复原合并边界，新增列上方显示仓库。复验带箱体和普通销售单两种版式。
 - 生效确认：待确认。生产需重启 WMS 服务生效，本次不部署、不重启。

@@ -195,10 +195,13 @@ def test_sales_excel_project_and_label_reprint(menu_documents):
     with w.app.app_context():
         from routes.out_order import _build_out_order_excel
         from openpyxl import load_workbook
-        order = w.OutOrder(order_no='FIT-EX', business_type='销售出库', contract_no='H2', project_name='乙')
+        order = w.OutOrder(order_no='FIT-EX', business_type='销售出库', warehouse='甲仓',
+                           contract_no='H2', project_name='乙')
         order.items.append(w.OutOrderItem(material_id=mid, quantity=1, contract_no='H1', project_name='甲'))
         sheet = load_workbook(_build_out_order_excel(order, show_price=False)).active
         columns = [c.value for c in sheet[3]]
+        assert sheet.cell(2, columns.index('工程名称') + 1).value == '仓库：甲仓'
+        assert 'E2:H2' in {str(region) for region in sheet.merged_cells.ranges}
         assert sheet.cell(4, columns.index('工程名称') + 1).value == '甲'
         assert sheet.cell(4, columns.index('合同编号') + 1).value == 'H1'
 

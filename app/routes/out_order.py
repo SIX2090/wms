@@ -269,7 +269,12 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
     party_label = _out_order_party_label(business_type)
     party = (getattr(order, 'customer', None) or '') if business_type in ('销售出库', '采购退货出库', '其他出库') else department
     ws['A2'] = _sanitize_excel_cell(f'{party_label}：{party}')
-    ws.merge_cells(start_row=2, start_column=date_column, end_row=2, end_column=last_column)
+    ws.merge_cells(start_row=2, start_column=date_column, end_row=2, end_column=indexes['合同编号'])
+    if business_type == '销售出库':
+        warehouse_text = getattr(order, 'warehouse', None) or '未登记'
+        wh_cell = ws.cell(row=2, column=indexes['工程名称'], value=_sanitize_excel_cell(f'仓库：{warehouse_text}'))
+        wh_cell.font = body_font
+        wh_cell.alignment = Alignment(horizontal='left', vertical='center', shrink_to_fit=True)
     date_cell = ws.cell(row=2, column=date_column, value=_sanitize_excel_cell(f'日期：{date_str}'))
     ws['A2'].font = body_font
     ws['A2'].alignment = left_align
