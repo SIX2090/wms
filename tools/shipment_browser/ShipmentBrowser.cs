@@ -12,11 +12,11 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-// WMS and each carrier have separate WebView2 data directories. No local HTTP listener.
+// Separate browser profiles for WMS and each carrier. No local HTTP listener.
 internal sealed class ShipmentBrowser : Form
 {
     internal const string Hll = "https://www.hllep.com/";
-    internal const string Kye = "https://uc.ky-express.com/#/login/password?sourceFrom=website";
+    private EdgeOrderPicker edge;
     private readonly string origin;
     private readonly string storage;
     private bool busy;
@@ -106,12 +106,12 @@ internal sealed class ShipmentBrowser : Form
         return core;
     }
 
-    internal static bool Portal(string url, bool hll)
+    internal static bool Portal(string url)
     {
         Uri uri;
         if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme != "https" ||
             !uri.IsDefaultPort || uri.UserInfo != "") return false;
-        string[] domains = hll ? new[] { "hllep.com", "huolala.cn" } : new[] { "ky-express.com", "kye-erp.com" };
+        string[] domains = { "hllep.com", "huolala.cn" };
         return Array.Exists(domains, d => uri.IdnHost == d || uri.IdnHost.EndsWith("." + d, StringComparison.Ordinal));
     }
 
@@ -144,17 +144,22 @@ internal sealed class ShipmentBrowser : Form
 
     private Dictionary<string, string> PickOrder(string carrier, string scope)
     {
-        bool hll = carrier == "hll";
-        var home = hll ? Hll : Kye;
         if (activeScope != scope)
         {
             ClosePortals();
             activeScope = scope;
         }
+        if (carrier == "kye")
+        {
+            if (edge == null || edge.IsDisposed)
+                edge = new EdgeOrderPicker(Path.Combine(storage, "edge-kye-" + scope));
+            return edge.SelectOrder(this);
+        }
+
         Form dialog;
         if (!portals.TryGetValue(carrier, out dialog) || dialog.IsDisposed)
         {
-            dialog = new Form { Text = hll ? "货拉拉企业版" : "跨越速运",
+            dialog = new Form { Text = "货拉拉企业版",
                 WindowState = FormWindowState.Maximized, StartPosition = FormStartPosition.CenterParent };
             portals[carrier] = dialog;
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
@@ -176,22 +181,22 @@ internal sealed class ShipmentBrowser : Form
                     if (dialog.IsDisposed) return;
                     core.Settings.IsWebMessageEnabled = false;
                     core.NavigationStarting += (sender, ev) => {
-                        if (!Portal(ev.Uri, hll))
+                        if (!Portal(ev.Uri))
                         {
                             ev.Cancel = true;
                             tip.Text = "已阻止非本平台链接。请在平台订单页操作。";
                             return;
                         }
                         pick.Enabled = false;
-                        dialog.Text = (hll ? "货拉拉企业版" : "跨越速运") + "    " + new Uri(ev.Uri).IdnHost;
+                        dialog.Text = "货拉拉企业版    " + new Uri(ev.Uri).IdnHost;
                     };
                     core.NewWindowRequested += (sender, ev) => {
                         ev.Handled = true;
-                        if (Portal(ev.Uri, hll)) core.Navigate(ev.Uri);
+                        if (Portal(ev.Uri)) core.Navigate(ev.Uri);
                         else tip.Text = "仅支持在本平台内打开订单。";
                     };
                     core.NavigationCompleted += (sender, ev) => {
-                        pick.Enabled = ev.IsSuccess && Portal(core.Source, hll);
+                        pick.Enabled = ev.IsSuccess && Portal(core.Source);
                         tip.Text = ev.IsSuccess ? "打开订单详情，或选中一张订单行的文字，再点「选取当前订单」。"
                             : "页面未能加载，请检查网络后刷新。";
                     };
@@ -202,7 +207,7 @@ internal sealed class ShipmentBrowser : Form
                         try
                         {
                             string source = core.Source;
-                            if (!Portal(source, hll)) return;
+                            if (!Portal(source)) return;
                             string script;
                             using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("read-order.js"))
                             using (var reader = new StreamReader(input)) script = reader.ReadToEnd();
@@ -220,7 +225,7 @@ internal sealed class ShipmentBrowser : Form
                         catch (Exception) { tip.Text = "订单读取失败，可重新选择，或取消后手工登记。"; }
                         finally { if (!dialog.IsDisposed) pick.Enabled = true; }
                     };
-                    core.Navigate(home);
+                    core.Navigate(Hll);
                 }
                 catch (Exception)
                 {
@@ -240,6 +245,8 @@ internal sealed class ShipmentBrowser : Form
 
     private void ClosePortals()
     {
+        if (edge != null) edge.Dispose();
+        edge = null;
         foreach (var portal in portals.Values) portal.Dispose();
         portals.Clear();
     }

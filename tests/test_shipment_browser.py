@@ -34,3 +34,45 @@ def test_shipment_selection(case):
     subprocess.run(['node', '-e', """const assert = require('node:assert/strict');
 const parse = require('./tools/shipment_browser/read-order.js');
 """ + case], cwd=ROOT, check=True)
+
+
+def test_kye_uses_dedicated_edge_and_only_reads_one_current_order():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const { pickOrder, openEdge } = require('./tools/shipment_browser/kye-edge.cjs');
+const url = 'https://uc.ky-express.com/#/admin/detail';
+const make = (address, visible, waybill) => ({
+    url: () => address,
+    isClosed: () => false,
+    evaluate: async fn => {
+        assert.equal(address, url);
+        if (typeof fn === 'function') return visible;
+        assert.ok(visible);
+        assert.match(fn, /getSelection/);
+        return {waybill, signed:'1', freight:'58.55', other:'exclude'};
+    }
+});
+(async () => {
+    const pages = [make(url,true,'KY1234567'),make(url,false,'KY7654321')];
+    const context = { pages: () => pages };
+    const invalid = ['https://uc.ky-express.com.example.org', 'http://uc.ky-express.com',
+                     'https://other.example.com', 'https://uc.ky-express.com:8443', 'https://www.hllep.com/'];
+    for (const address of invalid) assert.equal(await pickOrder({pages:()=>[make(address,true,'KY1234567')]}), null);
+    assert.deepEqual(await pickOrder(context), {waybill:'KY1234567', signed:'1', freight:'58.55'});
+    pages.push(make(url,true,'KY7654321'));
+    assert.equal(await pickOrder(context), null);
+    pages.splice(2);
+    pages[0].evaluate = async fn => {
+        if (typeof fn === 'function') return true;
+        pages[0].url = () => 'https://uc.ky-express.com/#/admin/list';
+        return {waybill:'KY1234567'};
+    };
+    assert.equal(await pickOrder(context), null);
+    await openEdge({ launchPersistentContext: async (profile, options) => {
+        assert.equal(profile, 'isolated-test');
+        assert.equal(options.channel, 'msedge');
+        assert.equal(options.headless, false);
+        assert.equal(options.chromiumSandbox, true);
+    }}, 'isolated-test');
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""], cwd=ROOT, check=True)
