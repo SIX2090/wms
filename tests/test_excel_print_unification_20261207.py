@@ -5,7 +5,7 @@
 1. 旧版标签模板设计器彻底移除：无 #labelTemplateModal、无旧 HTML 模板、页面入口 302 重定向、写入口/旧 JSON API 返回 410；
 2. 内置 material_label 升级为 90×50mm 物料二维码标签（含 {item.name}/{item.spec}/{item.code}/{img_qrcode:item.code}），
    支持每物料一张独立工作表下载、支持按自定义标签纸尺寸（如 60×40mm）预览、支持传统单行清单模板向后兼容；
-3. 存量库 builtin_material_label_default.xlsx 自动升级指向新版 builtin_material_label_qr90x50_v2.xlsx，用户自建模板不受影响；
+3. 存量库 builtin_material_label_default.xlsx 自动升级指向新版 builtin_material_label_qr90x50_v3.xlsx，用户自建模板不受影响；
 4. /label/excel_preview 支持默认模板与 ptoken 匿名打印，但明确传入错误 template_id 仍严格 404 不回退；
 5. Excel 打印模板在线编辑器具备类 Excel 交互能力（顶部公式/内容编辑栏、拖拽调列宽/行高、双击自动适配列宽、
    格式刷、清除格式、字段搜索与拖拽、Ctrl+S/B/I/U/F2/Tab/Shift+方向键、热敏标签纸预设、多行卡片预览）。
@@ -66,7 +66,7 @@ def test_builtin_material_label_supports_card_and_legacy_list_and_custom_size(tm
 
     # 2) 内置模板为 90×50mm 物料二维码标签，往返在线编辑器页面设置保持 90×50mm
     path = dpe._builtin_template_abspath(str(tmp_path), 'material_label')
-    assert path and Path(path).name == 'builtin_material_label_qr90x50_v2.xlsx'
+    assert path and Path(path).name == 'builtin_material_label_qr90x50_v3.xlsx'
     assert validate_template_file(Path(path).read_bytes()) == ''
     grid = serialize_print_template_grid(path)
     ps = grid['sheets'][0]['page_setup']
@@ -87,6 +87,10 @@ def test_builtin_material_label_supports_card_and_legacy_list_and_custom_size(tm
         qr_base_url='https://gd2026.top',
     )
     assert (preview_labels[0]['width'], preview_labels[0]['height']) == (60, 40)
+    assert '台' in [cell['text'] for cell in preview_labels[0]['cells']]
+    from types import SimpleNamespace
+    old = SimpleNamespace(excel_template_path='/static/uploads/print_templates/builtin_material_label_qr90x50_v2.xlsx')
+    assert dpe._legacy_builtin_template('material_label', old)
 
     # 4) 传统单行清单模板依然向后兼容
     list_tpl = tmp_path / 'uploads/print_templates/list_label.xlsx'
@@ -142,7 +146,7 @@ def test_ensure_builtin_upgrades_legacy_material_label_but_keeps_custom(tmp_path
         "SELECT name, excel_template_path FROM excel_print_template WHERE target_code='material_label' ORDER BY id"
     ).fetchall()
     conn.close()
-    assert rows[0][1] == '/static/uploads/print_templates/builtin_material_label_qr90x50_v2.xlsx'
+    assert rows[0][1] == '/static/uploads/print_templates/builtin_material_label_qr90x50_v3.xlsx'
     assert rows[1][1] == '/static/uploads/print_templates/my_custom.xlsx'
 
 
@@ -275,7 +279,7 @@ def test_audit_fixes_unmerge_print_area_sample_and_legacy_read(tmp_path):
         excel_template_path='/static/uploads/print_templates/builtin_material_label_default.xlsx',
     )
     resolved = dpe.resolve_template_file_for_read(legacy_tpl, str(tmp_path))
-    assert resolved and Path(resolved).name == 'builtin_material_label_qr90x50_v2.xlsx'
+    assert resolved and Path(resolved).name == 'builtin_material_label_qr90x50_v3.xlsx'
 
     # 2) 取消合并 A1:A2 并向 A2 写入新内容不再触发 MergedCell read-only 崩溃
     tpl_unmerge = tmp_path / 'unmerge.xlsx'
@@ -363,7 +367,7 @@ def test_resolve_template_file_for_read(tmp_path):
         excel_template_path='/static/uploads/print_templates/builtin_material_label_default.xlsx',
     )
     resolved = dpe.resolve_template_file_for_read(legacy, str(tmp_path))
-    assert resolved and Path(resolved).name == 'builtin_material_label_qr90x50_v2.xlsx'
+    assert resolved and Path(resolved).name == 'builtin_material_label_qr90x50_v3.xlsx'
     assert dpe.resolve_template_file_for_read(None, str(tmp_path)) is None
     assert dpe.resolve_template_file_for_read(
         SimpleNamespace(target_code='material_label', excel_template_path=''), str(tmp_path)

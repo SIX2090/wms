@@ -415,10 +415,12 @@ def _write_label_sheet_layout(ws, spec):
         ws.row_dimensions[2].height = 54
         ws.row_dimensions[3].height = 54
 
-        ws.merge_cells('A1:A2')
+        unit_cell = ws.cell(1, 1, '{item.unit_name}')
+        unit_cell.font = Font(name='黑体', size=12)
+        unit_cell.alignment = Alignment(horizontal='left', vertical='center')
         ws.merge_cells('B2:B3')
 
-        name_cell = ws.cell(1, 1, '{item.name}')
+        name_cell = ws.cell(2, 1, '{item.name}')
         name_cell.font = Font(name='黑体', size=16, bold=True)
         name_cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
 
@@ -552,7 +554,7 @@ _BUILTIN_LAYOUT_VERSIONS = {
     'subcontract_receive': 'fee_location_v3',
     'report_warehouse_monthly': 'fee_v2',
     'requisition': 'location_v2',
-    'material_label': 'qr90x50_v2',
+    'material_label': 'qr90x50_v3',
 }
 
 
@@ -566,6 +568,7 @@ def _legacy_builtin_template(target_code, template):
         return False
     prefix = f'/static/uploads/print_templates/builtin_{target_code}_'
     return (template.excel_template_path == prefix + 'default.xlsx' or
+            (target_code == 'material_label' and template.excel_template_path == prefix + 'qr90x50_v2.xlsx') or
             (target_code == 'subcontract_receive' and template.excel_template_path == prefix + 'fee_v2.xlsx'))
 
 
@@ -680,7 +683,9 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                     existing = template_file_abspath(cur_path, static_folder)
                     is_legacy_builtin = (
                         code in _BUILTIN_LAYOUT_VERSIONS
-                        and cur_path == f'/static/uploads/print_templates/builtin_{code}_default.xlsx'
+                        and (cur_path == f'/static/uploads/print_templates/builtin_{code}_default.xlsx'
+                             or (code == 'material_label' and cur_path ==
+                                 '/static/uploads/print_templates/builtin_material_label_qr90x50_v2.xlsx'))
                     )
                     if is_legacy_builtin or not existing or not os.path.exists(existing):
                         need_repoint = True

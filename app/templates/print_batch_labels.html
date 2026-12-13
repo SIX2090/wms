@@ -125,7 +125,7 @@
     {% else %}
     <div class="no-print">
         <h2>🖨 打印物料标签{% if materials|length > 1 %}（批量）{% endif %}</h2>
-        <span class="info">{{ materials|length }} 种物料 · 共 <b id="labelTotal">{{ materials|length }}</b> 张</span>
+        <span class="info">{{ materials|length }} 种物料 · 共 <b id="labelTotal">{{ label_total|default(materials|length) }}</b> 张</span>
         {% if current_user.is_authenticated %}
         <details class="my-2" id="labelCopies">
             <summary>逐料设置张数或补打（0 表示不打，合计最多 500 张）</summary>
@@ -136,7 +136,7 @@
             </div>
             {% for m in materials_data %}
             <label class="me-3 mb-1">{{ m.code }} {{ m.name }} {{ m.spec }}
-                <input type="number" min="0" max="500" step="1" value="1" class="label-copies" style="width:5em"> 张
+                <input type="number" min="0" max="500" step="1" value="{{ m.copies|default(1) }}" class="label-copies" style="width:5em"> 张
             </label>
             {% endfor %}
         </details>

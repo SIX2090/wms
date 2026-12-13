@@ -116,6 +116,7 @@
                     <th>单价</th>
                     <th>金额</th>
                     <th>合同编号</th>
+                    {% if not show_brand %}<th>工程名称</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -129,24 +130,30 @@
                     <td>{{ '%.2f'|format(item.quantity or 0) }}</td>
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.price or 0) }}{% endif %}</td>
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.amount or 0) }}{% endif %}</td>
+                    {% if show_brand %}
                     <td>{{ item.contract_no or order.contract_no or '' }}</td>
+                    {% else %}
+                    {% set delivery = delivery_identity(item, order) %}
+                    <td>{{ delivery.contract_no or '未关联' }}</td>
+                    <td>{{ delivery.project_name or '未登记' }}</td>
+                    {% endif %}
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="{{ 9 if show_brand else 8 }}" class="text-center">无明细行</td>
+                    <td colspan="9" class="text-center">无明细行</td>
                 </tr>
                 {% endfor %}
                 {% if order.items %}
                 {% for _ in range([8 - (order.items|length), 0]|max) %}
                 <tr>
-                    {% for _ in range(9 if show_brand else 8) %}<td>&nbsp;</td>{% endfor %}
+                    {% for _ in range(9) %}<td>&nbsp;</td>{% endfor %}
                 </tr>
                 {% endfor %}
                 {% endif %}
             </tbody>
             <tfoot>
                 <tr>
-                    {% if show_brand %}<td colspan="6" class="sig-cell"></td>{% else %}<td colspan="5" class="sig-cell"></td>{% endif %}
+                    <td colspan="6" class="sig-cell"></td>
                     <td colspan="3" class="sig-cell">{{ '收货' if order.business_type == '销售出库' else '领料' }}：</td>
                 </tr>
             </tfoot>

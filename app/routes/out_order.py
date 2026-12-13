@@ -33,6 +33,7 @@ from flask import abort, has_app_context, jsonify, redirect, render_template, re
 from flask_login import login_required
 
 from db import db
+from services.sales_fulfillment import sales_delivery_identity
 from services.document_detail import document_list_return, get_out_order_box_numbers
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
 from services.web_document_idempotency import web_document_save_result
@@ -229,6 +230,8 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
         columns.append(('品牌', 10))
     columns.extend([('物料名称', 20), ('规格', 14), ('单位', 6), ('数量', 8),
                     ('单价', 10), ('金额', 10), ('合同编号', 12)])
+    if business_type == '销售出库':
+        columns.append(('工程名称', 18))
     indexes = {name: col for col, (name, _) in enumerate(columns, start=1)}
     last_column = len(columns)
     date_column = indexes['数量']
@@ -289,6 +292,10 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             '单位': getattr(getattr(material, 'unit', None), 'name', None) or '',
             '合同编号': getattr(item, 'contract_no', None) or contract_no,
         }
+        if business_type == '销售出库':
+            delivery = sales_delivery_identity(item, order)
+            values['合同编号'] = delivery['contract_no']
+            values['工程名称'] = delivery['project_name']
         if show_brand:
             values['品牌'] = getattr(material, 'brand', None) or ''
         if box_numbers:
@@ -2432,7 +2439,8 @@ def register_out_order_routes(app):
         confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
         # 打印模板仅允许 Excel：历史 HTML 模板不再渲染，一律回退内置打印页
         if request.args.get('format') != 'html' and template and template.template_type == 'excel':
-            return render_template('print_out_with_excel.html', order=order, template=template, confirm_info=confirm_info)
+            return render_template('print_out_with_excel.html', order=order, template=template,
+                                   delivery_identity=sales_delivery_identity, confirm_info=confirm_info)
         return render_template('print_out.html', order=order, box_numbers=box_numbers, confirm_info=confirm_info)
 
     @app.route('/out_order/<int:id>/print_with_template')
@@ -2474,6 +2482,7 @@ def register_out_order_routes(app):
                     hidden_item_values = {} if show_price else {'price': '', 'amount': ''}
                     display_items = [_project(item, fields, {
                         **brand_overrides,
+                        **sales_delivery_identity(item, order),
                         'box_no': box_numbers.get(item.id, ''),
                         **({'name': item.equipment_name, 'spec': item.equipment_spec} if getattr(item, 'equipment_name', None) else {}),
                         **hidden_item_values,
@@ -2723,6 +2732,7 @@ def register_out_order_routes(app):
                 elif cinfo['category'] == 'reverted':
                     confirm_detail_text = f"原确认人：{cinfo.get('confirmed_by') or '-'}（已反提交）"
             if item is not None:
+                delivery = sales_delivery_identity(item, order)
                 ws.append([_sanitize_excel_cell(v) for v in [
                     order.order_no,
                     order.date.strftime('%Y-%m-%d') if order.date else '',
@@ -2733,8 +2743,8 @@ def register_out_order_routes(app):
                     item.material.code if item.material else '',
                     item.material.name if item.material else '',
                     item.material.spec if item.material else '',
-                    item.contract_no or order.contract_no or '',
-                    item.project_name or order.project_name or '',
+                    delivery['contract_no'],
+                    delivery['project_name'],
                     item.material.unit.name if item.material and item.material.unit else '',
                     item.quantity or 0,
                     (item.price or 0) if show_price else '',
@@ -2783,6 +2793,7 @@ def register_out_order_routes(app):
         ws.append(['单据编号', '日期', _out_order_party_label(order.business_type), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
         if order.items:
             for item in order.items:
+                delivery = sales_delivery_identity(item, order)
                 ws.append([_sanitize_excel_cell(v) for v in [
                     order.order_no,
                     order.date.strftime('%Y-%m-%d') if order.date else '',
@@ -2793,8 +2804,8 @@ def register_out_order_routes(app):
                     item.material.code if item.material else '',
                     item.material.name if item.material else '',
                     item.material.spec if item.material else '',
-                    item.contract_no or order.contract_no or '',
-                    item.project_name or order.project_name or '',
+                    delivery['contract_no'],
+                    delivery['project_name'],
                     item.material.unit.name if item.material and item.material.unit else '',
                     item.quantity or 0,
                     (item.price or 0) if show_price else '',

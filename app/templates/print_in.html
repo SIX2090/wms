@@ -25,7 +25,10 @@
         @media print {
             .no-print { display: none !important; }
             body { padding: 0; margin: 0; }
-            @page { size: A4; margin: 10mm; }
+            @page {
+                size: A4; margin: 10mm;
+                @bottom-center { content: "第 " counter(page) " 页 / 共 " counter(pages) " 页"; font-size: 9pt; }
+            }
         }
     </style>
     {% include '_button_theme.html' %}

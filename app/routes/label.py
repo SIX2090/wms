@@ -53,6 +53,18 @@ def register_label_routes(app):
             joinedload(Material.supplier)
         ).filter(Material.id.in_(ids)).all() if ids else []
 
+        counts = {}
+        if ids or request.args.get('copies') is not None:
+            try:
+                raw = request.args.get('copies')
+                if raw is not None and not current_user.is_authenticated:
+                    abort(400, description='逐料设置张数需先登录')
+                from collections import Counter
+                counts = Counter(m.id for m in label_copy_rows(materials, ids, raw))
+            except ValueError as exc:
+                abort(400, description=str(exc))
+            by_id = {m.id: m for m in materials}
+            materials = [by_id[key] for key in dict.fromkeys(ids)]
         materials_data = []
         for m in materials:
             try:
@@ -60,7 +72,7 @@ def register_label_routes(app):
             except ValueError as error:
                 abort(400, description=str(error))
             materials_data.append({
-                'id': m.id,
+                'id': m.id, 'copies': counts[m.id],
                 'code': m.code or '',
                 'brand': m.brand or '',
                 **qr,
@@ -80,6 +92,7 @@ def register_label_routes(app):
         # 避免 json.dumps + tojson 双重 JSON 化导致 MATERIALS 变成字符串，
         # 进而 MATERIALS.forEach 抛 TypeError，触发"加载失败/网络错误"。
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
+                               label_total=sum(counts.values()),
                                show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 

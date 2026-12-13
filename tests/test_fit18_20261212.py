@@ -183,6 +183,26 @@ def test_mrp_purchase_proof_is_per_demand_and_json_safe():
     assert first['net_qty'] + second['net_qty'] == item['net_requirement'] == 29
 
 
+def test_sales_excel_project_and_label_reprint(menu_documents):
+    clients, ids = menu_documents
+    client = clients('warehouse')
+    mid = ids['material']
+    response = client.get(f'/label/batch_print?ids={mid}&copies=3')
+    doc = BeautifulSoup(response.data, 'html.parser')
+    assert doc.select_one('.label-copies')['value'] == '3'
+    assert doc.select_one('#labelTotal').get_text(strip=True) == '3'
+    assert client.get(f'/label/batch_print?ids={mid}&copies=-1').status_code == 400
+    with w.app.app_context():
+        from routes.out_order import _build_out_order_excel
+        from openpyxl import load_workbook
+        order = w.OutOrder(order_no='FIT-EX', business_type='销售出库', contract_no='H2', project_name='乙')
+        order.items.append(w.OutOrderItem(material_id=mid, quantity=1, contract_no='H1', project_name='甲'))
+        sheet = load_workbook(_build_out_order_excel(order, show_price=False)).active
+        columns = [c.value for c in sheet[3]]
+        assert sheet.cell(4, columns.index('工程名称') + 1).value == '甲'
+        assert sheet.cell(4, columns.index('合同编号') + 1).value == 'H1'
+
+
 def test_sales_work_reservations():
     from services.work_order_service import sales_work_reservations
     items = [SimpleNamespace(id=key, shipped_quantity=qty) for key, qty in [(1, 6), (2, 0), (3, 3)]]

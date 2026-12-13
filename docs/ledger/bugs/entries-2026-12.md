@@ -1143,3 +1143,11 @@
 - 同类点已排查：销售详情、直接建单、MRP重算与下推、采购执行分页及导出、退补、退终、追料与打印。
 - 回归：test_sales_work_reservations、test_purchase_commitment_posted、test_mrp_purchase_proof_is_per_demand_and_json_safe，10完6发6可排4，A30/B50确认8后逾期12。
 - 生效确认：待确认。生产需重启 WMS 服务生效，本次不部署、不重启。
+
+### BUG-2026-12-13-003: 销售出库工程列、查单错误提示及标签补打份数不一致
+
+- 根因及影响：合同项目快照不全时导出误取单头，自定义打印外层漏列项目。标签入口未读取逐料张数，旧标签缺单位。
+- 修复：销售行仅回填同合同工程，查单显示客户编码并以中文提示失效仓。按请求顺序初始化标签张数，内置90×50增加单位，入库A4加页码。
+- 同类点已排查：销售列表、单据与明细导出、系统及指定模板打印、价格开关，标签网页、预览、下载和令牌校验。
+- 回归：test_sales_delivery_identity、test_sales_excel_project_and_label_reprint、test_builtin_material_label_supports_card_and_legacy_list_and_custom_size，逐张解码及100行长单复算。
+- 生效确认：待确认。生产需重启 WMS 服务生效，本次不部署、不重启。
