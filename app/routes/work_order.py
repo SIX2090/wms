@@ -1428,15 +1428,11 @@ def register_work_order_routes(app):
             if not dept or dept.status != 'active':
                 return api_error('所选生产部门不存在或已停用', 400)
 
-        # 汇总该销售订单已生成但未删除的生产工单数量（排除已按短缺结案的余差可只算 planned_quantity，防止超推）
+        from services.work_order_service import sales_work_reservations
         existing_wos = WorkOrder.query.filter(
-            WorkOrder.source_sales_order_id == order.id,
-            WorkOrder.source_sales_order_item_id.isnot(None),
+            WorkOrder.source_sales_order_item_id.in_([line.id for line in order.items]),
         ).all()
-        existing_by_item = {}
-        for wo in existing_wos:
-            effective_qty = float(wo.completed_quantity or 0) if wo.status == 'closed' else float(wo.planned_quantity or 0)
-            existing_by_item[wo.source_sales_order_item_id] = existing_by_item.get(wo.source_sales_order_item_id, 0.0) + effective_qty
+        existing_by_item = sales_work_reservations(order.items, existing_wos)
 
         _, active_bom_by_code = _load_active_bom_nodes()
         line_dicts = [

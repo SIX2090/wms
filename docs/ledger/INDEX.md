@@ -1207,6 +1207,7 @@
 | BUG-2026-12-12-018 | bugs | entries-2026-12.md |
 | BUG-2026-12-12-019 | bugs | entries-2026-12.md |
 | BUG-2026-12-13-001 | bugs | entries-2026-12.md |
+| BUG-2026-12-13-002 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

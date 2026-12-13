@@ -534,7 +534,7 @@ function showPeggingModal(btn) {
       const cols = [
         labels[s.source_type] || s.source_type || '-',
         s.source_type === 'bom_explosion'
-          ? ((s.parent_code || '') + ' ' + (s.parent_name || ''))
+          ? [s.parent_code, s.parent_name, ...(s.source_nos || [])].filter(Boolean).join(' ')
           : (s.source_no || '-'),
         s.source_type === 'bom_explosion'
           ? ('母件净缺口 ' + (s.parent_net_qty || 0) + ' × 单位用量 ' + (s.per_unit_qty || 0))
@@ -548,6 +548,23 @@ function showPeggingModal(btn) {
         tr.appendChild(td);
       });
       tbody.appendChild(tr);
+      const detail = [];
+      for (const plan of s.arrivals || []) {
+        detail.push('按期已抵扣 ' + plan.order_no + ' ' + plan.receipt_date + ' × ' + plan.quantity);
+      }
+      if (s.net_qty != null) detail.push('本行净需求 ' + s.net_qty);
+      for (const plan of s.unconfirmed || []) {
+        detail.push('未确认，不抵扣 ' + plan.order_no + ' 原计划 ' + (plan.planned_date || '未定') + ' × ' + plan.quantity);
+      }
+      for (const plan of s.late || []) {
+        detail.push((plan.overdue ? '已过期，不抵扣 ' : '晚于最早需料日，按各行日期分配 ')
+          + plan.order_no + ' ' + plan.receipt_date + ' × ' + plan.quantity);
+      }
+      if (detail.length) {
+        const cell = tbody.insertRow().insertCell();
+        cell.colSpan = 5;
+        cell.textContent = detail.join(' ｜ ');
+      }
     });
   }
   const modalEl = document.getElementById('peggingModal');

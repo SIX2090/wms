@@ -154,6 +154,7 @@ def run_mrp_calculation(
     today=None,
     max_depth=8,
     confirmed_purchase_plans=None,
+    unconfirmed_purchase_plans=None,
 ):
     """按鼎捷易飞 LRP 逐阶低层码净需求递推口径执行轻 MRP 算料。"""
     nodes = bom_nodes or {}
@@ -264,13 +265,31 @@ def run_mrp_calculation(
                 assigned[0]['shortage'] = _round(assigned[0]['shortage'] + deficit, 4)
 
             work_quantities = {}
+            work_sources = {}
+            # One snapshot per material. Only actual allocations below reduce the shortage.
+            if include_in_transit and (eligible_plans or (unconfirmed_purchase_plans or {}).get(mid)):
+                first = b['sources'][0]
+                first['unconfirmed'] = [
+                    dict(row, planned_date=row['planned_date'].isoformat() if row.get('planned_date') else None)
+                    for row in (unconfirmed_purchase_plans or {}).get(mid, ())
+                ]
+                first['late'] = [
+                    dict(row, receipt_date=row['receipt_date'].isoformat(), overdue=row['receipt_date'] < ref_today)
+                    for row in eligible_plans if row['receipt_date'] < ref_today
+                    or (b['earliest_date'] and row['receipt_date'] > b['earliest_date'])
+                ]
             for assignment in assigned:
                 source = b['sources'][assignment['id']]
                 source['net_qty'] = assignment['shortage']
+                if eligible_plans:
+                    source['arrivals'] = [dict(row, receipt_date=row['receipt_date'].isoformat())
+                                          for row in assignment['arrivals']]
                 bom_id = source['bom_id']
                 if bom_id is None or source['net_qty'] <= _QTY_EPS:
                     continue
                 key = bom_id, assignment['required_date']
+                refs = source.get('source_nos') or [source.get('source_no')]
+                work_sources.setdefault(key, set()).update(ref for ref in refs if ref)
                 work_quantities[key] = _round(work_quantities.get(key, 0) + source['net_qty'], 4)
             bom_ids = {source['bom_id'] for source in b['sources'] if source['bom_id'] is not None}
             resolved_bom_id = next(iter(bom_ids)) if len(bom_ids) == 1 else None
@@ -343,6 +362,7 @@ def run_mrp_calculation(
                         child_req_date,
                         {
                             'source_type': 'bom_explosion',
+                            'source_nos': sorted(work_sources[parent_bom_id, parent_date]),
                             'parent_material_id': mid,
                             'parent_bom_id': parent_bom_id,
                             'parent_code': prof.get('code') or '',

@@ -366,6 +366,9 @@
   <div class="card mt-3">
     <div class="card-header d-flex justify-content-between align-items-center">
       <strong>关联生产工单</strong>
+      {% for line in pushable_wo_lines|default([]) %}
+      <span class="small">{{ line.material_code }} 可排 {{ line.pushable_quantity|quantity }} {{ line.unit }}</span>
+      {% endfor %}
       <span class="text-muted small">共 {{ related_work_orders|length }} 张</span>
     </div>
     <div class="table-responsive">
@@ -498,7 +501,7 @@ function createOutbound() {
 }
 function createWorkOrders() {
   return runSalesDetailAction(function() {
-    return showConfirm('按本单剩余未发数量生成生产工单草稿？生成后需人工下达并经领料/完工入库流转。', { title: '下推生产工单' }).then(function(confirmed) {
+    return showConfirm('按本单剩余可排数量生成生产工单草稿？已发货优先冲抵同一销售行已完工数量。生成后需人工下达并经领料/完工入库流转。', { title: '下推生产工单' }).then(function(confirmed) {
       if (!confirmed) return;
       return WMS.api.postRaw('{{ url_for('create_work_order_from_sales', id=order.id) }}', {}).then(function(d) {
         if (d && d.status === 'success') {

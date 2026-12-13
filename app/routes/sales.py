@@ -426,6 +426,8 @@ def register_sales_routes(app):
         selected_id = request.args.get('warehouse_id', type=int)
         selected = next((wh for wh in warehouses if wh.id == selected_id), None)
         if request.args.get('warehouse_id') and selected is None:
+            if request.accept_mimetypes.best_match(['text/html', 'application/json']) == 'text/html':
+                return '查询失败，所选发货仓不存在或已停用。请返回销售订单重新选择仓库。', 400
             return jsonify(status='error', msg='所选发货仓不存在或已停用，请重新选择'), 400
         search = (request.args.get('search') or '').strip()
         status = (request.args.get('status') or '').strip()
@@ -1026,11 +1028,8 @@ def register_sales_routes(app):
             pcode = (b.product_code or '').strip()
             if pcode and pcode not in active_bom_by_code:
                 active_bom_by_code[pcode] = {'id': b.id, 'bom_no': b.bom_no}
-        existing_wo_qty_by_item = {}
-        for wo in related_work_orders:
-            if wo.source_sales_order_item_id:
-                eff = float(wo.completed_quantity or 0) if wo.status == 'closed' else float(wo.planned_quantity or 0)
-                existing_wo_qty_by_item[wo.source_sales_order_item_id] = existing_wo_qty_by_item.get(wo.source_sales_order_item_id, 0.0) + eff
+        from services.work_order_service import sales_work_reservations
+        existing_wo_qty_by_item = sales_work_reservations(order.items, related_work_orders)
         pushable_wo_lines = compute_sales_order_pushable_wo_lines(
             [
                 {

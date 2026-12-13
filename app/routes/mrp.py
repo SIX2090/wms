@@ -561,9 +561,10 @@ def register_mrp_routes(app):
         # 2. 在途供给：采购承诺按确认仓和需料日抵扣，在制与委外继续沿用现有范围。
         in_transit_map = {}
         purchase_plans = []
+        pending_plans = {}
         if req.include_in_transit:
             if target_wh is not None:
-                purchase_plans, _ = purchase_followup_supply(mat_by_id.keys(), target_wh)
+                purchase_plans, pending_plans = purchase_followup_supply(mat_by_id.keys(), target_wh)
             for wo in all_open_wos:
                 if wo.id in demand_wo_ids or wo.id in reserved_wo_ids or wo.status not in ('released', 'in_progress'):
                     continue
@@ -622,7 +623,7 @@ def register_mrp_routes(app):
             include_safety_stock=req.include_safety_stock,
             include_allocations=req.include_allocations,
             today=date.today(),
-            confirmed_purchase_plans=purchase_plans,
+            confirmed_purchase_plans=purchase_plans, unconfirmed_purchase_plans=pending_plans,
         )
 
         try:
@@ -1063,9 +1064,9 @@ def register_mrp_routes(app):
                         line = db.session.get(SalesOrderItem, sales_line_id, populate_existing=True)
                         if not line or line.sales_order_id != sales_id or line.material_id != mat.id:
                             raise ValueError('来源销售行已变化，请重新算料')
-                        used = sum(float(w.completed_quantity or 0) if w.status == 'closed'
-                                   else float(w.planned_quantity or 0)
-                                   for w in WorkOrder.query.filter_by(source_sales_order_item_id=line.id))
+                        from services.work_order_service import sales_work_reservations
+                        jobs = WorkOrder.query.filter_by(source_sales_order_item_id=line.id)
+                        used = sales_work_reservations([line], jobs).get(line.id, 0)
                         available = max(0, round(line.quantity - (line.shipped_quantity or 0) - used, 4))
                         if quantity > available + 1e-6:
                             raise ValueError(f'{sale.order_no} 第 {line.id} 行最多可排 {available:g}，请核对已有工单')

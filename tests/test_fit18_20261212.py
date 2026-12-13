@@ -128,3 +128,72 @@ def test_short_close_is_per_product_and_records_actor(menu_documents):
         note = w.SubcontractProgress.query.filter_by(subcontract_order_id=key, process_type='short_close').one()
         assert note.quantity == 2 and note.operator_id == ids['users']['production']
         assert '取消尾数' in note.remark
+
+
+def test_purchase_commitment_posted(menu_documents):
+    clients, ids = menu_documents
+    a, b = ids['warehouses']
+    with w.app.app_context():
+        supplier = w.Supplier.query.first().id
+        order = w.PurchaseOrder(order_no='SPLIT-100', supplier_id=supplier, date=date.today(), status='partial',
+                                expected_date=date.today() - timedelta(days=2))
+        line = w.PurchaseOrderItem(material_id=ids['material'], quantity=100, confirmed_warehouse_id=a,
+                                   confirmed_receipt_date=date.today() + timedelta(days=1),
+                                   confirmed_receipt_quantity=8, confirmed_receipt_base_qty=30)
+        order.items.append(line)
+        w.db.session.add(order)
+        w.db.session.flush()
+        for wh, qty in [('MENU-A', 30), ('菜单乙仓', 50)]:
+            doc = w.InOrder(order_no='R-' + str(qty), supplier_id=supplier, date=date.today(),
+                            status='completed', warehouse=wh, source_purchase_order_id=order.id)
+            doc.items.append(w.InOrderItem(material_id=ids['material'], quantity=qty,
+                                            source_purchase_order_item_id=line.id))
+            w.db.session.add(doc)
+        w.db.session.commit()
+    page = clients('purchase')
+    for param in ('0', f'{a}&purchase_scope=expected'):
+        data = page.get('/report/api/purchase_order_execution?warehouse_id=' + param).get_json()['data']
+        row = next(x for x in data if x['order_no'] == 'SPLIT-100')
+        assert (row['received_quantity'], row['confirmed_remaining'], row['overdue_quantity']) == (80, 8, 12)
+    data = page.get(f'/report/api/purchase_order_execution?warehouse_id={b}').get_json()['data']
+    assert next(x for x in data if x['order_no'] == 'SPLIT-100')['confirmed_remaining'] == 0
+
+
+def test_sales_delivery_identity():
+    from services.sales_fulfillment import sales_delivery_identity
+    order = SimpleNamespace(business_type='销售出库', contract_no='B', project_name='乙')
+    line = SimpleNamespace(contract_no='A', project_name='', contract=None)
+    assert sales_delivery_identity(line, order) == {'contract_no': 'A', 'project_name': ''}
+    line.contract = SimpleNamespace(contract_no='A', project_name='甲')
+    assert sales_delivery_identity(line, order)['project_name'] == '甲'
+    line.project_name = '甲旧名'
+    assert sales_delivery_identity(line, order)['project_name'] == '甲旧名'
+
+
+def test_mrp_purchase_proof_is_per_demand_and_json_safe():
+    today = date(2026, 12, 13)
+    demands = [dict(material_id=1, quantity=20, source_no=n, required_date=today) for n in ('S1', 'S2')]
+    plans = [dict(material_id=1, quantity=q, item_id=i, order_no=str(i), receipt_date=today + timedelta(days=i))
+             for i, q in [(0, 5), (1, 3)]]
+    item = run_mrp_calculation(demands, {}, {1: dict(code='R')}, {1: 6}, today=today,
+                               include_in_transit=True, confirmed_purchase_plans=plans)['items'][0]
+    first, second = json.loads(json.dumps(item['source_breakdown']))
+    assert first['arrivals'][0]['quantity'] == 5 and not second['arrivals']
+    assert first['late'][0]['quantity'] == 3
+    assert first['net_qty'] + second['net_qty'] == item['net_requirement'] == 29
+
+
+def test_sales_work_reservations():
+    from services.work_order_service import sales_work_reservations
+    items = [SimpleNamespace(id=key, shipped_quantity=qty) for key, qty in [(1, 6), (2, 0), (3, 3)]]
+
+    def work(key, plan, done, status):
+        return SimpleNamespace(source_sales_order_item_id=key, planned_quantity=plan,
+                               completed_quantity=done, status=status)
+
+    jobs = [work(1, 10, 6, 'closed'), work(2, 6, 6, 'completed'), work(3, 6, 2, 'in_progress')]
+    assert sales_work_reservations(items, jobs) == {1: 0, 2: 6, 3: 4}
+    jobs.extend([work(1, 4, 0, 'draft'), work(3, 2, 2, 'completed')])
+    assert sales_work_reservations(items, jobs) == {1: 4, 2: 6, 3: 5}
+    items[0].shipped_quantity = 0
+    assert sales_work_reservations(items, jobs)[1] == 10

@@ -287,6 +287,21 @@ def compute_work_order_progress(
     }
 
 
+def sales_work_reservations(items, work_orders):
+    """按销售行汇总，已发优先对应本行完工，不能把一次发货分别抵掉多张工单。"""
+    shipped = {item.id: max(0, _num(item.shipped_quantity)) for item in items}
+    assigned, finished = {}, {}
+    for job in work_orders:
+        key = job.source_sales_order_item_id
+        if key not in shipped:
+            continue
+        done = max(0, _num(job.completed_quantity))
+        effective = done if job.status == 'closed' else max(done, _num(job.planned_quantity))
+        assigned[key] = assigned.get(key, 0) + effective
+        finished[key] = finished.get(key, 0) + done
+    return {key: _round(qty - min(shipped[key], finished[key]), 4) for key, qty in assigned.items()}
+
+
 def compute_sales_order_pushable_wo_lines(order_items, existing_wo_qty_by_item, active_bom_by_code):
     """计算销售订单各明细行的剩余可下推生产工单余量及默认匹配启用 BOM。"""
     existing_map = existing_wo_qty_by_item or {}

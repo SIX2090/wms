@@ -13,6 +13,30 @@ from services.warehouse_identity import warehouse_aliases, warehouse_id_or_legac
 from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
+def sales_delivery_identity(item, order):
+    """Keep the delivery line snapshot first. Never borrow another contract's project."""
+    if order.business_type != '销售出库':
+        return {'contract_no': item.contract_no or order.contract_no or '',
+                'project_name': item.project_name or order.project_name or ''}
+    src = getattr(item, 'source_sales_order_item', None)
+    number = project = ''
+    for row in (item, src, getattr(src, 'sales_order', None), order):
+        if row is None:
+            continue
+        contract = getattr(row, 'contract', None)
+        key = getattr(row, 'contract_no', None) or getattr(contract, 'contract_no', None)
+        if not key:
+            continue
+        number = number or key
+        if number == key:
+            project = (getattr(row, 'project_name', None)
+                       or (contract and contract.contract_no == key and contract.project_name)
+                       or getattr(row, 'project_no', None))
+            if project:
+                break
+    return {'contract_no': number, 'project_name': (project if number else getattr(order, 'project_name', None)) or ''}
+
+
 def _shipment_lines(order_query):
     return (OutOrderItem.query.join(OutOrder).join(
         SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id
