@@ -78,7 +78,7 @@ def register_sales_return_routes(app):
             shipments = shipments.filter(db.or_(OutOrder.source_sales_order_id == sales_id, OutOrder.id.in_(match)))
         if shipment_id:
             shipment = shipments.filter_by(id=shipment_id).first_or_404()
-            returned = returned_by_shipment(shipment.id, exclude_return_id=order.id if order else None, reserve_devices=True)
+            returned = returned_by_shipment(shipment.id, exclude_return_id=order.id if order else None, reserve_pending=True)
             blockers = unassigned_shipment_returns(shipment)
             rows = []
             for row in shipment.items:

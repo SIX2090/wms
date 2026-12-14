@@ -187,7 +187,7 @@ def sales_return_links(order):
 
 
 # no-test:reason=分批退货的实库聚合由 test_check_shipment_return 覆盖
-def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_devices=False):
+def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_pending=False):
     query = db.session.query(DocumentPushLine.source_item_id, db.func.sum(InOrderItem.quantity)).join(
         InOrder, db.and_(InOrder.id == DocumentPushLine.target_document_id,
                          InOrder.order_no == DocumentPushLine.target_document_no),
@@ -198,15 +198,8 @@ def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_devices
         DocumentPushLine.source_document_id == shipment_id, DocumentPushLine.status == 'active',
         InOrder.business_type == '销售退货入库',
     )
-    if reserve_devices:
-        # A pending per-device return owns that shipment row until deletion/reselection.
-        device_line = db.session.query(OutOrderItem.id).filter(
-            OutOrderItem.out_order_id == shipment_id,
-            db.or_(OutOrderItem.sales_equipment_id.isnot(None),
-                   db.func.trim(OutOrderItem.box_no) != ''),
-        )
-        query = query.filter(db.or_(InOrder.status == 'completed', db.and_(
-            InOrder.status == 'pending', DocumentPushLine.source_item_id.in_(device_line))))
+    if reserve_pending:
+        query = query.filter(InOrder.status.in_(('pending', 'completed')))
     else:
         query = query.filter(InOrder.status == 'completed')
     if exclude_return_id is not None:
@@ -327,7 +320,7 @@ def check_shipment_return(order):
     if not shipment or shipment.status != 'completed' or shipment.business_type != '销售出库':
         return False, '原销售出库单不存在或未完成'
     rows = {row.id: row for row in shipment.items}
-    already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id, reserve_devices=True)
+    already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id, reserve_pending=True)
     blockers = unassigned_shipment_returns(shipment)
     requested = {}
     for item in order.items:

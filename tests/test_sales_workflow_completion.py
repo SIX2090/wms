@@ -145,7 +145,7 @@ def test_check_shipment_return():
             db.session.flush()
             return order, item, link
 
-        first, _, _ = build_return('AUD-RET-1', 2, 'completed')
+        first, _, first_link = build_return('AUD-RET-1', 2, 'completed')
         second, item, link = build_return('AUD-RET-2', 2, 'pending')
         assert returned_by_shipment(rows[0].out_order_id) == {}
         assert returned_by_shipment(shipment.id) == {rows[1].id: 2}
@@ -153,6 +153,8 @@ def test_check_shipment_return():
         item.quantity, item.amount = 3, 339
         assert '可退数量为 2' in check_shipment_return(second)[1]
         first.status = 'pending'
+        assert '可退数量为 2' in check_shipment_return(second)[1]
+        first_link.status = 'released'
         assert check_shipment_return(second) == (True, '')
         item.contract_no = 'HT-B'
         assert '合同' in check_shipment_return(second)[1]

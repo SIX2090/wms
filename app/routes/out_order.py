@@ -2085,6 +2085,11 @@ def register_out_order_routes(app):
             if not ok:
                 return jsonify({'status': 'error', 'msg': '该领料单状态已变更；已完成单请先反提交后再删除'}), 409
             order = locked
+            if order.business_type == '销售出库':
+                from services.sales_returns import returned_by_shipment
+                if returned_by_shipment(order.id, reserve_pending=True):
+                    db.session.rollback()
+                    return api_error('该销售出库存在关联退货，请先核对退货单')
             from services.document_stock_audit import stage_stock_document_snapshot
             stage_stock_document_snapshot(order, deleting=True)
 
@@ -2170,6 +2175,12 @@ def register_out_order_routes(app):
                     continue
                 order = locked
                 order_label = _out_order_title(order.business_type)
+                if order.business_type == '销售出库':
+                    from services.sales_returns import returned_by_shipment
+                    if returned_by_shipment(order.id, reserve_pending=True):
+                        skipped.append(f'{order_no}(存在关联退货)')
+                        db.session.rollback()
+                        continue
                 from services.document_stock_audit import stage_stock_document_snapshot
                 stage_stock_document_snapshot(order, deleting=True)
                 _release_document_push_lines(
