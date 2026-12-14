@@ -63,6 +63,11 @@
                 {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_order_amend_page', id=order.id) }}"><i class="bi bi-pencil-square"></i> 订单变更</a>
                 {% endif %}
+                {% if location_management_enabled and current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <label class="d-flex align-items-center gap-2">发货库位
+                    <input id="salesDispatchBin" required maxlength="100" class="form-control form-control-sm w-auto" placeholder="请输入本次发货库位">
+                </label>
+                {% endif %}
                 {% if receipt_handoff %}
                 {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
                 <button type="button" class="btn btn-sm btn-success" data-document-action="salesOrderDetail" onclick="createSelectedOutbound()"><i class="bi bi-box-arrow-up"></i> 按选定数量下推</button>
@@ -519,11 +524,11 @@ function waitForSalesDetailNavigation(callback) {
     }, 400);
   });
 }
-function postAction(url, msg) {
+function postAction(url, msg, data) {
   return runSalesDetailAction(function() {
     return showConfirm(msg, { title: '销售订单操作' }).then(function(confirmed) {
       if (!confirmed) return;
-      return WMS.api.postRaw(url).then(function(d) {
+      return WMS.api.postRaw(url, data).then(function(d) {
         if (d && d.status === 'success') {
           if (d.msg && d.msg.indexOf('删除') >= 0) location.href = {{ sales_return_url|tojson }};
           else {
@@ -537,8 +542,16 @@ function postAction(url, msg) {
     });
   });
 }
+function shipmentFields(fields) {
+  const bin = document.getElementById('salesDispatchBin');
+  if (bin && !bin.reportValidity()) return null;
+  if (bin) fields.location = bin.value.trim();
+  return fields;
+}
 function createOutbound() {
-  return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。');
+  const fields = shipmentFields({});
+  if (!fields) return;
+  return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。', fields);
 }
 function createWorkOrders() {
   bootstrap.Modal.getOrCreateInstance(document.getElementById('woPlanModal')).show();
@@ -628,9 +641,11 @@ function createSelectedOutbound() {
       items.push({sales_order_item_id: Number(input.dataset.itemId), quantity: qty});
     }
     if (!items.length) { showToast('请先填写至少一条本次出库数量', 'warning', 3000); return; }
+    const fields = shipmentFields({items: items});
+    if (!fields) return;
     return showConfirm('按选定数量生成销售出库草稿？生成后仍需仓库人工完成出库。', { title: '生成出库草稿' }).then(function(confirmed) {
       if (!confirmed) return;
-      return WMS.api.postRaw('{{ url_for('create_sales_outbound_draft', id=order.id) }}', {items: items}).then(function(result) {
+      return WMS.api.postRaw('{{ url_for('create_sales_outbound_draft', id=order.id) }}', fields).then(function(result) {
         if (result && result.status === 'success') {
           showToast(result.msg || '生成成功', 'success');
           return waitForSalesDetailNavigation(function() {

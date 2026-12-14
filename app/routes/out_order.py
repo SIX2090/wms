@@ -1476,6 +1476,24 @@ def register_out_order_routes(app):
                     user_project_name=submitted_item.get('project_name'),
                     user_contract_id=line_cid,
                 )
+                if preserved_source_id:
+                    from app import SalesOrderItem
+                    source_line = db.session.get(SalesOrderItem, preserved_source_id)
+                    if not source_line or source_line.material_id != material.id:
+                        db.session.rollback()
+                        return api_error('原销售订单明细与出库物料不一致，请刷新核对')
+                    basis = source_line if source_line.contract_no or source_line.contract_id else source_line.sales_order
+                    if basis and (basis.contract_no or basis.contract_id):
+                        if ((line_cid and line_cid != basis.contract_id)
+                                or (submitted_item.get('contract_no') and
+                                    str(submitted_item['contract_no']).strip() != basis.contract_no)
+                                or (submitted_item.get('project_name') and
+                                    str(submitted_item['project_name']).strip() != basis.project_name)
+                                or (resolved_contract_id and resolved_contract_id != basis.contract_id)
+                                or (contract_no and contract_no != basis.contract_no)):
+                            db.session.rollback()
+                            return api_error('出库合同与原销售明细不一致，请按原销售订单核对')
+                        item_cid, item_cno, item_pname = basis.contract_id, basis.contract_no, basis.project_name
                 db.session.add(OutOrderItem(
                     out_order_id=order.id,
                     material_id=material.id,

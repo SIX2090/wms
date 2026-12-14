@@ -1489,6 +1489,9 @@ def register_sales_routes(app):
         if not order.items:
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': '只有有明细的草稿订单可以确认'}), 400
+        if any(not row.material or row.material.status == 'inactive' for row in order.items):
+            db.session.rollback()
+            return jsonify(status='error', msg='销售订单含已停用或不存在的物料，请先核对明细'), 400
         warehouse, warehouse_error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
         if warehouse_error:
             db.session.rollback()
@@ -1529,6 +1532,11 @@ def register_sales_routes(app):
         order.warehouse_id = warehouse.id
         try:
             payload = request.get_json(silent=True) or {}
+            from app import location_management_enabled
+            location = payload.get('location') if location_management_enabled() else ''
+            if location_management_enabled() and (not isinstance(location, str) or not 1 <= len(location.strip()) <= 100):
+                db.session.rollback()
+                return jsonify(status='error', msg='请填写发货库位，最多100个字符'), 400
             selected_qty_by_item_id = None
             if isinstance(payload.get('items'), list):
                 selected_qty_by_item_id = {}
@@ -1568,6 +1576,10 @@ def register_sales_routes(app):
                 if qty and qty > STOCK_COMPARE_EPSILON:
                     push_qty_by_material[item.material_id] = sales_quantity(
                         push_qty_by_material.get(item.material_id, 0) + qty)
+            if any(item.material_id in push_qty_by_material and
+                   (not item.material or item.material.status == 'inactive') for item in order.items):
+                db.session.rollback()
+                return jsonify(status='error', msg='出库明细有停用物料，请先核对'), 400
             push_shortages = _sales_push_shortages(warehouse, push_qty_by_material, order_id=order.id)
             if push_shortages:
                 db.session.rollback()
@@ -1585,6 +1597,8 @@ def register_sales_routes(app):
             if result == 'completed':
                 db.session.commit()
                 return jsonify({'status': 'error', 'msg': '销售订单已全部发货'}), 400
+            if result == 'created':
+                outbound.location = location.strip()
             db.session.commit()
             log_operation('生成销售出库草稿', f'{order.order_no} -> {outbound.order_no}', 'out_order', outbound.id)
             return jsonify({'status': 'success', 'id': outbound.id, 'order_no': outbound.order_no, 'url': url_for('out_order_detail', id=outbound.id), 'existing': result == 'existing'})
@@ -1620,6 +1634,10 @@ def register_sales_routes(app):
                 db.session.rollback()
                 skipped.append(locked.order_no)
                 continue
+            if any(not line.material or line.material.status == 'inactive' for line in locked.items):
+                skipped.append(f'{locked.order_no}(物料已停用或不存在)')
+                db.session.rollback()
+                continue
             warehouse, warehouse_error = validate_sales_warehouse(locked.warehouse, locked.warehouse_id)
             if warehouse_error:
                 db.session.rollback()
@@ -1645,6 +1663,10 @@ def register_sales_routes(app):
                          log_operation, round_to_2_decimals, STOCK_COMPARE_EPSILON,
                          validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
+        from app import location_management_enabled
+        locations = payload.get('locations') or {}
+        if not isinstance(locations, dict):
+            return jsonify(status='error', msg='请按销售订单选择发货库位'), 400
         raw_ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(value) for value in raw_ids if str(value).isdigit()]
         if not ids:
@@ -1687,6 +1709,16 @@ def register_sales_routes(app):
                     if qty and qty > STOCK_COMPARE_EPSILON:
                         batch_qty_by_material[item.material_id] = sales_quantity(
                             batch_qty_by_material.get(item.material_id, 0) + qty)
+                location = locations.get(str(oid)) if location_management_enabled() else ''
+                if location_management_enabled() and (not isinstance(location, str) or not 1 <= len(location.strip()) <= 100):
+                    skipped.append(f'{order.order_no}(请按单填写发货库位)')
+                    db.session.rollback()
+                    continue
+                if any(item.material_id in batch_qty_by_material and
+                       (not item.material or item.material.status == 'inactive') for item in order.items):
+                    skipped.append(f'{order.order_no}(物料已停用)')
+                    db.session.rollback()
+                    continue
                 batch_shortages = _sales_push_shortages(warehouse, batch_qty_by_material, order_id=order.id)
                 if batch_shortages:
                     _sname, _spush, _savail, _sgap = batch_shortages[0]
@@ -1698,6 +1730,8 @@ def register_sales_routes(app):
                     skipped.append(f'{order.order_no}(已全部发货)')
                     db.session.rollback()
                     continue
+                if result == 'created':
+                    outbound.location = location.strip()
                 db.session.commit()
                 created.append({'sales_order_no': order.order_no, 'outbound_id': outbound.id, 'outbound_no': outbound.order_no, 'existing': result == 'existing'})
             except Exception:
