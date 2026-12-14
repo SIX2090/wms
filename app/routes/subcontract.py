@@ -965,7 +965,8 @@ def register_subcontract_routes(app):
         if item.subcontract_order_id != id:
             return api_error('委外明细不存在或已被删除')
         db.session.delete(item)
-        db.session.flush()
+        from services.mrp_reservations import _sync_lines
+        _sync_lines('subcontract_order', order, order.order_no)
         order.total_amount = round_to_2_decimals(sum(
             round_money_product(order_item.quantity or 0, order_item.material.price or 0)
             for order_item in order.items
@@ -1443,6 +1444,8 @@ def register_subcontract_routes(app):
             if order.receive_orders:
                 db.session.rollback()
                 return api_error('该委外加工单已有关联收货单，不能删除')
+            from services.mrp_reservations import _resize_push
+            _resize_push('subcontract_order', order.id, order.order_no)
             SubcontractItem.query.filter_by(subcontract_order_id=id).delete()
             db.session.delete(order)
             db.session.commit()
@@ -1498,6 +1501,8 @@ def register_subcontract_routes(app):
                 if order.issue_orders or order.receive_orders or order.project_links:
                     db.session.rollback()
                     return api_error(f'委外加工单“{order.order_no}”已有关联单据，不能删除')
+                from services.mrp_reservations import _resize_push
+                _resize_push('subcontract_order', order.id, order.order_no)
                 SubcontractItem.query.filter_by(subcontract_order_id=oid).delete()
                 db.session.delete(order)
                 order_no = order.order_no

@@ -17,6 +17,7 @@ from db import db
 
 # family: (header model, child relationship, inline child model, parent key)
 DOCUMENTS = {
+    'work_order': ('WorkOrder', 'materials', None, None),
     'in_order': ('InOrder', 'items', 'InOrderItem', 'in_order_id'),
     'out_order': ('OutOrder', 'items', 'OutOrderItem', 'out_order_id'),
     'after_sale_out': ('AfterSaleOutOrder', 'items', None, None),
@@ -53,6 +54,7 @@ HEADER = 'X-WMS-Document-Revision'
 # the current state (complete/revert/copy, etc.). An old client must reopen the
 # document; silently treating its submitted content as current loses other edits.
 EDIT_ENDPOINTS = frozenset({
+    'work_order_update',
     'add_in_order', 'update_in_order', 'add_in_order_item',
     'batch_add_in_order_items', 'update_in_order_item', 'update_completed_in_order',
     'delete_in_order_item', 'in_order_item_delete_alias',
@@ -77,6 +79,8 @@ EDIT_ENDPOINTS = frozenset({
     'delete_bom_item', 'delete_bom_item_alias',
 })
 NEW_DOCUMENT_INTENTS = frozenset({
+    'create_child_work_order', 'create_requisition_from_work_order',
+    'create_return_in_from_work_order', 'create_finished_in_from_work_order',
     'copy_in_order', 'copy_in_order_to_out', 'convert_in_order_to_out_order',
     'create_in_order_push', 'copy_out_order', 'copy_check', 'copy_transfer',
     'copy_after_sale_out_order', 'copy_purchase_order', 'copy_sales_order', 'copy_subcontract',

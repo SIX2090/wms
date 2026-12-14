@@ -42,10 +42,11 @@ def subcontract_case(monkeypatch):
 
 def test_registered_document_writes_all_reach_revision_check():
     from services.document_edit_guard import DOCUMENTS, NEW_DOCUMENT_INTENTS, guarded_document_write
-    domains = {'in_order','out_order','after_sale_out','check','transfer','adjustment',
+    domains = {'work_order','in_order','out_order','after_sale_out','check','transfer','adjustment',
                'purchase_request','purchase_order','sales','requisition','subcontract',
                'subcontract_issue','subcontract_receive','opening_stock','bom'}
-    new_intents = {'copy_in_order','copy_in_order_to_out','convert_in_order_to_out_order',
+    new_intents = {'create_child_work_order','create_requisition_from_work_order',
+                   'create_return_in_from_work_order','create_finished_in_from_work_order','copy_in_order','copy_in_order_to_out','convert_in_order_to_out_order',
                    'create_in_order_push','copy_out_order','copy_check','copy_transfer',
                    'copy_after_sale_out_order','copy_purchase_order','copy_sales_order','copy_subcontract',
                    'create_purchase_order_from_request','create_in_order_from_purchase_order','create_sales_outbound_draft',

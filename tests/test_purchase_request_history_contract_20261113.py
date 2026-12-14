@@ -58,9 +58,15 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
             if name=='app' or name.startswith('app.'): deny()
             return original(name,*args,**kwargs)
         login=ModuleType('flask_login');login.current_user=NS(id=9)
+        # This synthetic ORM has no MRP tables. Check the arguments at the
+        # persistence boundary. test_six_mrp exercises the actual database.
+        def sync_unlinked(kind, order, number):
+            self.assertEqual((kind, number), ('purchase_request', 'PR-SYN-HISTORY'))
+            self.assertIs(order, self.order)
+        reservations = NS(_sync_lines=sync_unlinked)
         for guard in (patch.object(builtins,'__import__',side_effect=guarded),patch.object(sqlite3,'connect',deny),
             patch.object(sqlite3.dbapi2,'connect',deny),patch.object(socket.socket,'connect',deny),
-            patch.object(socket,'getaddrinfo',deny),patch.object(subprocess,'Popen',deny),patch.dict(sys.modules,{'flask_login':login})):
+            patch.object(socket,'getaddrinfo',deny),patch.object(subprocess,'Popen',deny),patch.dict(sys.modules,{'flask_login':login, 'services.mrp_reservations':reservations})):
             guard.start();self.addCleanup(guard.stop)
     def case(self,amount=4.02,quantity=1.2345,price=3.56789):
         self.linked=False;self.nextid=100;self.commits=0

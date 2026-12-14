@@ -5738,7 +5738,7 @@ def add_stock_transaction(material, quantity, transaction_type, reference_type=N
     ))
 
 # ==================== Operation ====================
-def log_audit(operation, target_type, target_id, target_name=None, old_data=None, new_data=None, status='success', reason=None):
+def log_audit(operation, target_type, target_id, target_name=None, old_data=None, new_data=None, status='success', reason=None, *, commit=True):
     """Write an operation audit record."""
     try:
         audit = OperationAudit(
@@ -5757,12 +5757,16 @@ def log_audit(operation, target_type, target_id, target_name=None, old_data=None
             reason=reason
         )
         db.session.add(audit)
+        if not commit:
+            return
         try:
             db.session.commit()
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'数据库操作失败: {e}')
     except Exception as e:
+        if not commit:
+            raise
         # Best-effort logging; do not fail the main operation if audit logging fails.
         app.logger.error("Audit log failed")
         db.session.rollback()
@@ -7950,7 +7954,7 @@ register_user_auth_routes(app)
 register_native_api_routes(app)
 
 # ==================== Operation ====================
-def log_operation(operation_type, operation_content, target_type=None, target_id=None, *, occurred_at=None):
+def log_operation(operation_type, operation_content, target_type=None, target_id=None, *, occurred_at=None, commit=True):
     """Write an operation log record (AUD-037: supports Bearer token actor fallback)."""
     try:
         actor = None
@@ -7974,12 +7978,16 @@ def log_operation(operation_type, operation_content, target_type=None, target_id
         if occurred_at is not None:
             log.created_at = occurred_at
         db.session.add(log)
+        if not commit:
+            return
         try:
             db.session.commit()
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'数据库操作失败: {e}')
     except Exception as e:
+        if not commit:
+            raise
         db.session.rollback()
         app.logger.error(f'log_operation failed: {e}')
 

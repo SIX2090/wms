@@ -33,7 +33,7 @@
   <div class="card mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
       <strong><i class="bi bi-play-circle"></i> 发起新的批次算料</strong>
-      <span class="text-muted small">选择核算仓后，已确认且能按需料日到仓的采购量才计入在途抵扣</span>
+      <span class="text-muted small">仅抵扣已确认且能按需料日到仓的采购量</span>
     </div>
     <div class="card-body">
       <div class="row g-3 mb-3">
@@ -72,7 +72,7 @@
           <div class="d-flex flex-wrap gap-3 pt-1">
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeInTransit" checked>
-              <label class="form-check-label small" for="mrpIncludeInTransit">扣除按期确认的在途供给（全仓不抵扣按仓确认的采购量，请购不作到货承诺）</label>
+              <label class="form-check-label small" for="mrpIncludeInTransit">扣除按期确认的在途供给（全仓合并各启用仓已确认按时到货量，单仓只计本仓，请购不作到货承诺）</label>
             </div>
             <div class="form-check form-switch">
               {% if supply_options %}

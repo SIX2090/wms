@@ -16,7 +16,7 @@
 
 {% block content %}
 {% if not run.warehouse_id and run.include_in_transit %}
-<div class="alert alert-warning py-2">全仓算料未抵扣按仓确认的采购到货。核对采购在途时，请按实际需求仓分别算料。</div>
+<div class="alert alert-warning py-2">全仓合并核算。实际抵扣请查看本批次的到货明细，历史试算结果不会自动重算。</div>
 {% endif %}
 
 <div class="container-fluid py-3">
@@ -312,7 +312,7 @@
           <div class="col-md-6">
             <label class="form-label small">发料仓库（必填）</label>
             <select id="woIssueWh" class="form-select form-select-sm">
-              {% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.name }}</option>{% endfor %}
+              {% for wh in warehouses %}<option value="{{ wh.id }}" {% if run.warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>{% endfor %}
             </select>
           </div>
           <div class="col-md-6">
@@ -362,7 +362,7 @@
           <div class="col-md-6">
             <label class="form-label small">仓库（必填）</label>
             <select id="scWarehouseId" class="form-select form-select-sm">
-              {% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.name }}</option>{% endfor %}
+              {% for wh in warehouses %}<option value="{{ wh.id }}" {% if run.warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>{% endfor %}
             </select>
           </div>
           <div class="col-md-6">

@@ -372,7 +372,10 @@ def test_part_b_work_order_lifecycle_sales_push_and_rbac():
         assert create_r.status_code == 200
         wo_id = create_r.get_json()['id']
 
-        assert prod_c.post(f'/work_order/{wo_id}/update', json={
+        from tests.test_document_edit_conflicts import revision
+        edit_token = revision(prod_c, f'/work_order/{wo_id}')
+        assert edit_token
+        assert prod_c.post(f'/work_order/{wo_id}/update', headers={'X-WMS-Document-Revision': edit_token}, json={
             'planned_quantity': 5, 'bom_id': ids['bom'],
             'issue_warehouse_id': ids['wh1'], 'receipt_warehouse_id': ids['wh1'],
         }).status_code == 200

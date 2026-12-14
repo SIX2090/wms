@@ -393,6 +393,8 @@ def register_mrp_routes(app):
                     if not other:
                         return api_error(f'销售订单 {so_id} 不存在', 400)
                     return api_error(f'销售订单 {other.order_no} 非已确认待发状态，不能算料', 400)
+                if not _sales_order_matches_warehouse(so, target_wh):
+                    return api_error(f'销售订单 {so.order_no} 的发货仓与算料仓不一致，请选择对应仓库或全部仓库', 400)
                 demand_so_ids.add(so.id)
                 for it in (so.items or ()):
                     rem = round(max(0.0, float(it.quantity or 0) - float(it.shipped_quantity or 0) - reserved.get(it.id, 0)), 4)
@@ -405,6 +407,8 @@ def register_mrp_routes(app):
                         'source_type': 'sales_order',
                         'source_id': so.id,
                         'sales_line_id': it.id,
+                        'contract_no': it.contract_no or so.contract_no or '',
+                        'project_name': it.project_name if it.contract_no else so.project_name or '',
                         'source_no': so.order_no,
                         'explode_bom': True,
                     })
@@ -421,6 +425,8 @@ def register_mrp_routes(app):
                     if not other:
                         return api_error(f'生产工单 {wo_id} 不存在', 400)
                     return api_error(f'生产工单 {other.work_order_no} 已完工或已结案，无需再算料', 400)
+                if target_wh and wo.issue_warehouse_id != target_wh.id:
+                    return api_error(f'工单 {wo.work_order_no} 发料仓与算料仓不一致，请选择对应仓库或全部仓库', 400)
                 demand_wo_ids.add(wo.id)
                 if wo.materials:
                     for line in wo.materials:
@@ -498,6 +504,8 @@ def register_mrp_routes(app):
                         'source_type': 'sales_order',
                         'source_id': so.id,
                         'sales_line_id': it.id,
+                        'contract_no': it.contract_no or so.contract_no or '',
+                        'project_name': it.project_name if it.contract_no else so.project_name or '',
                         'source_no': so.order_no,
                         'explode_bom': True,
                     })
@@ -599,8 +607,7 @@ def register_mrp_routes(app):
 
         if req.include_in_transit:
             source_meta['supply_dates'] = {key: value.isoformat() for key, value in req.supply_dates.items()}
-            if target_wh is not None:
-                purchase_plans, pending_plans = purchase_followup_supply(mat_by_id.keys(), target_wh)
+            purchase_plans, pending_plans = purchase_followup_supply(mat_by_id.keys(), target_wh)
             for wo in all_open_wos:
                 if wo.id in demand_wo_ids or wo.id in reserved_wo_ids or wo.status not in ('released', 'in_progress'):
                     continue
@@ -723,10 +730,12 @@ def register_mrp_routes(app):
                 f'共 {run.total_material_count} 项，缺料 {run.shortage_count} 项）',
                 'mrp_run',
                 run.id,
+                commit=False,
             )
             log_audit(
                 'create', 'mrp_run', run.id, target_name=run_no,
                 new_data={'scope_type': scope_type, 'total': run.total_material_count, 'shortage': run.shortage_count},
+                commit=False,
             )
             db.session.commit()
             return jsonify({
@@ -969,7 +978,12 @@ def register_mrp_routes(app):
                     est_amount = round_to_2_decimals(qty * est_price)
                 total_amount = round_to_2_decimals(total_amount + est_amount)
                 sup = mat.supplier if mat else None
+                sources = json.loads(mrp_it.source_breakdown_json or '[]')
+                terms = {(src.get('contract_no'), src.get('project_name')) for src in sources
+                         if src.get('net_qty', src.get('qty', 0)) > 0}
+                number, project = next(iter(terms)) if len(terms) == 1 else (None, None)
                 db.session.add(PurchaseRequestItem(
+                    contract_no=number or None, project_name=project if number else None,
                     purchase_request_id=pr.id,
                     material_id=mat.id,
                     material_code=mat.code,
@@ -981,7 +995,8 @@ def register_mrp_routes(app):
                     estimated_amount=est_amount,
                     supplier_id=sup.id if sup else None,
                     supplier_name=sup.name if sup else '',
-                    remark=f'MRP {run.run_no}',
+                    remark=(f'MRP {run.run_no}，需料日 {mrp_it.required_date.isoformat()}'
+                            if mrp_it.required_date else f'MRP {run.run_no}'),
                 ))
                 mrp_it.pushed_qty = round(float(mrp_it.pushed_qty or 0) + float(row['quantity']), 4)
                 mrp_it.pushed_doc_type = 'purchase_request'
@@ -1007,10 +1022,12 @@ def register_mrp_routes(app):
                 f'算料批次 {run.run_no} 生成待审采购申请 {req_no}（{len(normalized)} 项）',
                 'purchase_request',
                 pr.id,
+                commit=False,
             )
             log_audit(
                 'push_purchase_request', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'request_no': req_no, 'line_count': len(normalized)},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1173,10 +1190,12 @@ def register_mrp_routes(app):
                 f'算料批次 {run.run_no} 生成 {len(created)} 张生产工单草稿',
                 'mrp_run',
                 run.id,
+                commit=False,
             )
             log_audit(
                 'push_work_order', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'work_orders': [c['work_order_no'] for c in created]},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1316,10 +1335,12 @@ def register_mrp_routes(app):
                 f'算料批次 {run.run_no} 生成委外订单草稿 {sc_no}（{len(normalized)} 项）',
                 'subcontract',
                 sc.id,
+                commit=False,
             )
             log_audit(
                 'push_subcontract', 'mrp_run', run.id, target_name=run.run_no,
                 new_data={'order_no': sc_no, 'line_count': len(normalized)},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1460,8 +1481,8 @@ def register_mrp_routes(app):
         run_no = run.run_no
         try:
             db.session.delete(run)
-            log_operation('删除轻MRP批次', f'删除未下推的算料批次 {run_no}', 'mrp_run', id)
-            log_audit('delete', 'mrp_run', id, target_name=run_no)
+            log_operation('删除轻MRP批次', f'删除未下推的算料批次 {run_no}', 'mrp_run', id, commit=False)
+            log_audit('delete', 'mrp_run', id, target_name=run_no, commit=False)
             db.session.commit()
             return jsonify({'status': 'success', 'msg': f'算料批次 {run_no} 已删除'})
         except Exception as exc:
@@ -1530,6 +1551,7 @@ def register_mrp_routes(app):
             f'批次 {run.run_no} 物料 {mat_code} 供应属性 {old_label} → {new_label}',
             'mrp_run',
             run.id,
+            commit=False,
         )
         log_audit(
             'override_supply_type',
@@ -1539,6 +1561,7 @@ def register_mrp_routes(app):
             old_data={'item_id': item_id, 'supply_type': old_supply},
             new_data={'item_id': item_id, 'supply_type': new_supply},
             reason=reason_txt or None,
+            commit=False,
         )
         db.session.commit()
         return jsonify({

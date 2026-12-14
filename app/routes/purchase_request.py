@@ -821,6 +821,13 @@ def register_purchase_request_routes(app):
                     item = PurchaseRequestItem(**values)
                     db.session.add(item)
 
+            if request_id:
+                from services.mrp_reservations import _sync_lines
+                try:
+                    _sync_lines('purchase_request', request_order, request_order.request_no)
+                except ValueError as exc:
+                    db.session.rollback()
+                    return api_error(str(exc))
             if financial_change or request_order.total_amount is None:
                 request_order.total_amount = total_amount
             try:
@@ -975,6 +982,8 @@ def register_purchase_request_routes(app):
             request_order = locked
 
             request_no = request_order.request_no
+            from services.mrp_reservations import _resize_push
+            _resize_push('purchase_request', request_order.id, request_no)
 
             # 删除明细
             for item in list(request_order.items):
@@ -1024,6 +1033,8 @@ def register_purchase_request_routes(app):
                     if existing:
                         skipped.append(existing.request_no)
                     continue
+                from services.mrp_reservations import _resize_push
+                _resize_push('purchase_request', locked.id, locked.request_no)
                 PurchaseRequestItem.query.filter_by(purchase_request_id=locked.id).delete(synchronize_session=False)
                 db.session.delete(locked)
                 db.session.commit()

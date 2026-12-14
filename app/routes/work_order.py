@@ -511,10 +511,11 @@ def register_work_order_routes(app):
             )
             db.session.add(wo)
             db.session.flush()
-            log_operation('新建生产工单', f'新建工单 {wo_no}（{material.code} × {wo.planned_quantity}）', 'work_order', wo.id)
+            log_operation('新建生产工单', f'新建工单 {wo_no}（{material.code} × {wo.planned_quantity}）', 'work_order', wo.id, commit=False)
             log_audit(
                 'create', 'work_order', wo.id, target_name=wo_no,
                 new_data={'work_order_no': wo_no, 'material_id': material.id, 'planned_quantity': wo.planned_quantity},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1024,6 +1025,7 @@ def register_work_order_routes(app):
                 f'母工单 {wo.work_order_no} 生成 {len(created)} 张半成品子工单草稿',
                 'work_order',
                 wo.id,
+                commit=False,
             )
             log_audit(
                 'create_child_work_order',
@@ -1031,6 +1033,7 @@ def register_work_order_routes(app):
                 wo.id,
                 target_name=wo.work_order_no,
                 new_data={'child_work_orders': [c['work_order_no'] for c in created]},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1151,7 +1154,15 @@ def register_work_order_routes(app):
         wo.planned_end_date = end_d
         wo.remark = (req.remark or '').strip()[:500] or None
 
-        log_operation('修改生产工单', f'修改工单 {wo.work_order_no}', 'work_order', wo.id)
+        if wo.source_type == 'mrp':
+            from services.mrp_reservations import _resize_push
+            from decimal import Decimal
+            try:
+                _resize_push('work_order', wo.id, wo.work_order_no, {wo.material_id: Decimal(str(wo.planned_quantity))})
+            except ValueError as exc:
+                db.session.rollback()
+                return api_error(str(exc))
+        log_operation('修改生产工单', f'修改工单 {wo.work_order_no}', 'work_order', wo.id, commit=False)
         log_audit(
             'update', 'work_order', wo.id, target_name=wo.work_order_no,
             old_data=old_data,
@@ -1161,6 +1172,7 @@ def register_work_order_routes(app):
                 'issue_warehouse_id': wo.issue_warehouse_id,
                 'receipt_warehouse_id': wo.receipt_warehouse_id,
             },
+            commit=False,
         )
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'已保存生产工单 {wo.work_order_no}'})
@@ -1258,10 +1270,11 @@ def register_work_order_routes(app):
                 returned_qty=0.0,
             ))
         wo.status = next_status
-        log_operation('下达生产工单', f'下达工单 {wo.work_order_no}（冻结用料 {len(wo.materials)} 行）', 'work_order', wo.id)
+        log_operation('下达生产工单', f'下达工单 {wo.work_order_no}（冻结用料 {len(wo.materials)} 行）', 'work_order', wo.id, commit=False)
         log_audit(
             'release', 'work_order', wo.id, target_name=wo.work_order_no,
             old_data={'status': 'draft'}, new_data={'status': 'released', 'material_rows': len(wo.materials)},
+            commit=False,
         )
         db.session.commit()
         note = (f'按工单总 BOM V{project.number} 计划 {len(project.items)} 项用料' if project
@@ -1295,8 +1308,8 @@ def register_work_order_routes(app):
 
         wo.materials.clear()
         wo.status = next_status
-        log_operation('反下达生产工单', f'撤回下达 {wo.work_order_no}', 'work_order', wo.id)
-        log_audit('unrelease', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'released'}, new_data={'status': 'draft'})
+        log_operation('反下达生产工单', f'撤回下达 {wo.work_order_no}', 'work_order', wo.id, commit=False)
+        log_audit('unrelease', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'released'}, new_data={'status': 'draft'}, commit=False)
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已撤回至草稿'})
 
@@ -1350,11 +1363,12 @@ def register_work_order_routes(app):
         wo.status = next_status
         wo.close_reason = req.reason.strip() or None
         wo.actual_end_date = date.today()
-        log_operation('结案生产工单', f'结案工单 {wo.work_order_no}', 'work_order', wo.id)
+        log_operation('结案生产工单', f'结案工单 {wo.work_order_no}', 'work_order', wo.id, commit=False)
         log_audit(
             'close', 'work_order', wo.id, target_name=wo.work_order_no,
             old_data={'status': old_status}, new_data={'status': 'closed', 'close_reason': wo.close_reason},
             reason=wo.close_reason,
+            commit=False,
         )
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已结案'})
@@ -1406,8 +1420,8 @@ def register_work_order_routes(app):
         wo.close_reason = None
         if next_status != 'completed':
             wo.actual_end_date = None
-        log_operation('反结案生产工单', f'反结案工单 {wo.work_order_no} -> {next_status}', 'work_order', wo.id)
-        log_audit('reopen', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'closed'}, new_data={'status': next_status})
+        log_operation('反结案生产工单', f'反结案工单 {wo.work_order_no} -> {next_status}', 'work_order', wo.id, commit=False)
+        log_audit('reopen', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'closed'}, new_data={'status': next_status}, commit=False)
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'工单 {wo.work_order_no} 已反结案'})
 
@@ -1441,8 +1455,11 @@ def register_work_order_routes(app):
             return api_error(msg, 400)
 
         wo_no = wo.work_order_no
-        log_operation('删除生产工单草稿', f'删除工单草稿 {wo_no}', 'work_order', wo.id)
-        log_audit('delete', 'work_order', wo.id, target_name=wo_no, old_data={'status': 'draft'})
+        log_operation('删除生产工单草稿', f'删除工单草稿 {wo_no}', 'work_order', wo.id, commit=False)
+        log_audit('delete', 'work_order', wo.id, target_name=wo_no, old_data={'status': 'draft'}, commit=False)
+        if wo.source_type == 'mrp':
+            from services.mrp_reservations import _resize_push
+            _resize_push('work_order', wo.id, wo.work_order_no)
         db.session.delete(wo)
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'已删除生产工单草稿 {wo_no}'})
@@ -1601,6 +1618,7 @@ def register_work_order_routes(app):
                 log_audit(
                     'push_work_order', 'work_order', wo.id, target_name=wo_no,
                     new_data={'source_sales_order_id': order.id, 'planned_quantity': wo.planned_quantity},
+                    commit=False,
                 )
 
             log_operation(
@@ -1608,6 +1626,7 @@ def register_work_order_routes(app):
                 f'销售订单 {order.order_no} 下推 {len(created)} 张生产工单草稿',
                 'sales_order',
                 order.id,
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1798,6 +1817,7 @@ def register_work_order_routes(app):
                 f'工单 {wo.work_order_no} 生成{("超领补料" if final_kind == "supplement" else "标准领料")}草稿 {req_no}',
                 'requisition',
                 req_doc.id,
+                commit=False,
             )
             log_audit(
                 'push_requisition',
@@ -1806,6 +1826,7 @@ def register_work_order_routes(app):
                 target_name=wo.work_order_no,
                 new_data={'req_no': req_no, 'requisition_kind': final_kind, 'over_issue_reason': reason_text},
                 reason=reason_text or None,
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -1965,13 +1986,14 @@ def register_work_order_routes(app):
                     remark=f'工单退料 {wo.work_order_no}',
                 ))
             in_order.total_amount = total_amount
-            log_operation('工单下推生产退料', f'工单 {wo.work_order_no} 生成退料入库草稿 {order_no}', 'in_order', in_order.id)
+            log_operation('工单下推生产退料', f'工单 {wo.work_order_no} 生成退料入库草稿 {order_no}', 'in_order', in_order.id, commit=False)
             log_audit(
                 'push_return_in',
                 'work_order',
                 wo.id,
                 target_name=wo.work_order_no,
                 new_data={'order_no': order_no, 'line_count': len(draft_lines)},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',
@@ -2108,13 +2130,14 @@ def register_work_order_routes(app):
                 remark=f'工单 {wo.work_order_no} 完工入库',
                 **contract_fields,
             ))
-            log_operation('工单下推完工入库', f'工单 {wo.work_order_no} 生成产品入库草稿 {order_no}（×{qty}）', 'in_order', in_order.id)
+            log_operation('工单下推完工入库', f'工单 {wo.work_order_no} 生成产品入库草稿 {order_no}（×{qty}）', 'in_order', in_order.id, commit=False)
             log_audit(
                 'push_finished_in',
                 'work_order',
                 wo.id,
                 target_name=wo.work_order_no,
                 new_data={'order_no': order_no, 'quantity': qty},
+                commit=False,
             )
             resp_payload = {
                 'status': 'success',

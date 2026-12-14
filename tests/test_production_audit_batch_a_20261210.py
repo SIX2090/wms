@@ -645,7 +645,10 @@ def test_part_b_execution_true_gates_and_cache_http():
             'material_id': ids['fg'], 'bom_id': ids['bom_other'], 'planned_quantity': 2,
             'issue_warehouse_id': ids['wh'], 'receipt_warehouse_id': ids['wh'],
         }).status_code == 400
-        assert prod_c.post(f'/work_order/{wo_id}/update', json={
+        from tests.test_document_edit_conflicts import revision
+        edit_token = revision(prod_c, f'/work_order/{wo_id}')
+        assert edit_token
+        assert prod_c.post(f'/work_order/{wo_id}/update', headers={'X-WMS-Document-Revision': edit_token}, json={
             'bom_id': ids['bom_fg'], 'planned_quantity': 9,
             'issue_warehouse_id': ids['wh'], 'receipt_warehouse_id': ids['wh'],
         }).status_code == 400

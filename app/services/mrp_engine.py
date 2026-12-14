@@ -219,6 +219,8 @@ def run_mrp_calculation(
             'source_type': dem.get('source_type') or 'manual',
             'source_id': dem.get('source_id'),
             'sales_line_id': dem.get('sales_line_id'),
+            'contract_no': dem.get('contract_no') or '',
+            'project_name': dem.get('project_name') or '',
             'source_no': dem.get('source_no') or '',
             'qty': _round(qty, 4),
             'required_date': req_date.isoformat() if req_date is not None else None,
@@ -273,6 +275,7 @@ def run_mrp_calculation(
 
             work_quantities = {}
             work_sources = {}
+            work_terms = {}
             # One snapshot per material. Only actual allocations below reduce the shortage.
             if include_in_transit and (eligible_plans or (unconfirmed_purchase_plans or {}).get(mid)):
                 first = b['sources'][0]
@@ -295,6 +298,7 @@ def run_mrp_calculation(
                 if bom_id is None or source['net_qty'] <= _QTY_EPS:
                     continue
                 key = bom_id, assignment['required_date']
+                work_terms.setdefault(key, set()).add((source.get('contract_no'), source.get('project_name')))
                 refs = source.get('source_nos') or [source.get('source_no')]
                 work_sources.setdefault(key, set()).update(ref for ref in refs if ref)
                 work_quantities[key] = _round(work_quantities.get(key, 0) + source['net_qty'], 4)
@@ -348,6 +352,8 @@ def run_mrp_calculation(
             if supply_type not in ('manufacture', 'subcontract') or lvl >= max_depth:
                 continue
             for (parent_bom_id, parent_date), parent_net in work_quantities.items():
+                contracts = work_terms[parent_bom_id, parent_date]
+                number, project = next(iter(contracts)) if len(contracts) == 1 else (None, None)
                 child_req_date = parent_date - timedelta(days=lead_days) if parent_date is not None else None
                 for raw_item in (nodes[parent_bom_id].get('items') or ()):
                     cmid = raw_item.get('material_id')
@@ -369,6 +375,7 @@ def run_mrp_calculation(
                         child_req_date,
                         {
                             'source_type': 'bom_explosion',
+                            'contract_no': number, 'project_name': project,
                             'source_nos': sorted(work_sources[parent_bom_id, parent_date]),
                             'parent_material_id': mid,
                             'parent_bom_id': parent_bom_id,

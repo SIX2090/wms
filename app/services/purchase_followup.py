@@ -49,9 +49,17 @@ def purchase_followup_supply(material_ids, warehouse):
     ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).outerjoin(
         drafts, drafts.c.item_id == PurchaseOrderItem.id,
     ).filter(PurchaseOrder.id.in_(order_ids), PurchaseOrderItem.material_id.in_(material_ids)).all()
-    posted = purchase_receipt_totals_in_warehouse(
-        [item.id for item, *_ in rows if item.confirmed_warehouse_id == warehouse.id], warehouse,
-    )
+    targets = [warehouse] if warehouse is not None else []
+    if warehouse is None:
+        from app import Warehouse
+        warehouse_ids = {item.confirmed_warehouse_id for item, *_ in rows if item.confirmed_warehouse_id}
+        if warehouse_ids:
+            targets = Warehouse.query.filter(Warehouse.id.in_(warehouse_ids), Warehouse.status == 'active').all()
+    posted = {}
+    included = {wh.id for wh in targets}
+    for wh in targets:
+        posted.update(purchase_receipt_totals_in_warehouse(
+            [item.id for item, *_ in rows if item.confirmed_warehouse_id == wh.id], wh))
     confirmed = []
     unconfirmed = defaultdict(list)
     for item, order_no, planned_date, pending_qty in rows:
@@ -59,12 +67,12 @@ def purchase_followup_supply(material_ids, warehouse):
         if outstanding <= 0:
             continue
         allocatable = 0.0
-        if item.confirmed_warehouse_id == warehouse.id and item.confirmed_receipt_date:
+        if item.confirmed_warehouse_id in included and item.confirmed_receipt_date:
             allocatable = remaining_confirmed_receipt(item, posted.get(item.id, 0) or 0, outstanding)
             if allocatable:
                 confirmed.append({'item_id': item.id, 'material_id': item.material_id, 'receipt_date': item.confirmed_receipt_date,
                                   'quantity': allocatable, 'order_id': item.purchase_order_id, 'order_no': order_no})
-        if outstanding > allocatable and item.confirmed_warehouse_id in (warehouse.id, None):
+        if outstanding > allocatable and (warehouse is None or item.confirmed_warehouse_id in (warehouse.id, None)):
             unconfirmed[item.material_id].append({'order_id': item.purchase_order_id, 'order_no': order_no,
                                                   'planned_date': planned_date, 'quantity': round(outstanding - allocatable, 2)})
     return confirmed, unconfirmed
