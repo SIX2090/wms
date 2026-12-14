@@ -3434,8 +3434,8 @@ def register_subcontract_routes(app):
         return _workbook_response(
             'subcontract_receives.xlsx',
             '委外入库',
-            ['入库单号', '日期', '委外加工单号', '加工厂商', '物料编码', '物料名称', '规格', '单位', '收货数量', '报废数量', '单位加工费', '加工费金额', '状态', '备注', '仓库', '库位'],
-            rows,
+            ['入库单号', '日期', '委外加工单号', '加工厂商', '物料编码', '物料名称', '规格', '单位', '收货数量', '报废数量', *(['单位加工费', '加工费金额'] if show_price else []), '状态', '备注', '仓库', '库位'],
+            rows if show_price else [row[:10] + row[12:] for row in rows],
         )
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

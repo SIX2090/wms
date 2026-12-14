@@ -432,11 +432,15 @@ def register_mobile_requisition_routes(app):
             ),
         ).filter(ProductionRequisition.status == 'pending')
         if warehouse_filter:
-            req_query = req_query.filter(ProductionRequisition.warehouse == warehouse_filter)
+            from services.warehouse_identity import resolve_warehouse_text, warehouse_aliases
+            selected = resolve_warehouse_text(warehouse_filter)
+            if selected is None or selected.status != 'active':
+                return jsonify(status='error', success=False, msg='请选择有效且唯一的领料仓库'), 400
+            req_query = req_query.filter(db.func.trim(ProductionRequisition.warehouse).in_(warehouse_aliases(selected)))
         pending_reqs = req_query.order_by(
             ProductionRequisition.date.desc(),
             ProductionRequisition.id.desc(),
-        ).limit(100).all()
+        ).all()
 
         if q:
             q_lower = q.lower()
@@ -474,7 +478,7 @@ def register_mobile_requisition_routes(app):
         work_orders = wo_query.order_by(
             WorkOrder.planned_start_date.asc(),
             WorkOrder.id.desc(),
-        ).limit(100).all()
+        ).all()
 
         # 同时加载全仓待发领料草稿单号供每个在产工单汇总占用
         all_wo_pending = ProductionRequisition.query.options(selectinload(ProductionRequisition.items)).filter(
@@ -491,7 +495,7 @@ def register_mobile_requisition_routes(app):
         q_lower = q.lower() if q else ''
         for wo in work_orders:
             wh_name = wo.issue_warehouse.name if wo.issue_warehouse else ''
-            if warehouse_filter and wh_name != warehouse_filter:
+            if warehouse_filter and wo.issue_warehouse_id != selected.id:
                 continue
             fg = wo.material
             if q_lower:

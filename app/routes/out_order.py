@@ -2764,10 +2764,8 @@ def register_out_order_routes(app):
             (request.args.get('type') or '').strip().lower(), export_bt)
         if export_bt not in ('领料单', '其他出库', '销售出库', '采购退货出库'):
             export_bt = ''
-        show_price = True
-        if export_bt == '销售出库':
-            from app import price_dimension_enabled
-            show_price = price_dimension_enabled()
+        from app import price_dimension_enabled
+        show_price = price_dimension_enabled()
         ws.title = _out_order_title(export_bt)
         ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
         if export_bt:
@@ -2877,6 +2875,8 @@ def register_out_order_routes(app):
                     confirm_mode_label,
                     confirm_detail_text,
                 ]])
+        if not show_price:
+            ws.delete_cols(14, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
@@ -2920,6 +2920,8 @@ def register_out_order_routes(app):
                     (item.amount or 0) if show_price else '',
                     order.remark or ''
                 ]])
+        if not show_price:
+            ws.delete_cols(14, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)

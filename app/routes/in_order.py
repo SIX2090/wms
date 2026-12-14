@@ -4671,6 +4671,8 @@ def register_in_order_routes(app):
                     '已完成' if order.status == 'completed' else '草稿',
                     order.remark or ''
                 ]])
+        if not show_price:
+            ws.delete_cols(13, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
@@ -4975,6 +4977,8 @@ def register_in_order_routes(app):
                 if order.business_type in ('产品入库', '销售退货入库'):
                     ws.cell(ws.max_row, 16, _sanitize_excel_cell(order.customer.name if order.customer else ''))
                     ws.cell(ws.max_row, 17, _sanitize_excel_cell(item.box_no or ''))
+        if not show_price:
+            ws.delete_cols(13, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)

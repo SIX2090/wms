@@ -968,8 +968,8 @@ def register_transfer_routes(app):
         return _workbook_response(
             'transfer_orders.xlsx',
             '库存调拨',
-            ['单据编号', '日期', '调出仓库', '调入仓库', '物料编码', '物料名称', '规格', '单位', '数量', '单价', '金额', '状态', '备注', '调出库位', '调入库位'],
-            rows,
+            ['单据编号', '日期', '调出仓库', '调入仓库', '物料编码', '物料名称', '规格', '单位', '数量', *(['单价', '金额'] if show_price else []), '状态', '备注', '调出库位', '调入库位'],
+            rows if show_price else [row[:9] + row[11:] for row in rows],
         )
 
     @app.route('/export/template/transfer')

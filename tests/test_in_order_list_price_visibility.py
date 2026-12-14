@@ -65,7 +65,12 @@ def test_receipt_list_price_toggle_matches_selected_export(receipt_case, path, a
             book.close()
         row = dict(zip(labels, values))
         assert (row['单据编号'], row['数量']) == ('IN-PRICE-135', 27)
-        assert (row['单价'], row['金额']) == ((5, 135) if enabled else (None, None))
+        assert (row.get('单价'), row.get('金额')) == ((5, 135) if enabled else (None, None))
+        assert ('单价' in labels) == ('金额' in labels) == enabled
+        if not enabled:
+            assert len(labels) == len(values) == 14
+            assert 5 not in values and 135 not in values
+            assert labels[-2:] == ('状态', '备注')
 
     with w.app.app_context():
         saved = w.db.session.get(w.InOrderItem, item_id)
