@@ -187,7 +187,7 @@ def sales_return_links(order):
 
 
 # no-test:reason=分批退货的实库聚合由 test_check_shipment_return 覆盖
-def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_pending=False):
+def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_pending=False, reserve_devices=False):
     query = db.session.query(DocumentPushLine.source_item_id, db.func.sum(InOrderItem.quantity)).join(
         InOrder, db.and_(InOrder.id == DocumentPushLine.target_document_id,
                          InOrder.order_no == DocumentPushLine.target_document_no),
@@ -200,6 +200,15 @@ def returned_by_shipment(shipment_id, *, exclude_return_id=None, reserve_pending
     )
     if reserve_pending:
         query = query.filter(InOrder.status.in_(('pending', 'completed')))
+    elif reserve_devices:
+        # A pending per-device return owns that shipment row until deletion/reselection.
+        device_line = db.session.query(OutOrderItem.id).filter(
+            OutOrderItem.out_order_id == shipment_id,
+            db.or_(OutOrderItem.sales_equipment_id.isnot(None),
+                   db.func.trim(OutOrderItem.box_no) != ''),
+        )
+        query = query.filter(db.or_(InOrder.status == 'completed', db.and_(
+            InOrder.status == 'pending', DocumentPushLine.source_item_id.in_(device_line))))
     else:
         query = query.filter(InOrder.status == 'completed')
     if exclude_return_id is not None:
@@ -306,7 +315,7 @@ def unassigned_return_message(numbers):
     return f'原销售订单行存在未核对到具体出库的历史退货（{shown}），请先核对历史记录'
 
 
-def check_shipment_return(order):
+def check_shipment_return(order, *, posting=False):
     """Caller owns the write transaction. Lock the shared shipment before counting."""
     links = sales_return_links(order).all()
     target_links = {link.target_item_id: link for link in links}
@@ -320,7 +329,11 @@ def check_shipment_return(order):
     if not shipment or shipment.status != 'completed' or shipment.business_type != '销售出库':
         return False, '原销售出库单不存在或未完成'
     rows = {row.id: row for row in shipment.items}
-    already_returned = returned_by_shipment(shipment_id, exclude_return_id=order.id, reserve_pending=True)
+    # 建稿、改稿预占全部明细。办理时在原出库锁内以实际已退为限，避免旧的
+    # 两张超额普通草稿相互卡死。逐台设备仍由绑定草稿独占。
+    already_returned = returned_by_shipment(
+        shipment_id, exclude_return_id=order.id, reserve_pending=not posting, reserve_devices=posting,
+    )
     blockers = unassigned_shipment_returns(shipment)
     requested = {}
     for item in order.items:

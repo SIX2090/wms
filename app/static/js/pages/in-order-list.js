@@ -163,7 +163,8 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
     }
     const isPrint = url === '/in_order/batch_print';
     if (!isPrint && url !== '/in_order/batch_export' &&
-        document.querySelector('#inOrderTable .check-item[data-output-only]:checked')) {
+        Array.from(document.querySelectorAll('#inOrderTable .check-item:checked'))
+            .some(cb => cb.hasAttribute?.('data-output-only'))) {
         showToast('已完成单据只可打印或导出，请取消勾选后重试', 'warning');
         return;
     }

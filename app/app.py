@@ -41208,7 +41208,7 @@ def sales_return_remaining_check(in_order, *, require_shipment=False):
     from sqlalchemy.orm import selectinload
     if require_shipment:
         from services.sales_returns import check_shipment_return
-        valid, error = check_shipment_return(in_order)
+        valid, error = check_shipment_return(in_order, posting=True)
         if not valid:
             return False, error
     if not in_order or not in_order.items:

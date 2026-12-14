@@ -762,6 +762,11 @@ def register_requisition_routes(app):
                 return api_error('该工单领料单已撤销，不能重复操作')
             requisition = locked
             has_wo_link = bool(getattr(requisition, 'work_order_id', None))
+            if getattr(requisition, 'project_bom_revision_id', None) and InOrder.query.filter_by(
+                source_project_requisition_id=requisition.id,
+            ).first():
+                db.session.rollback()
+                return api_error('请先处理原领料单的工程退料单，再反提交领料', 409)
             if has_wo_link:
                 from services.work_order_sync import check_work_order_allows_execution_change
                 wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='反提交领料')
@@ -772,7 +777,7 @@ def register_requisition_routes(app):
             rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
             if not rev_ok:
                 db.session.rollback()
-                return api_error(rev_msg, 409)
+                return api_error(rev_msg, 400)
             audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
             # 恢复库存（走 add_stock 写流水+归一化，与 complete_requisition 对称）
             recorded_result = _reverse_recorded_order_stock(requisition)

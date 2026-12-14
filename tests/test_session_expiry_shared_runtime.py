@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parents[1]
 PROGRAM=r'''
 const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const prompts=[],timers=[],calls=[];let jsonReads=0;
-const ctx={Headers,FormData,document:{querySelector:()=>({content:'session-token'})},location:{origin:'http://fixture',href:'/original'},confirm:message=>{prompts.push(message);return p.accept;},setTimeout:(fn,delay)=>timers.push({fn,delay}),wmsGlobalErrorToast:()=>assert.fail('session response must not be a server/network error'),fetch:(url,options)=>{calls.push({url,options});const status=Number(url.split('/').at(-1));return Promise.resolve({status,ok:false,json(){jsonReads++;return Promise.resolve({status:'error',msg:'expired'});}});}};ctx.window=ctx;
+const ctx={Headers,FormData,document:{querySelector:()=>({content:'session-token'})},location:{origin:'http://fixture',href:'/original'},confirm:message=>{prompts.push(message);return p.accept;},setTimeout:(fn,delay)=>timers.push({fn,delay}),wmsGlobalErrorToast:()=>assert.fail('session response must not be a server/network error'),fetch:(url,options)=>{calls.push({url,options});const status=Number(url.split('/').at(-1));return Promise.resolve({status,ok:false,json(){jsonReads++;return Promise.resolve({status:'error',msg:'expired'});}});}};ctx.window=ctx;ctx.top=ctx;
 if(p.mode==='preset')ctx.__wmsSessionExpiredShown=true;
 vm.createContext(ctx);
 if(['combined','preset'].includes(p.mode))vm.runInContext(p.base,ctx);

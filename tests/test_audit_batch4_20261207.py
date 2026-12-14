@@ -244,7 +244,9 @@ def test_aud025_033_034_frontend_contracts_and_dead_templates_removed():
     # AUD-033: 拆分按钮组不加间距且外层容器不裁切下拉菜单
     assert 'inline-flex' in detail_css and 'overflow: visible' in detail_css
     # AUD-033: 期初表格列数与真实表头一致（13/12）
-    assert 'LOCATION_ENABLED ? 13 : 12' in opening_html
+    header = opening_html.split('id="openingGrid"', 1)[1].split('</thead>', 1)[0]
+    assert header.count('<th ') == 12
+    assert 'LOCATION_ENABLED ? 12 : 11' in opening_html
     # AUD-033: 入库列表草稿编辑保留统一详情页与列表返回契约
     assert 'title="编辑"' in in_order_html
     # AUD-034: 列拖拽 MutationObserver 防全子树风暴与重入锁

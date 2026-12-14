@@ -34,7 +34,7 @@ class MaterialWarehouseContractTest(unittest.TestCase):
         response = app.test_client().get('/synthetic-lookup',query_string=query)
         return response.status_code,response.get_json()
 
-    def invoke(self, function, warehouse):
+    def invoke(self, function, warehouse, warehouse_id=None):
         source = ROOT / 'app/app.py'
         node = next(n for n in ast.parse(source.read_text(encoding='utf-8-sig')).body
                     if isinstance(n, ast.FunctionDef) and n.name == function)
@@ -51,7 +51,9 @@ class MaterialWarehouseContractTest(unittest.TestCase):
             def limit(self, _): return self
             def all(self): return [material]
             def first(self): return material
-        def validate(value):
+        def validate(value, warehouse_id=None):
+            if warehouse_id is not None:
+                value = {'1': 'A', '2': 'B'}.get(warehouse_id)
             return (SimpleNamespace(id={'A':1,'B':2}[value],name=value,code=value),None) if value in ('A','B') else (None,'仓库不存在或已停用')
         def payload(item, warehouse=None, **_):
             return {'code':item.code,'stock':{'A':7,'B':13}[warehouse.code] if warehouse else item.stock}
@@ -64,10 +66,16 @@ class MaterialWarehouseContractTest(unittest.TestCase):
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),namespace)
         app=Flask(__name__)
         query={'code':'M001','kw':'M001'}
+        if warehouse_id is not None: query['warehouse_id']=warehouse_id
         if warehouse is not None: query['warehouse']=warehouse
         with app.test_request_context(query_string=query):
             response=app.make_response(namespace[function]())
             return response.status_code,response.get_json()
+
+    def test_search_accepts_warehouse_id_and_rejects_unresolved_id(self):
+        self.assertEqual(7,self.invoke('material_search_api',None,1)[1]['data'][0]['stock'])
+        self.assertEqual(13,self.invoke('material_search_api',None,2)[1]['data'][0]['stock'])
+        self.assertEqual(400,self.invoke('material_search_api',None,3)[0])
 
     def test_invalid_search_cannot_return_global_stock(self):
         status,body=self.invoke('material_search_api','missing');self.assertEqual(400,status);self.assertNotIn('data',body)

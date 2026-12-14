@@ -154,6 +154,7 @@ def test_check_shipment_return():
         assert '可退数量为 2' in check_shipment_return(second)[1]
         first.status = 'pending'
         assert '可退数量为 2' in check_shipment_return(second)[1]
+        assert check_shipment_return(second, posting=True) == (True, '')
         first_link.status = 'released'
         assert check_shipment_return(second) == (True, '')
         item.contract_no = 'HT-B'

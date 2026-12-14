@@ -55,7 +55,7 @@ def test_manual_return_binds_original_issue(receipt_case, mode):
     else:
         assert result.json['status'] == 'success', result.json
         result = client.post(f'/requisition/{rid}/revert', json={})
-        assert result.status_code in (400, 409) and '退料' in result.json['msg'], result.json
+        assert result.status_code == 400 and '退料' in result.json['msg'], result.json
     with w.app.app_context():
         assert w.Material.query.one().stock == (5 if mode == 'excess' else 15)
 
