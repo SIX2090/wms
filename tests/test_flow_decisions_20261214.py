@@ -113,3 +113,22 @@ def test_unlisted_receipt_error(supply):
     assert unlisted_receipt_error(order, [mid,mid]) is None
     assert '其他入库' in unlisted_receipt_error(order, [extra])
     assert '其他入库' in unlisted_receipt_error(None, [mid])
+
+
+@pytest.mark.parametrize('embed', ['', '&embedded=1'])
+def test_dashboard_requisition_shortcut_preserves_warehouse(supply, embed):
+    from bs4 import BeautifulSoup
+    from urllib.parse import parse_qs, urlsplit
+
+    client, wid, *_ = supply
+    response = client.get(f'/report/dashboard?warehouse_id={wid}{embed}')
+    assert response.status_code == 200
+    page = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+    assert ('embedded-page' in page.body.get('class', [])) == bool(embed)
+    links = [a['href'] for a in page.select('a.quick-link') if a.get_text(strip=True) == '领料明细']
+    assert len(links) == 1
+    target = urlsplit(links[0])
+    assert target.path == '/report/view/requisition_detail'
+    assert parse_qs(target.query)['warehouse_id'] == [str(wid)]
+    detail = client.get(links[0])
+    assert detail.status_code == 200 and '领料明细报表' in detail.get_data(as_text=True)
