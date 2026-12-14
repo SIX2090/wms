@@ -206,6 +206,7 @@ def test_render_label_excel_print(tmp_path, monkeypatch):
     assert sum(len(sheet._images) for sheet in wb.worksheets) == 2
     texts = [c.value for sheet in wb.worksheets for row in sheet.iter_rows()
              for c in row if c.value is not None]
+    assert '套' not in texts and '个' not in texts
     assert 'M-001' in texts and '轴承' in texts and '6204' in texts
     assert 'M-002' in texts and '螺母' in texts and 'M8' in texts
     assert not any(isinstance(t, str) and '{item.' in t for t in texts)

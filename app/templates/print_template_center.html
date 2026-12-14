@@ -57,8 +57,10 @@
     {% endif %}
   </td></tr>
   {% endif %}
+  {# 路由按默认优先、最近更新在前排序，与打印页首次选择一致。 #}
+  {% set print_label = templates | selectattr('target_type', 'equalto', 'label') | selectattr('target_code', 'equalto', 'material_label') | first %}
   {% if show_material_label_builtin %}
-  <tr data-builtin-template="material_label"><td>物料标签 · 90×50mm 物料二维码标签</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end">
+  <tr data-builtin-template="material_label"><td>90×50mm 物料二维码标签（内置版式）</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label %}<span class="text-muted">新建用</span>{% else %}<span class="badge text-bg-primary">打印默认</span>{% endif %}</td><td>—</td><td class="text-end">
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='material_label') }}">下载内置模板</a>
     {% if current_user.role in ('admin', 'warehouse') %}
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
@@ -71,7 +73,7 @@
     {% endif %}
   </td></tr>
   {% endif %}
-  {% for template in templates %}<tr><td>{{ template.name }}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td><td class="text-end">{% if current_user.role in ('admin', 'warehouse') %}<a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>{% endif %}<a class="btn btn-sm btn-outline-success" href="/print_templates/{{ template.id }}/download">下载</a>{% if current_user.role in ('admin', 'warehouse') %}{% if not template.is_default %}<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>{% endif %}<button type="button" class="btn btn-sm btn-outline-danger" onclick="removeTemplate({{ template.id }})">删除</button>{% endif %}</td></tr>{% else %}<tr><td colspan="7" class="text-center text-muted py-5">暂无自定义模板：可从内置版式新建，或上传 .xlsx 模板。</td></tr>{% endfor %}
+  {% for template in templates %}<tr><td>{{ template.name }}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label and template.id == print_label.id %}<span class="badge text-bg-primary">打印默认</span>{% elif template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td><td class="text-end">{% if current_user.role in ('admin', 'warehouse') %}<a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>{% endif %}<a class="btn btn-sm btn-outline-success" href="/print_templates/{{ template.id }}/download">下载</a>{% if current_user.role in ('admin', 'warehouse') %}{% if not template.is_default %}<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>{% endif %}<button type="button" class="btn btn-sm btn-outline-danger" onclick="removeTemplate({{ template.id }})">删除</button>{% endif %}</td></tr>{% else %}<tr><td colspan="7" class="text-center text-muted py-5">暂无自定义模板：可从内置版式新建，或上传 .xlsx 模板。</td></tr>{% endfor %}
   </tbody></table></div></div>
 </div>
 <script id="codeOptionsData" type="application/json">{{ code_options | tojson }}</script>

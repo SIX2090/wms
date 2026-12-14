@@ -404,7 +404,7 @@ def _write_label_sheet_layout(ws, spec):
     """绘制内置标签模板版式。
 
     带 qrcode_column 的物料标签采用 90×50mm 二维码卡片版式：
-    左侧合并放物料名称与规格，右上放编码，右下合并放手机扫码二维码，
+    左上留空，左侧放物料名称与规格，右上放编码，右下合并放手机扫码二维码，
     可在 Excel 打印模板中心直接在线网格编辑或下载 .xlsx 调整。
     """
     qrcode_col = spec.get('qrcode_column')
@@ -415,9 +415,6 @@ def _write_label_sheet_layout(ws, spec):
         ws.row_dimensions[2].height = 54
         ws.row_dimensions[3].height = 54
 
-        unit_cell = ws.cell(1, 1, '{item.unit_name}')
-        unit_cell.font = Font(name='黑体', size=12)
-        unit_cell.alignment = Alignment(horizontal='left', vertical='center')
         ws.merge_cells('B2:B3')
 
         name_cell = ws.cell(2, 1, '{item.name}')
@@ -554,7 +551,13 @@ _BUILTIN_LAYOUT_VERSIONS = {
     'subcontract_receive': 'fee_location_v3',
     'report_warehouse_monthly': 'fee_v2',
     'requisition': 'location_v2',
-    'material_label': 'qr90x50_v3',
+    'material_label': 'qr90x50_v4',
+}
+
+
+_OLD_MATERIAL_LABEL_PATHS = {
+    '/static/uploads/print_templates/builtin_material_label_qr90x50_v2.xlsx',
+    '/static/uploads/print_templates/builtin_material_label_qr90x50_v3.xlsx',
 }
 
 
@@ -568,7 +571,7 @@ def _legacy_builtin_template(target_code, template):
         return False
     prefix = f'/static/uploads/print_templates/builtin_{target_code}_'
     return (template.excel_template_path == prefix + 'default.xlsx' or
-            (target_code == 'material_label' and template.excel_template_path == prefix + 'qr90x50_v2.xlsx') or
+            (target_code == 'material_label' and template.excel_template_path in _OLD_MATERIAL_LABEL_PATHS) or
             (target_code == 'subcontract_receive' and template.excel_template_path == prefix + 'fee_v2.xlsx'))
 
 
@@ -684,8 +687,7 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                     is_legacy_builtin = (
                         code in _BUILTIN_LAYOUT_VERSIONS
                         and (cur_path == f'/static/uploads/print_templates/builtin_{code}_default.xlsx'
-                             or (code == 'material_label' and cur_path ==
-                                 '/static/uploads/print_templates/builtin_material_label_qr90x50_v2.xlsx'))
+                             or (code == 'material_label' and cur_path in _OLD_MATERIAL_LABEL_PATHS))
                     )
                     if is_legacy_builtin or not existing or not os.path.exists(existing):
                         need_repoint = True
