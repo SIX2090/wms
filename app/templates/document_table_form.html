@@ -34,6 +34,13 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 .doc-grid .row-num { width:42px; text-align:center; color:#999; font-size:12px; padding:0 2px; }
 .doc-grid .action-col { width:86px; text-align:center; white-space:nowrap; }
 .doc-grid .num-col { text-align:right; }
+{% if doc_type == 'bom' %}
+#docTable .line-qty { appearance:textfield; }
+#docTable .line-qty::-webkit-inner-spin-button, #docTable .line-qty::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+#docTable .row-num { white-space: nowrap; }
+#docTable .row-num button { margin-left: 4px; }
+#docTable .line-scrap-rate:invalid { border-color:var(--bs-danger); }
+{% endif %}
 .doc-grid input, .doc-grid select { width:100%; border:1px solid transparent; background:transparent; padding:2px 4px; height:26px; font-size:12px; border-radius:2px; color:#333; }
 .doc-grid input:hover:not([readonly]), .doc-grid select:hover:not(:disabled) { border-color:#d9d9d9; background:#fafafa; }
 .doc-grid input[readonly] { cursor:default; color:#333; }
@@ -290,7 +297,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                 <button type="button" class="btn btn-outline-success" onclick="showPasteModal()"><i class="bi bi-clipboard"></i> 粘贴导入</button>
                 <button type="button" class="btn btn-outline-secondary" onclick="refreshMaterials()"><i class="bi bi-arrow-clockwise"></i> 刷新物料</button>
             </div>
-            <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；数量回车到单价，无单价时到下一行；单价回车到下一行。输入中文时回车仅确认汉字。</div>
+            <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；数量回车到单价，无单价时到下一行；单价回车到下一行。输入中文时回车仅确认汉字。{% if doc_type == 'bom' %}损耗率请填 0.05 或 5%，不要填 5。{% endif %}</div>
             {% if doc_type == 'requisition' and not readonly %}
             <div class="text-muted small mb-2">可从 Excel / WPS 复制一列物料编码，在空白编码格直接粘贴，自动逐行带出物料；数量留空，可在起始数量格粘贴一整列领料数量。</div>
             {% elif doc_type == 'check' and not readonly %}
@@ -414,9 +421,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
                             <td colspan="1"></td>
                             {% elif doc_type == 'bom' %}
-                            <td colspan="5" class="text-end">合计：</td>
-                            <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
-                            <td colspan="5"></td>
+                            <td colspan="11">子件行数 <span id="totalQty">0</span></td>
                             {% else %}
                             <td colspan="5" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
@@ -463,7 +468,7 @@ const checkLocationRequired = {{ (doc_type == 'check' and location_management_en
 const materials = {{ materials|tojson }};
 const units = {{ units|tojson }};
 const existingItems = {{ existing_items|tojson }};
-const minRowCount = ['check', 'requisition'].includes(docType) ? 0 : 30;
+const minRowCount = ['check', 'requisition'].includes(docType) ? 0 : (docType === 'bom' ? 1 : 30);
 function ensureIssueEntryRow() {
     if (docType !== 'requisition' || readonly) return;
     const last = document.getElementById('docTableBody').lastElementChild;
@@ -571,7 +576,9 @@ function rowCells(item) {
     const disabledAttr = readonly ? 'disabled' : '';
     const unitId = item && item.unit_id ? item.unit_id : '';
     let html = `
-        <td class="row-num" data-column-key="row_no"></td>
+        <td class="row-num" data-column-key="row_no"><span class="line-number"></span>
+            ${docType === 'bom' && !readonly ? '<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteRow(this)">删除行</button>' : ''}
+        </td>
         <td data-column-key="material_code">
             <div class="material-input">
                 <input type="text" class="material-code" ${readonlyAttr}>
@@ -683,8 +690,26 @@ function createRow(item) {
     renumberRows();
     return row;
 }
+function normalizeBomScrapRate(value) {
+    const text = value.trim();
+    if (!text) return '';
+    const match = /^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%?)$/i.exec(text);
+    if (!match) return null;
+    const rate = Number(match[1]) / (match[2] ? 100 : 1);
+    return rate >= 0 && rate < 1 ? String(Number(rate.toPrecision(14))) : null;
+}
 function bindRowEvents(row) {
     if (readonly) return;
+    const scrap = row.querySelector('.line-scrap-rate');
+    if (scrap) {
+        scrap.addEventListener('input', () => scrap.setCustomValidity(''));
+        scrap.addEventListener('blur', function() {
+            const rate = normalizeBomScrapRate(this.value);
+            this.setCustomValidity(rate === null ? '损耗率应小于 100%，例如 0.05 或 5%' : '');
+            if (rate === null) this.reportValidity();
+            else this.value = rate;
+        });
+    }
     WMS.MaterialPicker.bindEntryRow(row, ['.line-qty', '.actual-stock', '.line-price'], function() {
         const next = row.nextElementSibling || createRow(null);
         return next.querySelector('.material-code');
@@ -800,7 +825,7 @@ function copyRowAfter(row) {
     renumberRows();
 }
 function renumberRows() {
-    document.querySelectorAll('#docTableBody tr').forEach(function(row, index) { row.querySelector('.row-num').textContent = index + 1; });
+    document.querySelectorAll('#docTableBody tr').forEach(function(row, index) { row.querySelector(docType === 'bom' ? '.line-number' : '.row-num').textContent = index + 1; });
 }
 function calcRow(row) {
     if (docType !== 'check') {
@@ -859,10 +884,11 @@ function calcTotal() {
     let total = 0;
     document.querySelectorAll('#docTableBody tr').forEach(function(row) {
         if (!row.querySelector('.material-code').value.trim()) return;
-        if (docType === 'check') total += parseFloat(row.querySelector('.actual-stock').value) || 0;
+        if (docType === 'bom') total += 1;
+        else if (docType === 'check') total += parseFloat(row.querySelector('.actual-stock').value) || 0;
         else total += parseFloat(row.querySelector('.line-qty')?.value) || 0;
     });
-    document.getElementById('totalQty').textContent = docType === 'check' ? formatQty(total) : total.toFixed(2);
+    document.getElementById('totalQty').textContent = docType === 'bom' ? String(total) : (docType === 'check' ? formatQty(total) : total.toFixed(2));
 }
 function showDropdown(row, showAll, candidates) {
     const input = row.querySelector('.material-code');
@@ -978,6 +1004,10 @@ function collectItems() {
         }
         qtyInput.style.borderColor = '';
         const scrapRaw = docType === 'bom' ? (row.querySelector('.line-scrap-rate')?.value.trim() || '') : '';
+        if (scrapRaw && normalizeBomScrapRate(scrapRaw) === null) {
+            invalidRows.push('第 ' + (index + 1) + ' 行损耗率须大于等于 0 且小于 100%，例如 0.05 或 5%');
+            return;
+        }
         items.push({
             ...(docType === 'bom' && row._bomOriginal ? {line_id: row._bomOriginal.line_id} : {}),
             ...(docType === 'bom' && scrapRaw !== '' ? {scrap_rate: scrapRaw} : (docType === 'bom' ? {scrap_rate: 0} : {})),
@@ -1474,7 +1504,7 @@ document.addEventListener('DOMContentLoaded', function() {
             widthKey: 'doc_table_col_widths_' + docType,
             lockedColumns: ['row_no', 'actions'],
             minWidths: {
-                row_no: 42,
+                row_no: docType === 'bom' && !readonly ? 102 : 42,
                 actions: 92,
                 material_code: 120,
                 brand: 90,

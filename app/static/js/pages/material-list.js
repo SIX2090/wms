@@ -187,8 +187,13 @@ function getSelectedSingleId() {
 }
 
 function updateToolbarButtons() {
-    var count = getSelectedMaterialIds().length;
+    var selected = getSelectedMaterialIds();
+    var count = selected.length;
     var hasSelection = count > 0;
+    var batchLink = document.getElementById('materialBatchLabelLink');
+    if (batchLink) batchLink.href = materialPageData.urls.printBatch + (hasSelection ? '?ids=' + selected.join(',') : '');
+    var mergeHint = document.getElementById('mergeSelectionHint');
+    if (mergeHint) mergeHint.hidden = !materialPageData.canDelete || count <= 2;
     var isSingleSelection = count === 1;
     document.getElementById('toolbarEditBtn').disabled = !isSingleSelection;
     var batchEditBtn = document.getElementById('toolbarBatchEditBtn');

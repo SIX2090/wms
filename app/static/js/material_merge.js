@@ -8,6 +8,8 @@
     function error(message) {
         node('mergeError').textContent = message || '';
         node('mergeError').hidden = !message;
+        node('mergeRetryBtn').hidden = !message || !state.target || !!state.preview;
+        if (message) node('mergeError').scrollIntoView?.({block: 'nearest'});
     }
     function sync() {
         node('mergeDirection').textContent = '被合并：' + (state.source ? state.source.code : '')
@@ -27,7 +29,8 @@
         node('mergeNextBtn').disabled = state.busy || state.page >= state.pages;
         node('mergeSearchBtn').disabled = state.busy;
         node('mergeSearch').disabled = state.busy;
-        node('mergeHumanConfirmed').disabled = state.busy;
+        node('mergeHumanConfirmed').disabled = state.busy || !state.preview;
+        node('materialMergePassword').disabled = state.busy || !state.preview;
         node('materialMergeModal').querySelectorAll('[data-bs-dismiss], [data-merge-select]').forEach(function (button) {
             button.disabled = state.busy;
         });
@@ -41,6 +44,7 @@
     }
     function invalidate() {
         state.preview = null;
+        node('materialMergePassword').value = '';
         state.previewSeq += 1;
         node('mergeHumanConfirmed').checked = false;
         node('mergePreview').hidden = true;
@@ -162,8 +166,10 @@
                 window.location.reload();
             }).catch(function (reason) {
                 state.busy = false;
+                // Keep the comparison for reference, but never reuse the receipt or submit on retry.
                 invalidate();
-                error((reason.message || '请求异常') + '；请核对列表，重新选择并预览后再操作。');
+                node('mergePreview').hidden = false;
+                error((reason.message || '请求异常') + '。下方为上次对照，请先核实合并结果，再重新预览并确认。');
             });
         password = null;
     }
@@ -178,6 +184,9 @@
         node('mergeNextBtn').addEventListener('click', function () { search(state.page + 1); });
         node('mergeHumanConfirmed').addEventListener('change', sync);
         node('mergeExecuteBtn').addEventListener('click', execute);
+        node('mergeRetryBtn').addEventListener('click', function () {
+            if (!state.busy && !state.preview && state.target) preview();
+        });
         var toggle = node('mergeTogglePickerBtn');
         if (toggle) {
             toggle.addEventListener('click', function () {

@@ -14,9 +14,9 @@
             <i class="bi bi-plus-lg"></i> 新增供应商
         </button>{% endif %}
         {% if can_maintain %}<a href="/batch_import?type=supplier" class="btn btn-outline-info btn-sm">
-            <i class="bi bi-cloud-upload"></i> 批量导入
+            <i class="bi bi-cloud-upload"></i> 批量导入向导
         </a>{% endif %}
-        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
             <i class="bi bi-upload"></i> 导入
         </button>{% endif %}
         <a href="/supplier/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
@@ -73,10 +73,11 @@
             </div>
         </form>
         <div class="table-responsive">
+        <output class="small text-primary" data-selection-count aria-live="polite"></output>
         <table class="table table-bordered table-hover" id="supplierTable">
             <thead>
                 <tr>
-                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
+                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll" aria-label="选择本页全部可用记录">{% endif %}</th>
                     {{ sort_th('供应商编号', 'code', sort_by, sort_order) }}
                     {{ sort_th('供应商名称', 'name', sort_by, sort_order) }}
                     {{ sort_th('联系人', 'contact', sort_by, sort_order) }}

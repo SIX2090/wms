@@ -63,6 +63,8 @@ def test_real_jinja_role_status_buttons(role, status, embedded):
     source = (ROOT / 'app/templates/purchase_order_detail.html').read_text(encoding='utf-8')
     body_slot = next(line for line in (ROOT / 'app/templates/base.html').read_text(encoding='utf-8').splitlines() if line.startswith('<body class='))
     env = Environment(loader=DictLoader({'_contract_display.html': (ROOT/'app/templates/_contract_display.html').read_text(encoding='utf-8'), '_document_print_menu.html': (ROOT/'app/templates/_document_print_menu.html').read_text(encoding='utf-8'), 'base.html': body_slot + '{% block content %}{% endblock %}</body>', '_list_macros.html': '{% macro operation_log_card(logs) %}{% endmacro %}', 'page': source}), autoescape=True)
+    from utils import format_quantity
+    env.filters['quantity'] = format_quantity
     import runpy
     contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
     env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])

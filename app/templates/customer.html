@@ -15,9 +15,9 @@
             <i class="bi bi-plus-lg"></i> 新增客户
         </button>
         <a href="/batch_import?type=customer" class="btn btn-outline-info btn-sm">
-            <i class="bi bi-cloud-upload"></i> 批量导入
+            <i class="bi bi-cloud-upload"></i> 批量导入向导
         </a>
-        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
             <i class="bi bi-upload"></i> 导入
         </button>
         {% endif %}
@@ -75,10 +75,11 @@
             </div>
         </form>
         <div class="table-responsive">
+        <output class="small text-primary" data-selection-count aria-live="polite"></output>
         <table class="table table-bordered table-hover" id="customerTable">
             <thead>
                 <tr>
-                    {% if can_manage_customers %}<th width="50"><input type="checkbox" id="checkAll"></th>{% endif %}
+                    {% if can_manage_customers %}<th width="50"><input type="checkbox" id="checkAll" aria-label="选择本页全部可用记录"></th>{% endif %}
                     {{ sort_th('ID', 'id', sort_by, sort_order) }}
                     {{ sort_th('客户编号', 'code', sort_by, sort_order) }}
                     {{ sort_th('客户名称', 'name', sort_by, sort_order) }}

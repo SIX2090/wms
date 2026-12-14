@@ -1,4 +1,5 @@
 """Warehouse entry point for returns against a completed sales shipment."""
+from services.sales_report_analytics import sales_quantity
 from datetime import date
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from services.sales_returns import (RETURN_KIND, SHIPMENT_KIND, check_shipment_r
                                     sales_return_customer, sales_return_links, sales_return_terms,
                                     unassigned_return_message, unassigned_shipment_returns)
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
-from utils import normalize_stock_quantity, require_role, round_money_product
+from utils import require_role, round_money_product
 
 
 class SalesReturnRowInput(BaseModel):
@@ -82,7 +83,7 @@ def register_sales_return_routes(app):
             blockers = unassigned_shipment_returns(shipment)
             rows = []
             for row in shipment.items:
-                available = max(0, normalize_stock_quantity((row.quantity or 0) - (returned.get(row.id) or 0)))
+                available = max(0, sales_quantity((row.quantity or 0) - (returned.get(row.id) or 0)))
                 error = ''
                 customer = sales_line = contract_no = price = project = None
                 try:
@@ -180,9 +181,9 @@ def register_sales_return_routes(app):
                 contracts.add((contract_id, contract_no, project))
                 check_device_quantity(row.material, item.quantity,
                                       serialized=bool(row.sales_equipment_id or row.box_no))
-                quantity = normalize_stock_quantity(item.quantity)
-                if quantity <= 0 or abs(item.quantity - quantity) > 1e-6:
-                    raise ValueError('退货数量必须大于零且最多保留两位小数')
+                quantity = sales_quantity(item.quantity)
+                if quantity <= 0 or item.quantity != quantity:
+                    raise ValueError('退货数量必须大于零且最多保留四位小数')
                 detail = InOrderItem(in_order=order, material_id=row.material_id, quantity=quantity,
                                      price=price, amount=round_money_product(quantity, price), box_no=row.box_no,
                                      contract_id=contract_id, contract_no=contract_no, project_name=project,

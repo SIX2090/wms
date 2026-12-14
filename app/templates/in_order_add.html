@@ -54,7 +54,7 @@
         <span data-wms-save-note class="small text-muted align-self-center">保存即完成入库，增加本仓库存。</span>
         {% endif %}
         <a data-wms-back href="{{ return_list_url or '/in_order' }}" class="btn btn-secondary">
-            <i class="bi bi-x-lg"></i> 取消
+            <i class="bi bi-arrow-left"></i> 返回列表
         </a>
         {% if can_create_in and business_type != '采购入库' %}
         <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">

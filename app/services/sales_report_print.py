@@ -1,6 +1,7 @@
 """Shared sales-report page collectors and read-only template outputs."""
 from __future__ import annotations
 
+from services.sales_report_analytics import sales_quantity
 from utils import round_money_product
 import io
 import math
@@ -353,13 +354,13 @@ def sales_reconciliation_context():
             'order': order,
             'outbound_numbers': '、'.join(sorted({doc.order_no for doc, _ in matched_pairs
                                                 if not warehouse_reason and getattr(doc, 'order_no', None)})),
-            'shipped_qty': round_to_2_decimals(shipped_qty) if shipped_qty is not None else None,
-            'completed_qty': round_to_2_decimals(completed_qty) if completed_qty is not None else None,
-            'inventory_qty': round_to_2_decimals(inventory_qty) if inventory_qty is not None else None,
-            'inventory_diff': round_to_2_decimals(inventory_diff) if inventory_diff is not None else None,
+            'shipped_qty': sales_quantity(shipped_qty) if shipped_qty is not None else None,
+            'completed_qty': sales_quantity(completed_qty) if completed_qty is not None else None,
+            'inventory_qty': sales_quantity(inventory_qty) if inventory_qty is not None else None,
+            'inventory_diff': sales_quantity(inventory_diff) if inventory_diff is not None else None,
             'inventory_ok': inventory_ok,
             'enforce_inventory_check': enforce_inventory_check,
-            'quantity_diff': round_to_2_decimals(quantity_diff) if quantity_diff is not None else None,
+            'quantity_diff': sales_quantity(quantity_diff) if quantity_diff is not None else None,
             'amount_diff': amount_diff,
             'warehouse_reason': warehouse_reason,
             'ok': row_ok,
@@ -384,10 +385,10 @@ def sales_reconciliation_context():
             'failed': failed_orders,
             'unknown_count': unknown_count,
             'passed_pct': round(passed_orders / total_orders * 100, 1) if total_orders > 0 else 0,
-            'total_shipped': round(total_shipped, 2) if total_shipped is not None else 0.0,
-            'total_completed': round(total_completed, 2) if total_completed is not None else 0.0,
-            'total_inventory': round(total_inventory, 2) if total_inventory is not None else 0.0,
-            'total_diff': round(total_diff, 2) if total_diff is not None else 0.0,
+            'total_shipped': sales_quantity(total_shipped) if total_shipped is not None else 0.0,
+            'total_completed': sales_quantity(total_completed) if total_completed is not None else 0.0,
+            'total_inventory': sales_quantity(total_inventory) if total_inventory is not None else 0.0,
+            'total_diff': sales_quantity(total_diff) if total_diff is not None else 0.0,
         },
         'warehouse_stats': {},
         'monthly_trend': [],
@@ -682,15 +683,15 @@ def sales_summary_context():
             pass
 
     for row in by_customer.values():
-        row['return_quantity'] = round_to_2_decimals(row['return_quantity'])
+        row['return_quantity'] = sales_quantity(row['return_quantity'])
         row['return_amount'] = round_to_2_decimals(row['return_amount'])
         row['net_amount'] = round_to_2_decimals(float(row['amount'] or 0) - float(row['return_amount'] or 0))
     for row in by_material.values():
-        row['return_quantity'] = round_to_2_decimals(row['return_quantity'])
+        row['return_quantity'] = sales_quantity(row['return_quantity'])
         row['return_amount'] = round_to_2_decimals(row['return_amount'])
         row['net_amount'] = round_to_2_decimals(float(row['amount'] or 0) - float(row['return_amount'] or 0))
 
-    shipped_quantity = round_to_2_decimals(sum((item.shipped_quantity or 0 for order in orders for item in order.items)))
+    shipped_quantity = sales_quantity(sum((item.shipped_quantity or 0 for order in orders for item in order.items)))
     # 与销售单重算口径一致：每行先舍入，再按单据和报表汇总。
     shipped_amount = round_to_2_decimals(sum(
         round_to_2_decimals(sum(
@@ -701,7 +702,7 @@ def sales_summary_context():
     total_amount = round_to_2_decimals(sum((order.total_amount or 0 for order in orders)))
     total_untaxed = round_to_2_decimals(sum((order.untaxed_amount or 0 for order in orders)))
     total_tax = round_to_2_decimals(sum((order.tax_amount or 0 for order in orders)))
-    return_quantity = round_to_2_decimals(return_quantity)
+    return_quantity = sales_quantity(return_quantity)
     return_amount = round_to_2_decimals(return_amount)
     net_amount = round_to_2_decimals(total_amount - return_amount)
     net_shipped_amount = round_to_2_decimals(shipped_amount - return_amount)
@@ -922,11 +923,11 @@ def sales_outflow_context():
                 total_amount += line_amount_d
                 total_untaxed += Decimal(str(tax['untaxed_amount']))
                 total_tax += Decimal(str(tax['tax_amount']))
-    total_qty_f = float(total_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
+    total_qty_f = sales_quantity(total_quantity)
     total_amt_f = float(total_amount.quantize(_Q2, rounding=ROUND_HALF_UP))
-    ret_qty_f = float(return_quantity.quantize(_Q2, rounding=ROUND_HALF_UP))
+    ret_qty_f = sales_quantity(return_quantity)
     ret_amt_f = float(return_amount.quantize(_Q2, rounding=ROUND_HALF_UP))
-    net_qty_f = float((total_quantity - return_quantity).quantize(_Q2, rounding=ROUND_HALF_UP))
+    net_qty_f = sales_quantity((total_quantity - return_quantity))
     net_amt_f = float((total_amount - return_amount).quantize(_Q2, rounding=ROUND_HALF_UP))
     return dict(
         date_start=date_start, date_end=date_end, search=search,
@@ -1039,7 +1040,7 @@ def sales_trend_context():
             'amount': float(amt_d),
             'return_amount': float(ret_d),
             'net_amount': float((amt_d - ret_d).quantize(_Q2, rounding=ROUND_HALF_UP)),
-            'quantity': float(row['quantity'].quantize(_Q2, rounding=ROUND_HALF_UP)),
+            'quantity': sales_quantity(row['quantity']),
             'shipped_amount': float(row['shipped_amount'].quantize(_Q2, rounding=ROUND_HALF_UP)),
         })
     # 按自然月连续性计算环比（空月中断置 None，不跳月误算）

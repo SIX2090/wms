@@ -118,11 +118,11 @@
             </div>
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1" for="outOrderFilterSearch">关键词</label>
-                <input id="outOrderFilterSearch" type="text" name="search" class="form-control form-control-sm" placeholder="单号/部门/领料人/物料" value="{{ filters.search }}" data-ks="material" data-ks-put="code" data-ks-submit="1">
+                <input id="outOrderFilterSearch" type="text" name="search" class="form-control form-control-sm" placeholder="单号/部门/{{ '领料人' if not filters.business_type else '经办人' }}/物料" value="{{ filters.search }}" data-ks="material" data-ks-put="code" data-ks-submit="1">
             </div>
             <div class="col-md-3 col-lg-2">
-                <label class="form-label small text-muted mb-1" for="outOrderFilterPicker">{{ '领用人/经办人' if filters.business_type == '其他出库' else '领料人' }}</label>
-                <input id="outOrderFilterPicker" type="text" name="picker" class="form-control form-control-sm" placeholder="{{ '领用人/经办人姓名' if filters.business_type == '其他出库' else '领料人姓名' }}" value="{{ filters.picker or '' }}" data-ks="employee" data-ks-put="name" data-ks-submit="1">
+                <label class="form-label small text-muted mb-1" for="outOrderFilterPicker">{{ '领用人/经办人' if filters.business_type == '其他出库' else '经办人' if filters.business_type in ('采购退货出库','销售出库') else '领料人' }}</label>
+                <input id="outOrderFilterPicker" type="text" name="picker" class="form-control form-control-sm" placeholder="{{ '领用人/经办人姓名' if filters.business_type == '其他出库' else '经办人' if filters.business_type in ('采购退货出库','销售出库') else '领料人姓名' }}" value="{{ filters.picker or '' }}" data-ks="employee" data-ks-put="name" data-ks-submit="1">
             </div>
             <div class="col-md-3 col-lg-2">
                 <label class="form-label small text-muted mb-1" for="outOrderFilterContractNo">合同编号</label>
@@ -159,7 +159,7 @@
                     <th data-column-key="order_no" data-sortable="order_no" class="sortable-header">{{ {'销售出库': '销售出库单号', '其他出库': '其他出库单号', '采购退货出库': '退货出库单号'}.get(filters.business_type, '领料单号') }} {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="customer" data-sortable="customer" class="sortable-header">{{ {'销售出库': '客户', '其他出库': '客户/领用单位', '采购退货出库': '退货供应商'}.get(filters.business_type, '领料部门') }} {% if sort_by=='customer' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-column-key="picker" data-sortable="picker" class="sortable-header">{{ '领用人/经办人' if filters.business_type == '其他出库' else '领料人' }} {% if sort_by=='picker' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="picker" data-sortable="picker" class="sortable-header">{{ '领用人/经办人' if filters.business_type == '其他出库' else '经办人' if filters.business_type in ('采购退货出库','销售出库') else '领料人' }} {% if sort_by=='picker' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     <th data-column-key="material_code">物料编号</th>
                     <th data-column-key="material_name">物料名称</th>
                     <th data-column-key="spec">规格</th>

@@ -1027,6 +1027,17 @@
             background: #ccc;
             border-radius: 3px;
         }
+        @media (min-width: 769px) {
+            /* The iframe owns vertical scrolling. Focus must not scroll its ancestors. */
+            html:has(> body:not(.embedded-page):not(.mobile-app-page) #tabWorkspace),
+            body:not(.embedded-page):not(.mobile-app-page):has(#tabWorkspace),
+            body:not(.embedded-page):not(.mobile-app-page) .app-wrapper:has(#tabWorkspace),
+            body:not(.embedded-page):not(.mobile-app-page) .main-content:has(#tabWorkspace) {
+                min-width: 0;
+                min-height: 0;
+                overflow: clip;
+            }
+        }
         .tab-workspace {
             height: 100%;
             display: flex;
@@ -1287,11 +1298,13 @@
 
         .cb-toast-stack {
             position: fixed;
-            top: 20px;
-            right: 20px;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            max-width: calc(100vw - 24px);
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            gap: 8px;
             z-index: 20000;
             pointer-events: none;
         }
@@ -1306,7 +1319,7 @@
             display: flex;
             gap: 12px;
             align-items: flex-start;
-            pointer-events: auto;
+            pointer-events: none;
             transform: translateY(-8px);
             opacity: 0;
             transition: all 0.25s ease;
@@ -1330,6 +1343,7 @@
             line-height: 1.5;
         }
         .cb-toast-close {
+            pointer-events: auto;
             border: none;
             background: transparent;
             color: rgba(255,255,255,0.72);

@@ -52,7 +52,7 @@ def test_first_load_has_api_before_query_and_failure_remains_retryable(case, emb
             selected.append(script['text'])
     assert len(selected) == 2
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const fields={},requests=[];let failed=p.outcome==='network';
 const element=id=>fields[id]||(fields[id]={value:'',textContent:'',innerHTML:'',checked:false,
  classList:{remove(){},add(){}},addEventListener(){}});
@@ -70,7 +70,8 @@ if(failed){assert(element('itemsBody').innerHTML.includes('失败'));failed=fals
 assert(!element('itemsBody').innerHTML.includes('正在加载'));assert.equal(element('entryStatus').textContent,'');
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
-    result = subprocess.run([shutil.which('node'), '-e', program,
-                             json.dumps(dict(scripts=selected, outcome=outcome, selectionPrice=page.selection_price))],
+    # 通过 stdin 传完整脚本，在 Windows 也能覆盖超过命令行上限的真实页面。
+    result = subprocess.run([shutil.which('node'), '-e', program],
+                            input=json.dumps(dict(scripts=selected, outcome=outcome, selectionPrice=page.selection_price)),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr

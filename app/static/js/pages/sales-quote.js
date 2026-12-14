@@ -18,7 +18,13 @@
         }
         try {
             const result = await WMS.api.post(url, data, {headers: {'X-Idempotency-Key': key}});
-            window.location.href = result.redirect_url;
+            if (window.self !== window.top) {
+                const url = new URL(result.redirect_url, window.location.href);
+                url.searchParams.set('embedded', '1');
+                window.location.href = url.href;
+            } else {
+                window.location.href = result.redirect_url;
+            }
         } catch (error) {
             status.textContent = error.message || '报价操作失败，请重试';
         } finally {
@@ -37,6 +43,20 @@
                 }
             }
             lines.append(row);
+            const input = row.querySelector('[name="code"]');
+            const description = row.querySelector('[data-quote-material]');
+            description.textContent = item?.name || '';
+            WMS.MaterialPicker.create({
+                input,
+                dropdown: row.querySelector('[data-quote-picker]'),
+                onClear() { description.textContent = ''; },
+                onSelect(material) {
+                    input.value = material.code;
+                    description.textContent = [material.name, material.spec, material.unit_name].filter(Boolean).join(' · ');
+                    edited = true;
+                    row.querySelector('[name="quantity"]').focus();
+                }
+            });
         }
         const existing = JSON.parse(document.getElementById('saved-quote-lines').textContent);
         if (existing.length) existing.forEach(addLine);

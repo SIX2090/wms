@@ -26,9 +26,7 @@
             <button type="button" class="tool-btn" data-wms-new data-action="new"><i class="bi bi-plus-lg"></i> 新增</button>
             <button type="button" class="tool-btn" data-wms-save-complete="other" data-wms-save-complete-label="保存" data-action="save"><i class="bi bi-save"></i> 保存</button>
             <span class="small text-muted">保存即完成{{ '出库，扣减' if toolbar_mode == 'out' else '入库，增加' }}本仓库存。</span>
-            {% if toolbar_mode == 'out' %}
             <button type="button" class="tool-btn" data-action="save-and-new"><i class="bi bi-plus-square"></i> 保存并新增</button>
-            {% endif %}
             <button type="button" class="tool-btn" data-action="delete"><i class="bi bi-trash"></i> 删除</button>
             <span class="tool-sep"></span>
             <button type="button" class="tool-btn" data-action="print"><i class="bi bi-printer"></i> 打印</button>
@@ -38,7 +36,7 @@
             <a href="/export/template/{{ 'out_order' if toolbar_mode == 'out' else 'in_order' }}?view=detail_paste" class="tool-btn"><i class="bi bi-file-spreadsheet"></i> 导入导出模板</a>
         </div>
         <div class="toolbar-right nav-tools">
-            <a data-wms-back class="tool-btn" href="{{ return_list_url or ('/other_out_order' if toolbar_mode == 'out' else '/other_in_order') }}"><i class="bi bi-search"></i> 查找单据</a>
+            <a data-wms-back class="tool-btn" href="{{ return_list_url or ('/other_out_order' if toolbar_mode == 'out' else '/other_in_order') }}"><i class="bi bi-arrow-left"></i> 返回列表</a>
             {% set nav_mode = toolbar_mode %}{% set nav_id = order_id %}
             {% include '_other_order_navigation.html' %}
         </div>

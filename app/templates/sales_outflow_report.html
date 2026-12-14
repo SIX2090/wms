@@ -73,7 +73,7 @@
 {% if (return_rows_count|default(0) > 0) or mixed_units|default(false) %}
 <div class="alert alert-info py-2 small d-flex flex-wrap gap-3 align-items-center" role="note">
     {% if return_rows_count|default(0) > 0 %}
-    <span><strong>同期销售退货入库：</strong>{{ return_rows_count }} 条，退货量 {{ '%.2f'|format(return_quantity|default(0)) }}，净出库量 {{ '%.2f'|format(net_quantity|default(total_quantity)) }}{% if show_price %}，退货额 ¥{{ '%.2f'|format(return_amount|default(0)) }}，净出库额 ¥{{ '%.2f'|format(net_amount|default(total_amount)) }}{% endif %}</span>
+    <span><strong>同期销售退货入库：</strong>{{ return_rows_count }} 条，退货量 {{ (return_quantity|default(0))|quantity }}，净出库量 {{ (net_quantity|default(total_quantity))|quantity }}{% if show_price %}，退货额 ¥{{ '%.2f'|format(return_amount|default(0)) }}，净出库额 ¥{{ '%.2f'|format(net_amount|default(total_amount)) }}{% endif %}</span>
     {% endif %}
     {% if mixed_units|default(false) %}
     <span>当前明细含多种计量单位，数量合计仅供参考。</span>
@@ -128,7 +128,7 @@
                     <td>{{ r.material_name or '-' }}</td>
                     <td>{{ r.spec or '-' }}</td>
                     <td>{{ r.unit or '-' }}</td>
-                    <td class="text-end">{{ '%.2f'|format(r.quantity) }}</td>
+                    <td class="text-end">{{ (r.quantity)|quantity }}</td>
                     {% if show_price %}
                     <td class="text-end">¥{{ '%.2f'|format(r.price) }}</td>
                     <td class="text-end">{% if r.tax_rate is none %}待核{% else %}{{ (r.tax_rate * 100)|round(2) }}%{% endif %}</td>
@@ -156,7 +156,7 @@
             <tfoot>
                 <tr class="table-light">
                     <td colspan="11" class="text-end"><strong>合计（仅含已完成）</strong></td>
-                    <td class="text-end"><strong>{{ '%.2f'|format(total_quantity) }}</strong></td>
+                    <td class="text-end"><strong>{{ (total_quantity)|quantity }}</strong></td>
                     {% if show_price %}
                     <td colspan="2"></td>
                     <td class="text-end"><strong>¥{{ '%.2f'|format(total_untaxed) }}</strong></td>

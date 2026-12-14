@@ -12,7 +12,7 @@ let inOrderSubmitting = false;
 
 function formatStock(value) {
     const stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toFixed(2) : '0.00';
+    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
 }
 
 // 数量显示/回填：整数不补小数位（1 显示 "1"，而非 "1.00"）；小数最多 2 位并去末尾 0
@@ -599,6 +599,10 @@ function handleOtherOrderToolbar(action, ev) {
         submitForm(false, true);
         return;
     }
+    if (action === 'save-and-new') {
+        submitForm(true, true);
+        return;
+    }
     if (action === 'delete') {
         const orderId = document.querySelector('[name="order_id"]')?.value;
         if (!orderId) {
@@ -901,7 +905,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
 
     inOrderSubmitting = true;
-    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"]'));
+    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"]'));
     const restoreButtons = documentButtonsBusy(submitButtons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;

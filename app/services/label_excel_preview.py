@@ -14,6 +14,54 @@ from services.report_print_preview import _cell_css, _display_value, _print_boun
 from services.excel_print_layout import fit_print_rows, print_cell_width, print_column_width, print_row_height
 
 
+def _standard_material_card(sheet):
+    """Only adjust generated copies matching the original v4 material card."""
+    setup = sheet.page_setup
+    return (
+        (setup.paperWidth, setup.paperHeight, setup.orientation) == ('90mm', '50mm', 'portrait')
+        and setup.scale is None and not setup.fitToWidth and not setup.fitToHeight
+        and not sheet._images and not sheet._charts
+        and _print_bounds(sheet) == [(1, 1, 2, 3)]
+        and [str(area) for area in sheet.merged_cells.ranges] == ['B2:B3']
+        and [print_column_width(sheet, i) for i in (1, 2)] == [194, 131]
+        and [print_row_height(sheet, i) for i in (1, 2, 3)] == [28, 54, 54]
+        and not any(getattr(sheet.page_margins, side) for side in ('top', 'bottom', 'left', 'right'))
+        and sheet['A1'].value is None and sheet['B2'].value == '{img_qrcode:item.code}'
+        and all(sheet[pos].value == token and sheet[pos].font.sz == size
+                and sheet[pos].font.name == '黑体' and sheet[pos].font.bold
+                and sheet[pos].alignment.wrap_text
+                for pos, token, size in [('A2', '{item.name}', 16), ('A3', '{item.spec}', 14),
+                                         ('B1', '{item.code}', 16)])
+    )
+
+
+def fit_label_rows(sheet, standard, *, strict=False):
+    """Fit long text before scaling the whole label, retaining full QR quiet zones."""
+    if not standard:
+        fit_print_rows(sheet, strict=strict)
+        return
+    # A tall wrapped cell would shrink the entire design into the left of a 90×50 card.
+    # Widen both columns proportionally and remeasure against the usable 86×46 mm.
+    for step in range(9):
+        factor = 1 + step * 0.15
+        sheet.column_dimensions['A'].width = 27 * factor
+        sheet.column_dimensions['B'].width = 18 * factor
+        for row, height in enumerate((28, 54, 54), 1):
+            sheet.row_dimensions[row].height = height
+        fit_print_rows(sheet, strict=strict)
+        width = sum(print_column_width(sheet, col) for col in (1, 2))
+        height = sum(print_row_height(sheet, row) for row in (1, 2, 3)) * 96 / 72
+        if width / height >= 0.9 * 86 / 46:
+            break
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = sheet.page_setup.fitToHeight = 1
+    sheet.print_options.horizontalCentered = sheet.print_options.verticalCentered = True
+    for image in sheet._images:
+        if image.anchor == 'B2':
+            available = (print_row_height(sheet, 2) + print_row_height(sheet, 3)) * 96 / 72
+            image.width = image.height = min(print_column_width(sheet, 2), available) - 4
+
+
 def _png_data(image):
     from PIL import Image
     with Image.open(io.BytesIO(image._data())) as pixels:
@@ -127,6 +175,7 @@ def build_excel_label_preview(template_path, materials, qr_base_url=None):
         for image, raw_image in drawings:
             image.ref = io.BytesIO(raw_image)
         layout = _sheet_layout(source_sheet)
+        standard = _standard_material_card(source_sheet)
         if len(layout['cells']) * len(materials) > 200000:
             raise ValueError('本批标签预览内容过大，请减少物料数量后打印')
         labels = []
@@ -174,7 +223,7 @@ def build_excel_label_preview(template_path, materials, qr_base_url=None):
                         cell = sheet.cell(row, column)
                         cell.value = result['text']
                         cell.data_type = 's'
-                fit_print_rows(sheet, strict=True)
+                fit_label_rows(sheet, standard, strict=True)
                 fitted = _sheet_layout(sheet)
                 cells = [dict(prepared[cell.row, cell.column], **geometry, css=_cell_css(cell))
                          for cell, geometry in fitted['cells']]

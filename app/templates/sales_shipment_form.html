@@ -7,7 +7,8 @@
   <td><input class="form-control form-control-sm" name="customer" aria-label="客户" maxlength="100" value="{{ n.customer }}" required {% if n.source_id %}readonly{% endif %}></td>
   <td><input class="form-control form-control-sm" name="contract_no" aria-label="合同编号" maxlength="50" value="{{ n.contract_no }}" {% if n.source_id %}readonly{% endif %}></td>
   <td><input class="form-control form-control-sm" name="project_name" aria-label="工程名称" maxlength="200" value="{{ n.project_name }}" {% if n.source_id %}readonly{% endif %}></td>
-  <td><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required></td>
+  <td><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required>
+    <small class="text-muted text-break" data-contact-hint>{% if n.contact_hint %}客户档案参考 · {{ n.contact_hint }}{% endif %}</small></td>
   <td><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
   <td><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
   <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>

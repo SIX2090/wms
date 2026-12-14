@@ -5,6 +5,15 @@
 {% block title %}轻 MRP 算料详情 {{ run.run_no }}{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_push_pr %} wms-read-only-actionbar{% endif %}{% endblock %}
 
+{% block extra_css %}
+{{ super() }}
+<style>
+#mrpRequirements th, #mrpRequirements .mrp-dates, #mrpRequirements td:nth-child(3) { white-space: nowrap; }
+#mrpRequirements td:nth-child(4) { min-width: 160px; }
+#mrpRequirements .mrp-push-qty { min-width: 136px; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
 {% block content %}
 {% if not run.warehouse_id and run.include_in_transit %}
 <div class="alert alert-warning py-2">全仓算料未抵扣按仓确认的采购到货。核对采购在途时，请按实际需求仓分别算料。</div>
@@ -87,7 +96,7 @@
 
   <div class="card">
     <div class="table-responsive">
-      <table class="table table-hover table-sm align-middle mb-0">
+      <table id="mrpRequirements" class="table table-hover table-sm align-middle mb-0" data-disable-auto-resize="true">
         <thead class="table-light">
           <tr>
             <th style="width:36px;"><input type="checkbox" class="form-check-input" onchange="toggleSelectAllMrp(this.checked)"></th>
@@ -100,7 +109,7 @@
             <th class="text-end">已占用</th>
             <th class="text-end">在途</th>
             <th class="text-end">净缺口</th>
-            <th style="width:110px;">本次下推量</th>
+            <th style="width:152px;">本次下推量</th>
             <th>需求日 / 建议下单</th>
             <th class="text-nowrap">下推状态与单号</th>
             {% if show_price %}
@@ -167,7 +176,7 @@
               <span class="text-muted small">-</span>
               {% endif %}
             </td>
-            <td class="small">
+            <td class="small mrp-dates">
               <div>需：{{ it.required_date.strftime('%Y-%m-%d') if it.required_date else '-' }}</div>
               <div>
                 建：{{ it.suggested_order_date.strftime('%Y-%m-%d') if it.suggested_order_date else '-' }}

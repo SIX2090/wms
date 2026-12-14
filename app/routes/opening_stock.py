@@ -51,6 +51,7 @@ def opening_stock_lines_query(warehouse_id, keyword):
 
 # no-test:reason=路由注册辅助函数，能力由 opening_stock_* 各路由测试覆盖
 def register_opening_stock_routes(app):
+    @app.route('/opening_stock/list')
     @app.route('/opening_stock')
     @login_required
     def opening_stock_list():

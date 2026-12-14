@@ -20,6 +20,12 @@
         .doc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .doc-table th, .doc-table td { border: 1px solid #333; padding: 6px 8px; text-align: center; height: 24px; }
         .doc-table th { background: #fff; font-weight: bold; }
+        .delivery-table td { overflow-wrap:anywhere; padding:5px; }
+        .delivery-table td:first-child { min-width:9em; }
+        .delivery-table td:nth-child(3) { min-width:10em; }
+        .delivery-table td:nth-child(5) { white-space:nowrap; }
+        .delivery-table tr { break-inside:avoid; }
+        .delivery-table tfoot { display:table-row-group; break-inside:avoid; }
         /* 领料签名行：无边框，从"单价"列开始并向右延伸，留出签字空间 */
         .doc-table td.sig-cell { border: none; text-align: left; vertical-align: bottom; height: 60px; font-size: 13px; }
     </style>
@@ -103,7 +109,7 @@
             <span>仓库：{{ order.warehouse or '' }}</span>
             <span>日期：{{ order.date.strftime('%Y-%m-%d') if order.date else '' }}</span>
         </div>
-        <table class="doc-table">
+        <table class="doc-table{% if order.business_type == '销售出库' %} delivery-table{% endif %}">
             {% set show_brand = order.business_type != '销售出库' %}
             <thead>
                 <tr>
@@ -113,8 +119,13 @@
                     <th>规格</th>
                     <th>单位</th>
                     <th>数量</th>
+                    {% if not show_brand and not price_dimension_enabled %}
+                    <th>来源销售单</th>
+                    <th>备注</th>
+                    {% else %}
                     <th>单价</th>
                     <th>金额</th>
+                    {% endif %}
                     <th>合同编号</th>
                     {% if not show_brand %}<th>工程名称</th>{% endif %}
                 </tr>
@@ -124,12 +135,20 @@
                 <tr>
                     <td>{{ item.material.code if item.material else '' }}</td>
                     {% if show_brand %}<td>{{ item.material.brand if item.material else '' }}</td>{% endif %}
-                    <td>{{ item.equipment_name or (item.material.name if item.material else '') }}</td>
+                    {% set sale = item.source_sales_order_item.sales_order if item.source_sales_order_item else order.source_sales_order %}
+                    <td>{{ item.equipment_name or (item.material.name if item.material else '') }}
+                        {% if not show_brand and price_dimension_enabled and sale %}<div>来源 {{ sale.order_no }}</div>{% endif %}
+                    </td>
                     <td>{{ item.equipment_spec or ((item.material.spec or '') if item.material else '') }}</td>
                     <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
-                    <td>{{ '%.2f'|format(item.quantity or 0) }}</td>
+                    <td>{{ ('%.4f'|format(item.quantity or 0)).rstrip('0').rstrip('.') if not show_brand else '%.2f'|format(item.quantity or 0) }}</td>
+                    {% if not show_brand and not price_dimension_enabled %}
+                    <td>{{ sale.order_no if sale else '' }}</td>
+                    <td>{{ item.remark or '' }}</td>
+                    {% else %}
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.price or 0) }}{% endif %}</td>
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.amount or 0) }}{% endif %}</td>
+                    {% endif %}
                     {% if show_brand %}
                     <td>{{ item.contract_no or order.contract_no or '' }}</td>
                     {% else %}
@@ -152,10 +171,22 @@
                 {% endif %}
             </tbody>
             <tfoot>
+                {% if not show_brand %}
+                <tr>
+                    <td colspan="{{ 6 if price_dimension_enabled else 9 }}" style="text-align:left">数量合计：{{ delivery_quantity }}</td>
+                    {% if price_dimension_enabled %}<td colspan="3">金额合计：{{ '%.2f'|format(order.total_amount or 0) }}</td>{% endif %}
+                </tr>
+                <tr>
+                    <td colspan="3" class="sig-cell">发货人：</td>
+                    <td colspan="3" class="sig-cell">收货：</td>
+                    <td colspan="3" class="sig-cell">签收日期：　年　月　日</td>
+                </tr>
+                {% else %}
                 <tr>
                     <td colspan="6" class="sig-cell"></td>
                     <td colspan="3" class="sig-cell">{{ '收货' if order.business_type == '销售出库' else '领料' }}：</td>
                 </tr>
+                {% endif %}
             </tfoot>
         </table>
     </div>

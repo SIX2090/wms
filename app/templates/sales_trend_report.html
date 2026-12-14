@@ -107,7 +107,7 @@
             <td>{{ r.month }}</td>
             <td class="text-end">{{ r.orders }}</td>
             <td class="text-end">{{ r.customers }}</td>
-            <td class="text-end">{{ '%.2f'|format(r.quantity) }}</td>
+            <td class="text-end">{{ (r.quantity)|quantity }}</td>
             {% if show_price %}
             <td class="text-end">¥ {{ '%.2f'|format(r.untaxed_amount) }}</td>
             <td class="text-end">¥ {{ '%.2f'|format(r.tax_amount) }}</td>

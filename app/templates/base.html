@@ -353,7 +353,7 @@
         });
     });
     </script>
-    <link href="{{ url_for('static', filename='css/shell.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/shell.css') }}?v={{ static_asset_version('css/shell.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
     <script defer src="{{ url_for('static', filename='js/pages/shell-navigation.js') }}?v={{ static_asset_version('js/pages/shell-navigation.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% if h5_app %}<link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-app.css') }}?v={{ static_asset_version('css/mobile-app.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">{% endif %}
     {% block extra_css %}{% endblock %}

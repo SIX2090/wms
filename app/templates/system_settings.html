@@ -84,8 +84,7 @@
     max-width: 190px;
 }
 .settings-actions {
-    position: sticky;
-    bottom: 0;
+    position: static;
     display: flex;
     justify-content: flex-end;
     gap: 10px;
@@ -123,7 +122,7 @@
     <div class="settings-summary">
         <div class="settings-summary-item">
             <div class="settings-summary-value">{{ setting_groups|length }}</div>
-            <div class="settings-summary-label">参数分组</div>
+            <div class="settings-summary-label">常规参数分组</div>
         </div>
         <div class="settings-summary-item">
             <div class="settings-summary-value">{{ ns.total_settings }}</div>
@@ -179,7 +178,7 @@
                     </div>
                     {% elif setting.type == 'select' %}
                     <select class="form-select form-select-sm" id="{{ setting.key }}" name="{{ setting.key }}">
-                        {% for option in setting.options %}
+                        {% for option in setting.options if option.value not in ('admin_only', 'read_only', 'read_draft') or setting.value == option.value %}
                         <option value="{{ option.value }}" {% if setting.value == option.value %}selected{% endif %}>{{ option.label }}</option>
                         {% endfor %}
                     </select>

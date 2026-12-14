@@ -107,6 +107,16 @@ function setupResizableTable(config) {
                 state.widths[key] = width;
             }
             const col = cols[index];
+            // Default widths only. Dragging a column keeps the operator's saved width.
+            if (!width && ['purchaseRequestTable', 'purchaseOrderTable', 'inOrderTable', 'outOrderTable'].includes(table.id)) {
+                const field = th.dataset.sortable || key;
+                if (field === 'actions' || key === '操作') width = table.id === 'purchaseOrderTable' ? 136 : 150;
+                else if (field === 'order_no' || field === 'request_no') width = 140;
+                else if (field === 'date' || field === 'expected_date') width = 114;
+                else if (field === 'row_no' || key === '序号') width = 48;
+                else if (field === 'chk' || th.querySelector('input[type="checkbox"]')) width = 64;
+                else width = 100;
+            }
             if (width) {
                 col.style.width = width + 'px';
                 th.style.width = width + 'px';

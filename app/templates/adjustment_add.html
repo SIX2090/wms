@@ -229,7 +229,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="adjust-page">
+<div class="adjust-page"{% if has_adjustments is defined and not has_adjustments %} data-empty-document-nav{% endif %}>
     <div class="adjust-header">
         <h2>
             <i class="bi bi-sliders"></i>

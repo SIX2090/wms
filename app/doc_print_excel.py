@@ -1384,9 +1384,11 @@ def render_label_excel_print(target_code, rows, template_id=None,
     original_sheets = list(wb.worksheets)
     for ws in original_sheets:
         if _is_card_label_sheet(ws):
+            from services.label_excel_preview import _standard_material_card, fit_label_rows
+            standard = _standard_material_card(ws)
             if not normalized:
                 _fill_card_label_sheet(ws, order, None, fill_date, qr_base_url=qr_base_url)
-                fit_print_rows(ws)
+                fit_label_rows(ws, standard)
             else:
                 base_title = (ws.title or spec['label'])[:24]
                 targets = [ws]
@@ -1398,7 +1400,7 @@ def render_label_excel_print(target_code, rows, template_id=None,
                     targets.append(copied)
                 for sheet, item in zip(targets, normalized):
                     _fill_card_label_sheet(sheet, order, item, fill_date, qr_base_url=qr_base_url)
-                    fit_print_rows(sheet)
+                    fit_label_rows(sheet, standard)
         else:
             _Filler(order, normalized, fill_date).fill(ws)
             fit_print_rows(ws)

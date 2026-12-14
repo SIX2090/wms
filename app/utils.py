@@ -24,8 +24,8 @@ from db import db
 
 
 # ==================== 数值处理 ====================
-def format_quantity(value):
-    """Read-only quantity display: up to four input decimals, no float tails or padding.
+def format_quantity(value, min_decimals=0):
+    """Read-only quantity display: up to four decimals, optional minimum precision.
 
     Four decimal places retain the existing opening-stock input step (0.0001).
     This formatter must not be used to change stored quantities or stock checks.
@@ -39,9 +39,11 @@ def format_quantity(value):
         rounded = number.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError, TypeError):
         return ''
-    if not rounded:
-        return '0'
-    return format(rounded, 'f').rstrip('0').rstrip('.')
+    text = format(rounded, 'f').rstrip('0').rstrip('.') if rounded else '0'
+    if min_decimals:
+        integer, _, fraction = text.partition('.')
+        return integer + '.' + fraction.ljust(min_decimals, '0')
+    return text
 
 
 def inventory_alert_status_label(status, stock, min_stock, safety_stock):

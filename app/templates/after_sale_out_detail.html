@@ -141,7 +141,7 @@
                             <td data-column-key="material_name">{{ item.material.name if item.material else '-' }}</td>
                             <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                             <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
-                            <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if item.material and warehouse_stock is not none else '-' }}</td>
+                            <td data-column-key="stock" class="text-end">{{ warehouse_stock.get(item.material_id, 0)|quantity(2) if item.material and warehouse_stock is not none else '-' }}</td>
                             <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>
                             {% if price_dimension_enabled %}<td data-column-key="price">¥{{ "%.2f"|format(item.price or 0) }}</td>{% endif %}
                             {% if price_dimension_enabled %}<td data-column-key="amount">¥{{ "%.2f"|format(item.amount or 0) }}</td>{% endif %}

@@ -12,10 +12,10 @@
         html, body { height: 100%; margin: 0; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: #f1f5f9; }
         body { display: flex; flex-direction: column; }
 
-        /* 顶部标题栏：紧凑单行 */
+        /* 顶部标题栏 */
         .editor-header {
             background: #fff; border-bottom: 1px solid #e2e8f0; padding: 6px 12px;
-            display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 8px;
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
             flex-shrink: 0; z-index: 10; overflow-x: auto; scrollbar-width: thin;
         }
         .editor-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; }
@@ -23,14 +23,15 @@
         .editor-header .title { font-size: 14px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
         .editor-header .muted { color: #64748b; font-size: 11px; white-space: nowrap; }
 
-        /* 顶部双层紧凑工具栏：永不折成 6 排，窄视口横向平滑滚动 */
+        /* 保留同组控件，按可用宽度折行 */
         .fmt-toolbar {
             background: #fff; border-bottom: 1px solid #e2e8f0; padding: 5px 12px;
             flex-shrink: 0; display: flex; flex-direction: column; gap: 5px;
+            max-height: min(35vh, 220px); overflow-y: auto;
         }
         .editor-tool-row {
-            display: flex; gap: 4px; align-items: center; flex-wrap: nowrap;
-            overflow-x: auto; scrollbar-width: thin; padding-bottom: 1px;
+            display: flex; gap: 4px; align-items: center; flex-wrap: wrap;
+            flex-shrink: 0; padding-bottom: 1px;
         }
         .editor-tool-row > * { flex-shrink: 0; white-space: nowrap; }
         .editor-tool-row .tool-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; white-space: nowrap; }
@@ -42,7 +43,9 @@
         .fmt-toolbar .btn-sm { padding: 2px 7px; font-size: 12px; line-height: 1.35; }
         .fmt-toolbar .btn.active { background: #0d6efd; color: #fff; border-color: #0d6efd; }
         .fmt-toolbar input[type="color"] { width: 26px; height: 25px; padding: 1px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; }
-        .fmt-toolbar input.dim-input { width: 74px; height: 27px; padding: 2px 6px; font-size: 12px; }
+        .page-margins { display: grid; grid-template-columns: repeat(4, auto minmax(0, 1fr)); align-items: center; gap: 4px; }
+        @media (max-width: 540px) { .page-margins { grid-template-columns: repeat(2, auto minmax(0, 1fr)); } }
+        .fmt-toolbar input.dim-input { width: 90px; height: 27px; padding: 2px 6px; font-size: 12px; }
         .tb-label { font-size: 12px; color: #64748b; user-select: none; }
 
         .painter-hint {
@@ -148,10 +151,10 @@
         }
         table.grid td.cell.sel { background: #e8f0fe !important; outline: 2px solid #0d6efd; outline-offset: -2px; }
         table.grid td.cell.drop-target { outline: 2px dashed #198754 !important; background: #e8f7ef !important; }
-        table.grid td.cell.pa-top { box-shadow: inset 0 2px 0 0 #16a34a; }
-        table.grid td.cell.pa-bottom { box-shadow: inset 0 -2px 0 0 #16a34a; }
-        table.grid td.cell.pa-left { box-shadow: inset 2px 0 0 0 #16a34a; }
-        table.grid td.cell.pa-right { box-shadow: inset -2px 0 0 0 #16a34a; }
+        table.grid td.cell.pa-top { border-top: 2px solid #16a34a; }
+        table.grid td.cell.pa-bottom { border-bottom: 2px solid #16a34a; }
+        table.grid td.cell.pa-left { border-left: 2px solid #16a34a; }
+        table.grid td.cell.pa-right { border-right: 2px solid #16a34a; }
         table.grid td.cell[contenteditable="true"] { cursor: text; outline: 2px solid #16a34a; outline-offset: -2px; background: #fff !important; }
         table.grid.painter-mode td.cell { cursor: copy; }
 
@@ -192,7 +195,7 @@
         #previewContent .pv-sheet-banner { font-size: 12px; color: #475569; margin: 0 0 6px; font-weight: 600; }
         #previewContent .paper { background: #fff; margin: 0 auto; box-shadow: 0 4px 16px rgba(15, 23, 42, .18); box-sizing: border-box; }
         #previewContent table.pv { border-collapse: collapse; table-layout: fixed; width: 100%; }
-        #previewContent table.pv td { padding: 2px 6px; font-size: 12px; }
+        #previewContent table.pv td { padding: 2px 6px; font-size: 12px; overflow-wrap: anywhere; }
         #previewContent .img-ph { display: inline-block; border: 1px dashed #94a3b8; color: #64748b; font-size: 11px; padding: 4px 10px; text-align: center; min-width: 80px; }
         #previewContent .ph-miss { color: #9ca3af; }
 
@@ -470,8 +473,8 @@
                     <div class="row g-2 align-items-center mb-2">
                         <div class="col-3"><label for="pgOrient" class="col-form-label col-form-label-sm">打印方向</label></div>
                         <div class="col-9"><select id="pgOrient" class="form-select form-select-sm">
-                            <option value="portrait">纵向（竖着打）</option>
-                            <option value="landscape">横向（横着打）</option>
+                            <option value="portrait">按纸张宽高</option>
+                            <option value="landscape">交换宽高</option>
                         </select></div>
                     </div>
                     <div class="row g-2 align-items-center mb-2" id="customSize" style="display:none">
@@ -484,11 +487,11 @@
                     </div>
                     <div class="row g-2 align-items-center mb-2">
                         <div class="col-3"><label class="col-form-label col-form-label-sm">页边距 mm</label></div>
-                        <div class="col-9 d-flex gap-1 align-items-center flex-wrap">
-                            <label for="pgMt">上</label><input type="number" id="pgMt" class="form-control form-control-sm" style="width:64px" min="0">
-                            <label for="pgMb">下</label><input type="number" id="pgMb" class="form-control form-control-sm" style="width:64px" min="0">
-                            <label for="pgMl">左</label><input type="number" id="pgMl" class="form-control form-control-sm" style="width:64px" min="0">
-                            <label for="pgMr">右</label><input type="number" id="pgMr" class="form-control form-control-sm" style="width:64px" min="0">
+                        <div class="col-9 page-margins">
+                            <label for="pgMt">上</label><input type="number" id="pgMt" class="form-control form-control-sm" min="0">
+                            <label for="pgMb">下</label><input type="number" id="pgMb" class="form-control form-control-sm" min="0">
+                            <label for="pgMl">左</label><input type="number" id="pgMl" class="form-control form-control-sm" min="0">
+                            <label for="pgMr">右</label><input type="number" id="pgMr" class="form-control form-control-sm" min="0">
                         </div>
                     </div>
                     <div class="row g-2 align-items-center mb-2">

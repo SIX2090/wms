@@ -22,6 +22,11 @@
         .footer-area { margin-top: 30px; display: flex; justify-content: space-between; }
         .footer-area div { min-width: 150px; }
         tfoot td { font-weight: bold; }
+        {% if order.business_type == '销售出库' %}
+        td { overflow-wrap:anywhere; padding:5px; }
+        tr { break-inside:avoid; }
+        tfoot { display:table-row-group; break-inside:avoid; }
+        {% endif %}
         .price-col-hidden { display: none !important; }
         @media print {
             .no-print { display: none !important; }
@@ -98,6 +103,7 @@
                                 (contract.project_name if contract and contract.contract_no == number) or row.project_no %}
                         {% endif %}
                     {% endfor %}
+                    {% if sale %}<div>来源：{{ sale.order_no }}</div>{% endif %}
                     <div>合同：{{ delivery.number or '未关联' }}</div>
                     <div>项目：{{ delivery.project or (order.project_name if not delivery.number) or '未登记' }}</div>
                     {% endif %}
@@ -121,7 +127,11 @@
         </tbody>
         <tfoot>
             <tr>
-                {% if price_dimension_enabled %}
+                {% if order.business_type == '销售出库' %}
+                <td colspan="{{ 6 if box_numbers else 5 }}">数量合计：{{ delivery_quantity }}</td>
+                {% if price_dimension_enabled %}<td colspan="3">金额合计：{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                <td></td>
+                {% elif price_dimension_enabled %}
                 <td colspan="{{ 8 if box_numbers else 7 }}" style="text-align: right;">合　计：</td>
                 <td class="text-right">{{ "%.2f"|format(order.total_amount or 0) }}</td>
                 <td></td>
@@ -144,7 +154,7 @@
 
     <div class="footer-area" style="margin-top: 60px;">
         <div>制单人：__________</div>
-        <div>审核人：__________</div>
+        {% if order.business_type == '销售出库' %}<div>签收日期：　　年　月　日</div>{% else %}<div>审核人：__________</div>{% endif %}
         <div>{{ '收货人' if order.business_type == '销售出库' else '领货人' }}：__________</div>
         <div>日　期：__________</div>
     </div>

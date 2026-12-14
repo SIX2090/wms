@@ -81,7 +81,9 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
                            is_customer_supplied=customer,
                            source_purchase_order_item=SimpleNamespace(id=10, purchase_order=po, quantity=7))
     order = SimpleNamespace(id=7, status='pending', business_type=business, items=[item], contract_no='HEAD', project_name='表头工程')
+    from utils import format_quantity
     env = Environment(autoescape=True)
+    env.filters['quantity'] = format_quantity
     import runpy
     contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
     env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])

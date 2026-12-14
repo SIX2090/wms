@@ -28,6 +28,11 @@ def _to_decimal(value, default=Decimal('0')):
         return default
 
 
+def sales_quantity(value) -> float:
+    """销售来源数量按万分位消除浮点尾差。提交值须另行核对精度，金额仍按分。"""
+    return float(_to_decimal(value).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
+
+
 def _q2(value) -> float:
     return float(_to_decimal(value).quantize(_Q2, rounding=ROUND_HALF_UP))
 
@@ -75,10 +80,10 @@ def compute_sales_return_metrics(
     net_ord_a = ord_a - ret_a
     net_shp_a = shp_a - ret_a
     return {
-        'order_quantity': _q2(ord_q),
-        'shipped_quantity': _q2(shp_q),
-        'returned_quantity': _q2(ret_q),
-        'net_shipped_quantity': _q2(net_shp_q),
+        'order_quantity': sales_quantity(ord_q),
+        'shipped_quantity': sales_quantity(shp_q),
+        'returned_quantity': sales_quantity(ret_q),
+        'net_shipped_quantity': sales_quantity(net_shp_q),
         'order_amount': _q2(ord_a),
         'shipped_amount': _q2(shp_a),
         'returned_amount': _q2(ret_a),
@@ -130,11 +135,11 @@ def compute_sales_execution_metrics(
     )
 
     return {
-        'quantity': _q2(tot_q),
-        'shipped_quantity': _q2(shp_q),
-        'remaining_quantity': _q2(rem_q),
-        'returned_quantity': _q2(ret_q),
-        'net_shipped_quantity': _q2(max(shp_q - ret_q, Decimal('0'))),
+        'quantity': sales_quantity(tot_q),
+        'shipped_quantity': sales_quantity(shp_q),
+        'remaining_quantity': sales_quantity(rem_q),
+        'returned_quantity': sales_quantity(ret_q),
+        'net_shipped_quantity': sales_quantity(max(shp_q - ret_q, Decimal('0'))),
         'amount': _q2(tot_a),
         'shipped_amount': _q2(shp_a),
         'remaining_amount': _q2(rem_a),
@@ -245,7 +250,7 @@ def compute_sales_price_analysis_rows(line_records) -> dict:
             'spec': bucket['spec'],
             'unit': bucket['unit'],
             'currency': bucket['currency'],
-            'quantity': _q2(bucket['quantity']),
+            'quantity': sales_quantity(bucket['quantity']),
             'amount': _q2(bucket['amount']),
             'avg_price': avg_price,
             'min_price': min_price,
@@ -259,7 +264,7 @@ def compute_sales_price_analysis_rows(line_records) -> dict:
     rows.sort(key=lambda r: (r['amount'], r['quantity'], r['code']), reverse=True)
     mixed_units = len(all_units) > 1
     mixed_currencies = len(all_currencies) > 1
-    total_qty = _q2(sum((_to_decimal(r['quantity']) for r in rows), Decimal('0')))
+    total_qty = sales_quantity(sum((_to_decimal(r['quantity']) for r in rows), Decimal('0')))
     total_amt = _q2(sum((_to_decimal(r['amount']) for r in rows), Decimal('0')))
     return {
         'rows': rows,
@@ -337,11 +342,11 @@ def compute_cumulative_shortage_items(order_line_entries, epsilon: float = 1e-6)
             shortage_qty = max(remaining - available_before, 0.0)
             is_single_shortage = stock + epsilon < remaining
             shortages.append({
-                'remaining': _q2(remaining),
-                'stock': _q2(stock),
-                'cumulative_demand': _q2(cumulative_demand),
-                'available_before': _q2(available_before),
-                'shortage_qty': _q2(shortage_qty),
+                'remaining': sales_quantity(remaining),
+                'stock': sales_quantity(stock),
+                'cumulative_demand': sales_quantity(cumulative_demand),
+                'available_before': sales_quantity(available_before),
+                'shortage_qty': sales_quantity(shortage_qty),
                 'is_cumulative_shortage': not is_single_shortage,
                 'delivery_date': entry.get('delivery_date'),
                 'order_id': entry.get('order_id'),

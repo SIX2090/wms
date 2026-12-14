@@ -113,10 +113,10 @@
                     </td>
                     <td>{{ order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '-' }}</td>
                     {% set stats = execution_stats.get(order.id, {}) %}
-                    <td class="text-end" data-request-quantity="{{ '%.2f'|format(stats.get('request_quantity', 0)) }}">{{ "%.2f"|format(stats.get('request_quantity', 0)) }}</td>
-                    <td class="text-end" data-ordered-quantity="{{ '%.2f'|format(stats.get('ordered_quantity', 0)) }}">{{ "%.2f"|format(stats.get('ordered_quantity', 0)) }}</td>
-                    <td class="text-end" data-received-quantity="{{ '%.2f'|format(stats.get('received_quantity', 0)) }}">{{ "%.2f"|format(stats.get('received_quantity', 0)) }}</td>
-                    <td class="text-end {% if stats.get('remaining_to_order', 0) > 0 %}text-primary fw-semibold{% endif %}" data-remaining-to-order="{{ '%.2f'|format(stats.get('remaining_to_order', 0)) }}">{{ "%.2f"|format(stats.get('remaining_to_order', 0)) }}</td>
+                    <td class="text-end" data-request-quantity="{{ (stats.get('request_quantity', 0))|quantity(2) }}">{{ (stats.get('request_quantity', 0))|quantity(2) }}</td>
+                    <td class="text-end" data-ordered-quantity="{{ (stats.get('ordered_quantity', 0))|quantity(2) }}">{{ (stats.get('ordered_quantity', 0))|quantity(2) }}</td>
+                    <td class="text-end" data-received-quantity="{{ (stats.get('received_quantity', 0))|quantity(2) }}">{{ (stats.get('received_quantity', 0))|quantity(2) }}</td>
+                    <td class="text-end {% if stats.get('remaining_to_order', 0) > 0 %}text-primary fw-semibold{% endif %}" data-remaining-to-order="{{ (stats.get('remaining_to_order', 0))|quantity(2) }}">{{ (stats.get('remaining_to_order', 0))|quantity(2) }}</td>
                     <td data-execution-status="{{ stats.get('status', 'pending') }}">
                         {% if stats.get('status') == 'completed' %}
                         <span class="badge bg-success">已完成</span>

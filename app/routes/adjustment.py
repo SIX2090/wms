@@ -193,7 +193,7 @@ def register_adjustment_routes(app):
         """库存调整表格编辑页面"""
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (Material, Unit, generate_order_no, get_active_warehouses,
+        from app import (AdjustmentOrder, Material, Unit, generate_order_no, get_active_warehouses,
                          get_default_warehouse, location_management_enabled,
                          serialize_material_without_stock)
         adjustment_no = generate_order_no('ADJ')
@@ -207,6 +207,7 @@ def register_adjustment_routes(app):
 
         return render_template('adjustment_add.html',
                              adjustment=None,
+                             has_adjustments=AdjustmentOrder.query.filter(AdjustmentOrder.status.is_distinct_from('deleted')).first() is not None,
                              order_id='',
                              adjustment_no=adjustment_no,
                              adjustment_date=date.today().strftime('%Y-%m-%d'),

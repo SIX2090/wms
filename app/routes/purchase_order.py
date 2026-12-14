@@ -223,11 +223,11 @@ def register_purchase_order_routes(app):
         qty_stats = {}
         for order in pagination.items:
             item_execution = build_purchase_order_execution(order)
-            total_qty = round_to_2_decimals(sum(item.get('order_quantity', 0) for item in item_execution.values()))
-            pushed_qty = round_to_2_decimals(sum(item.get('pushed_quantity', 0) for item in item_execution.values()))
-            completed_qty = round_to_2_decimals(sum(item.get('completed_quantity', 0) for item in item_execution.values()))
-            pending_receive_qty = round_to_2_decimals(sum(item.get('pending_receive_quantity', 0) for item in item_execution.values()))
-            remaining_to_push = round_to_2_decimals(sum(item.get('remaining_to_push', 0) for item in item_execution.values()))
+            total_qty = round(sum(item.get('order_quantity', 0) for item in item_execution.values()), 4)
+            pushed_qty = round(sum(item.get('pushed_quantity', 0) for item in item_execution.values()), 4)
+            completed_qty = round(sum(item.get('completed_quantity', 0) for item in item_execution.values()), 4)
+            pending_receive_qty = round(sum(item.get('pending_receive_quantity', 0) for item in item_execution.values()), 4)
+            remaining_to_push = round(sum(item.get('remaining_to_push', 0) for item in item_execution.values()), 4)
             if order.status == 'closed':
                 execution_status = 'closed'
             elif order.status == 'completed':

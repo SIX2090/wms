@@ -25,7 +25,7 @@
           <div class="form-text text-muted small" id="woMaterialHint">支持全部物料检索，请从下拉列表点击确认成品。</div>
         </div>
         <div class="col-md-4">
-          <label class="form-label" for="woBomSelect">采用 BOM（选填，下达时按 BOM 冻结计划用料）</label>
+          <label class="form-label" for="woBomSelect">采用 BOM（选填）</label>
           <select id="woBomSelect" name="bom_id" class="form-select">
             <option value="">不使用 BOM（仅控成品完工）</option>
           </select>
@@ -35,6 +35,10 @@
           <input id="woPlannedQty" name="planned_quantity" type="number" min="0.0001" step="any" class="form-control" required placeholder="例如 100">
         </div>
 
+        <div class="col-12" id="woBomPreview" hidden>
+          <div class="small fw-semibold mb-1">BOM 子件 · 每套参考用量（含损耗），下达时冻结计划用料</div>
+          <ul class="list-group list-group-flush small overflow-auto" style="max-height: 12rem;" aria-live="polite"></ul>
+        </div>
         <div class="col-md-3">
           <label class="form-label">默认发料仓库 <span class="text-danger">*</span></label>
           <select name="issue_warehouse_id" class="form-select" required>
@@ -97,6 +101,43 @@
   const matDropdown = document.getElementById('woMaterialDropdown');
   const bomSelect = document.getElementById('woBomSelect');
 
+  const issueWarehouse = document.querySelector('[name="issue_warehouse_id"]');
+  const preview = document.getElementById('woBomPreview');
+  let previewRequest = 0;
+
+  async function updateBomPreview() {
+    const requestId = ++previewRequest;
+    const list = preview.querySelector('ul');
+    preview.hidden = !bomSelect.value;
+    list.replaceChildren();
+    if (preview.hidden) return;
+    const addLine = function(text) {
+      const line = document.createElement('li');
+      line.className = 'list-group-item px-2 py-1';
+      line.textContent = text;
+      list.appendChild(line);
+    };
+    if (!issueWarehouse.value) return addLine('请选择发料仓库以查看子件');
+    addLine('正在加载子件…');
+    try {
+      const params = new URLSearchParams({ warehouse_id: issueWarehouse.value, sets: 1 });
+      const result = await WMS.api.get('/api/bom/' + encodeURIComponent(bomSelect.value) + '/kitting?' + params);
+      if (requestId !== previewRequest) return;
+      list.replaceChildren();
+      if (!result.items.length) addLine('此 BOM 暂无有效子件');
+      result.items.forEach(function(item) {
+        addLine([item.material_code, item.material_name, item.spec].filter(Boolean).join(' · ') +
+                ' × ' + item.per_set_qty + ' ' + (item.unit || ''));
+      });
+    } catch (error) {
+      if (requestId !== previewRequest) return;
+      list.replaceChildren();
+      addLine('子件加载失败，请重新选择 BOM 或在 BOM 管理中核对');
+    }
+  }
+  bomSelect.addEventListener('change', updateBomPreview);
+  issueWarehouse.addEventListener('change', updateBomPreview);
+
   function rebuildBomOptionsForCode(productCode) {
     if (!bomSelect) return;
     bomSelect.innerHTML = '';
@@ -107,13 +148,15 @@
     const code = String(productCode || '').trim();
     if (!code) {
       bomSelect.value = '';
+      updateBomPreview();
       return;
     }
     const matched = activeBoms.filter(function(b) { return String(b.product_code || '').trim() === code; });
     matched.forEach(function(b) {
       const opt = document.createElement('option');
       opt.value = String(b.id);
-      opt.textContent = b.bom_no + ' - ' + b.product_code + ' ' + b.product_name + ' (v' + b.version + ')';
+      opt.textContent = b.bom_no + ' (' + (/^v/i.test(b.version) ? b.version : 'v' + b.version) + ')';
+      opt.title = opt.textContent + ' · ' + b.product_code + ' ' + b.product_name;
       bomSelect.appendChild(opt);
     });
     if (matched.length > 1) emptyOpt.textContent = '多份启用 BOM，请选择版本（工程总表可留空）';
@@ -122,6 +165,7 @@
     } else {
       bomSelect.value = '';
     }
+    updateBomPreview();
   }
 
   if (matSearchInput && matDropdown && window.WMS && window.WMS.MaterialPicker) {

@@ -97,7 +97,7 @@
                             {% elif order.items|selectattr('source_sales_order_item_id')|first %}多订单/明细来源
                             {% else %}—{% endif %}
                         </td>
-                        <td class="text-end">{{ "%.2f"|format(order.items|sum(attribute='quantity')) }}</td>
+                        <td class="text-end">{{ (order.items|sum(attribute='quantity'))|quantity }}</td>
                         {% if price_dimension_enabled %}<td class="text-end">{{ (amount_labels|default({})).get(order.id, '币别待核') }}</td>{% endif %}
                         <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
                         <td>

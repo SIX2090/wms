@@ -13,9 +13,9 @@
                 <i class="bi bi-plus-lg"></i> 新增仓库
             </button>{% endif %}
             {% if can_maintain %}<a href="/batch_import?type=warehouse" class="btn btn-outline-info btn-sm">
-                <i class="bi bi-cloud-upload"></i> 批量导入
+                <i class="bi bi-cloud-upload"></i> 批量导入向导
             </a>{% endif %}
-            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
+            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
                 <i class="bi bi-upload"></i> 导入
             </button>{% endif %}
             <a href="/warehouse/export?search={{ filters.search|urlencode }}&status={{ filters.status|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
@@ -54,10 +54,11 @@
             </form>
 
             <div class="table-responsive">
-            <table class="table table-striped table-hover" id="warehouseTable">
+            <output class="small text-primary" data-selection-count aria-live="polite"></output>
+        <table class="table table-striped table-hover" id="warehouseTable">
                 <thead>
                     <tr>
-                        <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
+                        <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll" aria-label="选择本页全部可用记录">{% endif %}</th>
                         {{ sort_th('仓库编码', 'code', sort_by, sort_order) }}
                         {{ sort_th('仓库名称', 'name', sort_by, sort_order) }}
                         {{ sort_th('仓库类型', 'type', sort_by, sort_order) }}

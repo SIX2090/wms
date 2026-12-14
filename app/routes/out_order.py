@@ -23,6 +23,7 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
+from services.sales_report_analytics import sales_quantity
 import io
 import json
 import math
@@ -177,7 +178,8 @@ def _out_order_stock_error(order):
     for item in order.items:
         if not item.material_id or item.material is None:
             return '出库明细物料不存在，请修正后重新提交'
-        quantity = normalize_stock_quantity(item.quantity or 0)
+        sourced = order.business_type == '销售出库' and (item.source_sales_order_item_id or order.source_sales_order_id)
+        quantity = (sales_quantity if sourced else normalize_stock_quantity)(item.quantity or 0)
         if quantity <= 0:
             return f'物料 {item.material.code} 出库数量必须是有限正数'
         requirements[item.material_id] = requirements.get(item.material_id, 0) + quantity
@@ -186,9 +188,12 @@ def _out_order_stock_error(order):
         stock = get_warehouse_stock_quantities(warehouse)
         for material_id, quantity in requirements.items():
             available = stock.get(material_id, 0)
-            if not is_stock_sufficient(available, quantity):
+            from utils import STOCK_COMPARE_EPSILON
+            enough = (available + STOCK_COMPARE_EPSILON >= quantity if order.business_type == '销售出库'
+                      else is_stock_sufficient(available, quantity))
+            if not enough:
                 label = material_labels.get(material_id, str(material_id))
-                return f'出库仓库 {warehouse.name} 库存不足：物料 {label} 需要 {quantity:.2f}，可用 {available:.2f}'
+                return f'出库仓库 {warehouse.name} 库存不足：物料 {label} 需要 {sales_quantity(quantity)}，可用 {sales_quantity(available)}'
     return None
 
 
@@ -205,6 +210,20 @@ def _batch_out_order_title(orders):
 def _out_order_party_label(business_type):
     return {'其他出库': '客户/领用单位', '采购退货出库': '供应商',
             '销售出库': '客户'}.get(business_type, '领料部门')
+
+
+def _sales_delivery_quantity(order):
+    from collections import defaultdict
+    from decimal import Decimal
+    from utils import format_quantity
+
+    if order.business_type != '销售出库':
+        return ''
+    totals = defaultdict(Decimal)
+    for line in order.items:
+        unit = getattr(getattr(getattr(line, 'material', None), 'unit', None), 'name', '') or '未设单位'
+        totals[unit] += Decimal(str(line.quantity or 0))
+    return ' / '.join(f'{format_quantity(total)} {unit}' for unit, total in totals.items()) or '0'
 
 
 def _build_out_order_excel(order, box_numbers=None, show_price=None):
@@ -236,6 +255,11 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
                     ('单价', 10), ('金额', 10), ('合同编号', 12)])
     if business_type == '销售出库':
         columns.append(('工程名称', 18))
+        preferred = {'物料编码': 19, '规格': 24, '数量': 12, '合同编号': 17}
+        columns = [(name, preferred.get(name, width)) for name, width in columns]
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
         if not show_price:
             # Keep the paper header and signature layout, with actual delivery fields.
             replacements = {'单价': ('来源销售单', 16), '金额': ('备注', 14)}
@@ -312,9 +336,11 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             delivery = sales_delivery_identity(item, order)
             values['合同编号'] = delivery['contract_no']
             values['工程名称'] = delivery['project_name']
+            source = getattr(item, 'source_sales_order_item', None)
+            sale = getattr(source, 'sales_order', None) or getattr(order, 'source_sales_order', None)
+            if show_price and getattr(sale, 'order_no', None):
+                values['物料名称'] += f'\n来源 {sale.order_no}'
             if not show_price:
-                source = getattr(item, 'source_sales_order_item', None)
-                sale = getattr(source, 'sales_order', None) or getattr(order, 'source_sales_order', None)
                 values['来源销售单'] = getattr(sale, 'order_no', None) or ''
                 values['备注'] = getattr(item, 'remark', None) or ''
         if show_brand:
@@ -326,7 +352,7 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             cell.data_type = 's'
         for name, value in values.items():
             ws.cell(row=row, column=indexes[name], value=_sanitize_excel_cell(value))
-        ws.cell(row=row, column=indexes['数量'], value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.##'
+        ws.cell(row=row, column=indexes['数量'], value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.####' if business_type == '销售出库' else '0.##'
         for name, field in (('单价', 'price'), ('金额', 'amount')):
             if name not in indexes:
                 continue
@@ -347,13 +373,26 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             c.font = body_font
         row += 1
 
+    if business_type == '销售出库':
+        last_qty_column = indexes.get('金额', last_column + 1) - 1
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_qty_column)
+        summary = ws.cell(row=row, column=1, value='数量合计：' + _sales_delivery_quantity(order))
+        summary.alignment, summary.font = Alignment(horizontal='left', wrap_text=True), header_font
+        if show_price:
+            from utils import round_to_2_decimals
+            total = round_to_2_decimals(sum(getattr(item, 'amount', 0) or 0 for item in order.items))
+            ws.cell(row=row, column=indexes['金额'], value=total).number_format = '0.00'
+        row += 1
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=signature_column - 1)
+        ws.cell(row=row, column=1, value='发货人：                  签收日期：       年    月    日').font = body_font
+
     # 签名栏从单价列起，向右留出签字空间。
     ws.merge_cells(start_row=row, start_column=signature_column, end_row=row, end_column=last_column)
     ws.cell(row=row, column=signature_column, value='收货：' if business_type == '销售出库' else '领料：').alignment = Alignment(
         horizontal='left', vertical='center')
     for col in range(signature_column, last_column + 1):
         ws.cell(row=row, column=col).font = body_font
-    ws.row_dimensions[row].height = 22
+    ws.row_dimensions[row].height = 39 if business_type == '销售出库' else 22
 
     output = _io.BytesIO()
     from services.excel_print_layout import fit_print_rows
@@ -673,8 +712,13 @@ def register_out_order_routes(app):
         )
         from services.outbound_qr_confirm import load_out_order_confirm_map
         confirm_info = load_out_order_confirm_map([order.id]).get(order.id)
+        from flask_login import current_user
+        delivery_reference = None
+        if order.business_type == '销售出库' and current_user.role in ('admin', 'sales', 'warehouse'):
+            from routes.sales_shipment import _delivery_customer_references
+            delivery_reference = _delivery_customer_references([order]).get(order.id)
         return render_template('out_order_detail.html', order=order,
-                               confirm_info=confirm_info,
+                               delivery_reference=delivery_reference, confirm_info=confirm_info,
                                linked_sales_outbound=_linked_sales_outbound(order),
                                return_list_url=_OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[1],
                                source_list_url=document_list_return(request.args.get('from_list'), ('/out_order', '/other_out_order', '/sales/outbound')),
@@ -876,7 +920,7 @@ def register_out_order_routes(app):
                 joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit)
             ).get_or_404(order_id)
             if order.status != 'pending':
-                abort(409, '只有反提交后的草稿领料单可以编辑')
+                abort(409, f'只有反提交后的草稿{_out_order_title(order.business_type)}可以编辑')
             if _active_outbound_allocations(order).first():
                 return redirect(url_for('out_order_detail', id=order.id))
             _loaded_ids = {m.id for m in materials}
@@ -1190,10 +1234,10 @@ def register_out_order_routes(app):
             if order_id:
                 order = db.session.get(OutOrder, order_id)
                 if not order:
-                    return api_error('领料单不存在，请刷新后重试')
+                    return api_error(f'{_out_order_title(business_type)}不存在，请刷新后重试')
                 order_no = order.order_no
                 if order.status != 'pending':
-                    return api_error('已完成的领料单不能修改')
+                    return api_error(f'已完成的{_out_order_title(order.business_type)}不能修改')
                 if any(item.sales_equipment_id for item in order.items):
                     return api_error('请从出库详情使用「编辑逐台出库」修改此单', 409)
                 if _active_outbound_allocations(order).first():
@@ -1211,7 +1255,7 @@ def register_out_order_routes(app):
                 order = OutOrder.query.filter_by(order_no=order_no).first()
                 if order:
                     if order.status != 'pending':
-                        return api_error('领料单号已存在，不能重复保存')
+                        return api_error(f'{_out_order_title(business_type)}号已存在，不能重复保存')
                     db.session.rollback()
                     return api_error('出库单号已存在，不能覆盖原单据。请刷新新增页面后重试；编辑原单请从原单据打开。', 409)
                 else:
@@ -1306,10 +1350,6 @@ def register_out_order_routes(app):
                 except ValueError as error:
                     db.session.rollback()
                     return api_error(f'{material.code}：{error}')
-                quantity = round_to_2_decimals(parse_float_value(submitted_item.get('quantity'), 0))
-                if quantity <= 0:
-                    db.session.rollback()
-                    return api_error(f'物料 {material_code} 的数量必须大于0')
 
                 # SALES-AUDIT-005：优先用前端回传的来源，其次按 material_id 恢复
                 candidates = source_item_by_material.get(material.id, set())
@@ -1334,6 +1374,17 @@ def register_out_order_routes(app):
                     return api_error('同一物料有多条销售来源，请重新打开出库单并核对明细', 409)
                 if not preserved_source_id:
                     preserved_source_id = next(iter(candidates), None)
+
+                quantity = parse_float_value(submitted_item.get('quantity'), 0)
+                if preserved_source_id:
+                    if quantity != sales_quantity(quantity):
+                        db.session.rollback()
+                        return api_error('销售出库数量最多保留四位小数')
+                else:
+                    quantity = round_to_2_decimals(quantity)
+                if quantity <= 0:
+                    db.session.rollback()
+                    return api_error(f'物料 {material_code} 的数量必须大于0')
 
                 raw_price = submitted_item.get('price')
                 if business_type == '销售出库' and not sales_quantity_only and 'out_order_item_id' in submitted_item:
@@ -1501,7 +1552,7 @@ def register_out_order_routes(app):
                 return jsonify({'status': 'error', 'msg': '保存失败，请稍后重试'}), 500
 
             log_operation(f'保存{order.business_type or "领料单"}', f'出库单：{order_no}', 'out_order', order.id)
-            app.logger.info(f'领料单创建成功：{order.order_no}')
+            app.logger.info(f'{_out_order_title(order.business_type)}创建成功：{order.order_no}')
             return jsonify(result)
         except Exception as e:
             db.session.rollback()
@@ -1519,7 +1570,7 @@ def register_out_order_routes(app):
                          resolve_item_contract, round_to_2_decimals)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
-            return api_error('只有待处理的领料单可以添加明细')
+            return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以添加明细')
         locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending')
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
@@ -1635,7 +1686,7 @@ def register_out_order_routes(app):
                          log_operation, recalculate_order_total)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
-            return api_error('只有待处理的领料单可以删除明细')
+            return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以删除明细')
         locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending')
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
@@ -1653,7 +1704,7 @@ def register_out_order_routes(app):
             abort(404)
         if item.out_order_id != id:
             db.session.rollback()
-            return api_error('明细不属于当前领料单')
+            return api_error(f'明细不属于当前{_out_order_title(order.business_type)}')
 
         try:
             del_code = item.material.code if item.material else str(item.material_id)
@@ -1684,7 +1735,7 @@ def register_out_order_routes(app):
         if getattr(item, 'sales_equipment_id', None):
             return api_error('请通过「编辑逐台出库」修改此设备', 409)
         if order.status != 'pending':
-            return api_error('只有待处理的领料单可以修改明细')
+            return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以修改明细')
         locked, ok = _acquire_order_write_lock(OutOrder, item.out_order_id, 'pending')
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
@@ -1714,7 +1765,7 @@ def register_out_order_routes(app):
 
         raw_quantity = request.form.get('quantity')
         if raw_quantity in (None, ''):
-            quantity = round_to_2_decimals(item.quantity or 0)
+            quantity = (sales_quantity if item.source_sales_order_item_id else round_to_2_decimals)(item.quantity or 0)
         else:
             from services.device_quantities import check_device_quantity
             try:
@@ -1727,7 +1778,9 @@ def register_out_order_routes(app):
                 return fail('数量必须是数字')
             if not math.isfinite(parsed_quantity) or parsed_quantity <= 0:
                 return fail('数量必须大于0')
-            quantity = round_to_2_decimals(parsed_quantity)
+            if item.source_sales_order_item_id and parsed_quantity != sales_quantity(parsed_quantity):
+                return fail('销售出库数量最多保留四位小数')
+            quantity = parsed_quantity if item.source_sales_order_item_id else round_to_2_decimals(parsed_quantity)
         if quantity <= 0:
             return fail('数量必须大于0')
 
@@ -1854,11 +1907,11 @@ def register_out_order_routes(app):
         from sqlalchemy.orm import selectinload
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
-            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该领料单已提交，不能重复操作'), 400
+            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
         if is_future_date(order.date):
             return jsonify({'status': 'error', 'msg': '出库日期不能晚于今天，请先修改单据日期'}), 400
         if not order.items:
-            return api_error('请至少添加一条领料明细')
+            return api_error('请至少添加一条出库明细' if order.business_type == '销售出库' else '请至少添加一条领料明细')
         if order.business_type == '销售出库':
             _, warehouse_error = validate_sales_outbound_warehouse(order)
             if warehouse_error:
@@ -1878,7 +1931,7 @@ def register_out_order_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
             locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending', selectinload(OutOrder.items))
             if not ok:
-                return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该领料单已提交，不能重复操作'), 400
+                return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
             order = locked
             if not force_submit:
                 anomalies = _check_out_order_anomalies(order)
@@ -1891,7 +1944,7 @@ def register_out_order_routes(app):
             audit_checkpoint = stock_document_audit_checkpoint(order)
             if not order.items:
                 db.session.rollback()
-                return api_error('请至少添加一条领料明细')
+                return api_error('请至少添加一条出库明细' if order.business_type == '销售出库' else '请至少添加一条领料明细')
             # 加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃。
             if not order.warehouse:
                 default_wh = get_default_warehouse()
@@ -1975,11 +2028,11 @@ def register_out_order_routes(app):
             )
             db.session.commit()
             log_operation(f'完成{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id)
-            app.logger.info(f'领料单完成：{order.order_no}')
+            app.logger.info(f'{_out_order_title(order.business_type)}完成：{order.order_no}')
             return jsonify({'status': 'success', 'msg': '提交成功'})
         except Exception as e:
             db.session.rollback()
-            app.logger.error(f'领料单完成失败：{e}')
+            app.logger.error(f'出库单完成失败：{e}')
             return api_error('提交失败，请稍后重试')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1997,13 +2050,13 @@ def register_out_order_routes(app):
         from sqlalchemy.orm import selectinload
         order = OutOrder.query.get_or_404(id)
         if order.status != 'completed':
-            return api_error('只有已完成的领料单可以反提交')
+            return api_error(f'只有已完成的{_out_order_title(order.business_type)}可以反提交')
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库存重复恢复
             locked, ok = _acquire_order_write_lock(OutOrder, id, 'completed', selectinload(OutOrder.items))
             if not ok:
-                return api_error('该领料单已反提交，不能重复操作')
+                return api_error(f'该{_out_order_title(order.business_type)}已反提交，不能重复操作')
             order = locked
             audit_checkpoint = stock_document_audit_checkpoint(order)
             if order.business_type == '采购退货出库':
@@ -2075,7 +2128,7 @@ def register_out_order_routes(app):
         from sqlalchemy.orm import selectinload
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
-            return api_error('只有待处理的领料单可以删除')
+            return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以删除')
 
         try:
             # 重新锁定并校验草稿状态，防止并发完成后仍被物理删除。
@@ -2083,7 +2136,7 @@ def register_out_order_routes(app):
                 selectinload(OutOrder.items),
             ])
             if not ok:
-                return jsonify({'status': 'error', 'msg': '该领料单状态已变更；已完成单请先反提交后再删除'}), 409
+                return jsonify({'status': 'error', 'msg': f'该{_out_order_title(order.business_type)}状态已变更；已完成单请先反提交后再删除'}), 409
             order = locked
             if order.business_type == '销售出库':
                 from services.sales_returns import returned_by_shipment
@@ -2460,7 +2513,7 @@ def register_out_order_routes(app):
 
         # 打印模板仅允许 Excel：无 Excel 模板时预览内置打印页
         return jsonify({'status': 'success', 'msg': '操作完成', 'type': 'html',
-                        'content': render_template('print_out.html', order=order, box_numbers=box_numbers)})
+                        'content': render_template('print_out.html', order=order, delivery_quantity=_sales_delivery_quantity(order), box_numbers=box_numbers)})
 
     def _render_out_order_print(id):
         # PRINT-ROUTING-F01-P3：抽出的未装饰实现，供 /print（ptoken 免登录）复用，
@@ -2474,8 +2527,8 @@ def register_out_order_routes(app):
         # 打印模板仅允许 Excel：历史 HTML 模板不再渲染，一律回退内置打印页
         if request.args.get('format') != 'html' and template and template.template_type == 'excel':
             return render_template('print_out_with_excel.html', order=order, template=template,
-                                   delivery_identity=sales_delivery_identity, confirm_info=confirm_info)
-        return render_template('print_out.html', order=order, box_numbers=box_numbers, confirm_info=confirm_info)
+                                   delivery_identity=sales_delivery_identity, delivery_quantity=_sales_delivery_quantity(order), confirm_info=confirm_info)
+        return render_template('print_out.html', order=order, delivery_quantity=_sales_delivery_quantity(order), box_numbers=box_numbers, confirm_info=confirm_info)
 
     @app.route('/out_order/<int:id>/print_with_template')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')

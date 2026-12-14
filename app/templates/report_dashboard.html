@@ -37,7 +37,7 @@
 
 {% if stats %}
 <div class="row g-3 mb-4">
-    <div class="col-md-3 col-6">
+    <div class="col-md-{{ 3 if price_dimension_enabled else 4 }} col-6">
         <div class="card border-0 shadow-sm metric-card metric-in">
             <div class="card-body">
                 <div class="metric-label">本月入库</div>
@@ -59,7 +59,7 @@
             </div>
         </div>
     </div>
-    <div class="col-md-3 col-6">
+    <div class="col-md-{{ 3 if price_dimension_enabled else 4 }} col-6">
         <div class="card border-0 shadow-sm metric-card metric-out">
             <div class="card-body">
                 <div class="metric-label">本月领料</div>
@@ -81,7 +81,7 @@
             </div>
         </div>
     </div>
-    <div class="col-md-3 col-6">
+    <div class="col-md-{{ 3 if price_dimension_enabled else 4 }} col-6">
         <div class="card border-0 shadow-sm metric-card metric-stock">
             <div class="card-body">
                 <div class="metric-label">库存总量</div>
@@ -91,7 +91,7 @@
         </div>
     </div>
     {% if price_dimension_enabled %}
-    <div class="col-md-3 col-6">
+    <div class="col-md-{{ 3 if price_dimension_enabled else 4 }} col-6">
         <div class="card border-0 shadow-sm metric-card metric-value-card">
             <div class="card-body">
                 <div class="metric-label">库存金额</div>

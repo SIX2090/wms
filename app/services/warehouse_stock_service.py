@@ -758,7 +758,32 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
     if not material:
         return False, '物料不存在'
     delta = delta or 0
+    # 只有已按来源校验过的销售出库、销售退货行可以按原数过账。
+    # 不接受请求传递精度开关。历史冲回仍按已落流水净额处理。
+    quantity_options = {}
+    if reference_id and (transaction_type, reference_type) in (('out', 'out_order'), ('in', 'in_order')):
+        from utils import normalize_stock_quantity
+        if abs(delta) != normalize_stock_quantity(abs(delta)):
+            from app import InOrder, OutOrder, db
+            from services.sales_report_analytics import sales_quantity
+            outbound = reference_type == 'out_order'
+            order = db.session.get(OutOrder if outbound else InOrder, reference_id)
+            if order and order.business_type == ('销售出库' if outbound else '销售退货入库'):
+                matches = [row for row in order.items if row.material_id == material.id and row.quantity == abs(delta)]
+                if outbound:
+                    sourced = [row for row in matches if row.source_sales_order_item_id or order.source_sales_order_id]
+                else:
+                    from services.sales_returns import sales_return_links
+                    linked = {link.target_item_id for link in sales_return_links(order)}
+                    sourced = [row for row in matches if row.id in linked]
+                if (sourced or not outbound) and (not matches or len(sourced) != len(matches)):
+                    return False, '销售明细来源不完整，请从原单重新下推'
+                if sourced:
+                    if sales_quantity(delta) != delta or (delta < 0) != outbound:
+                        return False, '销售来源数量方向错误或超过四位小数'
+                    quantity_options['_sales_source'] = True
     movement_options = {'operator_id': operator_id} if operator_id is not None else {}
+    movement_options.update(quantity_options)
     locations_enabled = location_management_enabled()
     if locations_enabled and (location or '').strip():
         movement_options['location'] = location.strip()
@@ -795,7 +820,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
         loc_key = (location or '').strip() or (_stock_location_from_warehouse(warehouse) or '')
         if loc_key:
             loc_ok, loc_err = update_location_inventory(
-                material, loc_key, delta, warehouse=warehouse)
+                material, loc_key, delta, warehouse=warehouse, **quantity_options)
             if not loc_ok:
                 return False, loc_err or '库位库存更新失败'
     # P2b：写入后立刻校验三账恒等式（开关默认生产关 / 测试开，只告警不阻断）。

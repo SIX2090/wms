@@ -2,6 +2,18 @@
 {% from '_list_macros.html' import sort_th %}
 {% block title %}BOM表管理{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
+{% block extra_css %}
+{{ super() }}
+<style>
+#bomTable th, #bomTable .btn, #bomKittingModal .btn { white-space: nowrap; }
+#bomTable .bom-actions { min-width: 248px; }
+#bomTable .bom-actions .btn { margin-block: 2px; }
+#bomKittingModal .modal-dialog { max-width: min(1200px, calc(100% - 24px)); margin: 12px auto; }
+#bomKittingTable th, #bomKittingTable .text-end, #bomKittingTable td:last-child { white-space: nowrap; }
+#bomKittingTable td:nth-child(-n+3) { overflow-wrap: anywhere; min-width: 6rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 {% set can_edit = current_user.role in ['admin', 'production'] %}
 <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -26,10 +38,10 @@
     </select>
   </div>
   <div class="col-md-6"><label for="bomSearch" class="form-label">关键词</label><input id="bomSearch" name="search" class="form-control" placeholder="BOM编号 / 产品 / 版本 / 子件编码、名称、规格" value="{{ filters.search }}"></div>
-  <div class="col-md-3 d-flex gap-2"><button type="submit" class="btn btn-primary">查询</button><a class="btn btn-outline-secondary" href="/bom{% if request.args.get('embedded') == '1' %}?embedded=1{% endif %}">清空条件</a></div>
+  <div class="col-auto d-flex flex-wrap gap-2"><button type="submit" class="btn btn-primary">查询</button><a class="btn btn-outline-secondary" href="/bom{% if request.args.get('embedded') == '1' %}?embedded=1{% endif %}">清空条件</a></div>
 </form>
 <div class="card"><div class="card-header">BOM列表 <span class="text-muted small">共 {{ boms|length }} 份</span></div><div class="table-responsive">
-<table id="bomTable" class="table table-hover align-middle mb-0"><thead><tr>
+<table id="bomTable" data-disable-auto-resize="true" class="table table-hover align-middle mb-0"><thead><tr>
   {% if can_edit %}<th data-column-key="actions" data-default-label="选择"><input type="checkbox" id="selectAll" aria-label="全选当前列表"></th>{% endif %}
   {{ sort_th('BOM编号', 'bom_no', sort_by, sort_order) }}
   {{ sort_th('产品编码', 'product_code', sort_by, sort_order) }}
@@ -47,7 +59,7 @@
   <td>{{ bom.product_code }}</td><td>{{ bom.product_name }}</td><td>{{ bom.version }}</td><td>{{ bom.level }}</td>
   <td><span class="badge {{ 'bg-success' if bom.status == 'active' else 'bg-secondary' }}">{{ '启用' if bom.status == 'active' else '停用' }}</span></td>
   <td>{{ bom.materials|length }}</td><td class="text-end">{{ '%.2f'|format(bom.total_cost or 0) }}</td><td>{{ bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at and bom.created_at.strftime is defined else ((bom.created_at|string)[:16] if bom.created_at else '-') }}</td>
-  <td class="text-nowrap"><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">{{ '编辑' if can_edit else '查看' }}</a>
+  <td class="bom-actions"><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">{{ '编辑' if can_edit else '查看' }}</a>
   {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-info bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
   {% if can_edit %}
   <button type="button" class="btn btn-sm btn-outline-secondary" data-bom-action="calculate_cost" data-id="{{ bom.id }}">重算成本</button>
@@ -234,9 +246,9 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
         tr.appendChild(makeCell(item.unit || '-', 'text-center'));
         tr.appendChild(makeCell(Number(item.per_set_qty).toFixed(2), 'text-end'));
         tr.appendChild(makeCell(Number(item.required_qty).toFixed(2), 'text-end fw-semibold'));
-        tr.appendChild(makeCell(Number(item.warehouse_stock).toFixed(2), 'text-end'));
+        tr.appendChild(makeCell(Number(item.warehouse_stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}), 'text-end'));
         tr.appendChild(makeCell(Number(item.committed_qty).toFixed(2), 'text-end text-muted'));
-        tr.appendChild(makeCell(Number(item.available_stock).toFixed(2), 'text-end text-primary'));
+        tr.appendChild(makeCell(Number(item.available_stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}), 'text-end text-primary'));
         tr.appendChild(makeCell(Number(item.shortage_qty).toFixed(2), item.shortage_qty > 0 ? 'text-end text-danger fw-bold' : 'text-end text-muted'));
         tr.appendChild(makeCell(String(item.max_sets), 'text-end'));
         const badgeTd = document.createElement('td');

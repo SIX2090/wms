@@ -317,6 +317,8 @@
                 stage.style.width = label.content_width + 'px';
                 stage.style.height = label.content_height + 'px';
                 stage.style.transform = 'scale(' + label.scale + ')';
+                stage.style.left = Math.max(0, ((lw - 4) * 96 / 25.4 - label.content_width * label.scale) / 2) + 'px';
+                stage.style.top = Math.max(0, ((lh - 4) * 96 / 25.4 - label.content_height * label.scale) / 2) + 'px';
                 function place(node, box) {
                     ['left', 'top', 'width', 'height'].forEach(function(key) { node.style[key] = box[key] + 'px'; });
                 }
@@ -351,7 +353,10 @@
             });
             var exportSelect = document.getElementById('excelTemplateSelect');
             if (exportSelect) exportSelect.value = cleanId;
-            document.getElementById('sizeInfo').textContent = pageW + '×' + pageH + 'mm · ' + (res.template_name || 'Excel 标签模板') + ' · 每物料一张标签';
+            var size = pageW + '×' + pageH;
+            var name = res.template_name || 'Excel 标签模板';
+            var namedSize = name.replace(/\s/g, '').replace(/[xX*]/g, '×').includes(size);
+            document.getElementById('sizeInfo').textContent = (namedSize ? '' : size + 'mm · ') + name;
             setLoadingStatus('templateStatus', 'Excel 标签模板已预览，可直接点击“开始打印”。', false);
             setPrintState(MATERIALS.length ? 'ready' : 'empty');
         }).catch(function(err) {

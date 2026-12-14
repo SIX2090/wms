@@ -96,7 +96,7 @@ def register_purchase_request_routes(app):
         from app import (PurchaseRequest, STOCK_COMPARE_EPSILON,
                          _apply_purchase_request_search, _apply_status_date_filters,
                          _get_order_list_filters, build_purchase_request_execution,
-                         purchase_request_item_has_material, round_to_2_decimals)
+                         purchase_request_item_has_material)
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -119,10 +119,10 @@ def register_purchase_request_routes(app):
         for request_order in pagination.items:
             valid_items = [item for item in request_order.items if purchase_request_item_has_material(item)]
             item_execution = build_purchase_request_execution(valid_items, request_order)
-            request_qty = round_to_2_decimals(sum(item.get('request_quantity', 0) for item in item_execution.values()))
-            ordered_qty = round_to_2_decimals(sum(item.get('ordered_quantity', 0) for item in item_execution.values()))
-            received_qty = round_to_2_decimals(sum(item.get('received_quantity', 0) for item in item_execution.values()))
-            remaining_to_order = round_to_2_decimals(sum(item.get('remaining_to_order', 0) for item in item_execution.values()))
+            request_qty = round(sum(item.get('request_quantity', 0) for item in item_execution.values()), 4)
+            ordered_qty = round(sum(item.get('ordered_quantity', 0) for item in item_execution.values()), 4)
+            received_qty = round(sum(item.get('received_quantity', 0) for item in item_execution.values()), 4)
+            remaining_to_order = round(sum(item.get('remaining_to_order', 0) for item in item_execution.values()), 4)
             if request_order.status == 'rejected':
                 execution_status = 'rejected'
             elif received_qty + STOCK_COMPARE_EPSILON >= request_qty and request_qty > 0:
@@ -287,23 +287,23 @@ def register_purchase_request_routes(app):
                     if not req_item:
                         db.session.rollback()
                         return api_error('下推明细不属于当前采购申请')
-                    remaining_qty = round_to_2_decimals(item_execution.get(item_id, {}).get('remaining_to_order', 0))
+                    remaining_qty = round(item_execution.get(item_id, {}).get('remaining_to_order', 0), 4)
                     from services.device_quantities import check_device_quantity
                     try:
                         check_device_quantity(req_item.material, selected.get('quantity', remaining_qty))
                     except ValueError as error:
                         db.session.rollback()
                         return api_error(str(error))
-                    quantity = round_to_2_decimals(parse_float_value(selected.get('quantity'), remaining_qty))
+                    quantity = round(parse_float_value(selected.get('quantity'), remaining_qty), 4)
                     if quantity <= 0:
                         db.session.rollback()
                         return api_error('本次下推数量必须大于 0')
                     if quantity - remaining_qty > STOCK_COMPARE_EPSILON:
                         db.session.rollback()
                         return api_error('本次下推数量不能大于未下推数量')
-                    selected_quantities[item_id] = round_to_2_decimals(selected_quantities.get(item_id, 0) + quantity)
+                    selected_quantities[item_id] = round(selected_quantities.get(item_id, 0) + quantity, 4)
                 for item_id, quantity in selected_quantities.items():
-                    remaining_qty = round_to_2_decimals(item_execution.get(item_id, {}).get('remaining_to_order', 0))
+                    remaining_qty = round(item_execution.get(item_id, {}).get('remaining_to_order', 0), 4)
                     if quantity - remaining_qty > STOCK_COMPARE_EPSILON:
                         db.session.rollback()
                         return api_error('同一明细累计下推数量不能大于未下推数量')
@@ -370,7 +370,7 @@ def register_purchase_request_routes(app):
 
                     for req_item in group_items:
                         price = round_to_2_decimals(req_item.estimated_price if req_item.estimated_price is not None else ((req_item.material.price if req_item.material else 0) or 0))
-                        quantity = round_to_2_decimals(selected_quantities.get(req_item.id, item_execution.get(req_item.id, {}).get('remaining_to_order', req_item.quantity or 0)))
+                        quantity = round(selected_quantities.get(req_item.id, item_execution.get(req_item.id, {}).get('remaining_to_order', req_item.quantity or 0)), 4)
                         if quantity <= 0:
                             continue
                         db.session.add(PurchaseOrderItem(
@@ -429,7 +429,7 @@ def register_purchase_request_routes(app):
 
             for req_item in push_items:
                 price = round_to_2_decimals(req_item.estimated_price if req_item.estimated_price is not None else ((req_item.material.price if req_item.material else 0) or 0))
-                quantity = round_to_2_decimals(selected_quantities.get(req_item.id, item_execution.get(req_item.id, {}).get('remaining_to_order', req_item.quantity or 0)))
+                quantity = round(selected_quantities.get(req_item.id, item_execution.get(req_item.id, {}).get('remaining_to_order', req_item.quantity or 0)), 4)
                 if quantity <= 0:
                     continue
                 db.session.add(PurchaseOrderItem(

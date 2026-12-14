@@ -533,7 +533,7 @@
                         <td data-column-key="colContractNo">{{ line_terms(item, order)[1] or '待核对' }}</td>
                         <td data-column-key="colProjectName">{{ line_terms(item, order)[2] or '待核对' }}</td>
                         <td class="text-center" data-column-key="colUnit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
-                        <td class="text-end" data-column-key="colStock">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if warehouse_stock is not none else '-' }}</td>
+                        <td class="text-end" data-column-key="colStock">{{ (warehouse_stock.get(item.material_id, 0))|quantity(2) if warehouse_stock is not none else '-' }}</td>
                         <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="colBatchNo">{{ item.batch_no or '-' }}</td>
                         <td data-column-key="colExpiryDate">{{ item.expiry_date.strftime('%Y-%m-%d') if item.expiry_date else '-' }}</td>
                         <td class="text-end fw-medium{% if editable_pending %} editable-cell{% endif %}" data-column-key="colQty" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
@@ -836,7 +836,7 @@ MAT003,20{% if price_dimension_enabled %},10.00{% endif %}"></textarea>
 
 function formatStock(value) {
     const stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toFixed(2) : '0.00';
+    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
 }
 
 function getMaterialUnit(material) {

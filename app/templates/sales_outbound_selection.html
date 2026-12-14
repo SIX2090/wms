@@ -74,6 +74,7 @@
 }
 #selectionTable {
     width: 100%;
+    table-layout: auto;
     border-collapse: collapse;
     font-size: 12px;
 }
@@ -96,7 +97,12 @@
 #selectionTable tbody tr:hover td {
     background: #E6F7FF;
 }
+#selectionTable th:nth-child(2), #selectionTable td:nth-child(2),
+#selectionTable td:nth-child(n+8) { white-space: nowrap; }
+#selectionTable td:nth-child(6), #selectionTable td:nth-child(7) { min-width: 9em; overflow-wrap: anywhere; }
+#selectionTable td:nth-child(12) { min-width: 130px; }
 #selectionTable .qty-input {
+    min-width: 112px;
     height: 26px;
     font-size: 12px;
     padding: 2px 6px;
@@ -240,7 +246,7 @@
     </div>
 
     <div class="table-wrap">
-        <table id="selectionTable">
+        <table id="selectionTable" data-disable-auto-resize="true">
             <thead>
                 <tr>
                     <th style="width:40px;"><input type="checkbox" id="selectAll" aria-label="全选待发货明细" onchange="toggleAll(this.checked)"></th>
@@ -253,7 +259,7 @@
                     <th class="text-end">订单数量</th>
                     <th class="text-end">已发货</th>
                     <th class="text-end">待发货</th>
-                    <th class="text-end">本仓可发</th>
+                    <th class="text-end" title="本仓可发余量已扣除优先待发占用">本仓可发</th>
                     <th class="text-end" style="width:130px">本次出库</th>
                     {% if price_dimension_enabled %}<th class="text-end">单价</th>{% endif %}
                 </tr>
@@ -287,16 +293,12 @@ function esc(value) {
 }
 function fmt(value) {
     const n = Number(value || 0);
-    return Number.isFinite(n) ? n.toFixed(2) : '0.00';
-}
-function selectableQty(value) {
-    const amount = Number(value);
-    if (!Number.isFinite(amount) || amount <= 0) return '0.00';
-    const parts = String(amount).match(/^(\d+)(?:\.(\d{1,2})\d*)?$/);
-    return parts ? parts[1] + '.' + (parts[2] || '').padEnd(2, '0') : '0.00';
+    if (!Number.isFinite(n)) return '0.00';
+    return Number(n.toFixed(4)) === Number(n.toFixed(2)) ? n.toFixed(2) : n.toFixed(4).replace(/0+$/, '');
 }
 function showValidation(messages) {
     const panel = document.getElementById('selectionValidationPanel');
+    document.getElementById('entryStatus').hidden = Boolean(messages?.length);
     const list = document.getElementById('selectionValidationList');
     if (!messages || !messages.length) {
         panel.classList.remove('show');
@@ -339,7 +341,7 @@ function loadSelectable() {
                     var safeOrderId = Number(item.sales_order_id) || 0;
                     var safeMaxQty = Number(item.remaining_quantity) || 0;
                     return '<tr data-order="' + esc(item.sales_order_no) + '" data-customer="' + esc(item.customer_id) + '" data-warehouse="' + esc(item.warehouse) + '">' +
-                        '<td><input type="checkbox" class="select-row" aria-label="选择 ' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + '" data-id="' + safeItemId + '" onchange="updateSummary()"></td>' +
+                        '<td><input type="checkbox" class="select-row" disabled aria-label="选择 ' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + '" data-id="' + safeItemId + '" onchange="updateSummary()"></td>' +
                         '<td><a href="/sales/' + safeOrderId + '" target="_blank" rel="noopener">' + esc(item.sales_order_no) + '</a></td>' +
                         '<td>' + esc(item.customer_name) + '</td>' +
                         '<td>' + esc(item.warehouse || '-') + '</td>' +
@@ -348,11 +350,11 @@ function loadSelectable() {
                         '<td>' + esc(item.material_name) + '</td>' +
                         '<td class="text-end">' + fmt(item.quantity) + '</td>' +
                         '<td class="text-end">' + fmt(item.shipped_quantity) + '</td>' +
-                        '<td class="text-end text-warning">' + safeMaxQty + (Number(selectableQty(safeMaxQty)) < safeMaxQty ? '<small class="d-block">可发余量超过两位小数，请核对余数</small>' : '') + '</td>' +
+                        '<td class="text-end text-warning">' + safeMaxQty + '</td>' +
                         '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
-                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + selectableQty(safeMaxQty) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
+                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.0001" step="0.0001" max="' + safeMaxQty + '" disabled placeholder="核库存" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
                         (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' :
-                            (item.currency === 'CNY' ? '¥' : esc(item.currency || '币别待核') + ' ') + fmt(item.price)) + '</td>' : '') +
+                            (item.currency === 'CNY' ? '¥' : esc(item.currency || '币别待核') + ' ') + Number(item.price).toFixed(2)) + '</td>' : '') +
                         '</tr>';
                 }).join('')
                 : '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
@@ -379,7 +381,8 @@ function loadSelectable() {
                         return;
                     }
                     cell.title = '账面 ' + fmt(stock.physical) + ' / 优先待发占用 ' + fmt(stock.other_committed);
-                    const limit = Math.max(0, Number(stock.pushable) || 0);
+                    const remaining = Number(selectable.get(cell.dataset.selectionStock)?.remaining_quantity) || 0;
+                    const limit = Math.max(0, Math.min(remaining, Number(stock.pushable) || 0));
                     cell.textContent = fmt(limit);
                     if (stock.open_draft) {
                         const hint = document.createElement('div');
@@ -389,8 +392,12 @@ function loadSelectable() {
                     }
                     const qty = document.querySelector('.qty-input[data-id="' + cell.dataset.selectionStock + '"]');
                     if (qty) {
-                        qty.max = String(Math.min(Number(qty.max), limit));
-                        if (qty.value === qty.defaultValue) qty.value = selectableQty(qty.max);
+                        qty.max = String(limit);
+                        const choice = cell.closest('tr').querySelector('.select-row');
+                        choice.disabled = qty.disabled = limit <= 0;
+                        qty.placeholder = stock.open_draft ? '已有草稿' : '暂无可发';
+                        qty.value = limit > 0 ? fmt(limit) : '';
+                        choice.checked = limit > 0 && document.getElementById('selectAll').checked;
                     }
                 });
                 updateSummary();
@@ -405,11 +412,16 @@ function loadSelectable() {
         });
 }
 function toggleAll(checked) {
-    document.querySelectorAll('.select-row').forEach(function(input) { input.checked = checked; });
+    document.querySelectorAll('.select-row').forEach(function(input) { input.checked = checked && !input.disabled; });
     updateSummary();
 }
 function updateSummary() {
     const rows = Array.from(document.querySelectorAll('.select-row:checked'));
+    const status = document.getElementById('entryStatus');
+    if (status.hidden && rows.length) {
+        status.textContent = '';
+        showValidation([]);
+    }
     let qty = 0;
     rows.forEach(function(input) {
         qty += Number(document.querySelector('.qty-input[data-id="' + input.dataset.id + '"]')?.value || 0);
@@ -426,7 +438,7 @@ async function createSelectedOutbound() {
     if (!rows.length) {
         showValidation(['请选择销售订单明细']);
         document.getElementById('entryStatus').textContent = '请选择销售订单明细';
-        if (typeof showToast === 'function') showToast('请选择销售订单明细', 'warning');
+        if (!document.getElementById('selectionValidationPanel') && typeof showToast === 'function') showToast('请选择销售订单明细', 'warning');
         return;
     }
     const items = [];
@@ -434,11 +446,11 @@ async function createSelectedOutbound() {
         const qty = document.querySelector('.qty-input[data-id="' + input.dataset.id + '"]');
         const value = Number(qty.value);
         const max = Number(qty.max);
-        if (!Number.isFinite(value) || value <= 0 || value !== Number(value.toFixed(2)) || value - max > 0.000001) {
-            const message = '本次出库数量必须大于 0，最多两位小数，且不能超过该行可发上限';
+        if (!Number.isFinite(value) || value <= 0 || value !== Number(value.toFixed(4)) || value - max > 0.000001) {
+            const message = '本次出库数量必须大于 0，最多四位小数，且不能超过该行可发上限';
             showValidation([message]);
             document.getElementById('entryStatus').textContent = message;
-            if (typeof showToast === 'function') showToast(message, 'warning');
+            if (!document.getElementById('selectionValidationPanel') && typeof showToast === 'function') showToast(message, 'warning');
             qty.focus();
             return;
         }
@@ -462,13 +474,19 @@ async function createSelectedOutbound() {
             throw new Error('服务器未返回出库单地址，请刷新页面核对');
         }
         navigating = true;
-        window.location.href = data.redirect_url;
+        if (window.self !== window.top || /[?&]embedded=1(?:&|$)/.test(window.location.search)) {
+            const target = new URL(data.redirect_url, window.location.href);
+            target.searchParams.set('embedded', '1');
+            window.location.href = target.href;
+        } else {
+            window.location.href = data.redirect_url;
+        }
     } catch (error) {
         if (error?.message?.includes('仍有待发货数量')) loadSelectable();
         const msg = '生成失败：' + ((error && error.message) || '请求失败，请稍后重试');
         showValidation([msg]);
         document.getElementById('entryStatus').textContent = msg;
-        if (typeof showToast === 'function') showToast(msg, 'danger');
+        if (!document.getElementById('selectionValidationPanel') && typeof showToast === 'function') showToast(msg, 'danger');
     } finally {
         if (!navigating) {
             createSelectedOutbound.pending = false;

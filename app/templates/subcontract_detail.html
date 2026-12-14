@@ -84,11 +84,19 @@
                     <span><i class="bi bi-person"></i> {{ order.operator.username if order.operator else '-' }}</span>
                 </div>
             </div>
-            <div class="d-flex gap-2 flex-wrap">
+            <div class="d-flex gap-2 flex-wrap align-items-start">
                 {{ document_print_menu('subcontract', order.id) }}
                 {% if can_manage_subcontract %}
                 <button class="btn-order btn-order-info btn-order-sm" onclick="copyOrder({{ order.id }})">
                     <i class="bi bi-files"></i> 复制单据
+                </button>
+                {% endif %}
+                {% if can_execute_subcontract and order.status in ['pending', 'processing'] %}
+                <button class="btn-order btn-order-primary btn-order-sm" onclick="issueMaterial()">
+                    <i class="bi bi-box-arrow-up"></i> 发料
+                </button>
+                <button type="button" class="btn-order btn-order-info btn-order-sm" id="openBomIssueDraftBtn" onclick="openBomIssueDraftModal({{ order.id }})">
+                    <i class="bi bi-diagram-3"></i> 按 BOM 生成发料草稿
                 </button>
                 {% endif %}
                 {% if order.status == 'pending' %}
@@ -98,14 +106,6 @@
                 </button>
                 <button class="btn-order btn-order-primary btn-order-sm" onclick="submitOrder({{ order.id }})">
                     <i class="bi bi-send"></i> 提交
-                </button>
-                {% endif %}
-                {% if can_execute_subcontract %}
-                <button class="btn-order btn-order-primary btn-order-sm" onclick="issueMaterial()">
-                    <i class="bi bi-box-arrow-up"></i> 发料
-                </button>
-                <button type="button" class="btn-order btn-order-info btn-order-sm" id="openBomIssueDraftBtn" onclick="openBomIssueDraftModal({{ order.id }})">
-                    <i class="bi bi-diagram-3"></i> 按 BOM 生成发料草稿
                 </button>
                 {% endif %}
                 {% if can_manage_subcontract %}
@@ -125,7 +125,7 @@
                 </button>
                 {% endif %}
                 {% if can_manage_subcontract %}
-                <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="d-inline" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
+                <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="d-inline" onsubmit="submitSubcontractStatus(event)" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
                     {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
                     {% for mid, product, gap in shortages %}
                     <div class="mb-2">
@@ -140,7 +140,7 @@
                 </form>
                 {% endif %}
                 {% elif order.status == 'completed' and can_manage_subcontract %}
-                <form action="{{ url_for('revert_subcontract_order', id=order.id) }}" method="post" class="d-inline" data-wms-confirm="确认反完结该委外单？反完结后单据将回到加工中或草稿状态。" data-wms-confirm-title="反完结委外单">
+                <form action="{{ url_for('revert_subcontract_order', id=order.id) }}" method="post" class="d-inline" onsubmit="submitSubcontractStatus(event)" data-wms-confirm="确认反完结该委外单？反完结后单据将回到加工中或草稿状态。" data-wms-confirm-title="反完结委外单">
                     {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
                     <button type="submit" class="btn-order btn-order-warning btn-order-sm">
                         <i class="bi bi-arrow-counterclockwise"></i> 反完结
@@ -660,6 +660,19 @@
             </div>
             <div class="modal-body">
                 <div class="row g-3">
+                    <div class="col-12">
+                        <label class="form-label fw-medium" for="receiveOrderProduct">本单产品</label>
+                        <select class="form-select" id="receiveOrderProduct" onchange="selectReceiptProduct()">
+                            <option value="">选择待收产品，或在下方搜索编码</option>
+                            {% for p in reconciliation.products if p.remaining_qty > 0 %}
+                            {% set available = [0, (p.remaining_qty - p.pending_receive_qty)|round(2)]|max %}
+                            <option value="{{ p.code }}" data-name="{{ p.name }}" data-qty="{{ available }}" {% if not available %}disabled{% endif %}>
+                                {{ p.code }} · {{ p.name }} · 待收 {{ p.remaining_qty }} · 草稿占用 {{ p.pending_receive_qty }} · 可收 {{ available }} {{ p.unit }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <div class="form-text" id="receiveBalance" aria-live="polite"></div>
+                    </div>
                     <div class="col-md-6">
                         <label class="form-label fw-medium">产品编码 <span class="text-danger">*</span></label>
                         <div class="input-group sc-material-search">
@@ -692,7 +705,7 @@
             </div>
             <div class="modal-footer">
                     <button class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button class="btn btn-success" onclick="confirmReceive()">
+                    <button class="btn btn-success" onclick="confirmReceive(this)">
                         <i class="bi bi-check"></i> 确认收货
                     </button>
                 </div>
@@ -856,6 +869,7 @@ function bindScMaterialInput(inputId, dropdownId, onSelect) {
             return;
         }
         timer = setTimeout(function() {
+            if (input.value.trim() !== keyword) return;
             const list = filterSubcontractMaterials(keyword);
             const exact = findSubcontractMaterial(keyword);
             if (exact && typeof onSelect === 'function') onSelect(exact);
@@ -915,9 +929,19 @@ document.addEventListener('DOMContentLoaded', function() {
     if (openSearchBtn && issueSearch) {
         openSearchBtn.addEventListener('click', function() { issueSearch.show(); });
     }
-    // 收货：加工费由操作员填写。
+    // 收货：加工费由操作员填写。切换编码时清空上一个产品带入的数量。
+    document.getElementById('receiveCode').addEventListener('input', function() {
+        const selected = document.getElementById('receiveOrderProduct');
+        if (selected.value) document.getElementById('receiveQty').value = '';
+        selected.value = '';
+        document.getElementById('receiveName').value = '';
+        document.getElementById('receiveBalance').textContent = '';
+    });
     const receiveSearch = bindScMaterialInput('receiveCode', 'receiveCodeDropdown', function(m) {
         document.getElementById('receiveName').value = m.name || '';
+        const selected = document.getElementById('receiveOrderProduct');
+        selected.value = m.code || '';
+        document.getElementById('receiveBalance').textContent = selected.selectedOptions?.[0]?.textContent.trim() || '';
     });
     const openReceiveSearchBtn = document.getElementById('openReceiveSearchBtn');
     if (openReceiveSearchBtn && receiveSearch) {
@@ -1170,8 +1194,20 @@ document.querySelectorAll('.delProductBtn').forEach(function(btn) {
 });
 
 // 发料
+function submitSubcontractStatus(event) {
+    // 首次提交交给全局确认框，确认后的 requestSubmit 再发送表单，保留逐行少收数量校验。
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const form = event.currentTarget;
+    return WMS.withActionLock('subcontractStatus:' + form.action, event.submitter, function() {
+        return WMS.api.post(form.action, new FormData(form), {handlesErrors: true})
+            .then(function() { location.reload(); })
+            .catch(function(error) { showToast(error.message || '操作失败，请稍后重试', 'danger'); });
+    });
+}
+
 function issueMaterial() {
-    ['issueCode', 'issueQty', 'issueLocation'].forEach(function(id) {
+    ['issueCode', 'issueName', 'issueSpec', 'issueStock', 'issueQty', 'issueLocation'].forEach(function(id) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -1217,11 +1253,24 @@ function confirmIssue(btn) {
 }
 
 // 收货
+function selectReceiptProduct() {
+    const option = document.getElementById('receiveOrderProduct').selectedOptions[0];
+    document.getElementById('receiveCode').value = option.value;
+    document.getElementById('receiveName').value = option.dataset.name || '';
+    document.getElementById('receiveQty').value = option.dataset.qty || '';
+    document.getElementById('receiveBalance').textContent = option.value ? option.textContent.trim() : '';
+}
+
 function receiveProduct() {
-    ['receiveCode', 'receiveQty', 'receivePrice', 'receiveLocation'].forEach(function(id) {
+    ['receivePrice', 'receiveLocation'].forEach(function(id) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
+    const selected = document.getElementById('receiveOrderProduct');
+    const available = Array.from(selected.options).filter(option => option.value && !option.disabled);
+    selected.value = available.length === 1 ? available[0].value : '';
+    selectReceiptProduct();
+    if (!available.length) document.getElementById('receiveBalance').textContent = '本单暂无可收余量，请核对收货记录和未完成草稿。';
     bootstrap.Modal.getOrCreateInstance(document.getElementById('receiveModal')).show();
 }
 
@@ -1246,7 +1295,7 @@ function confirmReceive(btn) {
         return;
     }
 
-    const submitBtn = btn || document.querySelector('#receiveModal .modal-footer .btn-primary');
+    const submitBtn = btn || document.querySelector('#receiveModal .modal-footer .btn-success');
     return WMS.withActionLock('subcontractReceive:{{ order.id }}', submitBtn, function() {
         const formData = new FormData();
         formData.append('material_code', code);

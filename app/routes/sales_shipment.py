@@ -64,9 +64,33 @@ def _shipment_terms(order):
     return tuple('、'.join(value or '—' for value in column) for column in zip(*pairs))
 
 
+def _delivery_customer_references(orders):
+    # 同名客户按销售来源核对；无来源只认唯一同名档案，避免取错联系方式。
+    customers = {}
+    for customer in Customer.query.filter(Customer.name.in_({o.customer for o in orders if o.customer})):
+        customers.setdefault(customer.name, {})[customer.id] = customer
+    references = {}
+    for order in orders:
+        candidates = customers.get(order.customer, {})
+        if not candidates:
+            continue
+        sources = [order.source_sales_order] if order.source_sales_order else []
+        sources.extend(item.source_sales_order_item.sales_order for item in order.items
+                       if item.source_sales_order_item and item.source_sales_order_item.sales_order)
+        customer_ids = {source.customer_id for source in sources} or set(candidates)
+        if len(customer_ids) != 1:
+            continue
+        customer = candidates.get(next(iter(customer_ids)))
+        if customer:
+            references[order.id] = {
+                'destination': customer.address or '',
+                'contact_hint': ' · '.join(v for v in (customer.contact, customer.phone) if v),
+            }
+    return references
+
+
 def _source_rows(orders):
-    customers = {c.name: c.address for c in Customer.query.filter(
-        Customer.name.in_({o.customer for o in orders})).all()}
+    customers = _delivery_customer_references(orders)
     origins = {}
     for name in {o.warehouse for o in orders}:
         warehouse = resolve_warehouse_text(name)
@@ -78,7 +102,7 @@ def _source_rows(orders):
         number, project = _shipment_terms(o)
         rows.append(dict(source_id=o.id, number=o.order_no, customer=o.customer or '',
                          contract_no=number, project_name=project,
-                         destination=customers.get(o.customer) or '', warehouse=o.warehouse or '',
+                         **customers.get(o.id, {'destination': '', 'contact_hint': ''}), warehouse=o.warehouse or '',
                          origin=origins[o.warehouse], day=str(o.date or ''), linked=linked.get(o.id) == o.order_no))
     return rows
 

@@ -21,6 +21,7 @@
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
+from services.sales_report_analytics import sales_quantity
 from services.warehouse_identity import warehouse_id_or_legacy_text
 from services.reconciliation_reports import sales_statement_currency
 
@@ -102,8 +103,8 @@ def _sales_stock_shortage_warnings(warehouse, qty_by_material_id, exclude_sales_
         available = float(stock_map.get(material_id, 0)) - float(committed_map.get(material_id, 0))
         if qty - available > STOCK_COMPARE_EPSILON:
             warnings.append(
-                f'物料 {name} 在 {warehouse.name} 可用量 {round_to_2_decimals(available)}，'
-                f'本单占用 {round_to_2_decimals(qty)}，缺口 {round_to_2_decimals(qty - available)}。'
+                f'物料 {name} 在 {warehouse.name} 可用量 {sales_quantity(available)}，'
+                f'本单占用 {sales_quantity(qty)}，缺口 {sales_quantity(qty - available)}。'
                 '可继续，但请与仓库确认。'
             )
     return warnings
@@ -128,9 +129,9 @@ def _sales_push_shortages(warehouse, qty_by_material_id, *, order_id, dispatch=N
         if qty - available > STOCK_COMPARE_EPSILON:
             shortages.append((
                 name,
-                round_to_2_decimals(qty),
-                round_to_2_decimals(available),
-                round_to_2_decimals(qty - available),
+                sales_quantity(qty),
+                sales_quantity(available),
+                sales_quantity(qty - available),
             ))
     return shortages
 
@@ -167,21 +168,21 @@ def _sales_shortage_rows(order, cache):
     earlier_lines = defaultdict(float)
     rows = []
     for item in sorted(order.items, key=lambda line: line.id):
-        remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+        remaining = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
         if remaining <= 0:
             continue
         material_id = item.material_id
         order_material = order.id, material_id
-        available = max(0, round_to_2_decimals(dispatch.get(order_material, 0) - earlier_lines[material_id]))
+        available = max(0, sales_quantity(dispatch.get(order_material, 0) - earlier_lines[material_id]))
         earlier_lines[material_id] += remaining
         if remaining > available:
-            physical = round_to_2_decimals(stock.get(material_id, 0))
+            physical = sales_quantity(stock.get(material_id, 0))
             rows.append({
                 'order': order, 'item': item, 'remaining': remaining, 'stock': physical,
                 'available': available,
                 'is_cumulative_shortage': physical >= remaining,
-                'cumulative_demand': round_to_2_decimals(ahead.get(order_material, 0) + earlier_lines[material_id]),
-                'shortage_qty': round_to_2_decimals(remaining - available),
+                'cumulative_demand': sales_quantity(ahead.get(order_material, 0) + earlier_lines[material_id]),
+                'shortage_qty': sales_quantity(remaining - available),
             })
     return rows
 
@@ -386,6 +387,8 @@ def register_sales_routes(app):
                 known_material = material_cache[material_code]
                 from services.device_quantities import check_device_quantity
                 try:
+                    if quantity != sales_quantity(quantity):
+                        raise ValueError('销售订单数量最多保留四位小数')
                     check_device_quantity(known_material, row[col_map['quantity']])
                 except ValueError as error:
                     skip += 1
@@ -706,12 +709,12 @@ def register_sales_routes(app):
             except (TypeError, ValueError):
                 continue
             quantity = parse_float_value(row.get('quantity'), 0)
-            if quantity != round_to_2_decimals(quantity):
+            if quantity != sales_quantity(quantity):
                 db.session.rollback()
-                return jsonify(status='error', msg='销售出库数量最多两位小数，请核对'), 400
+                return jsonify(status='error', msg='销售下推数量最多保留四位小数'), 400
             submitted_quantities.append((item_id, row.get('quantity')))
             if quantity > 0:
-                selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
+                selected_qty_by_item_id[item_id] = sales_quantity(selected_qty_by_item_id.get(item_id, 0) + quantity)
         if not selected_qty_by_item_id:
             return jsonify({'status': 'error', 'msg': '请选择大于 0 的下推数量'}), 400
 
@@ -760,7 +763,7 @@ def register_sales_routes(app):
             order.warehouse = warehouse.name
             order.warehouse_id = warehouse.id
             quantity = selected_qty_by_item_id[item.id]
-            remaining = (item.quantity or 0) - (item.shipped_quantity or 0)
+            remaining = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
             if quantity - remaining > STOCK_COMPARE_EPSILON:
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 的下推数量不能超过未发货数量'}), 400
@@ -790,7 +793,7 @@ def register_sales_routes(app):
         push_by_order = {}
         for item, order, quantity in conversions:
             quantities = push_by_order.setdefault(order.id, {})
-            quantities[item.material_id] = round_to_2_decimals(quantities.get(item.material_id, 0) + quantity)
+            quantities[item.material_id] = sales_quantity(quantities.get(item.material_id, 0) + quantity)
         _, dispatch, _ = sales_dispatch_snapshot(warehouse)
         push_shortages = [
             shortage for order_id, quantities in push_by_order.items()
@@ -968,7 +971,7 @@ def register_sales_routes(app):
             # 不渲染 flash，提示通道是 JSON -> showToast）。
             qty_by_material_id = {}
             for item_row in order.items:
-                qty_by_material_id[item_row.material_id] = round_to_2_decimals(
+                qty_by_material_id[item_row.material_id] = sales_quantity(
                     qty_by_material_id.get(item_row.material_id, 0) + float(item_row.quantity or 0))
             shortage_warnings = _sales_stock_shortage_warnings(warehouse, qty_by_material_id)
             db.session.flush()
@@ -1035,20 +1038,20 @@ def register_sales_routes(app):
             for out_item in (draft.items or ()):
                 sid = out_item.source_sales_order_item_id
                 if sid in pending_draft_qty_by_item:
-                    pending_draft_qty_by_item[sid] = round_to_2_decimals(
+                    pending_draft_qty_by_item[sid] = sales_quantity(
                         pending_draft_qty_by_item[sid] + float(out_item.quantity or 0)
                     )
                 elif not sid and draft.source_sales_order_id == order.id:
                     cands = items_by_material.get(out_item.material_id, [])
                     if len(cands) == 1:
-                        pending_draft_qty_by_item[cands[0]] = round_to_2_decimals(
+                        pending_draft_qty_by_item[cands[0]] = sales_quantity(
                             pending_draft_qty_by_item[cands[0]] + float(out_item.quantity or 0)
                         )
         creatable_qty_by_item = {}
         for item in order.items:
-            unshipped = max(0.0, round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0)))
+            unshipped = max(0.0, sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0)))
             occupied = pending_draft_qty_by_item.get(item.id, 0.0)
-            creatable = round_to_2_decimals(max(0.0, unshipped - occupied))
+            creatable = sales_quantity(max(0.0, unshipped - occupied))
             creatable_qty_by_item[item.id] = 0.0 if creatable <= STOCK_COMPARE_EPSILON else creatable
         # 追溯关联销售退货入库单，汇总已退货与净实发数量
         ret_conds = [InOrder.source_sales_order_id == order.id]
@@ -1075,13 +1078,13 @@ def register_sales_routes(app):
                     if len(cands) == 1:
                         sid = cands[0]
                 if sid in returned_qty_by_item:
-                    returned_qty_by_item[sid] = round_to_2_decimals(returned_qty_by_item[sid] + qty)
-                total_returned_qty = round_to_2_decimals(total_returned_qty + qty)
-        total_shipped_qty = round_to_2_decimals(sum(float(item.shipped_quantity or 0) for item in order.items))
+                    returned_qty_by_item[sid] = sales_quantity(returned_qty_by_item[sid] + qty)
+                total_returned_qty = sales_quantity(total_returned_qty + qty)
+        total_shipped_qty = sales_quantity(sum(float(item.shipped_quantity or 0) for item in order.items))
         sales_return_summary = {
             'shipped_qty': total_shipped_qty,
             'returned_qty': total_returned_qty,
-            'net_shipped_qty': round_to_2_decimals(max(0.0, total_shipped_qty - total_returned_qty)),
+            'net_shipped_qty': sales_quantity(max(0.0, total_shipped_qty - total_returned_qty)),
         }
         related_after_sale_orders = AfterSaleOutOrder.query.filter(
             AfterSaleOutOrder.source_sales_order_id == order.id,
@@ -1118,7 +1121,7 @@ def register_sales_routes(app):
                         and not pending_sales_outbound_orders):
                     receipt_qty = sum(max(0, item.quantity or 0) for item in receipt.items
                                       if item.material_id == line.material_id)
-                    quantity = round_to_2_decimals(min(receipt_qty, creatable_qty_by_item[line.id]))
+                    quantity = sales_quantity(min(receipt_qty, creatable_qty_by_item[line.id]))
                     shortages = _sales_push_shortages(warehouse, {line.material_id: quantity}, order_id=order.id)
                     if shortages:
                         quantity = max(0, min(quantity, shortages[0][2]))
@@ -1419,7 +1422,7 @@ def register_sales_routes(app):
             # exclude 自身仅作防御（未来放开已确认订单编辑时口径自动正确）。
             qty_by_material_id = {}
             for item_row in order.items:
-                qty_by_material_id[item_row.material_id] = round_to_2_decimals(
+                qty_by_material_id[item_row.material_id] = sales_quantity(
                     qty_by_material_id.get(item_row.material_id, 0) + float(item_row.quantity or 0))
             shortage_warnings = _sales_stock_shortage_warnings(
                 warehouse, qty_by_material_id, exclude_sales_order_id=order.id)
@@ -1514,23 +1517,23 @@ def register_sales_routes(app):
                         db.session.rollback()
                         return jsonify(status='error', msg=f'明细 {item_id}：{error}'), 400
                     quantity = parse_float_value(row.get('quantity'), 0)
-                    if quantity != round_to_2_decimals(quantity):
+                    if quantity != sales_quantity(quantity):
                         db.session.rollback()
-                        return jsonify(status='error', msg='销售出库数量最多两位小数，请核对'), 400
+                        return jsonify(status='error', msg='销售下推数量最多保留四位小数'), 400
                     if quantity > STOCK_COMPARE_EPSILON:
-                        selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
+                        selected_qty_by_item_id[item_id] = sales_quantity(selected_qty_by_item_id.get(item_id, 0) + quantity)
             # STOCK-TRUTH-P16：下推硬校验（作业指令必须拦）——可用量（排除本单
             # 自身占用）不足时 400，不让工人到库位才发现没货。
             push_qty_by_material = {}
             for item in order.items:
                 if selected_qty_by_item_id is None:
-                    qty = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+                    qty = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
                 else:
                     qty = selected_qty_by_item_id.get(item.id)
                     if qty is None:
                         continue
                 if qty and qty > STOCK_COMPARE_EPSILON:
-                    push_qty_by_material[item.material_id] = round_to_2_decimals(
+                    push_qty_by_material[item.material_id] = sales_quantity(
                         push_qty_by_material.get(item.material_id, 0) + qty)
             push_shortages = _sales_push_shortages(warehouse, push_qty_by_material, order_id=order.id)
             if push_shortages:
@@ -1540,9 +1543,6 @@ def register_sales_routes(app):
                     f'物料 {_sname} 在 {warehouse.name} 可用量 {_savail}，'
                     f'本次下推 {_spush}，缺口 {_sgap}，请先补货或调整数量')}), 400
             outbound, result = build_sales_outbound_draft(order, selected_qty_by_item_id)
-            if result == 'precision':
-                db.session.rollback()
-                return jsonify(status='error', msg='未发数量超过两位小数，请核对后按行选单'), 400
             if result == 'invalid_selection':
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '请至少选择一条大于 0 的未发货明细'}), 400
@@ -1650,9 +1650,9 @@ def register_sales_routes(app):
                 # 语义为尽力而为，不因单张缺口整批失败）。
                 batch_qty_by_material = {}
                 for item in order.items:
-                    qty = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+                    qty = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
                     if qty and qty > STOCK_COMPARE_EPSILON:
-                        batch_qty_by_material[item.material_id] = round_to_2_decimals(
+                        batch_qty_by_material[item.material_id] = sales_quantity(
                             batch_qty_by_material.get(item.material_id, 0) + qty)
                 batch_shortages = _sales_push_shortages(warehouse, batch_qty_by_material, order_id=order.id)
                 if batch_shortages:
@@ -1661,10 +1661,6 @@ def register_sales_routes(app):
                     db.session.rollback()
                     continue
                 outbound, result = build_sales_outbound_draft(order)
-                if result == 'precision':
-                    skipped.append(f'{order.order_no}(未发数量超过两位小数，请核对后按行选单)')
-                    db.session.rollback()
-                    continue
                 if result == 'completed':
                     skipped.append(f'{order.order_no}(已全部发货)')
                     db.session.rollback()
@@ -2658,7 +2654,7 @@ def register_sales_routes(app):
                     item.material.unit.name if item.material and item.material.unit else '',
                     item.quantity or 0,
                     shipped,
-                    round_to_2_decimals((item.quantity or 0) - shipped),
+                    sales_quantity((item.quantity or 0) - shipped),
                     (item.price or 0) if show_price else '',
                     (item.amount or 0) if show_price else '',
                     item.remark or order.remark or '',

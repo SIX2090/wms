@@ -7,6 +7,7 @@
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
 <link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
+<style>.push-item-qty { min-width: 130px; }</style>
 {% endblock %}
 
 {% block content %}
@@ -236,14 +237,14 @@
                             <td>{{ item.material_name or (item.material.name if item.material else '-') }}</td>
                             <td>{{ item.spec or (item.material.spec if item.material else '-') }}</td>
                             <td>{{ item.unit.name if item.unit else (item.material.unit.name if item.material and item.material.unit else '-') }}</td>
-                            <td class="text-end">{{ "%.2f"|format(item.material.stock or 0) if item.material else '-' }}</td>
+                            <td class="text-end">{{ (item.material.stock or 0)|quantity(2) if item.material else '-' }}</td>
                             <td>{{ (item.quantity)|quantity }}</td>
-                            <td class="text-end" data-ordered-quantity="{{ '%.2f'|format(exec.get('ordered_quantity', 0)) }}">{{ "%.2f"|format(exec.get('ordered_quantity', 0)) }}</td>
-                            <td class="text-end" data-received-quantity="{{ '%.2f'|format(exec.get('received_quantity', 0)) }}">{{ "%.2f"|format(exec.get('received_quantity', 0)) }}</td>
-                            <td class="text-end" data-remaining-to-order="{{ '%.2f'|format(remaining_to_order) }}">{{ "%.2f"|format(remaining_to_order) }}</td>
+                            <td class="text-end" data-ordered-quantity="{{ (exec.get('ordered_quantity', 0))|quantity(2) }}">{{ (exec.get('ordered_quantity', 0))|quantity(2) }}</td>
+                            <td class="text-end" data-received-quantity="{{ (exec.get('received_quantity', 0))|quantity(2) }}">{{ (exec.get('received_quantity', 0))|quantity(2) }}</td>
+                            <td class="text-end" data-remaining-to-order="{{ (remaining_to_order)|quantity(2) }}">{{ (remaining_to_order)|quantity(2) }}</td>
                             {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                             <td>
-                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ '%.2f'|format(remaining_to_order) }}" step="0.01" value="{{ '%.2f'|format(remaining_to_order) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
+                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remaining_to_order)|quantity(2) }}" step="0.0001" value="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
                             </td>
                             {% endif %}
                             <td data-execution-status="{{ exec.get('status', 'pending') }}">
@@ -415,7 +416,7 @@ function updatePushSelectionSummary() {
     });
     const summary = document.getElementById('pushSelectionSummary');
     if (summary) {
-        summary.textContent = '已选 ' + checkedRows.length + ' 行，本次下推 ' + qty.toFixed(2);
+        summary.textContent = '已选 ' + checkedRows.length + ' 行，本次下推 ' + Number(qty.toFixed(4));
     }
     const selectAll = document.getElementById('selectAllPushItems');
     if (selectAll) {

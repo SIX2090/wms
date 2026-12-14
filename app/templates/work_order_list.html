@@ -4,13 +4,21 @@
 {% block title %}生产工单{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_manage_wo %} wms-read-only-actionbar{% endif %}{% endblock %}
 
+{% block extra_css %}
+{{ super() }}
+<style>
+#productionOrders th, #productionOrders td:first-child a, #productionOrders .text-end { white-space: nowrap; }
+#productionOrders .work-product { min-width: 210px; overflow-wrap: anywhere; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="container-fluid py-3">
   <div class="page-header mb-3">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
         <h2 class="mb-1"><i class="bi bi-gear-wide-connected"></i> 生产工单管理</h2>
-        <div class="text-muted small">管理生产制令下达、BOM 用料冻结、领退料齐套与完工入库进度；库存变仍经由「工单领料」与「产品入库」人工确认过账。</div>
+        <div class="text-muted small">管理生产制令下达、BOM 用料冻结、领退料齐套与完工入库进度；库存变动仍经由「工单领料」与「产品入库」人工确认过账。</div>
       </div>
       <div class="d-flex gap-2 flex-wrap wms-entry-toolbar">
         {% if can_manage_wo %}
@@ -23,12 +31,12 @@
     </div>
   </div>
 
-  <div class="row g-2 mb-3">
-    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">工单总数</span><strong class="fs-5">{{ summary.total }}</strong></div></div>
-    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">草稿待下达</span><strong class="fs-5 text-secondary">{{ summary.draft }}</strong></div></div>
-    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">在产工单</span><strong class="fs-5 text-primary">{{ summary.active }}</strong></div></div>
-    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">已完工 / 结案</span><strong class="fs-5 text-success">{{ summary.completed }}</strong></div></div>
-    <div class="col-6 col-md-3 col-xl-2"><div class="card card-body py-2"><span class="text-muted small">逾期未完</span><strong class="fs-5 text-danger">{{ summary.overdue }}</strong></div></div>
+  <div class="row row-cols-2 row-cols-md-5 g-2 mb-3">
+    <div class="col"><div class="card card-body py-2"><span class="text-muted small">工单总数</span><strong class="fs-5">{{ summary.total }}</strong></div></div>
+    <div class="col"><div class="card card-body py-2"><span class="text-muted small">草稿待下达</span><strong class="fs-5 text-secondary">{{ summary.draft }}</strong></div></div>
+    <div class="col"><div class="card card-body py-2"><span class="text-muted small">在产工单</span><strong class="fs-5 text-primary">{{ summary.active }}</strong></div></div>
+    <div class="col"><div class="card card-body py-2"><span class="text-muted small">已完工 / 结案</span><strong class="fs-5 text-success">{{ summary.completed }}</strong></div></div>
+    <div class="col"><div class="card card-body py-2"><span class="text-muted small">逾期未完</span><strong class="fs-5 text-danger">{{ summary.overdue }}</strong></div></div>
   </div>
 
   <div class="card mb-3">
@@ -79,7 +87,7 @@
 
   <div class="card">
     <div class="table-responsive">
-      <table class="table table-hover table-sm align-middle mb-0">
+      <table id="productionOrders" class="table table-hover table-sm align-middle mb-0" data-disable-auto-resize="true">
         <thead>
           <tr>
             <th>工单号</th>
@@ -111,7 +119,7 @@
               <div><a href="{{ url_for('work_order_detail', id=wo.parent_work_order.id) }}" class="text-muted d-inline-block text-nowrap" target="_blank" rel="noopener">母:{{ wo.parent_work_order.work_order_no }}</a></div>
               {% endif %}
             </td>
-            <td>
+            <td class="work-product">
               <div class="fw-semibold">{{ wo.material.code if wo.material else '-' }}</div>
               <div class="small text-muted">{{ wo.material.name if wo.material else '' }}{% if wo.material and wo.material.spec %} · {{ wo.material.spec }}{% endif %}</div>
             </td>

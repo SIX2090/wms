@@ -60,7 +60,7 @@
                         </a>
                     </li>
                     <li>
-                        <a class="dropdown-item" href="{{ url_for('print_batch_labels') }}" target="_blank" rel="noopener">
+                        <a class="dropdown-item" id="materialBatchLabelLink" href="{{ url_for('print_batch_labels') }}" target="_blank" rel="noopener">
                             <i class="bi bi-printer me-2"></i>批量打印标签页
                         </a>
                     </li>
@@ -203,6 +203,7 @@
                     <i class="bi bi-trash"></i> 删除
                 </button>
             </div>
+            <span id="mergeSelectionHint" class="small text-muted" role="status" hidden>合并时请选择 1 项再搜索保留物料，或选择 2 项核对方向。</span>
             <button type="button" class="btn btn-link btn-sm material-clear-selection-btn" id="materialClearSelectionBtn" data-material-action="clearMaterialSelection">
                 取消选择
             </button>
@@ -553,8 +554,6 @@
         <div class="modal-header"><h5 class="modal-title" id="materialMergeTitle">人工合并物料档案</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
         <div class="modal-body">
             <p class="alert alert-warning">合并会改写历史单据的物料指向、累加库存，并删除被合并档案。旧编码保留为别名。仅 admin 账号可执行，须验证 admin 密码。请先做好备份，由人工确认是否同一种物料。</p>
-            <label for="materialMergePassword" class="form-label">admin 账号密码（每次合并重新输入）</label>
-            <input type="password" id="materialMergePassword" class="form-control mb-3" autocomplete="off" maxlength="1024">
             <div class="d-flex justify-content-between align-items-center gap-2 mb-3"><strong id="mergeDirection"></strong><div class="d-flex align-items-center gap-2"><button type="button" class="btn btn-outline-primary btn-sm" id="mergeTogglePickerBtn" hidden>更换保留物料</button><button type="button" class="btn btn-outline-secondary btn-sm" id="mergeSwapBtn" disabled>交换保留方向</button></div></div>
             <div id="mergePickerSection">
                 <label class="form-label" for="mergeSearch">选择保留物料：按编码、名称、规格或品牌搜索（包含停用档案）</label>
@@ -563,10 +562,13 @@
                 <div class="d-flex align-items-center gap-2 mb-3"><button type="button" id="mergePrevBtn" class="btn btn-sm btn-outline-secondary" disabled>上一页</button><span id="mergePageInfo" class="small text-muted"></span><button type="button" id="mergeNextBtn" class="btn btn-sm btn-outline-secondary" disabled>下一页</button></div>
             </div>
             <div id="mergeError" class="alert alert-danger" role="alert" hidden></div>
+            <button type="button" id="mergeRetryBtn" class="btn btn-outline-primary btn-sm mb-2" hidden>重新预览当前两项</button>
             <div id="mergePreview" hidden>
                 <h6>核对档案与影响</h6><div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr><th>字段</th><th>被合并（档案删除）</th><th>保留（库存及引用转入）</th></tr></thead><tbody id="mergeComparison"></tbody></table></div>
                 <p id="mergeDifferences" class="text-warning"></p><p id="mergeImpact"></p>
                 <p class="small text-muted">保留方的名称、规格、品牌和启停状态保持原值；差异仅作提示，是否同一物料由你判断。</p>
+                <label for="materialMergePassword" class="form-label">admin 账号密码（每次合并重新输入）</label>
+                <input type="password" id="materialMergePassword" class="form-control mb-3" autocomplete="off" maxlength="1024">
                 <label class="form-check"><input class="form-check-input" type="checkbox" id="mergeHumanConfirmed"><span class="form-check-label">我已核对两份档案，人工确认是同一种物料，并确认当前合并方向及历史单据、库存影响。</span></label>
             </div>
         </div>
@@ -1038,6 +1040,10 @@
     flex-wrap: wrap;
     gap: 6px;
 }
+.material-selection-bar .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
 .material-selection-divider {
     display: inline-block;
     width: 1px;
@@ -1275,15 +1281,28 @@
 .cb-detail-hidden {
     display: none !important;
 }
-@media (max-width: 992px) {
+@media screen and (min-width: 769px) and (max-width: 1440px) {
+    .material-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .material-category-panel { display: flex; align-items: center; }
+    .material-category-header { flex: none; gap: 12px; border: 0; }
+    .material-category-panel .material-category-tree {
+        display: flex; flex-wrap: wrap; padding: 4px; max-height: 80px;
+    }
+    .material-list-panel #materialTable tbody td:is([data-column-key="code"], [data-column-key="name"], [data-column-key="brand"],
+        [data-column-key="spec"], [data-column-key="storage_location"]) {
+        max-width: 110px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    #materialTable .material-actions-cell { padding-inline: 4px; }
+}
+@media (max-width: 768px) {
     .material-layout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     .material-category-tree {
         max-height: 260px;
     }
-}
-@media (max-width: 768px) {
     .material-header-actions > .dropdown,
     .material-header-actions > .position-relative {
         width: 100%;

@@ -19,6 +19,9 @@
                 field(line, key).value = note[key];
                 field(line, key).readOnly = key !== 'destination';
             }
+            if (note.contact_hint) {
+                line.querySelector('[data-contact-hint]').textContent = '客户档案参考 · ' + note.contact_hint;
+            }
             if (!form.elements.origin.value) form.elements.origin.value = note.origin;
         }
         rows.append(line);

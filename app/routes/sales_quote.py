@@ -1,4 +1,5 @@
 """Quotations are commercial records; only a converted order can be shipped."""
+from services.sales_report_analytics import sales_quantity
 import hashlib
 import hmac
 import json
@@ -132,6 +133,8 @@ def register_sales_quote_routes(app):
             quote.currency, quote.notes = payload.currency, payload.notes.strip()
             from services.device_quantities import check_device_quantity
             for line in payload.items:
+                if line.quantity != sales_quantity(line.quantity):
+                    raise ValueError('报价数量最多保留四位小数')
                 check_device_quantity(materials[line.code.strip()], line.quantity)
             quote.items = [dict(material_id=materials[line.code.strip()].id, code=line.code.strip(),
                                 name=materials[line.code.strip()].name, quantity=line.quantity, price=line.price,

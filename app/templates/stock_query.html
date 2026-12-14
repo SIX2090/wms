@@ -135,7 +135,7 @@
                         <td>{{ material.category.name if material.category else '-' }}</td>
                         <td>{{ material.unit.name if material.unit else '-' }}</td>
                         <td>{{ material.supplier.name if material.supplier else '-' }}</td>
-                        <td class="{% if is_low %}text-danger fw-bold{% elif is_danger %}text-warning fw-bold{% endif %}">{{ "%.2f"|format(wh_stock) }}</td>
+                        <td class="{% if is_low %}text-danger fw-bold{% elif is_danger %}text-warning fw-bold{% endif %}">{{ wh_stock|quantity(2) }}</td>
                         {% if location_management_enabled %}
                         <td>
                             {% set locations = location_map.get(material.id, []) %}

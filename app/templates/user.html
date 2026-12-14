@@ -31,8 +31,8 @@
                     <option value="purchase" {% if filters.role == 'purchase' %}selected{% endif %}>采购</option>
                     <option value="sales" {% if filters.role == 'sales' %}selected{% endif %}>销售</option>
                     <option value="production" {% if filters.role == 'production' %}selected{% endif %}>生产</option>
-                    <option value="finance" {% if filters.role == 'finance' %}selected{% endif %}>财务</option>
-                    <option value="user" {% if filters.role == 'user' %}selected{% endif %}>普通用户</option>
+                    <option value="finance" {% if filters.role == 'finance' %}selected{% endif %}>财务（只读）</option>
+                    <option value="user" {% if filters.role == 'user' %}selected{% endif %}>普通用户（历史角色）</option>
                 </select>
             </div>
             <div class="col-md-2">
@@ -59,7 +59,7 @@
         <table class="table table-bordered table-hover" id="userTable">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll"></th>
+                    <th width="50"><input type="checkbox" id="checkAll" {% if not users|selectattr("status", "in", ["disabled", "inactive"])|rejectattr("id", "equalto", current_user.id)|list %}disabled{% endif %}></th>
                     {{ sort_th('ID', 'id', sort_by, sort_order) }}
                     {{ sort_th('用户名', 'username', sort_by, sort_order) }}
                     {{ sort_th('角色', 'role', sort_by, sort_order) }}
@@ -87,11 +87,11 @@
                         {% elif user.role == 'production' %}
                         <span class="badge bg-warning text-dark">生产</span>
                         {% elif user.role == 'finance' %}
-                        <span class="badge bg-secondary">财务</span>
+                        <span class="badge bg-secondary">财务（只读）</span>
                         {% elif user.role == 'viewer' %}
                         <span class="badge bg-secondary">只读查看员</span>
                         {% else %}
-                        <span class="badge bg-info text-dark">普通用户</span>
+                        <span class="badge bg-info text-dark">普通用户（历史角色）</span>
                         {% endif %}
                     </td>
                     <td>

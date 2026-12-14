@@ -91,7 +91,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         const li = document.createElement('li');
                         li.textContent = item.material_code + ' ' + item.material_name +
                             '：需 ' + Number(item.required_qty).toFixed(2) +
-                            '，可用 ' + Number(item.available_stock).toFixed(2) +
+                            '，可用 ' + Number(item.available_stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) +
                             '，缺 ' + Number(item.shortage_qty).toFixed(2) + (item.unit || '');
                         ul.appendChild(li);
                     });

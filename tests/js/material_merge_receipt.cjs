@@ -104,6 +104,19 @@ vm.runInNewContext(fs.readFileSync(script,'utf8'),{document,WMS,bootstrap:{Modal
     assert.equal(calls[0].payload.preview_token,mode==='late-preview'?'SIGNED-NEW-RECEIPT':'SIGNED-QA-RECEIPT');
     assert.equal(calls[0].payload.target_code,mode==='late-preview'?'QA-T2':'QA-T');
     assert.equal(document.getElementById('mergeHumanConfirmed').checked,false);
+    if (mode === 'retry') {
+      const retry = document.getElementById('mergeRetryBtn');
+      assert.equal(retry.hidden, false);
+      assert.equal(button.disabled, true);
+      assert.equal(document.getElementById('mergePreview').hidden, false);
+      retry.events.click();
+      await new Promise(setImmediate);
+      assert.equal(retry.hidden, true);
+      assert.equal(document.getElementById('mergePreview').hidden, false);
+      assert.equal(checkbox.checked, false);
+      assert.equal(button.disabled, true);
+      assert.equal(calls.length, 1);
+    }
   }
   process.stdout.write(JSON.stringify({mode,passed:true,actual_merges:0,network_requests:0}));
 })().catch(error=>{process.stderr.write(error.stack);process.exitCode=1;});

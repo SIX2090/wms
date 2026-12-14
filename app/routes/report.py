@@ -327,6 +327,8 @@ def register_report_routes(app):
     def report_view(report_type):
         from app import (_get_report_definition, get_active_warehouses, get_default_warehouse,
                          get_warehouse_query_options, price_dimension_enabled)
+        if report_type == 'stock_ledger':
+            report_type = 'ledger'
         if report_type == 'summary' and request.args.get('summary_view') != 'daily':
             report_type = 'material_movement'
         definition = _get_report_definition(report_type, request.args.get('business_type'))

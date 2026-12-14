@@ -1,4 +1,5 @@
 """Sales fulfillment queries and changes against the original document lines."""
+from services.sales_report_analytics import sales_quantity
 from collections import defaultdict
 from decimal import Decimal
 
@@ -136,7 +137,7 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         related = by_line[line_id]
         if any(row.material_id != line.material_id for row in related):
             raise ValueError(f'明细 #{line_id} 的原出库物料不一致，请先核对')
-        shipped = round_to_2_decimals(sum(row.quantity for row in related if row.out_order.status == 'completed'))
+        shipped = sales_quantity(sum(row.quantity for row in related if row.out_order.status == 'completed'))
         if abs(shipped - (line.shipped_quantity or 0)) > STOCK_COMPARE_EPSILON:
             raise ValueError(f'明细 #{line_id} 的实发量与原出库不一致，请先核对')
         if shipped - quantity > STOCK_COMPARE_EPSILON:
@@ -145,7 +146,7 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         for row in related:
             if row.out_order.status == 'pending':
                 drafts[row.out_order.order_no] += row.quantity
-        held = round_to_2_decimals(sum(drafts.values()))
+        held = sales_quantity(sum(drafts.values()))
         if drafts and (change_price or shipped + held - quantity > STOCK_COMPARE_EPSILON):
             documents = '、'.join(f'{number}（{qty:g}）' for number, qty in sorted(drafts.items()))
             raise ValueError(f'明细 #{line_id} 的出库草稿占用 {held:g}，请先处理 {documents}')
@@ -165,7 +166,7 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         if price is not None and shipped:
             future = SalesOrderItem(
                 sales_order=order, material_id=line.material_id,
-                quantity=round_to_2_decimals(quantity - shipped), shipped_quantity=0, price=price,
+                quantity=sales_quantity(quantity - shipped), shipped_quantity=0, price=price,
                 tax_rate=line.tax_rate, batch_no=line.batch_no, serial_no=line.serial_no,
                 remark=line.remark, contract_id=line.contract_id, contract_no=line.contract_no,
                 project_name=line.project_name,
@@ -223,7 +224,7 @@ def sales_dispatch_snapshot(warehouse, *, stock=None):
         own_held = held.get((order_id, material_id), 0)
         ahead[order_id, material_id] = reserved[material_id] - own_held
         remaining_stock = max(0, stock.get(material_id, 0) - reserved[material_id])
-        available[order_id, material_id] = round_to_2_decimals(
+        available[order_id, material_id] = sales_quantity(
             min(max(0, stock.get(material_id, 0)), own_held + remaining_stock))
         reserved[material_id] += max(0, quantity - own_held)
     return stock, available, ahead
@@ -244,12 +245,12 @@ def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=N
         _, dispatch, _ = sales_dispatch_snapshot(warehouse, stock=stock)
     result = {}
     for material_id in material_ids:
-        physical = round_to_2_decimals(stock.get(material_id, 0))
+        physical = sales_quantity(stock.get(material_id, 0))
         available = (dispatch[(order.id, material_id)] if active and (order.id, material_id) in dispatch
-                     else round_to_2_decimals(physical - committed.get(material_id, 0)))
+                     else sales_quantity(physical - committed.get(material_id, 0)))
         result[material_id] = {
             'physical': physical,
-            'other_committed': max(0, round_to_2_decimals(physical - available)),
+            'other_committed': max(0, sales_quantity(physical - available)),
             'available': available,
         }
     return result
@@ -343,9 +344,9 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
             continue
         if material.casefold() not in item_text.casefold():
             continue
-        amounts = {key: round_to_2_decimals(totals[line.id][key])
+        amounts = {key: (round_to_2_decimals if key.endswith('_amount') else sales_quantity)(totals[line.id][key])
                    for key in ('shipped', 'held', 'returned', 'replacement', 'shipped_amount', 'returned_amount')}
-        pending = max(0, round_to_2_decimals(line.quantity - amounts['shipped']))
+        pending = max(0, sales_quantity(line.quantity - amounts['shipped']))
         closed = order.shipment_status == 'closed'
         currency = sales_statement_currency(order.currency)
         review = [] if currency else ['币别待核']
@@ -373,7 +374,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
             'currency': currency, 'ordered': line.quantity,
             'ordered_amount': float(line.tax_included_amount if line.tax_included_amount is not None else (line.amount or 0)),
             **amounts,
-            'net': round_to_2_decimals(amounts['shipped'] - amounts['returned']),
+            'net': sales_quantity(amounts['shipped'] - amounts['returned']),
             'pending': 0 if closed else pending, 'closed_balance': pending if closed else 0,
             'review': '；'.join(review), 'references': references[line.id],
         })

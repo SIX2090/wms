@@ -20,10 +20,18 @@
       <label class="col-md-3">有效期至<input class="form-control" name="valid_until" type="date" value="{{ quote.valid_until if quote else '' }}" required></label>
       <label class="col-md-3">币别<input class="form-control" name="currency" maxlength="3" pattern="[A-Z]{3}" value="{{ quote.currency if quote else 'CNY' }}" required></label>
     </div>
-    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>物料编码</th><th>数量</th><th>含税单价</th><th>税率 %</th><th></th></tr></thead><tbody data-quote-lines></tbody></table></div>
+    <style>
+      [data-quote-picker] .material-dropdown-item { cursor: pointer; padding: .35rem; border-bottom: 1px solid #e5e7eb; }
+      [data-quote-picker] .material-dropdown-item:is(:hover,.active) { background: #e6f4ff; }
+    </style>
+    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>物料编码</th><th>数量</th><th>含税单价</th><th>税率 %</th><th>操作</th></tr></thead><tbody data-quote-lines></tbody></table></div>
     <template id="sales-quote-row"><tr>
-      <td><input class="form-control" name="code" maxlength="50" aria-label="物料编码" required></td>
-      <td><input class="form-control" type="number" name="quantity" min="0.0001" step="any" aria-label="数量" required></td>
+      <td style="min-width: 14rem">
+        <input class="form-control" name="code" maxlength="50" aria-label="物料编码" placeholder="编码或名称，输入后选择" autocomplete="off" required>
+        <div class="dropdown-menu position-static w-100 p-2" style="max-height: 14rem; overflow-y: auto" data-quote-picker></div>
+        <small class="text-muted" data-quote-material></small>
+      </td>
+      <td><input class="form-control" type="number" name="quantity" min="0.0001" step="0.0001" aria-label="数量" required></td>
       <td><input class="form-control" type="number" name="price" min="0" step="any" aria-label="含税单价" required></td>
       <td><input class="form-control" type="number" name="tax_rate" min="0" max="100" step="any" value="13" aria-label="税率百分比" required></td>
       <td><button class="btn btn-outline-secondary btn-sm" type="button" data-remove-line>移除</button></td>
@@ -57,6 +65,7 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if can_edit %}<script defer src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>{% endif %}
   <script defer src="{{ url_for('static', filename='js/pages/sales-quote.js') }}?v={{ static_asset_version('js/pages/sales-quote.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
 </div>
 {% endblock %}

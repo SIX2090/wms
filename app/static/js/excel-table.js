@@ -127,7 +127,7 @@ class ExcelTable {
         const input = document.createElement('input');
         input.type = isTextField ? 'text' : 'number';
         if (field === 'box_no') input.maxLength = 100;
-        input.step = isTextField ? undefined : '0.01';
+        input.step = isTextField ? undefined : (cell.dataset.salesSource ? '0.0001' : '0.01');
         input.className = 'excel-edit-input';
         // 文本字段应使用原始文本内容，而非去除货币符号后的数值
         input.value = initialValue !== null ? initialValue : (isTextField ? cell.textContent.trim() : value);
@@ -274,7 +274,8 @@ class ExcelTable {
                     // 文本字段直接显示原值，数字字段按货币/数值格式化
                     const displayValue = isTextField
                         ? newValue
-                        : (field === 'price' ? '¥' + newValue.toFixed(2) : newValue.toFixed(2));
+                        : (field === 'price' ? '¥' + newValue.toFixed(2)
+                            : cell.dataset.salesSource ? String(Number(newValue.toFixed(4))) : newValue.toFixed(2));
                     cell.textContent = displayValue;
                     cell.classList.remove('cell-editing');
                     this.isEditing = false;
@@ -356,11 +357,13 @@ class ExcelTable {
         const tbody = this.table.querySelector('tbody');
         const rows = tbody.querySelectorAll('tr[data-id]');
         let totalQty = 0;
+        let hasSalesSource = false;
         let totalAmount = 0;
 
         rows.forEach(row => {
             const qtyCell = row.querySelector('[data-field="quantity"]');
             const priceCell = row.querySelector('[data-field="price"]');
+            if (qtyCell && qtyCell.dataset.salesSource) hasSalesSource = true;
             if (qtyCell && priceCell) {
                 const qty = parseFloat(qtyCell.dataset.value || 0);
                 const price = parseFloat(priceCell.dataset.value || 0);
@@ -380,7 +383,8 @@ class ExcelTable {
             const amountTotal = hasDataTotal
                 ? (tfoot.querySelector('[data-total="amount"]') || tfoot.querySelector('td:nth-last-child(2)'))
                 : tfoot.querySelector('td:nth-last-child(2)');
-            if (qtyTotal) qtyTotal.textContent = totalQty.toFixed(2);
+            if (qtyTotal) qtyTotal.textContent = hasSalesSource
+                ? String(Number(totalQty.toFixed(4))) : totalQty.toFixed(2);
             if (amountTotal) amountTotal.textContent = '¥' + totalAmount.toFixed(2);
         }
         if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {

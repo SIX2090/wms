@@ -55,6 +55,10 @@ def register_transfer_routes(app):
             selectinload(TransferOrder.items).joinedload(TransferOrderItem.material)
         )
         query = _apply_status_date_filters(query, TransferOrder, status_filter, date_start, date_end)
+        warehouse = (request.args.get('warehouse') or '').strip()
+        if warehouse:
+            query = query.filter(db.or_(TransferOrder.from_warehouse == warehouse,
+                                        TransferOrder.to_warehouse == warehouse))
         if search:
             search_like = f'%{search}%'
             status_from_search = _status_from_search_keyword(search, ('pending', 'completed'))
@@ -79,6 +83,7 @@ def register_transfer_routes(app):
         transfers = pagination.items
         warehouses = get_active_warehouses()
         filters = {
+            'warehouse': warehouse,
             'status': status_filter,
             'search': search,
             'date_start': date_start.strftime('%Y-%m-%d') if date_start else '',
@@ -905,6 +910,10 @@ def register_transfer_routes(app):
             selectinload(TransferOrder.items).joinedload(TransferOrderItem.unit),
         )
         query = _apply_status_date_filters(query, TransferOrder, status_filter, date_start, date_end)
+        warehouse = (request.args.get('warehouse') or '').strip()
+        if warehouse:
+            query = query.filter(db.or_(TransferOrder.from_warehouse == warehouse,
+                                        TransferOrder.to_warehouse == warehouse))
         if search:
             search_like = f'%{search}%'
             status_from_search = _status_from_search_keyword(search, ('pending', 'completed'))

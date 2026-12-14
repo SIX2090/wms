@@ -131,7 +131,7 @@
                     if (syncMaterialFields) syncMaterialFields(row, material);
                     var stock = row.querySelector('.material-stock');
                     var system = row.querySelector('.system-stock');
-                    var displayStock = system && !Number.isFinite(parseFloat(material.stock)) ? '' : Number(material.stock || 0).toFixed(2);
+                    var displayStock = system && !Number.isFinite(parseFloat(material.stock)) ? '' : Number(material.stock || 0).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4});
                     if (stock) stock.value = displayStock;
                     if (row.dataset && row.dataset.systemStockFrozen !== 'true') {
                         if (system) system.value = displayStock;

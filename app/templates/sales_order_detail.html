@@ -263,8 +263,8 @@
             <td class="text-end">{{ (item.quantity)|quantity }}</td>
             {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
             {% set _ship_qty = (item.shipped_quantity or 0) %}
-            <td class="text-end" data-shipped-quantity="{{ '%.2f'|format(_ship_qty) }}" data-returned-quantity="{{ '%.2f'|format(_ret_qty) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ '%.2f'|format(_ret_qty) }} / 净 {{ '%.2f'|format([0, _ship_qty - _ret_qty]|max) }}</div>{% endif %}</td>
-            <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) }}</td>
+            <td class="text-end" data-shipped-quantity="{{ _ship_qty|quantity(2) }}" data-returned-quantity="{{ _ret_qty|quantity(2) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ (_ret_qty)|quantity }} / 净 {{ ([0, _ship_qty - _ret_qty]|max)|quantity }}</div>{% endif %}</td>
+            <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) }}</td>
             {% if price_dimension_enabled %}
             <td class="text-end">{{ '%.2f'|format(item.price or 0) }}</td>
             <td class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0)|int }}%</td>
@@ -279,10 +279,10 @@
             <td>{{ project or '-' }}{% if cid and cid != order.contract_id %} <a href="{{ url_for('project_bom_page', id=cid) }}">工程 BOM</a>{% endif %}</td>
             <td>{{ item.remark or '' }}</td>
             {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
-            {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(2) %}
-            {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(2) %}
-            {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(2) %}
-            <td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" data-unshipped="{{ _row_unshipped }}" data-draft-occupied="{{ _row_draft_occ }}" data-creatable="{{ _row_creatable }}" type="number" min="0" max="{{ _row_creatable }}" step="0.01" placeholder="未选"{% if receipt_handoff and receipt_handoff.item_id == item.id and receipt_handoff.quantity > 0 %} value="{{ receipt_handoff.quantity }}"{% endif %}>{% if _row_draft_occ > 0 %}<div class="text-warning" style="font-size:11px;">草稿占 {{ _row_draft_occ }}，可新建 {{ _row_creatable }}</div>{% endif %}</td>
+            {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) %}
+            {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(4) %}
+            {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(4) %}
+            <td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" data-unshipped="{{ _row_unshipped }}" data-draft-occupied="{{ _row_draft_occ }}" data-creatable="{{ _row_creatable }}" type="number" min="0" max="{{ _row_creatable }}" step="0.0001" placeholder="未选"{% if receipt_handoff and receipt_handoff.item_id == item.id and receipt_handoff.quantity > 0 %} value="{{ receipt_handoff.quantity }}"{% endif %}>{% if _row_draft_occ > 0 %}<div class="text-warning" style="font-size:11px;">草稿占 {{ _row_draft_occ }}，可新建 {{ _row_creatable }}</div>{% endif %}</td>
             {% endif %}
           </tr>
           {% endfor %}
@@ -323,7 +323,7 @@
             <td>{{ outbound.date or '-' }}</td>
             <td>{{ outbound.warehouse or '-' }}</td>
             <td><span class="badge {% if outbound.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if outbound.status == 'completed' else '待处理' }}</span></td>
-            <td class="text-end">{{ outbound.items|sum(attribute='quantity')|round(2) }}</td>
+            <td class="text-end">{{ outbound.items|sum(attribute='quantity')|round(4) }}</td>
             {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(outbound.total_amount or 0) }}</td>{% endif %}
             <td>{{ outbound.remark or '-' }}</td>
           </tr>
@@ -339,7 +339,7 @@
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <strong>关联销售退货入库单</strong>
       <span class="text-muted small">
-        共 {{ (related_sales_return_orders|length) if related_sales_return_orders is defined else 0 }} 张{% if sales_return_summary is defined %} · 已发 <strong>{{ '%.2f'|format(sales_return_summary.shipped_qty) }}</strong> · 退货 <strong class="text-danger">{{ '%.2f'|format(sales_return_summary.returned_qty) }}</strong> · 净实发 <strong class="text-success">{{ '%.2f'|format(sales_return_summary.net_shipped_qty) }}</strong>{% endif %}
+        共 {{ (related_sales_return_orders|length) if related_sales_return_orders is defined else 0 }} 张{% if sales_return_summary is defined %} · 已发 <strong>{{ sales_return_summary.shipped_qty|quantity(2) }}</strong> · 退货 <strong class="text-danger">{{ sales_return_summary.returned_qty|quantity(2) }}</strong> · 净实发 <strong class="text-success">{{ sales_return_summary.net_shipped_qty|quantity(2) }}</strong>{% endif %}
       </span>
     </div>
     <div class="table-responsive">
@@ -352,7 +352,7 @@
             <td>{{ ret_in.date or '-' }}</td>
             <td>{{ ret_in.warehouse or '-' }}</td>
             <td><span class="badge {% if ret_in.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if ret_in.status == 'completed' else '待处理' }}</span></td>
-            <td class="text-end">{{ (ret_in.items|sum(attribute='quantity') if ret_in.items else 0)|round(2) }}</td>
+            <td class="text-end">{{ (ret_in.items|sum(attribute='quantity') if ret_in.items else 0)|round(4) }}</td>
             {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(ret_in.total_amount or 0) }}</td>{% endif %}
             <td>{{ ret_in.remark or '-' }}</td>
           </tr>

@@ -34,6 +34,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 function submitAdd() {
     const form = document.getElementById('addForm');
+    if (!form.reportValidity()) return;
     const formData = new FormData(form);
 
     WMS.api.postRaw('/warehouse/add', formData)
@@ -66,6 +67,7 @@ function editWarehouse(id) {
 function submitEdit() {
     if (isWmsMasterEditPending()) return;
     const form = document.getElementById('editForm');
+    if (!form.reportValidity()) return;
     const formData = new FormData(form);
     const id = formData.get('id');
 

@@ -55,6 +55,15 @@ def test_normal_requisition_single_button():
     assert button.get_text(strip=True) == '保存'
     assert button['data-wms-save-complete-label'] == '保存'
     assert '保存并新增' not in rendered
+    # 连续录入需要后端提供新增地址，保存仍在同一条完成链上。
+    continuous=Template(permission + header).render(
+        is_other_out=False, is_sale_order=False, is_purchase_return=False,
+        current_user=SimpleNamespace(role='warehouse'), production_draft_only=False,
+        return_add_url='/out_order/add',
+    )
+    actions = BeautifulSoup(continuous, 'html.parser')
+    assert len(actions.select('button[data-wms-save-complete]')) == 1
+    assert actions.select_one('button[data-wms-save-new]')['onclick'] == 'submitForm(true, true)'
 
 
 @pytest.mark.parametrize('scenario', [

@@ -19,7 +19,7 @@
                 <i class="bi bi-upload"></i> 导入
             </button>
             {% endif %}
-            <a href="/transfer/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
+            <a href="/transfer/export?warehouse={{ filters.warehouse|urlencode }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-file-earmark-excel"></i> 导出
             </a>
             {% if can_delete %}
@@ -57,7 +57,16 @@
                 <label class="form-label small text-muted mb-1">结束日期</label>
                 <input type="date" name="date_end" class="form-control form-control-sm" value="{{ filters.date_end }}">
             </div>
-            <div class="col-md-4">
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="transferWarehouse">调出或调入仓库</label>
+                <select id="transferWarehouse" name="warehouse" class="form-select form-select-sm">
+                    <option value="">全部仓库</option>
+                    {% for warehouse in warehouses %}
+                    <option value="{{ warehouse.name }}" {% if filters.warehouse == warehouse.name %}selected{% endif %}>{{ warehouse.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
                 <label class="form-label small text-muted mb-1">关键词</label>
                 <input type="text" name="search" class="form-control form-control-sm" placeholder="单号/仓库/物料/草稿/已完成" value="{{ filters.search }}" data-ks="material" data-ks-put="code" data-ks-submit="1">
             </div>
@@ -137,7 +146,7 @@
         </table>
         </div><!-- end table-responsive-wrapper -->
         {% if pagination is defined %}
-        {{ list_macros.pager(pagination, 'transfer_list', base_kwargs={'sort': sort_by, 'order': sort_order, 'per_page': per_page, 'status': filters.status, 'search': filters.search, 'date_start': filters.date_start, 'date_end': filters.date_end, 'embedded': request.args.get('embedded')}) }}
+        {{ list_macros.pager(pagination, 'transfer_list', base_kwargs={'sort': sort_by, 'order': sort_order, 'per_page': per_page, 'status': filters.status, 'warehouse': filters.warehouse, 'search': filters.search, 'date_start': filters.date_start, 'date_end': filters.date_end, 'embedded': request.args.get('embedded')}) }}
         {% endif %}
     </div>
 </div>

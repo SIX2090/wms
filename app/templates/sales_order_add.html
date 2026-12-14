@@ -239,7 +239,7 @@
         if (!material || material.whole_device || String(unitName(material)).trim() === '台') return raw;
         return window.WMSMoney.round(raw);
     }
-    var formatStock = function(value) { var stock = parseFloat(value); return Number.isFinite(stock) ? stock.toFixed(2) : '0.00'; };
+    var formatStock = function(value) { var stock = parseFloat(value); return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00'; };
 
     var activeDropdown = null;
     var activeIndex = -1;
@@ -396,7 +396,7 @@
             '<td data-column-key="material_name"><input class="form-control name" readonly></td>' +
             '<td data-column-key="spec"><input class="form-control spec" readonly></td>' +
             '<td data-column-key="unit"><input class="form-control unit" readonly></td>' +
-            '<td data-column-key="quantity" class="num-col"><input class="form-control qty" type="number" min="0.01" step="0.01"></td>' +
+            '<td data-column-key="quantity" class="num-col"><input class="form-control qty" type="number" min="0.0001" step="0.0001"></td>' +
             '<td data-column-key="price" class="num-col"><input class="form-control price" type="number" min="0" step="0.01"></td>' +
             '<td data-column-key="tax_rate" class="num-col"><input class="form-control tax-rate" type="number" min="0" max="1" step="0.01"></td>' +
             '<td data-column-key="untaxed" class="amount-col untaxed"></td>' +

@@ -157,7 +157,7 @@
                     <span><i class="bi bi-building"></i> {{ (order.customer or '-') if order.business_type in ['销售出库', '其他出库', '采购退货出库'] else (order.department.name if order.department else (order.customer or '-')) }}</span>
                     <span><i class="bi bi-tag"></i> {{ order.business_type or '领料单' }}</span>
                     <span><i class="bi bi-person"></i> {{ order.operator.username if order.operator else '-' }}</span>
-                    {% if order.picker %}<span><i class="bi bi-person-check"></i> 领料人：{{ order.picker }}</span>{% endif %}
+                    {% if order.picker %}<span><i class="bi bi-person-check"></i> {{ '经办人' if order.business_type == '销售出库' else '领料人' }}：{{ order.picker }}</span>{% endif %}
                     {% if confirm_info %}
                     <span class="badge bg-{{ confirm_info.badge }}">
                         {{ confirm_info.label }}{% if confirm_info.category == 'wechat_confirmed' and confirm_info.confirmed_by %}（{{ confirm_info.confirmed_by }} {{ confirm_info.confirmed_at }}）{% elif confirm_info.category == 'direct_fallback' and confirm_info.fallback_reason %}（原因：{{ confirm_info.fallback_reason }}）{% elif confirm_info.category == 'reverted' and confirm_info.confirmed_by %}（原确认人：{{ confirm_info.confirmed_by }}）{% endif %}
@@ -270,12 +270,18 @@
         </div>
     </div>
 
+    {% macro delivery_hint() -%}
+        {% if delivery_reference and (delivery_reference.contact_hint or delivery_reference.destination) %}
+        <div class="small text-muted py-1 text-break">客户档案参考 · {{ delivery_reference.contact_hint or '未登记联系人' }} · {{ delivery_reference.destination or '未登记地址' }}。实际收货地址请在发货信息中核对。</div>
+        {% endif %}
+    {%- endmacro %}
     <!-- 单据信息 -->
     <div class="order-info-card">
         <div class="card-header-custom">
             <i class="bi bi-info-circle"></i> 单据信息
         </div>
         <div class="card-body-custom">
+            {{ delivery_hint() }}
             <div class="info-grid">
                 <div class="info-item">
                     <span class="info-label">单据编号</span>
@@ -432,13 +438,17 @@
                         </td>{% endif %}
                         <td data-column-key="material_code" class="fw-medium">{{ item.material.code }}</td>
                         {% if show_brand %}<td data-column-key="brand">{{ item.material.brand or '-' }}</td>{% endif %}
-                        <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}</td>
+                        <td data-column-key="material_name">{{ item.equipment_name or item.material.name }}
+                            {% if order.business_type == '销售出库' and item.source_sales_order_item and item.source_sales_order_item.sales_order %}
+                            <a class="d-block small" target="_blank" rel="noopener" href="{{ url_for('sales_order_detail', id=item.source_sales_order_item.sales_order_id) }}">{{ item.source_sales_order_item.sales_order.order_no }} · 行 {{ item.source_sales_order_item_id }}</a>
+                            {% endif %}
+                        </td>
                         <td data-column-key="spec">{{ item.equipment_spec or item.material.spec or '-' }}</td>
                         <td data-column-key="contract_no">{{ line_terms(item, order)[1] or '待核对' }}</td>
                         <td data-column-key="project_name">{{ line_terms(item, order)[2] or '待核对' }}</td>
                         <td data-column-key="unit" class="text-center">{{ item.material.unit.name if item.material.unit else '-' }}</td>
-                        <td data-column-key="stock" class="text-end">{{ "%.2f"|format(warehouse_stock.get(item.material_id, 0)) if warehouse_stock is not none else '-' }}</td>
-                        <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
+                        <td data-column-key="stock" class="text-end">{{ warehouse_stock.get(item.material_id, 0)|quantity(2) if warehouse_stock is not none else '-' }}</td>
+                        <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity"{% if order.business_type == '销售出库' and (item.source_sales_order_item_id or order.source_sales_order_id) %} data-sales-source="1"{% endif %} data-value="{{ item.quantity }}">{{ item.quantity|quantity(2) }}</td>
                         <td data-column-key="price" class="text-end{% if editable_lines and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-field="price"{% if not hide_sale_detail_price %} data-value="{{ item.price }}"{% endif %}>{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.price) }}{% endif %}</td>
                         <td data-column-key="amount" class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}">{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.amount) }}{% endif %}</td>
                         {% if editable_lines %}
@@ -476,7 +486,7 @@
                         <td data-column-key="project_name"></td>
                         <td data-column-key="unit"></td>
                         <td data-column-key="stock"></td>
-                        <td data-column-key="quantity" data-total="quantity" class="text-end" data-quantity-value aria-live="polite">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
+                        <td data-column-key="quantity" data-total="quantity" class="text-end" data-quantity-value aria-live="polite">{{ order.items|sum(attribute='quantity', start=0)|quantity(2) }}</td>
                         <td data-column-key="price" class="{% if not price_dimension_enabled %}d-none{% endif %}"></td>
                         <td data-column-key="amount" data-total="amount" class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}">{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}{% endif %}</td>
                         <td data-column-key="remark"></td>
@@ -622,6 +632,7 @@ MAT003,20,10.00"></textarea>
                             <input class="form-control" name="date" type="date" value="{{ order.date.strftime('%Y-%m-%d') if order.date else '' }}" max="{{ today }}" required>
                         </div>
                         <div class="col-md-6">
+                            {% if linked_sales_outbound %}{{ delivery_hint() }}{% endif %}
                             {% set customer_required = order.business_type == '销售出库' and not linked_sales_outbound and not push_source %}
                             <label class="form-label fw-medium"{% if order.business_type in ('其他出库', '销售出库') %} for="editOutboundCustomer"{% endif %}>{{ '客户/领用单位' if order.business_type == '其他出库' else ('客户名称' if order.business_type == '销售出库' else ('退货供应商' if order.business_type == '采购退货出库' else '领料部门')) }}{% if customer_required %} <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
                             {% if order.business_type == '采购退货出库' %}
@@ -658,7 +669,7 @@ MAT003,20,10.00"></textarea>
                         </div>
                         {% endif %}
                         <div class="col-md-6">
-                            <label class="form-label fw-medium">{{ '退货人' if order.business_type == '采购退货出库' else '领料人' }}</label>
+                            <label class="form-label fw-medium">{{ '退货人' if order.business_type == '采购退货出库' else ('经办人' if order.business_type == '销售出库' else '领料人') }}</label>
                             <input type="text" class="form-control" name="picker" maxlength="50" value="{{ order.picker or '' }}">
                         </div>
                         {% if order.business_type != '销售出库' %}
@@ -743,7 +754,7 @@ var _showToast = window.showToast || (window.parent && window.parent.showToast) 
 
 function formatStock(value) {
     var stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toFixed(2) : '0.00';
+    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
 }
 
 function getMaterialUnit(material) {

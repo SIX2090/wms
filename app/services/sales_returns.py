@@ -1,4 +1,5 @@
 """Resolve sales returns against completed shipment lines and their contracts."""
+from services.sales_report_analytics import sales_quantity
 from collections import defaultdict
 from itertools import islice
 from math import isfinite
@@ -8,7 +9,7 @@ from sqlalchemy.orm import aliased, joinedload
 from db import db
 from models import Customer, DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem
 from services.device_quantities import check_device_quantity
-from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_money_product
+from utils import STOCK_COMPARE_EPSILON, round_money_product
 
 
 RETURN_KIND = 'sales_return'
@@ -360,10 +361,10 @@ def check_shipment_return(order, *, posting=False):
         if item.price != unit_price or item.amount != round_money_product(item.quantity, unit_price):
             return False, '退货单价和金额必须与原出库明细一致'
         requested[row.id] = requested.get(row.id, 0) + item.quantity
-        remaining = normalize_stock_quantity((row.quantity or 0) - (already_returned.get(row.id) or 0))
+        remaining = sales_quantity((row.quantity or 0) - (already_returned.get(row.id) or 0))
         if (not isfinite(item.quantity) or item.quantity <= 0
-                or abs(item.quantity - normalize_stock_quantity(item.quantity)) > STOCK_COMPARE_EPSILON
-                or normalize_stock_quantity(requested[row.id]) > remaining):
+                or abs(item.quantity - sales_quantity(item.quantity)) > STOCK_COMPARE_EPSILON
+                or sales_quantity(requested[row.id]) > remaining):
             if row.box_no:
                 return False, f'销售单 {shipment.order_no} 箱号 {row.box_no} 已退或被草稿占用，请核对原退货单'
             return False, f'原出库明细可退数量为 {remaining:g}，请核对退货数量'

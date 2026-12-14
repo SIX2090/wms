@@ -30,7 +30,7 @@
 .tab { height:32px; min-width:68px; border:1px solid #d9d9d9; border-bottom:0; background:#fff; display:flex; align-items:center; justify-content:center; padding:0 16px; font-size:13px; color:#334155; }
 .tab.active { color:#2563eb; font-weight:600; }
 .opening-grid-wrap { margin:0 16px; border:1px solid #d9d9d9; overflow:auto; background:#fff; max-height:calc(100vh - 310px); min-height:410px; }
-.opening-grid { width:100%; border-collapse:collapse; table-layout:fixed; margin:0; }
+.opening-grid { width:100%; min-width:1220px; border-collapse:collapse; table-layout:fixed; margin:0; }
 .opening-grid th { background:#fafafa; color:#111827; font-weight:500; text-align:center; height:34px; border:1px solid #e5e7eb; font-size:12px; white-space:nowrap; }
 .opening-grid td { height:30px; border:1px solid #e5e7eb; padding:0 4px; font-size:12px; vertical-align:middle; background:#fff; }
 .opening-grid tbody tr:nth-child(even) td { background:#fcfcfd; }
@@ -182,7 +182,7 @@
         </div>
 
         <div id="detailView" class="opening-grid-wrap">
-            <table class="opening-grid" id="openingGrid"{% if editing_doc %} data-detail-sort{% endif %}>
+            <table class="opening-grid" id="openingGrid" data-disable-auto-resize="true"{% if editing_doc %} data-detail-sort{% endif %}>
                 <thead>
                     <tr>
                         <th style="width:38px;" class="text-center" data-column-key="select"><input type="checkbox" id="openingCheckAll" title="全选 / 取消全选" aria-label="全选明细行"></th>

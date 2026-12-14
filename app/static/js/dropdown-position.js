@@ -14,7 +14,8 @@
         const limit = settings.maxHeight || 280;
         const below = Math.max(0, window.innerHeight - rect.bottom - gap - margin);
         const above = Math.max(0, rect.top - gap - margin);
-        const upward = below < limit && above > below;
+        // When several choices fit below, keep the column headings visible.
+        const upward = below < Math.min(limit, 112) && above > below;
         const preferredWidth = settings.minWidth || preferredWidths.get(menu) ||
             parseFloat(window.getComputedStyle(menu).minWidth) || menu.offsetWidth || rect.width;
         preferredWidths.set(menu, preferredWidth);

@@ -4,6 +4,14 @@
 {% block title %}轻 MRP（LRP）物料需求计划工作台{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_run_mrp %} wms-read-only-actionbar{% endif %}{% endblock %}
 
+{% block extra_css %}
+{{ super() }}
+<style>
+#mrpHistory th, #mrpHistory td:first-child, #mrpHistory td:last-child { white-space: nowrap; }
+.btn-check[name="mrpScope"]:checked + .btn { background: var(--bs-primary); color: white; font-weight: 600; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="container-fluid py-3">
   <div class="page-header mb-3">
@@ -137,7 +145,7 @@
                 <td>{{ wo.planned_quantity|quantity }} / {{ (wo.completed_quantity or 0)|quantity }}</td>
                 <td>{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }}</td>
                 <td>{{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}</td>
-                <td>{{ wo.status }}</td>
+                <td>{{ work_order_status_label(wo.status) }}</td>
               </tr>
               {% else %}
               <tr><td colspan="7" class="text-center text-muted py-3">暂无未结案生产工单</td></tr>
@@ -184,7 +192,7 @@
   <div class="card">
     <div class="card-header"><strong><i class="bi bi-clock-history"></i> 历史算料批次</strong></div>
     <div class="table-responsive">
-      <table class="table table-hover table-sm align-middle mb-0">
+      <table id="mrpHistory" class="table table-hover table-sm align-middle mb-0" data-disable-auto-resize="true">
         <thead class="table-light">
           <tr>
             <th>算料批号</th>

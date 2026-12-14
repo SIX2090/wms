@@ -1395,17 +1395,21 @@ body.wms-doc-entry .embedded-content {
     letter-spacing: 0;
 }
 
-body.cb-form-actionbar .wms-entry-header.page-header > div:last-child:not(.wms-entry-secondary-actions),
-body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new]),
+body.cb-form-actionbar .wms-entry-header.page-header > div:last-child:not(.wms-entry-secondary-actions):not(:has([data-wms-back])),
+body.cb-form-actionbar .wms-entry-secondary-actions > :not([data-wms-back], [data-wms-save-new], [data-wms-select-order], [data-wms-save-note]),
 body.cb-form-actionbar .wms-entry-header.doc-header button[data-wms-save],
 body.cb-form-actionbar .wms-entry-header.doc-header button[data-wms-save-complete],
-body.cb-form-actionbar .wms-entry-header.adjust-header button[data-wms-save],
+body.cb-form-actionbar .wms-entry-header.adjust-header button[data-wms-save] {
+    display: none !important;
+}
+
+body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-select-order],
 body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-back],
 body.embedded-page.cb-form-actionbar .wms-entry-secondary-actions > [data-wms-save-new],
 body.embedded-page .wms-entry-header [data-wms-back],
 body.embedded-page .page-header [data-wms-back],
 body.embedded-page .order-header [data-wms-back] {
-    display: none !important;
+    display: inline-flex;
 }
 
 body.cb-form-actionbar .wms-entry-header.page-header {
@@ -1431,7 +1435,7 @@ body.cb-form-actionbar .wms-entry-header.page-header {
     padding: 3px 8px !important;
     font-size: 12px !important;
     background-color: #fff !important;
-    box-shadow: none !important;
+    box-shadow: none;
 }
 
 .wms-entry-form .form-select,
@@ -3269,7 +3273,7 @@ body.cb-form-actionbar .wms-entry-header.page-header {
 /* BUG-2026-07-28-007 兜底：直接访问业务页（非嵌入/非 Tab）时不显示全局 cb-actionbar。
    app.js 守卫是主修复；这里再加 CSS 兜底，防御 JS 未执行或被注入工具栏的场景。
    嵌入模式（body.embedded-page / window.self!==window.top / ?embedded=1）下不隐藏。 */
-body:not(.embedded-page) #cbGlobalActionBar { display: none !important; }
+body:not(.embedded-page) #cbGlobalActionBar,
 body:not(.embedded-page) .cb-actionbar-toolbar { display: none !important; }
 
 html[data-batch-management="off"] [data-column-key="batch_no"],
@@ -3407,4 +3411,69 @@ body.mobile-app-page .ai-assistant-button {
         position: static;
         padding-right: 12px;
     }
+}
+
+/* Keep the grid and summary in document flow on short desktop screens. */
+html:has(body.embedded-page) { scroll-padding-bottom: 56px; }
+body.embedded-page .modal-dialog { margin-block: .5rem; }
+body.embedded-page .modal-content { max-height: calc(100dvh - 1rem); }
+body.embedded-page .modal-body { min-height: 0; overflow: auto; }
+body.embedded-page .quantity-summary { position: static !important; }
+body.embedded-page .wms-entry-grid-wrapper { scroll-padding-block: 44px 10px; }
+@media screen and (min-width: 768px) and (max-height: 850px) {
+    body.embedded-page :is(.embedded-content, .wms-entry-shell > .card-body) { padding: 6px 8px; }
+    body.embedded-page :is(.page-header, .cb-actionbar, .wms-entry-toolbar) {
+        margin-block: 0 6px;
+        padding-block: 4px;
+        min-height: 36px;
+    }
+    body.embedded-page #addForm .row :is(.mb-2, .mb-3),
+    body.embedded-page .wms-entry-form :is(.mb-2, .mb-3),
+    body.embedded-page.wms-report-view :is(.mb-2, .mb-3) { margin-bottom: 6px !important; }
+    body.embedded-page :is(.wms-entry-form, #filterForm) .form-label { margin-bottom: 2px; }
+    body.embedded-page .wms-entry-form textarea[rows="2"] { min-height: 32px; height: 32px; }
+    body.wms-report-view :is(#filterPanel, #summaryCards, #reportTableSection) :is(.card-body, .card-header) {
+        padding: 6px 10px;
+    }
+    body.wms-report-view :is(#filterForm, #summaryCards) { --bs-gutter-y: 6px; --bs-gutter-x: 10px; }
+    body.wms-report-view #filterForm :is(.form-control,.form-select) { min-height: 32px; padding-block: 4px; }
+}
+@media screen and (min-width: 768px) {
+    body.wms-report-view #summaryCards > div { flex: 1 1 150px; }
+}
+@media screen and (min-width: 768px) {
+    :is(#inOrderTable, #outOrderTable, #purchaseOrderTable, #purchaseRequestTable) tr > :last-child:not([colspan]) {
+        position: sticky;
+        right: 0;
+        background-color: var(--bs-body-bg, white);
+        box-shadow: -1px 0 #dee2e6;
+        z-index: 1;
+    }
+    #warehouseTable :is(th,td):last-child { min-width: 126px; white-space: nowrap; }
+}
+@media screen and (min-width: 768px) and (max-height: 850px) {
+    body.wms-report-view #filterPanel > .card-header { display: none; }
+    body.wms-report-view .page-header h2 { display: inline-block; }
+    body.wms-report-view .page-header details:not([open]) { display: inline-block; margin-left: 8px; }
+    body.wms-report-view .page-header summary { cursor: pointer; }
+    body.embedded-page #addForm .row > .col-md-12:has(textarea[name=remark]) { flex: 1 1 25%; }
+    body.embedded-page .other-order-doc { padding: 0; }
+    body.embedded-page .other-order-toolbar { gap: 4px; padding: 4px; }
+}
+@media screen and (min-width: 768px) and (max-height: 560px) {
+    body.embedded-page :is(.wms-entry-form, #addForm) .row { --bs-gutter-x: 10px; row-gap: 0; }
+    body.embedded-page :is(.wms-entry-form, #addForm) .row > div > .mb-2:has(> .form-label) {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+    body.embedded-page :is(.wms-entry-form, #addForm) .row .form-label { flex: none; max-width: 6em; }
+    body.embedded-page :is(.wms-entry-form, #addForm) .row .form-label ~ div { min-width: 0; flex: 1; }
+    body.embedded-page :is(.wms-entry-form, #addForm) .row .form-label ~ :is(input,select,textarea) { min-width: 0; }
+    body.embedded-page :is(.wms-entry-form, #addForm) .row .form-label ~ .dropdown-menu { flex: none; }
+    body.embedded-page :is(.wms-entry-header, .other-order-toolbar, .wms-entry-toolbar) { margin-bottom: 2px; padding-block: 2px; }
+    body.embedded-page .wms-entry-toolbar .btn { padding-inline: 6px; }
+    body.embedded-page #addForm textarea[name=remark] { height: 32px; min-height: 32px; }
+    body.embedded-page .other-order-toolbar .toolbar-left { display: contents; }
+    body.embedded-page .other-order-toolbar { justify-content: flex-start; }
 }

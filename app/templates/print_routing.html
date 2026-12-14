@@ -51,7 +51,7 @@
                         <label class="form-label small text-muted mb-1">工作站令牌（复制到打印代理配置）</label>
                         <div class="input-group input-group-sm">
                             {% if ws.auth_token and ws.auth_token.startswith('sha256:') %}
-                            <input type="text" class="form-control font-monospace" id="token-{{ ws.id }}" value="（已安全存储，不可回显；需要新令牌请点「重置令牌」并立即复制）" readonly>
+                            <input type="text" class="form-control font-monospace" id="token-{{ ws.id }}" value="（已安全存储，不可回显。{% if runtime_external_paused %}队列恢复后可重置令牌。{% else %}需要新令牌请点「重置令牌」并立即复制。{% endif %}）" readonly>
                             {% else %}
                             <input type="text" class="form-control font-monospace" id="token-{{ ws.id }}" value="{{ ws.auth_token or '（未生成）' }}" readonly>
                             <button class="btn btn-outline-secondary" type="button" onclick="copyToken({{ ws.id }})">
@@ -91,7 +91,7 @@
                                 </td>
                             </tr>
                             {% else %}
-                            <tr><td colspan="5" class="text-muted text-center small">暂无打印机（可手工新增或启动打印代理自动注册）</td></tr>
+                            <tr><td colspan="5" class="text-muted text-center small">暂无打印机（{% if runtime_external_paused %}设备队列已暂停，恢复后可添加打印机{% else %}可手工新增或启动打印代理自动注册{% endif %}）</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -106,7 +106,7 @@
             </div>
         </div>
         {% else %}
-        <div class="col-12"><div class="alert alert-secondary">还没有工作站，点击右上角「新增工作站」开始配置。</div></div>
+        <div class="col-12"><div class="alert alert-secondary">{% if runtime_external_paused %}当前设备队列已暂停，恢复后可新增工作站。{% else %}还没有工作站，点击右上角「新增工作站」开始配置。{% endif %}</div></div>
         {% endfor %}
     </div>
 

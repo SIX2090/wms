@@ -140,7 +140,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ 7 if can_manage_contract else 5 }}" class="text-center text-muted py-4">暂无合同档案{% if can_manage_contract %}，点击右上角“新增合同”开始{% endif %}</td>
+                        <td colspan="{{ 7 if can_manage_contract else 5 }}" class="text-center text-muted py-4">{% if filters.search or filters.status %}没有符合筛选条件的合同，请调整关键词或状态。{% else %}暂无合同档案{% if can_manage_contract %}，点击右上角“新增合同”开始{% endif %}{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

@@ -121,6 +121,11 @@
             <i class="bi bi-check-circle"></i> 保存
         </button>
             <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
+        {% if return_add_url %}
+        <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">
+            <i class="bi bi-plus-square"></i> 保存并新增
+        </button>
+        {% endif %}
         {% else %}
         <button type="button" class="btn btn-primary" data-wms-save-complete="out" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
             <i class="bi bi-save"></i> 保存
@@ -132,7 +137,7 @@
         {% endif %}
         {% endif %}
         {% if is_sale_order and not order_id %}
-        <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-outline-secondary">从销售订单选单</a>
+        <a data-wms-select-order href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-outline-secondary">从销售订单选单</a>
         {% endif %}
         <a data-wms-back href="{{ return_list_url or '/out_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
@@ -241,7 +246,7 @@
                 {% if not is_purchase_return %}
                 <div class="col-md-3">
                     <div class="mb-2">
-                        <label class="form-label">领料人</label>
+                        <label class="form-label" for="pickerInput">{{ '经办人' if is_sale_order else '领料人' }}</label>
                         <div class="picker-input">
                             <input type="text" id="pickerInput" name="picker" maxlength="50" placeholder="输入姓名搜索或点击选择" autocomplete="off" value="{{ (prefill.picker or '') if prefill else '' }}">
                             <button type="button" class="picker-search-btn" id="pickerSearchBtn" title="搜索员工">&#x1F50D;</button>
@@ -373,11 +378,12 @@
                 </button>
             </div>
             {% endif %}
+            <details class="text-muted small mb-2"><summary>录入快捷键与粘贴说明</summary>
             <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；输入中文时回车仅确认汉字。</div>
             {% if not is_sale_order and not is_purchase_return %}
             <div class="text-muted small mb-2">可从 Excel / WPS 复制一列物料编码，在空白编码格直接粘贴，自动逐行带出物料；数量留空，{% if not is_other_out %}可在起始数量格粘贴一整列领料数量。{% else %}请填写数量后保存。{% endif %}</div>
             {% endif %}
-            
+            </details>
             <div class="table-responsive">
                 <table id="materialTable">
                     <thead>
@@ -455,7 +461,7 @@ let activeIndex = -1;
 
 function formatStock(value) {
     const stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toFixed(2) : '0.00';
+    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
 }
 
 function findMaterialByCode(code) {
@@ -642,6 +648,10 @@ function _initOutOrderRow(row, rowIndex) {
         }
     });
     row.querySelector('.material-qty').addEventListener('blur', function() {
+        if (isSaleOrder && row.dataset.salesSourceId) {
+            calcAmount(row);
+            return;
+        }
         WMS.normalizeDecimalInput(this);
         if (this.value) {
             this.value = parseFloat(this.value).toFixed(2);
@@ -1051,7 +1061,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     for (const [index, row] of rows.entries()) {
         const code = row.querySelector('.material-code').value.trim();
         if (code) {
-            WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
+            if (!isSaleOrder || !row.dataset.salesSourceId) WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
             if (!salesQuantityOnly) WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
         }
         const qty = parseFloat(row.querySelector('.material-qty').value);
@@ -1251,6 +1261,7 @@ document.addEventListener('DOMContentLoaded', function() {
     editItems.forEach((item) => {
         const row = findEmptyRow() || addNewRow();
         row.dataset.salesSourceId = item.source_sales_order_item_id || '';
+        if (row.dataset.salesSourceId) row.querySelector('.material-qty').step = '0.0001';
         row.dataset.outOrderItemId = item.out_order_item_id || '';
         row.querySelector('.material-code').value = item.material_code;
         const matchedMaterial = findMaterialByCode(item.material_code);

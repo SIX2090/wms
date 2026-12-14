@@ -330,7 +330,7 @@ function fillRowData(row, data) {
     row.querySelector('.material-name').value = data.material_name || data.name || '';
     row.querySelector('.material-spec').value = data.spec || '';
     row.querySelector('.material-unit').value = data.unit_name || data.unit || '';
-    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(data.stock)) ? parseFloat(data.stock).toFixed(2) : '';
+    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(data.stock)) ? parseFloat(data.stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '';
     row.querySelector('.material-qty').value = data.quantity || '';
     if (row.querySelector('.material-price')) row.querySelector('.material-price').value = data.price ?? '';
     const remarkInput = row.querySelector('.material-remark');
@@ -429,7 +429,7 @@ function selectMaterial(row, code) {
     row.querySelector('.material-spec').value = material.spec || '';
     const unit = material.unit;
     row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : unit?.name || '';
-    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toFixed(2) : '0.00';
+    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
     if (row.querySelector('.material-price')?.value === '') {
         row.querySelector('.material-price').value = material.price || 0;
     }
@@ -751,7 +751,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const unit = material.unit;
             row.querySelector('.material-unit').value = typeof unit === 'string' ? unit : (unit?.name || '');
             row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock))
-                ? parseFloat(material.stock).toFixed(2) : '0.00';
+                ? parseFloat(material.stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
             if (row.querySelector('.material-price')?.value === '') {
                 row.querySelector('.material-price').value = material.price || 0;
             }

@@ -172,9 +172,10 @@ def test_pending_return_protects_shipment(engineering_case, operation):
     _post(client, f"/sales/{sale['id']}/confirm", {}, 'confirmed')
     with w.app.app_context():
         line = w.SalesOrderItem.query.one().id
+    # 2026-12-14 销售来源行允许四位，第五位须拒绝且不得生成草稿。
     too_precise = client.post('/sales/create_outbound_from_selection', json=dict(items=[
-        dict(sales_order_item_id=line, quantity=1.235)]))
-    assert too_precise.status_code == 400 and '两位' in too_precise.json['msg'], too_precise.json
+        dict(sales_order_item_id=line, quantity=1.23501)]))
+    assert too_precise.status_code == 400 and '四位' in too_precise.json['msg'], too_precise.json
     with w.app.app_context():
         assert w.OutOrder.query.count() == 0
     shipment = _post(client, '/sales/create_outbound_from_selection', dict(items=[

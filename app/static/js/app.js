@@ -2,7 +2,6 @@
 let confirmResolver = null;
 let confirmQueue = [];
 let activeConfirm = null;
-
 // Flatpickr keeps a visible field and calendar state beside its hidden form value.
 function setWmsDateInputValue(input, value) {
     if (!input) return;
@@ -14,13 +13,11 @@ function setWmsDateInputValue(input, value) {
         input.value = date;
     }
 }
-
 // Master-data editors share one record at a time, including delayed detail reads.
 function isWmsMasterEditPending() {
     var modal = document.getElementById('editModal');
     return !!(modal && modal._wmsMasterEditor && modal._wmsMasterEditor.pending);
 }
-
 function loadWmsMasterEditor(kind, id, applyRecord) {
     var modal = document.getElementById('editModal');
     var form = document.getElementById('editForm');
@@ -101,7 +98,6 @@ function loadWmsMasterEditor(kind, id, applyRecord) {
         if (modal._wmsMasterEditor === state && state.version === version) restore();
     });
 }
-
 // Toast 图标映射
 function getToastIcon(type) {
     const icons = {
@@ -113,7 +109,6 @@ function getToastIcon(type) {
     };
     return icons[type] || icons.info;
 }
-
 // Toast 通知
 function toast(message, type, duration) {
     type = type || 'info';
@@ -123,7 +118,6 @@ function toast(message, type, duration) {
         alert(message); // allow-alert: cbToastStack 容器未渲染时的终极 fallback
         return;
     }
-
     const item = document.createElement('div');
     item.className = 'cb-toast cb-toast-' + type;
     // XSS 防护：使用 DOM API 构建，message 通过 textContent 设置，避免 innerHTML 注入
@@ -291,15 +285,12 @@ window.WMS.alert = alertDialog;
 function showToast(message, type, duration) {
     toast(message, type, duration);
 }
-
 function showConfirm(message, options) {
     return confirmDialog(message, options);
 }
-
 function showPrompt(message, options) {
     return promptDialog(message, options);
 }
-
 function showAlert(message, options) {
     return alertDialog(message, options);
 }
@@ -433,6 +424,7 @@ window.WmsTabs = (function() {
     function normalizeUrl(url) {
         const parsed = new URL(url, window.location.origin);
         parsed.searchParams.delete('embedded');
+        if (parsed.pathname === '/' && parsed.searchParams.get('desktop') === '1') parsed.searchParams.delete('desktop');
         const query = parsed.searchParams.toString();
         return parsed.pathname + (query ? '?' + query : '') + (parsed.hash || '');
     }
@@ -530,6 +522,7 @@ window.WmsTabs = (function() {
         });
         const activeTab = tabs.get(key);
         activeTab.openedBefore = true;
+        activeTab.button.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
         if (returning && !tabIsDirty(activeTab)) {
             const win = activeTab.frame.contentWindow;
             const doc = activeTab.frame.contentDocument;
@@ -725,7 +718,10 @@ window.WmsTabs = (function() {
                         }
                     }
                 } catch (error) { /* 地址暂不可读时仍保存标题，并保留上次同源地址。 */ }
-                if (activeKey === key) updateActiveMenu(tab.menuUrl || tab.url);
+                if (activeKey === key) {
+                    updateActiveMenu(tab.menuUrl || tab.url);
+                    tab.button.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+                }
                 persistTabs();
             } catch (error) { /* 非同源页面保留原页签标题。 */ }
         });
@@ -1245,6 +1241,11 @@ function initCheckAll(tableId) {
     var table = document.getElementById(tableId);
     if (!table) return;
 
+    var count = table.parentElement.querySelector('[data-selection-count]');
+    if (count) table.addEventListener('change', function() {
+        var n = table.querySelectorAll('.check-item:checked:not(:disabled)').length;
+        count.textContent = n ? '已选 ' + n + ' 条，可在工具栏执行批量操作' : '';
+    });
     var checkAll = table.querySelector('#checkAll');
     var checkItems = table.querySelectorAll('.check-item');
 
@@ -2382,7 +2383,6 @@ function showDocumentSearchModal(module) {
     modal.show();
     load('', queryGeneration);
 }
-
 function createDocumentNavigationGroup(module, isListPage) {
     if (!module.navigator) return null;
     // BUG-2026-09-23-005：列表页不渲染单据导航组。
@@ -2411,7 +2411,10 @@ function createDocumentNavigationGroup(module, isListPage) {
         btn.className = 'btn btn-sm cb-doc-nav-btn';
         btn.title = item.title;
         btn.innerHTML = '<span class="cb-doc-nav-icon"><i class="bi ' + escapeHtml(item.icon) + '"></i></span><span class="cb-doc-nav-label">' + escapeHtml(item.label) + '</span>';
-        if (ownOtherNav && item.key !== 'search') {
+        if (item.key !== 'search' && document.querySelector('[data-empty-document-nav]')) {
+            btn.disabled = true;
+            btn.title = '暂无可浏览的单据';
+        } else if (ownOtherNav && item.key !== 'search') {
             var ownTarget = ownOtherNav.querySelector('[data-order-nav="' + item.key + '"]');
             if (ownTarget) {
                 var ownHref = ownTarget.tagName === 'A' ? ownTarget.getAttribute('href') : '';
@@ -2615,8 +2618,6 @@ function initDocumentEntryMode() {
         ensureTabs(wrapper);
     });
 }
-
-// 移动端表格与单据卡片适配已拆分至 static/js/mobile-table-cards.js
 
 function pageHasOwnButton(texts, selfBar) {
     var nodes = document.querySelectorAll('button, a.btn, a');
@@ -2994,16 +2995,15 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     if (!isWmsEmbeddedPage() && !document.body.classList.contains('mobile-app-page')) {
-        // 手机端使用直接页面导航，保留桌面多标签工作区。
-        // 启用多开菜单
-        if (!isMobileViewport()) enableMultiOpenMenus();
-
-        // 延迟恢复标签页
-        if (!isMobileViewport()) {
-            setTimeout(function() {
-                if (window.WmsTabs) window.WmsTabs.restore();
-            }, 100);
+        // 窄屏直接显示页面。由手机切回桌面时也要初始化一次工作区。
+        function startWorkspace() {
+            if (isMobileViewport()) return;
+            window.removeEventListener('resize', startWorkspace);
+            enableMultiOpenMenus();
+            setTimeout(function() { if (window.WmsTabs) window.WmsTabs.restore(); }, 100);
         }
+        if (isMobileViewport()) window.addEventListener('resize', startWorkspace);
+        else startWorkspace();
     }
 
     // 延迟初始化表格调整

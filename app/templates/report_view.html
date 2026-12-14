@@ -2,13 +2,14 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% block title %}{{ title }}{% endblock %}
-{% block body_class %}{{ super() }} wms-no-global-actionbar{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-report-view{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-1">
         <div>
             <h2 class="mb-1"><i class="bi bi-graph-up"></i> <span id="reportHeading">{{ title }}</span></h2>
+            <details class="small report-explanation"><summary>统计口径</summary>
             {% if report_type == 'in_detail' %}
             <div class="text-muted">按入库单日期查询，默认显示已完成单据（含销售退货入库，汇总同步提供分业务类型小计与净额）。物料、供应商和客户可输入关键词，也可选中档案精确查询。</div>
             {% elif report_type == 'purchase_in_detail' %}
@@ -50,6 +51,7 @@
             {% else %}
             <div class="text-muted">按当前筛选条件查看、导出和打印报表。</div>
             {% endif %}
+            </details>
         </div>
         <div class="flex-wrap align-items-center gap-2 wms-responsive-actions" id="reportToolbar" role="toolbar" aria-label="报表工具栏">
             <button class="btn btn-outline-primary" type="button" id="toggleFilterBtn" aria-expanded="true" aria-controls="filterPanel">
@@ -456,15 +458,19 @@
 <div id="materialMovementCount" class="small text-muted mb-2" aria-live="polite">物料数：0</div>
 {% endif %}
 {% if report_type == 'warehouse_monthly' %}
+<details class="mb-2 report-explanation"><summary>查看月报统计口径</summary>
 <div class="small text-muted mb-3">按所选完整自然月期间、单据业务日期汇总已生效库存变动，每种物料一行。本年为年初至当前月。期初结存＋期间入库－期间出库＝期末结存。数量按单位分别合计；点击物料编码联查所选期间台账。常规查询只显示本仓有期初或发生的物料，指定完整编码时可核对零记录。{% if price_dimension_enabled %}委外收货及冲回金额按物料当前参考价估值，已分别计入入库、出库金额。收货单另记加工费。{% endif %}可追溯的出入库错单更正计入原业务期间及原方向。</div>
+</details>
 <div id="monthlyReportCount" class="small text-muted mb-2" aria-live="polite">物料数：0</div>
 {% if current_user.role in ('admin', 'warehouse') %}
 <div class="small mb-3">{% if reconciliation %}<strong>{{ reconciliation.title }}</strong>（{{ reconciliation.created_at.strftime('%Y-%m-%d %H:%M') }}） {{ reconciliation.content }}{% else %}全仓账簿核对尚无巡检记录。{% endif %}</div>
 {% endif %}
 {% endif %}
 {% if report_type in ('ledger', 'material_movement', 'warehouse_monthly') %}
+<details class="mb-2 report-explanation"><summary>查看期初、结存与舍入说明</summary>
 <div class="small text-muted mb-3" id="balanceRoundingFootnote">口径说明：期初+本期入库−本期出库 与期末可能存在 ≤0.01 的舍入尾差，属显示口径，非账务错误。</div>
 <div class="small text-muted mb-3" id="openingScopeComparisonNotice">期初建账口径对照：「物料收发存」、「仓库月报」与「库存台账」三表已统一口径：所选期间内录入的期初建账及期初差额（opening）统一归入“期初”列，不重复计入本期入库/出库；可追溯的出入库与领料反提交冲销按原业务方向抵销，三者期初、本期发生与期末结存严格一致。</div>
+</details>
 {% endif %}
 {% if null_warehouse_txn_count|default(0) > 0 %}
 <div class="alert alert-warning py-2 px-3 mb-3 small" id="nullWarehouseTxnNotice" role="note">
@@ -567,7 +573,7 @@
             </table>
         </div>
     </div>
-    <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-3" id="paginationBar">
+    <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-1" id="paginationBar">
         <div class="text-muted small">
             共 <span id="pageTotal">0</span> 条，
             每页
@@ -1501,29 +1507,17 @@ document.querySelectorAll('[data-date-range]').forEach(button => {
     });
 });
 
-document.querySelectorAll('[data-purchase-view]').forEach(link => {
+document.querySelectorAll('[data-summary-view], [data-purchase-view]').forEach(link => {
     link.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
         const url = new URL(link.href, window.location.href);
         const current = buildParams();
-        ['warehouse_id', 'start_date', 'end_date', 'material_code', 'supplier', 'supplier_id',
-         'date_scope', 'status', 'order_no', 'contract_no', 'material_id'].forEach(key => {
-            if (current.has(key)) url.searchParams.set(key, current.get(key));
-        });
-        const embedded = new URLSearchParams(window.location.search).get('embedded');
-        if (embedded) url.searchParams.set('embedded', embedded);
-        window.location.assign(url.toString());
-    });
-});
-
-document.querySelectorAll('[data-summary-view]').forEach(link => {
-    link.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        const url = new URL(link.href, window.location.href);
-        const current = buildParams();
-        ['warehouse_id', 'start_date', 'end_date', 'material_code', 'date_scope'].forEach(key => {
+        const keys = ['warehouse_id', 'start_date', 'end_date', 'material_code', 'date_scope', 'hide_zero'];
+        if (/\/report\/view\/(?:purchase_order_execution|(?:supplier|material)_purchase_summary|actual_purchase_in_by_(?:supplier|material))$/.test(url.pathname)) {
+            keys.push('supplier', 'status', 'supplier_id', 'material_id', 'order_no', 'contract_no');
+        }
+        keys.forEach(key => {
             if (current.has(key)) url.searchParams.set(key, current.get(key));
         });
         const embedded = new URLSearchParams(window.location.search).get('embedded');

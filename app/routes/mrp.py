@@ -30,6 +30,7 @@ from services.mrp_engine import (
     validate_mrp_push_items,
 )
 from utils import require_role
+from services.work_order_service import work_order_status_label
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
@@ -280,6 +281,7 @@ def register_mrp_routes(app):
             runs_page=runs_page,
             sales_orders=sales_orders,
             work_orders=work_orders,
+            work_order_status_label=work_order_status_label,
             warehouses=warehouses,
             scope_labels=MRP_SCOPE_LABELS,
             status_labels=MRP_STATUS_LABELS,
@@ -926,9 +928,8 @@ def register_mrp_routes(app):
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
                 mat = mrp_it.material
-                qty = round_to_2_decimals(row['quantity'])
-                if qty <= 0:
-                    qty = round(float(row['quantity']), 4)
+                # validate_mrp_push_items 已按四位校验、合并，申请数量应与下推历史一致。
+                qty = row['quantity']
                 est_price = round_to_2_decimals(max(0.0, float(getattr(mat, 'price', 0) or 0)))
                 try:
                     est_amount = round_money_product(qty, est_price)

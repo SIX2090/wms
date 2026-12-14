@@ -4258,7 +4258,7 @@ SYSTEM_SETTING_GROUPS = [
                 'label': '采购退货必须关联订单',
                 'type': 'bool',
                 'default': '1',
-                'remark': 'P1-7 已实现（2026-09-20 全量）：开启（默认）时采购退货出库必须关联来源采购入库单——仅已完成入库单可选源、按行防超退；关闭后允许免关联创建，退货供应商必填仍生效，但无来源时无法做行级防超退。',
+                'remark': '开启（默认）时采购退货出库必须关联来源采购入库单——仅已完成入库单可选源、按行防超退；关闭后允许免关联创建，退货供应商必填仍生效，但无来源时无法做行级防超退。',
             },
             {
                 'key': 'purchase_receipt_strict_order',
@@ -4520,7 +4520,7 @@ SYSTEM_SETTING_GROUPS = [
             },
             {
                 'key': 'ai_llm_api_key',
-                'label': 'API Key',
+                'label': '模型服务密钥（API Key）',
                 'type': 'secret',
                 'default': '',
                 'config_key': 'WMS_LLM_API_KEY',
@@ -4545,80 +4545,80 @@ SYSTEM_SETTING_GROUPS = [
                 'min': 50,
                 'max': 4096,
                 'unit': 'tokens',
-                'remark': '思考型模型（带推理过程）会额外消耗 tokens，建议不低于 1500；纯输出型模型 300 即可。过低会导致回答截断为空并静默降级本地规则。',
+                'remark': '思考型模型（带推理过程）会额外消耗 tokens，建议不低于 1500；纯输出型模型 300 即可。设置过低可能导致回复不完整，系统会尝试使用本地规则回答。',
             },
         ],
     },
     {
         'key': 'ai_rollout',
-        'title': 'AI生产化与灰度',
+        'title': '智能助手使用范围',
         'icon': 'bi-shield-check',
-        'description': '控制 AI 功能总开关、灰度范围、草稿、Agent、视觉识别和本地规则降级。',
+        'description': '设置可使用智能助手的人员及任务范围。',
         'settings': [
             {
                 'key': 'ai_feature_global_enabled',
                 'label': 'AI功能总开关',
                 'type': 'bool',
                 'default': '1',
-                'remark': '关闭后 AI API 返回停用提示，不影响 WMS 主业务页面。',
+                'remark': '关闭后停用智能助手，仍可正常使用业务页面。',
             },
             {
                 'key': 'ai_feature_rollout_mode',
-                'label': 'AI灰度范围',
+                'label': '可使用智能助手的人员',
                 'type': 'select',
                 'default': 'off',
                 'options': [
                     {'value': 'off', 'label': '关闭（仅管理员）'},
-                    {'value': 'allowlist', 'label': '用户白名单灰度'},
+                    {'value': 'allowlist', 'label': '仅指定用户'},
                     {'value': 'role', 'label': '按角色与风险级别'},
-                    {'value': 'all', 'label': '按权限矩阵开放'},
+                    {'value': 'all', 'label': '按账号权限开放'},
                     # AI_TASK: AI-R17-F01 兼容旧值（normalize_mode 自动映射为上述 4 个新值）
                     {'value': 'admin_only', 'label': '（旧）仅管理员'},
                     {'value': 'read_only', 'label': '（旧）业务角色只读'},
                     {'value': 'read_draft', 'label': '（旧）业务角色只读+草稿'},
                 ],
-                'remark': 'AI-R17-F01：默认 off；allowlist 仅白名单用户可用；role 按风险级别判定；all 全部按权限矩阵。管理员始终按权限矩阵执行。',
+                'remark': '默认关闭。可按指定人员、岗位或全员开放。所有操作仍须符合账号权限。',
             },
             {
                 'key': 'ai_feature_allowed_user_ids',
                 # AI_TASK: AI-R17-F01
-                'label': 'AI灰度用户白名单',
+                'label': '指定用户编号',
                 'type': 'text',
                 'default': '',
-                'remark': 'allowlist 模式下生效；逗号分隔的用户 ID 列表（不得使用可变的显示名）；移出后立即生效不依赖重启。',
+                'remark': '仅指定人员模式使用。填写用户编号，多个编号用英文逗号隔开。移除后立即生效。',
             },
             {
                 'key': 'ai_force_fallback',
                 # AI_TASK: AI-R17-F01
-                'label': 'Provider紧急回滚(降级为人工)',
+                'label': '暂停外部智能服务，转为人工处理',
                 'type': 'bool',
                 'default': '0',
-                'remark': 'AI-R17-F01：开启后所有视觉/LLM 调用降级为本地规则+人工流程，保留已上传文件和待确认草稿证据。',
+                'remark': '开启后由系统按本地规则处理，未识别的内容转人工核对。保留已上传文件和待确认草稿。',
             },
             {
                 'key': 'ai_feature_drafts_enabled',
                 'label': '允许AI生成草稿',
                 'type': 'bool',
                 'default': '1',
-                'remark': '关闭后所有 draft 风险等级能力会被拒绝，只保留只读分析和导航。',
+                'remark': '关闭后不能让助手生成业务草稿，仍可查询和打开页面。',
             },
             {
                 'key': 'ai_feature_agents_enabled',
-                'label': '允许AI Agent任务',
+                'label': '允许智能巡检和跟进任务',
                 'type': 'bool',
                 'default': '1',
-                'remark': '关闭后仓库巡检、采购跟进等受控 Agent 不可运行。',
+                'remark': '关闭后，系统不再自动执行仓库巡检、采购跟进等任务。',
             },
             {
                 'key': 'ai_feature_vision_enabled',
-                'label': '允许视觉识别灰度',
+                'label': '允许使用图片识别',
                 'type': 'bool',
                 'default': '1',
-                'remark': '独立于模型视觉配置的灰度开关。关闭后图片识别降级为文字/手工入口。',
+                'remark': '需同时启用上方图片识别功能。关闭后请用文字或手工录入。',
             },
             {
                 'key': 'ai_degrade_local_only',
-                'label': '本地规则降级模式',
+                'label': '仅使用本地规则',
                 'type': 'bool',
                 'default': '0',
                 'remark': '开启后不调用大模型，只使用本地规则、知识库、报表和人工入口。',
@@ -4658,16 +4658,16 @@ SYSTEM_SETTING_GROUPS = [
     },
     {
         'key': 'deployment',
-        'title': '运维更新',
+        'title': '程序更新',
         'icon': 'bi-cloud-download',
-        'description': '控制 WMS 启动时是否自动从 GitHub 拉取代码。',
+        'description': '选择系统启动时是否自动获取新版本。',
         'settings': [
             {
                 'key': 'github_auto_update_enabled',
-                'label': '启动时自动从 GitHub 更新',
+                'label': '启动时自动更新程序',
                 'type': 'bool',
                 'default': '0',
-                'remark': '默认关闭。开启后，每次重启 WMS（如 nssm restart WMS）会在启动前尝试 git fetch/pull main。需已安装 Git、目录为 git 仓库且能访问 GitHub；已跟踪本地改动默认先保存到 Git stash 再更新，可用 WMS_AUTO_UPDATE_DIRTY=skip 改为发现改动时跳过。仅有 runtime 等未跟踪文件不拦截。关闭时重启不自动更新。可用 WMS_SKIP_AUTO_UPDATE=1 强制跳过。日志见 app/logs/auto_update.log。',
+                'remark': '默认关闭。开启后重启时会尝试从项目主线更新程序，可能影响当前版本和本地改动。请由维护人员核对网络、备份及发布安排后设置。',
             },
         ],
     },
@@ -5372,14 +5372,14 @@ def _stock_location_from_warehouse(warehouse):
     return txt or None
 
 
-def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None):
+def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False):
     """原子扣减库存：用条件 UPDATE 保证并发安全。
     返回 (是否成功, 错误信息, material 对象)。
     仅容忍 STOCK_COMPARE_EPSILON 内的浮点尾差；条件 UPDATE 仍原子校验，并发冲突下 rowcount==0，
     调用方应 rollback 并返回业务失败。
     不改动 material 实例的 Python 属性；扣减完后由上层按需 refresh/读回。
     """
-    qty = normalize_stock_quantity(quantity or 0)
+    qty = quantity if _sales_source else normalize_stock_quantity(quantity or 0)
     if qty <= 0:
         return False, '扣减数量必须大于 0', None
     warehouse_id = resolve_inventory_warehouse_id(warehouse)
@@ -5405,7 +5405,8 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
         # 原实现只对 transaction_type 以 'revert' 开头的反提交兜底，普通出库
         # 遇历史遗留库存照样被拒，属同一根因的另一消费点。
         legacy_unattributed = _material_stock_unattributed(material_id)
-        if not is_stock_sufficient(available, qty) and not legacy_unattributed:
+        enough = (available + STOCK_COMPARE_EPSILON >= qty if _sales_source else is_stock_sufficient(available, qty))
+        if not enough and not legacy_unattributed:
             return False, f'物料 {mat.code} 在仓库 {warehouse_obj.name} 库存不足，当前库存：{available:.2f}', mat
 
     condition = Material.id == material_id
@@ -5440,7 +5441,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
         ))
     return True, '', mat
 
-def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None):
+def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False):
     """增加库存，返回(是否成功, 错误信息)。
 
     BUG-2026-08-16-006：新增 warehouse 参数，写流水时把仓库名写入
@@ -5452,7 +5453,7 @@ def add_stock(material, quantity, transaction_type=None, reference_type=None, re
     """
     if not material:
         return False, '物料不存在'
-    qty = normalize_stock_quantity(quantity or 0)
+    qty = quantity if _sales_source else normalize_stock_quantity(quantity or 0)
     if qty <= 0:
         return False, '入库数量必须大于 0'
     warehouse_id = resolve_inventory_warehouse_id(warehouse)
@@ -5508,7 +5509,7 @@ def resolve_inventory_warehouse_id(warehouse):
     # 未知类型：尝试取 .id 属性，否则放弃
     return getattr(warehouse, 'id', None)
 
-def update_location_inventory(material, location, quantity_delta, warehouse=None):
+def update_location_inventory(material, location, quantity_delta, warehouse=None, *, _sales_source=False):
     """Update per-location inventory without changing total material stock.
 
     正负 delta 都通过原子条件 UPDATE 修改库位库存，避免 read-modify-write
@@ -5560,6 +5561,7 @@ def update_location_inventory(material, location, quantity_delta, warehouse=None
             abs(quantity_delta),
             material_code_hint=material.code,
             warehouse_id=warehouse_id,
+            **({'_sales_source': True} if _sales_source else {}),
         )
 
     return add_location_inventory_atomic(
@@ -5568,9 +5570,10 @@ def update_location_inventory(material, location, quantity_delta, warehouse=None
         quantity_delta,
         material_code_hint=material.code,
         warehouse_id=warehouse_id,
+        **({'_sales_source': True} if _sales_source else {}),
     )
 
-def add_location_inventory_atomic(material_id, location, quantity, material_code_hint=None, warehouse_id=None):
+def add_location_inventory_atomic(material_id, location, quantity, material_code_hint=None, warehouse_id=None, *, _sales_source=False):
     """原子增加库位库存：用条件 UPDATE 避免并发丢失更新。
 
     若库位记录不存在，先用 INSERT 建立基线再 UPDATE；
@@ -5583,7 +5586,7 @@ def add_location_inventory_atomic(material_id, location, quantity, material_code
     （兼容未传仓库的旧调用方）。
     """
     location = (location or '').strip()
-    qty = normalize_stock_quantity(quantity or 0)
+    qty = quantity if _sales_source else normalize_stock_quantity(quantity or 0)
     if not location:
         return True, ''
     if qty == 0:
@@ -5625,7 +5628,7 @@ def add_location_inventory_atomic(material_id, location, quantity, material_code
                 material_id=material_id,
                 warehouse_id=wid,
                 location=location,
-                quantity=normalize_stock_quantity(qty),
+                quantity=qty,
                 updated_at=datetime.now(),
             ))
             db.session.flush()
@@ -5655,7 +5658,7 @@ def add_location_inventory_atomic(material_id, location, quantity, material_code
         return False, f'物料 {code} 在 {location} 库位库存更新失败或并发冲突'
     return True, ''
 
-def deduct_location_inventory_atomic(material_id, location, quantity, material_code_hint=None, warehouse_id=None):
+def deduct_location_inventory_atomic(material_id, location, quantity, material_code_hint=None, warehouse_id=None, *, _sales_source=False):
     """原子扣减库位库存：用条件 UPDATE 避免库位级 TOCTOU。
     不处理"不存在库位记录"的新增加库——那只发生在入库/调入方向。
     返回 (是否成功, 错误信息)。
@@ -5665,7 +5668,7 @@ def deduct_location_inventory_atomic(material_id, location, quantity, material_c
     warehouse_id IS NULL 的历史行。
     """
     location = (location or '').strip()
-    qty = normalize_stock_quantity(quantity or 0)
+    qty = quantity if _sales_source else normalize_stock_quantity(quantity or 0)
     if not location or qty <= 0:
         return True, ''  # 没有库位或零数量时保持旧行为：不改库位账
 
@@ -6158,6 +6161,7 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
       避免把本单旧量算进占用。
     - shipped_quantity 历史行可能为 NULL，用 coalesce 归零。超发行不抵扣其他行。
     """
+    from services.sales_report_analytics import sales_quantity
     warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
     if warehouse is None:
         return {}
@@ -6181,7 +6185,7 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
             rows = rows.filter(SalesOrder.id != exclude_sales_order_id)
     committed = {}
     for material_id, total in rows.group_by(SalesOrderItem.material_id).all():
-        quantity = round_to_2_decimals(float(total or 0))
+        quantity = sales_quantity(float(total or 0))
         if quantity > STOCK_COMPARE_EPSILON:
             committed[material_id] = quantity
     return committed
@@ -7090,8 +7094,8 @@ def build_purchase_request_execution(valid_items, request_order=None):
             PurchaseOrderItem.purchase_request_item_id.in_(item_ids),
         ).group_by(PurchaseOrderItem.purchase_request_item_id).all()
         for item_id, ordered_qty, received_qty in rows:
-            ordered_by_item[item_id] = round_to_2_decimals(ordered_qty or 0)
-            received_by_item[item_id] = round_to_2_decimals(received_qty or 0)
+            ordered_by_item[item_id] = round(ordered_qty or 0, 4)
+            received_by_item[item_id] = round(received_qty or 0, 4)
 
     # BUG-2026-09-22-016：手工建单（采购单新增/编辑保存、Excel 导入、复制采购单）
     # 的三条落库路径**都不写** purchase_request_item_id（见 purchase_order.py 的
@@ -7168,8 +7172,8 @@ def build_purchase_request_execution(valid_items, request_order=None):
             unlinked_by_material = {}
             for material_id, qty, received_qty in unlinked_rows:
                 unlinked_by_material[material_id] = {
-                    'ordered': round_to_2_decimals(qty or 0),
-                    'received': round_to_2_decimals(received_qty or 0),
+                    'ordered': round(qty or 0, 4),
+                    'received': round(received_qty or 0, 4),
                 }
 
             # 按行序先到先得：同一物料的多行申请按 id 升序依次取用兜底额度。
@@ -7187,26 +7191,25 @@ def build_purchase_request_execution(valid_items, request_order=None):
                     if item.id not in ordered_by_item:
                         continue
                     take = min(remaining_ordered, max(
-                        round_to_2_decimals(item.quantity or 0) - ordered_by_item[item.id], 0))
+                        round(item.quantity or 0, 4) - ordered_by_item[item.id], 0))
                     if take <= STOCK_COMPARE_EPSILON:
                         continue
-                    ordered_by_item[item.id] = round_to_2_decimals(ordered_by_item[item.id] + take)
-                    remaining_ordered = round_to_2_decimals(remaining_ordered - take)
+                    ordered_by_item[item.id] = round(ordered_by_item[item.id] + take, 4)
+                    remaining_ordered = round(remaining_ordered - take, 4)
                     # 已入库量按同比例（不超过已计下推量）回填，保证
                     # remaining_to_receive = ordered - received 不出现负数。
                     take_received = min(remaining_received, take)
                     if take_received > STOCK_COMPARE_EPSILON:
-                        received_by_item[item.id] = round_to_2_decimals(
-                            received_by_item.get(item.id, 0) + take_received)
-                        remaining_received = round_to_2_decimals(remaining_received - take_received)
+                        received_by_item[item.id] = round(received_by_item.get(item.id, 0) + take_received, 4)
+                        remaining_received = round(remaining_received - take_received, 4)
 
     execution = {}
     for item in valid_items:
-        request_qty = round_to_2_decimals(item.quantity or 0)
-        ordered_qty = round_to_2_decimals(ordered_by_item.get(item.id, 0))
-        received_qty = round_to_2_decimals(received_by_item.get(item.id, 0))
-        remaining_to_order = round_to_2_decimals(max(request_qty - ordered_qty, 0))
-        remaining_to_receive = round_to_2_decimals(max(ordered_qty - received_qty, 0))
+        request_qty = round(item.quantity or 0, 4)
+        ordered_qty = round(ordered_by_item.get(item.id, 0), 4)
+        received_qty = round(received_by_item.get(item.id, 0), 4)
+        remaining_to_order = round(max(request_qty - ordered_qty, 0), 4)
+        remaining_to_receive = round(max(ordered_qty - received_qty, 0), 4)
         if received_qty + STOCK_COMPARE_EPSILON >= request_qty and request_qty > 0:
             status = 'completed'
         elif ordered_qty > 0 or received_qty > 0:
@@ -7238,13 +7241,13 @@ def build_purchase_order_execution(order):
 
     execution = {}
     for item in items:
-        order_qty = round_to_2_decimals(item.quantity or 0)
-        pushed_qty = round_to_2_decimals(item.received_quantity or 0)
+        order_qty = round(item.quantity or 0, 4)
+        pushed_qty = round(item.received_quantity or 0, 4)
         net_qty, returned_qty, terminated_qty, replaced_qty = completed_by_item.get(item.id) or (0, 0, 0, 0)
-        completed_qty = round_to_2_decimals(net_qty + returned_qty)
-        fulfilled_qty = round_to_2_decimals(net_qty + terminated_qty)
-        pending_receive_qty = round_to_2_decimals(max(pushed_qty - completed_qty + replaced_qty, 0))
-        remaining_to_push = 0 if order.status == 'closed' else round_to_2_decimals(max(order_qty - pushed_qty, 0))
+        completed_qty = round(net_qty + returned_qty, 4)
+        fulfilled_qty = round(net_qty + terminated_qty, 4)
+        pending_receive_qty = round(max(pushed_qty - completed_qty + replaced_qty, 0), 4)
+        remaining_to_push = 0 if order.status == 'closed' else round(max(order_qty - pushed_qty, 0), 4)
         if order.status == 'closed':
             status = 'closed'
         elif fulfilled_qty + STOCK_COMPARE_EPSILON >= order_qty and order_qty > 0:
@@ -7257,7 +7260,7 @@ def build_purchase_order_execution(order):
             status = 'pending'
         execution[item.id] = {
             'order_quantity': order_qty,
-            'pushed_quantity': round_to_2_decimals(pushed_qty + replaced_qty),
+            'pushed_quantity': round(pushed_qty + replaced_qty, 4),
             'completed_quantity': completed_qty,
             'net_quantity': net_qty,
             'fulfilled_quantity': fulfilled_qty,
@@ -7355,7 +7358,7 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
             传入 False 时返回扣除草稿占用后的未下推量。
 
     Returns:
-        float: round_to_2_decimals 后的数量，无匹配行时为 0。
+        float: 待收按收货精度，未下推按订单精度，无匹配行时为 0。
     """
     if not include_draft_as_pending:
         query = db.session.query(
@@ -7385,6 +7388,8 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
     if supplier_id is not None:
         query = query.filter(PurchaseOrder.supplier_id == supplier_id)
     row = query.first()
+    if not include_draft_as_pending:
+        return round(float(row[0] or 0), 4) if row else 0
     return round_to_2_decimals(row[0] if row else 0)
 
 
@@ -8040,7 +8045,7 @@ def build_material_locations_map(material_ids, wh_obj=None, legacy_location_name
         for row in rows:
             locations_map.setdefault(row.material_id, []).append({
                 'location': row.location,
-                'quantity': normalize_stock_quantity(row.quantity or 0),
+                'quantity': float(format_quantity(row.quantity or 0) or 0),
             })
     return locations_map
 
@@ -8059,7 +8064,7 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
     if wh_obj is not None:
         stock_map = warehouse_stock_map if warehouse_stock_map is not None \
             else get_warehouse_stock_quantities(wh_obj)
-        stock = normalize_stock_quantity(stock_map.get(material.id) or 0)
+        stock = stock_map.get(material.id) or 0
     else:
         stock = material.stock or 0
     warehouse_code = getattr(material, 'warehouse', '') or ''
@@ -8083,7 +8088,7 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
                 LocationInventory.location.asc()
             ).all()
             locations = [
-                {'location': row.location, 'quantity': normalize_stock_quantity(row.quantity or 0)}
+                {'location': row.location, 'quantity': float(format_quantity(row.quantity or 0) or 0)}
                 for row in loc_rows
             ]
             location_code = loc_rows[0].location if loc_rows else ''
@@ -39372,7 +39377,7 @@ def api_ai_launch_acceptance_metrics():
         app.logger.error(f'AI-R17 指标定义查询失败: {e}')
         return jsonify({'status': 'error', 'msg': f'查询失败，请稍后重试或联系管理员'}), 500
 
-# ===== AI-R17-F01 真实用户白名单灰度与一键回滚闭环 端点 =====
+# ===== AI-R17-F01 真实仅指定用户与一键回滚闭环 端点 =====
 
 def _ai_r17f01_take_snapshot():
     """AI-R17-F01：采集当前灰度配置快照（用于一键关闭/恢复）。"""
@@ -41036,11 +41041,11 @@ def sync_sales_order_shipment(outbound, quantity_sign=1):
         delta = quantity_sign * (outbound_item.quantity or 0)
         next_shipped = func.coalesce(SalesOrderItem.shipped_quantity, 0) + delta
         shipped_expr = sa_case((next_shipped > 0, next_shipped), else_=0)
-        db.session.execute(
-            sa_update(SalesOrderItem)
-            .where(SalesOrderItem.id == sales_item.id)
-            .values(shipped_quantity=shipped_expr)
-        )
+        statement = sa_update(SalesOrderItem).where(SalesOrderItem.id == sales_item.id)
+        if delta > 0:
+            statement = statement.where(next_shipped <= SalesOrderItem.quantity + STOCK_COMPARE_EPSILON)
+        if not db.session.execute(statement.values(shipped_quantity=shipped_expr)).rowcount:
+            raise ValueError('销售订单可发数量已变化，请刷新后重试')
         # 让 ORM 实例与 DB 一致，供后续 recalculate_sales_order 读取
         db.session.expire(sales_item, ['shipped_quantity'])
         affected_orders[sales_item.sales_order_id] = sales_item.sales_order
@@ -41063,6 +41068,7 @@ def _has_active_product_sales_source(outbound):
 
 def sales_outbound_remaining_check(outbound):
     """按真实销售来源行合计；老单仅在物料唯一对应时恢复来源。"""
+    from services.sales_report_analytics import sales_quantity
     if not outbound or not outbound.items:
         return True, ''
     from services.document_return_guard import is_detached_sales_copy
@@ -41127,7 +41133,9 @@ def sales_outbound_remaining_check(outbound):
             source = sources.get(sid)
             if not source or source.material_id != item.material_id or (header_id and source.sales_order_id != header_id):
                 return False, '销售订单明细与当前物料或订单不匹配'
-            requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
+            if item.quantity != sales_quantity(item.quantity):
+                return False, '销售出库数量最多保留四位小数'
+            requested[sid] = sales_quantity(requested.get(sid, 0) + (item.quantity or 0))
     from services.reconciliation_reports import sales_statement_currency
     source_orders = {sources[sid].sales_order_id: sources[sid].sales_order for sid in requested}
     if len(source_orders) > 1:
@@ -41145,10 +41153,10 @@ def sales_outbound_remaining_check(outbound):
             return False, f'销售订单 {source.sales_order.order_no} 已结案，不能完成出库'
         if source.sales_order and source.sales_order.status == 'draft':
             return False, f'销售订单 {source.sales_order.order_no} 尚未确认，请先确认后再出库'
-        remaining = (source.quantity or 0) - (source.shipped_quantity or 0)
+        remaining = sales_quantity((source.quantity or 0) - (source.shipped_quantity or 0))
         if quantity - remaining > STOCK_COMPARE_EPSILON:
             number = source.sales_order.order_no if source.sales_order else f'item#{sid}'
-            return False, f'出库数量 {quantity} 超过销售订单 {number} 的未发货数量 {remaining:.2f}'
+            return False, f'出库数量 {quantity} 超过销售订单 {number} 的未发货数量 {remaining}'
     return True, ''
 
 def _sales_returned_quantity_by_source_item(source_item_ids):
@@ -41161,6 +41169,7 @@ def _sales_returned_quantity_by_source_item(source_item_ids):
     见 INVENTORY_TRUTH.md §2.1.1）。pending 单不在聚合内，天然允许保存/完成
     阶段重复校验而不自斥。
     """
+    from services.sales_report_analytics import sales_quantity
     if not source_item_ids:
         return {}
     rows = db.session.query(
@@ -41172,9 +41181,9 @@ def _sales_returned_quantity_by_source_item(source_item_ids):
         InOrderItem.source_sales_order_item_id.in_(source_item_ids),
     ).group_by(InOrderItem.source_sales_order_item_id).all()
     return {
-        sid: round_to_2_decimals(qty)
+        sid: sales_quantity(qty)
         for sid, qty in rows
-        if round_to_2_decimals(qty or 0) > STOCK_COMPARE_EPSILON
+        if sales_quantity(qty or 0) > STOCK_COMPARE_EPSILON
     }
 
 
@@ -41184,16 +41193,17 @@ def validate_sales_return_quantity(sales_item, return_qty, material_code=''):
     可退数量 = 原行 shipped_quantity − 已退量聚合（不含当前 pending 单）。
     返回 (ok, error_msg)。
     """
+    from services.sales_report_analytics import sales_quantity
     if not sales_item:
         return False, '来源销售订单明细不存在'
     returned_map = _sales_returned_quantity_by_source_item([sales_item.id])
-    returned = round_to_2_decimals(returned_map.get(sales_item.id, 0))
-    remaining = round_to_2_decimals((sales_item.shipped_quantity or 0) - returned)
-    qty = round_to_2_decimals(return_qty or 0)
+    returned = sales_quantity(returned_map.get(sales_item.id, 0))
+    remaining = sales_quantity((sales_item.shipped_quantity or 0) - returned)
+    qty = sales_quantity(return_qty or 0)
     if qty - remaining > STOCK_COMPARE_EPSILON:
         so_no = sales_item.sales_order.order_no if sales_item.sales_order else f"item#{sales_item.id}"
         suffix = f'（物料 {material_code}）' if material_code else ''
-        return False, f'退货数量 {qty:.2f} 超过销售订单 {so_no} 的可退数量 {remaining:.2f}{suffix}'
+        return False, f'退货数量 {qty} 超过销售订单 {so_no} 的可退数量 {remaining}{suffix}'
     return True, ''
 
 
@@ -41205,6 +41215,7 @@ def sales_return_remaining_check(in_order, *, require_shipment=False):
     （数据异常另行治理，保持与既有先例一致）。
     返回 (ok, error_msg)。
     """
+    from services.sales_report_analytics import sales_quantity
     from sqlalchemy.orm import selectinload
     if require_shipment:
         from services.sales_returns import check_shipment_return
@@ -41248,17 +41259,17 @@ def sales_return_remaining_check(in_order, *, require_shipment=False):
                     return False, f'退货客户与销售订单 {si.sales_order.order_no} 所属客户不一致，不能跨客户退货'
                 if len(seen_source_customers) > 1:
                     return False, f'退货明细包含多个不同客户的销售订单（含 {si.sales_order.order_no}），不能混单退货'
-            requested[sid] = round_to_2_decimals(requested.get(sid, 0) + (item.quantity or 0))
+            requested[sid] = sales_quantity(requested.get(sid, 0) + (item.quantity or 0))
     for sid, requested_quantity in requested.items():
         si = sales_items.get(sid)
         if not si:
             continue
-        returned = round_to_2_decimals(returned_map.get(sid, 0))
-        remaining = round_to_2_decimals((si.shipped_quantity or 0) - returned)
+        returned = sales_quantity(returned_map.get(sid, 0))
+        remaining = sales_quantity((si.shipped_quantity or 0) - returned)
         return_qty = requested_quantity
         if return_qty - remaining > STOCK_COMPARE_EPSILON:
             so_no = si.sales_order.order_no if si.sales_order else f'item#{sid}'
-            return False, f'退货数量 {return_qty:.2f} 超过销售订单 {so_no} 的可退数量 {remaining:.2f}'
+            return False, f'退货数量 {return_qty} 超过销售订单 {so_no} 的可退数量 {remaining}'
     return True, ''
 
 
@@ -41326,11 +41337,12 @@ def purchase_return_remaining_check(out_order, *, check_requires_order=False):
 
 def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     # 优先通过外键查找待完成草稿，兜底 purpose 字符串
+    from services.sales_report_analytics import sales_quantity
     pending_draft = find_pending_sales_outbound_by_source_line(order)
     if pending_draft:
         return pending_draft, 'existing'
     remaining_by_id = {
-        item.id: (item.quantity or 0) - (item.shipped_quantity or 0)
+        item.id: sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
         for item in order.items
         if (item.quantity or 0) - (item.shipped_quantity or 0) > STOCK_COMPARE_EPSILON
     }
@@ -41338,12 +41350,10 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
         recalculate_sales_order(order, recalculate_amounts=False)
         return None, 'completed'
     if selected_qty_by_item_id is None:
-        if any(abs(qty - round_to_2_decimals(qty)) > STOCK_COMPARE_EPSILON for qty in remaining_by_id.values()):
-            return None, 'precision'
-        selected_qty_by_item_id = {key: round_to_2_decimals(qty) for key, qty in remaining_by_id.items()}
+        selected_qty_by_item_id = remaining_by_id
     else:
         selected_qty_by_item_id = {
-            item_id: round_to_2_decimals(quantity)
+            item_id: sales_quantity(quantity)
             for item_id, quantity in selected_qty_by_item_id.items()
             if item_id in remaining_by_id and quantity > STOCK_COMPARE_EPSILON
         }
@@ -41397,6 +41407,7 @@ def find_pending_sales_outbound_by_source_line(order):
 @require_role('warehouse', 'purchase', 'sales')
 @login_required
 def api_sales_order_selectable():
+    from services.sales_report_analytics import sales_quantity
     from services.reconciliation_reports import sales_statement_currency
     show_price = price_dimension_enabled()
     customer_id = request.args.get('customer_id', type=int) or 0
@@ -41434,8 +41445,7 @@ def api_sales_order_selectable():
         customer_name = order.customer.name if order.customer else ''
         order_match = not search or search in (order.order_no or '').lower() or search in customer_name.lower()
         for item in order.items:
-            from decimal import Decimal
-            remaining = float(Decimal(str(item.quantity or 0)) - Decimal(str(item.shipped_quantity or 0)))
+            remaining = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
             if remaining <= STOCK_COMPARE_EPSILON:
                 continue
             material = item.material
@@ -41462,8 +41472,8 @@ def api_sales_order_selectable():
                 'material_name': material_name,
                 'spec': spec,
                 'unit': material.unit.name if material and material.unit else '',
-                'quantity': round_to_2_decimals(item.quantity or 0),
-                'shipped_quantity': round_to_2_decimals(item.shipped_quantity or 0),
+                'quantity': sales_quantity(item.quantity or 0),
+                'shipped_quantity': sales_quantity(item.shipped_quantity or 0),
                 'remaining_quantity': remaining,
             }
             if show_price:

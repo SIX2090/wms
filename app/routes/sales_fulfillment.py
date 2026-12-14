@@ -1,4 +1,5 @@
 """Sales order amendment, warehouse availability and contract execution routes."""
+from services.sales_report_analytics import sales_quantity
 import json
 from io import BytesIO
 from datetime import date
@@ -20,7 +21,7 @@ from utils import _sanitize_excel_cell, require_role, round_to_2_decimals
 
 class AmendmentLine(BaseModel):
     id: int = Field(gt=0, lt=2**63)
-    quantity: Decimal = Field(gt=0, max_digits=16, decimal_places=2, allow_inf_nan=False)
+    quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=4, allow_inf_nan=False)
     price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2, allow_inf_nan=False)
 
 
@@ -60,7 +61,7 @@ def _contract_fulfillment_summary(rows):
             }
         group = groups[group_key]
         for key, _ in _QUANTITIES:
-            group[key] = round_to_2_decimals(group[key] + row[key])
+            group[key] = sales_quantity(group[key] + row[key])
         group['review'] += bool(row['review'])
     return list(groups.values())
 
@@ -184,7 +185,7 @@ def register_sales_fulfillment_routes(app):
                                                    order=order, stock=stock, committed=committed, dispatch=dispatch)
             for item in order.items:
                 row = numbers[item.material_id]
-                remaining = round_to_2_decimals(item.quantity - (item.shipped_quantity or 0))
+                remaining = sales_quantity(item.quantity - (item.shipped_quantity or 0))
                 result[item.id] = {**row, 'open_draft': draft.order_no if draft else '', 'remaining': remaining,
                                    'pushable': 0 if draft else max(0, min(row['available'], remaining))}
         return jsonify(status='success', items=result)

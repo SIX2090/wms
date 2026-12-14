@@ -23,7 +23,7 @@
     const CLIPBOARD_TYPE = 'application/x-wms-template-grid';
     const clipboardSession = window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random();
     let clipboardSequence = 0;
-    let previewCtx = null;
+    let previewCtx = null, previewTarget = '';
     let saveInFlight = false;
     let currentRevision = '';
     let painterStyle = null, painterSticky = false;
@@ -139,6 +139,20 @@
         const c2 = colToIdx(m[3]), r2 = parseInt(m[4], 10) - 1;
         if ([c1, r1, c2, r2].some(v => !Number.isFinite(v) || v < 0)) return null;
         return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+    }
+
+    function previewPrintArea(sh) {
+        const st = sh.S, area = parsePrintAreaRect(st.print_area);
+        // Match print_fill._expand_print_area_if_needed on edited sheets only.
+        if (!area || !sh.orig || sh.orig.print_area !== st.print_area || !buildSheetPayload(sh)) return area;
+        st.rows.forEach((row, r) => row.cells.forEach((cell, c) => {
+            if (!String(cell.t || '').trim() && !(cell.rs > 1 || cell.cs > 1)) return;
+            area.r1 = Math.min(area.r1, r);
+            area.r2 = Math.max(area.r2, r + (cell.rs || 1) - 1);
+            area.c1 = Math.min(area.c1, c);
+            area.c2 = Math.max(area.c2, c + (cell.cs || 1) - 1);
+        }));
+        return area;
     }
 
     function updatePrintAreaSummary() {
@@ -743,6 +757,7 @@
         cell.t = cell.t ? cell.t + ' ' + token : token;
         render();
         keyTrap.focus();
+        reportFieldInsertion(r, c);
     });
 
     /* ==================== 顶部公式/内容编辑栏 ==================== */
@@ -1253,6 +1268,13 @@
             });
         }
     }
+    function reportFieldInsertion(r, c) {
+        const area = parsePrintAreaRect(S.print_area);
+        const outside = area && (r < area.r1 || r > area.r2 || c < area.c1 || c > area.c2);
+        const message = '字段已插入 ' + colLetter(c) + (r + 1);
+        document.getElementById('statusInfo').textContent = message;
+        if (outside) toast(message + '，位于当前打印区域外，请预览并核对打印范围。', 'warning');
+    }
     function insertPlaceholder(p) {
         if (formulaInput && document.activeElement === formulaInput && selA) {
             const start = formulaInput.selectionStart ?? formulaInput.value.length;
@@ -1265,7 +1287,7 @@
             formulaInput.setSelectionRange(start + p.length, start + p.length);
         } else if (editCtx) {
             editCtx.td.focus();
-            document.execCommand('insertText', false, p);
+            if (!document.execCommand('insertText', false, p)) return toast('插入失败，请重新选择单元格', 'warning');
         } else {
             const rect = normSel(); if (!rect) return toast('请先选中一个单元格', 'warning');
             pushHistory();
@@ -1273,6 +1295,7 @@
             cell.t = cell.t ? cell.t + ' ' + p : p;
             render();
         }
+        if (selA) reportFieldInsertion(selA.r, selA.c);
     }
 
     /* ==================== 工作表标签 ==================== */
@@ -1418,7 +1441,12 @@
             exitEdit();
             payload = sheets.map(buildSheetPayload).filter(Boolean);
             if (!payload.length) return toast('没有需要保存的改动', 'warning');
-            submitted = sheets.map(sh => ({ sheet: sh, state: structuredClone(sh.S) }));
+            submitted = sheets.map(sh => {
+                const state = structuredClone(sh.S);
+                const area = previewPrintArea(sh);
+                if (area) state.print_area = colLetter(area.c1) + (area.r1 + 1) + ':' + colLetter(area.c2) + (area.r2 + 1);
+                return { sheet: sh, state, previousArea: sh.S.print_area };
+            });
         } catch (err) {
             return toast(escapeHtml(err.message || '保存失败'), 'error');
         }
@@ -1431,7 +1459,11 @@
         return Promise.resolve().then(() => WMS.api.post(BASE_URL, postBody)).then(function(res) {
             if (res && res.revision) currentRevision = res.revision;
             // Only the submitted snapshot reached the server. Later edits stay dirty.
-            submitted.forEach(saved => { saved.sheet.orig = saved.state; });
+            submitted.forEach(saved => {
+                if (saved.sheet.S.print_area === saved.previousArea) saved.sheet.S.print_area = saved.state.print_area;
+                saved.sheet.orig = saved.state;
+            });
+            updatePrintAreaSummary();
             refreshDirty();
             const hasNewChanges = anyDirty();
             document.getElementById('statusInfo').textContent =
@@ -1448,9 +1480,12 @@
 
     /* ==================== 页面设置 ==================== */
     function pageDims(cfg = pageCfg) { return cfg.orient === 'portrait' ? [cfg.w, cfg.h] : [cfg.h, cfg.w]; }
+    function physicalDirection(w, h) {
+        return w === h ? '正方形' : w > h ? '横向' : '纵向';
+    }
     function formatPaperSummary(cfg = pageCfg) {
         const [w, h] = pageDims(cfg);
-        const orientText = cfg.orient === 'landscape' ? '横向' : '纵向';
+        const orientText = physicalDirection(w, h);
         const fmt = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
         if (cfg.size && cfg.size !== 'custom' && PAPER[cfg.size]) {
             return cfg.size + '（' + fmt(w) + '×' + fmt(h) + 'mm ' + orientText + '）';
@@ -1470,6 +1505,17 @@
             '@page{size:' + w + 'mm ' + h + 'mm;margin:' + pageCfg.mt + 'mm ' + pageCfg.mr + 'mm ' + pageCfg.mb + 'mm ' + pageCfg.ml + 'mm;}' + extraRules;
         syncPaperBadge();
     }
+    // The stored orientation rotates the raw dimensions. A 90×50 preset is already wide.
+    function syncDirectionOptions() {
+        const size = document.getElementById('pgSize').value;
+        const [w, h] = CUSTOM_PRESETS[size]?.dims || PAPER[size] ||
+            ['pgW', 'pgH'].map(id => Number(document.getElementById(id).value));
+        const options = document.getElementById('pgOrient').options;
+        const label = (x, y) => physicalDirection(x, y) + '（' + x + '×' + y + 'mm）';
+        options[0].textContent = w && h ? label(w, h) : '按纸张宽高';
+        options[1].textContent = w && h ? label(h, w) : '交换宽高';
+    }
+    ['pgW', 'pgH'].forEach(id => { document.getElementById(id).oninput = syncDirectionOptions; });
     const pageModal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('pageModal'));
     document.getElementById('btnPageSetup').onclick = () => {
         let presetKey = pageCfg.size;
@@ -1489,6 +1535,7 @@
         document.getElementById('pgMl').value = pageCfg.ml; document.getElementById('pgMr').value = pageCfg.mr;
         document.getElementById('pgScale').value = pageCfg.scale;
         document.getElementById('customSize').style.display = presetKey === 'custom' ? 'flex' : 'none';
+        syncDirectionOptions();
         pageModal().show();
     };
     document.getElementById('pgSize').onchange = e => {
@@ -1503,6 +1550,7 @@
             ['pgMt', 'pgMb', 'pgMl', 'pgMr'].forEach(id => { document.getElementById(id).value = spec.margin; });
             document.getElementById('pgScale').value = 100;
         }
+        syncDirectionOptions();
     };
     document.getElementById('btnPageOk').onclick = () => {
         if (!S) return toast('模板尚未加载完成', 'warning');
@@ -1647,8 +1695,10 @@
             if (!cell.cov && (cell.rs > 1 || cell.cs > 1)) fn(cell, r, c);
         }
     }
-    function renderPreviewSheet(sh, ctx) {
+    function renderPreviewSheet(sh, ctx, area = previewPrintArea(sh)) {
         const st = sh.S;
+        const firstCol = area ? area.c1 : 0;
+        const endCol = area ? Math.min(area.c2 + 1, st.cols.length) : st.cols.length;
         const expanded = expandSheetForPreview(sh, ctx);
         const covered = new Set(), anchorMap = new Map();
         expanded.merges.forEach(m => {
@@ -1657,12 +1707,13 @@
                 covered.add((m.row + i) + ':' + (m.col + j));
         });
         let html = '<table class="pv"><colgroup>';
-        for (let c = 0; c < st.cols.length; c++) html += '<col style="width:' + wuToPx(columnWidth(st, c)) + 'px">';
+        for (let c = firstCol; c < endCol; c++) html += '<col style="width:' + wuToPx(columnWidth(st, c)) + 'px">';
         html += '</colgroup><tbody>';
         expanded.rows.forEach(ri => {
+            if (area && (ri.srcRow < area.r1 || ri.srcRow > area.r2)) return;
             const rh = expanded.rowHeights[ri.row] || st.defaultHeight;
             html += '<tr style="height:' + huToPx(rh) + 'px">';
-            for (let c = 0; c < st.cols.length; c++) {
+            for (let c = firstCol; c < endCol; c++) {
                 const k = ri.row + ':' + c;
                 if (covered.has(k) && !anchorMap.has(k)) continue;
                 const m = anchorMap.get(k);
@@ -1688,7 +1739,9 @@
             const [w, h] = pageDims(cfg);
             const name = 'previewSheet' + index;
             rules.push('@page ' + name + '{size:' + w + 'mm ' + h + 'mm;margin:0}.' + name + '{page:' + name + '}');
-            const contentWidth = sh.S.cols.reduce((width, _, col) => width + wuToPx(columnWidth(sh.S, col)), 0);
+            const area = previewPrintArea(sh);
+            const contentWidth = sh.S.cols.reduce((width, _, col) =>
+                area && (col < area.c1 || col > area.c2) ? width : width + wuToPx(columnWidth(sh.S, col)), 0);
             const availableWidth = Math.max(1, w - cfg.ml - cfg.mr) * 96 / 25.4;
             const scale = Math.min(cfg.scale / 100, availableWidth / contentWidth);
             const paperPx = w * 96 / 25.4;
@@ -1705,10 +1758,29 @@
                 '<section class="paper ' + name + '" style="width:' + w + 'mm;min-height:' + h +
                 'mm;padding:' + cfg.mt + 'mm ' + cfg.mr + 'mm ' + cfg.mb + 'mm ' + cfg.ml + 'mm' + paperZoomStyle + '">' +
                 '<div style="width:' + contentWidth + 'px;zoom:' + scale + '">' +
-                renderPreviewSheet(sh, previewCtx) + '</div></section></div>';
+                renderPreviewSheet(sh, previewCtx, area) + '</div></section></div>';
         });
         applyPageStyle(rules.join(''));
-        document.getElementById('previewContent').innerHTML = pages.join('');
+        const content = document.getElementById('previewContent');
+        content.innerHTML = pages.join('');
+        if (previewTarget === 'material_label') {
+            content.querySelectorAll('.paper').forEach((paper, index) => {
+                const cfg = sheets[index].S.page_setup || pageCfg;
+                const [w, h] = pageDims(cfg);
+                const box = paper.firstElementChild;
+                box.style.marginInline = 'auto';
+                // Fit wrapped rows and merged QR images to one label, including after image load.
+                const fit = () => {
+                    const available = paper.getBoundingClientRect().width * (h - cfg.mt - cfg.mb) / w;
+                    const actual = box.getBoundingClientRect().height;
+                    if (actual > available && available > 0) {
+                        box.style.zoom = parseFloat(box.style.zoom) * available / actual;
+                    }
+                };
+                box.querySelectorAll('img').forEach(img => img.addEventListener('load', fit, { once: true }));
+                fit();
+            });
+        }
     }
     const previewZoomEl = document.getElementById('previewZoom');
     if (previewZoomEl) {
@@ -1724,6 +1796,7 @@
         if (previewCtx) { done(); return; }
         WMS.api.get(PREVIEW_URL).then(function(res) {
             previewCtx = res.context || {};
+            previewTarget = res.target_code || '';
             done();
         }).catch(function(err) {
             toast(escapeHtml(err.message || '预览数据加载失败'), 'error');

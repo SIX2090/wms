@@ -120,9 +120,9 @@
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-cart-plus"></i> {{ page_title or '新增采购申请单' }}</h2>
-    <div class="d-flex gap-2 flex-wrap">
+    <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
         {% if can_manage_purchase_request %}
-        <button type="button" class="btn btn-primary" data-wms-save onclick="submitForm()">
+        <button type="button" class="btn btn-primary" inert data-entry-init data-wms-save onclick="submitForm()">
             <i class="bi bi-save"></i> 保存
         </button>
         {% endif %}
@@ -198,7 +198,7 @@
 
             {% if can_manage_purchase_request %}
             <div class="tplus-toolbar mb-3">
-                <button type="button" class="btn btn-primary" onclick="addNewRow()">
+                <button type="button" class="btn btn-primary" inert data-entry-init onclick="addNewRow()">
                     <i class="bi bi-plus"></i> 添加物料
                 </button>
                 <a href="{{ url_for('print_templates', target_type='document', target_code='purchase_request') }}" target="_blank" rel="noopener" class="btn btn-outline-secondary ms-2">模板设置</a>
@@ -396,7 +396,7 @@ function fillRowData(row, data) {
     row.querySelector('.spec').value = data.spec || '';
     unitInput.value = data.unit_name || data.unit || '';
     unitInput.dataset.unitId = data.unit_id || '';
-    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(data.stock)) ? parseFloat(data.stock).toFixed(2) : '';
+    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(data.stock)) ? parseFloat(data.stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '';
     row.querySelector('.quantity').value = data.quantity || '';
     const estimatedPrice = data.estimated_price;
     row.querySelector('.estimated-price').value = estimatedPrice !== undefined && estimatedPrice !== null && estimatedPrice !== ''
@@ -627,7 +627,7 @@ function selectMaterial(row, material) {
     row.querySelector('.spec').value = material.spec || '';
     row.querySelector('.unit-name').value = getMaterialUnitName(material);
     row.querySelector('.unit-name').dataset.unitId = getMaterialUnitId(material);
-    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toFixed(2) : '';
+    row.querySelector('.material-stock').value = Number.isFinite(parseFloat(material.stock)) ? parseFloat(material.stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '';
     row.querySelector('.estimated-price').value = material.price ? material.price : '';
     updateRowAmount(row);
 }
@@ -926,6 +926,7 @@ document.addEventListener('DOMContentLoaded', function() {
             addNewRow();
         }
     }
+    document.querySelectorAll('[data-entry-init]').forEach(button => { button.inert = false; });
     registerDetailRowActions({
         tableSelector: '#materialTable',
         rowSelector: '#materialTableBody tr',
