@@ -1,4 +1,5 @@
 {% set h5_app = current_user.is_authenticated and request.args.get('embedded') != '1' and (request.endpoint in ('mobile_home', 'mobile_profile', 'mobile_scan', 'mobile_material_detail', 'mobile_connect') or request.args.get('mobile') == '1') -%}
+{% set system_name = 'WMS' if h5_app else '制造业务管理系统' -%}
 {% set inline_shell_actions = not (strict_material_scripts|default(false) or (request.endpoint == 'add_material' and request.args.get('embedded') == '1')) -%}
 <!DOCTYPE html>
 <html lang="zh-CN" data-batch-management="{{ 'on' if batch_management_enabled else 'off' }}">
@@ -21,7 +22,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <title>{% if h5_app %}WMS · {% endif %}{% block title %}WMS{% endblock %}</title>
+    <title>{% if h5_app %}WMS · {% endif %}{% block title %}{{ system_name }}{% endblock %}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <!-- CSRF Token -->
     <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -415,7 +416,7 @@
             <i class="bi bi-list"></i>
         </button>
         <div class="mobile-topbar-title">
-            <span>WMS</span>
+            <span>{{ system_name }}</span>
             <small>{% block mobile_title %}{{ self.title()|striptags }}{% endblock %}</small>
         </div>
         <a class="mobile-home-link" href="/" aria-label="首页"><i class="bi bi-house"></i></a>
@@ -426,7 +427,7 @@
     <nav class="sidebar" id="appSidebar">
         {% set ai_menu_capabilities = ai_menu_capabilities|default({}) %}
         <div class="brand">
-            <h4><i class="bi bi-brain"></i> WMS</h4>
+            <h4><i class="bi bi-brain"></i> {{ system_name }}</h4>
             <button type="button" class="mobile-sidebar-close" aria-label="关闭菜单" {% if inline_shell_actions %}onclick="closeMobileSidebar()"{% else %}data-material-shell-action="closeMobileSidebar"{% endif %}>
                 <i class="bi bi-x-lg"></i>
             </button>

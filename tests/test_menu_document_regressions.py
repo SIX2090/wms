@@ -200,6 +200,32 @@ def test_sales_delivery_workflow_is_available_from_the_business_menu(menu_docume
         assert asset.data.startswith(b'\x89PNG\r\n\x1a\n')
 
 
+def test_desktop_navigation_identifies_the_system_and_keeps_mobile_wms(menu_documents):
+    clients,_=menu_documents
+    client=clients('sales')
+    for path in ('/', '/?desktop=1', '/workflow/sales-to-delivery'):
+        page=soup(client.get(path))
+        assert page.select_one('#appSidebar .brand h4').get_text(strip=True)=='制造业务管理系统'
+        assert page.select_one('.mobile-topbar-title span').get_text(strip=True)=='制造业务管理系统'
+    for path in ('/mobile','/workflow/sales-to-delivery?mobile=1'):
+        assert soup(client.get(path)).select_one('.h5-app-brand span').get_text(strip=True)=='WMS'
+
+
+def test_workflow_description_names_the_system(menu_documents):
+    clients,_=menu_documents
+    page=soup(clients('sales').get('/workflow/sales-to-delivery'))
+    assert page.select_one('img[src$="/sales-delivery-workflow.png"]')['alt'].startswith(
+        '制造业务管理系统 报价、送货与退货流程')
+
+
+def test_project_bom_header_identifies_the_system(menu_documents):
+    with w.app.test_request_context('/'):
+        page=w.app.jinja_env.get_template('project_bom_workbench.html').render(
+            contract={'contract_no':'DEMO','project_name':'演示工程'},current_user={'username':'演示'},
+            data={'root':'/','workId':None,'workNo':'','salesChanged':False},csrf_token=lambda:'')
+    assert BeautifulSoup(page,'html.parser').select_one('header b').get_text(strip=True)=='制造业务管理系统'
+
+
 def test_sales_delivery_workflow_requires_login():
     response=w.app.test_client().get('/workflow/sales-to-delivery')
     assert response.status_code==302
