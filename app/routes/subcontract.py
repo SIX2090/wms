@@ -2223,6 +2223,8 @@ def register_subcontract_routes(app):
                         return api_error(error_msg or '库存扣减失败')
 
             issue.status = 'completed'
+            if issue.subcontract_order_id and parent_order.status == 'pending':
+                parent_order.status = 'processing'
             try:
                 stage_stock_document_snapshot(
                     issue, deleting=False, operation='complete_subcontract_issue', checkpoint=audit_checkpoint,

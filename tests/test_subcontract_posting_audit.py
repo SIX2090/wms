@@ -68,6 +68,8 @@ def test_subcontract_stock_audit_rolls_back_document_stock_and_parent(posting_ac
         assert new['movements'][0]['quantity'] == delta
         assert new['movements'][0]['operator_id'] == ids['poster']
         assert wms.db.session.get(wms.Material, material_id).stock == (30 if action == 'revert' else 30 + delta)
+        if issuing and action != 'revert':
+            assert wms.db.session.get(wms.SubcontractOrder, parent_id).status == 'processing'
         if not issuing:
             assert wms.db.session.get(wms.SubcontractOrder, parent_id).status == (
                 'processing' if action == 'revert' else 'completed')
