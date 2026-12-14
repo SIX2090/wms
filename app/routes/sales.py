@@ -2258,6 +2258,13 @@ def register_sales_routes(app):
         from app import (SalesOrder, SalesOrderItem, generate_sales_order_no,
                          log_operation, recalculate_sales_order)
         order = SalesOrder.query.get_or_404(id)
+        from app import validate_sales_warehouse
+        warehouse, error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
+        if error:
+            return jsonify(status='error', msg=error), 400
+        for line in order.items:
+            if not line.material or (line.material.status or 'active') != 'active':
+                return jsonify(status='error', msg='原销售订单含已停用或不存在的物料，不能复制'), 400
         try:
             new_order = SalesOrder(
                 order_no=generate_sales_order_no(),
@@ -2265,8 +2272,8 @@ def register_sales_routes(app):
                 operator_id=current_user.id,
                 date=date.today(),
                 delivery_date=order.delivery_date,
-                warehouse=order.warehouse,
-                warehouse_id=order.warehouse_id,
+                warehouse=warehouse.name,
+                warehouse_id=warehouse.id,
                 remark=order.remark,
                 salesperson_id=order.salesperson_id,
                 project_no=order.project_no,

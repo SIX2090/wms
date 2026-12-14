@@ -482,6 +482,7 @@ def compute_subcontract_bom_issue_plan(
 
     grouped = OrderedDict()
     missing_bom_products = []
+    ambiguous_codes = set()
     cycle_detected = False
     max_depth_reached = False
 
@@ -500,6 +501,7 @@ def compute_subcontract_bom_issue_plan(
             continue
 
         snap = build_work_order_material_snapshot(bom_id, nodes, qty, max_depth=max_depth)
+        ambiguous_codes.update(snap.get('ambiguous_codes', ()))
         if snap['cycle_detected']:
             cycle_detected = True
         if snap['max_depth_reached']:
@@ -548,6 +550,7 @@ def compute_subcontract_bom_issue_plan(
     return {
         'items': items,
         'missing_bom_products': missing_bom_products,
+        'ambiguous_codes': sorted(ambiguous_codes),
         'cycle_detected': cycle_detected,
         'max_depth_reached': max_depth_reached,
     }

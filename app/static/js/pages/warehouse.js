@@ -53,6 +53,7 @@ function submitAdd() {
 function editWarehouse(id) {
     return loadWmsMasterEditor('warehouse', id, function(w) {
         const form = document.getElementById('editForm');
+        form.originalWarehouse = { id: String(w.id), code: w.code, name: w.name };
         form.querySelector('[name="id"]').value = w.id;
         form.querySelector('[name="code"]').value = w.code;
         form.querySelector('[name="name"]').value = w.name;
@@ -71,17 +72,36 @@ function submitEdit() {
     const formData = new FormData(form);
     const id = formData.get('id');
 
-    WMS.api.postRaw('/warehouse/' + id + '/edit', formData)
-    .then(data => {
-        if (data.status === 'success') {
-            notifyMasterDataChanged('warehouse_updated');
-            showToast('编辑成功', 'success');
-            setTimeout(() => location.reload(), 800);
-        } else {
-            showToast(data.msg || '编辑失败', 'danger', 3600);
-        }
-    })
-    .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
+    const original = form.originalWarehouse;
+    const name = formData.get('name').trim();
+    const code = formData.get('code').trim();
+    if (original && (name !== original.name || code !== original.code)) {
+        return showConfirm('修改仓库名称或编码会同步更新相关历史单据中的仓库名称或编码，库存数量不变。确认保存吗？')
+            .then(function (ok) {
+                if (!ok || form.originalWarehouse !== original || isWmsMasterEditPending()) return;
+                if (form.querySelector('[name="name"]').value.trim() !== name ||
+                        form.querySelector('[name="code"]').value.trim() !== code) {
+                    showToast('仓库信息已变化，请重新核对后保存', 'warning');
+                    return;
+                }
+                return save();
+            });
+    }
+    return save();
+
+    function save() {
+        return WMS.api.postRaw('/warehouse/' + id + '/edit', formData)
+        .then(data => {
+            if (data.status === 'success') {
+                notifyMasterDataChanged('warehouse_updated');
+                showToast('编辑成功', 'success');
+                setTimeout(() => location.reload(), 800);
+            } else {
+                showToast(data.msg || '编辑失败', 'danger', 3600);
+            }
+        })
+        .catch(err => showToast('编辑失败：' + err.message, 'danger', 3600));
+    }
 }
 
 async function deleteWarehouse(id) {

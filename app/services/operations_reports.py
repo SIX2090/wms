@@ -459,6 +459,7 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
 
     rows = []
     unit_nets = {}
+    returns_only = 0
     over_count = 0
     saving_count = 0
     unplanned_count = 0
@@ -474,7 +475,13 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
         net_issued = _round(issued - returned, 4)
         variance = _round(net_issued - planned, 4)
 
-        if planned <= _EPS and net_issued > _EPS:
+        return_only = issued <= _EPS and returned > _EPS
+        if return_only:
+            returns_only += 1
+            status = '本期仅退料'
+            rate_pct = variance = None
+            remark = '本期未领料，仅列退回量，不计节料'
+        elif planned <= _EPS and net_issued > _EPS:
             status = '计划外领料'
             unplanned_count += 1
             rate_pct = None
@@ -500,7 +507,8 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
         spec = (p.get('spec') or i.get('spec') or r.get('spec') or '').strip()
         unit = (p.get('unit') or i.get('unit') or r.get('unit') or '').strip()
         u_label = _unit_label(unit)
-        unit_nets[u_label] = unit_nets.get(u_label, 0.0) + net_issued
+        if not return_only:
+            unit_nets[u_label] = unit_nets.get(u_label, 0.0) + net_issued
 
         rows.append({
             'material_code': code,
@@ -510,7 +518,7 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
             'planned_qty': planned,
             'issued_qty': issued,
             'returned_qty': returned,
-            'net_issued_qty': net_issued,
+            'net_issued_qty': None if return_only else net_issued,
             'variance_qty': variance,
             'variance_rate_pct': rate_pct,
             'variance_status': status,
@@ -532,6 +540,12 @@ def compute_requisition_variance(planned_map, issued_map, returned_map):
             f'净领用 {net_text} ｜ 超领 {over_count} 项 · 计划外 {unplanned_count} 项 · 节料 {saving_count} 项 · 持平 {matched_count} 项'
         ),
     }
+    if returns_only:
+        note = f'本期仅退料 {returns_only} 项'
+        if unit_nets:
+            summary['breakdown_text'] += ' ｜ ' + note
+        else:
+            summary.update(quantity=None, quantity_text='', breakdown_text=note)
     return rows, summary
 
 

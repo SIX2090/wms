@@ -8768,6 +8768,11 @@ def api_subcontract_quick_receive():
     if not material or material.status == 'inactive':
         db.session.rollback()
         return api_error(f'物料 {material.code} 已停用，不能收货' if material else '成品物料不存在，请刷新后重试')
+    from services.subcontract_receipts import unlisted_receipt_error
+    plan_error = unlisted_receipt_error(order, [material.id])
+    if plan_error:
+        db.session.rollback()
+        return api_error(plan_error, 400)
     receive = SubcontractReceive(
         receive_no=receive_no,
         subcontract_order_id=order_id,

@@ -79,6 +79,9 @@
                 if (Array.isArray(res.missing_bom_products) && res.missing_bom_products.length) {
                     notes.push('以下委外产品暂未配置启用 BOM：' + res.missing_bom_products.join('、'));
                 }
+                if (res.ambiguous_codes && res.ambiguous_codes.length) {
+                    notes.push('请先明确子件 BOM 版本：' + res.ambiguous_codes.join('、'));
+                }
                 if (res.cycle_detected) {
                     notes.push('检测到 BOM 存在循环引用，已截断环路子件，请检查基础资料 BOM。');
                 }
@@ -115,7 +118,7 @@
                 tbody.innerHTML = html;
 
                 var hasActionable = items.some(function (row) { return !row.is_inactive && Number(row.suggest_qty || 0) > 0; });
-                if (res.cycle_detected || res.max_depth_reached || (res.missing_bom_products || []).length) return;
+                if (res.cycle_detected || res.max_depth_reached || (res.ambiguous_codes || []).length) return;
                 if (submitBtn) submitBtn.disabled = !hasActionable && !items.some(function (r) { return !r.is_inactive; });
             })
             .catch(function (err) {

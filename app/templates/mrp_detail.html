@@ -161,7 +161,11 @@
             <td class="text-end">{{ it.gross_requirement|quantity }} {{ it.unit.name if it.unit else '' }}</td>
             <td class="text-end">{{ it.on_hand_qty|quantity }}</td>
             <td class="text-end">{{ it.allocated_qty|quantity }}</td>
-            <td class="text-end">{{ it.in_transit_qty|quantity }}</td>
+            <td class="text-end">{{ it.in_transit_qty|quantity }}
+              {% if r.sources %}{% for notice in r.sources[0].get('production_supply', []) %}
+              <small class="d-block text-muted text-wrap">{{ notice }}</small>
+              {% endfor %}{% endif %}
+            </td>
             <td class="text-end fw-bold {{ 'text-danger' if r.is_shortage else 'text-success' }}">{{ it.net_requirement|quantity }}</td>
             <td>
               {% if r.remaining_pushable > 0 %}
@@ -557,7 +561,7 @@ function showPeggingModal(btn) {
         tr.appendChild(td);
       });
       tbody.appendChild(tr);
-      const detail = [];
+      const detail = (s.production_supply || []).slice();
       for (const plan of s.arrivals || []) {
         detail.push('按期已抵扣 ' + plan.order_no + ' ' + plan.receipt_date + ' × ' + plan.quantity);
       }

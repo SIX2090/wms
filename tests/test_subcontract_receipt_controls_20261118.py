@@ -197,6 +197,9 @@ def test_disabled_product_selection_and_import_rollback(client):
     with w.app.app_context():
         oid = w.SubcontractOrder.query.one().id
         product = w.Material.query.filter_by(code='M-FG').one()
+        # 第一行必须是原单允许收货的产品，才会走到第二行停用校验。
+        raw = w.Material.query.filter_by(code='M-RAW').one()
+        w.db.session.add(w.SubcontractItem(subcontract_order_id=oid, material_id=raw.id, quantity=1))
         product.status = 'inactive'
         w.db.session.commit()
         before = snapshot()

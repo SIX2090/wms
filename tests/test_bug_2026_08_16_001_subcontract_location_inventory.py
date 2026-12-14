@@ -77,6 +77,8 @@ def client():
         # 委外单（仓库必填）+ 委外产品明细
         order = SubcontractOrder(order_no="SC001", supplier_id=1,
                                  warehouse="主仓", status="processing")
+        from app import SubcontractItem
+        order.items.append(SubcontractItem(material_id=Material.query.filter_by(code='M-FG').one().id, quantity=100))
         db.session.add(order)
         db.session.commit()
         # 原材料在主仓-A1 已有库位账基线（与总账 100 对齐），

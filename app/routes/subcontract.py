@@ -595,6 +595,7 @@ def register_subcontract_routes(app):
             'bom_choices': plan['bom_choices'],
             'bom_ids': plan['bom_ids'],
             'needs_choice': plan['needs_choice'],
+            'ambiguous_codes': plan['ambiguous_codes'],
             'missing_bom_products': plan['missing_bom_products'],
             'cycle_detected': plan['cycle_detected'],
             'max_depth_reached': plan['max_depth_reached'],
@@ -684,7 +685,7 @@ def register_subcontract_routes(app):
         if plan['needs_choice']:
             db.session.rollback()
             return api_error('同一委外产品存在多份启用 BOM，请明确选择一份', 400)
-        if plan['cycle_detected'] or plan['max_depth_reached'] or plan['missing_bom_products']:
+        if plan['cycle_detected'] or plan['max_depth_reached'] or plan.get('ambiguous_codes'):
             db.session.rollback()
             return api_error('委外 BOM 缺失、版本不明确或无法完整展开，请核对总表或使用手工发料', 400)
         allowed = {row['material_id'] for row in plan['items']}
@@ -1146,6 +1147,11 @@ def register_subcontract_routes(app):
             if not material or material.status == 'inactive':
                 db.session.rollback()
                 return api_error(f'物料 {material_code} 已停用，不能收货' if material else '产品编码不存在')
+            from services.subcontract_receipts import unlisted_receipt_error
+            plan_error = unlisted_receipt_error(order, [material.id])
+            if plan_error:
+                db.session.rollback()
+                return api_error(plan_error, 400)
             receive_no = generate_order_no('SR')
             receive = SubcontractReceive(
                 receive_no=receive_no,
@@ -1274,6 +1280,8 @@ def register_subcontract_routes(app):
         ).get_or_404(id)
         if not source.items:
             return api_error('原委外单没有产品明细，不能复制')
+        if any(not item.material or (item.material.status or 'active') != 'active' for item in source.items):
+            return api_error('原委外单含已停用或不存在的产品，不能复制', 400)
 
         try:
             warehouse_name = source.warehouse or ''
@@ -2826,6 +2834,11 @@ def register_subcontract_routes(app):
                 ))
                 total_quantity += quantity
                 total_scrap += scrap_quantity
+            from services.subcontract_receipts import unlisted_receipt_error
+            plan_error = unlisted_receipt_error(subcontract_order, [row.material_id for row in receive.items])
+            if plan_error:
+                db.session.rollback()
+                return api_error(plan_error, 400)
             receive.total_quantity = total_quantity
             receive.total_scrap = total_scrap
             try:
@@ -2980,6 +2993,11 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error(f'物料 {material_code} 已停用，不能收货' if material else f'物料 {material_code} 不存在')
 
+            from services.subcontract_receipts import unlisted_receipt_error
+            plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [material.id])
+            if plan_error:
+                db.session.rollback()
+                return api_error(plan_error, 400)
             price = round_to_2_decimals(raw_price)
             item = SubcontractReceiveItem(
                 receive_id=id,
@@ -3050,14 +3068,20 @@ def register_subcontract_routes(app):
             if not receive.items:
                 db.session.rollback()
                 return api_error('收货单没有明细，无法完成')
+            for row in receive.items:
+                if not row.material or row.material.status == 'inactive':
+                    db.session.rollback()
+                    return api_error(f'物料 {row.material.code} 已停用，不能收货' if row.material else '收货物料不存在')
+            from services.subcontract_receipts import unlisted_receipt_error
+            plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [row.material_id for row in receive.items])
+            if plan_error:
+                db.session.rollback()
+                return api_error(plan_error, 400)
             # 增加库存
             audit_checkpoint = stock_document_audit_checkpoint(receive)
             total_quantity = 0
             total_scrap = 0
             for item in receive.items:
-                if not item.material or item.material.status == 'inactive':
-                    db.session.rollback()
-                    return api_error(f'物料 {item.material.code} 已停用，不能收货' if item.material else '收货物料不存在')
                 if (item.scrap_quantity or 0) < 0:
                     db.session.rollback()
                     return api_error('收货明细报废数量不能为负数')
@@ -3445,6 +3469,11 @@ def register_subcontract_routes(app):
                     _get_excel_cell(row, col_map, 'unit'),
                     warnings=warnings,
                 )
+                from services.subcontract_receipts import unlisted_receipt_error
+                plan_error = unlisted_receipt_error(subcontract_order, [material.id])
+                if plan_error:
+                    db.session.rollback()
+                    return api_error(plan_error, 400)
                 scrap_quantity = _get_excel_number(row, col_map, 'scrap_quantity', 0)
                 price = _get_excel_number(row, col_map, 'price', 0)
                 amount = round_money_product(quantity, price)

@@ -352,13 +352,13 @@
 {% block extra_js %}
 <script>
 document.querySelectorAll('.import-form').forEach(function(form) {
-    function importRowErrors(data) {
-        if (!Array.isArray(data?.errors)) return '';
-        return data.errors.map(function (error) {
-            return '<div>' + escapeHtml(String(error)) + '</div>';
-        }).join('');
-    }
     form.addEventListener('submit', function(e) {
+        function importRowErrors(data) {
+            if (!Array.isArray(data?.errors)) return '';
+            return data.errors.map(function (error) {
+                return '<div>' + escapeHtml(String(error)) + '</div>';
+            }).join('');
+        }
         e.preventDefault();
         // P1-B：期初库存导入走两段式，必须先在预检结果上确认，不允许直接提交。
         // 未确认时点"确认导入"应被拦截（按钮是 d-none 的，此处为兜底防护）。

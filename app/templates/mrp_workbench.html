@@ -72,9 +72,20 @@
           <div class="d-flex flex-wrap gap-3 pt-1">
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeInTransit" checked>
-              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（单仓计本仓在制、委外和按需料日确认到仓的采购量，全仓不抵扣按仓确认的采购量，请购不作到货承诺）</label>
+              <label class="form-check-label small" for="mrpIncludeInTransit">扣除按期确认的在途供给（全仓不抵扣按仓确认的采购量，请购不作到货承诺）</label>
             </div>
             <div class="form-check form-switch">
+              {% if supply_options %}
+              <details class="mb-2">
+                <summary>确认在制、委外到仓日（仅本次试算）</summary>
+                <p class="small mb-1">核实整单余量的到仓日后再填。留空、已逾期或晚于需料日的数量不抵扣。无需料日时仅列出待到量。</p>
+                {% for key, kind, number, info in supply_options %}
+                <label class="d-block small mb-1">{{ kind }} {{ number }} {{ info }}
+                  <input class="form-control form-control-sm" type="date" data-supply-date="{{ key }}">
+                </label>
+                {% endfor %}
+              </details>
+              {% endif %}
               <input class="form-check-input" type="checkbox" id="mrpIncludeAllocations" checked>
               <label class="form-check-label small" for="mrpIncludeAllocations">扣除未纳入源的已分配占用</label>
             </div>
@@ -374,6 +385,8 @@ function submitMrpRun() {
   const whVal = document.getElementById('mrpWarehouseId')?.value || '';
   const payload = {
     scope_type: scope,
+    supply_dates: Object.fromEntries(Array.from(document.querySelectorAll('[data-supply-date]'))
+      .filter(el => el.value).map(el => [el.dataset.supplyDate, el.value])),
     bom_choices: Object.fromEntries(Array.from(document.querySelectorAll('[data-mrp-bom]'))
       .filter(el => el.value).map(el => [el.dataset.mrpBom, Number(el.value)])),
     warehouse_id: whVal ? Number(whVal) : null,

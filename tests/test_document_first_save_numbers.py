@@ -59,10 +59,16 @@ def test_subcontract_create_ignores_stale_number_and_keeps_replay(case, endpoint
     clients, ids = case
     with w.app.app_context():
         parent = w.SubcontractOrder(order_no='HISTORICAL-PARENT', warehouse=ids['names'][0])
+        mid = w.Material.query.order_by(w.Material.id).first().id
+        parent.items.append(w.SubcontractItem(material_id=mid, quantity=10))
         w.db.session.add(parent)
         w.db.session.commit()
         parent_id = parent.id
     data = {field: 'STALE-PREVIEW', 'subcontract_order_id': parent_id, 'warehouse_id': ids['a']}
+    if model_name == 'SubcontractReceive':
+        empty = clients[0].post(endpoint, data=data, headers={'X-Idempotency-Key':'empty'})
+        assert empty.status_code == 400
+        data.update(material_id=[str(mid)], quantity=['1'])
     first = clients[0].post(endpoint, data=data, headers={'X-Idempotency-Key': 'first'})
     assert first.status_code == 200 and first.json['status'] == 'success', first.get_data(as_text=True)
     replay = clients[0].post(endpoint, data=data, headers={'X-Idempotency-Key': 'first'})

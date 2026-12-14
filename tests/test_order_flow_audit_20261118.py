@@ -138,8 +138,10 @@ def test_refresh_subcontract_receipts(client):
     with w.app.app_context():
         order = w.SubcontractOrder.query.one()
         product = w.Material.query.filter_by(code='M-FG').one()
-        w.db.session.add(w.SubcontractItem(subcontract_order_id=order.id, material_id=product.id,
-                                           quantity=10, unit_id=product.unit_id))
+        planned = next(row for row in order.items if row.material_id == product.id)
+        planned.quantity = 10
+        raw = w.Material.query.filter_by(code='M-RAW').one()
+        order.items.append(w.SubcontractItem(material_id=raw.id, quantity=15, unit_id=raw.unit_id))
         draft = w.SubcontractReceive(subcontract_order_id=order.id, receive_no='RECEIPT-DRAFT',
                                      warehouse=order.warehouse, status='pending')
         w.db.session.add(draft)

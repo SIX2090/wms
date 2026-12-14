@@ -736,6 +736,11 @@ def register_transfer_routes(app):
         from app import (TransferOrder, TransferOrderItem, api_error, generate_order_no, log_operation)
         from flask import jsonify
         transfer = TransferOrder.query.get_or_404(id)
+        from app import validate_inventory_warehouse
+        _, source_error = validate_inventory_warehouse(transfer.from_warehouse)
+        _, target_error = validate_inventory_warehouse(transfer.to_warehouse)
+        if source_error or target_error:
+            return api_error(source_error or target_error, 400)
         try:
             transfer_no = generate_order_no('TF')
             # F2.11（审计 §8.2）：复制必须带上 from_warehouse/to_warehouse。

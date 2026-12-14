@@ -36,3 +36,11 @@ def refresh_subcontract_receipts(order_id):
             order.status = 'processing'
     elif order.status in ('partial', 'pending') and any(receipt.status == 'completed' for receipt in order.receive_orders):
         order.status = 'processing'
+
+
+def unlisted_receipt_error(order, material_ids):
+    requested = set(material_ids)
+    allowed = {line.material_id for line in order.items} if order is not None else set()
+    if not requested or not requested.issubset(allowed):
+        return '收货产品不在委外单上，请核对原单。额外产品请用其他入库'
+    return None

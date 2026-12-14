@@ -51,6 +51,7 @@ class MrpRunCreateRequest(BaseModel):
     work_order_ids: list[PositiveInt] = Field(default_factory=list)
     manual_items: list[MrpManualDemandItem] = Field(default_factory=list)
     bom_choices: dict[str, PositiveInt] = Field(default_factory=dict)
+    supply_dates: dict[str, date] = Field(default_factory=dict)
     warehouse_id: PositiveInt | None = None
     include_in_transit: bool = True
     include_safety_stock: bool = False
@@ -271,12 +272,21 @@ def register_mrp_routes(app):
             .all()
         )
         warehouses = get_active_warehouses()
-        from app import BOM
+        from app import BOM, SubcontractOrder
+        receipts = [
+            (f'wo:{wo.id}', '在制', wo.work_order_no, wo.material.code if wo.material else '')
+            for wo in WorkOrder.query.options(joinedload(WorkOrder.material)).filter(
+                WorkOrder.status.in_(['released', 'in_progress'])).order_by(WorkOrder.id).all()
+            if (wo.planned_quantity or 0) > (wo.completed_quantity or 0)
+        ]
+        receipts.extend((f'sc:{sc.id}', '委外', sc.order_no, sc.warehouse or '')
+                        for sc in SubcontractOrder.query.filter(
+                            SubcontractOrder.status.in_(['pending', 'processing'])).order_by(SubcontractOrder.id).all())
         choices = {}
         for bom in BOM.query.filter_by(status='active').order_by(BOM.bom_no).all():
             choices.setdefault((bom.product_code or '').strip(), []).append(bom)
         return render_template(
-            'mrp_workbench.html', bom_choices={code: rows for code, rows in choices.items()
+            'mrp_workbench.html', supply_options=receipts, bom_choices={code: rows for code, rows in choices.items()
                                               if code and len(rows) > 1},
             runs_page=runs_page,
             sales_orders=sales_orders,
@@ -573,11 +583,22 @@ def register_mrp_routes(app):
         else:
             stock_map = {mid: float(m.stock or 0) for mid, m in mat_by_id.items()}
 
-        # 2. 在途供给：采购承诺按确认仓和需料日抵扣，在制与委外继续沿用现有范围。
+        # 仅本次明确确认的在制、委外到货日参加按期分配。预计完工日不等同于到仓承诺。
         in_transit_map = {}
         purchase_plans = []
         pending_plans = {}
+        production_plans = {}
+
+        def record_supply(key, kind, number, mid, quantity):
+            confirmed = req.supply_dates.get(key)
+            plan = dict(material_id=mid, item_id=-(len(production_plans) + 1),
+                        order_no=number, supply_kind=kind, quantity=quantity, receipt_date=confirmed)
+            production_plans.setdefault(mid, []).append(plan)
+            if confirmed:
+                purchase_plans.append(plan)
+
         if req.include_in_transit:
+            source_meta['supply_dates'] = {key: value.isoformat() for key, value in req.supply_dates.items()}
             if target_wh is not None:
                 purchase_plans, pending_plans = purchase_followup_supply(mat_by_id.keys(), target_wh)
             for wo in all_open_wos:
@@ -587,7 +608,7 @@ def register_mrp_routes(app):
                     continue
                 rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
                 if rem_fg > 1e-6:
-                    in_transit_map[wo.material_id] = in_transit_map.get(wo.material_id, 0.0) + rem_fg
+                    record_supply(f'wo:{wo.id}', '在制', wo.work_order_no, wo.material_id, rem_fg)
             open_scs = (
                 SubcontractOrder.query.options(
                     selectinload(SubcontractOrder.items),
@@ -602,7 +623,7 @@ def register_mrp_routes(app):
                 for mid, (planned, received) in subcontract_receipt_balances(sc).items():
                     rem_sc = max(0.0, float(planned - received))
                     if rem_sc > 1e-6:
-                        in_transit_map[int(mid)] = in_transit_map.get(int(mid), 0.0) + rem_sc
+                        record_supply(f'sc:{sc.id}', '委外', sc.order_no, int(mid), rem_sc)
 
         # 3. 已分配占用：未纳入本次需求源的其他已确认销售单 + 其他已下达/生产中工单冻结待领料
         allocation_map = {}
@@ -665,6 +686,17 @@ def register_mrp_routes(app):
             db.session.flush()
 
             for row in calc['items']:
+                for plan in production_plans.get(row['material_id'], ()):
+                    first = row['source_breakdown'][0]
+                    used = sum(arrival['quantity'] for source in row['source_breakdown']
+                               for arrival in source.get('arrivals', ())
+                               if arrival.get('supply_kind') == plan['supply_kind'] and arrival['order_no'] == plan['order_no'])
+                    confirmed = plan['receipt_date']
+                    label = confirmed.isoformat() if confirmed else '未确认'
+                    text = (f"{plan['supply_kind']} {plan['order_no']} 余 {plan['quantity']:g}，"
+                            f"到仓日{label}，抵扣 {used:g}")
+                    first.setdefault('production_supply', []).append(text)
+                    row['remark'] = '；'.join(filter(None, (row.get('remark'), text)))
                 db.session.add(MrpRunItem(
                     mrp_run_id=run.id,
                     material_id=row['material_id'],
