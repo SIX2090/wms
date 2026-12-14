@@ -2820,9 +2820,8 @@ function insertGlobalActionBar() {
             btn.setAttribute('data-wms-save-complete-proxy', '1');
         } else if (item.key === 'save') {
             var nativeSave = document.querySelector('button[data-wms-save]');
-            if ((nativeSave && nativeSave.textContent || '').trim() === '保存草稿') {
-                actionLabel = '保存草稿';
-            }
+            if ((nativeSave && nativeSave.textContent || '').trim() === '保存草稿') actionLabel = '保存草稿';
+            if (nativeSave?.parentElement?.classList.contains('wms-entry-secondary-actions')) nativeSave.wmsSaveProxy = btn;
         }
         btn.title = actionLabel;
         btn.innerHTML = '<i class="bi ' + escapeHtml(item.icon) + '"></i><span class="cb-actionbar-label">' + escapeHtml(actionLabel) + '</span>';
@@ -3052,10 +3051,11 @@ function initKeyboardShortcuts() {
                 document.querySelector('.modal.show, .cb-confirm-overlay.show, #completeConfirmModal')) return;
             var content = document.querySelector('.embedded-content');
             var saveBtn = content && Array.from(content.querySelectorAll('button[data-wms-save]')).find(function(button) {
+                var visible = button.wmsSaveProxy || button;
                 return !button.matches(':disabled') && button.getAttribute('aria-disabled') !== 'true' &&
-                    !button.hasAttribute('data-wms-save-complete') &&
+                    !button.hasAttribute('data-wms-save-complete') && !visible.matches(':disabled, .disabled') &&
                     !button.closest('.modal, [role="dialog"], [hidden], [inert], [aria-hidden="true"], .readonly-mask') &&
-                    button.getClientRects().length > 0 && window.getComputedStyle(button).visibility === 'visible';
+                    visible.getClientRects().length > 0 && window.getComputedStyle(visible).visibility === 'visible';
             });
             if (saveBtn) saveBtn.click();
             else showToast('当前页面没有普通保存操作，请使用页面上的操作按钮', 'info', 2400);

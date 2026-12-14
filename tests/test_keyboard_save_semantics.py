@@ -69,13 +69,17 @@ let handler, clicks=[], calls=[], messages=[], prevented=0;
 const nodes=p.nodes.map(n=>({...n, disabled:'disabled' in n.attrs,
   getAttribute(k){return this.attrs[k] ?? null;},
   hasAttribute(k){return k in this.attrs;},
-  getClientRects(){return this.hidden || p.invisible ? [] : [{}];},
+  getClientRects(){return this.hidden || p.invisible || p.toolbar ? [] : [{}];},
   matches(s){return s === ':disabled' && (this.disabled || this.fieldsetDisabled);},
   closest(s){return this.modal || this.hidden || this.readonly ? {} : null;},
   click(){if(this.disabled || this.fieldsetDisabled)return; clicks.push(this.label);
     if(this.attrs.onclick)vm.runInContext(this.attrs.onclick,ctx);
     else calls.push(this.attrs.id || this.attrs['data-action'] || 'submit');}
 }));
+if(p.toolbar)for(const n of nodes)n.wmsSaveProxy={
+  getClientRects:()=>p.toolbar==='hidden'?[]:[{}],
+  matches:()=>p.toolbar==='disabled',
+};
 const content={querySelectorAll(){return nodes.filter(n=>'data-wms-save' in n.attrs);}};
 const document={addEventListener(n,h){handler=h;},
   querySelector(s){
@@ -221,3 +225,13 @@ def test_markers_never_label_combined_actions():
         for button in soup.select('[data-wms-save]'):
             assert '完成' not in button.get_text() and '新增' not in button.get_text() and '新建' not in button.get_text()
             assert not button.has_attr('data-wms-save-complete')
+
+
+def test_embedded_shortcut_requires_visible_ordinary_save_proxy():
+    html = _header('purchase_order_add.html', current_user=SimpleNamespace(role='purchase'))
+    assert _run(html, toolbar='visible')['calls'] == [[False]]
+    for state in ('hidden', 'disabled'):
+        assert _run(html, toolbar=state)['calls'] == []
+    for attr in ('disabled', 'inert', 'data-wms-save-complete'):
+        html = f'<button data-wms-save {attr} onclick="submitForm(true)">保存</button>'
+        assert _run(html, toolbar='visible')['calls'] == []
