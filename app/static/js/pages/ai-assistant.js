@@ -230,7 +230,7 @@
             copyButton.type = 'button';
             copyButton.className = 'ai-message-copy';
             copyButton.title = '复制';
-            copyButton.innerHTML = '<i class="bi bi-copy"></i>';
+            copyButton.innerHTML = '<i class="bi bi-files"></i>';
             copyButton._aiText = text;
             copyButton.addEventListener('click', function(event) {
                 event.stopPropagation();

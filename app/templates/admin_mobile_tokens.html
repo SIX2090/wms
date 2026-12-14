@@ -28,7 +28,7 @@
                     {% if not token.revoked %}
                     <form method="post" action="{{ url_for('revoke_mobile_token', token_id=token.id) }}" class="d-inline" data-wms-confirm="确认撤销此移动 Token？" data-wms-confirm-title="撤销移动 Token">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-ban"></i> 撤销</button>
+                        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-slash-circle"></i> 撤销</button>
                     </form>
                     {% else %}-{% endif %}
                 </td>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
@@ -76,6 +77,30 @@ def test_tables_responsive_and_mobile_cards_fixed():
     assert '.wms-mobile-list-source-hidden {\n        display: none;\n    }' in custom_css or '.wms-mobile-list-source-hidden {\r\n        display: none;\r\n    }' in custom_css
 
 
+def test_standalone_print_icon_assets():
+    css = 'cdn/bootstrap-icons-1.10.0.css'
+    for tpl in ('templates/print_batch_labels.html', 'templates/print_in.html', 'templates/print_out.html'):
+        assert f"url_for('static', filename='{css}')" in _read(tpl), tpl
+    stylesheet = _read('static/' + css)
+    for suffix in ('woff2', 'woff'):
+        font = f'fonts/bootstrap-icons.{suffix}'
+        assert f'./{font}?' in stylesheet
+        assert (APP_DIR / 'static/cdn' / font).stat().st_size > 0
+
+
+def test_bootstrap_icon_names():
+    """Check literal icon names against the bundled library, excluding dynamic suffixes."""
+    css = _read('static/cdn/bootstrap-icons-1.10.0.css')
+    supported = set(re.findall(r'\.(bi-[a-z0-9-]+)::before', css))
+    missing = {}
+    for folder, pattern in (('templates', '*.html'), ('static/js', '*.js')):
+        for path in (APP_DIR / folder).rglob(pattern):
+            names = set(re.findall(r'\bbi-[a-z0-9-]+(?<!-)(?![\w-])', path.read_text(encoding='utf-8')))
+            if names - supported:
+                missing[str(path.relative_to(APP_DIR))] = sorted(names - supported)
+    assert not missing
+
+
 def test_print_admin_and_ai_fixes():
     station = _read('templates/print_station.html')
     assert 'MAX_LOG_LINES' in station
@@ -84,8 +109,6 @@ def test_print_admin_and_ai_fixes():
 
     assert 'commitFormula' in _read('static/js/pages/print-template-editor.js')
     assert 'align-items: safe center' in _read('templates/print_template_editor.html')
-    for tpl in ('templates/print_batch_labels.html', 'templates/print_in.html', 'templates/print_out.html'):
-        assert 'bootstrap-icons.css' in _read(tpl), tpl
     assert 'qrLoopbackWarning' in _read('templates/print_batch_labels.html')
     assert 'previewZoomIn' in _read('templates/document_excel_preview.html')
 

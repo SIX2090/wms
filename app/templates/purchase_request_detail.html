@@ -36,7 +36,7 @@
         </button>
         {% endif %}
         <button class="btn btn-success" data-document-action="purchaseRequestDetail" data-purchase-request-action="completeOrder" onclick="completeOrder({{ order.id }})">
-            <i class="bi bi-check-double"></i> 完成
+            <i class="bi bi-check2-all"></i> 完成
         </button>
         {% elif order.status == 'completed' and not related_purchase_orders %}
         <button class="btn btn-warning" data-document-action="purchaseRequestDetail" data-purchase-request-action="revertOrder" onclick="revertOrder({{ order.id }})">
