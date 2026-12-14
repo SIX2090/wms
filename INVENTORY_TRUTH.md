@@ -1,5 +1,7 @@
 # 库存真相（INVENTORY_TRUTH.md）
 
+> 2026-12-14 随委外收货与库存分析修复同步期初和仓库回填函数的源码行号，库存规则不变。
+
 > 2026-12-14 使用人确认，有原销售订单明细的销售出库行按来源数量办理，最多四位小数，金额仍按两位小数计算。选单、草稿、完成、关联退货和反提交须保留来源行及原数量，累计不得超发。仅凭业务类型、前端参数或合同号不得提高库存录入精度。普通库存新录入仍按两位小数办理，历史单据不自动改写。
 
 
@@ -139,7 +141,7 @@
 |---|---|---|---|
 | `deduct_stock_atomic` | `app/app.py:5376` | 原子扣减总账 + 写 `out`/`adjustment_out` 等流水 | ❌ 由调用方负责 |
 | `add_stock` | `app/app.py:5445` | 原子增加总账 + 写 `in`/`adjustment_in` 等流水 | ❌ 由调用方负责 |
-| `_apply_opening_stock_balance` | `app/app.py:9289` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
+| `_apply_opening_stock_balance` | `app/app.py:9294` | 期初建账（改总账 + 写 `opening` 流水） | ✅ 内部同步 |
 | `add_stock_transaction` | `app/app.py:5720` | **只写流水，不动总账**（调拨/审计用） | ❌ 由调用方负责 |
 
 **新代码不要直接调上面这些原语**（P1-7，2026-09-25）。三账写入已收敛到
@@ -348,7 +350,7 @@ warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))  # Warehouse
 
 - **B1（已做）**：新增 `warehouse_id` 外键列 + 索引 `idx_stock_txn_warehouse_id`。
 - **B2（已做）**：写入端（`add_stock` / `deduct_stock_atomic` / `add_stock_transaction`）统一落 `warehouse_id`。
-- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:32978`）幂等回填历史行。
+- **启动回填（已做，强禁用开关关闭时）**：`backfill_stock_txn_warehouse_id()`（`app/app.py:32987`）幂等回填历史行。
 - **兼容读取**：优先使用 `warehouse_id`。对外键为空的流水，旧文本同时按仓库名、编码和库位名核对，只有全部匹配都指向同一仓库时才纳入该仓。兼容读取和回填共用这条判据。空位置仍按可核实的来源单据解析。
 - **每日巡检**：对仓库外键为空、位置有旧文本且有明确来源单据仓库的流水，按物料、单据和旧位置汇总净额。位置无法唯一匹配，或匹配仓库与当前来源单据仓不同，月报显示待核对的组数，并列出示例单号、旧位置和仓库 ID。结果供人工核对。
 
@@ -512,8 +514,8 @@ return 1 if (summary["mismatch_ledger_vs_location"]        # ①≠②
 ```
 
 > 注：用 CLI 跑真库时不易复现，因为未强禁用数据库初始化时，app 启动的 `backfill_stock_txn_warehouse_id`
-> （`app/app.py:32978`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
-> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:32978`，符合 §3.2）——
+> （`app/app.py:32987`）会把**能唯一确定**归属的 NULL 行填上，从而被仓级判据兜住。
+> 但**歧义行与无法解析行有意保留 NULL**（同一函数 `app/app.py:32987`，符合 §3.2）——
 > 这些行永远落在双重盲区里。
 
 ### 为什么这是缺陷而不是有意设计
