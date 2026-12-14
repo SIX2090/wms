@@ -69,6 +69,13 @@ def test_four_migrated_callbacks_have_real_dom_entries_and_no_legacy_transport()
     for page,names in [('print_template_center',['setDefault','removeTemplate']),('approval',['approveItem','rejectItem'])]:
         source=(ROOT/f'app/templates/{page}.html').read_text(encoding='utf-8')
         assert not re.search(r'\b(?:fetch|csrfFetch)\s*\(',source)
-        assert source.count('WMS.api.postRaw(')==2
+        for name in names:
+            assert handler_for(page, name).count('WMS.api.postRaw(') == 1
+        if page == 'print_template_center':
+            assert source.count('WMS.api.postRaw(') == 3
+            assert source.count("WMS.api.postRaw('/print_templates/name_action',") == 1
+            assert 'data-name-action="save_as"' in source and 'data-name-action="rename"' in source
+        else:
+            assert source.count('WMS.api.postRaw(') == 2
         dom=Attributes();dom.feed(source)
         for name in names:assert any(name+'(' in value for value in dom.values)
