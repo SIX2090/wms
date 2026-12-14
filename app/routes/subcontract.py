@@ -70,6 +70,19 @@ class SubcontractBomIssueDraftRequest(BaseModel):
     items: list[SubcontractBomIssueLine] = Field(default_factory=list)
 
 
+def _subcontract_material_error(material, unit_id=None, code=None):
+    from services.stock_unit_guard import require_stock_unit
+    if not material or material.status == 'inactive':
+        return f'委外物料 {material.code} 已停用，请重新选择' if material else '委外物料不存在，请重新选择'
+    if code and material.code != code:
+        return '物料编码与所选物料不一致，请重新选择'
+    try:
+        require_stock_unit(material, unit_id)
+    except ValueError as error:
+        return str(error)
+    return None
+
+
 def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom_ids=()):
     """汇总委外加工单按启用 BOM 展开后的原料应发、已发、待发草稿与仓存上下文。"""
     from app import (
@@ -434,11 +447,10 @@ def register_subcontract_routes(app):
         except ValidationError as exc:
             return api_error(f'退料参数无效：{exc}')
 
-        order = SubcontractOrder.query.options(
-            selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
-            selectinload(SubcontractOrder.issue_orders).selectinload(SubcontractIssue.items).joinedload(SubcontractIssueItem.material).joinedload(Material.unit),
-            selectinload(SubcontractOrder.receive_orders).selectinload(SubcontractReceive.items).joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
-        ).get_or_404(id)
+        from app import _acquire_order_write_lock
+        order, ok = _acquire_order_write_lock(SubcontractOrder, id, ('pending', 'processing', 'partial', 'completed'))
+        if not ok:
+            return api_error('委外退料来源已变化，请刷新核对', 409)
         warehouse, wh_err = validate_inventory_warehouse(order.warehouse or '')
         if wh_err or warehouse is None:
             return api_error(wh_err or '委外单仓库无效或已停用，无法生成余料退回草稿')
@@ -546,6 +558,12 @@ def register_subcontract_routes(app):
                     remark=f'委外余料退回（原委外单 {order.order_no}）',
                 ))
             in_order.total_amount = total_amount
+            from services.subcontract_returns import _return_error
+            db.session.flush()
+            error = _return_error(in_order, parent=order, editing=True)
+            if error:
+                db.session.rollback()
+                return api_error(error)
             stage_order_audit(
                 'create_subcontract_return_draft',
                 in_order,
@@ -760,14 +778,14 @@ def register_subcontract_routes(app):
                 '委外按BOM生成发料草稿',
                 f'委外单 {order.order_no} 生成发料草稿 {issue_no}（{len(draft_lines)} 行）',
                 'subcontract_issue',
-                issue.id,
+                issue.id, commit=False,
             )
             log_audit(
                 'create_bom_issue_draft',
                 'subcontract_order',
                 order.id,
                 target_name=order.order_no,
-                new_data={'issue_id': issue.id, 'issue_no': issue_no, 'line_count': len(draft_lines)},
+                new_data={'issue_id': issue.id, 'issue_no': issue_no, 'line_count': len(draft_lines)}, commit=False,
             )
             payload = {
                 'status': 'success',
@@ -921,6 +939,10 @@ def register_subcontract_routes(app):
             material = Material.query.filter_by(code=material_code).first()
             if not material:
                 return api_error('物料编码不存在')
+            error = _subcontract_material_error(material, unit_id)
+            if error:
+                db.session.rollback()
+                return api_error(error)
             if quantity <= 0:
                 return api_error('委外数量必须大于 0')
             from services.device_quantities import check_device_quantity
@@ -1026,6 +1048,10 @@ def register_subcontract_routes(app):
             if not material:
                 db.session.rollback()
                 return api_error('物料编码不存在')
+            error = _subcontract_material_error(material)
+            if error:
+                db.session.rollback()
+                return api_error(error)
             warehouse_obj, warehouse_err = validate_inventory_warehouse(warehouse)
             if warehouse_err:
                 db.session.rollback()
@@ -1581,6 +1607,11 @@ def register_subcontract_routes(app):
                     return api_error(f'委外单 {order.order_no} 缺少产品明细，不能进入加工中')
                 if status == 'completed':
                     from services.subcontract_receipts import subcontract_receipt_balances
+                    from services.subcontract_returns import _pending_error
+                    reason = _pending_error(order)
+                    if reason:
+                        db.session.rollback()
+                        return api_error(reason)
                     if any(d.status == 'pending' for d in [*order.issue_orders, *order.receive_orders]):
                         db.session.rollback()
                         return api_error(f'委外单 {order.order_no} 有未处理的收发草稿')
@@ -1815,6 +1846,11 @@ def register_subcontract_routes(app):
             if not ok:
                 db.session.rollback()
                 return api_error('该委外单状态已变更，请刷新后重试', 409)
+            from services.subcontract_returns import _pending_error
+            reason = _pending_error(order)
+            if reason:
+                db.session.rollback()
+                return api_error(reason)
             # AUD-030：存在待处理的委外发料单或收货单草稿时禁止直接完结主单
             from app import SubcontractIssue, SubcontractReceive
             pending_issue = SubcontractIssue.query.filter_by(subcontract_order_id=order.id, status='pending').first()
@@ -2027,12 +2063,16 @@ def register_subcontract_routes(app):
                         material = db.session.get(Material, int(material_id))
                     except (TypeError, ValueError):
                         material = None
-                if not material and material_code:
+                if not material_id and material_code:
                     material = Material.query.filter_by(code=material_code).first()
                 if not material:
                     db.session.rollback()
                     return api_error(f'第{idx + 1}行物料不存在，请重新选择')
                 unit_id = unit_ids[idx] if idx < len(unit_ids) else ''
+                error = _subcontract_material_error(material, unit_id, material_code)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
                 db.session.add(SubcontractIssueItem(
                     issue_id=issue.id,
                     material_id=material.id,
@@ -2159,6 +2199,10 @@ def register_subcontract_routes(app):
             if not material:
                 return api_error(f'物料 {material_code} 不存在')
 
+            error = _subcontract_material_error(material)
+            if error:
+                db.session.rollback()
+                return api_error(error)
             # 检查库存是否充足
             warehouse_obj, warehouse_err = validate_inventory_warehouse(issue.warehouse)
             if warehouse_err:
@@ -2251,6 +2295,10 @@ def register_subcontract_routes(app):
             required_by_material = {}
             materials_by_id = {}
             for item in issue.items:
+                error = _subcontract_material_error(item.material, item.unit_id)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
                 if item.material:
                     required_by_material[item.material_id] = required_by_material.get(item.material_id, 0) + normalize_stock_quantity(item.quantity or 0)
                     materials_by_id[item.material_id] = item.material
@@ -2331,6 +2379,12 @@ def register_subcontract_routes(app):
                 if parent_order and parent_order.status in ('completed', 'cancelled'):
                     db.session.rollback()
                     return api_error('关联委外加工单已完结或已取消，不能反提交发料单')
+                if parent_order:
+                    from services.subcontract_returns import _reversal_error
+                    reason = _reversal_error(parent_order, issue)
+                    if reason:
+                        db.session.rollback()
+                        return api_error(reason)
             audit_checkpoint = stock_document_audit_checkpoint(issue)
             recorded_result = _reverse_recorded_order_stock(issue)
             if recorded_result is not None and not recorded_result[0]:
@@ -2639,6 +2693,10 @@ def register_subcontract_routes(app):
                     _get_excel_cell(row, col_map, 'unit'),
                     warnings=warnings,
                 )
+                error = _subcontract_material_error(material)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
                 db.session.add(SubcontractIssueItem(
                     issue_id=issue.id,
                     material_id=material.id,
@@ -2819,7 +2877,7 @@ def register_subcontract_routes(app):
                         material = db.session.get(Material, int(material_id))
                     except (TypeError, ValueError):
                         material = None
-                if not material and material_code:
+                if not material_id and material_code:
                     material = Material.query.filter_by(code=material_code).first()
                 if not material:
                     db.session.rollback()
@@ -2828,6 +2886,10 @@ def register_subcontract_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {material.code} 已停用，不能收货')
                 unit_id = unit_ids[idx] if idx < len(unit_ids) else ''
+                error = _subcontract_material_error(material, unit_id, material_code)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
                 db.session.add(SubcontractReceiveItem(
                     receive_id=receive.id,
                     material_id=material.id,
@@ -3016,6 +3078,10 @@ def register_subcontract_routes(app):
             )
             db.session.add(item)
             try:
+                db.session.flush()
+                db.session.expire(receive, ['items'])
+                receive.total_quantity = sum(i.quantity for i in receive.items)
+                receive.total_scrap = sum(i.scrap_quantity or 0 for i in receive.items)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
@@ -3075,9 +3141,10 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error('收货单没有明细，无法完成')
             for row in receive.items:
-                if not row.material or row.material.status == 'inactive':
+                error = _subcontract_material_error(row.material, row.unit_id)
+                if error:
                     db.session.rollback()
-                    return api_error(f'物料 {row.material.code} 已停用，不能收货' if row.material else '收货物料不存在')
+                    return api_error(error)
             from services.subcontract_receipts import unlisted_receipt_error
             plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [row.material_id for row in receive.items])
             if plan_error:
@@ -3154,6 +3221,15 @@ def register_subcontract_routes(app):
             if not ok:
                 return api_error('该委外收货单已反提交，不能重复操作')
             receive = locked
+            if receive.subcontract_order_id:
+                from app import SubcontractOrder, SubcontractProgress
+                parent = db.session.get(SubcontractOrder, receive.subcontract_order_id)
+                if not parent or parent.status == 'cancelled' or (
+                    parent.status == 'completed' and not SubcontractProgress.query.filter_by(
+                        subcontract_order_id=parent.id, process_type='auto_receipt_close').first()
+                ):
+                    db.session.rollback()
+                    return api_error('原委外单不存在、已取消或已人工完结，不能反提交收货')
             audit_checkpoint = stock_document_audit_checkpoint(receive)
             recorded_result = _reverse_recorded_order_stock(receive)
             if recorded_result is not None and not recorded_result[0]:
@@ -3485,6 +3561,10 @@ def register_subcontract_routes(app):
                 if plan_error:
                     db.session.rollback()
                     return api_error(plan_error, 400)
+                error = _subcontract_material_error(material)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
                 scrap_quantity = _get_excel_number(row, col_map, 'scrap_quantity', 0)
                 price = _get_excel_number(row, col_map, 'price', 0)
                 amount = round_money_product(quantity, price)

@@ -7,6 +7,11 @@ from uuid import uuid4
 
 def check_inbound_materials(order):
     """Recheck live material status after acquiring the receipt write lock."""
+    if getattr(order, 'business_type', None) == '其他入库' and getattr(order, 'id', None):
+        from services.subcontract_returns import _return_error
+        reason = _return_error(order)
+        if reason:
+            return reason
     inactive_return = False
     for item in order.items:
         if not item.material:

@@ -168,6 +168,9 @@ def _production_draft_error(order):
 
     db.session.flush()
     db.session.expire(order, ['items'])
+    if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
+        from services.subcontract_returns import _return_error
+        return _return_error(order, editing=True)
     error = check_work_order_finished_receipt(order, include_pending=True)
     if not error and getattr(order, 'source_project_requisition_id', None):
         _, error = check_work_order_return_remaining(order)
@@ -1306,6 +1309,8 @@ def register_in_order_routes(app):
         order.customer_id = new_customer_id
         order.business_type = new_business_type
         order.date = order_date
+        if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ') and order.purpose != (data.get('purpose') or '').strip():
+            return fail('委外退料不能修改原单用途')
         order.purpose = (data.get('purpose') or '').strip()
         order.contract_no = (data.get('contract_no') or '').strip() or None
         order.project_name = _product_header_project(
@@ -1314,7 +1319,8 @@ def register_in_order_routes(app):
         order.location = location
         order.remark = (data.get('remark') or '').strip()
         if (getattr(order, 'source_work_order_id', None)
-                or getattr(order, 'source_project_requisition_id', None)):
+                or getattr(order, 'source_project_requisition_id', None)
+                or (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
             finish_error = _production_draft_error(order)
             if finish_error:
                 return fail(finish_error)
@@ -1715,6 +1721,8 @@ def register_in_order_routes(app):
 
             order.business_type = business_type
             order.auto_push_requisition = bool(auto_push_requisition and business_type == '采购入库')
+            if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ') and order.purpose != purpose:
+                return fail('委外退料不能修改原单用途')
             order.purpose = purpose
             order.warehouse = warehouse
             order.location = location
@@ -1944,7 +1952,8 @@ def register_in_order_routes(app):
 
             recalculate_order_total(order)
             if (getattr(order, 'source_work_order_id', None)
-                    or getattr(order, 'source_project_requisition_id', None)):
+                    or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
                 finish_error = _production_draft_error(order)
                 if finish_error:
                     return fail(finish_error)
@@ -2158,7 +2167,8 @@ def register_in_order_routes(app):
                 source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
                 update_purchase_order_status(source_item.purchase_order)
             if (getattr(order, 'source_work_order_id', None)
-                    or getattr(order, 'source_project_requisition_id', None)):
+                    or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
                 finish_error = _production_draft_error(order)
                 if finish_error:
                     return fail(finish_error)
@@ -2313,7 +2323,8 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 return api_error(errors[0] if errors else '未添加任何明细')
             if (getattr(order, 'source_work_order_id', None)
-                    or getattr(order, 'source_project_requisition_id', None)):
+                    or getattr(order, 'source_project_requisition_id', None)
+                    or (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
                 finish_error = _production_draft_error(order)
                 if finish_error:
                     db.session.rollback()
@@ -2377,6 +2388,11 @@ def register_in_order_routes(app):
 
         db.session.delete(item)
         try:
+            if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
+                error = _production_draft_error(order)
+                if error:
+                    db.session.rollback()
+                    return api_error(error)
             recalculate_order_total(order)
             db.session.commit()
         except Exception as e:
@@ -2485,7 +2501,8 @@ def register_in_order_routes(app):
             update_purchase_order_status(source_item.purchase_order)
         item.quantity = new_quantity
         if quantity_changed and (getattr(locked, 'source_work_order_id', None)
-                or getattr(locked, 'source_project_requisition_id', None)):
+                or getattr(locked, 'source_project_requisition_id', None)
+                or (getattr(locked, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
             finish_error = _production_draft_error(locked)
             if finish_error:
                 return fail(finish_error)
@@ -2593,6 +2610,8 @@ def register_in_order_routes(app):
         ).get_or_404(id)
         if not source.items:
             return api_error('原入库单没有明细，不能复制')
+        if source.source_work_order_id or (source.purpose or '').startswith('委外余料退回：原委外单 '):
+            return api_error('工单入库或委外退料不能复制，请从原单重新下推', 409)
         # AUD-018：停用物料禁止复制生成新入库草稿
         for _src_item in source.items:
             if _src_item.material and (getattr(_src_item.material, 'status', 'active') or 'active') != 'active':
@@ -3433,6 +3452,13 @@ def register_in_order_routes(app):
                 valid, message = completed_sales_return_check(order)
                 if not valid:
                     return fail(message)
+            if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
+                from services.subcontract_returns import _return_error
+                db.session.flush()
+                db.session.expire(order, ['items'])
+                reason = _return_error(order)
+                if reason:
+                    return fail(reason)
             if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
                     or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
                 from services.work_order_sync import check_work_order_return_remaining
@@ -3566,6 +3592,9 @@ def register_in_order_routes(app):
             if order.business_type == '销售退货入库':
                 from app import _release_document_push_lines
                 _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
+            if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
+                from app import _release_document_push_lines
+                _release_document_push_lines('subcontract_return', order.id, '删除委外退料草稿')
             db.session.delete(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
                 update_purchase_order_status(purchase_order)
@@ -3977,6 +4006,9 @@ def register_in_order_routes(app):
                 if order.business_type == '销售退货入库':
                     from app import _release_document_push_lines
                     _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
+                if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
+                    from app import _release_document_push_lines
+                    _release_document_push_lines('subcontract_return', order.id, '删除委外退料草稿')
                 db.session.delete(order)
                 # 每张单据独立提交，保证单点失败仅回滚自身
                 deleted_at = datetime.now()
