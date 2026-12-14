@@ -284,9 +284,10 @@
         <input type="hidden" name="revision" value="{{ item.fulfillment_revision or 0 }}">
         <div class="col-12 fw-semibold">{{ item.material.code }} {{ item.material.name }}</div>
         <label class="col-md-2">变更后订购总量<input class="form-control" name="quantity" type="number" min="0" step="0.01" value="{{ item.quantity }}"></label>
-        <label class="col-md-2">已确认到货日<input class="form-control" name="receipt_date" type="date" value="{{ item.confirmed_receipt_date or '' }}"></label>
+        {% set promise_fulfilled = item.confirmed_receipt_quantity and confirmed_quantities.get(item.id) == 0 %}
+        <label class="col-md-2">已确认到货日<input class="form-control" name="receipt_date" type="date" value="{{ '' if promise_fulfilled else (item.confirmed_receipt_date or '') }}"></label>
         <label class="col-md-2">到货仓库<select class="form-select" name="warehouse_id"><option value="">请选择</option>
-            {% for warehouse in warehouses %}<option value="{{ warehouse.id }}" {% if item.confirmed_warehouse_id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
+            {% for warehouse in warehouses %}<option value="{{ warehouse.id }}" {% if not promise_fulfilled and item.confirmed_warehouse_id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
         </select></label>
         <label class="col-md-2">确认到货余量<input class="form-control" name="confirmed_quantity" type="number" min="0.01" step="0.01" value="{{ confirmed_quantities.get(item.id) or '' }}"></label>
         <label class="col-md-4">变更原因<input class="form-control" name="reason" maxlength="200" required></label>
