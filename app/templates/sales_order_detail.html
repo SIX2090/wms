@@ -551,7 +551,7 @@ function shipmentFields(fields) {
 function createOutbound() {
   const fields = shipmentFields({});
   if (!fields) return;
-  return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。', fields);
+  return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。', fields.location ? fields : undefined);
 }
 function createWorkOrders() {
   bootstrap.Modal.getOrCreateInstance(document.getElementById('woPlanModal')).show();

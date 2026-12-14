@@ -487,6 +487,7 @@ def test_p0_4_batch_and_single_export_formula_sanitization_and_alignment():
 
     with w.app.app_context():
         w, client, ids = _setup_case()
+        w.set_system_setting("price_dimension_enabled", "1")
         o_with = w.InOrder(
             order_no="IN-EXP-1", date=date.today(), business_type="采购入库",
             supplier_id=ids["sup"], warehouse=ids["wh_name"], status="pending", remark="@HYPERLINK(\"x\")",

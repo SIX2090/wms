@@ -363,7 +363,7 @@ def test_roles_and_price_dimension_on_exports():
 
         from flask import g
         admin = client_as("admin")
-        # price_dimension_enabled = 0 (default): /in_order/export omits price/amount headers; single/batch blank cells
+        # price_dimension_enabled = 0 (default): /in_order/export omits price/amount headers; single export omits both columns and values
         w.set_system_setting("price_dimension_enabled", "0")
         w.db.session.commit()
         g.pop("_system_setting_cache", None)
@@ -372,8 +372,9 @@ def test_roles_and_price_dimension_on_exports():
         assert "单价" not in hdr_off and "金额" not in hdr_off
         ws_single_off = load_workbook(io.BytesIO(admin.get(f"/in_order/{in_o.id}/export").data)).active
         s_hdr = [c.value for c in ws_single_off[1]]
-        assert ws_single_off.cell(2, s_hdr.index("单价") + 1).value in (None, "")
-        assert ws_single_off.cell(2, s_hdr.index("金额") + 1).value in (None, "")
+        assert "单价" not in s_hdr and "金额" not in s_hdr
+        assert ws_single_off.max_row == 2
+        assert not {11, 22, "11", "22"}.intersection(c.value for c in ws_single_off[2])
 
         # price_dimension_enabled = 1: headers & numeric price/amount appear
         w.set_system_setting("price_dimension_enabled", "1")
@@ -383,6 +384,7 @@ def test_roles_and_price_dimension_on_exports():
         hdr_on = [c.value for c in ws_list_on[1]]
         assert "单价" in hdr_on and "金额" in hdr_on
         ws_single_on = load_workbook(io.BytesIO(admin.get(f"/in_order/{in_o.id}/export").data)).active
+        s_hdr = [c.value for c in ws_single_on[1]]
         assert float(ws_single_on.cell(2, s_hdr.index("单价") + 1).value) == 11.0
         assert float(ws_single_on.cell(2, s_hdr.index("金额") + 1).value) == 22.0
 

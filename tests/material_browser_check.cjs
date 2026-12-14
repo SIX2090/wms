@@ -160,16 +160,15 @@ async function exercise(browser,fixture,migrated){
          await control.getAttribute('data-wms-save-complete-proxy')!==null,'Missing stock posting action');
   }
   const begin=Date.now();
-  const [saved,posted]=await Promise.all([
-   submitAndObserve(page,'/'+family+'/add',()=>control.click()),
-   migrated?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===action):null
-  ]);
+  const before=record.posts.length;
+  const saved=await submitAndObserve(page,'/'+family+'/add',()=>control.click());
   const body=JSON.parse(saved.text);
   check(saved.status===200&&body.status==='success','Core draft save failed');
   check(body.id===id,'Core draft save changed the document identity');
-  if(migrated)check(posted.status()===200,'Stock posting failed '+action+' '+posted.status());
+  if(migrated)check(body.completed===true,'Single save request must finish posting '+detail);
   await page.waitForURL(url=>url.pathname===detail);
-  check(record.posts.filter(p=>p===action).length===(migrated?1:0),'Unexpected completion count');
+  check(record.posts.slice(before).filter(p=>p==='/'+family+'/add').length===1,'Unexpected save count');
+  check(!record.posts.includes(action),'Duplicate completion outside save transaction');
   const snapshot=await (await page.request.get(fixture.origin+'/__lab/state',{headers:{'X-Lab-Instance':fixture.instance},maxRedirects:0})).json();
   const expected=migrated?(family==='in_order'?[26,28]:[27,25])[i]:25;
   check(snapshot.stock===expected&&snapshot.transaction_stock===expected&&snapshot.location_stock===25,

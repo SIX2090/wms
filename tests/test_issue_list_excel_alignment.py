@@ -10,6 +10,7 @@ from tests.test_requisition_location_flow_integration import scene, wms
 def test_issue_list_and_export_sort_the_same_visible_rows(scene):
     client, warehouse, _, material, _ = scene
     wms.User.query.filter_by(username='u1-integration').one().role = 'warehouse'
+    wms.set_system_setting('price_dimension_enabled', '1')
     for code, name, amounts in [('A', 'A车间', [32, 2]), ('Z', 'Z车间', [11]), ('E', '空草稿', [])]:
         department = wms.Department(code=code, name=name)
         order = wms.OutOrder(order_no='LL-' + code, date=date.today(), warehouse='U1仓A',

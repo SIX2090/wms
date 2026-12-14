@@ -124,6 +124,7 @@ def test_receive_form_has_required_warehouse_select(client):
 
 def test_issue_add_uses_explicit_warehouse(client):
     resp = client.post("/subcontract/issue/add", data={
+        "material_id": "1", "quantity": "1",
         "subcontract_order_id": str(_order_id()),
         "warehouse": "委外仓",
         "remark": "显式选仓",
@@ -152,6 +153,7 @@ def test_receive_add_uses_explicit_warehouse(client):
 def test_issue_add_without_warehouse_keeps_parent_fallback(client):
     """API/旧客户端不传仓库：保留父单继承兜底（向后兼容，不受本次表单改动影响）。"""
     resp = client.post("/subcontract/issue/add", data={
+        "material_id": "1", "quantity": "1",
         "subcontract_order_id": str(_order_id()),
         "remark": "未传仓库",
     })

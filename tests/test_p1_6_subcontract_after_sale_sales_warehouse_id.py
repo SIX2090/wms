@@ -112,6 +112,7 @@ class TestSubcontractWarehouseIdParam:
     def test_issue_add_accepts_warehouse_id(self, client):
         wh2 = _wh_id("委外仓")
         resp = client.post("/subcontract/issue/add", data={
+            "material_id": "1", "quantity": "1",
             "subcontract_order_id": str(_order_id()),
             "warehouse_id": str(wh2),
             "remark": "ID 选仓",
@@ -144,6 +145,7 @@ class TestSubcontractWarehouseIdParam:
         """
         wh2 = _wh_id("委外仓")
         resp = client.post("/subcontract/issue/add", data={
+            "material_id": "1", "quantity": "1",
             "subcontract_order_id": str(_order_id()),
             "warehouse": "主仓",
             "warehouse_id": str(wh2),
@@ -156,6 +158,7 @@ class TestSubcontractWarehouseIdParam:
 
     def test_invalid_warehouse_id_rejected(self, client):
         resp = client.post("/subcontract/issue/add", data={
+            "material_id": "1", "quantity": "1",
             "subcontract_order_id": str(_order_id()),
             "warehouse_id": "999999",
         })

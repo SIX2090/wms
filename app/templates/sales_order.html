@@ -226,7 +226,7 @@
                             {% endif %}
                             {% if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
                             {% if location_management_enabled %}
-                            <a class="btn btn-sm btn-outline-success" href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}">选库位发货</a>
+                            <a class="btn btn-sm btn-outline-success" href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">选库位发货</a>
                             {% else %}
                             <button type="button" class="btn btn-sm btn-outline-success" title="生成出库草稿" data-action="createOut" data-id="{{ order.id }}">
                                 <i class="bi bi-box-arrow-up"></i>

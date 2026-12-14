@@ -20,6 +20,12 @@ from decimal import Decimal
 ns.update(current_user=actual_login_user, request=actual_request, defaultdict=defaultdict, Decimal=Decimal)
 for name in ('_direct_return_filter', 'check_work_order_requisition_revert_allowed'):
     extract('app/services/work_order_sync.py', name)
+return_module='app/services/subcontract_returns.py'
+for node in ast.parse((root/return_module).read_text(encoding='utf-8-sig')).body:
+    if isinstance(node,ast.Assign) and node.targets[0].id in ('_PREFIX','_TARGET'):
+        ns[node.targets[0].id]=ast.literal_eval(node.value)
+for name in ('_links','_returns','_reversal_error'):
+    extract(return_module,name)
 for name in ('subcontract_receipt_balances', 'refresh_subcontract_receipts'):
     extract('app/services/subcontract_receipts.py', name)
 for filename,names in [('requisition.py',('revert_requisition',)),
@@ -253,7 +259,7 @@ def main():
         if (isinstance(node,ast.Tuple) and all(isinstance(value,ast.Constant) for value in node.elts)
                 and 'services.warehouse_stock_service' in [value.value for value in node.elts]):
             node.elts.extend(ast.Constant(value=name) for name in ('services.document_return_guard','services.warehouse_identity',
-                                                                    'services.work_order_sync','models'))
+                                                                    'services.work_order_sync','services.subcontract_returns','models'))
     suite=next(n for n in original.body if isinstance(n,ast.ClassDef) and n.name=='RealModelBoundaries')
     original.body[original.body.index(suite):original.body.index(suite)]=ast.parse(setup+EXTRA_SETUP).body
     # This is an additional suite, not a replacement for the existing 115-case

@@ -115,7 +115,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
  if(['readonly','validation'].includes(mode)){assert.equal(sent.length,0);assert.equal(href,'original');if(mode==='validation')assert(list.innerHTML.includes('customer'));return;}
  assert.equal(sent.length,1);assert(buttons.every(b=>b.disabled));await ctx.submitForm();assert.equal(sent.length,1,'repeat save cannot create duplicate');
  const req=sent[0],h=new Headers(req.o.headers);assert.equal(req.u,'/after_sale_out/add');assert.equal(req.o.method,'POST');assert.equal(req.o.credentials,'same-origin');assert.equal(h.get('X-CSRFToken'),'fixture-csrf');assert.equal(h.get('Content-Type'),'application/json');assert.equal(h.get('X-Requested-With'),'XMLHttpRequest');
- assert.deepEqual(JSON.parse(req.o.body),{...fields,location:p.location?'A-01':'',items:[{line_id:p.line_id,code:'MAT-FIXTURE',quantity:2,price:3.5,remark:'fixture line remark'}]});
+ assert.deepEqual(JSON.parse(req.o.body),{...fields,save_and_complete:true,location:p.location?'A-01':'',items:[{line_id:p.line_id,code:'MAT-FIXTURE',quantity:2,price:3.5,remark:'fixture line remark'}]});
  resolveRequest();await flush();
  if(mode==='success'){
   assert.equal(sent.length,2);assert.equal(sent[1].u,'/after_sale_out/9/complete');
