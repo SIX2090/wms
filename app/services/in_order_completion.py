@@ -5,6 +5,16 @@ from __future__ import annotations
 from uuid import uuid4
 
 
+def check_inbound_materials(order):
+    """Recheck live material status after acquiring the receipt write lock."""
+    for item in order.items:
+        if not item.material:
+            return '入库明细物料不存在，请核对'
+        if (item.material.status or 'active') != 'active':
+            return f'物料 {item.material.code} 已停用，禁止完成入库'
+    return None
+
+
 def check_supplied_receipt_order(order):
     """Validate customer-supplied inbound ownership rules across all completion paths."""
     if any(getattr(row, 'is_customer_supplied', False) for row in (order.items or [])):

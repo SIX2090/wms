@@ -220,9 +220,11 @@ def _patch_sync_env(monkeypatch, *, wo=None, req_rows=None, in_rows=None, code='
         work_order_id='wo_id', status='st', id='id', req_no='rn', items='it',
         query=_FakeQ(all_objs=req_rows),
     )
+    from sqlalchemy import column
     fake_models.InOrder = SimpleNamespace(
-        source_work_order_id='wo_id', work_order_in_kind='k', status='st', id='id',
-        purpose='p', items='it', query=_FakeQ(all_objs=in_rows),
+        source_work_order_id='wo_id', work_order_in_kind='k', status=column('status'), id='id',
+        source_project_requisition_id=column('source_project_requisition_id'),
+        purpose=column('purpose'), items='it', query=_FakeQ(all_objs=in_rows),
     )
     fake_models.Material = object
     monkeypatch.setitem(sys.modules, 'models', fake_models)

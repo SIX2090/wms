@@ -1243,7 +1243,7 @@ def register_mobile_routes(app):
         from services.in_order_completion import (
             check_purchase_order_not_closed_for_inbound,
             check_purchase_over_receive_for_order,
-            check_supplied_receipt_order,
+            check_inbound_materials, check_supplied_receipt_order,
             execute_auto_push_requisition,
             sync_in_order_purchase_order_statuses,
         )
@@ -1325,7 +1325,7 @@ def register_mobile_routes(app):
                     if not wo_ok:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': wo_msg}), 400
-                ownership_error = check_supplied_receipt_order(order)
+                ownership_error = check_inbound_materials(order) or check_supplied_receipt_order(order)
                 if ownership_error:
                     db.session.rollback()
                     return jsonify({'status': 'error', 'success': False, 'msg': ownership_error}), 400

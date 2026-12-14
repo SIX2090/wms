@@ -762,32 +762,17 @@ def register_requisition_routes(app):
                 return api_error('该工单领料单已撤销，不能重复操作')
             requisition = locked
             has_wo_link = bool(getattr(requisition, 'work_order_id', None))
-            if getattr(requisition, 'project_bom_revision_id', None) and InOrder.query.filter_by(
-                source_project_requisition_id=requisition.id,
-            ).first():
-                db.session.rollback()
-                return api_error('请先处理原领料单的工程退料单，再反提交领料', 409)
-            has_direct_return = False
-            if not has_wo_link and getattr(requisition, 'req_no', None):
-                has_direct_return = (
-                    InOrder.query.filter(
-                        InOrder.purpose == f'生产退料：原领料单 {requisition.req_no}',
-                        InOrder.status == 'completed',
-                    ).first()
-                    is not None
-                )
             if has_wo_link:
                 from services.work_order_sync import check_work_order_allows_execution_change
                 wo_ok, wo_msg = check_work_order_allows_execution_change(requisition.work_order_id, action_label='反提交领料')
                 if not wo_ok:
                     db.session.rollback()
                     return api_error(wo_msg, 400)
-            if has_wo_link or has_direct_return or requisition.project_bom_revision_id:
-                from services.work_order_sync import check_work_order_requisition_revert_allowed
-                rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
-                if not rev_ok:
-                    db.session.rollback()
-                    return api_error(rev_msg, 400)
+            from services.work_order_sync import check_work_order_requisition_revert_allowed
+            rev_ok, rev_msg = check_work_order_requisition_revert_allowed(requisition)
+            if not rev_ok:
+                db.session.rollback()
+                return api_error(rev_msg, 409)
             audit_checkpoint = stock_document_audit_checkpoint(requisition, reference_type='requisition')
             # 恢复库存（走 add_stock 写流水+归一化，与 complete_requisition 对称）
             recorded_result = _reverse_recorded_order_stock(requisition)
@@ -1234,10 +1219,12 @@ def register_requisition_routes(app):
         except ValidationError as exc:
             return api_error(f'退料参数无效：{exc}')
 
-        order = ProductionRequisition.query.options(
-            joinedload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material)
-        ).get_or_404(id)
-        if order.status != 'completed':
+        from app import _acquire_order_write_lock
+        from services.work_order_sync import _direct_return_filter
+        order, locked = _acquire_order_write_lock(
+            ProductionRequisition, id, 'completed',
+            joinedload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material))
+        if not locked:
             return api_error('只有已完成的工单领料单才能生成生产退料入库草稿')
         if not order.items:
             return api_error('原工单领料单没有明细，无法生成退料草稿')
@@ -1260,20 +1247,9 @@ def register_requisition_routes(app):
 
         # AUD-017：扣除该领料单历史累计已生成退料量（含草稿与已完成），避免反复退料超发
         returned_total_by_mat = {}
-        req_return_prefix = f'生产退料：原领料单 {order.req_no}'
-        escaped_req_prefix = req_return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
         existing_req_returns = (
-            InOrder.query
-            .options(joinedload(InOrder.items))
-            .filter(
-                InOrder.business_type == '其他入库',
-                InOrder.status.in_(('pending', 'completed')),
-                db.or_(
-                    InOrder.purpose == req_return_prefix,
-                    InOrder.purpose.like(f'{escaped_req_prefix} /%', escape='\\'),
-                    InOrder.purpose.like(f'{escaped_req_prefix} %', escape='\\'),
-                ),
-            )
+            InOrder.query.options(joinedload(InOrder.items))
+            .filter(_direct_return_filter(order), InOrder.status.in_(('pending', 'completed')))
             .all()
         )
         for ret_ord in existing_req_returns:
@@ -1331,7 +1307,7 @@ def register_requisition_routes(app):
             location=(order.location or '').strip(),
             source_work_order_id=order.work_order_id,
             work_order_in_kind='production_return' if order.work_order_id else None,
-            source_project_requisition_id=order.id if order.project_bom_revision_id else None,
+            source_project_requisition_id=order.id,
             purpose=purpose_text,
             remark=remark_text[:200],
             status='pending',

@@ -418,6 +418,18 @@ def check_work_order_requisition_over_issue(requisition, candidate_items=None, *
     return True, is_over_issue, ''
 
 
+def _direct_return_filter(requisition):
+    """Prefer the receipt FK. Reserve old unlinked documents only for their exact source boundary."""
+    from sqlalchemy import and_, or_
+    from models import InOrder
+    prefix = f'生产退料：原领料单 {requisition.req_no}'
+    return or_(
+        InOrder.source_project_requisition_id == requisition.id,
+        and_(InOrder.source_project_requisition_id.is_(None),
+             or_(InOrder.purpose == prefix, InOrder.purpose.startswith(prefix + ' /', autoescape=True))),
+    )
+
+
 def check_work_order_return_remaining(in_order):
     """生产退料防超退真闸：关联工单退料与领料单直推退料均不得超过已实领净余量，返回 (ok, msg)。"""
     if in_order is None:
@@ -441,21 +453,26 @@ def check_work_order_return_remaining(in_order):
         return True, ''
 
     if project_request_id:
-        from models.documents import ProjectBOMRevision
         source = db.session.get(ProductionRequisition, project_request_id)
-        revision = db.session.get(ProjectBOMRevision, source.project_bom_revision_id) if source else None
-        if not revision or source.status != 'completed':
-            return False, '来源工程领料已变化，请刷新'
-        error = _contract_finish_error(revision, changing_return=in_order.id, returns=current_by_mat)
-        if error:
-            return False, error
-    elif wo_id and kind == 'production_return':
+        if not source or source.status != 'completed' or source.work_order_id != wo_id:
+            return False, '来源领料单已变化，请核对'
+        if in_order.business_type != '其他入库' or (wo_id and kind != 'production_return'):
+            return False, '领料退回必须保留原退料类型及工单'
+        if source.project_bom_revision_id:
+            from models.documents import ProjectBOMRevision
+            revision = db.session.get(ProjectBOMRevision, source.project_bom_revision_id)
+            if not revision:
+                return False, '来源工程领料已变化，请刷新'
+            error = _contract_finish_error(revision, changing_return=in_order.id, returns=current_by_mat)
+            if error:
+                return False, error
+    if wo_id and kind == 'production_return' and not (project_request_id and source.project_bom_revision_id):
         allowed, reason = _protect_finished_work(wo_id, changing_return=in_order.id, quantities=current_by_mat)
         if not allowed:
             return False, reason
 
     # 分支 1：关联生产工单的退料入库（work_order_in_kind == 'production_return'）
-    if wo_id and kind == 'production_return' and not project_request_id:
+    if wo_id and kind == 'production_return':
         issued_by_mat = {}
         completed_reqs = (
             ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
@@ -496,56 +513,44 @@ def check_work_order_return_remaining(in_order):
                 mat = db.session.get(Material, mid)
                 code = mat.code if mat else str(mid)
                 return False, f'物料 {code} 退料数量({req_qty:g})超过关联工单剩余可退数量({remain:g})'
-        return True, ''
 
-    # 分支 2：由领料单直接下推的生产退料（purpose == '生产退料：原领料单 <req_no>'）
-    prefix = '生产退料：原领料单 '
-    if project_request_id or purpose.startswith(prefix):
-        orig_req_no = purpose[len(prefix):].strip() if purpose.startswith(prefix) else ''
-        if project_request_id or orig_req_no:
-            req_condition = (ProductionRequisition.id == project_request_id if project_request_id
-                             else ProductionRequisition.req_no == orig_req_no)
-            orig_req = (
-                ProductionRequisition.query.options(selectinload(ProductionRequisition.items))
-                .filter(req_condition)
-                .populate_existing()
-                .first()
+    # 新退料即使修改用途，也按原领料单单独限量。历史无关联草稿不得从文字推断归属。
+    if project_request_id:
+        orig_req = source
+        orig_req_no = source.req_no
+        if (source.warehouse != in_order.warehouse or
+                (source.location or '') != (in_order.location or '')):
+            return False, '退料必须使用原领料单的仓库及库位'
+        orig_issued = {}
+        for item in (orig_req.items or ()):
+            qty = float(item.quantity or 0)
+            if item.material_id and qty > 0:
+                orig_issued[item.material_id] = round(orig_issued.get(item.material_id, 0.0) + qty, 4)
+        other_returned = {}
+        other_returns = (
+            InOrder.query.options(selectinload(InOrder.items))
+            .filter(
+                _direct_return_filter(orig_req),
+                InOrder.status.in_(('pending', 'completed')),
+                InOrder.id != getattr(in_order, 'id', 0),
             )
-            if project_request_id and (orig_req is None or orig_req.warehouse != in_order.warehouse
-                                       or orig_req.location != in_order.location):
-                return False, '工程退料必须使用原领料单的仓库及库位'
-            if orig_req is not None:
-                orig_req_no = orig_req.req_no
-                if orig_req.status != 'completed':
-                    return False, f'原领料单 {orig_req_no} 未处于已完成状态，不能完成生产退料'
-                orig_issued = {}
-                for item in (orig_req.items or ()):
-                    qty = float(item.quantity or 0)
-                    if item.material_id and qty > 0:
-                        orig_issued[item.material_id] = round(orig_issued.get(item.material_id, 0.0) + qty, 4)
-                other_returned = {}
-                other_returns = (
-                    InOrder.query.options(selectinload(InOrder.items))
-                    .filter(
-                        InOrder.source_project_requisition_id == project_request_id if project_request_id
-                        else InOrder.purpose == purpose,
-                        InOrder.status == 'completed',
-                        InOrder.id != getattr(in_order, 'id', 0),
-                    )
-                    .populate_existing()
-                    .all()
-                )
-                for doc in other_returns:
-                    for item in (doc.items or ()):
-                        qty = float(item.quantity or 0)
-                        if item.material_id and qty > 0:
-                            other_returned[item.material_id] = round(other_returned.get(item.material_id, 0.0) + qty, 4)
-                for mid, req_qty in current_by_mat.items():
-                    remain = max(0.0, round(orig_issued.get(mid, 0.0) - other_returned.get(mid, 0.0), 4))
-                    if req_qty > remain + _QTY_EPS:
-                        mat = db.session.get(Material, mid)
-                        code = mat.code if mat else str(mid)
-                        return False, f'物料 {code} 退料数量({req_qty:g})超过原领料单 {orig_req_no} 剩余可退数量({remain:g})'
+            .populate_existing()
+            .all()
+        )
+        for doc in other_returns:
+            for item in (doc.items or ()):
+                qty = float(item.quantity or 0)
+                if item.material_id and qty > 0:
+                    other_returned[item.material_id] = round(other_returned.get(item.material_id, 0.0) + qty, 4)
+        for mid, req_qty in current_by_mat.items():
+            remain = max(0.0, round(orig_issued.get(mid, 0.0) - other_returned.get(mid, 0.0), 4))
+            if req_qty > remain + _QTY_EPS:
+                mat = db.session.get(Material, mid)
+                code = mat.code if mat else str(mid)
+                return False, f'物料 {code} 退料数量({req_qty:g})超过原领料单 {orig_req_no} 剩余可退数量({remain:g})'
+
+    elif purpose.startswith('生产退料：原领料单 '):
+        return False, '历史退料缺少原领料单关联，请按原凭证核对'
 
     return True, ''
 
@@ -575,25 +580,9 @@ def check_work_order_requisition_revert_allowed(requisition):
     if not this_by_mat:
         return True, ''
 
-    # 1) 检查直接以本领料单作为退料来源的已完成退料单
-    req_purpose = f'生产退料：原领料单 {requisition.req_no}'
-    direct_returns = (
-        InOrder.query.options(selectinload(InOrder.items))
-        .filter(
-            InOrder.purpose == req_purpose,
-            InOrder.status == 'completed',
-        )
-        .populate_existing()
-        .all()
-    )
-    if direct_returns:
-        has_qty = any(
-            float(it.quantity or 0) > _QTY_EPS
-            for doc in direct_returns
-            for it in (doc.items or ())
-        )
-        if has_qty:
-            return False, f'领料单 {requisition.req_no} 存在已完成的生产退料单，请先反提交退料单后再撤销领料'
+    if InOrder.query.filter(_direct_return_filter(requisition),
+                            InOrder.status.in_(('pending', 'completed'))).first():
+        return False, f'领料单 {requisition.req_no} 存在关联退料，请先处理退料单后再反提交领料'
 
     # 2) 若关联生产工单，确保扣除本单实领后 剩余实领 >= 累计已完成退料
     wo_id = getattr(requisition, 'work_order_id', None)

@@ -163,6 +163,17 @@ def _build_batch_in_order_select_all_query(payload, *, forced_status=None):
     return query, None
 
 
+def _production_draft_error(order):
+    from services.work_order_sync import check_work_order_finished_receipt, check_work_order_return_remaining
+
+    db.session.flush()
+    db.session.expire(order, ['items'])
+    error = check_work_order_finished_receipt(order, include_pending=True)
+    if not error and getattr(order, 'source_project_requisition_id', None):
+        _, error = check_work_order_return_remaining(order)
+    return error
+
+
 def _supplied_receipt_error(order):
     if any(row.is_customer_supplied for row in order.items):
         if order.business_type != '其他入库':
@@ -1295,10 +1306,9 @@ def register_in_order_routes(app):
         order.warehouse = warehouse
         order.location = location
         order.remark = (data.get('remark') or '').strip()
-        if getattr(order, 'source_work_order_id', None):
-            from services.work_order_sync import check_work_order_finished_receipt
-
-            finish_error = check_work_order_finished_receipt(order, include_pending=True)
+        if (getattr(order, 'source_work_order_id', None)
+                or getattr(order, 'source_project_requisition_id', None)):
+            finish_error = _production_draft_error(order)
             if finish_error:
                 return fail(finish_error)
         recalculate_order_total(order)
@@ -1926,12 +1936,9 @@ def register_in_order_routes(app):
                         source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
 
             recalculate_order_total(order)
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import check_work_order_finished_receipt
-
-                db.session.flush()
-                db.session.expire(order, ['items'])
-                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+            if (getattr(order, 'source_work_order_id', None)
+                    or getattr(order, 'source_project_requisition_id', None)):
+                finish_error = _production_draft_error(order)
                 if finish_error:
                     return fail(finish_error)
             if business_type == '其他入库' and items_data and purpose in (
@@ -2143,12 +2150,9 @@ def register_in_order_routes(app):
             if source_item:
                 source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
                 update_purchase_order_status(source_item.purchase_order)
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import check_work_order_finished_receipt
-
-                db.session.flush()
-                db.session.expire(order, ['items'])
-                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+            if (getattr(order, 'source_work_order_id', None)
+                    or getattr(order, 'source_project_requisition_id', None)):
+                finish_error = _production_draft_error(order)
                 if finish_error:
                     return fail(finish_error)
             recalculate_order_total(order)
@@ -2301,12 +2305,9 @@ def register_in_order_routes(app):
             if added == 0:
                 db.session.rollback()
                 return api_error(errors[0] if errors else '未添加任何明细')
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import check_work_order_finished_receipt
-
-                db.session.flush()
-                db.session.expire(order, ['items'])
-                finish_error = check_work_order_finished_receipt(order, include_pending=True)
+            if (getattr(order, 'source_work_order_id', None)
+                    or getattr(order, 'source_project_requisition_id', None)):
+                finish_error = _production_draft_error(order)
                 if finish_error:
                     db.session.rollback()
                     return api_error(finish_error)
@@ -2476,12 +2477,9 @@ def register_in_order_routes(app):
             source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) - old_quantity + new_quantity)
             update_purchase_order_status(source_item.purchase_order)
         item.quantity = new_quantity
-        if quantity_changed and getattr(locked, 'source_work_order_id', None):
-            from services.work_order_sync import check_work_order_finished_receipt
-
-            db.session.flush()
-            db.session.expire(locked, ['items'])
-            finish_error = check_work_order_finished_receipt(locked, include_pending=True)
+        if quantity_changed and (getattr(locked, 'source_work_order_id', None)
+                or getattr(locked, 'source_project_requisition_id', None)):
+            finish_error = _production_draft_error(locked)
             if finish_error:
                 return fail(finish_error)
         item.price = new_price
@@ -2843,7 +2841,8 @@ def register_in_order_routes(app):
                 db.session.rollback()
                 return api_error('请至少添加一条入库明细')
             from services.device_quantities import equipment_document_error
-            ownership_error = _supplied_receipt_error(order) or equipment_document_error(order)
+            from services.in_order_completion import check_inbound_materials
+            ownership_error = check_inbound_materials(order) or _supplied_receipt_error(order) or equipment_document_error(order)
             if ownership_error:
                 db.session.rollback()
                 return api_error(ownership_error)
@@ -4120,7 +4119,8 @@ def register_in_order_routes(app):
                     db.session.rollback()
                     continue
             from services.device_quantities import equipment_document_error
-            ownership_error = _supplied_receipt_error(order) or equipment_document_error(order)
+            from services.in_order_completion import check_inbound_materials
+            ownership_error = check_inbound_materials(order) or _supplied_receipt_error(order) or equipment_document_error(order)
             if ownership_error:
                 skipped.append(f'{order.order_no}({ownership_error})')
                 db.session.rollback()

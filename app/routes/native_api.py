@@ -4146,7 +4146,9 @@ def register_native_api_routes(app):
                     return '产品入库'
                 if v in ('purchase', '采购', '采购入库'):
                     return '采购入库'
-                return (v or '其他入库')[:50]
+                if v in ('other', '其他', '其他入库'):
+                    return '其他入库'
+                raise ValueError('识别建稿仅支持采购入库、产品入库和其他入库，退货请从原出库单办理')
 
         payload = request.get_json(silent=True) or {}
         try:

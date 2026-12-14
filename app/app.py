@@ -6953,6 +6953,8 @@ def _purchase_reservation_error(source_item, saved_quantity=None):
 
 
 def validate_purchase_receive_quantity(source_item, receive_qty, material_code=None):
+    if source_item and (not source_item.material or source_item.material.status == 'inactive'):
+        return False, f'物料 {material_code or source_item.material_id} 不存在或已停用，不能收货'
     if not source_item or not should_block_purchase_over_receive():
         return True, None
     remain_qty = round_to_2_decimals((source_item.quantity or 0) - (source_item.received_quantity or 0))
@@ -28622,8 +28624,8 @@ def material_search_api():
     materials = filtered.limit(MATERIAL_SEARCH_API_LIMIT).all()
     # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
     _wh_obj, _wh_raw = None, (request.values.get('warehouse') or '').strip()
-    if _wh_raw:
-        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw)
+    if _wh_raw or request.values.get('warehouse_id'):
+        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw, request.values.get('warehouse_id'))
         if _wh_err: return api_json_error(_wh_err, 400)
     # BUG-2026-09-10-004（性能）：库存聚合与库位分布各预取一次——原实现每个物料
     # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
