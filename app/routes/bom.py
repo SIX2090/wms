@@ -1095,7 +1095,7 @@ def register_bom_routes(app):
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/bom/<int:bom_id>/create_requisition', methods=['POST'])
-    @require_role('production')
+    @require_role('production', 'warehouse')
     @login_required
     @web_document_command_idempotent
     def create_requisition_from_bom(bom_id):

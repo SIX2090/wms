@@ -98,3 +98,26 @@ fields.bomRequisitionId.value='12';modalHandler();assert.equal(fields.bomRequisi
     result = subprocess.run([node,'-e',script,json.dumps(str(ROOT/'app/static/js/requisition-bom.js'))],
                             capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('role', ['warehouse', 'purchase', 'viewer'])
+def test_bom_draft_role_only_reserves_without_posting(bom_case, role):
+    from app import Material, StockTransaction
+    client, ids = bom_case
+    db.session.get(User, ids['user']).role = role
+    wh = Warehouse(code='W-EMPTY', name='库存不足仓', status='active')
+    db.session.add(wh)
+    db.session.commit()
+    res = client.post(f"/bom/{ids['bom']}/create_requisition", json={'warehouse_id': wh.id, 'sets': 6})
+    if role == 'warehouse':
+        assert res.status_code == 200, res.get_data(as_text=True)
+        doc = ProductionRequisition.query.one()
+        assert doc.status == 'pending' and doc.bom_id == ids['bom'] and doc.items[0].quantity == 12 and not doc.work_order_id
+        blocked = client.post(f'/requisition/{doc.id}/complete', json={})
+        assert blocked.status_code in (400, 409) and '库存' in blocked.json['msg'], blocked.json
+        db.session.refresh(doc)
+        assert doc.status == 'pending'
+    else:
+        assert res.status_code == 403 and ProductionRequisition.query.count() == 0
+    assert db.session.get(Material, ids['material']).stock == 10
+    assert StockTransaction.query.count() == 0
