@@ -60,3 +60,8 @@ body.mobile-app-page .embedded-content { display:block !important; padding:14px;
 .h5-stock-entry .h5-function-card { display:grid; grid-template-columns:40px minmax(0,1fr); align-items:center; text-align:left; padding:12px 14px; }
 .h5-stock-entry .h5-card-icon { grid-row:span 2; }
 @media (max-width:300px) { .h5-function-grid { grid-template-columns:minmax(0,1fr); } }
+/* 平板、横屏的 H5 页面使用文档滚动，桌面外壳的固定高度仅适用于页签。 */
+@media (min-width:769px) {
+    html:has(body.mobile-app-page), body.mobile-app-page { height:auto; overflow-y:auto; }
+    body.mobile-app-page .app-wrapper, body.mobile-app-page .main-content { height:auto; overflow:visible; }
+}

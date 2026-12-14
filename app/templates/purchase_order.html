@@ -289,23 +289,6 @@
 
 {% block extra_js %}
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('.sortable-header').forEach(function(th) {
-        th.addEventListener('click', function() {
-            var sortField = this.dataset.sortable;
-            if (!sortField) return;
-            var currentSort = '{{ sort_by }}';
-            var currentOrder = '{{ sort_order }}';
-            var newOrder = (currentSort === sortField && currentOrder === 'asc') ? 'desc' : 'asc';
-            var url = new URL(window.location.href);
-            url.searchParams.set('sort', sortField);
-            url.searchParams.set('order', newOrder);
-            url.searchParams.set('page', '1');
-            window.location.href = url.toString();
-        });
-    });
-});
-
 async function submitImportForm() {
     if (submitImportForm.pending) return;
     const form = document.getElementById('importForm');

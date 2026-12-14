@@ -69,6 +69,9 @@
         var activeIdx = -1;
 
         function hide() {
+            reqSeq += 1;
+            if (timer) clearTimeout(timer);
+            items = [];
             dropdown.classList.remove('show');
             dropdown.style.display = 'none';
             activeIdx = -1;
@@ -118,14 +121,11 @@
             if (typeof opts.onSelect === 'function') opts.onSelect(mat);
         }
 
-        function onInput() {
+        function onInput(event) {
+            hide();
+            if (typeof opts.onClear === 'function') opts.onClear();
             var kw = String(input.value || '').trim();
-            if (!kw) {
-                hide();
-                if (typeof opts.onClear === 'function') opts.onClear();
-                return;
-            }
-            if (timer) clearTimeout(timer);
+            if (!kw || (event && event.isComposing)) return;
             timer = setTimeout(function () {
                 var seq = ++reqSeq;
                 Promise.resolve(fetcher(kw, opts)).then(function (list) {
@@ -138,6 +138,8 @@
         }
 
         function onKeydown(e) {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape') { hide(); return; }
             if (!dropdown.classList.contains('show') || !items.length) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -148,8 +150,7 @@
             } else if (e.key === 'Enter' && activeIdx >= 0) {
                 e.preventDefault();
                 pick(activeIdx);
-            } else if (e.key === 'Escape') {
-                hide();
+
             }
         }
 
@@ -160,15 +161,21 @@
             if (Number.isInteger(idx)) pick(idx);
         }
 
+        function preventBlur(event) { event.preventDefault(); }
+        input.addEventListener('blur', hide);
+        input.addEventListener('compositionend', onInput);
         input.addEventListener('input', onInput);
         input.addEventListener('keydown', onKeydown);
-        dropdown.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        dropdown.addEventListener('mousedown', preventBlur);
         dropdown.addEventListener('click', onDropdownClick);
 
         return {
             hide: hide,
             destroy: function () {
-                if (timer) clearTimeout(timer);
+                hide();
+                input.removeEventListener('blur', hide);
+                input.removeEventListener('compositionend', onInput);
+                dropdown.removeEventListener('mousedown', preventBlur);
                 input.removeEventListener('input', onInput);
                 input.removeEventListener('keydown', onKeydown);
                 dropdown.removeEventListener('click', onDropdownClick);
@@ -180,5 +187,5 @@
     root.WMS.formatNumber = formatNumber;
     root.WMS.formatQuantity = formatQuantity;
     root.WMS.formatMoney = formatMoney;
-    root.WMS.MaterialPicker = { create: createPicker, fetchMaterials: defaultFetchMaterials };
+    root.WMS.MaterialPicker = Object.assign(root.WMS.MaterialPicker || {}, { create: createPicker, fetchMaterials: defaultFetchMaterials });
 })(typeof window !== 'undefined' ? window : globalThis);

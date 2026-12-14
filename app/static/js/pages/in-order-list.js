@@ -1,27 +1,10 @@
 // Page code for the migrated in_order list.
 document.addEventListener('DOMContentLoaded', function() {
-    var configNode = document.getElementById('inOrderListConfig');
-    var pageConfig = configNode ? JSON.parse(configNode.textContent) : {};
     initCheckAll('inOrderTable');
     setupResizableTable({
         tableSelector: '.table-responsive-wrapper table',
         tableId: 'in-order-detail-list',
         minWidth: 70
-    });
-
-    document.querySelectorAll('.sortable-header').forEach(function(th) {
-        th.addEventListener('click', function() {
-            var sortField = this.dataset.sortable;
-            if (!sortField) return;
-            var currentSort = pageConfig.sortBy || 'id';
-            var currentOrder = pageConfig.sortOrder || 'desc';
-            var newOrder = (currentSort === sortField && currentOrder === 'asc') ? 'desc' : 'asc';
-            var url = new URL(window.location.href);
-            url.searchParams.set('sort', sortField);
-            url.searchParams.set('order', newOrder);
-            url.searchParams.set('page', '1');
-            window.location.href = url.toString();
-        });
     });
 
     // 供应商筛选：手工输入时清空已选 id，让后端走 supplier_name 模糊匹配；
@@ -179,6 +162,11 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
         return;
     }
     const isPrint = url === '/in_order/batch_print';
+    if (!isPrint && url !== '/in_order/batch_export' &&
+        document.querySelector('#inOrderTable .check-item[data-output-only]:checked')) {
+        showToast('已完成单据只可打印或导出，请取消勾选后重试', 'warning');
+        return;
+    }
     if (isPrint && ids.length !== 1) {
         showToast('此按钮一次打印1张，多张请点「跨页批打」，也可勾选待打列跨页选择', 'warning', 5000);
         return;

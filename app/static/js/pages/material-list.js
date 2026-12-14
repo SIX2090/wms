@@ -804,26 +804,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // 表头排序点击处理
-    var sortableHeaders = document.querySelectorAll('.sortable-header');
-    sortableHeaders.forEach(function(th) {
-        th.addEventListener('click', function(e) {
-            if (e.target.closest('.col-resize')) return;
-            // 如果正在拖拽，不触发排序
-            if (this.dataset.dragging === 'true') return;
-            var sortField = this.dataset.sortable;
-            if (!sortField) return;
-            var currentSort = materialPageData.sortBy;
-            var currentOrder = materialPageData.sortOrder;
-            var newOrder = (currentSort === sortField && currentOrder === 'asc') ? 'desc' : 'asc';
-            var url = new URL(window.location.href);
-            url.searchParams.set('sort', sortField);
-            url.searchParams.set('order', newOrder);
-            url.searchParams.set('page', '1');
-            window.location.href = url.toString();
-        });
-    });
-
     document.getElementById('addModal').addEventListener('show.bs.modal', function() {
         window.WmsRefreshDropdowns && window.WmsRefreshDropdowns();
     });

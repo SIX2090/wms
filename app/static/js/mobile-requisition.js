@@ -314,7 +314,7 @@
                 ln.edited_qty = ln.quantity;
             }
             var scanned = Number(ln.scanned_qty || 0);
-            var target = Number(ln.edited_qty || 0);
+            var target = Number(ln.edited_qty);
             var row = document.createElement('div');
             row.className = 'mreq-line-row';
             if (scanned > target + 1e-6) {
@@ -357,7 +357,7 @@
             plusBtn.disabled = isCompleted;
             plusBtn.addEventListener('click', function() {
                 ln.scanned_qty = Number(ln.scanned_qty || 0) + 1;
-                renderRequisitionDetail();
+                updateScanLine(ln);
             });
             ctrl.appendChild(plusBtn);
 
@@ -371,14 +371,11 @@
             qtyInput.step = '0.01';
             qtyInput.min = '0.01';
             qtyInput.className = 'form-control form-control-sm mreq-qty-input';
-            qtyInput.value = fmtQty(target);
+            qtyInput.value = String(target);
             qtyInput.disabled = isCompleted;
             qtyInput.addEventListener('input', function() {
-                var parsed = Number(qtyInput.value);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                    ln.edited_qty = parsed;
-                    updateDetailVerifySummary();
-                }
+                ln.edited_qty = qtyInput.value;
+                updateScanLine(ln);
             });
             qtyGroup.appendChild(lbl);
             qtyGroup.appendChild(qtyInput);
@@ -390,6 +387,19 @@
 
         updateDetailVerifySummary();
         detailPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function updateScanLine(line) {
+        var row = detailLinesList.children[activeReq.items.indexOf(line)];
+        var scanned = Number(line.scanned_qty || 0);
+        var target = Number(line.edited_qty);
+        var over = scanned > target + 1e-6;
+        row.classList.toggle('scanned-over', over);
+        row.classList.toggle('scanned-hit', !over && scanned > 1e-6);
+        var badge = row.querySelector('.mreq-pill');
+        badge.classList.toggle('mreq-pill-done', scanned > 1e-6);
+        badge.textContent = '已核 ' + fmtQty(scanned) + ' / ' + (line.edited_qty || '—') + ' ' + (line.unit_name || '');
+        updateDetailVerifySummary();
     }
 
     function loadRequisitionDetail(reqId) {
@@ -556,15 +566,15 @@
                 }
                 var targetRow = hitRows[0];
                 for (var i = 0; i < hitRows.length; i += 1) {
-                    if (Number(hitRows[i].scanned_qty || 0) + 1e-6 < Number(hitRows[i].edited_qty || hitRows[i].quantity || 0)) {
+                    if (Number(hitRows[i].scanned_qty || 0) + 1e-6 < Number(hitRows[i].edited_qty)) {
                         targetRow = hitRows[i];
                         break;
                     }
                 }
                 targetRow.scanned_qty = Number(targetRow.scanned_qty || 0) + 1;
-                var over = targetRow.scanned_qty > Number(targetRow.edited_qty || targetRow.quantity || 0) + 1e-6;
+                var over = targetRow.scanned_qty > Number(targetRow.edited_qty) + 1e-6;
                 setFeedback('核料命中：' + exact.code + ' 已核 ' + fmtQty(targetRow.scanned_qty) + (over ? '（提示：已超过计划行数量）' : ''), over ? 'warn' : 'ok');
-                renderRequisitionDetail();
+                updateScanLine(targetRow);
             }
         }).catch(function(err) {
             setFeedback((err && err.message) || '扫码识别失败', 'err');
@@ -573,9 +583,23 @@
 
     function submitComplete(confirmUnscanned) {
         if (!activeReq) return;
+        if (detailCompleteBtn.disabled) return;
         var lines = activeReq.items || [];
+        var inputs = detailLinesList.querySelectorAll('.mreq-qty-input');
+        if (!lines.length || inputs.length !== lines.length) {
+            setFeedback('领料明细已变化，请重新打开原单核对', 'err');
+            return;
+        }
+        for (var i = 0; i < inputs.length; i += 1) {
+            if (!inputs[i].value || !inputs[i].checkValidity() || !(inputs[i].valueAsNumber > 0)) {
+                setFeedback('第 ' + (i + 1) + ' 行实发数量须大于 0，最多两位小数', 'err');
+                inputs[i].focus();
+                return;
+            }
+            lines[i].edited_qty = inputs[i].valueAsNumber;
+        }
         var unscannedCount = lines.filter(function(ln) {
-            return Number(ln.quantity || 0) > 1e-6 && Number(ln.scanned_qty || 0) <= 1e-6;
+            return ln.edited_qty > 1e-6 && Number(ln.scanned_qty || 0) <= 1e-6;
         }).length;
 
         var itemsPayload = lines.map(function(ln) {

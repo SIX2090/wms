@@ -84,7 +84,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
    assert.equal(calls[0].data.items[0].quantity,4);assert.equal(calls[0].data.items[0].location,'A01');
    assert.equal(calls[0].data.items[0].warehouse_id,2);
   } else {vm.runInContext('saveDocument()',ctx);assert.equal(calls.length,0);assert(messages.includes('请至少录入一行期初库存'));}
-  assert.equal(vm.runInContext('GRID_COLSPAN',ctx),p.location?13:12);
+  assert.equal(vm.runInContext('GRID_COLSPAN',ctx),p.location?12:11);
  } else {
   await flush();await flush();
   assert.equal(window.__PRINT_EDITOR_CONFIG__.prefix,p.value);

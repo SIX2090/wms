@@ -514,7 +514,7 @@ window.WmsTabs = (function() {
         const data = Array.from(tabs.values()).map(function(tab) {
             return { key: tab.key, url: tab.url, title: tab.title };
         });
-        localStorage.setItem('wms_open_tabs', JSON.stringify({ activeKey: activeKey, tabs: data }));
+        localStorage.setItem('wms_open_tabs', JSON.stringify({ owner: document.getElementById('tabBar')?.dataset?.tabOwner, activeKey: activeKey, tabs: data }));
     }
 
     function activate(key) {
@@ -543,12 +543,10 @@ window.WmsTabs = (function() {
         updateActiveMenu(activeTab.menuUrl || activeTab.url);
         persistTabs();
     }
-
     function getActiveContext() {
         const tab = tabs.get(activeKey);
         return tab ? { key: tab.key, url: tab.url, title: tab.title } : null;
     }
-
     function removeTab(key) {
         const tab = tabs.get(key);
         if (!tab) return;
@@ -574,7 +572,6 @@ window.WmsTabs = (function() {
             else document.getElementById('tabBar').focus();
         }
     }
-
     function tabIsDirty(tab) {
         try {
             const win = tab.frame.contentWindow;
@@ -586,7 +583,6 @@ window.WmsTabs = (function() {
             return tab.dirty;
         }
     }
-
     function confirmClose(keys) {
         const openKeys = keys.filter(function(key) { return tabs.has(key); });
         const dirtyTabs = openKeys.map(key => tabs.get(key)).filter(tabIsDirty);
@@ -604,7 +600,6 @@ window.WmsTabs = (function() {
         }
         openKeys.forEach(removeTab);
     }
-
     function close(key) {
         return confirmClose([key]);
     }
@@ -748,11 +743,14 @@ window.WmsTabs = (function() {
         const currentTitle = (window.location.pathname === '/' ? '首页' : document.title) || '页面';
         let restored = null;
         try { restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null'); } catch (error) { restored = null; }
+        if (restored && restored.owner !== document.getElementById('tabBar').dataset?.tabOwner) restored = null;
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
         for (const {url, title} of savedTabs.slice(0, MAX_TABS)) {
             if (url && title && new URL(url, window.location.origin).pathname !== '/contract/progress') open(url, title);
         }
-        open(currentUrl, currentTitle);
+        const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
+        if (reload && tabs.has(restored?.activeKey)) activate(restored.activeKey);
+        else open(currentUrl, currentTitle);
     }
 
     // BUG-2026-07-28-015 修复：关闭其他/全部关闭
@@ -1356,7 +1354,8 @@ function setupSortableHeaders() {
         }
         if (th.dataset.sortReady === 'true') return;
         th.dataset.sortReady = 'true';
-        th.addEventListener('click', function() {
+        th.addEventListener('click', function(e) {
+            if (this.dataset.dragMoved || this.dataset.dragging === 'true' || e?.target?.closest?.('.col-resize, .cb-col-resizer')) return;
             var sortField = this.dataset.sortable;
             if (!sortField) return;
             var url = new URL(window.location.href);

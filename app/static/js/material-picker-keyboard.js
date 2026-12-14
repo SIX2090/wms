@@ -2,7 +2,7 @@
 (function (window) {
     'use strict';
     window.WMS = window.WMS || {};
-    window.WMS.MaterialPicker = {
+    window.WMS.MaterialPicker = Object.assign(window.WMS.MaterialPicker || {}, {
         bindEntryRow: function (row, selectors, nextRow) {
             selectors.forEach(function (selector, index) {
                 const input = row.querySelector(selector);
@@ -61,5 +61,5 @@
             items[index].scrollIntoView({ block: 'nearest' });
             return true;
         }
-    };
+    });
 })(window);

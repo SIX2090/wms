@@ -472,7 +472,7 @@ function insertRowsAt(atIndex, count) {
     renderRows();
     // P1-D：插行是用户意图 → 落草稿
     scheduleDraftSave();
-    const domRows = Array.from(document.querySelectorAll('#gridBody tr'));
+    const domRows = Array.from(gridBody.querySelectorAll('tr[data-index]'));
     return domRows.slice(safeIdx, safeIdx + n);
 }
 

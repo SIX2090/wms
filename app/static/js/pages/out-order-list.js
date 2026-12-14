@@ -1,28 +1,11 @@
 // Page code for the migrated out_order list.
 document.addEventListener('DOMContentLoaded', function() {
-    var configNode = document.getElementById('outOrderListConfig');
-    var pageConfig = configNode ? JSON.parse(configNode.textContent) : {};
     initCheckAll('outOrderTable');
     setupResizableTable({
         tableSelector: '.table-responsive-wrapper table',
         tableId: 'out-order-detail-list',
+        enableColumnReorder: false,  // 本页已有按落点移动表头和明细的处理
         minWidth: 70
-    });
-
-    document.querySelectorAll('.sortable-header').forEach(function(th) {
-        th.addEventListener('click', function(e) {
-            if (e.detail === 1 && this.dataset.dragMoved) { this.dataset.dragMoved = ''; return; }
-            var sortField = this.dataset.sortable;
-            if (!sortField) return;
-            var currentSort = pageConfig.sortBy || 'id';
-            var currentOrder = pageConfig.sortOrder || 'desc';
-            var newOrder = (currentSort === sortField && currentOrder === 'asc') ? 'desc' : 'asc';
-            var url = new URL(window.location.href);
-            url.searchParams.set('sort', sortField);
-            url.searchParams.set('order', newOrder);
-            url.searchParams.set('page', '1');
-            window.location.href = url.toString();
-        });
     });
 
     // 列拖动排序

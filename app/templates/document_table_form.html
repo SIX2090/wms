@@ -1203,6 +1203,7 @@ function completeDocument() {
     return proceed(confirm(message));
 }
 function createRequisitionReturnDraft() {
+    const orderId = document.querySelector('[name="order_id"]')?.value;
     if (docType !== 'requisition' || !orderId) return;
     showConfirm('将根据当前领料单生成一张「生产退料」其他入库草稿（不直接改库存），请在入库单核对实退数量后人工完成。', {
         title: '生成生产退料入库草稿', okText: '生成退料草稿'

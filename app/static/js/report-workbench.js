@@ -114,7 +114,10 @@
         }
         root.querySelector('#refreshReportBtn').addEventListener('click', function () { window.location.reload(); });
         root.querySelector('#exportReportBtn').addEventListener('click', function () {
-            if (!currentFilters()) return;
+            if (!currentFilters()) {
+                if (typeof window.showToast === 'function') window.showToast(status.textContent, 'warning');
+                return;
+            }
             var actions = {
                 exportTrend: window.exportTrend,
                 exportSalesReport: window.exportSalesReport,

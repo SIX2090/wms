@@ -142,6 +142,7 @@
   if (form) {
     form.addEventListener('submit', function(e) {
       e.preventDefault();
+      if (form.dataset.saving === '1') return;
       const fd = new FormData(form);
       const mid = Number(fd.get('material_id') || 0);
       if (!mid) {
@@ -159,14 +160,17 @@
         planned_end_date: fd.get('planned_end_date') || null,
         remark: fd.get('remark') || '',
       };
+      form.dataset.saving = '1';
       WMS.api.postRaw('{{ url_for("work_order_add") }}', payload).then(function(res) {
         if (res && res.status === 'success') {
           showToast(res.msg || '创建成功', 'success');
           location.href = res.redirect_url || '{{ url_for("work_order_list") }}';
         } else {
+          delete form.dataset.saving;
           showToast((res && res.msg) || '保存失败', 'danger', 4000);
         }
       }).catch(function(err) {
+        delete form.dataset.saving;
         showToast('保存失败：' + (err.message || '请检查输入'), 'danger', 4000);
       });
     });

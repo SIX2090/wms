@@ -425,7 +425,7 @@ function submitMrpRun() {
   });
 }
 function deleteMrpRun(id, runNo) {
-  wmsConfirm('确认删除未下推的算料批次 ' + runNo + '？', function(ok) {
+  showConfirm('确认删除未下推的算料批次 ' + runNo + '？').then(function(ok) {
     if (!ok) return;
     WMS.api.postRaw('/mrp/' + id + '/delete', {}).then(function(res) {
       if (res && res.status === 'success') {
