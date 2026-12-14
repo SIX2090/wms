@@ -97,6 +97,7 @@ function showDocumentSaveUncertain(root, data) {
 async function completeSavedStockDocument(root, saved, detailUrl, container) {
     const id = saved && saved.id;
     const valid = Number.isSafeInteger(id) && id > 0;
+    if (valid && saved.completed === true) return true;
     const target = valid ? root + '/' + id : root;
     let result;
     try {

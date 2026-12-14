@@ -723,6 +723,7 @@ function submitForm(completeAfterSave) {
 
         const actionBtns = Array.from(document.querySelectorAll('button[data-document-action="submitAdjustment"], button[data-document-action="completeAdjustment"]'));
         actionBtns.forEach(function(btn) { btn.disabled = true; });
+        if (completeAfterSave) data.save_and_complete = true;
         return WMS.api.postRaw('/adjustment/add', data)
         .then(function(res) {
             if (res.status !== 'success') {
@@ -743,7 +744,7 @@ function submitForm(completeAfterSave) {
                 });
             }
             const options = res.revision ? { headers: { 'X-WMS-Document-Revision': res.revision } } : undefined;
-            return WMS.api.postRaw('/adjustment/' + res.id + '/complete', {}, options)
+            return (res.completed === true ? Promise.resolve(res) : WMS.api.postRaw('/adjustment/' + res.id + '/complete', {}, options))
                 .then(function(completeRes) {
                     if (completeRes && completeRes.status === 'success') {
                         showToast(completeRes.msg || '库存调整已完成', 'success');

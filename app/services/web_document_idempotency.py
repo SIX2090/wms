@@ -120,6 +120,25 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
                                       ensure_ascii=False)
 
 
+def _post_saved_stock(document, payload, complete_endpoint):
+    """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
+    from flask import current_app, make_response
+    if not (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)):
+        db.session.rollback()
+        return jsonify(status='error', msg='请刷新页面，使用带请求编号或单据版本的整单保存'), 409
+    db.session.flush()
+    db.session.expire(document, ['items'])
+    payload.update(completed=True, msg='已保存并办理')
+    stage_document_response(payload)
+    # 使用服务端固定的办理入口，保留登录和角色装饰器。写锁沿用本次幂等请求或编辑守卫。
+    result = make_response(current_app.view_functions[complete_endpoint](id=document.id))
+    data = result.get_json(silent=True) or {}
+    if result.status_code != 200 or data.get('status') != 'success':
+        db.session.rollback()
+        return result
+    return jsonify(payload)
+
+
 def web_document_save_result(view_name, model):
     """Read the caller's committed save, including the document's current state."""
     key = (request.headers.get('X-Idempotency-Key') or '').strip()

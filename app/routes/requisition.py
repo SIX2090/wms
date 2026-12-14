@@ -302,6 +302,9 @@ def register_requisition_routes(app):
                 if is_over:
                     requisition.requisition_kind = 'supplement'
             response_payload = {'status':'success','msg':'保存成功','id':requisition.id,'order_no':requisition.req_no}
+            if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                from services.web_document_idempotency import _post_saved_stock
+                return _post_saved_stock(requisition, response_payload, 'complete_requisition')
             stage_document_response(response_payload, stock_family='requisition', stock_document=requisition)
             db.session.commit()
             log_operation('保存工单领料单', f'工单领料单：{requisition.req_no}', 'requisition', requisition.id)

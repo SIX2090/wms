@@ -538,6 +538,9 @@ def register_after_sale_out_routes(app):
             try:
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no}
+                if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                    from services.web_document_idempotency import _post_saved_stock
+                    return _post_saved_stock(order, response_payload, 'complete_after_sale_out_order')
                 stage_document_response(response_payload, stock_family='after_sale_out', stock_document=order)
                 db.session.commit()
             except Exception as e:

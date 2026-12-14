@@ -235,6 +235,9 @@ def register_transfer_routes(app):
 
             db.session.flush()
             response_payload = {'status': 'success', 'msg': '保存成功', 'id': transfer.id, 'order_no': transfer.transfer_no}
+            if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                from services.web_document_idempotency import _post_saved_stock
+                return _post_saved_stock(transfer, response_payload, 'complete_transfer')
             stage_document_response(response_payload, stock_family='transfer', stock_document=transfer)
             db.session.commit()
             log_operation('保存调拨单', f'调拨单：{transfer.transfer_no}', 'transfer', transfer.id)

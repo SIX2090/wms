@@ -1562,6 +1562,9 @@ def register_out_order_routes(app):
                     'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no,
                     'return_add_url': _OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[0],
                 }
+                if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                    from services.web_document_idempotency import _post_saved_stock
+                    return _post_saved_stock(order, result, 'complete_out_order')
                 stage_document_response(result, stock_family='out_order', stock_document=order)
                 db.session.commit()
             except Exception as e:

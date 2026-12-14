@@ -74,6 +74,7 @@
         status.textContent = '';
         let saved = false;
         try {
+            data.save_and_complete = true;
             const result = await WMS.api.post(form.dataset.url, data, {headers: {'X-Idempotency-Key': requestKey}});
             saved = true;
             if (!await completeSavedStockDocument('/in_order', result)) return;

@@ -922,6 +922,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             if (!item.project_name) item.project_name = match.project_name;
         });
     });
+    if (completeAfterSave) data.save_and_complete = true;
     const save = () => WMS.api.postRaw('/in_order/add', data, { handlesErrors: true });
     // 先复核尚未绑定档案的编号。网络故障时保留原表单，避免按未知合同新建档案。
     return (pending.length ? Promise.all(pending).then(save) : save())
@@ -950,9 +951,9 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             return;
         }
 
-        return WMS.api.postRaw('/in_order/' + data.id + '/complete', {
+        return (data.completed === true ? Promise.resolve(data) : WMS.api.postRaw('/in_order/' + data.id + '/complete', {
             confirmed_duplicate_order_nos: confirmedDuplicates
-        }, { handlesErrors: true, headers: data.revision ? { 'X-WMS-Document-Revision': data.revision } : {} })
+        }, { handlesErrors: true, headers: data.revision ? { 'X-WMS-Document-Revision': data.revision } : {} }))
             .then(completeRes => {
                 if (completeRes && completeRes.status === 'success') {
                     showDocumentSavedToast('已入库 ' + (data.order_no || '') +

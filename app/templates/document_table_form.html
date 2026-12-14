@@ -1083,6 +1083,7 @@ function submitForm(completeAfterSave) {
     }
     const proceedSave = function() {
     if (!beginDocumentAction()) return;
+    if (completeAfterSave && completeUrl && ['transfer', 'requisition'].includes(docType)) data.save_and_complete = true;
     return WMS.api.postRaw(saveUrl, data)
         .then(res => {
             if (!res || res.status !== 'success') throw new Error((res && res.msg) || '保存失败');
@@ -1113,7 +1114,7 @@ function submitForm(completeAfterSave) {
             }
             const actionUrl = completeUrl.replace(/\/0(?=\/|$)/, '/' + res.id);
             endDocumentAction();
-            return runComplete(actionUrl, false, res.id, undefined, res.revision);
+            return runComplete(actionUrl, false, res.id, undefined, res.revision, res);
         })
         .catch(err => showToast((err && err.message) || '保存失败', 'danger', 3600))
         .finally(endDocumentAction);
@@ -1147,7 +1148,7 @@ function escapeHtmlText(s){
     });
 }
 // BUG-2026-09-06-001/002：完成前风险二次确认；盘点确认还需携带后端风险快照令牌。
-function runComplete(actionUrl, force, orderId, confirmationToken, revision) {
+function runComplete(actionUrl, force, orderId, confirmationToken, revision, posted) {
     if (!documentRoleAllowed || readonly || !beginDocumentAction()) return Promise.resolve();
     const body = {force: !!force};
     if (docType === 'check') body.post_differences = true;
@@ -1160,7 +1161,7 @@ function runComplete(actionUrl, force, orderId, confirmationToken, revision) {
         body.confirmation_token = confirmationToken;
     }
     const options = revision ? { headers: { 'X-WMS-Document-Revision': revision } } : undefined;
-    return WMS.api.postRaw(actionUrl, body, options)
+    return (posted && posted.completed === true ? Promise.resolve(posted) : WMS.api.postRaw(actionUrl, body, options))
         .then(done => {
             if (!done) throw new Error('服务器返回无效数据');
             if (done.status === 'success') {

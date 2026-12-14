@@ -657,6 +657,7 @@ async function submitForm() {
     buttons.forEach(button => { button.disabled = true; });
     let succeeded = false;
     try {
+        data.save_and_complete = true;
         const result = await WMS.api.postRaw('/after_sale_out/add', data);
         if (result && result.status === 'success') {
             succeeded = true;

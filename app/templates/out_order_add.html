@@ -1172,6 +1172,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     const restoreButtons = documentButtonsBusy(buttons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
+    if (completeAfterSave) data.save_and_complete = true;
     return WMS.api.postRaw('/out_order/add', data, { handlesErrors: true })
         .then(saved => {
             if (saved.code === 'DUPLICATE_DOCUMENT') {
@@ -1193,9 +1194,9 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                     ? preserveEmbeddedUrl(destination) : destination;
                 return;
             }
-            return WMS.api.postRaw('/out_order/' + saved.id + '/complete', {
+            return (saved.completed === true ? Promise.resolve(saved) : WMS.api.postRaw('/out_order/' + saved.id + '/complete', {
                 confirmed_duplicate_order_nos: confirmedDuplicates
-            }, { handlesErrors: true, headers: saved.revision ? { 'X-WMS-Document-Revision': saved.revision } : {} }).then(done => {
+            }, { handlesErrors: true, headers: saved.revision ? { 'X-WMS-Document-Revision': saved.revision } : {} })).then(done => {
                 if (done && done.status === 'success') {
                     showDocumentSavedToast('已完成 ' + (saved.order_no || ''));
                     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn && data.business_type === '领料单') {

@@ -31,6 +31,7 @@ class SalesReturnInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     order_id: int | None = Field(None, gt=0)
     revision: str = Field('', max_length=1024)
+    save_and_complete: bool = Field(False, strict=True)
     shipment_id: int = Field(gt=0)
     warehouse_id: int = Field(gt=0)
     date: date
@@ -212,6 +213,9 @@ def register_sales_return_routes(app):
                 raise ValueError(message)
             response = dict(status='success', id=order.id, order_no=order.order_no,
                             redirect_url=url_for('in_order_detail', id=order.id))
+            if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                from services.web_document_idempotency import _post_saved_stock
+                return _post_saved_stock(order, response, 'complete_in_order')
             stage_document_response(response, stock_family='in_order', stock_document=order)
             db.session.add(OperationLog(user_id=current_user.id, operation_type='保存销售退货草稿',
                                         operation_content=f'{shipment.order_no} → {order.order_no}',

@@ -95,6 +95,7 @@
                 ids.forEach(function(id, index) {
                     data.append('material_id', id || resolved.get(codes[index].trim()) || '');
                 });
+                data.append('save_and_complete', '1');
                 var result = await WMS.api.postRaw(options.url, data);
                 completed = !!(result && result.status === 'success');
                 await options.onResult(result);

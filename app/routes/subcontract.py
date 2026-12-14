@@ -2081,9 +2081,15 @@ def register_subcontract_routes(app):
                     remark=remarks[idx] if idx < len(remarks) else ''
                 ))
                 added += 1
+            if not added:
+                db.session.rollback()
+                return api_error('请至少填写一条有效发料明细')
             try:
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '委外发料单创建成功', 'id': issue.id}
+                if request.form.get('save_and_complete') == '1':
+                    from services.web_document_idempotency import _post_saved_stock
+                    return _post_saved_stock(issue, response_payload, 'complete_subcontract_issue')
                 stage_document_response(response_payload, stock_family='subcontract_issue', stock_document=issue)
                 db.session.commit()
             except Exception as e:
@@ -2912,6 +2918,9 @@ def register_subcontract_routes(app):
             try:
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '委外收货单创建成功', 'id': receive.id}
+                if request.form.get('save_and_complete') == '1':
+                    from services.web_document_idempotency import _post_saved_stock
+                    return _post_saved_stock(receive, response_payload, 'complete_subcontract_receive')
                 stage_document_response(response_payload, stock_family='subcontract_receive', stock_document=receive)
                 db.session.commit()
             except Exception as e:

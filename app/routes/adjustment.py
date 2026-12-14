@@ -657,6 +657,9 @@ def register_adjustment_routes(app):
 
             db.session.flush()
             response_payload = {'status': 'success', 'msg': '保存成功', 'id': adjustment.id, 'adjustment_no': adjustment.adjustment_no}
+            if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
+                from services.web_document_idempotency import _post_saved_stock
+                return _post_saved_stock(adjustment, response_payload, 'complete_adjustment')
             stage_document_response(response_payload, stock_family='adjustment', stock_document=adjustment)
             db.session.commit()
 
