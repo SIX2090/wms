@@ -122,8 +122,8 @@
                 <td>{{ (item.material.spec or '') if item.material else '' }}</td>
                 <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
                 <td class="text-end">{{ "%.2f"|format(item.quantity or 0) }}</td>
-{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>{% endif %}
-{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>{% endif %}
+{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format(item.material.price) if item.material and item.material.price is not none else "待核" }}</td>{% endif %}
+{% if price_dimension_enabled %}                <td class="text-end">{{ "%.2f"|format((item.quantity or 0) * item.material.price) if item.material and item.material.price is not none else "待核" }}</td>{% endif %}
                 <td>{{ item.remark or '' }}</td>
             </tr>
             {% else %}

@@ -76,7 +76,7 @@
                             {% for p in ws.print_devices %}
                             <tr class="small">
                                 <td title="{{ p.system_name }}">{{ p.display_name }}{% if p.is_default %} <span class="badge bg-primary">默认</span>{% endif %}</td>
-                                <td>{{ {'label':'标签','document':'单据','mixed':'混合'}[p.printer_type] }}</td>
+                                <td>{{ {'label':'标签','document':'单据','mixed':'混合'}.get(p.printer_type, p.printer_type or '未知') }}</td>
                                 <td>
                                     {% if p.status == 'online' %}<span class="badge bg-success">在线</span>
                                     {% elif p.status == 'error' %}<span class="badge bg-danger">异常</span>
@@ -312,6 +312,7 @@
                     <select class="form-select" id="ruleEvent" required>
                         <option value="out_order">领料单/出库单（out_order）</option>
                         <option value="in_order">采购入库单（in_order）</option>
+                        <option value="material_archive">物料档案（material_archive）</option>
                         <option value="label">物料标签（label）</option>
                     </select>
                 </div>

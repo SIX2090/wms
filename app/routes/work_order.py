@@ -146,10 +146,14 @@ def _load_active_bom_nodes():
     active_bom_by_code = {}
     for b in boms:
         pcode = (b.product_code or '').strip()
-        if pcode and pcode not in active_bom_by_code:
-            active_bom_by_code[pcode] = {'id': b.id, 'bom_no': b.bom_no}
+        if pcode:
+            info = active_bom_by_code.setdefault(pcode, {'options': []})
+            info['options'].append({'id': b.id, 'bom_no': b.bom_no, 'version': b.version})
+            info['id'] = b.id if len(info['options']) == 1 else None
+            info['bom_no'] = b.bom_no if info['id'] else None
         if b.parent_bom_id and pcode:
-            children_by_parent_code[(b.parent_bom_id, pcode)] = b.id
+            pair = (b.parent_bom_id, pcode)
+            children_by_parent_code[pair] = None if pair in children_by_parent_code else b.id
 
     bom_nodes = {}
     for b in boms:
@@ -555,7 +559,9 @@ def register_work_order_routes(app):
             if wo.bom_id:
                 bom_nodes, _ = _load_active_bom_nodes()
                 snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
-                if snap['cycle_detected']:
+                if snap.get('ambiguous_codes'):
+                    bom_warning = '下列子件有多份启用 BOM，请在基础资料中明确对应关系：' + '、'.join(snap['ambiguous_codes'])
+                elif snap['cycle_detected']:
                     bom_warning = '当前关联 BOM 存在循环依赖，下达前请先修正 BOM 结构。'
                 elif snap['max_depth_reached']:
                     bom_warning = 'BOM 展开已达到最大层级（8 层），请核对深层子件结构。'
@@ -1225,6 +1231,12 @@ def register_work_order_routes(app):
                 return api_error('所选 BOM 已停用，请先更换有效 BOM 后下达', 400)
             bom_nodes, _ = _load_active_bom_nodes()
             snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
+            if snap.get('ambiguous_codes'):
+                db.session.rollback()
+                return api_error('子件有多份启用 BOM，请先明确对应关系：' + '、'.join(snap['ambiguous_codes']), 400)
+            if snap['max_depth_reached']:
+                db.session.rollback()
+                return api_error('BOM 展开超过层级限制，不能按不完整清单下达工单', 400)
             if snap['cycle_detected']:
                 db.session.rollback()
                 return api_error('所选 BOM 存在循环依赖，禁止下达工单', 400)
@@ -1318,6 +1330,23 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
+        from app import InOrder, ProductionRequisition
+        pending = ProductionRequisition.query.filter_by(work_order_id=wo.id, status='pending').first()
+        if pending:
+            number = pending.req_no
+            db.session.rollback()
+            return api_error(f'领料单 {number} 尚待办理，不能结案', 409)
+        receipt = InOrder.query.filter_by(source_work_order_id=wo.id, status='pending').first()
+        if receipt:
+            number = receipt.order_no
+            db.session.rollback()
+            return api_error(f'入库单 {number} 尚待办理，不能结案', 409)
+        child = WorkOrder.query.filter(WorkOrder.parent_work_order_id == wo.id,
+                                       WorkOrder.status.notin_(('completed', 'closed'))).first()
+        if child:
+            number = child.work_order_no
+            db.session.rollback()
+            return api_error(f'子工单 {number} 尚未完工，不能结案', 409)
         wo.status = next_status
         wo.close_reason = req.reason.strip() or None
         wo.actual_end_date = date.today()
@@ -1360,6 +1389,19 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
+        if next_status != 'completed' and (wo.source_sales_order_id or wo.source_sales_order_item_id):
+            from app import SalesOrderItem
+            from services.sales_fulfillment import sales_production_dependencies
+            source = db.session.get(SalesOrderItem, wo.source_sales_order_item_id) if wo.source_sales_order_item_id else None
+            if (not source or not source.sales_order or source.sales_order.status != 'confirmed'
+                    or (wo.source_sales_order_id and wo.source_sales_order_id != source.sales_order_id)):
+                db.session.rollback()
+                return api_error('原销售订单已关闭或来源不明确，请先核对原订单', 409)
+            _, held = sales_production_dependencies(source.sales_order)
+            required = held.get(source.id, 0) + (wo.planned_quantity or 0) - (wo.completed_quantity or 0)
+            if required + (source.shipped_quantity or 0) > source.quantity + 1e-6:
+                db.session.rollback()
+                return api_error('原销售订单余量不足，不能重复排产', 409)
         wo.status = next_status
         wo.close_reason = None
         if next_status != 'completed':
@@ -1513,6 +1555,10 @@ def register_work_order_routes(app):
         try:
             for so_item, qty, bom_id in to_create:
                 mat = so_item.material
+                choices = active_bom_by_code.get((mat.code or '').strip(), {}) if mat else {}
+                if bom_id is None and len(choices.get('options', [])) > 1:
+                    db.session.rollback()
+                    return api_error(f'物料 {mat.code} 有多份启用 BOM，请明确选择一份', 400)
                 ok_in, msg_in = validate_work_order_draft_input(
                     mat.status if mat else 'inactive',
                     qty,

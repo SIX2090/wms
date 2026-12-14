@@ -250,6 +250,8 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
                  and original.unit_id == unit_id)
         quantity_unchanged = known and quantity == original.quantity
         cost_unchanged = known and cost == original.unit_cost
+        if not quantity_unchanged and quantity != round_to_2_decimals(quantity):
+            raise ValueError(f'第{index}行 BOM 用量最多两位小数，请核对原值 {raw_qty}')
         quantity = original.quantity if quantity_unchanged else round_to_2_decimals(quantity)
         cost = original.unit_cost if cost_unchanged else round_to_2_decimals(cost)
         if quantity <= 0:
@@ -453,6 +455,9 @@ def register_bom_routes(app):
                     return api_error('BOM编号已存在')
             else:
                 bom = None
+            if (not bom or (bom.product_code, bom.version) != (product_code, version)):
+                if BOM.query.filter_by(product_code=product_code, version=version).first():
+                    return api_error('该产品已有同版本 BOM，请修改版本或打开原表编辑')
             originals = {item.id: item for item in bom.items} if bom else {}
             identified = any('line_id' in row for row in items_data)
             line_ids = [_bom_line_id(row.get('line_id')) for row in items_data]
@@ -552,6 +557,8 @@ def register_bom_routes(app):
             if not product_code or not product_name:
                 return api_error('请输入成品编码和成品名称')
 
+            if BOM.query.filter_by(product_code=product_code, version=version).first():
+                return api_error('该产品已有同版本 BOM，请修改版本或打开原表编辑')
             bom_no = generate_order_no('BOM')
             bom = BOM(
                 bom_no=bom_no,
@@ -590,9 +597,13 @@ def register_bom_routes(app):
             product_name = data.get('product_name', bom.product_name).strip()
             if not product_code or not product_name:
                 return api_error('请输入产品编码和产品名称')
+            version = (data.get('version') or bom.version or 'V1.0').strip()
+            if ((bom.product_code, bom.version) != (product_code, version)
+                    and BOM.query.filter_by(product_code=product_code, version=version).first()):
+                return api_error('该产品已有同版本 BOM，请修改版本或打开原表编辑')
             bom.product_code = product_code
             bom.product_name = product_name
-            bom.version = (data.get('version') or bom.version or 'V1.0').strip()
+            bom.version = version
             bom.status = data.get('status') or bom.status or 'active'
             bom.remark = data.get('remark', bom.remark or '').strip()
             if bom.status == 'active':
@@ -908,9 +919,11 @@ def register_bom_routes(app):
                 if value == '':
                     return default
                 try:
+                    if key == 'quantity':
+                        return float(value)
                     return round_to_2_decimals(value)
                 except (ValueError, TypeError):
-                    return default
+                    return 0 if key == 'quantity' else default
 
             _bom_begin_batch_write()
             boms_by_key = {}
@@ -937,6 +950,10 @@ def register_bom_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空')
                     continue
                 quantity = get_num(row, 'quantity', 1)
+                if material_code and math.isfinite(quantity) and quantity != round_to_2_decimals(quantity):
+                    skip += 1
+                    skip_details.append(f'第{row_idx}行：BOM 用量最多两位小数，请核对')
+                    continue
                 material = None
                 unit_name = get_val(row, 'unit')
                 row_scrap_rate = 0.0
@@ -1149,7 +1166,12 @@ def register_bom_routes(app):
             db.session.add(requisition)
             db.session.flush()
             for item in prepared:
-                qty = item['quantity'] if sets_val == 1.0 else round(item['quantity'] * sets_val, 4)
+                from decimal import Decimal
+                exact = Decimal(str(item['quantity'])) * Decimal(str(sets_val))
+                if exact != exact.quantize(Decimal('0.01')):
+                    db.session.rollback()
+                    return api_error(f"物料 {item['material'].code} 按套数计算的用量超过两位小数，请核对")
+                qty = float(exact)
                 db.session.add(ProductionRequisitionItem(
                     requisition_id=requisition.id, material_id=item['material'].id,
                     quantity=qty, unit_id=item['unit_id']))

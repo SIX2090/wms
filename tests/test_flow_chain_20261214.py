@@ -49,7 +49,7 @@ def test_daily_warehouse_receipt_issue_and_reversal(engineering_case):
     assert _balances(mid) == {a: 100, b: 50}
 
 
-def test_two_sheet_manufacturing_chain(engineering_case):
+def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
     client, keys = engineering_case
     cid, customer, wh, mid = keys
     vendor, other = _masters(keys)
@@ -127,6 +127,15 @@ def test_two_sheet_manufacturing_chain(engineering_case):
     assert _balances(fg[1][0])[wh] == 1
     with w.app.app_context():
         src = w.db.session.get(w.InOrder, ret['id']).items[0].id
+    with monkeypatch.context() as location:
+        location.setattr(w, 'location_management_enabled', lambda: True)
+        invalid = client.post(f"/in_order/{ret['id']}/push", json=dict(
+            target_type='after_sale_out', warehouse_id=wh, reason='更换', location=' ',
+            request_id='missing-location', items=[dict(source_item_id=src, quantity=1)]))
+        assert invalid.status_code == 400 and '库位' in invalid.json['msg'], invalid.json
+        with w.app.app_context():
+            assert w.AfterSaleOutOrder.query.count() == 0
+    assert _balances(fg[1][0])[wh] == 1
     replacement = _post(client, f"/in_order/{ret['id']}/push", dict(target_type='after_sale_out',
                         warehouse_id=wh, reason='更换检测不合格设备', request_id='replacement', items=[dict(source_item_id=src, quantity=1)]), 'after')
     _post(client, f"/after_sale_out/{replacement['id']}/complete", {}, 'replaced')
@@ -152,7 +161,7 @@ def test_two_sheet_manufacturing_chain(engineering_case):
                 logging.warning('FLOW-TRACE %s %s %s %s', model.__name__, doc.id, getattr(doc,number), doc.status)
 
 
-@pytest.mark.parametrize('operation', ['reserve', 'revert', 'release'])
+@pytest.mark.parametrize('operation', ['reserve', 'revert', 'release', 'inactive'])
 def test_pending_return_protects_shipment(engineering_case, operation):
     client, (cid, customer, wh, mid) = engineering_case
     doc = _post(client, '/in_order/add', dict(business_type='其他入库', warehouse_id=wh,
@@ -163,6 +172,11 @@ def test_pending_return_protects_shipment(engineering_case, operation):
     _post(client, f"/sales/{sale['id']}/confirm", {}, 'confirmed')
     with w.app.app_context():
         line = w.SalesOrderItem.query.one().id
+    too_precise = client.post('/sales/create_outbound_from_selection', json=dict(items=[
+        dict(sales_order_item_id=line, quantity=1.235)]))
+    assert too_precise.status_code == 400 and '两位' in too_precise.json['msg'], too_precise.json
+    with w.app.app_context():
+        assert w.OutOrder.query.count() == 0
     shipment = _post(client, '/sales/create_outbound_from_selection', dict(items=[
                      dict(sales_order_item_id=line, quantity=10)]), 'ship')
     path = f"/out_order/{shipment['id']}"
@@ -172,7 +186,21 @@ def test_pending_return_protects_shipment(engineering_case, operation):
     def payload(qty):
         return dict(shipment_id=shipment['id'], warehouse_id=wh, date=date.today().isoformat(),
                     items=[dict(source_id=source, quantity=qty)])
+    if operation == 'inactive':
+        with w.app.app_context():
+            w.db.session.get(w.Material, mid).status = 'inactive'
+            w.db.session.commit()
+        invalid = client.post('/sales/returns/new', json=payload(11),
+                              headers={'X-Idempotency-Key':'over-inactive'})
+        assert invalid.status_code in (400, 409)
+        assert _balances(mid)[wh] == 0
     one = _post(client, '/sales/returns/new', payload(6), 'returns')
+    if operation == 'inactive':
+        _post(client, f"/in_order/{one['id']}/complete", {}, 'restock')
+        assert _balances(mid)[wh] == 6
+        with w.app.app_context():
+            assert w.db.session.get(w.Material, mid).status == 'inactive'
+        return
     if operation == 'reserve':
         result = client.post('/sales/returns/new', json=payload(5), headers={'X-Idempotency-Key':'another'})
         assert result.status_code in (400,409) and '退' in result.json['msg'], result.json
@@ -184,3 +212,73 @@ def test_pending_return_protects_shipment(engineering_case, operation):
         result = client.post(path+'/revert', json={})
         assert result.status_code in (400,409) and '退货' in result.json['msg'], result.json
     assert _balances(mid)[wh] == 0
+
+
+@pytest.mark.parametrize('action', ['cancel', 'close', 'reduce', 'scan', 'pending', 'version'])
+def test_sales_production_dependencies(engineering_case, action):
+    client, (cid, customer, wh, mid) = engineering_case
+    if action == 'scan':
+        result = _post(client, '/mobile/api/requisition/resolve_scan', {'code':'RETRY'}, 'lookup')
+        assert result['data']['exact']['warehouse_stock'] is None
+        return
+    sale = _post(client, '/sales/add', dict(customer_id=customer, contract_id=cid, warehouse_id=wh,
+                 items=[dict(code='RETRY', quantity=10, price=100)]), 'order')
+    sid = sale['id']
+    _post(client, f'/sales/{sid}/confirm', {}, 'confirm')
+    with w.app.app_context():
+        line = w.SalesOrderItem.query.one().id
+        if action == 'version':
+            for version in ['A','B']:
+                w.db.session.add(w.BOM(product_code='RETRY', product_name='成品', version=version,
+                                       bom_no='BOM-'+version, status='active'))
+            w.db.session.commit()
+            choice = w.BOM.query.filter_by(version='B').one().id
+    data = dict(issue_warehouse_id=wh, receipt_warehouse_id=wh,
+                items=[dict(sales_order_item_id=line, quantity=8)])
+    path = f'/sales/{sid}/create_work_order'
+    if action == 'version':
+        denied = client.post(path, json=data, headers={'X-Idempotency-Key':'ambiguous'})
+        assert denied.status_code == 400 and '多份' in denied.json['msg'], denied.json
+        data['items'][0]['bom_id'] = choice
+    job = _post(client, path, data, 'produce')['work_orders'][0]
+    wid = job['id']
+    if action == 'version':
+        with w.app.app_context():
+            assert w.WorkOrder.query.one().bom_id == choice
+        return
+    if action == 'reduce':
+        with w.app.app_context():
+            order = w.db.session.get(w.SalesOrder, sid)
+            from services.sales_fulfillment import amend_confirmed_sale
+            with pytest.raises(ValueError, match='工单'):
+                amend_confirmed_sale(order, order.delivery_date, {line:(7, None)}, True)
+            from services.sales_fulfillment import sales_production_dependencies
+            jobs, held = sales_production_dependencies(order)
+            assert len(jobs) == 1 and held[line] == 8
+            assert w.SalesOrderItem.query.one().quantity == 10
+            amend_confirmed_sale(order, order.delivery_date, {line:(8, None)}, True)
+        return
+    if action in ('cancel', 'close'):
+        denied = client.post(f'/sales/{sid}/{action}', json={'reason':'测试客户变更'})
+        assert denied.status_code == 409 and '工单' in denied.json['msg'], denied.json
+        with w.app.app_context():
+            assert w.db.session.get(w.SalesOrder, sid).status == 'confirmed'
+        return
+    root = f'/contract/{cid}/project-bom'
+    with w.app.app_context():
+        raw = w.Material(code='RM-1', name='隔离原料', unit_id=w.db.session.get(w.Material, mid).unit_id)
+        w.db.session.add(raw)
+        w.db.session.commit()
+        rid = raw.id
+    sheet = _post(client, root + f'/save?work_order={wid}', dict(mode='replace',
+                  items=[dict(code='RM-1', quantity=100)]), 'plan')
+    _post(client, f'/work_order/{wid}/release', {}, 'release')
+    body = dict(work_order_id=wid, revision_id=sheet['id'], warehouse_id=wh,
+                items=[dict(material_id=rid, quantity=15)])
+    _post(client, root + '/requisition', body, 'draft')
+    with w.app.app_context():
+        no = w.db.session.get(w.WorkOrder, wid).work_order_no
+    scan = _post(client, '/mobile/api/requisition/resolve_scan', dict(code=no), 'wo-lookup')
+    assert scan['data']['lines'][0]['remaining_to_issue'] == 85, scan
+    denied = client.post(f'/work_order/{wid}/close', json={'reason':'测试结案'})
+    assert denied.status_code == 409 and '领料' in denied.json['msg'], denied.json

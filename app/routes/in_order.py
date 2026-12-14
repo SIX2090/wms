@@ -946,7 +946,7 @@ def register_in_order_routes(app):
                          _acquire_order_write_lock, _clean_int,
                          _in_order_push_quantities, _in_order_push_source_type,
                          _push_target_url, generate_order_no, get_request_ip, Material, normalize_stock_quantity,
-                         round_to_2_decimals, validate_inventory_warehouse)
+                         round_to_2_decimals, validate_inventory_warehouse, location_management_enabled)
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({'status': 'error', 'msg': '请求数据格式不正确'}), 400
@@ -1140,11 +1140,18 @@ def register_in_order_routes(app):
                 if not reason:
                     db.session.rollback()
                     return jsonify({'status': 'error', 'msg': '下推售后出库单必须填写售后原因'}), 400
+                location = payload.get('location') or ''
+                if not isinstance(location, str) or len(location.strip()) > 100:
+                    db.session.rollback()
+                    return jsonify(status='error', msg='库位格式不正确或长度超过100字'), 400
+                if location_management_enabled() and not location.strip():
+                    db.session.rollback()
+                    return jsonify(status='error', msg='请选择售后出库库位'), 400
                 target = AfterSaleOutOrder(
                     order_no=generate_order_no('ASO'), date=date.today(), customer_id=customer.id,
                     customer=customer.name, contact=customer.contact, phone=customer.phone,
                     warehouse=outbound_warehouse, reason=reason, remark=remark,
-                    location=(payload.get('location') or '').strip()[:100] if is_exchange else '',
+                    location=location.strip(),
                     source_out_order_id=exchange_shipment,
                     source_sales_order_id=order.source_sales_order_id if is_exchange else None,
                     status='pending', operator_id=current_user.id,
@@ -2790,10 +2797,11 @@ def register_in_order_routes(app):
             return jsonify({'status': 'error', 'msg': '入库日期不能晚于今天，请先修改单据日期'}), 400
         if not order.items:
             return api_error('请至少添加一条入库明细')
-        # AUD-018：停用物料禁止完成入库单（按使用人确认口径，出库/盘点/调整历史草稿可完成清仓核销）
-        for _in_item in order.items:
-            if _in_item.material and (getattr(_in_item.material, 'status', 'active') or 'active') != 'active':
-                return api_error(f'物料 {_in_item.material.code} 已停用，禁止完成入库')
+        # 锁内统一复核停用物料及销售退货来源，普通入库仍提前拦截。
+        if order.business_type != '销售退货入库':
+            for _in_item in order.items:
+                if _in_item.material and (getattr(_in_item.material, 'status', 'active') or 'active') != 'active':
+                    return api_error(f'物料 {_in_item.material.code} 已停用，禁止完成入库')
         # BUG-2026-08-02-009 修复：仓库是入库单必填字段，与库位管理是否启用无关。
         # 锁前只做 fast-path 读校验（不修改 order 对象），实际赋值放到加锁后完成。
         # 因为 _acquire_order_write_lock 在 SQLite 分支会 db.session.rollback()，

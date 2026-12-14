@@ -222,6 +222,7 @@ def register_after_sale_out_routes(app):
         })
 
     @app.route('/after_sale_out/add')
+    @require_role('warehouse')
     @login_required
     def after_sale_out_add_page():
         from datetime import datetime
@@ -254,6 +255,7 @@ def register_after_sale_out_routes(app):
                               initial_items=[])
 
     @app.route('/after_sale_out/<int:id>/edit')
+    @require_role('warehouse')
     @login_required
     def after_sale_out_edit_page(id):
         from app import price_dimension_enabled

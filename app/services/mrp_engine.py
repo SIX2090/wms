@@ -61,8 +61,11 @@ def _code_to_bom_map(bom_nodes):
     mapping = {}
     for bid, node in (bom_nodes or {}).items():
         code = (node.get('product_code') or '').strip()
-        if code and code not in mapping:
-            mapping[code] = bid
+        if code:
+            if node.get('selected') or code not in mapping:
+                mapping[code] = bid
+            elif not (bom_nodes.get(mapping[code]) or {}).get('selected'):
+                mapping[code] = None
     return mapping
 
 
@@ -70,10 +73,12 @@ def _resolve_bom_id(material_id, explicit_bom_id, bom_nodes, material_profiles, 
     if explicit_bom_id is not None and explicit_bom_id in (bom_nodes or {}):
         return explicit_bom_id
     prof = (material_profiles or {}).get(material_id) or {}
+    code = (prof.get('code') or '').strip()
+    if code in code_to_bom and code_to_bom[code] is None:
+        raise ValueError(f'物料 {code} 有多份启用 BOM，请在算料前选择版本')
     default_bid = prof.get('default_bom_id')
     if default_bid is not None and default_bid in (bom_nodes or {}):
         return default_bid
-    code = (prof.get('code') or '').strip()
     if code and code in code_to_bom:
         return code_to_bom[code]
     return None
@@ -117,6 +122,8 @@ def compute_mrp_low_level_codes(demands, bom_nodes, *, material_profiles=None, m
             c_bid = raw_item.get('child_bom_id')
             mcode = (raw_item.get('material_code') or cprof.get('code') or '').strip()
             if c_bid is None and mcode:
+                if mcode in code_to_bom and code_to_bom[mcode] is None:
+                    raise ValueError(f'子件 {mcode} 有多份启用 BOM，请在算料前选择版本')
                 c_bid = code_to_bom.get(mcode)
             if c_bid is None:
                 c_bid = cprof.get('default_bom_id')

@@ -705,7 +705,10 @@ def register_sales_routes(app):
                 item_id = int(item_id)
             except (TypeError, ValueError):
                 continue
-            quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+            quantity = parse_float_value(row.get('quantity'), 0)
+            if quantity != round_to_2_decimals(quantity):
+                db.session.rollback()
+                return jsonify(status='error', msg='销售出库数量最多两位小数，请核对'), 400
             submitted_quantities.append((item_id, row.get('quantity')))
             if quantity > 0:
                 selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
@@ -757,7 +760,7 @@ def register_sales_routes(app):
             order.warehouse = warehouse.name
             order.warehouse_id = warehouse.id
             quantity = selected_qty_by_item_id[item.id]
-            remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+            remaining = (item.quantity or 0) - (item.shipped_quantity or 0)
             if quantity - remaining > STOCK_COMPARE_EPSILON:
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'销售订单 {order.order_no} 的下推数量不能超过未发货数量'}), 400
@@ -1126,8 +1129,11 @@ def register_sales_routes(app):
         active_bom_by_code = {}
         for b in active_boms:
             pcode = (b.product_code or '').strip()
-            if pcode and pcode not in active_bom_by_code:
-                active_bom_by_code[pcode] = {'id': b.id, 'bom_no': b.bom_no}
+            if pcode:
+                info = active_bom_by_code.setdefault(pcode, {'options': []})
+                info['options'].append({'id': b.id, 'bom_no': b.bom_no, 'version': b.version})
+                info['id'] = b.id if len(info['options']) == 1 else None
+                info['bom_no'] = b.bom_no if info['id'] else None
         from services.work_order_service import sales_work_reservations
         existing_wo_qty_by_item = sales_work_reservations(order.items, related_work_orders)
         pushable_wo_lines = compute_sales_order_pushable_wo_lines(
@@ -1150,7 +1156,7 @@ def register_sales_routes(app):
         from services.document_contracts import document_terms, line_terms
         from app import get_active_warehouses
         return render_template(
-            'sales_order_detail.html', wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
+            'sales_order_detail.html', bom_choices=active_bom_by_code, wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
             source_quote=source_quote,
             order=order,
             related_sales_out_orders=related_sales_out_orders,
@@ -1507,7 +1513,10 @@ def register_sales_routes(app):
                     except ValueError as error:
                         db.session.rollback()
                         return jsonify(status='error', msg=f'明细 {item_id}：{error}'), 400
-                    quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+                    quantity = parse_float_value(row.get('quantity'), 0)
+                    if quantity != round_to_2_decimals(quantity):
+                        db.session.rollback()
+                        return jsonify(status='error', msg='销售出库数量最多两位小数，请核对'), 400
                     if quantity > STOCK_COMPARE_EPSILON:
                         selected_qty_by_item_id[item_id] = round_to_2_decimals(selected_qty_by_item_id.get(item_id, 0) + quantity)
             # STOCK-TRUTH-P16：下推硬校验（作业指令必须拦）——可用量（排除本单
@@ -1531,6 +1540,9 @@ def register_sales_routes(app):
                     f'物料 {_sname} 在 {warehouse.name} 可用量 {_savail}，'
                     f'本次下推 {_spush}，缺口 {_sgap}，请先补货或调整数量')}), 400
             outbound, result = build_sales_outbound_draft(order, selected_qty_by_item_id)
+            if result == 'precision':
+                db.session.rollback()
+                return jsonify(status='error', msg='未发数量超过两位小数，请核对后按行选单'), 400
             if result == 'invalid_selection':
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '请至少选择一条大于 0 的未发货明细'}), 400
@@ -1649,6 +1661,10 @@ def register_sales_routes(app):
                     db.session.rollback()
                     continue
                 outbound, result = build_sales_outbound_draft(order)
+                if result == 'precision':
+                    skipped.append(f'{order.order_no}(未发数量超过两位小数，请核对后按行选单)')
+                    db.session.rollback()
+                    continue
                 if result == 'completed':
                     skipped.append(f'{order.order_no}(已全部发货)')
                     db.session.rollback()
@@ -2055,6 +2071,13 @@ def register_sales_routes(app):
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': '已发货或当前状态不允许取消销售订单'}), 400
         # SALES-AUDIT-002 / PC-P0-05：同时检查表头关联与多单选单行级关联的 pending 出库草稿
+        from services.sales_fulfillment import sales_production_dependencies
+        jobs, reserved = sales_production_dependencies(order)
+        for job in jobs:
+            if (job.status != 'closed' or job.completed_quantity):
+                number = job.work_order_no
+                db.session.rollback()
+                return jsonify(status='error', msg=f'工单 {number} 尚有关联生产数量，请先核对工单及发货'), 409
         pending_outbound = OutOrder.query.filter_by(
             source_sales_order_id=order.id, status='pending'
         ).first()
@@ -2109,6 +2132,13 @@ def register_sales_routes(app):
         if order.shipment_status not in ('pending', 'partial'):
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': '只有待发货或部分发货的销售订单可以尾差结案'}), 400
+        from services.sales_fulfillment import sales_production_dependencies
+        jobs, reserved = sales_production_dependencies(order)
+        for job in jobs:
+            if (job.status in ('draft', 'released', 'in_progress') or job.source_sales_order_item_id not in reserved or reserved[job.source_sales_order_item_id] > 1e-6):
+                number = job.work_order_no
+                db.session.rollback()
+                return jsonify(status='error', msg=f'工单 {number} 尚有关联生产数量，请先核对工单及发货'), 409
         pending_outbound = OutOrder.query.filter_by(
             source_sales_order_id=order.id, status='pending'
         ).first()

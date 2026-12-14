@@ -243,7 +243,7 @@
                             <td class="text-end" data-remaining-to-order="{{ '%.2f'|format(remaining_to_order) }}">{{ "%.2f"|format(remaining_to_order) }}</td>
                             {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                             <td>
-                                <input type="number" class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ '%.2f'|format(remaining_to_order) }}" step="0.01" value="{{ '%.2f'|format(remaining_to_order) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
+                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ '%.2f'|format(remaining_to_order) }}" step="0.01" value="{{ '%.2f'|format(remaining_to_order) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
                             </td>
                             {% endif %}
                             <td data-execution-status="{{ exec.get('status', 'pending') }}">

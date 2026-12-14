@@ -439,7 +439,8 @@ class ExcelImportExport {
             exportColumns.forEach(column => {
                 const td = cells[column.index];
                 if (td && !td.querySelector('input[type="checkbox"]') && !td.querySelector('.btn')) {
-                    let value = td.textContent.trim();
+                    const quantity = td.querySelector('input[type="number"][data-export-value]');
+                    let value = quantity ? quantity.value : td.textContent.trim();
                     // 移除货币符号
                     value = value.replace(/¥|￥/g, '');
                     rowData[column.header] = value;

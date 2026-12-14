@@ -172,7 +172,7 @@ def register_sales_return_routes(app):
             request_id = uuid4().hex
             for item in payload.items:
                 row = source.get(item.source_id)
-                if not row or not row.material or row.material.status not in ('active', None):
+                if not row or not row.material or row.material.status not in ('active', 'inactive', None):
                     raise ValueError('请选择原出库单内的有效物料明细')
                 sales_line, contract_id, contract_no, project, price = sales_return_terms(row)
                 customer_ids.add(sales_return_customer(row, sales_line))

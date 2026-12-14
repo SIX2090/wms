@@ -35,7 +35,11 @@ def test_bom_save_updates_existing_rows_and_preserves_zero_cost(bom_case):
 
 def test_bom_new_duplicate_number_does_not_overwrite_existing(bom_case):
     client, ids = bom_case
-    response = document_post(client, '/bom/save_table', json=payload(ids, order_id=None))
+    data = payload(ids, order_id=None)
+    duplicate = document_post(client, '/bom/save_table', json=data)
+    assert duplicate.status_code == 400 and '版本' in duplicate.json['msg']
+    data['header']['version'] = 'V2'
+    response = document_post(client, '/bom/save_table', json=data)
     assert response.status_code == 200, response.get_json()
     assert response.get_json()['id'] != ids['bom']
     assert response.get_json()['order_no'] != 'BOM-AUDIT'

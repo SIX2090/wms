@@ -289,6 +289,12 @@ function fmt(value) {
     const n = Number(value || 0);
     return Number.isFinite(n) ? n.toFixed(2) : '0.00';
 }
+function selectableQty(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) return '0.00';
+    const parts = String(amount).match(/^(\d+)(?:\.(\d{1,2})\d*)?$/);
+    return parts ? parts[1] + '.' + (parts[2] || '').padEnd(2, '0') : '0.00';
+}
 function showValidation(messages) {
     const panel = document.getElementById('selectionValidationPanel');
     const list = document.getElementById('selectionValidationList');
@@ -342,9 +348,9 @@ function loadSelectable() {
                         '<td>' + esc(item.material_name) + '</td>' +
                         '<td class="text-end">' + fmt(item.quantity) + '</td>' +
                         '<td class="text-end">' + fmt(item.shipped_quantity) + '</td>' +
-                        '<td class="text-end text-warning">' + fmt(item.remaining_quantity) + '</td>' +
+                        '<td class="text-end text-warning">' + safeMaxQty + (Number(selectableQty(safeMaxQty)) < safeMaxQty ? '<small class="d-block">可发余量超过两位小数，请核对余数</small>' : '') + '</td>' +
                         '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
-                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + fmt(item.remaining_quantity) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
+                        '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" min="0.01" step="0.01" max="' + safeMaxQty + '" value="' + selectableQty(safeMaxQty) + '" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
                         (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' :
                             (item.currency === 'CNY' ? '¥' : esc(item.currency || '币别待核') + ' ') + fmt(item.price)) + '</td>' : '') +
                         '</tr>';
@@ -383,8 +389,8 @@ function loadSelectable() {
                     }
                     const qty = document.querySelector('.qty-input[data-id="' + cell.dataset.selectionStock + '"]');
                     if (qty) {
-                        qty.max = String(limit);
-                        if (qty.value === qty.defaultValue) qty.value = fmt(limit);
+                        qty.max = String(Math.min(Number(qty.max), limit));
+                        if (qty.value === qty.defaultValue) qty.value = selectableQty(qty.max);
                     }
                 });
                 updateSummary();
@@ -428,8 +434,8 @@ async function createSelectedOutbound() {
         const qty = document.querySelector('.qty-input[data-id="' + input.dataset.id + '"]');
         const value = Number(qty.value);
         const max = Number(qty.max);
-        if (!Number.isFinite(value) || value <= 0 || value - max > 0.000001) {
-            const message = '本次出库数量必须大于 0，且不能超过该行可发上限';
+        if (!Number.isFinite(value) || value <= 0 || value !== Number(value.toFixed(2)) || value - max > 0.000001) {
+            const message = '本次出库数量必须大于 0，最多两位小数，且不能超过该行可发上限';
             showValidation([message]);
             document.getElementById('entryStatus').textContent = message;
             if (typeof showToast === 'function') showToast(message, 'warning');

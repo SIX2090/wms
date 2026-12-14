@@ -540,9 +540,9 @@ function submitCloseWo() {
   const reason = (document.getElementById('woCloseReasonInput')?.value || '').trim();
   const el = document.getElementById('closeWoModal');
   const modal = el ? bootstrap.Modal.getInstance(el) : null;
-  if (modal) modal.hide();
   WMS.api.postRaw('{{ url_for("work_order_close", id=order.id) }}', { reason: reason }).then(function(res) {
     if (res && res.status === 'success') {
+      if (modal) modal.hide();
       showToast(res.msg || '已结案', 'success');
       location.reload();
     } else {
@@ -552,8 +552,20 @@ function submitCloseWo() {
     showToast('结案失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4000);
   });
 }
+function resetWoInputs(el) {
+  if (!el) return;
+  el.querySelectorAll('input,textarea').forEach(field => {
+    if (field.type === 'checkbox' || field.type === 'radio') field.checked = field.defaultChecked;
+    else field.value = field.defaultValue;
+  });
+  el.querySelectorAll('select').forEach(field => {
+    const initial = Array.from(field.options).findIndex(option => option.defaultSelected);
+    field.selectedIndex = initial < 0 ? 0 : initial;
+  });
+}
 function openChildWoModal() {
   const el = document.getElementById('woChildModal');
+  resetWoInputs(el);
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitChildWorkOrder() {
@@ -592,6 +604,7 @@ function submitChildWorkOrder() {
 }
 function openSupplementModal() {
   const el = document.getElementById('woSupplementModal');
+  resetWoInputs(el);
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitSupplementReq() {
@@ -628,6 +641,7 @@ function submitSupplementReq() {
 }
 function openWoReturnModal() {
   const el = document.getElementById('woReturnModal');
+  resetWoInputs(el);
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitWoReturnIn() {
@@ -660,6 +674,7 @@ function submitWoReturnIn() {
 }
 function openFinishedInModal() {
   const el = document.getElementById('woFinishedInModal');
+  resetWoInputs(el);
   if (el) bootstrap.Modal.getOrCreateInstance(el).show();
 }
 function submitFinishedIn() {
@@ -726,11 +741,7 @@ if (editForm) {
       if (document.hidden) markLeft();
       else maybeSyncProgress();
     });
-    window.addEventListener('blur', markLeft);
-    // Focus fires before the click that opens a receipt. Let the modal take priority.
-    window.addEventListener('focus', function() {
-      window.setTimeout(maybeSyncProgress, 350);
-    });
+
   }
 })();
 </script>

@@ -7,7 +7,7 @@ from sqlalchemy.orm import joinedload
 
 from db import db
 from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine, InOrder,
-                    InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem)
+                    InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, WorkOrder)
 from services.sales_returns import RETURN_KIND
 from services.warehouse_identity import warehouse_aliases, warehouse_id_or_legacy_text
 from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
@@ -85,6 +85,18 @@ def _amount_value(line, field):
     return Decimal(str(value or 0))
 
 
+def sales_production_dependencies(order):
+    """Sales callers already hold the current sales order write lock."""
+    from services.work_order_service import sales_work_reservations
+
+    ids = [line.id for line in order.items]
+    jobs = WorkOrder.query.filter(or_(
+        WorkOrder.source_sales_order_id == order.id,
+        WorkOrder.source_sales_order_item_id.in_(ids),
+    )).all()
+    return jobs, sales_work_reservations(order.items, jobs)
+
+
 def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     """Amend in the caller's locked transaction and return the audit snapshots."""
     from app import recalculate_sales_order
@@ -101,6 +113,7 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         raise ValueError('销售订单明细已变化，请刷新后核对')
     if delivery_date != order.delivery_date and delivery_date and order.date and delivery_date < order.date:
         raise ValueError('交付日期不能早于销售订单日期')
+    jobs, reserved = sales_production_dependencies(order)
     planned = []
     for line_id, (quantity, price) in requested.items():
         line = lines[line_id]
@@ -111,6 +124,13 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
             raise ValueError('当前未启用销售价格变更')
         if quantity == line.quantity and not change_price:
             continue
+        work_qty = reserved.get(line_id, 0)
+        if any(job.source_sales_order_item_id not in lines for job in jobs):
+            raise ValueError('关联工单缺少可靠的销售来源行，请先核对')
+        if work_qty > STOCK_COMPARE_EPSILON and quantity + STOCK_COMPARE_EPSILON < (line.shipped_quantity or 0) + work_qty:
+            raise ValueError(f'明细 #{line_id} 尚有工单占用 {work_qty:g}，不能减至 {quantity:g}')
+        if change_price and line.shipped_quantity and work_qty > STOCK_COMPARE_EPSILON:
+            raise ValueError(f'明细 #{line_id} 已部分发货且仍有工单占用，不能拆行改价')
         if missing[line.material_id]:
             raise ValueError(f'历史出库明细缺少来源行，请核对单据 {"、".join(sorted(set(missing[line.material_id])))}')
         related = by_line[line_id]

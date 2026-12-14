@@ -60,8 +60,8 @@
             <option value="">请选择仓库</option>
             {% for warehouse in exchange_warehouses %}<option value="{{ warehouse.id }}"{% if warehouse.name == order.warehouse %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
         </select></label>
-        {% if location_management_enabled %}<label class="col-md-3">补发库位<input id="exchangeLocation" class="form-control" maxlength="100" required></label>{% endif %}
         {% endif %}
+        {% if location_management_enabled %}<label class="col-md-3" id="outboundLocationField">售后出库库位<input id="exchangeLocation" class="form-control" maxlength="100" required></label>{% endif %}
         <div class="col-md-3">
             <label class="form-label">筛选明细</label>
             <input id="lineSearch" class="form-control" placeholder="物料、合同编号、工程名称">
@@ -130,6 +130,9 @@
         const afterSale = targetType.value === 'after_sale_out';
         const requisition = targetType.value === 'requisition';
         customerWrap.classList.toggle('d-none', !afterSale);
+        document.getElementById('outboundLocationField')?.classList.toggle('d-none', !afterSale);
+        const locationInput = document.getElementById('exchangeLocation');
+        if (locationInput) locationInput.disabled = !afterSale;
         reasonWrap.classList.toggle('d-none', !afterSale);
         purposeWrap.classList.toggle('d-none', afterSale);
         departmentWrap.classList.toggle('d-none', !requisition);
@@ -226,8 +229,8 @@
                 customer_id: document.getElementById('customerId').value,
                 {% if is_exchange %}
                 warehouse_id: document.getElementById('exchangeWarehouse').value,
-                location: document.getElementById('exchangeLocation')?.value || '',
                 {% endif %}
+                location: document.getElementById('exchangeLocation')?.value.trim() || '',
                 reason: document.getElementById('reason').value.trim(),
                 items: items
             };
@@ -240,6 +243,14 @@
                 return;
             }
             if (payload.target_type === 'after_sale_out') {
+                const locationField = document.getElementById('exchangeLocation');
+                if (locationField && !payload.location) {
+                    showToast('请选择售后出库库位', 'warning');
+                    locationField.focus();
+                    submitting = false;
+                    this.disabled = false;
+                    return;
+                }
                 if (!payload.customer_id) {
                     showToast('下推{{ '售后补发单' if is_exchange else '售后出库单' }}时请选择售后客户', 'warning');
                     const el = document.getElementById('customerId');

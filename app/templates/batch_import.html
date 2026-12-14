@@ -352,6 +352,12 @@
 {% block extra_js %}
 <script>
 document.querySelectorAll('.import-form').forEach(function(form) {
+    function importRowErrors(data) {
+        if (!Array.isArray(data?.errors)) return '';
+        return data.errors.map(function (error) {
+            return '<div>' + escapeHtml(String(error)) + '</div>';
+        }).join('');
+    }
     form.addEventListener('submit', function(e) {
         e.preventDefault();
         // P1-B：期初库存导入走两段式，必须先在预检结果上确认，不允许直接提交。
@@ -413,7 +419,7 @@ document.querySelectorAll('.import-form').forEach(function(form) {
                 }
             } else {
                 var errMsg = (res && res.msg) ? res.msg : '未知错误';
-                resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(errMsg) + '</div>';
+                resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(errMsg) + importRowErrors(res) + '</div>';
             }
         }).catch(function(err) {
             if (typeof WMS !== 'undefined' && typeof WMS.handleImportUnknownMaterialsConfirm === 'function'
@@ -430,14 +436,14 @@ document.querySelectorAll('.import-form').forEach(function(form) {
                     } else if (res2 && res2.status === 'success') {
                         resultDiv.innerHTML = '<div class="alert alert-success py-1 mb-1"><i class="bi bi-check-circle"></i> ' + escapeHtml(res2.msg) + '</div>';
                     } else {
-                        resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((res2 && res2.msg) || '导入失败') + '</div>';
+                        resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((res2 && res2.msg) || '导入失败') + importRowErrors(res2) + '</div>';
                     }
                 }).catch(function(err2) {
-                    resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((err2 && err2.message) || '请求失败，请稍后重试') + '</div>';
+                    resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml((err2 && err2.message) || '请求失败，请稍后重试') + importRowErrors(err2?.data) + '</div>';
                 });
             }
             var msg = (err && err.message) ? err.message : '请求失败，请稍后重试';
-            resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(msg) + '</div>';
+            resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1"><i class="bi bi-x-circle"></i> ' + escapeHtml(msg) + importRowErrors(err?.data) + '</div>';
         }).finally(function() {
             form.dataset.importBusy = '';
             btn.disabled = false;

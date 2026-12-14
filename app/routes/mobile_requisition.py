@@ -37,6 +37,20 @@ def _current_actor():
     return get_bearer_user()
 
 
+def mobile_pushable_lines(lines, drafts):
+    """Contract totals already include all pending drafts. Count each hold only once."""
+    from services.work_order_service import compute_work_order_pushable_issue_lines
+    held = {}
+    for draft in drafts:
+        for item in draft.items:
+            mid = item.material_id
+            held[mid] = held.get(mid, 0) + float(item.quantity or 0)
+    for line in lines:
+        if 'pending_issue' in line:
+            held[line['material_id']] = line['pending_issue']
+    return compute_work_order_pushable_issue_lines(lines, held, supplement=True)
+
+
 def _serialize_requisition_summary(req, pending_wo_map=None):
     wo = req.work_order if getattr(req, 'work_order_id', None) else None
     fg = wo.material if wo and getattr(wo, 'material_id', None) else None
@@ -463,12 +477,14 @@ def register_mobile_requisition_routes(app):
         ).limit(100).all()
 
         # 同时加载全仓待发领料草稿单号供每个在产工单汇总占用
-        all_wo_pending = ProductionRequisition.query.filter(
+        all_wo_pending = ProductionRequisition.query.options(selectinload(ProductionRequisition.items)).filter(
             ProductionRequisition.work_order_id.isnot(None),
             ProductionRequisition.status == 'pending',
         ).all()
         wo_pending_nos = {}
+        wo_pending_items = {}
         for pr in all_wo_pending:
+            wo_pending_items.setdefault(pr.work_order_id, []).append(pr)
             wo_pending_nos.setdefault(pr.work_order_id, []).append(pr.req_no)
 
         wo_rows = []
@@ -507,8 +523,8 @@ def register_mobile_requisition_routes(app):
                 status=wo.status,
             )
             rem_lines = sum(
-                1 for ln in prog.get('lines', ())
-                if float(ln.get('remaining_to_issue') or 0) > 1e-6
+                1 for ln in mobile_pushable_lines(raw_lines, wo_pending_items.get(wo.id, []))
+                if ln['remaining_to_issue'] > 1e-6
             )
             nos = wo_pending_nos.get(wo.id, [])
             wo_rows.append({
@@ -615,7 +631,7 @@ def register_mobile_requisition_routes(app):
             ).filter_by(work_order_no=parsed['value']).first()
             if wo is None:
                 return jsonify({'status': 'error', 'success': False, 'msg': f'未找到生产工单 {parsed["value"]}'}), 404
-            pending_reqs = ProductionRequisition.query.filter_by(
+            pending_reqs = ProductionRequisition.query.options(selectinload(ProductionRequisition.items)).filter_by(
                 work_order_id=wo.id,
                 status='pending',
             ).order_by(ProductionRequisition.id.desc()).all()
@@ -644,7 +660,7 @@ def register_mobile_requisition_routes(app):
                 status=wo.status,
             )
             lines_out = []
-            for ln in prog.get('lines', ()):
+            for ln in mobile_pushable_lines(raw_lines, pending_reqs):
                 mid = ln['material_id']
                 lines_out.append({
                     'material_id': mid,
@@ -655,6 +671,7 @@ def register_mobile_requisition_routes(app):
                     'planned_qty': round(float(ln.get('planned_qty') or 0), 2),
                     'issued_qty': round(float(ln.get('issued_qty') or 0), 2),
                     'returned_qty': round(float(ln.get('returned_qty') or 0), 2),
+                    'pending_req_qty': ln['pending_req_qty'],
                     'remaining_to_issue': round(float(ln.get('remaining_to_issue') or 0), 2),
                     'warehouse_stock': round(float(wh_stock.get(mid, 0.0)), 2),
                 })
@@ -697,7 +714,7 @@ def register_mobile_requisition_routes(app):
                 'name': mat.name,
                 'spec': (mat.spec or ''),
                 'unit': mat.unit.name if mat.unit else '',
-                'warehouse_stock': round(float(wh_stock.get(mat.id, 0.0) if wh_obj else (mat.stock or 0.0)), 2),
+                'warehouse_stock': round(float(wh_stock.get(mat.id, 0.0)), 2) if wh_obj else None,
             }
 
         if exact_mat is None and not matches:

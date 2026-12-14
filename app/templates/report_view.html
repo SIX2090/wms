@@ -101,16 +101,16 @@
 
 {% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary') %}
 <div class="d-flex flex-wrap gap-2 mb-3" aria-label="采购订单执行维度">
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'purchase_order_execution' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='purchase_order_execution', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按订单明细</a>
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'supplier_purchase_summary' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='supplier_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_purchase_summary' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='material_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'purchase_order_execution' else 'btn-outline-primary' }}" data-purchase-view="purchase_order_execution" href="{{ url_for('report_view', report_type='purchase_order_execution', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按订单明细</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'supplier_purchase_summary' else 'btn-outline-primary' }}" data-purchase-view="supplier_purchase_summary" href="{{ url_for('report_view', report_type='supplier_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'material_purchase_summary' else 'btn-outline-primary' }}" data-purchase-view="material_purchase_summary" href="{{ url_for('report_view', report_type='material_purchase_summary', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
 </div>
 {% endif %}
 
 {% if report_type in ('actual_purchase_in_by_supplier', 'actual_purchase_in_by_material') %}
 <div class="d-flex flex-wrap gap-2 mb-3" aria-label="采购汇总维度">
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_supplier' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='actual_purchase_in_by_supplier', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
-    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_material' else 'btn-outline-primary' }}" href="{{ url_for('report_view', report_type='actual_purchase_in_by_material', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_supplier' else 'btn-outline-primary' }}" data-purchase-view="actual_purchase_in_by_supplier" href="{{ url_for('report_view', report_type='actual_purchase_in_by_supplier', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按供应商汇总</a>
+    <a class="btn btn-sm {{ 'btn-primary' if report_type == 'actual_purchase_in_by_material' else 'btn-outline-primary' }}" data-purchase-view="actual_purchase_in_by_material" href="{{ url_for('report_view', report_type='actual_purchase_in_by_material', **({'from': 'purchase_report'} if from_purchase_report else {})) }}">按物料汇总</a>
 </div>
 {% endif %}
 
@@ -869,7 +869,7 @@ function captureReportPrintContext() {
     for (const [key, value] of formData.entries()) {
         if (!String(value).trim() || key === 'csrf_token') continue;
         const field = filterForm.querySelector(`[name="${key}"]`);
-        if (field && field.id.startsWith('detail_') && field.type === 'hidden') continue;
+        if (field && field.type === 'hidden') continue;
         let label = key;
         if (field) {
             const labelEl = filterForm.querySelector(`label[for="${field.id}"]`);
@@ -979,6 +979,7 @@ function formatValue(value, type) {
     if (value === null || value === undefined || value === '') {
         return '-';
     }
+    if ((type === 'money' || type === 'number') && !Number.isFinite(Number(value))) return '-';
     if (type === 'money') {
         return `¥${Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
@@ -1418,6 +1419,12 @@ function resetReportFilters() {
     const warehouse = filterForm.querySelector('#warehouse_id');
     const selectedWarehouse = warehouse ? warehouse.value : '';
     filterForm.reset();
+    if (reportType === 'ledger') {
+        ['ledgerMaterialId', 'material_code'].forEach(id => {
+            const input = document.getElementById(id);
+            if (input) input.value = '';
+        });
+    }
     if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance', 'inventory_aging', 'return_quality_analysis'].includes(reportType) || reportType === 'purchase_in_detail') filterForm.querySelectorAll('input[data-ks-id]').forEach(input => {
         filterForm.querySelector(input.dataset.ksId).value = '';
     });
@@ -1491,6 +1498,22 @@ document.querySelectorAll('[data-date-range]').forEach(button => {
         if (dateScope) dateScope.value = button.dataset.dateRange === 'all' ? 'all' : 'period';
         currentPage = 1;
         loadData();
+    });
+});
+
+document.querySelectorAll('[data-purchase-view]').forEach(link => {
+    link.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const url = new URL(link.href, window.location.href);
+        const current = buildParams();
+        ['warehouse_id', 'start_date', 'end_date', 'material_code', 'supplier', 'supplier_id',
+         'date_scope', 'status', 'order_no', 'contract_no', 'material_id'].forEach(key => {
+            if (current.has(key)) url.searchParams.set(key, current.get(key));
+        });
+        const embedded = new URLSearchParams(window.location.search).get('embedded');
+        if (embedded) url.searchParams.set('embedded', embedded);
+        window.location.assign(url.toString());
     });
 });
 

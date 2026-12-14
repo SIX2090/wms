@@ -66,10 +66,11 @@ class SubcontractBomIssueDraftRequest(BaseModel):
     warehouse_id: PositiveInt | None = None
     location: str = Field(default='', max_length=100)
     remark: str = Field(default='', max_length=200)
+    bom_ids: list[PositiveInt] = Field(default_factory=list)
     items: list[SubcontractBomIssueLine] = Field(default_factory=list)
 
 
-def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
+def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom_ids=()):
     """汇总委外加工单按启用 BOM 展开后的原料应发、已发、待发草稿与仓存上下文。"""
     from app import (
         Material,
@@ -114,8 +115,25 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
             'quantity': float(item.quantity or 0),
         })
 
+    choices = {}
+    selected = {}
+    product_codes = {line['material_code'] for line in product_lines}
+    for bid in bom_ids:
+        code = bom_nodes.get(bid, {}).get('product_code')
+        if code not in product_codes or code in selected:
+            raise ValueError('委外产品 BOM 已变化或重复选择，请重新打开核对')
+        selected[code] = bid
     freeze_basis = None
     if bom_basis is None:
+        for bid, node in bom_nodes.items():
+            code = node['product_code']
+            if code in product_codes and not defaults.get(code):
+                choices.setdefault(code, []).append({
+                    'id': bid, 'bom_no': node['bom_no'], 'version': node.get('version'),
+                })
+        for product in product_lines:
+            code = product['material_code']
+            product['bom_id'] = selected.get(code) or defaults.get(code)
         if not order.issue_orders and not order.receive_orders:
             freeze_basis = freeze_subcontract_bom(product_lines, bom_nodes, defaults)
     else:
@@ -137,6 +155,11 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None):
         active_material_ids=active_ids,
     )
     plan['freeze_basis'] = freeze_basis
+    plan['bom_choices'] = choices
+    plan['bom_ids'] = sorted({p['bom_id'] for p in product_lines if p.get('bom_id')}) if bom_basis is None else []
+    plan['needs_choice'] = bool(choices.keys() - selected.keys())
+    if plan['needs_choice']:
+        plan['items'] = []
     stock_map = get_warehouse_stock_quantities(wh_obj) if wh_obj is not None else {}
     for row in plan['items']:
         mid = row['material_id']
@@ -357,7 +380,7 @@ def register_subcontract_routes(app):
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.operator),
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.items).joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
         ).get_or_404(id)
-        materials = Material.query.filter(material_selectable_filter()).options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
+        materials = Material.query.filter(material_selectable_filter()).options(joinedload(Material.unit)).order_by(Material.code.asc()).all()
         units = Unit.query.all()
         suppliers = Supplier.query.order_by(Supplier.name.asc()).all()
         # BUG-2026-10-17-015-F07：委外详情页库存按委外单仓库口径展示。
@@ -556,7 +579,11 @@ def register_subcontract_routes(app):
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
             selectinload(SubcontractOrder.issue_orders).selectinload(SubcontractIssue.items),
         ).get_or_404(id)
-        plan, wh_obj, wh_err = _compute_subcontract_issue_plan_context(order)
+        try:
+            plan, wh_obj, wh_err = _compute_subcontract_issue_plan_context(
+                order, bom_ids=[int(value) for value in request.args.getlist('bom_id')])
+        except ValueError:
+            return jsonify(status='error', msg='请为每种委外产品选择一份有效 BOM'), 400
         return jsonify({
             'status': 'success',
             'order_id': order.id,
@@ -565,6 +592,9 @@ def register_subcontract_routes(app):
             'warehouse_name': wh_obj.name if wh_obj else (order.warehouse or ''),
             'warehouse_warning': wh_err or '',
             'items': plan['items'],
+            'bom_choices': plan['bom_choices'],
+            'bom_ids': plan['bom_ids'],
+            'needs_choice': plan['needs_choice'],
             'missing_bom_products': plan['missing_bom_products'],
             'cycle_detected': plan['cycle_detected'],
             'max_depth_reached': plan['max_depth_reached'],
@@ -645,12 +675,27 @@ def register_subcontract_routes(app):
             db.session.rollback()
             return api_error('库位管理已启用，请输入发料库位', 400)
 
-        plan, _, _ = _compute_subcontract_issue_plan_context(order, target_warehouse=wh_obj)
+        try:
+            plan, _, _ = _compute_subcontract_issue_plan_context(
+                order, target_warehouse=wh_obj, bom_ids=req_payload.bom_ids)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 400)
+        if plan['needs_choice']:
+            db.session.rollback()
+            return api_error('同一委外产品存在多份启用 BOM，请明确选择一份', 400)
+        if plan['cycle_detected'] or plan['max_depth_reached'] or plan['missing_bom_products']:
+            db.session.rollback()
+            return api_error('委外 BOM 缺失、版本不明确或无法完整展开，请核对总表或使用手工发料', 400)
+        allowed = {row['material_id'] for row in plan['items']}
         draft_lines = []
         if req_payload.items:
             merged = {}
             remarks_by_mat = {}
             for line in req_payload.items:
+                if line.material_id not in allowed:
+                    db.session.rollback()
+                    return api_error('原料不在当前所选 BOM 中，请刷新核对或手工发料', 400)
                 qty = round_to_2_decimals(line.quantity)
                 if qty <= 0:
                     db.session.rollback()
@@ -1817,6 +1862,8 @@ def register_subcontract_routes(app):
                               reason='反完结委外单')
             db.session.commit()
             log_operation('反完结委外单', f'委外单：{order.order_no}', 'subcontract', id)
+            if not request.is_json and not request.headers.get('X-Requested-With') and request.accept_mimetypes.best == 'text/html':
+                return redirect(url_for('subcontract_detail', id=id))
             return jsonify({'status': 'success', 'msg': '反完结成功'})
         except Exception:
             db.session.rollback()

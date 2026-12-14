@@ -116,8 +116,9 @@
       opt.textContent = b.bom_no + ' - ' + b.product_code + ' ' + b.product_name + ' (v' + b.version + ')';
       bomSelect.appendChild(opt);
     });
-    if (matched.length > 0) {
-      bomSelect.value = String(matched[matched.length - 1].id);
+    if (matched.length > 1) emptyOpt.textContent = '多份启用 BOM，请选择版本（工程总表可留空）';
+    if (matched.length === 1) {
+      bomSelect.value = String(matched[0].id);
     } else {
       bomSelect.value = '';
     }

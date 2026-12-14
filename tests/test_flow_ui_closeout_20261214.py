@@ -1,0 +1,104 @@
+"""Rendered template and action contracts for manufacturing follow-up."""
+from pathlib import Path
+from jinja2 import Template
+import pytest
+
+TEMPLATES = Path(__file__).resolve().parents[1] / 'app/templates'
+
+
+def text(page):
+    return (TEMPLATES / (page + '.html')).read_text(encoding='utf8')
+
+
+def test_rule_event_roundtrip_and_unknown_historical_printer():
+    source = text('print_routing')
+    select = source.split('id="ruleEvent"', 1)[1].split('</select>', 1)[0]
+    assert 'value="material_archive"' in select
+    cell = next(line for line in source.splitlines() if "'mixed':'混合'" in line)
+    assert '旧设备' in Template(cell).render(p=dict(printer_type='旧设备'))
+
+
+def test_report_tabs_preserve_active_scope_and_clear_ledger():
+    source = text('report_view')
+    reset = source.split('function resetReportFilters()', 1)[1].split('function restoreReportFilters', 1)[0]
+    assert 'ledgerMaterialId' in reset and 'material_code' in reset
+    assert source.count('data-purchase-view=') == 5
+    assert 'data-purchase-view]' in source
+
+
+@pytest.mark.parametrize('name', ['sales_order_add', 'sales_order_edit'])
+def test_sales_editor_reuses_entry_fields_and_draft_owner(name):
+    source = text(name)
+    assert 'window.activeDocumentDraft' not in source
+    assert 'class="remove ' in source
+    assert 'name="warehouse_id" data-master-options="warehouse" required' in source
+    if name == 'sales_order_add':
+        copy = source.split('if (blankTarget) {', 1)[1].split('recalc();', 1)[0]
+        assert 'line-contract-no' in copy and 'line-project-name' in copy
+
+
+def test_work_order_modal_preserves_rejected_input():
+    source = text('work_order_detail')
+    close = source.split('function submitCloseWo()', 1)[1].split('function openChildWoModal()', 1)[0]
+    assert close.index('modal.hide()') > close.index("res.status === 'success'")
+    assert 'defaultChecked' in source and 'defaultValue' in source
+
+
+def test_outbound_quantity_cannot_increase_from_rounding():
+    html = text('sales_outbound_selection')
+    assert 'Math.min' in html and '可发余量' in html
+    assert 'fmt(item.remaining_quantity)' not in html
+
+
+def test_outbound_search_tabs_and_return_location():
+    assert 'data-ks="customer" data-ks-put="name"' in text('sales_outbound_list')
+    tabs = text('out_order').split('id="outOrderTypeTabs"', 1)[1].split('</ul>', 1)[0]
+    assert tabs.count('warehouse_id') >= 4
+    assert "order.location or ''" in text('sales_return_entry')
+
+
+def test_visible_values_on_import_export_and_report_print():
+    report = text('report_view')
+    assert 'Number.isFinite' in report.split('function formatValue(', 1)[1].split('\n}', 1)[0]
+    assert "field.type === 'hidden'" in report and "field.id.startsWith('detail_') && field.type" not in report
+    assert 'importRowErrors(' in text('batch_import')
+    excel = (TEMPLATES.parent/'static/js/excel-import-export.js').read_text(encoding='utf8')
+    assert 'data-export-value' in excel and 'data-export-value' in text('purchase_request_detail')
+
+
+def test_after_sale_does_not_silently_drop_partial_lines():
+    collect = text('after_sale_out_add').split('function collectAfterSaleOutRows()', 1)[1].split('return { items:', 1)[0]
+    assert '请填写物料编码' in collect
+
+
+def test_subcontract_materials_past_first_500(bom_case):
+    from app import Material, SubcontractOrder, db
+    client, ids = bom_case
+    order = SubcontractOrder(order_no='MORE500')
+    db.session.add(order)
+    db.session.add_all(Material(code=f'EXTRA-{i:03}', name=f'子件{i}', unit_id=ids['unit']) for i in range(505))
+    db.session.commit()
+    page = client.get(f'/subcontract/{order.id}')
+    assert page.status_code == 200
+    assert 'EXTRA-504' in page.get_data(as_text=True).split('const subcontractMaterials = ', 1)[1].split(';', 1)[0]
+
+
+def test_after_sale_form_matches_write_access(bom_case):
+    from app import User, db
+    client, ids = bom_case
+    db.session.get(User, ids['user']).role = 'finance'
+    db.session.commit()
+    # 财务按全局规则可看业务页，不能写。销售没有仓管建稿入口。
+    assert client.get('/after_sale_out/add').status_code == 200
+    assert client.post('/after_sale_out/add', json={}).status_code == 403
+    db.session.get(User, ids['user']).role = 'sales'
+    db.session.commit()
+    assert client.get('/after_sale_out/add').status_code == 403
+
+
+@pytest.mark.parametrize('kind', ['issue', 'receive'])
+def test_standalone_subcontract_add(kind):
+    page = text('subcontract_' + kind)
+    assert 'id="addModal"' in page
+    toolbar = page.split('wms-entry-toolbar', 1)[1].split('</div>', 1)[0]
+    assert 'can_manage_subcontract' in toolbar and 'data-bs-target="#addModal"' in toolbar

@@ -17,7 +17,15 @@
             .replace(/'/g, '&#39;');
     }
 
-    function openBomIssueDraftModal(orderId) {
+    var planSequence = 0;
+    var loadedBomIds = [];
+    function openBomIssueDraftModal(orderId, requestedIds) {
+        var sequence = ++planSequence;
+        var params = new URLSearchParams();
+        (requestedIds || []).forEach(function (id) { params.append('bom_id', id); });
+        loadedBomIds = [];
+        var choices = document.getElementById('bomIssueChoices');
+        choices.replaceChildren();
         var modalEl = document.getElementById('bomIssueDraftModal');
         var tbody = document.getElementById('bomIssueDraftBody');
         var alertEl = document.getElementById('bomIssueDraftAlert');
@@ -35,10 +43,33 @@
         var modal = global.bootstrap && global.bootstrap.Modal ? global.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
         if (modal) modal.show();
 
-        global.WMS.api.getRaw('/subcontract/' + encodeURIComponent(orderId) + '/bom_issue_plan')
+        global.WMS.api.getRaw('/subcontract/' + encodeURIComponent(orderId) + '/bom_issue_plan' + (params.size ? '?' + params : ''))
             .then(function (res) {
+                if (sequence !== planSequence) return;
                 if (!res || res.status !== 'success') {
                     throw new Error((res && res.msg) || '加载 BOM 原料计划失败');
+                }
+                loadedBomIds = res.bom_ids || [];
+                Object.entries(res.bom_choices || {}).forEach(function (entry) {
+                    var label = document.createElement('label');
+                    label.className = 'd-block mb-2';
+                    label.textContent = entry[0] + ' 请选择 BOM';
+                    var select = document.createElement('select');
+                    select.className = 'form-select form-select-sm';
+                    select.add(new Option('请选择版本', ''));
+                    entry[1].forEach(function (bom) {
+                        select.add(new Option(bom.bom_no + ' ' + (bom.version || ''), bom.id, false, loadedBomIds.includes(bom.id)));
+                    });
+                    select.onchange = function () {
+                        var ids = Array.from(choices.querySelectorAll('select'), function (el) { return el.value; });
+                        openBomIssueDraftModal(orderId, ids.filter(Boolean));
+                    };
+                    label.appendChild(select);
+                    choices.appendChild(label);
+                });
+                if (res.needs_choice) {
+                    tbody.innerHTML = '<tr><td colspan="8">选好各产品的 BOM 后显示原料明细</td></tr>';
+                    return;
                 }
                 var whInput = document.getElementById('bomIssueWarehouseName');
                 if (whInput) whInput.value = res.warehouse_name || '-';
@@ -84,9 +115,11 @@
                 tbody.innerHTML = html;
 
                 var hasActionable = items.some(function (row) { return !row.is_inactive && Number(row.suggest_qty || 0) > 0; });
+                if (res.cycle_detected || res.max_depth_reached || (res.missing_bom_products || []).length) return;
                 if (submitBtn) submitBtn.disabled = !hasActionable && !items.some(function (r) { return !r.is_inactive; });
             })
             .catch(function (err) {
+                if (sequence !== planSequence) return;
                 tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger py-3">' + escapeText((err && err.message) || '加载失败') + '</td></tr>';
                 if (typeof global.showToast === 'function') {
                     global.showToast((err && err.message) || '加载 BOM 原料计划失败', 'danger', 4000);
@@ -128,6 +161,7 @@
         if (submitBtn) submitBtn.disabled = true;
         var remarkVal = (document.getElementById('bomIssueRemark')?.value || '').trim();
         global.WMS.api.postRaw('/subcontract/' + encodeURIComponent(orderId) + '/create_bom_issue_draft', {
+            bom_ids: loadedBomIds,
             location: locVal,
             remark: remarkVal,
             items: items

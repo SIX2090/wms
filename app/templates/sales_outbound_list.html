@@ -47,7 +47,7 @@
             </div>
             <div class="col-md-2">
                 <label class="form-label small text-muted mb-1">单号 / 客户 / 合同</label>
-                <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="出库单号、客户、合同或来源订单" aria-label="搜索" data-ks="customer" data-ks-put="code" data-ks-submit="1">
+                <input type="text" name="search" class="form-control form-control-sm" value="{{ search }}" placeholder="出库单号、客户、合同或来源订单" aria-label="搜索" data-ks="customer" data-ks-put="name" data-ks-submit="1">
             </div>
             <label class="col-md-2">出库日期起<input type="date" name="date_start" class="form-control form-control-sm" value="{{ request.args.get('date_start', '') }}"></label>
             <label class="col-md-2">出库日期止<input type="date" name="date_end" class="form-control form-control-sm" value="{{ request.args.get('date_end', '') }}"></label>

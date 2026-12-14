@@ -66,6 +66,10 @@
             <h2 class="mb-0"><i class="bi bi-clipboard-check"></i> 工单领料管理</h2>
             {% if can_manage_requisition %}
             <div class="requisition-toolbar">
+                {% if request.args.get('embedded') != '1' %}
+                <a href="/requisition/add" class="btn btn-primary btn-sm">新增工单领料单</a>
+                <button type="button" id="deleteSelectedRequisitions" class="btn btn-outline-danger btn-sm">批量删除</button>
+                {% endif %}
                 <button type="button" id="openBomRequisition" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#bomRequisitionModal"><i class="bi bi-diagram-3"></i> 按BOM领料</button>
             </div>
             {% endif %}
@@ -147,7 +151,7 @@
                             <td>{{ requisition.warehouse or '-' }}</td>
                             <td>{{ requisition.production_order or '-' }}</td>
                             <td>{{ requisition.purpose or '-' }}</td>
-                            <td>{{ requisition.bom.name if requisition.bom else '-' }}</td>
+                            <td>{% if requisition.bom %}{{ requisition.bom.bom_no }} · {{ requisition.bom.product_name }} {{ requisition.bom.version or '' }}{% else %}-{% endif %}</td>
                             <td class="text-center">
                                 <span class="badge bg-light text-dark">{{ requisition.items|length }} 项</span>
                             </td>
@@ -434,6 +438,9 @@ document.querySelectorAll('.revert-btn').forEach(function(button) {
     });
 });
 
+document.getElementById('deleteSelectedRequisitions')?.addEventListener('click', function() {
+    batchDelete(requisitionUrls.batchDelete, 'requisitionTable');
+});
 document.querySelectorAll('.delete-btn').forEach(function(button) {
     button.addEventListener('click', function() {
         const id = this.dataset.id;

@@ -31,7 +31,7 @@
         <option value="">选择仓库</option>
         {% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if (order and order.warehouse == warehouse.name) or (not order and default_warehouse and warehouse.id == default_warehouse.id) %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
       </select></label>
-      {% if location_required %}<label class="col-md-3">库位<input class="form-control" name="location" value="{{ order.location if order else '' }}" maxlength="100" required></label>{% endif %}
+      {% if location_required %}<label class="col-md-3">库位<input class="form-control" name="location" value="{{ (order.location or '') if order else '' }}" maxlength="100" required></label>{% endif %}
       <label class="col-md-3">退货说明<input class="form-control" name="remark" value="{{ (order.remark or '') if order else '' }}" maxlength="200"></label>
     </div>
     <label class="form-label" for="salesReturnBoxFilter">查找箱体编号</label>

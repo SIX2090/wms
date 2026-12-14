@@ -1234,6 +1234,10 @@
 | BUG-2026-12-14-009 | bugs | entries-2026-12.md |
 | BUG-2026-12-14-010 | bugs | entries-2026-12.md |
 | BUG-2026-12-14-011 | bugs | entries-2026-12.md |
+| BUG-2026-12-14-012 | bugs | entries-2026-12.md |
+| BUG-2026-12-14-013 | bugs | entries-2026-12.md |
+| BUG-2026-12-14-014 | bugs | entries-2026-12.md |
+| BUG-2026-12-14-015 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

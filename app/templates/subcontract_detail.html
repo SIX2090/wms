@@ -233,7 +233,7 @@
                         <td class="product-name-cell">{{ item.material.name }}</td>
                         <td class="text-center product-unit-cell">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td class="text-end fw-medium product-qty-cell">{{ "%.2f"|format(item.quantity) }}</td>
-                        {% if price_dimension_enabled %}<td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price if item.material else 0) }}</td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price) if item.material and item.material.price is not none else "待核" }}</td>{% endif %}
                         {% if price_dimension_enabled %}<td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>{% endif %}
                     </tr>
                     {% else %}
@@ -709,6 +709,7 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <div class="modal-body">
+                <div id="bomIssueChoices"></div>
                 <div id="bomIssueDraftAlert" class="alert d-none py-2 small"></div>
                 <div class="row g-2 mb-3">
                     <div class="col-md-4">

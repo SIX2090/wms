@@ -214,6 +214,9 @@ def test_bom_add_delete_preserves_other_recorded_costs(money_case):
     c = money_case
     original = seed(c, amount=7.77)
     response = document_post(c.client, f'/bom/{c.ids["bom"]}/add_item', data={'material_code': 'B-M', 'quantity': '1.234'})
+    assert response.status_code == 400 and '两位' in response.json['msg']
+    assert c.w.db.session.get(c.w.BOMItem, original).total_cost == 7.77
+    response = document_post(c.client, f'/bom/{c.ids["bom"]}/add_item', data={'material_code': 'B-M', 'quantity': '1.23'})
     assert response.status_code == 200, response.json
     added = response.json['id']
     c.w.db.session.remove()
@@ -276,6 +279,16 @@ def test_bom_requisition_is_new_intent_and_does_not_write_source_or_stock(money_
     seed(c, 1.2345, 1.2345, 7.77)
     before = snapshot(c)
     response = c.client.post(f'/bom/{c.ids["bom"]}/create_requisition', json={'warehouse_id': c.wh1})
+    assert response.status_code == 400 and '两位' in response.json['msg']
+    assert snapshot(c) == before and c.w.ProductionRequisition.query.count() == 0
+    unchanged_inventory(c)
+
+
+def test_bom_two_decimal_requisition_preserves_recorded_cost(money_case):
+    c = money_case
+    seed(c, 1.23, 1.2345, 7.77)
+    before = snapshot(c)
+    response = c.client.post(f'/bom/{c.ids["bom"]}/create_requisition', json={'warehouse_id': c.wh1})
     assert response.status_code == 200, response.json
     c.w.db.session.remove()
     request = c.w.db.session.get(c.w.ProductionRequisition, response.json['id'])
@@ -308,6 +321,11 @@ def test_bom_modern_add_and_remove_keep_surviving_owned_line(money_case):
     data, _ = body(c)
     data['items'].append({'code': 'B-M', 'material_id': c.ids['material'], 'unit_id': c.ids['unit'],
                           'quantity': 1.239, 'price': 3.555, 'remark': '新行'})
+    before = snapshot(c)
+    rejected = document_post(c.client, '/bom/save_table', json=data)
+    assert rejected.status_code == 400 and '两位' in rejected.json['msg']
+    assert snapshot(c) == before
+    data['items'][-1]['quantity'] = 1.24
     response = document_post(c.client, '/bom/save_table', json=data)
     assert response.status_code == 200, response.json
     c.w.db.session.remove()

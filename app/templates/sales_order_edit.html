@@ -122,7 +122,7 @@
                         <label class="form-label">发货仓库</label>
                         {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID)；
                            原 option 无 value 属性，提交的是文本名称。 #}
-                        <select class="form-select" name="warehouse_id" data-master-options="warehouse">
+                        <select class="form-select" name="warehouse_id" data-master-options="warehouse" required>
                             <option value="">请选择</option>
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if order.warehouse_id == warehouse.id or order.warehouse == warehouse.name %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -484,7 +484,7 @@
         row.dataset.salesLineId = existing.line_id == null ? '' : String(existing.line_id);
         row._salesSnapshot = existing.line_id == null ? null : Object.assign({}, existing);
         row.innerHTML =
-            '<td data-column-key="row_no" class="row-num row-no"></td>' +
+            '<td data-column-key="row_no" class="row-num"><div class="row-no d-inline"></div><button type="button" class="remove btn btn-link text-danger p-0 ms-1" title="删除本行" aria-label="删除本行">×</button></td>' +
             '<td data-column-key="material_code">' +
                 '<div class="material-input">' +
                     '<input type="text" class="form-control material-code" placeholder="" autocomplete="off">' +
@@ -527,7 +527,7 @@
         codeInput.addEventListener('keydown', function(event) { handleKeydown(event, row); });
         row.querySelectorAll('input').forEach(function(input) { input.addEventListener('input', recalc); });
         var removeBtn = row.querySelector('.remove');
-        if (removeBtn) removeBtn.addEventListener('click', function() { row.remove(); renumber(); recalc(); });
+        if (removeBtn) removeBtn.addEventListener('click', function() { row.remove(); if (!body.rows.length) addRow(); renumber(); recalc(); window.WMS?.activeDocumentDraft?.scheduleSave(); });
 
         if (window.WMS && window.WMS.ContractAutocomplete) {
             window.WMS.ContractAutocomplete.bindRow(row);
@@ -648,8 +648,8 @@
             project_name: last.querySelector('.line-project-name').value,
             remark: last.querySelector('.line-remark').value
         });
-        if (window.activeDocumentDraft && typeof window.activeDocumentDraft.scheduleSave === 'function') {
-            window.activeDocumentDraft.scheduleSave();
+        if (window.WMS?.activeDocumentDraft && typeof window.WMS?.activeDocumentDraft.scheduleSave === 'function') {
+            window.WMS?.activeDocumentDraft.scheduleSave();
         }
     });
     document.getElementById('pasteBtn').addEventListener('click', function() {
@@ -828,6 +828,7 @@
         });
     }
     document.getElementById('refreshMaterialsBtn').addEventListener('click', refreshMaterials);
+    document.querySelector('[name="warehouse_id"]').addEventListener('change', refreshMaterials);
 
     document.getElementById('batchUpdateBtn').addEventListener('click', function() {
         openSalesBatchDialog(body, recalc);

@@ -447,6 +447,15 @@
         <label>计划完工<input type="date" class="form-control" id="woEnd" value="{{ order.delivery_date or '' }}"></label>
         <p class="mt-3">本次排产数量（填 0 暂不安排）</p>
         {% for line in pushable_wo_lines if line.pushable_quantity > 0 %}
+        {% set choices = (bom_choices|default({})).get(line.material_code, {}).get('options', []) %}
+        {% if choices|length > 1 %}
+        <label class="d-block">{{ line.material_code }} 采用 BOM
+          <select class="form-select" data-wo-bom="{{ line.sales_order_item_id }}">
+            <option value="">请选择清单版本</option>
+            {% for choice in choices %}<option value="{{ choice.id }}">{{ choice.bom_no }} · {{ choice.version }}</option>{% endfor %}
+          </select>
+        </label>
+        {% endif %}
         <label class="d-block">{{ line.material_code }} · {{ line.material_name }}（{{ line.unit }}）
           <input class="form-control" data-wo-line="{{ line.sales_order_item_id }}" type="number" min="0" step="0.01" required max="{{ line.pushable_quantity }}" value="{{ line.pushable_quantity }}">
         </label>
@@ -541,6 +550,16 @@ function submitWorkPlan(event) {
     sales_order_item_id: Number(input.dataset.woLine), quantity: Number(input.value)
   })).filter(row => row.quantity > 0);
   const error = document.getElementById('woPlanError');
+  for (const row of items) {
+    const choice = form.querySelector('[data-wo-bom="' + row.sales_order_item_id + '"]');
+    if (!choice) continue;
+    if (!choice.value) {
+      error.textContent = '有多份启用 BOM，请明确选择一份。';
+      choice.focus();
+      return;
+    }
+    row.bom_id = Number(choice.value);
+  }
   if (!items.length) {
     error.textContent = '本次没有可排数量，请核对工单和发货进度。';
     return;

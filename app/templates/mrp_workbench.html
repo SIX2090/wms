@@ -30,6 +30,14 @@
     <div class="card-body">
       <div class="row g-3 mb-3">
         <div class="col-md-4">
+          {% for code, options in (bom_choices|default({})).items() %}
+          <label class="form-label small w-100">{{ code }} · {{ options[0].product_name }}（涉及此物料时选版本）
+            <select class="form-select form-select-sm" data-mrp-bom="{{ code }}">
+              <option value="">未选择</option>
+              {% for bom in options %}<option value="{{ bom.id }}">{{ bom.bom_no }} · {{ bom.version }}</option>{% endfor %}
+            </select>
+          </label>
+          {% endfor %}
           <label class="form-label small fw-bold">需求来源范围</label>
           <div class="btn-group w-100" role="group">
             <input type="radio" class="btn-check" name="mrpScope" id="scopeSales" value="sales_order" checked onchange="toggleMrpScope()">
@@ -56,7 +64,7 @@
           <div class="d-flex flex-wrap gap-3 pt-1">
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeInTransit" checked>
-              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（单仓计本仓在制、委外和按需料日确认到仓的采购量，全仓含采购订单和请购）</label>
+              <label class="form-check-label small" for="mrpIncludeInTransit">扣除在途供给（单仓计本仓在制、委外和按需料日确认到仓的采购量，全仓不抵扣按仓确认的采购量，请购不作到货承诺）</label>
             </div>
             <div class="form-check form-switch">
               <input class="form-check-input" type="checkbox" id="mrpIncludeAllocations" checked>
@@ -358,6 +366,8 @@ function submitMrpRun() {
   const whVal = document.getElementById('mrpWarehouseId')?.value || '';
   const payload = {
     scope_type: scope,
+    bom_choices: Object.fromEntries(Array.from(document.querySelectorAll('[data-mrp-bom]'))
+      .filter(el => el.value).map(el => [el.dataset.mrpBom, Number(el.value)])),
     warehouse_id: whVal ? Number(whVal) : null,
     include_in_transit: Boolean(document.getElementById('mrpIncludeInTransit')?.checked),
     include_allocations: Boolean(document.getElementById('mrpIncludeAllocations')?.checked),

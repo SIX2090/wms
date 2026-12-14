@@ -7,11 +7,19 @@ from uuid import uuid4
 
 def check_inbound_materials(order):
     """Recheck live material status after acquiring the receipt write lock."""
+    inactive_return = False
     for item in order.items:
         if not item.material:
             return '入库明细物料不存在，请核对'
+        if (item.material.status == 'inactive' and order.business_type == '销售退货入库'):
+            inactive_return = True
+            continue
         if (item.material.status or 'active') != 'active':
             return f'物料 {item.material.code} 已停用，禁止完成入库'
+    if inactive_return:
+        from services.sales_returns import check_shipment_return
+        valid, message = check_shipment_return(order, posting=True)
+        return None if valid else message
     return None
 
 

@@ -143,10 +143,11 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
     code_to_bom = {}
     for bid, node in (bom_nodes or {}).items():
         code = (node.get('product_code') or '').strip()
-        if code and code not in code_to_bom:
-            code_to_bom[code] = bid
+        if code:
+            code_to_bom[code] = None if code in code_to_bom else bid
 
     items = OrderedDict()
+    ambiguous = set()
     cycle_detected = False
     max_depth_reached = False
 
@@ -166,6 +167,9 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
             child_id = raw_item.get('child_bom_id')
             mat_code = (raw_item.get('material_code') or '').strip()
             if child_id is None and mat_code:
+                if mat_code in code_to_bom and code_to_bom[mat_code] is None:
+                    ambiguous.add(mat_code)
+                    continue
                 candidate = code_to_bom.get(mat_code)
                 if candidate is not None and candidate != curr_bom_id:
                     child_id = candidate
@@ -216,7 +220,8 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
             'returned_qty': 0.0,
         })
     return {
-        'lines': lines,
+        'lines': [] if ambiguous else lines,
+        'ambiguous_codes': sorted(ambiguous),
         'cycle_detected': cycle_detected,
         'max_depth_reached': max_depth_reached,
     }
@@ -472,8 +477,8 @@ def compute_subcontract_bom_issue_plan(
     code_to_bom = {}
     for bid, node in nodes.items():
         code = (node.get('product_code') or '').strip()
-        if code and code not in code_to_bom:
-            code_to_bom[code] = bid
+        if code:
+            code_to_bom[code] = None if code in code_to_bom else bid
 
     grouped = OrderedDict()
     missing_bom_products = []
@@ -564,8 +569,8 @@ def collect_child_work_order_candidates(
     code_to_bom = {}
     for bid, node in nodes.items():
         code = (node.get('product_code') or '').strip()
-        if code and code not in code_to_bom:
-            code_to_bom[code] = bid
+        if code:
+            code_to_bom[code] = None if code in code_to_bom else bid
 
     grouped = OrderedDict()
     parent_node = nodes[bom_id]

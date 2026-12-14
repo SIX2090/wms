@@ -508,7 +508,9 @@ function fillMaterialFields(row, material) {
     row.querySelector('.material-storage-location') && (row.querySelector('.material-storage-location').value = material.storage_location || '');
     row.querySelector('.material-unit').value = getMaterialUnit(material);
     const unitSelect = row.querySelector('.unit-id');
-    if (unitSelect && getMaterialUnitId(material)) unitSelect.value = getMaterialUnitId(material);
+    if (unitSelect && (getMaterialUnitId(material) || (docType === 'bom' && !sameMaterial))) {
+        unitSelect.value = getMaterialUnitId(material);
+    }
     const stockInput = row.querySelector('.material-stock');
     if (stockInput) {
         const unknownCheckStock = docType === 'check' && (
@@ -518,7 +520,7 @@ function fillMaterialFields(row, material) {
         stockInput.value = unknownCheckStock ? '' : formatQty(material.stock);
     }
     const priceInput = row.querySelector('.line-price');
-    if (priceInput && priceInput.value === '') {
+    if (priceInput && (priceInput.value === '' || (docType === 'bom' && previousMaterialId && !sameMaterial))) {
         priceInput.value = formatQty(material.price);
     }
     const usageInput = row.querySelector('.line-usage');
@@ -542,6 +544,12 @@ function fillMaterialFields(row, material) {
 }
 function clearMaterialFields(row) {
     const hadMaterial = Boolean(row.dataset.materialId);
+    if (hadMaterial && docType === 'bom') {
+        const price = row.querySelector('.line-price');
+        if (price) price.value = '';
+        const unit = row.querySelector('.unit-id');
+        if (unit) unit.value = '';
+    }
     row.dataset.materialId = '';
     row.querySelector('.material-brand') && (row.querySelector('.material-brand').value = '');
     row.querySelector('.material-name').value = '';
@@ -717,6 +725,11 @@ function bindRowEvents(row) {
         });
         input.addEventListener('blur', function() {
             if (this.classList.contains('actual-stock') && (this.validity?.badInput || Number(this.value) < 0)) return;
+            if (docType === 'bom' && this.classList.contains('line-qty') && this.value &&
+                    !bomRecordedFieldUnchanged(row, this) && Number(this.value) !== Number(Number(this.value).toFixed(2))) {
+                showToast('BOM 用量最多两位小数，请核对原值', 'warning');
+                return;
+            }
             if (!bomRecordedFieldUnchanged(row, this)) {
                 WMS.normalizeDecimalInput(this, this.classList.contains('line-price') ? '单价' : '数量');
                 if (this.value) this.value = formatQty(this.value);
@@ -922,7 +935,7 @@ function collectItems() {
             return;
         }
         codeInput.style.borderColor = '';
-        if (!bomRecordedFieldUnchanged(row, row.querySelector('.line-qty'))) WMS.normalizeDecimalInput(row.querySelector('.line-qty'));
+        if (docType !== 'bom' && !bomRecordedFieldUnchanged(row, row.querySelector('.line-qty'))) WMS.normalizeDecimalInput(row.querySelector('.line-qty'));
         const actual = docType === 'check' ? row.querySelector('.actual-stock') : null;
         if (actual && (actual.validity?.badInput || !Number.isFinite(Number(actual.value)) || Number(actual.value) < 0)) {
             invalidRows.push('第 ' + (index + 1) + ' 行实盘数量须为非负数');
@@ -952,6 +965,12 @@ function collectItems() {
         }
         const qtyInput = row.querySelector('.line-qty');
         const quantity = parseFloat(qtyInput.value);
+        if (docType === 'bom' && Number.isFinite(quantity) && quantity !== Number(quantity.toFixed(2)) &&
+                !bomRecordedFieldUnchanged(row, qtyInput)) {
+            qtyInput.style.borderColor = '#ff4d4f';
+            invalidRows.push('第 ' + (index + 1) + ' 行 BOM 用量最多两位小数，请核对原值');
+            return;
+        }
         if (!Number.isFinite(quantity) || quantity <= 0) {
             qtyInput.style.borderColor = '#ff4d4f';
             invalidRows.push('第 ' + (index + 1) + ' 行数量无效');
@@ -1263,7 +1282,7 @@ function showPasteModal() {
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center;';
     modal.innerHTML = `<div style="background:white;border-radius:8px;padding:22px;width:620px;max-width:92%;max-height:82vh;display:flex;flex-direction:column;">
         <h5 style="margin:0 0 14px;font-size:16px;font-weight:600;">粘贴导入</h5>
-        <div style="color:#666;font-size:13px;margin-bottom:10px;">支持从 Excel 复制多行，格式：物料编码、数量、备注。盘点单第二列作为实际库存。</div>
+        <div style="color:#666;font-size:13px;margin-bottom:10px;">支持从 Excel 复制多行，格式：物料编码、数量、备注{% if doc_type == 'bom' %}、用途{% endif %}。盘点单第二列作为实际库存。</div>
         <textarea id="pasteArea" style="min-height:220px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:Consolas,monospace;resize:vertical;"></textarea>
         <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-secondary" onclick="document.getElementById('pasteModal').remove()">取消</button><button type="button" class="btn btn-primary" onclick="parsePastedData()">确认导入</button></div>
     </div>`;
@@ -1335,7 +1354,7 @@ async function parsePastedData() {
                 const remark = row.querySelector('.line-remark');
                 const usage = row.querySelector('.line-usage');
                 if (remark) remark.value = entry.parts[2] || '';
-                if (usage) usage.value = entry.parts[2] || '';
+                if (usage && entry.parts.length > 3) usage.value = entry.parts[3] || '';
                 calcRow(row);
             }
             successCount++;

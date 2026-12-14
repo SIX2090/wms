@@ -49,6 +49,7 @@ class MrpRunCreateRequest(BaseModel):
     sales_order_ids: list[PositiveInt] = Field(default_factory=list)
     work_order_ids: list[PositiveInt] = Field(default_factory=list)
     manual_items: list[MrpManualDemandItem] = Field(default_factory=list)
+    bom_choices: dict[str, PositiveInt] = Field(default_factory=dict)
     warehouse_id: PositiveInt | None = None
     include_in_transit: bool = True
     include_safety_stock: bool = False
@@ -136,10 +137,11 @@ def _load_active_bom_nodes():
     default_bom_by_code = {}
     for b in boms:
         pcode = (b.product_code or '').strip()
-        if pcode and pcode not in default_bom_by_code:
-            default_bom_by_code[pcode] = b.id
+        if pcode:
+            default_bom_by_code[pcode] = None if pcode in default_bom_by_code else b.id
         if b.parent_bom_id and pcode:
-            children_by_parent_code[(b.parent_bom_id, pcode)] = b.id
+            pair = (b.parent_bom_id, pcode)
+            children_by_parent_code[pair] = None if pair in children_by_parent_code else b.id
 
     bom_nodes = {}
     for b in boms:
@@ -162,6 +164,7 @@ def _load_active_bom_nodes():
         bom_nodes[b.id] = {
             'id': b.id,
             'bom_no': b.bom_no,
+            'version': b.version,
             'product_code': (b.product_code or '').strip(),
             'items': node_items,
         }
@@ -267,8 +270,13 @@ def register_mrp_routes(app):
             .all()
         )
         warehouses = get_active_warehouses()
+        from app import BOM
+        choices = {}
+        for bom in BOM.query.filter_by(status='active').order_by(BOM.bom_no).all():
+            choices.setdefault((bom.product_code or '').strip(), []).append(bom)
         return render_template(
-            'mrp_workbench.html',
+            'mrp_workbench.html', bom_choices={code: rows for code, rows in choices.items()
+                                              if code and len(rows) > 1},
             runs_page=runs_page,
             sales_orders=sales_orders,
             work_orders=work_orders,
@@ -319,6 +327,11 @@ def register_mrp_routes(app):
                 return api_error('所选仓库不存在或已停用', 400)
 
         bom_nodes, default_bom_by_code = _load_active_bom_nodes()
+        for code, selected in req.bom_choices.items():
+            if selected not in bom_nodes or bom_nodes[selected]['product_code'] != code:
+                return api_error(f'物料 {code} 的 BOM 已变化或不匹配，请重新选择', 400)
+            default_bom_by_code[code] = selected
+            bom_nodes[selected]['selected'] = True
         material_profiles, mat_by_id = _build_material_profiles(default_bom_by_code)
 
         all_confirmed_sos = (
@@ -348,7 +361,7 @@ def register_mrp_routes(app):
         demand_so_ids = set()
         demand_wo_ids = set()
         reserved_wo_ids = set()
-        source_meta = {'scope_type': scope_type}
+        source_meta = {'scope_type': scope_type, 'bom_choices': req.bom_choices}
 
         if scope_type == 'sales_order':
             selected_ids = sorted(set(req.sales_order_ids))
@@ -612,19 +625,22 @@ def register_mrp_routes(app):
                     if rem > 1e-6:
                         allocation_map[line.material_id] = allocation_map.get(line.material_id, 0.0) + rem
 
-        calc = run_mrp_calculation(
-            demands=demands,
-            bom_nodes=bom_nodes,
-            material_profiles=material_profiles,
-            stock_map=stock_map,
-            in_transit_map=in_transit_map,
-            allocation_map=allocation_map,
-            include_in_transit=req.include_in_transit,
-            include_safety_stock=req.include_safety_stock,
-            include_allocations=req.include_allocations,
-            today=date.today(),
-            confirmed_purchase_plans=purchase_plans, unconfirmed_purchase_plans=pending_plans,
-        )
+        try:
+            calc = run_mrp_calculation(
+                demands=demands,
+                bom_nodes=bom_nodes,
+                material_profiles=material_profiles,
+                stock_map=stock_map,
+                in_transit_map=in_transit_map,
+                allocation_map=allocation_map,
+                include_in_transit=req.include_in_transit,
+                include_safety_stock=req.include_safety_stock,
+                include_allocations=req.include_allocations,
+                today=date.today(),
+                confirmed_purchase_plans=purchase_plans, unconfirmed_purchase_plans=pending_plans,
+            )
+        except ValueError as exc:
+            return api_error(str(exc), 400)
 
         try:
             run_no = generate_order_no('MRP')

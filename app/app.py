@@ -41145,7 +41145,7 @@ def sales_outbound_remaining_check(outbound):
             return False, f'销售订单 {source.sales_order.order_no} 已结案，不能完成出库'
         if source.sales_order and source.sales_order.status == 'draft':
             return False, f'销售订单 {source.sales_order.order_no} 尚未确认，请先确认后再出库'
-        remaining = round_to_2_decimals((source.quantity or 0) - (source.shipped_quantity or 0))
+        remaining = (source.quantity or 0) - (source.shipped_quantity or 0)
         if quantity - remaining > STOCK_COMPARE_EPSILON:
             number = source.sales_order.order_no if source.sales_order else f'item#{sid}'
             return False, f'出库数量 {quantity} 超过销售订单 {number} 的未发货数量 {remaining:.2f}'
@@ -41330,7 +41330,7 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     if pending_draft:
         return pending_draft, 'existing'
     remaining_by_id = {
-        item.id: round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+        item.id: (item.quantity or 0) - (item.shipped_quantity or 0)
         for item in order.items
         if (item.quantity or 0) - (item.shipped_quantity or 0) > STOCK_COMPARE_EPSILON
     }
@@ -41338,7 +41338,9 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
         recalculate_sales_order(order, recalculate_amounts=False)
         return None, 'completed'
     if selected_qty_by_item_id is None:
-        selected_qty_by_item_id = remaining_by_id
+        if any(abs(qty - round_to_2_decimals(qty)) > STOCK_COMPARE_EPSILON for qty in remaining_by_id.values()):
+            return None, 'precision'
+        selected_qty_by_item_id = {key: round_to_2_decimals(qty) for key, qty in remaining_by_id.items()}
     else:
         selected_qty_by_item_id = {
             item_id: round_to_2_decimals(quantity)
@@ -41432,7 +41434,8 @@ def api_sales_order_selectable():
         customer_name = order.customer.name if order.customer else ''
         order_match = not search or search in (order.order_no or '').lower() or search in customer_name.lower()
         for item in order.items:
-            remaining = round_to_2_decimals((item.quantity or 0) - (item.shipped_quantity or 0))
+            from decimal import Decimal
+            remaining = float(Decimal(str(item.quantity or 0)) - Decimal(str(item.shipped_quantity or 0)))
             if remaining <= STOCK_COMPARE_EPSILON:
                 continue
             material = item.material

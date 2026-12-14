@@ -282,7 +282,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="document_revision" value="{{ (document_revision|default({}, true)).get('token', '') }}">
         <input type="hidden" name="revision" value="{{ item.fulfillment_revision or 0 }}">
-        <div class="col-12 fw-semibold">{{ item.material.code }} {{ item.material.name }}</div>
+        <div class="col-12 fw-semibold">{% if item.material %}{{ item.material.code }} {{ item.material.name }}{% else %}物料档案已失效（ID {{ item.material_id }}），请核对原单{% endif %}</div>
         <label class="col-md-2">变更后订购总量<input class="form-control" name="quantity" type="number" min="0" step="0.01" value="{{ item.quantity }}"></label>
         {% set promise_fulfilled = item.confirmed_receipt_quantity and confirmed_quantities.get(item.id) == 0 %}
         <label class="col-md-2">已确认到货日<input class="form-control" name="receipt_date" type="date" value="{{ '' if promise_fulfilled else (item.confirmed_receipt_date or '') }}"></label>
