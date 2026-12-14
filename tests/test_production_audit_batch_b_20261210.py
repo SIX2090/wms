@@ -341,7 +341,8 @@ def test_part_b_subcontract_bom_issue_draft_http():
                 w.SubcontractItem(subcontract_order_id=sc.id, material_id=fg2.id, unit_id=unit.id, quantity=5),
             ])
             w.db.session.commit()
-            ids = {'sc': sc.id, 'rm_active': rm_active.id, 'rm_inactive': rm_inactive.id}
+            ids = {'sc': sc.id, 'rm_active': rm_active.id, 'rm_inactive': rm_inactive.id,
+                   'product': fg1.id, 'unit': unit.id, 'supplier': sup.id, 'warehouse': wh.name, 'bom': bom.id}
 
         wh_c = _login(w, 'wh1_user', 'Pass123!')
         view_c = _login(w, 'viewer1', 'Pass123!')
@@ -362,8 +363,26 @@ def test_part_b_subcontract_bom_issue_draft_http():
         assert by_mid[ids['rm_inactive']]['is_inactive'] is True
         assert by_mid[ids['rm_inactive']]['suggest_qty'] == 0.0
 
+        # 未配置 BOM 的产品可在预览中提示，但不得仅为其余产品生成部分发料草稿。
+        rejected = _xhr_post(wh_c, f"/subcontract/{ids['sc']}/create_bom_issue_draft", {})
+        assert rejected.status_code == 400 and 'BOM 缺失' in rejected.get_json()['msg']
+        with w.app.app_context():
+            assert w.SubcontractIssue.query.count() == 0
+            assert w.db.session.get(w.SubcontractOrder, ids['sc']).bom_snapshot is None
+            assert w.db.session.get(w.Material, ids['rm_active']).stock == 80.0
+
+            # 相同的十件成品，改用整单均有明确 BOM 的加工单验证成功链。
+            complete = w.SubcontractOrder(order_no='SC26120100', supplier_id=ids['supplier'],
+                                          warehouse=ids['warehouse'], status='processing')
+            w.db.session.add(complete)
+            w.db.session.flush()
+            complete_id = complete.id
+            w.db.session.add(w.SubcontractItem(subcontract_order_id=complete_id, material_id=ids['product'],
+                                              unit_id=ids['unit'], quantity=10))
+            w.db.session.commit()
+
         # 3. 仓库一键按 BOM 生成发料草稿，不直接扣库存
-        create_resp = _xhr_post(wh_c, f"/subcontract/{ids['sc']}/create_bom_issue_draft", {})
+        create_resp = _xhr_post(wh_c, f"/subcontract/{complete_id}/create_bom_issue_draft", {})
         assert create_resp.status_code == 200
         cdata = create_resp.get_json()
         assert cdata['status'] == 'success'
@@ -371,13 +390,16 @@ def test_part_b_subcontract_bom_issue_draft_http():
         with w.app.app_context():
             iss = w.db.session.get(w.SubcontractIssue, cdata['id'])
             assert iss.status == 'pending'
+            assert iss.subcontract_order_id == complete_id
+            snapshot = w.db.session.get(w.SubcontractOrder, complete_id).bom_snapshot
+            assert snapshot[str(ids['product'])]['bom_id'] == ids['bom']
             assert len(iss.items) == 1
             assert iss.items[0].material_id == ids['rm_active']
             assert iss.items[0].quantity == 22.0
             assert w.db.session.get(w.Material, ids['rm_active']).stock == 80.0
 
         # 4. 待发草稿占用生效：再次查计划剩余建议为 0
-        plan2 = wh_c.get(f"/subcontract/{ids['sc']}/bom_issue_plan").get_json()
+        plan2 = wh_c.get(f"/subcontract/{complete_id}/bom_issue_plan").get_json()
         by_mid2 = {row['material_id']: row for row in plan2['items']}
         assert by_mid2[ids['rm_active']]['pending_issued_qty'] == 22.0
         assert by_mid2[ids['rm_active']]['suggest_qty'] == 0.0

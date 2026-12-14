@@ -119,7 +119,10 @@ def _return(case, quantities=(1,), *, status='completed', linked=True):
             w.db.session.add(row)
             rows.append(row)
             if status == 'completed':
-                ok, message = apply_stock_delta(w.db.session.get(w.Material, case['material']), quantity,
+                # This fixture represents historical returns without an outbound link.
+                # Their original lines retained precision while old postings used two decimals.
+                posted = w.normalize_stock_quantity(quantity)
+                ok, message = apply_stock_delta(w.db.session.get(w.Material, case['material']), posted,
                     transaction_type='in', reference_type='in_order', reference_id=order.id,
                     warehouse=warehouse.name, location='SAME')
                 assert ok, message

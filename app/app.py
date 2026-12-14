@@ -4658,7 +4658,8 @@ SYSTEM_SETTING_GROUPS = [
     },
     {
         'key': 'deployment',
-        'title': '程序更新',
+        'title': '运维更新',
+        'display_title': '程序更新',
         'icon': 'bi-cloud-download',
         'description': '选择系统启动时是否自动获取新版本。',
         'settings': [
@@ -4845,7 +4846,7 @@ def get_grouped_system_settings():
             items.append(item)
         grouped.append({
             'key': group['key'],
-            'title': group['title'],
+            'title': group.get('display_title', group['title']),
             'icon': group.get('icon', 'bi-gear'),
             'description': group.get('description', ''),
             'settings': items,
@@ -41156,7 +41157,7 @@ def sales_outbound_remaining_check(outbound):
         remaining = sales_quantity((source.quantity or 0) - (source.shipped_quantity or 0))
         if quantity - remaining > STOCK_COMPARE_EPSILON:
             number = source.sales_order.order_no if source.sales_order else f'item#{sid}'
-            return False, f'出库数量 {quantity} 超过销售订单 {number} 的未发货数量 {remaining}'
+            return False, f'出库数量 {format_quantity(quantity, 2)} 超过销售订单 {number} 的未发货数量 {format_quantity(remaining, 2)}'
     return True, ''
 
 def _sales_returned_quantity_by_source_item(source_item_ids):
@@ -41203,7 +41204,7 @@ def validate_sales_return_quantity(sales_item, return_qty, material_code=''):
     if qty - remaining > STOCK_COMPARE_EPSILON:
         so_no = sales_item.sales_order.order_no if sales_item.sales_order else f"item#{sales_item.id}"
         suffix = f'（物料 {material_code}）' if material_code else ''
-        return False, f'退货数量 {qty} 超过销售订单 {so_no} 的可退数量 {remaining}{suffix}'
+        return False, f'退货数量 {format_quantity(qty, 2)} 超过销售订单 {so_no} 的可退数量 {format_quantity(remaining, 2)}{suffix}'
     return True, ''
 
 
@@ -41269,7 +41270,7 @@ def sales_return_remaining_check(in_order, *, require_shipment=False):
         return_qty = requested_quantity
         if return_qty - remaining > STOCK_COMPARE_EPSILON:
             so_no = si.sales_order.order_no if si.sales_order else f'item#{sid}'
-            return False, f'退货数量 {return_qty} 超过销售订单 {so_no} 的可退数量 {remaining}'
+            return False, f'退货数量 {format_quantity(return_qty, 2)} 超过销售订单 {so_no} 的可退数量 {format_quantity(remaining, 2)}'
     return True, ''
 
 

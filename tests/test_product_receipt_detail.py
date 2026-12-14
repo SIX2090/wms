@@ -35,7 +35,9 @@ def render_table(order):
     source = TEMPLATE.read_text(encoding='utf-8')
     start = source.rindex('<table', 0, source.index('id="itemTable"'))
     end = source.index('</table>', start) + len('</table>')
+    from utils import format_quantity
     env = Environment(autoescape=True)
+    env.filters["quantity"] = format_quantity
     import runpy
     contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
     env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
@@ -54,6 +56,8 @@ def test_rendered_columns_preserve_business_meaning_and_summary_alignment(busine
     assert len(rows) == 3
     for row in rows:
         assert [cell['attrs']['data-column-key'] for cell in row['cells']] == keys
+    assert all(next(cell['text'].strip() for cell in row['cells']
+                    if cell['attrs']['data-column-key'] == 'colStock') == '13.00' for row in rows)
     if business == '产品入库':
         assert keys[1 if status == 'completed' else 2] == 'colBoxNo'
         assert not SOURCE_KEYS.intersection(keys), 'finished goods do not use purchase-execution columns'

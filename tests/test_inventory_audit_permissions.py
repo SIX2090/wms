@@ -50,6 +50,8 @@ def test_transfer_list_actions_and_draft_titles_match_the_reader(menu_documents,
         assert expected in detail.select_one('.doc-header').get_text(strip=True)
     after_sale_form = soup(client.get(f'/after_sale_out/{after_sale_id}/edit?embedded=1'))
     assert ('编辑售后出库单' if maintains_stock else '查看售后出库单') in after_sale_form.title.get_text()
+    assert after_sale_form.select_one('#afterSaleOutFields').has_attr('disabled') == (not maintains_stock)
+    assert bool(after_sale_form.select_one('[data-wms-save-complete]')) == maintains_stock
 
 
 @pytest.mark.parametrize('role', ROLES)

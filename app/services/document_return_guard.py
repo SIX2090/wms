@@ -1,6 +1,8 @@
 """Check completed return dependencies inside the caller's locked transaction."""
 import re
 
+from services.sales_report_analytics import sales_quantity
+
 
 def completed_sales_return_check(inbound):
     """Check persisted completed totals, including this edited order exactly once.
@@ -12,7 +14,7 @@ def completed_sales_return_check(inbound):
     """
     from app import (SalesOrderItem, db,
                      _sales_returned_quantity_by_source_item,
-                     round_to_2_decimals, STOCK_COMPARE_EPSILON)
+                     STOCK_COMPARE_EPSILON)
     db.session.flush()
     # FK-based deletes/additions do not refresh an already-loaded relationship.
     db.session.expire(inbound, ['items'])
@@ -22,11 +24,13 @@ def completed_sales_return_check(inbound):
     }
     returned = _sales_returned_quantity_by_source_item(list(source_ids))
     for source in SalesOrderItem.query.filter(SalesOrderItem.id.in_(source_ids)).all():
-        shipped = round_to_2_decimals(source.shipped_quantity or 0)
+        shipped = sales_quantity(source.shipped_quantity or 0)
         total = returned.get(source.id, 0)
         if total - shipped > STOCK_COMPARE_EPSILON:
             number = source.sales_order.order_no if source.sales_order else f'item#{source.id}'
-            return False, f'已完成退货总数量 {total:.2f} 超过销售订单 {number} 的已发货数量 {shipped:.2f}'
+            from utils import format_quantity
+            return False, (f'已完成退货总数量 {format_quantity(total, 2)} 超过销售订单 {number} '
+                           f'的已发货数量 {format_quantity(shipped, 2)}')
     # No-source and dangling historical sources retain existing compatibility.
     return True, ''
 
@@ -42,7 +46,7 @@ def is_detached_sales_copy(outbound):
 
 def sales_outbound_revert_check(outbound):
     from app import (SalesOrder, SalesOrderItem, db, _sales_returned_quantity_by_source_item,
-                     round_to_2_decimals, STOCK_COMPARE_EPSILON)
+                     STOCK_COMPARE_EPSILON)
     from services.sales_returns import has_completed_shipment_return, returned_by_shipment
     if has_completed_shipment_return(outbound):
         return False, '该销售出库存在已完成退货，请先处理对应退货单'
@@ -86,10 +90,10 @@ def sales_outbound_revert_check(outbound):
             target = candidates[0] if len(candidates) == 1 else None
         if target:
             source_rows[target.id] = target
-            requested[target.id] = round_to_2_decimals(requested.get(target.id, 0) + (row.quantity or 0))
+            requested[target.id] = sales_quantity(requested.get(target.id, 0) + (row.quantity or 0))
     returned = _sales_returned_quantity_by_source_item(list(requested))
     for sid, quantity in requested.items():
-        remaining = round_to_2_decimals((source_rows[sid].shipped_quantity or 0) - quantity)
+        remaining = sales_quantity((source_rows[sid].shipped_quantity or 0) - quantity)
         if (returned.get(sid, 0) > STOCK_COMPARE_EPSILON
                 and returned[sid] - remaining > STOCK_COMPARE_EPSILON):
             return False, '反提交后有效发货数量不足以覆盖已完成销售退货，请先处理对应退货单'

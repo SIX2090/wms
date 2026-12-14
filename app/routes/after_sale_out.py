@@ -254,8 +254,8 @@ def register_after_sale_out_routes(app):
                               order_id=None, order_no=order_no, order_date=order_date,
                               initial_items=[])
 
+    # Existing drafts share this GET view with read-only users. Writes stay warehouse-only.
     @app.route('/after_sale_out/<int:id>/edit')
-    @require_role('warehouse')
     @login_required
     def after_sale_out_edit_page(id):
         from app import price_dimension_enabled

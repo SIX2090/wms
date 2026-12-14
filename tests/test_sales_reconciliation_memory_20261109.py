@@ -218,6 +218,8 @@ def main():
             output.write(b'synthetic')
     env.update(Workbook=Workbook, send_file=lambda output, **_kwargs: env['synthetic_workbook'].active.rows,
                jsonify=lambda value: value)
+    import runpy
+    env['sales_quantity'] = runpy.run_path(str(root / 'app/services/sales_report_analytics.py'))['sales_quantity']
     nodes = [function('app/utils.py', 'round_to_2_decimals'),
              function('app/services/document_contracts.py', 'line_terms'),
              function('app/services/document_contracts.py', 'document_terms'),

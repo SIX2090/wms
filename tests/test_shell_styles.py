@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_shell_loads_versioned_styles_in_original_cascade_position():
     source = (ROOT / 'app/templates/base.html').read_text(encoding='utf-8')
     assert source.count("filename='css/shell.css'") == 1
-    assert "filename='css/shell.css') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}" in source
+    assert "filename='css/shell.css') }}?v={{ static_asset_version('css/shell.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" in source
     assert source.index('css/custom.css') < source.index('css/shell.css') < source.index('{% block extra_css %}')
     assert not re.search(r'^\s*<style>', source, re.M)
 
@@ -50,6 +50,25 @@ def test_shell_styles_preserve_every_rule_and_order():
          '.sidebar.module-flyout{position:static;width:auto;'),
     )
     for updated, previous in flyout_changes:
+        assert original.count(updated) == 1
+        original = original.replace(updated, previous, 1)
+    # Undo only the verified desktop scroll boundary and non-blocking toast placement.
+    desktop = (
+        '@media(min-width:769px){html:has(>body:not(.embedded-page):not(.mobile-app-page)#tabWorkspace),'
+        'body:not(.embedded-page):not(.mobile-app-page):has(#tabWorkspace),'
+        'body:not(.embedded-page):not(.mobile-app-page).app-wrapper:has(#tabWorkspace),'
+        'body:not(.embedded-page):not(.mobile-app-page).main-content:has(#tabWorkspace)'
+        '{min-width:0;min-height:0;overflow:clip;}}'
+    )
+    for updated, previous in (
+        (desktop, ''),
+        ('.cb-toast-stack{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);'
+         'max-width:calc(100vw-24px);display:flex;flex-direction:column;gap:8px;',
+         '.cb-toast-stack{position:fixed;top:20px;right:20px;display:flex;flex-direction:column;gap:12px;'),
+        ('align-items:flex-start;pointer-events:none;transform:translateY(-8px);',
+         'align-items:flex-start;pointer-events:auto;transform:translateY(-8px);'),
+        ('.cb-toast-close{pointer-events:auto;', '.cb-toast-close{'),
+    ):
         assert original.count(updated) == 1
         original = original.replace(updated, previous, 1)
     assert hashlib.sha256(original.encode()).hexdigest() == '04b9a0c0f13a44ec6336fa374a107c1f56a03596c709a60aad0291d9fe4bad23'

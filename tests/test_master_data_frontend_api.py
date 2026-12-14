@@ -29,9 +29,9 @@ def page_scripts(page):
 
 
 @pytest.mark.parametrize('page,digest', [
-    ('department', '0e31466263ac1d8813e41c65c3f35d8fc73c7727fb88f69ef45b2568150b9c10'),
+    ('department', '7cd2c4de0207ea638c40a2f219ca2489411a0f2f7dd30754907696c054f45cdc'),
     ('employee', 'ddceb565efc7e17ecd6ba4d4423ddd388b0ddc6c64d646ab642cf9e9b5f8f2c1'),
-    ('warehouse', '61e97a7e5d65bf8918f015aae9a67dfb5d034b6fd345d1843d1126531efb9655')])
+    ('warehouse', '93a5971d49dd8eabfadca1f5ed6deecfa1e6efd346d1a3fac948bfe378559350')])
 def test_page_assets_preserve_script_and_load_once(page, digest):
     source = page_source(page)
     assert source.count(f"filename='js/pages/{page}.js'") == 1
@@ -105,6 +105,15 @@ if(p.page==='employee'){
 }
 if(['category','unit'].includes(p.page))nodes[p.page+'-page-data'].textContent=JSON.stringify({add:'/'+p.page+'/add',import:'/'+p.page+'/import',delete:'/'+p.page+'/delete'});
 Object.entries(p.forms).forEach(([id,fields])=>{if(!nodes[id])return;const items=fields.map(a=>{const f=a.id&&nodes[a.id]||field(a);if(a.type==='file')f.files=[{name:'audit.xlsx'}];return f;});items.forEach(f=>{if(f.name)items[f.name]=f;});nodes[id].elements=items;nodes[id].querySelector=s=>{const m=s.match(/name=["']?([^"'\]]+)/);return m&&items[m[1]]||items.find(x=>s.includes('file')&&x.type==='file')||field();};nodes[id].action=nodes[id].action||'/audit-import';});
+if(['department','warehouse'].includes(p.page)){
+ for(const id of ['addForm','editForm']){
+  const form=nodes[id];
+  const required=Array.from(form.elements).filter(input=>Object.hasOwn(input,'required'));
+  assert.deepEqual(required.map(input=>input.name),['code','name']);
+  form.checkValidity=()=>required.every(input=>input.disabled || input.value!=='');
+  form.reportValidity=()=>form.checkValidity();
+ }
+}
 const importResult=field();
 const meta={content:'fixture-token',getAttribute:()=> 'fixture-token'};
 const document={getElementById:id=>nodes[id]||null,addEventListener:(t,fn)=>{if(t==='DOMContentLoaded')ready.push(fn);},querySelector:s=>s.startsWith('meta')?meta:s.includes('.import-result')?importResult:field(),querySelectorAll:()=>[field({value:'7'}),field({value:'8'})]};
@@ -120,6 +129,16 @@ const flush=()=>new Promise(r=>setImmediate(r));
  const id=p.action==='import'?(p.page==='customer'?'importCustomerForm':p.page==='supplier'?'importSupplierForm':'importForm'):p.action==='add'?'addForm':'editForm';
  if(['add','edit','import'].includes(p.action)){
   const form=nodes[id];assert(form,'missing fixture form '+id);
+  if(['department','warehouse'].includes(p.page) && p.action!=='import'){
+   const submit=p.action==='add'?ctx.submitAdd:ctx.submitEdit;
+   for(const key of ['code','name']){
+    const input=form.elements.find(item=>item.name===key),saved=input.value;
+    input.value='';
+    submit();
+    assert.equal(requests.length,0,'invalid '+key+' must block transport');
+    input.value=saved;
+   }
+  }
   if(p.page==='employee'&&p.action==='add'){
    ctx.showAddModal();
    const submit=form.handlers.submit;

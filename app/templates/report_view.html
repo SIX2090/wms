@@ -875,7 +875,7 @@ function captureReportPrintContext() {
     for (const [key, value] of formData.entries()) {
         if (!String(value).trim() || key === 'csrf_token') continue;
         const field = filterForm.querySelector(`[name="${key}"]`);
-        if (field && field.type === 'hidden') continue;
+        if (field && field.type === 'hidden' && !['start_date', 'end_date'].includes(key)) continue;
         let label = key;
         if (field) {
             const labelEl = filterForm.querySelector(`label[for="${field.id}"]`);

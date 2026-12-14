@@ -129,7 +129,17 @@ def test_stock_document_only_check_keeps_incremental_save(existing, doc, label, 
     ('document_table_form.html', {'can_save': True, 'doc_type': 'check'}, [False]),
 ])
 def test_real_template_ctrl_s_uses_ordinary_save(filename, context, expected):
-    result = _run(_header(filename, **context))
+    html = _header(filename, **context)
+    if filename == 'purchase_request_add.html':
+        # The save control is inert until the page's initial rows are ready.
+        assert _run(html)['calls'] == []
+        source = (ROOT / 'app/templates' / filename).read_text(encoding='utf-8')
+        assert "document.querySelectorAll('[data-entry-init]').forEach(button => { button.inert = false; });" in source
+        ready = BeautifulSoup(html, 'html.parser')
+        for button in ready.select('[data-entry-init]'):
+            del button['inert']
+        html = str(ready)
+    result = _run(html)
     assert result['calls'] == [expected]
     assert result['prevented'] == 1
 

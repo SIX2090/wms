@@ -65,6 +65,7 @@ class SalesEditHistoryContract(unittest.TestCase):
                            '_sales_edit_financial_values', 'sales_order_edit'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.
         import runpy
+        cls.env['sales_quantity'] = runpy.run_path(str(ROOT / 'app/services/sales_report_analytics.py'))['sales_quantity']
         cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
         cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
         nodes += functions('app/app.py', ('price_dimension_enabled',))

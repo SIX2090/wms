@@ -41,7 +41,7 @@ if (scenario === 'units' || scenario === 'error') {
     const documentHandlers = [];
     const link = { href: 'http://qa.test/report/view/summary?summary_view=daily',
         addEventListener(_, fn) { clicked = fn; }, getAttribute(name) { assert.equal(name, 'href'); return this.href; }, hasAttribute() { return false; } };
-    ctx.document.querySelectorAll = selector => { assert.equal(selector, '[data-summary-view]'); return [link]; };
+    ctx.document.querySelectorAll = selector => { assert.equal(selector, '[data-summary-view], [data-purchase-view]'); return [link]; };
     ctx.window.location = { origin: 'http://qa.test', search: '?embedded=1',
         get href() { return 'http://qa.test/report/view/summary?embedded=1'; },
         set href(value) { assigned = new URL(value, this.origin); }, assign(url) { assigned = new URL(url); } };
@@ -56,7 +56,7 @@ if (scenario === 'units' || scenario === 'error') {
         assert(a >= 0 && b > a && helperEnd > helperStart);
         vm.runInContext(shared.slice(helperStart, helperEnd) + '\n' + shared.slice(a, b), ctx);
     }
-    vm.runInContext(slice("document.querySelectorAll('[data-summary-view]')", "\nif (reportType === 'ledger')"), ctx);
+    vm.runInContext(slice("document.querySelectorAll('[data-summary-view], [data-purchase-view]')", "\nif (reportType === 'ledger')"), ctx);
     const event = { target: { closest() { return link; } }, preventDefault() {}, stopPropagation() { this.stopped = true; } };
     clicked(event);
     if (!event.stopped) documentHandlers.forEach(fn => fn(event));

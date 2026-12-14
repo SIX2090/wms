@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 import math
 from pathlib import Path
 import re
+import runpy
 import socket
 import sqlite3
 import subprocess
@@ -42,6 +43,8 @@ class SalesProgressMoneyContract(unittest.TestCase):
                 deny()
             return original_import(name, *args, **kwargs)
 
+        analytics = ModuleType('services.sales_report_analytics')
+        analytics.sales_quantity = runpy.run_path(str(ROOT / 'app/services/sales_report_analytics.py'))['sales_quantity']
         return_guard = ModuleType('services.document_return_guard')
         helper = function('app/services/document_return_guard.py', 'is_detached_sales_copy')
         exec(compile(ast.Module(body=[helper], type_ignores=[]), '<actual-detached-sales-copy-check>', 'exec'),
@@ -66,7 +69,8 @@ class SalesProgressMoneyContract(unittest.TestCase):
                       patch.object(socket.socket, 'connect_ex', deny),
                       patch.object(socket, 'getaddrinfo', deny),
                       patch.object(subprocess, 'Popen', deny),
-                      patch.dict(sys.modules, {'sqlalchemy': sqlalchemy, 'services.document_return_guard': return_guard})):
+                      patch.dict(sys.modules, {'sqlalchemy': sqlalchemy, 'services.document_return_guard': return_guard,
+                                               'services.sales_report_analytics': analytics})):
             guard.start()
             self.addCleanup(guard.stop)
         self.inspect_module = sqlalchemy
@@ -107,15 +111,22 @@ class SalesProgressMoneyContract(unittest.TestCase):
             def __gt__(self, other):
                 return Expr(lambda row: self.fn(row) > other)
 
-        class Field:
-            def __eq__(self, other):
-                return True
+            def __le__(self, other):
+                return Expr(lambda row: self.fn(row) <= other(row))
 
-            def __add__(self, other):
-                return Expr(lambda row: (row.shipped_quantity or 0) + other)
+        class Field(Expr):
+            def __init__(self, name):
+                super().__init__(lambda row: getattr(row, name))
+
+            def __eq__(self, other):
+                return Expr(lambda row: self.fn(row) == other)
 
         class Statement:
+            def __init__(self):
+                self.conditions = []
+
             def where(self, *args):
+                self.conditions.extend(args)
                 return self
 
             def values(self, **values):
@@ -123,15 +134,18 @@ class SalesProgressMoneyContract(unittest.TestCase):
                 return self
 
         def execute(statement):
+            if not all(condition(line) for condition in statement.conditions):
+                return SimpleNamespace(rowcount=0)
             for key, value in statement.values_to_apply.items():
                 setattr(line, key, value(line))
+            return SimpleNamespace(rowcount=1)
 
-        model = SimpleNamespace(id=Field(), shipped_quantity=Field())
+        model = SimpleNamespace(id=Field('id'), shipped_quantity=Field('shipped_quantity'), quantity=Field('quantity'))
         self.env.update(SalesOrder=SimpleNamespace(query=SimpleNamespace(get=lambda ident: order)),
                         SalesOrderItem=model, sa_update=lambda model: Statement(),
                         func=SimpleNamespace(
                             max=lambda floor, expression: lambda row: max(floor, expression(row)),
-                            coalesce=lambda col, default: Expr(lambda row: default if row.shipped_quantity is None else row.shipped_quantity),
+                            coalesce=lambda col, default: Expr(lambda row: default if col(row) is None else col(row)),
                         ),
                         db=SimpleNamespace(session=SimpleNamespace(get=lambda model, ident: line,
                                             execute=execute, expire=lambda *args: None)))
@@ -149,6 +163,11 @@ class SalesProgressMoneyContract(unittest.TestCase):
                 self.assertEqual((line.shipped_quantity, order.status, order.shipment_status), (.5, 'confirmed', 'partial'))
                 self.assertEqual(order.shipped_amount, 1.75)
                 self.assertEqual(order.remaining_amount, round(float(amount) - 1.75, 2))
+                outbound.items[0].quantity = .6501
+                with self.assertRaisesRegex(ValueError, '可发数量已变化'):
+                    self.env['sync_sales_order_shipment'](outbound)
+                self.assertEqual(line.shipped_quantity, .5)
+                outbound.items[0].quantity = .5
                 self.env['sync_sales_order_shipment'](outbound, quantity_sign=-1)
                 self.assertEqual(self.snapshot(order, line), before)
                 self.assertEqual((line.shipped_quantity, order.shipment_status, order.shipped_amount), (0, 'pending', 0))

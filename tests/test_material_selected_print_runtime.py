@@ -36,10 +36,16 @@ function checkbox(id,value,isItem){return {id,value,checked:false,disabled:false
 const header=checkbox('checkAll','on',false), boxes=[11,22,33,44].map(id=>checkbox('',String(id),true));
 const outsider=checkbox('unrelated','999',true);outsider.checked=true;
 nodes.materialTable=table;
+nodes.materialBatchLabelLink={href:''};
+const count={textContent:''};
+table.parentElement={querySelector(s){assert.equal(s,'[data-selection-count]');return count;}};
 for(const id of ['Edit','Copy','Print','RemotePrint','FindImage','Delete','Merge'])
  nodes['toolbar'+id+'Btn']={disabled:true};
 table.querySelector=s=>s==='#checkAll'?header:null;
-table.querySelectorAll=s=>{assert.equal(s,'.check-item');return boxes};
+table.querySelectorAll=s=>{
+ if(s==='.check-item:checked:not(:disabled)')return boxes.filter(b=>b.checked&&!b.disabled);
+ assert.equal(s,'.check-item');return boxes;
+};
 const document={getElementById:id=>nodes[id],querySelectorAll:s=>{
  if(s==='#materialTable .check-item:checked')return boxes.filter(b=>b.checked);
  if(s==='.check-item:checked')return [...boxes,outsider].filter(b=>b.checked);
@@ -58,6 +64,8 @@ if(p.scenario==='select_all'){header.checked=true;header.change()}
 if(p.scenario==='clear_all'){header.checked=true;header.change();header.checked=false;header.change()}
 if(p.scenario==='changed_selection'){choose(3);boxes[0].checked=false;boxes[0].change();boxes[3].checked=true;boxes[3].change()}
 const selected=boxes.filter(b=>b.checked).map(b=>b.value);
+assert.equal(count.textContent,selected.length?'已选 '+selected.length+' 条，可在工具栏执行批量操作':'');
+assert.equal(nodes.materialBatchLabelLink.href,'/label/batch_print'+(selected.length?'?ids='+selected.join(','):''));
 for(const id of ['Print','RemotePrint','Delete'])assert.equal(nodes['toolbar'+id+'Btn'].disabled,selected.length===0,id);
 for(const id of ['Edit','Copy','FindImage'])assert.equal(nodes['toolbar'+id+'Btn'].disabled,selected.length!==1,id);
 assert.equal(nodes.toolbarMergeBtn.disabled,selected.length<1||selected.length>2);

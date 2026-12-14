@@ -262,3 +262,58 @@ def test_sales_delivery_customer_reference(sales_guard_case):
     assert "测试收件人" in form and "00000000000" in form
     printed = client.get(f"/out_order/{oid}/print").get_data(as_text=True)
     assert "00000000000" not in printed
+
+
+def test_sales_return_warning_keeps_minimum_two_and_actual_four(sales_guard_case):
+    _, ids = sales_guard_case
+    with w.app.app_context():
+        line = w.db.session.get(w.SalesOrderItem, ids["soi"])
+        for qty, expected in [(10, "10.00"), (1.235, "1.235"), (1.2345, "1.2345")]:
+            line.shipped_quantity = qty
+            ok, message = w.validate_sales_return_quantity(line, 11, "SG-M1")
+            assert not ok and f"可退数量 {expected}（物料 SG-M1）" in message
+        w.db.session.rollback()
+
+
+def test_deployment_group_keeps_internal_title_and_operator_text(sales_guard_case):
+    with w.app.app_context():
+        definition = next(g for g in w.SYSTEM_SETTING_GROUPS if g["key"] == "deployment")
+        assert definition["title"] == "运维更新"
+        group = next(g for g in w.get_grouped_system_settings() if g["key"] == "deployment")
+        assert group["title"] == "程序更新"
+        update = next(v for v in group["settings"] if v["key"] == "github_auto_update_enabled")
+        assert update["default"] == "0" and update["label"] == "启动时自动更新程序"
+
+
+@pytest.mark.parametrize("shipped,returned,may_edit,may_revert", [
+    (1.2345, 1.2345, True, False),
+    (1.235, 1.2351, False, False),
+    (1.2345, 1.2344, True, True),
+    (1.235, 1.235, True, False),
+])
+def test_sales_historical_return_guard_four_places(sales_guard_case, shipped, returned, may_edit, may_revert):
+    from services.document_return_guard import completed_sales_return_check, sales_outbound_revert_check
+    _, ids = sales_guard_case
+    with w.app.app_context():
+        source = w.db.session.get(w.SalesOrderItem, ids["soi"])
+        source.shipped_quantity = shipped
+        warehouse = w.db.session.get(w.Warehouse, ids["wh_a"]).name
+        # Historical lines reference the sales order but carry no outbound push link.
+        inbound = w.InOrder(order_no="H-RETURN", status="completed", business_type="销售退货入库",
+                            warehouse=warehouse, source_sales_order_id=ids["so"], customer_id=ids["cust"])
+        outbound = w.OutOrder(order_no="H-OUT", status="completed", business_type="销售出库",
+                              warehouse=warehouse, source_sales_order_id=ids["so"])
+        w.db.session.add_all([inbound, outbound])
+        w.db.session.flush()
+        w.db.session.add_all([
+            w.InOrderItem(in_order_id=inbound.id, quantity=returned, material_id=ids["mat"],
+                          source_sales_order_item_id=source.id, price=0, amount=0),
+            w.OutOrderItem(out_order_id=outbound.id, quantity=0.0001, material_id=ids["mat"],
+                           source_sales_order_item_id=source.id, price=0, amount=0),
+        ])
+        allowed, message = completed_sales_return_check(inbound)
+        assert allowed is may_edit, message
+        if not allowed:
+            assert "1.2351" in message and "已发货数量 1.235" in message
+        assert sales_outbound_revert_check(outbound)[0] is may_revert
+        w.db.session.rollback()

@@ -44,8 +44,8 @@ def test_real_input_and_blur_preserve_typing_then_round_with_feedback(page, kind
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
 const fs=require('node:fs');
 for(let i=0;i<p.inputs.length;i++) {
- const messages=[],row={dataset:{},closest(){return this;}},input={value:'',classList:{contains:n=>n===(p.kind==='price'?'line-price':'actual-stock')}};
- const ctx={docType:p.page==='document_table_form'?'bom':'',row,newRow:row,calcAmount(){},calcRow(){},calcTotal(){},showToast:(...x)=>messages.push(x)};
+ const messages=[],row={dataset:{},closest(){return this;}},input={value:'',classList:{contains:n=>n===(p.kind==='price'?'line-price':'line-qty')}};
+ const ctx={isSaleOrder:false,docType:p.page==='document_table_form'?'transfer':'',row,newRow:row,calcAmount(){},calcRow(){},calcTotal(){},showToast:(...x)=>messages.push(x)};
  ctx.window=ctx;ctx.WMS={};vm.createContext(ctx);
  if(fs.existsSync(p.helper))vm.runInContext(fs.readFileSync(p.helper,'utf8'),ctx);
  vm.runInContext(p.support,ctx);
@@ -110,10 +110,25 @@ const fields={};for(const name of ['material-code','unit-id','line-qty','actual-
 }
 if(p.kind==='check')delete fields['.line-qty'];else delete fields['.actual-stock'];
 const row={dataset:{counted:'true'},querySelector:s=>fields[s]||null};let messages=[];
-const ctx={docType:p.kind,checkLocationRequired:false,document:{querySelectorAll:()=>[row]},
+const ctx={row,docType:p.kind,checkLocationRequired:false,document:{querySelectorAll:()=>[row]},
  findMaterialByCode:()=>({id:1,code:'M1',price:7}),getMaterialUnitId:()=>1,
  showToast:(...m)=>messages.push(m)};ctx.window=ctx;vm.createContext(ctx);
 vm.runInContext(p.helper+'\n'+p.collect,ctx);
+if(p.kind==='bom'){
+ const quantity=fields['.line-qty'];
+ quantity.classList={contains:n=>n==='line-qty'};
+ const rejected=JSON.parse(JSON.stringify(ctx.collectItems()));
+ assert.deepEqual(rejected.items,[]);
+ assert.equal(rejected.invalidRows.length,1);
+ assert.match(rejected.invalidRows[0],/第 1 行 BOM 用量最多两位小数/);
+ assert.equal(quantity.value,p.original,'save must not rewrite a rejected BOM quantity');
+ assert.equal(messages.length,0,'a rejected value is not silently rounded');
+ const blur=vm.runInContext('('+p.blur+')',ctx);
+ blur.call(quantity);
+ assert.equal(quantity.value,p.original,'blur must also preserve an invalid quantity');
+ assert.equal(messages.length,1);assert.match(messages[0][0],/BOM 用量最多两位小数/);
+ quantity.value=p.expected; // The operator explicitly corrects the input before retrying.
+}
 const result=JSON.parse(JSON.stringify(ctx.collectItems()));
 assert.deepEqual(result.invalidRows,[]);assert.equal(result.items.length,1);
 assert.equal(result.items[0][p.kind==='check'?'actual_stock':'quantity'],Number(p.expected));
@@ -122,5 +137,6 @@ assert.equal(messages.length,1,'unblurred changed quantity must also warn on sav
 '''
     result = subprocess.run([node, '-e', program, json.dumps(dict(kind=kind, original=original,
         expected=expected, helper=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8'),
+        blur=listeners(page, 'blur', 'quantity')[0] if kind == 'bom' else None,
         collect=(callback(page, 'function bomRecordedFieldUnchanged(')+'\n' if page=='document_table_form' else '')+callback(page, 'function collectItems()')))], text=True, capture_output=True, encoding='utf-8')
     assert result.returncode == 0, result.stdout + result.stderr

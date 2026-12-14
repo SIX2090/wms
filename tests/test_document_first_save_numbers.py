@@ -23,7 +23,15 @@ def test_new_document_ignores_preview_and_replays_same_request(case, endpoint, m
     assert first.status_code == 200 and first.json['status'] == 'success', first.json
     replay = clients[0].post(endpoint, json=data, headers=headers)
     assert replay.status_code == 200 and replay.json == first.json
-    second = clients[1].post(endpoint, json=data, headers={'X-Idempotency-Key': 'second-save'})
+    second_data = data
+    if model_name == 'BOM':
+        # 同一请求可以重放，另一用户以新请求创建相同产品版本则必须拒绝。
+        repeated = clients[1].post(endpoint, json=data, headers={'X-Idempotency-Key': 'duplicate-version'})
+        assert repeated.status_code == 400 and '同版本 BOM' in repeated.json['msg'], repeated.json
+        with w.app.app_context():
+            assert w.BOM.query.count() == 1
+        second_data = dict(data, header=dict(data['header'], version='V2.0'))
+    second = clients[1].post(endpoint, json=second_data, headers={'X-Idempotency-Key': 'second-save'})
     assert second.status_code == 200 and second.json['status'] == 'success', second.json
     assert first.json['id'] != second.json['id']
     with w.app.app_context():

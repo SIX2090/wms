@@ -153,6 +153,8 @@ def main():
            'Material': Material, 'SalesOrder': SalesOrder, 'SalesOrderItem': SalesOrderItem,
            'sales_status_label': lambda value: value,
            '_require_report_warehouse': require_synthetic_warehouse}
+    import runpy
+    env['sales_quantity'] = runpy.run_path(str(root / 'app/services/sales_report_analytics.py'))['sales_quantity']
     nodes = [function('app/services/warehouse_identity.py', 'warehouse_aliases'),
              function('app/services/warehouse_identity.py', 'warehouse_id_or_legacy_text'),
              function('app/utils.py', 'round_to_2_decimals'),

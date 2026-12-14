@@ -532,13 +532,11 @@ function collectAfterSaleOutRows() {
     const errors = [];
     Array.from(document.querySelectorAll('#materialTableBody tr')).forEach((row, index) => {
         const code = row.querySelector('.material-code').value.trim();
-        if (!code) {
-            if (['.material-qty', '.material-price', '.material-remark'].some(selector =>
-                String(row.querySelector(selector)?.value ?? '').trim() !== '')) {
-                errors.push({ message: '第 ' + (index + 1) + ' 行：请填写物料编码', rowIndex: index, selector: '.material-code' });
-            }
-            return;
+        if (!code && ['.material-qty', '.material-price', '.material-remark'].some(selector =>
+            String(row.querySelector(selector)?.value ?? '').trim() !== '')) {
+            errors.push({ message: '第 ' + (index + 1) + ' 行：请填写物料编码', rowIndex: index, selector: '.material-code' });
         }
+        if (!code) return;
         const qty = parseFloat(row.querySelector('.material-qty').value);
         const priceRaw = (row.querySelector('.material-price')?.value || '').trim();
         const price = parseFloat(priceRaw);

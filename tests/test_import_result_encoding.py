@@ -47,6 +47,8 @@ def execute(page, scenario, value, url='/opening_stock/7?q=A%26B'):
         call = 'ctx.importHandler.call(form,{preventDefault(){}});'
     app = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     helper = function_at(app, app.index('function escapeHtml('))
+    if page == 'batch_import':
+        helper += '\n' + function_at(source, source.index('function importRowErrors('))
     if page == 'contract':
         helper += '\n' + function_at(source, source.index('function notifyMasterDataChanged('))
     program = r'''

@@ -14,6 +14,8 @@ import runpy
 ledger_precision=runpy.run_path(str(root/'app/services/inventory_reconciliation_precision.py'))
 ns.update(g=g,has_request_context=has_request_context,re=re,case=case,LEDGER_EPS=ledger_precision['LEDGER_EPS'])
 ns['current_user'].username='synthetic'
+ns['sales_quantity']=runpy.run_path(str(root/'app/services/sales_report_analytics.py'))['sales_quantity']
+extract('app/services/sales_returns.py','sales_return_links')
 for name in ('resolve_inventory_warehouse_id','add_stock_transaction'):
     extract('app/app.py',name)
 extract('app/services/warehouse_stock_service.py','_reverse_recorded_order_stock')
@@ -431,7 +433,8 @@ def main():
         if (isinstance(node,ast.Tuple) and all(isinstance(value,ast.Constant) for value in node.elts)
                 and 'services.warehouse_stock_service' in [value.value for value in node.elts]):
             node.elts.extend(ast.Constant(value=name) for name in
-                             ('services.document_return_guard','services.warehouse_identity'))
+                             ('services.document_return_guard','services.warehouse_identity',
+                              'services.sales_report_analytics','utils'))
     suite=next(node for node in original.body if isinstance(node,ast.ClassDef) and node.name=='RealModelBoundaries')
     original.body[original.body.index(suite):original.body.index(suite)]=ast.parse(SETUP).body
     extra=ast.parse(CASES).body
