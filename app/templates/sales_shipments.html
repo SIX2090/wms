@@ -6,7 +6,7 @@
   <h2 class="h4 mb-0">发货信息 <span class="small text-muted">共 {{ pagination.total }} 次</span></h2>
   {% if can_write %}
   <div class="d-flex gap-2">
-    <a href="{{ url_for('sales_shipment_form') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-pencil"></i> 手工登记</a>
+    <a href="{{ url_for('sales_shipment_form') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-pencil"></i> 新增</a>
     <a href="{{ url_for('sales_shipment_form', pick=1) }}" class="btn btn-primary btn-sm"><i class="bi bi-list-check"></i> 选择送货单下推</a>
   </div>
   {% endif %}

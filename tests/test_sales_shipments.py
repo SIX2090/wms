@@ -33,6 +33,8 @@ def test_register_sales_shipment_routes(shipped):
     page = soup(c.get(URL))
     menu = page.select_one('a.flyout-link[href="/sales/outbound_selection"]')
     assert menu.find_next_sibling('a')['href'] == URL
+    assert page.find('a', href=URL + '/new').get_text(strip=True) == '新增'
+    assert page.find('a', href=URL + '/new?pick=1').get_text(strip=True) == '选择送货单下推'
     note = data['notes'][0]
     url = URL + '/new?source_id=' + str(note['source_id'])
     for path in ['/out_order/' + str(note['source_id']), '/sales/outbound']:
