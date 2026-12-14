@@ -283,3 +283,49 @@ def test_sales_production_dependencies(engineering_case, action):
     assert scan['data']['lines'][0]['remaining_to_issue'] == 85, scan
     denied = client.post(f'/work_order/{wid}/close', json={'reason':'测试结案'})
     assert denied.status_code == 409 and '领料' in denied.json['msg'], denied.json
+
+
+def test_multi_sale_return_and_replacement(engineering_case):
+    from bs4 import BeautifulSoup
+    client, (cid, customer, wh, mid) = engineering_case
+    doc = _post(client, '/in_order/add', dict(business_type='其他入库', warehouse_id=wh,
+                items=[dict(code='RETRY', quantity=10, price=1)]), 'initial')
+    _post(client, f"/in_order/{doc['id']}/complete", {}, 'initial-done')
+    sales, selected = [], []
+    for i in range(2):
+        sale = _post(client, '/sales/add', dict(customer_id=customer, contract_id=cid, warehouse_id=wh,
+                     items=[dict(code='RETRY', quantity=5, price=1)]), f'sales-{i}')
+        _post(client, f"/sales/{sale['id']}/confirm", {}, f'confirmed-{i}')
+        sales.append(sale['id'])
+        with w.app.app_context():
+            line = w.db.session.get(w.SalesOrder, sale['id']).items[0].id
+            selected.append(dict(sales_order_item_id=line, quantity=5))
+    shipment = _post(client, '/sales/create_outbound_from_selection', dict(items=selected), 'ship')
+    _post(client, f"/out_order/{shipment['id']}/complete", {}, 'shipped')
+    with w.app.app_context():
+        source = {r.source_sales_order_item_id:r.id for r in w.db.session.get(w.OutOrder, shipment['id']).items}
+        items = [dict(source_id=source[s['sales_order_item_id']], quantity=i+1) for i,s in enumerate(selected)]
+    ret = _post(client, '/sales/returns/new', dict(shipment_id=shipment['id'], warehouse_id=wh,
+                date=date.today().isoformat(), items=items), 'return')
+    _post(client, f"/in_order/{ret['id']}/complete", {}, 'returned')
+    with w.app.app_context():
+        returned = w.db.session.get(w.InOrder, ret['id'])
+        ret_no = returned.order_no
+        rows = returned.items
+        src = next(r.id for r in rows if r.source_sales_order_item_id == selected[1]['sales_order_item_id'])
+    repl = _post(client, f"/in_order/{ret['id']}/push", dict(target_type='after_sale_out',
+                 warehouse_id=wh, reason='更换', request_id='repl', items=[dict(source_item_id=src,quantity=2)]), 'repl')
+    _post(client, f"/after_sale_out/{repl['id']}/complete", {}, 'replaced')
+    with w.app.app_context():
+        number = w.db.session.get(w.AfterSaleOutOrder, repl['id']).order_no
+        assert w.db.session.get(w.Material, mid).stock == 1
+    actual = []
+    for sid in sales:
+        response = client.get(f'/sales/{sid}')
+        assert response.status_code == 200
+        page = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+        summary = next(row for row in page.select('span') if '净实发' in row.get_text())
+        ret_row = page.find('a', string=ret_no).find_parent('tr')
+        assert float(ret_row.select('td')[4].get_text(strip=True)) == len(actual)+1
+        actual.append(([float(x.get_text(strip=True)) for x in summary.select('strong')], number in page.get_text()))
+    assert actual == [([5,1,4],False),([5,2,3],True)]

@@ -1002,7 +1002,8 @@ def register_sales_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (AfterSaleOutOrder, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine,
+                         InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
                          SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, WorkOrder, round_to_2_decimals,
                          sales_shipment_status_label, sales_status_label)
         from services.work_order_service import compute_sales_order_pushable_wo_lines
@@ -1065,29 +1066,60 @@ def register_sales_routes(app):
         ).distinct().order_by(InOrder.date.desc(), InOrder.id.desc()).all()
         returned_qty_by_item = {item.id: 0.0 for item in order.items}
         total_returned_qty = 0.0
+        return_totals = {}
         for ret_in in related_sales_return_orders:
-            if ret_in.status != 'completed':
-                continue
-            for ret_item in (ret_in.items or ()):
+            # 合并退货按原销售行拆开显示。旧单只有在单头明确指向本单时才可按唯一物料回查。
+            own_qty = own_amount = 0.0
+            for ret_item in ret_in.items:
+                sid = ret_item.source_sales_order_item_id
+                if sid and sid not in returned_qty_by_item:
+                    continue
+                if not sid:
+                    if ret_in.source_sales_order_id != order.id:
+                        continue
+                    candidates = items_by_material.get(ret_item.material_id, [])
+                    if len(candidates) == 1:
+                        sid = candidates[0]
                 qty = float(ret_item.quantity or 0)
                 if qty <= 0:
                     continue
-                sid = ret_item.source_sales_order_item_id
-                if sid not in returned_qty_by_item:
-                    cands = items_by_material.get(ret_item.material_id, [])
-                    if len(cands) == 1:
-                        sid = cands[0]
-                if sid in returned_qty_by_item:
+                own_qty = sales_quantity(own_qty + qty)
+                own_amount += float(ret_item.amount or 0)
+                if ret_in.status == 'completed' and sid in returned_qty_by_item:
                     returned_qty_by_item[sid] = sales_quantity(returned_qty_by_item[sid] + qty)
-                total_returned_qty = sales_quantity(total_returned_qty + qty)
+            if ret_in.status == 'completed':
+                total_returned_qty = sales_quantity(total_returned_qty + own_qty)
+            return_totals[ret_in.id] = (own_qty, round_to_2_decimals(own_amount))
         total_shipped_qty = sales_quantity(sum(float(item.shipped_quantity or 0) for item in order.items))
         sales_return_summary = {
             'shipped_qty': total_shipped_qty,
             'returned_qty': total_returned_qty,
             'net_shipped_qty': sales_quantity(max(0.0, total_shipped_qty - total_returned_qty)),
         }
+        # 跨订单退货没有唯一销售单头，沿有效的退货行 → 补发行关联核对，不按客户或物料猜测。
+        replacement_amounts = {}
+        if related_sales_return_orders and item_ids:
+            linked_rows = (db.session.query(AfterSaleOutOrderItem)
+                .join(AfterSaleOutOrder, AfterSaleOutOrder.id == AfterSaleOutOrderItem.after_sale_out_order_id)
+                .join(DocumentPushLine, db.and_(
+                    DocumentPushLine.target_item_id == AfterSaleOutOrderItem.id,
+                    DocumentPushLine.target_document_id == AfterSaleOutOrder.id,
+                    DocumentPushLine.target_document_no == AfterSaleOutOrder.order_no))
+                .join(InOrderItem, InOrderItem.id == DocumentPushLine.source_item_id)
+                .join(InOrder, db.and_(InOrder.id == InOrderItem.in_order_id,
+                                      InOrder.id == DocumentPushLine.source_document_id,
+                                      InOrder.order_no == DocumentPushLine.source_document_no))
+                .filter(DocumentPushLine.source_document_type == 'sales_return',
+                        DocumentPushLine.target_document_type == 'after_sale_out',
+                        DocumentPushLine.status == 'active', InOrder.status == 'completed',
+                        InOrder.business_type == '销售退货入库',
+                        InOrderItem.source_sales_order_item_id.in_(item_ids)).distinct().all())
+            for row in linked_rows:
+                target_id = row.after_sale_out_order_id
+                replacement_amounts[target_id] = replacement_amounts.get(target_id, 0.0) + float(row.amount or 0)
         related_after_sale_orders = AfterSaleOutOrder.query.filter(
-            AfterSaleOutOrder.source_sales_order_id == order.id,
+            db.or_(AfterSaleOutOrder.source_sales_order_id == order.id,
+                   AfterSaleOutOrder.id.in_(list(replacement_amounts))),
         ).order_by(AfterSaleOutOrder.date.desc(), AfterSaleOutOrder.id.desc()).all()
         related_work_orders = WorkOrder.query.filter(
             db.or_(WorkOrder.source_sales_order_id == order.id,
@@ -1170,6 +1202,7 @@ def register_sales_routes(app):
             pending_draft_qty_by_item=pending_draft_qty_by_item,
             creatable_qty_by_item=creatable_qty_by_item,
             related_after_sale_orders=related_after_sale_orders,
+            return_totals=return_totals, replacement_amounts=replacement_amounts,
             related_work_orders=related_work_orders,
             finished_receipts_by_work_order=finished_receipts_by_work_order,
             receipt_handoff=receipt_handoff,

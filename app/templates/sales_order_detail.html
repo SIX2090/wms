@@ -344,7 +344,7 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-hover mb-0 align-middle">
-        <thead><tr><th>退货入库单号</th><th>日期</th><th>仓库</th><th>状态</th><th class="text-end">退货数量</th>{% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}<th>备注</th></tr></thead>
+        <thead><tr><th>退货入库单号</th><th>日期</th><th>仓库</th><th>状态</th><th class="text-end">本单退货数量</th>{% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}<th>备注</th></tr></thead>
         <tbody>
         {% for ret_in in (related_sales_return_orders if related_sales_return_orders is defined else []) %}
           <tr>
@@ -352,8 +352,8 @@
             <td>{{ ret_in.date or '-' }}</td>
             <td>{{ ret_in.warehouse or '-' }}</td>
             <td><span class="badge {% if ret_in.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if ret_in.status == 'completed' else '待处理' }}</span></td>
-            <td class="text-end">{{ (ret_in.items|sum(attribute='quantity') if ret_in.items else 0)|round(4) }}</td>
-            {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(ret_in.total_amount or 0) }}</td>{% endif %}
+            <td class="text-end">{{ return_totals[ret_in.id][0]|round(4) }}</td>
+            {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(return_totals[ret_in.id][1]) }}</td>{% endif %}
             <td>{{ ret_in.remark or '-' }}</td>
           </tr>
         {% else %}
@@ -416,7 +416,7 @@
             <td>{{ after_sale.reason or '-' }}</td>
             <td>{{ after_sale.responsibility or '-' }}</td>
             <td><span class="badge {% if after_sale.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if after_sale.status == 'completed' else '待处理' }}</span></td>
-            {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(after_sale.total_amount or 0) }}</td>{% endif %}
+            {% if price_dimension_enabled %}<td class="text-end">¥ {{ '%.2f'|format(replacement_amounts.get(after_sale.id, after_sale.total_amount or 0)) }}</td>{% endif %}
           </tr>
         {% else %}
           <tr><td colspan="7" class="text-center text-muted py-3">无关联售后出库单</td></tr>
