@@ -221,7 +221,19 @@ def template_file_abspath(excel_template_path, static_folder):
     else:
         # 历史/兜底：仅保留文件名放入 uploads/print_templates
         rel = os.path.join('uploads', 'print_templates', os.path.basename(p))
+    rel = rel.replace(os.sep, '/')
+    if '..' in rel.split('/') or ':' in rel or '\x00' in rel:
+        return None
     base_real = os.path.realpath(static_folder)
+    if rel.startswith('uploads/print_templates/'):
+        # 封存程序的 uploads 映射至持久目录。只允许该目录下直接存放的模板，
+        # 不跟随 print_templates 子目录或文件的二次重定向。
+        name = rel[len('uploads/print_templates/'):]
+        if '/' in name or not name.lower().endswith(('.xlsx', '.xls')):
+            return None
+        uploads = os.path.realpath(os.path.join(base_real, 'uploads'))
+        path = os.path.join(uploads, 'print_templates', name)
+        return path if os.path.normcase(os.path.realpath(path)) == os.path.normcase(path) else None
     candidate_real = os.path.realpath(os.path.join(base_real, rel))
     try:
         if os.path.commonpath([base_real, candidate_real]) != base_real:

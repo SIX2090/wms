@@ -1414,8 +1414,8 @@ def resolve_sales_report_print_template(target_code):
         template = query.filter_by(is_default=True).first()
     if template is not None:
         candidate = template_file_abspath(template.excel_template_path, current_app.static_folder)
-        path = Path(candidate).resolve() if candidate else None
-        if path and path.is_relative_to(Path(current_app.static_folder).resolve()) and path.is_file():
+        path = Path(candidate) if candidate else None
+        if path and path.is_file():
             return path, template.name
         if selected:
             raise ValueError('所选打印模板文件不存在或不可用，请修复或重新选择模板')

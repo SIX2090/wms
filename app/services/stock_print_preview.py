@@ -33,8 +33,8 @@ def resolve_stock_print_template(args, static_folder):
     if template is None:
         return None, None
     candidate = template_file_abspath(template.excel_template_path, static_folder)
-    candidate = Path(candidate).resolve() if candidate else None
-    if candidate and candidate.is_relative_to(Path(static_folder).resolve()) and candidate.is_file():
+    candidate = Path(candidate) if candidate else None
+    if candidate and candidate.is_file():
         return template, candidate
     if raw_id:
         raise ValueError('所选打印模板文件不存在或不可用，请修复或重新选择模板')

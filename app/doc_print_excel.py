@@ -776,17 +776,7 @@ def resolve_template_file_for_read(template, static_folder):
         return _builtin_template_abspath(static_folder, target_code)
     if not getattr(template, 'excel_template_path', None):
         return None
-    resolved = template_file_abspath(template.excel_template_path, static_folder)
-    if not resolved or not static_folder:
-        return None
-    root = os.path.abspath(static_folder)
-    cand = os.path.abspath(resolved)
-    try:
-        if os.path.commonpath([root, cand]) != root:
-            return None
-    except ValueError:
-        return None
-    return cand
+    return template_file_abspath(template.excel_template_path, static_folder)
 
 
 def purchase_request_print_rows(items):
@@ -1147,9 +1137,8 @@ def resolve_report_print_layout(report_type, raw_id, static_folder):
         template = query.filter_by(is_default=True).first()
     if template is not None and not _dynamic_report_template(report_type, template):
         candidate = template_file_abspath(template.excel_template_path, static_folder)
-        root = Path(static_folder).resolve()
-        candidate = Path(candidate).resolve() if candidate else None
-        if candidate and candidate.is_relative_to(root) and candidate.is_file():
+        candidate = Path(candidate) if candidate else None
+        if candidate and candidate.is_file():
             template_path = candidate
         elif raw_id:
             raise ValueError('所选打印模板文件不存在或不可用，请修复或重新选择模板')
