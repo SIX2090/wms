@@ -118,3 +118,69 @@ def test_print_template_linked_uploads_http(linked_static, monkeypatch):
             assert resolve_sales_report_print_template('report_sales_summary_customer')[0] == expected
         m.db.session.remove()
         m.db.drop_all()
+
+
+def test_print_template_name_action_http(linked_static, monkeypatch):
+    import app as m
+    from bs4 import BeautifulSoup
+    monkeypatch.setattr(m.app, 'static_folder', str(linked_static))
+    monkeypatch.setitem(m.app.config, 'TESTING', True)
+    monkeypatch.setitem(m.app.config, 'WTF_CSRF_ENABLED', False)
+    with m.app.app_context():
+        assert str(m.db.engine.url) == 'sqlite:///:memory:'
+        m.db.session.remove()
+        m.db.drop_all()
+        m.db.create_all()
+        users = [m.User(username='template-' + role, role=role, password_hash='unused',
+                        must_change_password=False) for role in ['warehouse', 'user']]
+        m.db.session.add_all(users)
+        m.db.session.commit()
+        uid, viewer = [u.id for u in users]
+    client = m.app.test_client()
+    route = '/print_templates/name_action'
+    center = '/print_templates?target_type=label&target_code=material_label'
+    builtin = dict(action='save_as', builtin='material_label', name='原标签')
+    with client.session_transaction() as session:
+        session['_user_id'], session['_fresh'] = str(viewer), True
+    assert client.post(route, json=builtin).status_code == 403
+    assert 'data-name-action=' not in client.get(center).get_data(as_text=True)
+    with client.session_transaction() as session:
+        session['_user_id'], session['_fresh'] = str(uid), True
+    assert client.post(route, json=dict(builtin, action='rename')).status_code == 400
+    for name in ('  ', '超' * 101, 'a\nb'):
+        assert client.post(route, json=dict(builtin, name=name)).status_code == 400
+    tid = client.post(route, json=builtin).get_json()['template_id']
+    grid_url = f'/global_print_template/{tid}/grid'
+    grid = client.get(grid_url).get_json()
+    assert client.post(grid_url, json=dict(expected_revision=grid['revision'], sheets=[
+        dict(name=grid['sheets'][0]['name'], upserts=[[3, 1, '自定义 {item.spec}']])])).status_code == 200
+    doc = BeautifulSoup(client.get(center).data.decode(), 'html.parser')
+    assert doc.select_one('[data-builtin-template] [data-name-action="save_as"]')
+    row = doc.select_one(f'#template-{tid}')
+    assert '另存为' in row.get_text() and '重命名' in row.get_text()
+    source = dict(template_id=tid, expected_name='原标签', created_at=row['data-created'])
+    copy = dict(source, action='save_as', name=' 副本 ')
+    cid = client.post(route, json=copy).get_json()['template_id']
+    assert cid != tid and client.post(route, json=copy).status_code == 409
+    original = client.get(f'/print_templates/{tid}/download').data
+    assert load_workbook(io.BytesIO(original)).active['A3'].value == '自定义 {item.spec}'
+    assert client.get(f'/print_templates/{cid}/download').data == original
+    rename = dict(source, action='rename', name='新版名称')
+    assert client.post(route, json=dict(rename, name='副本')).status_code == 409
+    assert client.post(route, json=rename).get_json()['template_id'] == tid
+    assert client.post(route, json=dict(rename, name='过期操作')).status_code == 409
+    with m.app.app_context():
+        first, second = (m.db.session.get(m.ExcelPrintTemplate, i) for i in (tid, cid))
+        assert first.name == '新版名称' and first.is_default
+        assert second.name == '副本' and not second.is_default
+        assert first.excel_template_path != second.excel_template_path
+        path = linked_static / second.excel_template_path.removeprefix('/static/')
+        path.unlink()
+        missing = dict(action='save_as', template_id=cid, expected_name=second.name,
+                       created_at=second.created_at.isoformat(), name='不可生成')
+    assert client.post(route, json=missing).status_code == 404
+    assert client.get(f'/print_templates/{tid}/download').data == original
+    with m.app.app_context():
+        assert m.ExcelPrintTemplate.query.count() == 2
+        m.db.session.remove()
+        m.db.drop_all()

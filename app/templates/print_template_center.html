@@ -42,11 +42,12 @@
 
   <p class="text-muted small">单据统一从“打印”选择 Excel 模板，在系统内预览后打印，也可下载同一份 Excel 打印文件。从内置版式新建后可在线编辑字体、列宽和行高。</p>
   <div class="d-flex gap-2 mb-2"><a class="btn btn-sm {% if not selected_type %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates">全部</a>{% for key,label in target_types.items() %}<a class="btn btn-sm {% if selected_type == key %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates?target_type={{ key }}">{{ label }}</a>{% endfor %}</div>
-  <div class="card"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>模板名称</th><th>分类</th><th>业务编码</th><th>格式</th><th>状态</th><th>更新时间</th><th class="text-end">操作</th></tr></thead><tbody>
+  <div class="card"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>模板名称</th><th>分类</th><th>业务编码</th><th>格式</th><th>状态</th><th>更新时间</th><th class="text-end" style="width: 26rem">操作</th></tr></thead><tbody>
   {% if show_purchase_request_builtin %}
   <tr data-builtin-template="purchase_request"><td>采购申请 · 材料申请单</td><td>单据打印</td><td><code>purchase_request</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end">
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='purchase_request') }}">下载内置模板</a>
     {% if current_user.role in ('admin', 'warehouse') %}
+    <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="purchase_request" data-name="材料申请单">另存为</button>
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="name" value="材料申请单">
@@ -63,6 +64,7 @@
   <tr data-builtin-template="material_label"><td>90×50mm 物料二维码标签（内置版式）</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label %}<span class="text-muted">新建用</span>{% else %}<span class="badge text-bg-primary">打印默认</span>{% endif %}</td><td>—</td><td class="text-end">
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='material_label') }}">下载内置模板</a>
     {% if current_user.role in ('admin', 'warehouse') %}
+    <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="material_label" data-name="90×50mm 物料二维码标签">另存为</button>
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="name" value="90×50mm 物料二维码标签">
@@ -73,9 +75,93 @@
     {% endif %}
   </td></tr>
   {% endif %}
-  {% for template in templates %}<tr><td>{{ template.name }}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label and template.id == print_label.id %}<span class="badge text-bg-primary">打印默认</span>{% elif template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td><td class="text-end">{% if current_user.role in ('admin', 'warehouse') %}<a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>{% endif %}<a class="btn btn-sm btn-outline-success" href="/print_templates/{{ template.id }}/download">下载</a>{% if current_user.role in ('admin', 'warehouse') %}{% if not template.is_default %}<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>{% endif %}<button type="button" class="btn btn-sm btn-outline-danger" onclick="removeTemplate({{ template.id }})">删除</button>{% endif %}</td></tr>{% else %}<tr><td colspan="7" class="text-center text-muted py-5">暂无自定义模板：可从内置版式新建，或上传 .xlsx 模板。</td></tr>{% endfor %}
+  {% for template in templates %}
+  <tr id="template-{{ template.id }}" data-template-id="{{ template.id }}" data-created="{{ template.created_at.isoformat() if template.created_at else '' }}"><td>{{ template.name }}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label and template.id == print_label.id %}<span class="badge text-bg-primary">打印默认</span>{% elif template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td>
+    <td class="text-end"><div class="d-flex flex-wrap justify-content-end gap-1">
+      {% if current_user.role in ('admin', 'warehouse') %}
+      <a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>
+      <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as">另存为</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-name-action="rename">重命名</button>
+      {% endif %}
+      <a class="btn btn-sm btn-outline-success" href="/print_templates/{{ template.id }}/download">下载</a>
+      {% if current_user.role in ('admin', 'warehouse') %}
+      {% if not template.is_default %}<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>{% endif %}
+      <button type="button" class="btn btn-sm btn-outline-danger" onclick="removeTemplate({{ template.id }})">删除</button>
+      {% endif %}
+    </div></td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="text-center text-muted py-5">暂无自定义模板：可从内置版式新建，或上传 .xlsx 模板。</td></tr>{% endfor %}
   </tbody></table></div></div>
 </div>
+{% if current_user.role in ('admin', 'warehouse') %}
+<dialog id="templateNameDialog" class="border-0 rounded-3 shadow p-4" style="width:min(28rem,94vw)" aria-labelledby="templateNameTitle">
+  <form id="templateNameForm">
+    <h5 id="templateNameTitle" class="mb-3"></h5>
+    <label class="form-label" for="newTemplateName">模板名称</label>
+    <input id="newTemplateName" class="form-control" maxlength="100" required autocomplete="off">
+    <p id="templateNameHint" class="form-text"></p>
+    <p id="templateNameError" class="text-danger small" role="alert"></p>
+    <div class="d-flex gap-2 justify-content-end">
+      <button type="button" class="btn btn-outline-secondary" id="cancelTemplateName">取消</button>
+      <button type="submit" class="btn btn-primary" id="saveTemplateName">保存</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+    const dialog = document.getElementById('templateNameDialog');
+    const input = document.getElementById('newTemplateName');
+    const errorText = document.getElementById('templateNameError');
+    const save = document.getElementById('saveTemplateName');
+    const cancel = document.getElementById('cancelTemplateName');
+    let source;
+    document.querySelectorAll('[data-name-action]').forEach(button => {
+        button.addEventListener('click', () => {
+            const row = button.closest('tr');
+            const action = button.dataset.nameAction;
+            const copying = action === 'save_as';
+            const name = button.dataset.name || row.cells[0].textContent;
+            source = button.dataset.builtin ? {action, builtin: button.dataset.builtin} :
+                {action, template_id: Number(row.dataset.templateId), expected_name: name, created_at: row.dataset.created};
+            document.getElementById('templateNameTitle').textContent = copying ? '另存为' : '重命名';
+            document.getElementById('templateNameHint').textContent = copying ?
+                '保存后可在列表中单独编辑副本，原版式保持不变。' : '只修改名称，保留原版式和打印设置。';
+            input.value = copying ? Array.from(name).slice(0, 95).join('') + ' - 副本' : name;
+            errorText.textContent = '';
+            dialog.showModal();
+            input.select();
+        });
+    });
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (save.disabled) event.preventDefault(); });
+    document.getElementById('templateNameForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const name = input.value.trim();
+        if (!name) {
+            errorText.textContent = '请输入模板名称';
+            input.focus();
+            return;
+        }
+        if (source.action === 'rename' && name === source.expected_name) {
+            dialog.close();
+            return;
+        }
+        save.disabled = cancel.disabled = input.disabled = true;
+        try {
+            const result = await WMS.api.postRaw('/print_templates/name_action', {...source, name}, {handlesErrors: true});
+            if (!result || result.status !== 'success') throw new Error(result && result.msg || '保存失败');
+            history.replaceState(null, '', '#template-' + result.template_id);
+            location.reload();
+        } catch (error) {
+            errorText.textContent = error.message || '保存失败，请稍后重试';
+            save.disabled = cancel.disabled = input.disabled = false;
+            input.focus();
+        }
+    });
+})();
+</script>
+{% endif %}
 <script id="codeOptionsData" type="application/json">{{ code_options | tojson }}</script>
 <script>
 var CODE_OPTIONS = JSON.parse(document.getElementById('codeOptionsData').textContent);

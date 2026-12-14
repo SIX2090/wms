@@ -14,10 +14,12 @@ import os
 import re
 import shutil
 from datetime import datetime
+from typing import Literal
+from uuid import uuid4
 
 from flask import jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import login_required
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from db import db
 from print_template_files import _discard_unreferenced_template_file
@@ -110,6 +112,23 @@ class CreateBlankTemplateRequest(BaseModel):
         return v
 
 
+class TemplateNameRequest(BaseModel):
+    action: Literal['save_as', 'rename']
+    name: str
+    template_id: int | None = Field(default=None, gt=0, strict=True)
+    builtin: Literal['purchase_request', 'material_label'] | None = None
+    expected_name: str | None = None
+    created_at: str = ''
+
+    @field_validator('name')
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v or len(v) > 100 or any(ord(c) < 32 for c in v):
+            raise ValueError('请填写 1 到 100 字的单行模板名称')
+        return v
+
+
 def _report_columns_for_blank(report_type):
     """取报表列定义用于生成内置模板；失败返回 None。"""
     try:
@@ -163,6 +182,88 @@ def _blank_source_path(target_type, target_code, static_folder):
             f.write(content.read())
         return candidate
     return None
+
+
+def _apply_template_name(app, req):
+    from app import log_audit, log_operation
+    from doc_print_excel import generate_builtin_template, resolve_template_file_for_read
+    from print_fill import template_file_abspath
+
+    model = _model()
+    original = None
+    if req.template_id:
+        original = db.session.get(model, req.template_id)
+        if not original or original.target_type not in ('label', 'document', 'report'):
+            return jsonify(status='error', msg='模板不存在，请刷新列表'), 404
+        created = original.created_at.isoformat() if original.created_at else ''
+        if original.name != req.expected_name or created != req.created_at:
+            return jsonify(status='error', msg='模板已变更，请刷新列表后重试'), 409
+        category, code = original.target_type, original.target_code
+    else:
+        code = req.builtin
+        category = 'label' if code == 'material_label' else 'document'
+    group = model.query.filter_by(target_type=category, target_code=code)
+    if group.filter(db.func.trim(model.name) == req.name).first():
+        return jsonify(status='error', msg='该业务已有同名模板，请换一个名称'), 409
+
+    copying = req.action == 'save_as'
+    created_path = None
+    try:
+        if copying:
+            if original:
+                path = resolve_template_file_for_read(original, app.static_folder)
+                if not path or not os.path.isfile(path):
+                    return jsonify(status='error', msg='源模板文件不存在，无法另存为'), 404
+                source = open(path, 'rb')
+            else:
+                source = generate_builtin_template(code)
+                if source is None:
+                    return jsonify(status='error', msg='内置版式暂不可用'), 404
+            with source:
+                url = f'/static/uploads/print_templates/custom_{uuid4().hex}.xlsx'
+                dest = template_file_abspath(url, app.static_folder)
+                if not dest:
+                    raise ValueError('模板保存路径不可用')
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, 'xb') as output:
+                    created_path = url
+                    shutil.copyfileobj(source, output)
+            # 单据和标签在未指定默认时按最近更新取首条。固定原选择，避免副本抢占。
+            # 报表在无默认时使用动态内置版式，保留该行为。
+            previous = group.order_by(model.is_default.desc(), model.updated_at.desc()).first()
+            if category in ('label', 'document') and previous and not previous.is_default:
+                previous.is_default = True
+                previous.updated_at = model.updated_at
+            saved = model(name=req.name, target_type=category, target_code=code,
+                          template_type='excel', excel_template_path=url, is_default=False)
+            db.session.add(saved)
+            db.session.flush()
+            result_id = saved.id
+        else:
+            # 仅改显示名，保留版式更新时间和无显式默认时的打印顺序。
+            changed = group.filter_by(id=original.id, name=req.expected_name).update(
+                {model.name: req.name, model.updated_at: model.updated_at}, synchronize_session=False)
+            if not changed:
+                db.session.rollback()
+                return jsonify(status='error', msg='模板已变更，请刷新列表后重试'), 409
+            result_id = original.id
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        if created_path:
+            _discard_unreferenced_template_file(created_path, app.static_folder)
+        app.logger.exception('模板另存或重命名失败')
+        return jsonify(status='error', msg='操作失败，请稍后重试'), 500
+
+    try:
+        log_operation('另存打印模板' if copying else '重命名打印模板',
+                      f'{category}/{code}: {req.name}', 'print_template', result_id)
+        log_audit(f'{req.action}_print_template', 'print_template', result_id,
+                  target_name=req.name, old_data={'name': req.expected_name, 'source': req.template_id or code},
+                  new_data={'name': req.name, 'target_type': category, 'target_code': code})
+    except Exception:
+        app.logger.exception('打印模板已保存，记录操作日志失败')
+    return jsonify(status='success', template_id=result_id)
 
 
 def register_print_template_center_routes(app):
@@ -248,6 +349,25 @@ def register_print_template_center_routes(app):
                 f'/static/uploads/print_templates/{filename}', app.static_folder)
             app.logger.exception('打印模板新建失败')
             return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
+
+    @app.route('/print_templates/name_action', methods=['POST'])
+    @login_required
+    def print_template_name_action():
+        from flask_login import current_user
+        from pydantic import ValidationError
+        from routes.print_template_editor import _get_template_edit_lock
+
+        if current_user.role not in ('admin', 'warehouse'):
+            return jsonify(status='error', msg='仅管理员或仓管员可操作模板'), 403
+        try:
+            req = TemplateNameRequest.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请检查操作并填写 1 到 100 字的单行模板名称'), 400
+        if bool(req.template_id) == bool(req.builtin) or (req.builtin and req.action != 'save_as'):
+            return jsonify(status='error', msg='请选择有效模板，内置版式仅可另存为'), 400
+        # 同一服务内串行查重和落库，读取已保存文件时与在线编辑共用锁。
+        with _get_template_edit_lock('template_names', 0), _get_template_edit_lock('global', req.template_id or 0):
+            return _apply_template_name(app, req)
 
     @app.route('/print_templates/upload', methods=['POST'])
     @login_required
