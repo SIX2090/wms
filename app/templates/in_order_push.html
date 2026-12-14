@@ -230,6 +230,7 @@
                 {% if is_exchange %}
                 warehouse_id: document.getElementById('exchangeWarehouse').value,
                 {% endif %}
+                location: document.getElementById('exchangeLocation')?.value.trim() || '',
                 reason: document.getElementById('reason').value.trim(),
                 items: items
             };
@@ -243,7 +244,6 @@
             }
             if (payload.target_type === 'after_sale_out') {
                 const locationField = document.getElementById('exchangeLocation');
-                if (locationField) payload.location = locationField.value.trim();
                 if (locationField && !payload.location) {
                     showToast('请选择售后出库库位', 'warning');
                     locationField.focus();

@@ -31,7 +31,7 @@ def page_scripts(page):
 @pytest.mark.parametrize('page,digest', [
     ('department', '7cd2c4de0207ea638c40a2f219ca2489411a0f2f7dd30754907696c054f45cdc'),
     ('employee', 'ddceb565efc7e17ecd6ba4d4423ddd388b0ddc6c64d646ab642cf9e9b5f8f2c1'),
-    ('warehouse', '93a5971d49dd8eabfadca1f5ed6deecfa1e6efd346d1a3fac948bfe378559350')])
+    ('warehouse', '5a694fab76157adc4499df431e68d714cb9bbe984d40d613ea62e07fbb503043')])
 def test_page_assets_preserve_script_and_load_once(page, digest):
     source = page_source(page)
     assert source.count(f"filename='js/pages/{page}.js'") == 1

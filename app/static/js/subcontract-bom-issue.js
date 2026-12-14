@@ -118,7 +118,8 @@
                 tbody.innerHTML = html;
 
                 var hasActionable = items.some(function (row) { return !row.is_inactive && Number(row.suggest_qty || 0) > 0; });
-                if (res.cycle_detected || res.max_depth_reached || (res.ambiguous_codes || []).length) return;
+                if (res.cycle_detected || res.max_depth_reached ||
+                        (res.missing_bom_products || []).length || (res.ambiguous_codes || []).length) return;
                 if (submitBtn) submitBtn.disabled = !hasActionable && !items.some(function (r) { return !r.is_inactive; });
             })
             .catch(function (err) {

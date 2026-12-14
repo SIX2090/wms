@@ -685,7 +685,8 @@ def register_subcontract_routes(app):
         if plan['needs_choice']:
             db.session.rollback()
             return api_error('同一委外产品存在多份启用 BOM，请明确选择一份', 400)
-        if plan['cycle_detected'] or plan['max_depth_reached'] or plan.get('ambiguous_codes'):
+        if (plan['cycle_detected'] or plan['max_depth_reached']
+                or plan['missing_bom_products'] or plan.get('ambiguous_codes')):
             db.session.rollback()
             return api_error('委外 BOM 缺失、版本不明确或无法完整展开，请核对总表或使用手工发料', 400)
         allowed = {row['material_id'] for row in plan['items']}
@@ -3357,7 +3358,7 @@ def register_subcontract_routes(app):
         from flask_login import current_user
         from app import location_management_enabled
         from app import (SubcontractOrder, SubcontractReceive, SubcontractReceiveItem,
-                         _find_or_create_material, _find_or_create_supplier,
+                         _find_or_create_material,
                          _get_excel_cell, _get_excel_number, _import_result,
                          _order_no_from_row, _parse_excel_date, _read_import_sheet,
                          api_error, round_to_2_decimals, validate_excel_extension,
@@ -3398,6 +3399,7 @@ def register_subcontract_routes(app):
                 return api_error(f'Excel表头缺少必要列（物料编码、收货数量）。检测到的表头：{", ".join(header_row)}')
             from services.import_headers import import_header_conflict
             headers_by_no = {}
+            missing_order_row = None
             orders_by_no = {}
             order_count = 0
             item_count = 0
@@ -3428,6 +3430,10 @@ def register_subcontract_routes(app):
                 if conflict:
                     db.session.rollback()
                     return api_error(conflict)
+                # 先核对同号单据的表头，缺原单的行不能创建供应商或收货明细。
+                if not subcontract_order:
+                    missing_order_row = missing_order_row or row_idx
+                    continue
                 receive = orders_by_no.get(receive_no)
                 location = _get_excel_cell(row, col_map, 'location') or (receive.location if receive else '')
                 if location_management_enabled() and not location:
@@ -3444,11 +3450,11 @@ def register_subcontract_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：入库单号 {receive_no} 已存在')
                         continue
-                    supplier = subcontract_order.supplier if subcontract_order else _find_or_create_supplier(_get_excel_cell(row, col_map, 'supplier'))
+                    supplier = subcontract_order.supplier
                     receive = SubcontractReceive(
                         receive_no=receive_no,
                         date=_parse_excel_date(_get_excel_cell(row, col_map, 'date')),
-                        subcontract_order_id=subcontract_order.id if subcontract_order else None,
+                        subcontract_order_id=subcontract_order.id,
                         supplier_id=supplier.id if supplier else None,
                         warehouse=warehouse.name,
                         location=location,
@@ -3490,6 +3496,9 @@ def register_subcontract_routes(app):
                     remark=_get_excel_cell(row, col_map, 'remark'),
                 ))
                 item_count += 1
+            if missing_order_row:
+                db.session.rollback()
+                return api_error(f'第{missing_order_row}行：请填写已有委外单号。额外产品请用其他入库', 400)
             db.session.commit()
             return _import_result('委外入库单', order_count, item_count, skip, skip_details, notes=warnings)
         except InactiveMaterialImportError as exc:

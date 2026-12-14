@@ -235,3 +235,22 @@ def test_batch_stock_import_line_contracts(import_env):
     with w.app.app_context():
         assert {(line.contract_no, line.project_name, line.quantity) for line in w.InOrder.query.one().items} == {
             ("A", "甲工程", 2), ("B", "乙工程", 3)}
+
+
+@pytest.mark.parametrize("number", ["", "SC-NOT-FOUND"])
+def test_receipt_import_requires_existing_order_and_rolls_back(import_env, number):
+    client, ids = import_env
+    with w.app.app_context():
+        order = w.SubcontractOrder(order_no="SC-EXIST", supplier_id=ids["sup"],
+                                   warehouse=ids["wh_name"], status="processing")
+        order.items.append(w.SubcontractItem(material_id=ids["m_ok"], quantity=5))
+        w.db.session.add(order)
+        w.db.session.commit()
+    sheet = _make_xlsx(["单据编号", "委外单号", "物料编码", "数量", "仓库"], [
+        ["FIRST", "SC-EXIST", "B3-MAT-OK", 1, ids["wh_name"]],
+        ["SECOND", number, "B3-MAT-OK", 1, ids["wh_name"]]])
+    result = client().post("/subcontract_receive/import", data={"file": (sheet, "test.xlsx")})
+    assert result.status_code == 400 and "第3行" in result.json["msg"] and "委外单号" in result.json["msg"]
+    with w.app.app_context():
+        assert w.SubcontractReceive.query.count() == w.SubcontractReceiveItem.query.count() == 0
+        assert w.StockTransaction.query.count() == 0

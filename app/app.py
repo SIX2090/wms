@@ -32229,6 +32229,7 @@ def _sql_paged_inventory_analysis_report(filters):
 
     stock_by_material = {}
     value_by_material = {}
+    quantities = {}
     kept = []
     for material in materials:
         stock = _safe_float(warehouse_stock_map.get(material.id) or 0)
@@ -32238,6 +32239,8 @@ def _sql_paged_inventory_analysis_report(filters):
         kept.append(material)
         stock_by_material[material.id] = stock
         value_by_material[material.id] = stock * _safe_float(material.price)
+        unit = (material.unit.name if material.unit else None) or '未设单位'
+        quantities[unit] = quantities.get(unit, 0.0) + stock
 
     total = len(kept)
     abc_map = _abc_classes(value_by_material)
@@ -32287,10 +32290,11 @@ def _sql_paged_inventory_analysis_report(filters):
         rows = all_rows[start:start + page_size]
     else:
         rows = [_to_row(m) for m in kept[start:start + page_size]]
-    summary = {
+    summary = _apply_mixed_unit_summary({
         'count': total,
-        'quantity': _safe_float(sum(stock_by_material.values())),
-    }
+        'quantity': next(iter(quantities.values()), 0.0) if len(quantities) <= 1 else None,
+        'unit_totals': [{'unit': unit, 'quantity': qty} for unit, qty in sorted(quantities.items())],
+    }, quantities)
     if include_prices:
         summary['amount'] = _safe_float(sum(value_by_material.values()))
     columns, rows = _hide_report_prices(columns, rows, include_prices)

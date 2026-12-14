@@ -156,6 +156,8 @@ def _create_receive_order():
     with app_module.app.app_context():
         order = SubcontractOrder(order_no=generate_order_no("WW"), supplier_id=1,
                                  warehouse=WAREHOUSE, status="pending")
+        order.items.append(app_module.SubcontractItem(
+            material_id=Material.query.filter_by(code="B5_MAT").one().id, quantity=10))
         db.session.add(order)
         db.session.commit()
         return order.id

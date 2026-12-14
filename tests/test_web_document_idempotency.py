@@ -219,6 +219,8 @@ def test_legacy_form_entry_replay(all_case,endpoint,model):
     clients,ids=all_case
     with w.app.app_context():
         parent=w.SubcontractOrder(order_no='SC-PARENT',warehouse=ids['names'][0],operator_id=ids['user'])
+        if model == 'SubcontractReceive':
+            parent.items.append(w.SubcontractItem(material_id=ids['mats'][0], quantity=10))
         w.db.session.add(parent);w.db.session.commit();parent_id=parent.id
     data=dict(warehouse_id=ids['a'],subcontract_order_id=parent_id,
               from_warehouse=ids['names'][0],to_warehouse=ids['names'][1],

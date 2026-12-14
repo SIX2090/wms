@@ -216,7 +216,7 @@ def test_complete_and_revert_subcontract_receive_three_ledgers(client):
     """委外收货完成 + 反提交：三账同增同减、方向对称。"""
     with app_module.app.app_context():
         receive = SubcontractReceive(
-            receive_no=generate_order_no("SR"), subcontract_order_id=None,
+            receive_no=generate_order_no("SR"), subcontract_order_id=_create_subcontract_order(client.supplier_id),
             supplier_id=client.supplier_id, warehouse=WAREHOUSE,
             location=LOCATION, status="pending",
         )

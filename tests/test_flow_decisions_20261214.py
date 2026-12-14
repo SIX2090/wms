@@ -132,3 +132,22 @@ def test_dashboard_requisition_shortcut_preserves_warehouse(supply, embed):
     assert parse_qs(target.query)['warehouse_id'] == [str(wid)]
     detail = client.get(links[0])
     assert detail.status_code == 200 and '领料明细报表' in detail.get_data(as_text=True)
+
+
+def test_subcontract_missing_bom_blocks_partial_draft(bom_case):
+    client, ids = bom_case
+    wh = w.Warehouse(code='WH1', name='原料仓', status='active')
+    vendor = w.Supplier(code='V1', name='供应商')
+    products = [w.Material(code=code, name=code, unit_id=ids['unit']) for code in ('B-P', 'NO-BOM')]
+    w.db.session.add_all([wh, vendor, *products])
+    w.db.session.flush()
+    order = w.SubcontractOrder(order_no='SC-2', supplier_id=vendor.id, warehouse=wh.name)
+    order.items = [w.SubcontractItem(material_id=product.id, quantity=1) for product in products]
+    w.db.session.add(order)
+    w.db.session.commit()
+    uri = f'/subcontract/{order.id}'
+    plan = client.get(uri + '/bom_issue_plan').json
+    assert plan['items'] and any('NO-BOM' in s for s in plan['missing_bom_products'])
+    result = client.post(uri + '/create_bom_issue_draft', json={})
+    assert result.status_code == 400 and 'BOM 缺失' in result.json['msg'], result.json
+    assert w.SubcontractIssue.query.count() == 0 and order.bom_snapshot is None

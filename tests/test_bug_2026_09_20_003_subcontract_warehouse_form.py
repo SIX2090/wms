@@ -63,8 +63,11 @@ def client():
         db.session.commit()
         db.session.add(Material(code="M-RAW", name="原材料", spec="S",
                                 category_id=1, unit_id=1, supplier_id=1, stock=100, price=1))
-        db.session.add(SubcontractOrder(order_no="SC001", supplier_id=1,
-                                        warehouse="主仓", status="processing"))
+        parent = SubcontractOrder(order_no="SC001", supplier_id=1, warehouse="主仓", status="processing")
+        db.session.flush()
+        parent.items.append(app_module.SubcontractItem(
+            material_id=Material.query.filter_by(code="M-RAW").one().id, quantity=10))
+        db.session.add(parent)
         set_system_setting("location_management_enabled", "0")
         db.session.commit()
     c = app_module.app.test_client()
@@ -134,6 +137,7 @@ def test_issue_add_uses_explicit_warehouse(client):
 
 def test_receive_add_uses_explicit_warehouse(client):
     resp = client.post("/subcontract/receive/add", data={
+        "material_id": "1", "quantity": "1",
         "subcontract_order_id": str(_order_id()),
         "warehouse": "委外仓",
         "remark": "显式选仓",
@@ -160,6 +164,7 @@ def test_issue_add_without_warehouse_keeps_parent_fallback(client):
 
 def test_receive_add_without_warehouse_keeps_parent_fallback(client):
     resp = client.post("/subcontract/receive/add", data={
+        "material_id": "1", "quantity": "1",
         "subcontract_order_id": str(_order_id()),
         "remark": "未传仓库",
     })
