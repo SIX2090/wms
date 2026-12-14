@@ -16,6 +16,7 @@
 
 {% block content %}
 {% set can_edit = current_user.role in ['admin', 'production'] %}
+{% set can_issue = current_user.role in ['admin', 'production', 'warehouse'] %}
 <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
   <div><h2><i class="bi bi-diagram-3"></i> 传统产品 BOM</h2><div class="small text-muted">按产品维护用料。合同工程总表请进入 <a href="/contract">工程 BOM / 缺料</a>。</div></div>
   <div class="flex-wrap gap-2 wms-responsive-actions">
@@ -63,7 +64,13 @@
   {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-info bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
   {% if can_edit %}
   <button type="button" class="btn btn-sm btn-outline-secondary" data-bom-action="calculate_cost" data-id="{{ bom.id }}">重算成本</button>
-  {% if bom.status == 'active' and bom.materials %}<button type="button" class="btn btn-sm btn-outline-success" data-bom-action="create_requisition" data-id="{{ bom.id }}">生成领料草稿</button>{% endif %}
+  {% endif %}
+  {% if can_issue and bom.status == 'active' and bom.materials %}
+  <button type="button" class="btn btn-sm btn-outline-success{% if location_management_enabled %} bom-kitting-btn{% endif %}"
+          {% if location_management_enabled %}data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="1"{% else %}data-bom-action="create_requisition"{% endif %}
+          data-id="{{ bom.id }}">生成领料草稿</button>
+  {% endif %}
+  {% if can_edit %}
   <button type="button" class="btn btn-sm btn-outline-danger" data-bom-action="delete" data-id="{{ bom.id }}">删除</button>
   {% endif %}</td>
 </tr>
@@ -96,7 +103,7 @@
         {% if location_management_enabled %}
         <div class="col-md-2">
           <label for="bomKittingLocation" class="form-label small mb-1">库位 <span class="text-danger">*</span></label>
-          <input type="text" id="bomKittingLocation" class="form-control form-control-sm" maxlength="100" placeholder="填写库位">
+          <input type="text" id="bomKittingLocation" required class="form-control form-control-sm" maxlength="100" placeholder="填写库位">
         </div>
         {% endif %}
         <div class="col-md-2">
@@ -105,7 +112,7 @@
         </div>
         <div class="col-md-3 d-flex gap-2">
           <button type="button" id="bomKittingCalcBtn" class="btn btn-primary btn-sm"><i class="bi bi-arrow-repeat"></i> 试算齐套</button>
-          {% if can_edit %}
+          {% if can_issue %}
           <button type="button" id="bomKittingPushBtn" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-plus"></i> 按套数生成领料草稿</button>
           {% endif %}
         </div>
@@ -310,6 +317,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       if (!Number.isFinite(sets) || sets <= 0) { showToast('请输入大于 0 的生产套数', 'warning'); return; }
       const locEl = document.getElementById('bomKittingLocation');
       const orderEl = document.getElementById('bomKittingOrder');
+      if (locEl && !locEl.value.trim()) { showToast('请填写领料库位', 'warning'); locEl.focus(); return; }
       pushBtn.disabled = true;
       let redirected = false;
       try {

@@ -29,7 +29,7 @@ def _round2(value: Decimal) -> float:
     return float(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
-def calculate_bom_kitting(bom, warehouse, sets=1.0):
+def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
     """计算指定 BOM 在目标仓库按目标套数生产时的齐套、缺料与最大可产套数。"""
     from app import get_committed_quantities, get_warehouse_stock_quantities
 
@@ -42,41 +42,67 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0):
     stock_map = get_warehouse_stock_quantities(warehouse) or {}
     committed_map = get_committed_quantities(warehouse.id) or {}
 
-    grouped = OrderedDict()
-    for item in (bom.items or ()):
-        mid = item.material_id
-        if not mid:
-            continue
-        base_quantity = _to_dec(item.quantity)
-        per_set = base_quantity * (1 + max(Decimal(0), _to_dec(getattr(item, 'scrap_rate', 0))))
-        if per_set <= 0:
-            continue
-        entry = grouped.get(mid)
-        if entry is None:
+    # 同一仓的半成品只能用一次。先核对版本、单位、环路，再试算，不写库存。
+    by_code = {}
+    for candidate in active_boms:
+        by_code.setdefault(candidate.product_code.strip(), []).append(candidate)
+    edges = {}
+    def prepare(node, stack):
+        if node.id in stack or len(stack) >= 8:
+            raise ValueError(f'BOM {node.bom_no} 存在循环或超过 8 层，请核对')
+        if not node.items:
+            raise ValueError(f'BOM {node.bom_no} 没有明细')
+        lines = []
+        for item in node.items:
             mat = item.material
-            unit_name = (
-                (item.unit.name if getattr(item, 'unit', None) else '')
-                or (mat.unit.name if mat and getattr(mat, 'unit', None) else '')
-            )
-            grouped[mid] = {
-                'material_id': mid,
-                'material_code': mat.code if mat else '',
-                'material_name': mat.name if mat else '',
-                'spec': (mat.spec or '') if mat else '',
-                'unit': unit_name,
-                'per_set_qty': per_set,
-                'usage': (item.usage or '').strip(),
-                'status': getattr(mat, 'status', 'active') if mat else 'active',
-            }
-        else:
-            entry['per_set_qty'] += per_set
+            if not mat or mat.status == 'inactive':
+                raise ValueError(f'BOM {node.bom_no} 存在无效或停用物料')
+            if item.unit and item.unit != mat.unit:
+                raise ValueError(f'物料 {mat.code} 用量单位与库存单位不符')
+            qty, scrap = _to_dec(item.quantity), _to_dec(item.scrap_rate)
+            if qty <= 0 or qty != qty.quantize(Decimal('0.01')) or not 0 <= scrap < 1:
+                raise ValueError(f'物料 {mat.code} 用量须为正且最多两位小数，请核对用量和损耗')
+            code = mat.code.strip()
+            options = by_code.get(code, [])
+            options = [c for c in options if c.parent_bom_id == node.id] or options
+            if len(options) > 1:
+                raise ValueError(f'物料 {code} 有多份启用 BOM，请明确选择子件版本')
+            child = options[0] if options else None
+            if child:
+                prepare(child, stack | {node.id})
+            lines.append((item, qty * (1 + scrap), child))
+        edges[node.id] = lines
+    prepare(bom, set())
 
+    def available_qty(mid):
+        return max(Decimal(0), _to_dec(stock_map.get(mid)) - _to_dec(committed_map.get(mid)))
+
+    def plan(count):
+        result = OrderedDict()
+        def expand(node, multiplier):
+            for item, usage, child in edges[node.id]:
+                mid = item.material_id
+                previous = result.get(mid, (item, Decimal(0)))[1]
+                required = multiplier * usage
+                if child:
+                    taken = min(required, max(Decimal(0), available_qty(mid) - previous))
+                    if taken < required:
+                        expand(child, required - taken)
+                    required = taken
+                if required:
+                    result[mid] = (item, previous + required)
+        expand(bom, count)
+        return result
+
+    grouped = plan(sets_dec)
     rows = []
     min_sets = None
     shortage_count = 0
-    for mid, entry in grouped.items():
-        per_set = entry['per_set_qty']
-        required = per_set * sets_dec
+    for mid, (item, required) in grouped.items():
+        mat = item.material
+        if required != required.quantize(Decimal('0.01')):
+            raise ValueError(f'物料 {mat.code} 按套数计算的用量超过两位小数，请核对')
+        per_set = required / sets_dec
         wh_stock = _to_dec(stock_map.get(mid, 0))
         committed = _to_dec(committed_map.get(mid, 0))
         available = max(Decimal(0), wh_stock - committed)
@@ -87,12 +113,12 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0):
         min_sets = max_for_item if min_sets is None else min(min_sets, max_for_item)
         rows.append({
             'material_id': mid,
-            'material_code': entry['material_code'],
-            'material_name': entry['material_name'],
-            'spec': entry['spec'],
-            'unit': entry['unit'],
-            'usage': entry['usage'],
-            'inactive': entry['status'] == 'inactive',
+            'material_code': mat.code,
+            'material_name': mat.name,
+            'spec': mat.spec or '',
+            'unit': item.unit.name if item.unit else (mat.unit.name if mat.unit else ''),
+            'usage': (item.usage or '').strip(),
+            'inactive': False,
             'per_set_qty': _round2(per_set),
             'required_qty': _round2(required),
             'warehouse_stock': _round2(wh_stock),
@@ -102,6 +128,21 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0):
             'max_sets': max_for_item,
             'kitted': shortage <= Decimal('0.000001'),
         })
+
+    if len(edges) > 1:
+        # 现货用完后才耗用下阶零件，不能用本批平均用量线性外推。
+        lo, hi = 0, 1
+        def feasible(count):
+            return all(q <= available_qty(mid) for mid, (_, q) in plan(count).items())
+        while feasible(hi):
+            lo, hi = hi, hi * 2
+        while hi - lo > 1:
+            mid_count = (lo + hi) // 2
+            if feasible(mid_count):
+                lo = mid_count
+            else:
+                hi = mid_count
+        min_sets = lo
 
     return {
         'bom_id': bom.id,

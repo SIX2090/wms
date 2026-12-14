@@ -180,6 +180,16 @@ def _check_bom_cycle_for_product(product_code, direct_child_codes, *, exclude_bo
         stack.extend(adj.get(curr, ()))
 
 
+def _ordinary_kit(bom, warehouse, sets):
+    from app import BOM, BOMItem, Material
+    from sqlalchemy.orm import joinedload, selectinload
+    from services.production_reconciliation import calculate_bom_kitting
+    active = BOM.query.filter_by(status='active').options(
+        selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+        selectinload(BOM.items).joinedload(BOMItem.unit)).all()
+    return calculate_bom_kitting(bom, warehouse, sets, active_boms=active)
+
+
 def _prepare_bom_items(items, *, existing_items=None, product_code=None):
     from app import Unit, _material_from_payload, round_to_2_decimals
     norm_product = (product_code or '').strip().lower()
@@ -297,7 +307,6 @@ def register_bom_routes(app):
     def api_bom_kitting(bom_id):
         from sqlalchemy.orm import joinedload, selectinload
         from app import BOM, BOMItem, Material, api_error, resolve_request_warehouse
-        from services.production_reconciliation import calculate_bom_kitting
         bom = BOM.query.options(
             selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
             selectinload(BOM.items).joinedload(BOMItem.unit),
@@ -315,7 +324,7 @@ def register_bom_routes(app):
         if err or warehouse is None:
             return api_error(err or '请选择领料仓库')
         try:
-            payload = calculate_bom_kitting(bom, warehouse, sets=sets_val)
+            payload = _ordinary_kit(bom, warehouse, sets_val)
         except ValueError as exc:
             return api_error(str(exc))
         return jsonify({'status': 'success', **payload})
@@ -836,6 +845,8 @@ def register_bom_routes(app):
                 bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at else '',
                 bom.remark or '',
             ]])
+        if not show_price:
+            ws.delete_cols(8, 1)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
@@ -1143,7 +1154,17 @@ def register_bom_routes(app):
         try:
             prepared = _prepare_bom_items([dict(material_id=item.material_id, quantity=item.quantity,
                                                 unit_id=item.unit_id, price=item.unit_cost)
-                                           for item in bom.items])
+                                           for item in bom.items], product_code=bom.product_code)
+            # 单层无损耗无需额外读取仓库库存。多层及含损耗时复用齐套试算的整批需求。
+            codes = [item['material'].code.strip() for item in prepared]
+            if any(item.scrap_rate for item in bom.items) or BOM.query.filter(
+                    BOM.status == 'active', db.func.trim(BOM.product_code).in_(codes)).first():
+                plan = _ordinary_kit(bom, warehouse, sets_val)
+                prepared = _prepare_bom_items([dict(material_id=line['material_id'],
+                    quantity=line['required_qty']) for line in plan['items']])
+                multiplier = 1
+            else:
+                multiplier = sets_val
         except ValueError as error:
             return api_error(str(error))
         # 复用 generate_order_no('REQ')，避免原先基于秒级时间戳生成 req_no
@@ -1167,7 +1188,7 @@ def register_bom_routes(app):
             db.session.flush()
             for item in prepared:
                 from decimal import Decimal
-                exact = Decimal(str(item['quantity'])) * Decimal(str(sets_val))
+                exact = Decimal(str(item['quantity'])) * Decimal(str(multiplier))
                 if exact != exact.quantize(Decimal('0.01')):
                     db.session.rollback()
                     return api_error(f"物料 {item['material'].code} 按套数计算的用量超过两位小数，请核对")
