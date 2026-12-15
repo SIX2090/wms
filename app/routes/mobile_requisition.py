@@ -51,7 +51,7 @@ def mobile_pushable_lines(lines, drafts):
     return compute_work_order_pushable_issue_lines(lines, held, supplement=True)
 
 
-def _serialize_requisition_summary(req, pending_wo_map=None):
+def _serialize_requisition_summary(req, *, actor_id):
     wo = req.work_order if getattr(req, 'work_order_id', None) else None
     fg = wo.material if wo and getattr(wo, 'material_id', None) else None
     items = list(req.items or ())
@@ -67,9 +67,8 @@ def _serialize_requisition_summary(req, pending_wo_map=None):
     if len(items) > 3:
         preview_parts.append(f'等 {len(items)} 项')
 
-    actor = _current_actor()
     from services.document_edit_guard import document_row_revision
-    revision = document_row_revision('requisition', req, user_id=getattr(actor, 'id', None))
+    revision = document_row_revision('requisition', req, user_id=actor_id)
     return {
         'id': req.id,
         'req_no': req.req_no,
@@ -464,11 +463,6 @@ def register_mobile_requisition_routes(app):
                     filtered_reqs.append(req)
             pending_reqs = filtered_reqs
 
-        pending_by_wo = {}
-        for req in pending_reqs:
-            if req.work_order_id:
-                pending_by_wo.setdefault(req.work_order_id, []).append(req.req_no)
-
         wo_query = WorkOrder.query.options(
             joinedload(WorkOrder.material),
             joinedload(WorkOrder.issue_warehouse),
@@ -550,11 +544,13 @@ def register_mobile_requisition_routes(app):
                 'pending_req_nos': nos,
             })
 
+        # Resolve the signing identity once per response. Each document still gets its own revision.
+        actor_id = getattr(_current_actor(), 'id', None) if pending_reqs else None
         return jsonify({
             'status': 'success',
             'success': True,
             'data': {
-                'pending_requisitions': [_serialize_requisition_summary(r, pending_by_wo) for r in pending_reqs],
+                'pending_requisitions': [_serialize_requisition_summary(r, actor_id=actor_id) for r in pending_reqs],
                 'work_orders': wo_rows,
                 'warehouses': [wh.name for wh in get_active_warehouses()],
                 'location_enabled': bool(location_management_enabled()),
