@@ -293,7 +293,14 @@ class _Filler:
         if token == 'total_quantity':
             if self.total_quantity is not None:
                 return self.total_quantity
-            return _fmt(sum(_num(_resolve_path(i, ['quantity'])) for i in self.items))
+            # 仅使用模板已获准的快照字段。报表显式传入的合计仍优先。
+            from doc_print_excel import _report_print_quantity
+            units = ('unit.name', 'unit_name', 'unit', 'material.unit.name')
+            return _report_print_quantity({
+                'unit': next((item.resolve(key) for key in units
+                              if key in item.fields and item.resolve(key)), None),
+                'quantity': _num(item.resolve('quantity')),
+            } for item in self.items)
         if token == 'total_amount':
             return _fmt(_resolve_path(self.order, ['total_amount']))
         if token in ('print_date', 'today'):

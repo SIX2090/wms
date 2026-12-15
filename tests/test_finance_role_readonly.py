@@ -245,6 +245,18 @@ def test_finance_blocked_from_batch_status_update():
 
 # ==================== 不可看（管理页） ====================
 
+def test_finance_material_list_available_but_create_form_denied():
+    _seed_base()
+    client = app_module.app.test_client()
+    _login(client)
+    assert client.get('/material?embedded=1').status_code == 200
+    for url in ('/material/add', '/material/add?embedded=1'):
+        response = client.get(url)
+        assert response.status_code in (302, 403)
+        assert b'addMaterialForm' not in response.data
+    assert client.post('/material/add', json={'code': 'READ-ONLY'}).status_code == 403
+
+
 def test_finance_denied_admin_pages():
     _seed_base()
     client = app_module.app.test_client()

@@ -873,6 +873,7 @@ READ_ONLY_DENIED_PREFIXES = (
     '/wechat_share',    # 微信分享配置
     '/admin',           # 管理控制台
     '/batch_import',    # 批量导入（写入口）
+    '/material/add',    # 新增物料仅用于建档，列表与详情仍可查询
     '/opening_stock',   # 期初库存（写入口）
     '/print_routing',   # 打印路由（运维）
     '/print_queue',     # 打印队列（运维）
