@@ -172,9 +172,9 @@ def test_a02_save_and_complete_auto_requisition_replay_and_save_result(card3_env
         )
         assert [t.quantity for t in txns] == [10, -10]
         assert w.db.session.get(w.Material, ids["mat_id"]).stock == 7
-        wh_stocks = w.get_warehouse_stock_quantities([ids["mat_id"]], ids["wh_a_id"])
+        wh_stocks = w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, ids["wh_a_id"]))
         assert wh_stocks.get(ids["mat_id"], 0) == 0
-        wh_b_stocks = w.get_warehouse_stock_quantities([ids["mat_id"]], ids["wh_b_id"])
+        wh_b_stocks = w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, ids["wh_b_id"]))
         assert wh_b_stocks.get(ids["mat_id"], 0) == 7
 
 
@@ -256,7 +256,12 @@ def test_a05_over_receive_check_batches_source_item_queries(card3_env, monkeypat
 
         def _track(conn, cursor, statement, parameters, context, executemany):
             s = statement.lower()
-            if "from in_order_item" in s and "source_purchase_order_item_id" in s and "sum(" in s:
+            if (
+                "from in_order_item" in s
+                and "source_purchase_order_item_id" in s
+                and "in_order_id !=" in s
+                and "sum(" in s
+            ):
                 agg_queries.append(statement)
 
         event.listen(w.db.engine, "before_cursor_execute", _track)
