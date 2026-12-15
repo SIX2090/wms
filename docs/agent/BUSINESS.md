@@ -11,7 +11,7 @@
 | 生产 | 从 BOM 到工单，核对按仓按日的材料供应、领退料和累计完工，保留订单行 | [算料](../../app/services/mrp_engine.py) · [工单联动](../../app/services/work_order_sync.py) · [销售来源](../../app/services/work_order_sales.py) |
 | 委外 | 区分子件发料、各产品实收和加工费，按原单原仓处理反提交 | [委外](../../app/routes/subcontract.py) · [仓库月报](../REPORT_WAREHOUSE_MONTHLY.md) |
 | 期初、调拨、盘点 | 按物料和仓库比较期初、冻结、差异、调整及流水，区分删除、撤回和反提交 | [库存口径](../../INVENTORY_TRUTH.md) · [盘点](../../app/routes/check.py) · [库存写入](../../app/services/warehouse_stock_service.py) |
-| 财务与报表 | 业务日和操作日分别核对，分清更正与实际退货，核对明细、合计、导出、打印和价格权限 | [收发存](../REPORT_MATERIAL_MOVEMENT.md) · [月报](../REPORT_WAREHOUSE_MONTHLY.md) · [数量显示](../QUANTITY_DISPLAY.md) |
+| 财务与报表 | 业务日和操作日分别核对，分清更正与实际退货，核对明细、合计、导出、打印和价格权限 | [收发存](../REPORT_MATERIAL_MOVEMENT.md) · [月报](../REPORT_WAREHOUSE_MONTHLY.md) · [数量显示](../QUANTITY_DISPLAY.md) · [价格策略](../../app/services/price_visibility.py) |
 | AI 与多端 | 识别、草稿和人工完成分开验收，核对角色、原操作人和重试 | [权限矩阵](../../AI_PERMISSION_MATRIX.md) · [请求重试](../WEB_DOCUMENT_IDEMPOTENCY.md) |
 
 [流程图册](../workflows/README.md) 用于定位模块。[旧体检](BASELINE_20261111.md) 用于查 G-xx 与 Gxx 的原义，两个编号体系不可混用。入口、状态和权限须按目标版本复核。
@@ -65,6 +65,7 @@
 
 - 2026-11-28，只有用户名为 `admin` 的管理员可清空全部期初库存，须手输确认短语。其他管理员及仓管前后端均拒绝。不能将建账权限当作清空权限。
 - 2026-11-28，盘点不强制第二人复核。月结锁定、增加作废状态、拆分角色或增加审批岗均须另行确认。旧体检排期优先补闸门，再补单据闭环、口径与月结、治理运维，调整前核对已解决项。
+- 2026-12-15，价格可见性策略统一收口到 [price_visibility.py](../../app/services/price_visibility.py)（首批接入期初、报表、导出）：`OPENING_MAINTENANCE` 保留管理员与仓管在关价时维护期初计价，`DOCUMENT_QUERY` / `REPORT_DISPLAY` / `EXPORT_CSV_EXCEL` / `PRINT_PREVIEW` 在关价时一律隐价，禁止将两类合法用途合并为单一布尔值。
 - 销售退货和仓库必填的通用要求见 [项目规则](../../AGENTS.md) §一、§二。没有真实凭证不得补猜历史关联。
 
 ### 单据状态参考表（2026-10-03 依据 `app/models/documents.py` @ `d2f0fad` 整理，盘点按 2026-12-12 确认口径更新）

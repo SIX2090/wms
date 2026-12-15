@@ -30,6 +30,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from flask_login import current_user, login_required
 
 from db import db
+from services.price_visibility import PricePurpose, can_expose_price
 from utils import inventory_alert_status_label, require_role
 
 _PURCHASE_ONLY_REPORTS = frozenset({
@@ -273,7 +274,11 @@ def register_report_routes(app):
         def _format_rate(rate):
             return '无法计算' if rate is None else f'{rate:+.1f}%'
 
-        include_prices = price_dimension_enabled()
+        include_prices = can_expose_price(
+            PricePurpose.REPORT_DISPLAY,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
         low_stock_line = f"- 本仓低库存预警：{stats.get('low_stock_count', 0)} 种\n"
         if include_prices:
             core_metrics = (
@@ -338,7 +343,12 @@ def register_report_routes(app):
         if denied is not None:
             return denied
         # BUG-2026-10-17-014-F04（审计 §3.6）：价格维度关闭时资金类报表下线。
-        if report_type == 'purchase_price_analysis' and not price_dimension_enabled():
+        include_prices = can_expose_price(
+            PricePurpose.REPORT_DISPLAY,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+        if report_type == 'purchase_price_analysis' and not include_prices:
             flash('价格维度未启用，采购价格分析已下线；如需启用请把系统设置 price_dimension_enabled 设为 1。', 'warning')
             return redirect(url_for('report_dashboard'))
         if report_type == 'ledger' and request.args.get('material_id', type=int) and not request.args.get('material_code'):
@@ -405,7 +415,12 @@ def register_report_routes(app):
         if denied is not None:
             return denied
         from app import price_dimension_enabled
-        if report_type == 'purchase_price_analysis' and not price_dimension_enabled():
+        include_prices = can_expose_price(
+            PricePurpose.REPORT_DISPLAY,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+        if report_type == 'purchase_price_analysis' and not include_prices:
             return jsonify({'status': 'error', 'msg': '价格维度未启用，采购价格分析已下线'}), 400
 
         try:
@@ -474,7 +489,12 @@ def register_report_routes(app):
         denied = _deny_purchase_report_access(report_type, as_json=True) or _deny_restricted_report_access(report_type, as_json=True)
         if denied is not None:
             return denied
-        if report_type == 'purchase_price_analysis' and not price_dimension_enabled():
+        include_prices = can_expose_price(
+            PricePurpose.PRINT_PREVIEW,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+        if report_type == 'purchase_price_analysis' and not include_prices:
             return api_error('价格维度未启用，采购价格分析已下线', 400)
         try:
             filters = _build_report_filters(require_existing_warehouse=report_type not in ('inventory', 'material_movement', 'warehouse_monthly'), report_type=report_type)
@@ -497,7 +517,6 @@ def register_report_routes(app):
             return api_error('报表数据生成失败，请检查查询条件', 400)
         if truncated:
             return api_error('当前结果超出完整打印范围，请缩小筛选范围后打印，避免遗漏数据', 400)
-        include_prices = price_dimension_enabled()
         status_columns = [col for col in columns if col.get('type') == 'status']
         if status_columns:
             all_rows = [
@@ -546,7 +565,11 @@ def register_report_routes(app):
         try:
             if definition is None:
                 raise ValueError('不支持的报表类型')
-            include_prices = price_dimension_enabled()
+            include_prices = can_expose_price(
+                PricePurpose.PRINT_PREVIEW,
+                getattr(current_user, 'role', None),
+                price_enabled=price_dimension_enabled(),
+            )
             if report_type == 'purchase_price_analysis' and not include_prices:
                 raise ValueError('价格维度未启用，采购价格分析已下线')
             filters = _build_report_filters(report_type=report_type)
@@ -624,6 +647,11 @@ def register_report_routes(app):
         contract_no = (request.args.get('contract_no') or '').strip()
         project_name = (request.args.get('project_name') or '').strip()
         include_prices = price_dimension_enabled()
+        include_prices = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(current_user, 'role', None),
+            price_enabled=include_prices,
+        )
         wb = Workbook()
         for kind, model, item_model, fk, title, partner_title in (
             ('in_order', InOrder, InOrderItem, 'in_order_id', '入库统计', '供应商'),
@@ -749,7 +777,11 @@ def register_report_routes(app):
         # 废除遇到改名工作表静默导出 0 行的 render_table_excel_print 旧分支。
         if request.args.get('template_mode') == '1' or template is not None:
             try:
-                include_prices = price_dimension_enabled()
+                include_prices = can_expose_price(
+                    PricePurpose.EXPORT_CSV_EXCEL,
+                    getattr(current_user, 'role', None),
+                    price_enabled=price_dimension_enabled(),
+                )
                 output = build_stock_excel_print('库存查询（%s）' % warehouse.name,
                     stock_print_rows(warehouse, materials, quantities, include_prices=include_prices),
                     include_prices=include_prices, template_path=template_path)
@@ -810,7 +842,11 @@ def register_report_routes(app):
         try:
             warehouse, materials, quantities = collect_stock_print_data(request.args)
             template, path = resolve_stock_print_template(request.args, app.static_folder)
-            include_prices = price_dimension_enabled()
+            include_prices = can_expose_price(
+                PricePurpose.PRINT_PREVIEW,
+                getattr(current_user, 'role', None),
+                price_enabled=price_dimension_enabled(),
+            )
             rows = stock_print_rows(warehouse, materials, quantities, include_prices=include_prices)
             columns = stock_print_columns()
             context.update(print_scope=f"仓库：{warehouse.name}（{warehouse.code}）",
