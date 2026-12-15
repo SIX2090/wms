@@ -931,21 +931,33 @@ def main() -> int:
         'AI production flags, degradation, metrics dashboard, and rollout controls must stay stable',
     ))
 
-    ai_stage6 = subprocess.run(
-        [sys.executable, str(ROOT / 'scripts' / 'verify_ai_stage6_prelaunch.py')],
-        cwd=str(ROOT),
-        text=True,
-        encoding="utf-8",
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        capture_output=True,
-    )
-    if ai_stage6.stdout:
-        print(ai_stage6.stdout.rstrip())
-    if ai_stage6.stderr:
-        print(ai_stage6.stderr.rstrip())
+    if sys.platform == "win32":
+        # The Windows proof is bound to this PID. Run the real script here so
+        # its own pre-import guard can recheck the same attested process.
+        import runpy
+        from unittest.mock import patch
+        with patch.dict(os.environ), patch.object(sys, "path", sys.path.copy()):
+            stage6 = runpy.run_path(str(ROOT / 'scripts' / 'verify_ai_stage6_prelaunch.py'))
+            config = stage6["wms_app"].app.config
+            with patch.dict(config):
+                stage6_code = stage6["main"]()
+    else:
+        ai_stage6 = subprocess.run(
+            [sys.executable, str(ROOT / 'scripts' / 'verify_ai_stage6_prelaunch.py')],
+            cwd=str(ROOT),
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+        )
+        if ai_stage6.stdout:
+            print(ai_stage6.stdout.rstrip())
+        if ai_stage6.stderr:
+            print(ai_stage6.stderr.rstrip())
+        stage6_code = ai_stage6.returncode
     checks.append((
         'AI-STAGE6-PRELAUNCH-001',
-        ai_stage6.returncode == 0,
+        stage6_code == 0,
         'AI prelaunch checks, access control, rollback readiness, and regression guidance must stay stable',
     ))
 

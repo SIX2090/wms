@@ -84,7 +84,34 @@ def _run_gate() -> subprocess.CompletedProcess:
 
 @pytest.fixture(scope="module")
 def gate():
-    return _run_gate()
+    if sys.platform != "win32":
+        return _run_gate()
+
+    # Windows subprocesses cannot inherit the parent's PID-bound attestation.
+    # Exercise the complete main() on its own in-memory engine and capture its
+    # actual output. Keep the guards in both scripts, including Stage 6.
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from scripts.verify_db_guard import require_isolated_test_runtime
+    require_isolated_test_runtime()
+    import app as w
+    from scripts import verify_wms_bugs
+    from sqlalchemy import create_engine
+    output = StringIO()
+    engine = create_engine("sqlite:///:memory:")
+    with w.app.app_context():
+        w.db.session.remove()
+        engines = w.db.engines
+        assert engines[None].url.database == ":memory:"
+    try:
+        with patch.dict(engines, {None: engine}), patch.dict(w.app.config), patch.dict(os.environ), \
+                patch.object(sys, "path", sys.path.copy()), redirect_stdout(output):
+            code = verify_wms_bugs.main()
+    finally:
+        engine.dispose()
+    return SimpleNamespace(returncode=code, stdout=output.getvalue())
 
 
 class TestGateHeadIsGreen:
@@ -295,3 +322,9 @@ class TestGateCoversRealCodeNotStrings:
         assert r.returncode == 0 and "OK" in r.stdout, (
             "运行时校验失败：\nstdout=%s\nstderr=%s" % (r.stdout[-1500:], r.stderr[-1500:])
         )
+
+
+def test_stage6_real_prelaunch_gate(gate):
+    assert 'PASS AI-STAGE6-PRELAUNCH: prelaunch checks' in gate.stdout
+    assert 'PASS AI-STAGE6-PRELAUNCH-001:' in gate.stdout
+    assert 'FAIL AI-STAGE6-PRELAUNCH-001:' not in gate.stdout
