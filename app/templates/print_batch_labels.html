@@ -468,7 +468,7 @@
         if (tid) url += '&template_id=' + encodeURIComponent(tid);
         var base = document.getElementById('qrBaseUrl');
         if (base && base.value) url += '&qr_base_url=' + encodeURIComponent(base.value);
-        window.location.href = url;
+        window.open(url, '_blank');
     }
 
     window.addEventListener('DOMContentLoaded', loadExcelTemplates);

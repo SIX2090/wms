@@ -139,10 +139,10 @@ def test_viewer_cannot_see_write_forms_in_print_center_or_write_modals(isolated_
     r_pt = vclient.get('/print_templates')
     assert r_pt.status_code == 200
     pt_html = r_pt.get_data(as_text=True)
-    assert '/print_templates/create_blank' not in pt_html
-    assert '/print_templates/upload' not in pt_html
-    assert '新建并在线设计' not in pt_html
-    assert '新建并在线编辑' not in pt_html
+    # 2026-12-15 口径：所有已登录用户可在线新建/编辑/另存为打印模板，仅设为默认/停用/删除限 admin/warehouse
+    assert 'onclick="setDefault(' not in pt_html
+    assert 'onclick="toggleActive(' not in pt_html
+    assert 'onclick="removeTemplate(' not in pt_html
 
     for url, forbidden_modal_id in (
         ('/check', 'addModal'),

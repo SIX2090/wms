@@ -353,13 +353,11 @@ def test_outbound_brand_column_follows_document_business_type(client, business_t
         workbook = load_workbook(file)
         try:
             sheet = workbook.active
-            header_row = 7 if sales else 3
-            data_row = 8 if sales else 4
-            headers = [cell.value for cell in sheet[header_row]]
+            headers = [cell.value for cell in sheet[3]]
             assert ('品牌' in headers) is not sales
-            assert sheet.cell(row=data_row, column=headers.index('数量') + 1).value == 1
+            assert sheet.cell(row=4, column=headers.index('数量') + 1).value == 1
             if sales:
-                assert sheet.cell(row=data_row, column=headers.index('箱体编号') + 1).value == '001-X'
+                assert sheet['A4'].value == '001-X' and sheet['A4'].data_type == 's'
             else:
                 assert sheet['B4'].value == 'SUPPLIER-BRAND-FIXTURE'
         finally:

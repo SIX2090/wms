@@ -2381,13 +2381,6 @@ def ensure_excel_print_template_table(db_path: str | None = None):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='excel_print_template'"
         ).fetchone()
         if exists:
-            cols = {row[1] for row in cur.execute('PRAGMA table_info(excel_print_template)').fetchall()}
-            if 'is_active' not in cols:
-                cur.execute(
-                    'ALTER TABLE excel_print_template ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1'
-                )
-                conn.commit()
-                logging.getLogger(__name__).info('[DB] excel_print_template 已补齐 is_active 列')
             return
         # 表名/列名均为固定白名单标识符（非用户输入），无注入风险。
         cur.execute(
@@ -2399,7 +2392,6 @@ def ensure_excel_print_template_table(db_path: str | None = None):
             "template_type VARCHAR(20) NOT NULL DEFAULT 'excel', "
             'excel_template_path VARCHAR(500) NOT NULL, '
             'is_default BOOLEAN, '
-            'is_active BOOLEAN NOT NULL DEFAULT 1, '
             'created_at DATETIME, '
             'updated_at DATETIME)'
         )
@@ -5118,13 +5110,9 @@ def enforce_read_only_role():
             delattr(g, '_login_user')
         actor = _bearer_resolver() if callable(_bearer_resolver) else None
     if actor is None:
-        if (request.path or '').replace('\\', '/').startswith('/static/uploads/print_templates/'):
-            return jsonify({'status': 'error', 'msg': '请先登录后再下载打印模板'}), 403
         return None
     try:
         if not getattr(actor, 'is_authenticated', True):
-            if (request.path or '').replace('\\', '/').startswith('/static/uploads/print_templates/'):
-                return jsonify({'status': 'error', 'msg': '请先登录后再下载打印模板'}), 403
             return None
         role = getattr(actor, 'role', None)
     except Exception:
@@ -5134,7 +5122,7 @@ def enforce_read_only_role():
     endpoint = request.endpoint or ''
     path = request.path or ''
 
-    # 1. 登录/退出/改密/模板在线编辑等公共端点放行（注意：模板设默认、停用与删除已移出此白名单）
+    # 1. 登录/退出/改密/模板在线编辑等公共端点放行（注意：模板设默认与删除已移出此白名单）
     if endpoint in READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS:
         return None
 

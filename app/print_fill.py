@@ -516,13 +516,11 @@ class _Filler:
                 if isinstance(cell.value, str):
                     self._set_filled_cell(cell, cell.value, self.order_value)
 
-        # 3) 明细行扩展（安全平移下方合并区、行高与 print_area）
+        # 3) 明细行扩展
         sample_count = max(0, boundary - template_row - 1 if boundary else 0)
         item_count = len(self.items)
 
         if item_count == 0:
-            if sample_count > 0:
-                _shift_rows_safely(ws, template_row + 1, -sample_count)
             for c, orig in col_cells.items():
                 self._set_filled_cell(ws.cell(template_row, c), orig, lambda t: '')
             self._embed_order_images(ws)
@@ -530,9 +528,11 @@ class _Filler:
 
         capacity = sample_count + 1
         if item_count < capacity:
-            _shift_rows_safely(ws, template_row + item_count, -(capacity - item_count))
+            # 删除多余的示例行
+            ws.delete_rows(template_row + item_count, capacity - item_count)
         elif item_count > capacity:
-            _shift_rows_safely(ws, template_row + sample_count + 1, item_count - capacity)
+            # 在示例块之后（边界行之前）插入缺失行
+            ws.insert_rows(template_row + sample_count + 1, item_count - capacity)
 
         self._write_items(ws, template_row, col_cells, item_count)
         self._embed_order_images(ws)

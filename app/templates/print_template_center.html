@@ -228,7 +228,7 @@ async function toggleActive(id, currentlyActive) {
         : confirm(msg);
     if (!confirmed) return;
     try {
-        const result = await WMS.api.postRaw('/print_templates/' + id + '/toggle_active');
+        const result = await WMS.api.post('/print_templates/' + id + '/toggle_active', {});
         if (result && result.status === 'success') {
             location.reload();
         } else {

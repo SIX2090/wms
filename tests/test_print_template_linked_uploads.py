@@ -149,11 +149,12 @@ def test_print_template_name_action_http(linked_static, monkeypatch):
     viewer_copy = client.post(route, json=dict(builtin, name='普通员工自建标签'))
     assert viewer_copy.status_code == 200
     viewer_tid = viewer_copy.get_json()['template_id']
-    assert client.post(f'/print_templates/{viewer_tid}/set_default').status_code == 403
-    assert client.post(f'/print_templates/{viewer_tid}/toggle_active').status_code == 403
-    assert client.post(f'/print_templates/{viewer_tid}/delete').status_code == 403
+    assert client.post(f'/print_templates/{viewer_tid}/set_default', json={}).status_code == 403
+    assert client.post(f'/print_templates/{viewer_tid}/toggle_active', json={}).status_code == 403
+    assert client.post(f'/print_templates/{viewer_tid}/delete', json={}).status_code == 403
     with client.session_transaction() as session:
         session['_user_id'], session['_fresh'] = str(uid), True
+    assert client.post(f'/print_templates/{viewer_tid}/delete', json={}).status_code == 200
     assert client.post(route, json=dict(builtin, action='rename')).status_code == 400
     for name in ('  ', '超' * 101, 'a\nb'):
         assert client.post(route, json=dict(builtin, name=name)).status_code == 400
