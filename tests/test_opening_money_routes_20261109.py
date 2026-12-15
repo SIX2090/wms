@@ -273,3 +273,21 @@ def test_editing_one_component_preserves_the_other_stored_component(money_case, 
         assert c.w.db.session.get(c.w.Material, c.ids['material']).stock == 4
         assert c.w.get_warehouse_stock_quantities(c.w.db.session.get(c.w.Warehouse, c.wh1))[c.ids['material']] == 2
         assert c.w.get_warehouse_stock_quantities(c.w.db.session.get(c.w.Warehouse, c.wh2))[c.ids['material']] == 2
+
+
+@pytest.mark.parametrize('prices_visible', [False, True])
+def test_opening_detail_json_follows_price_setting_without_changing_saved_cost(money_case, prices_visible):
+    c = money_case
+    ident = seed(c, False, 10, 12.34, 123.40)
+    c.w.set_system_setting('price_dimension_enabled', '1' if prices_visible else '0')
+    c.w.db.session.commit()
+    before = state(c)
+    response = c.client.get(f'/opening_stock/line/{ident.line}', headers={'Accept': 'application/json'})
+    assert response.status_code == 200
+    row = response.get_json()['record']
+    assert (row['doc_id'], row['quantity']) == (ident.doc, 10)
+    if prices_visible:
+        assert (row['price'], row['amount']) == (12.34, 123.40)
+    else:
+        assert 'price' not in row and 'amount' not in row
+    assert state(c) == before

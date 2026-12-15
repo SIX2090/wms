@@ -313,7 +313,7 @@ def register_opening_stock_routes(app):
         路径从 /opening_stock/<id> 改为 /opening_stock/line/<id>——
         前者已让给单据编辑页（导航需要末段数字指向单据）。
         """
-        from app import Material, OpeningStock, joinedload, jsonify
+        from app import Material, OpeningStock, joinedload, jsonify, price_dimension_enabled
         opening = OpeningStock.query.options(
             joinedload(OpeningStock.material).joinedload(Material.unit),
             joinedload(OpeningStock.warehouse),
@@ -336,8 +336,9 @@ def register_opening_stock_routes(app):
                 'spec': material.spec if material else '',
                 'unit': material.unit.name if material and material.unit else '',
                 'quantity': opening.quantity or 0,
-                'price': opening.price or 0,
-                'amount': opening.amount or 0,
+                # 明细查询遵循价格开关。管理员、仓管计价使用独立的单据编辑页。
+                **({'price': opening.price or 0, 'amount': opening.amount or 0}
+                   if price_dimension_enabled() else {}),
                 'remark': opening.remark or '',
             }
         })
