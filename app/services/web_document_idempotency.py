@@ -171,7 +171,8 @@ def web_document_save_result(view_name, model):
     ).first()
     saved = json.loads(receipt.response_json)['response'] if receipt else None
     order = db.session.get(model, saved['id']) if saved and saved.get('id') else None
-    if order is None:
+    # 删除草稿后 SQLite 可复用主键。旧请求只能回查原单据。
+    if order is None or not saved.get('order_no') or order.order_no != saved['order_no']:
         return jsonify(status='success', data=None)
     data = {'id': order.id, 'order_no': order.order_no, 'order_status': order.status}
     if view_name == 'add_in_order' and saved.get('auto_requisition_id') and saved.get('auto_requisition_no'):

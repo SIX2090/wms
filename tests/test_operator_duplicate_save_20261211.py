@@ -113,3 +113,45 @@ def test_purchase_role_has_an_actionable_read_only_entry(case):
     assert '收货入库请交由仓管办理' in html
     assert '查看采购订单' in html
     assert 'id="addForm"' not in html
+
+
+@pytest.mark.parametrize('root', ['/in_order', '/out_order'])
+def test_save_result_never_follows_a_reused_draft_id(case, root):
+    from tests.document_revision_client import document_post
+
+    (first, second), ids = case
+    body = payload('requisition', ids, '')
+    with wms.app.app_context():
+        operator = wms.User(username='other-operator', role='warehouse',
+                            password_hash='unused-test-fixture', must_change_password=False)
+        db.session.add(operator)
+        if root == '/in_order':
+            supplier = wms.Supplier(code='ID-REUSE', name='合成供应商')
+            db.session.add(supplier)
+            db.session.flush()
+            body.update(supplier_id=supplier.id, business_type='采购入库')
+            del body['department_id']
+        db.session.commit()
+        other = operator.id
+        movements = wms.StockTransaction.query.count()
+    with second.session_transaction() as session:
+        session['_user_id'] = str(other)
+        session['_fresh'] = True
+    key = {'X-Idempotency-Key': 'independent-operator-key'}
+    lookup = root + '/save-result'
+    old = first.post(root + '/add', json=body, headers=key).get_json()
+    assert old['status'] == 'success', old
+    assert first.get(lookup, headers=key).get_json()['data']['order_no'] == old['order_no']
+    assert second.get(lookup, headers=key).get_json()['data'] is None
+    removed = document_post(first, f"{root}/{old['id']}/delete")
+    assert removed.status_code == 200 and removed.get_json()['status'] == 'success', removed.get_json()
+    assert first.get(lookup, headers=key).get_json()['data'] is None
+    new = second.post(root + '/add', json=body, headers=key).get_json()
+    assert new['status'] == 'success', new
+    assert old['id'] == new['id'] and old['order_no'] != new['order_no']
+    assert second.get(lookup, headers=key).get_json()['data'] == {
+        'id': new['id'], 'order_no': new['order_no'], 'order_status': 'pending',
+    }
+    with wms.app.app_context():
+        assert wms.StockTransaction.query.count() == movements
+    assert first.get(lookup, headers=key).get_json() == {'status': 'success', 'data': None}
