@@ -54,7 +54,7 @@
     </div>
     <div class="info-row">
         <div class="info-item"><span class="info-label">{{ {'销售出库': '客户', '采购退货出库': '供应商', '其他出库': '客户/领用单位'}.get(order.business_type, '领料部门') }}：</span>{{ (order.customer or '-') if order.business_type in ['销售出库', '采购退货出库', '其他出库'] else (order.department.name if order.department else (order.customer or '-')) }}</div>
-        <div class="info-item"><span class="info-label">{{ '经办人' if order.business_type == '销售出库' else '领料人' }}：</span>{{ order.picker or '-' }}</div>
+        <div class="info-item"><span class="info-label">{{ {'销售出库': '经办人', '采购退货出库': '退货经办', '其他出库': '经办人'}.get(order.business_type, '领料人') }}：</span>{{ order.picker or '-' }}</div>
     </div>
     <div class="info-row">
         <div class="info-item"><span class="info-label">用　　途：</span>{{ order.purpose or '-' }}</div>
@@ -154,8 +154,8 @@
 
     <div class="footer-area" style="margin-top: 60px;">
         <div>制单人：__________</div>
-        {% if order.business_type == '销售出库' %}<div>签收日期：　　年　月　日</div>{% else %}<div>审核人：__________</div>{% endif %}
-        <div>{{ '收货人' if order.business_type == '销售出库' else '领货人' }}：__________</div>
+        {% if order.business_type == '销售出库' %}<div>签收日期：　　年　月　日</div>{% elif order.business_type == '采购退货出库' %}<div>仓管：__________</div>{% else %}<div>审核人：__________</div>{% endif %}
+        <div>{{ {'销售出库': '收货人', '采购退货出库': '供方签收'}.get(order.business_type, '领货人') }}：__________</div>
         <div>日　期：__________</div>
     </div>
 

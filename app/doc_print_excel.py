@@ -935,6 +935,10 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             if _pf in order_fields:
                 overrides[_pf] = ''
     print_order = _project(order, order_fields, overrides)
+    if target_code == 'sales_order' and show_price and os.path.basename(path) == _builtin_filename(target_code):
+        print_items = [_project(item, item_fields, {
+            'tax_rate': f"{(item.tax_rate or 0) * 100:.4f}".rstrip('0').rstrip('.') + '%'
+        }) for item in (print_items or [])]
     if target_code == 'purchase_order':
         from app import build_purchase_order_execution
         execution = build_purchase_order_execution(order)

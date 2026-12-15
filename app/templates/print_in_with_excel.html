@@ -102,8 +102,8 @@
                     <th>规格</th>
                     <th>单位</th>
                     <th>数量</th>
-                    <th>单价</th>
-                    <th>金额</th>
+                    {% if price_dimension_enabled %}<th>单价</th><th>金额</th>
+                    {% else %}<th>工程名称</th><th>备注</th>{% endif %}
                     <th>合同编号</th>
                 </tr>
             </thead>
@@ -116,8 +116,12 @@
                     <td>{{ (item.material.spec or '') if item.material else '' }}</td>
                     <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
                     <td>{{ '%.2f'|format(item.quantity or 0) }}</td>
+                    {% if price_dimension_enabled %}
                     <td>{{ '%.2f'|format(item.price or 0) }}</td>
                     <td>{{ '%.2f'|format(item.amount or 0) }}</td>
+                    {% else %}
+                    <td>{{ item.project_name or '' }}</td><td>{{ item.remark or '' }}</td>
+                    {% endif %}
                     <td>{{ item.contract_no or order.contract_no or '' }}</td>
                 </tr>
                 {% else %}

@@ -122,6 +122,8 @@
                     {% if not show_brand and not price_dimension_enabled %}
                     <th>来源销售单</th>
                     <th>备注</th>
+                    {% elif not price_dimension_enabled %}
+                    <th>工程名称</th><th>备注</th>
                     {% else %}
                     <th>单价</th>
                     <th>金额</th>
@@ -145,6 +147,8 @@
                     {% if not show_brand and not price_dimension_enabled %}
                     <td>{{ sale.order_no if sale else '' }}</td>
                     <td>{{ item.remark or '' }}</td>
+                    {% elif not price_dimension_enabled %}
+                    <td>{{ item.project_name or '' }}</td><td>{{ item.remark or '' }}</td>
                     {% else %}
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.price or 0) }}{% endif %}</td>
                     <td>{% if price_dimension_enabled %}{{ '%.2f'|format(item.amount or 0) }}{% endif %}</td>
@@ -183,8 +187,13 @@
                 </tr>
                 {% else %}
                 <tr>
+                    {% if order.business_type == '采购退货出库' %}
+                    <td colspan="6" class="sig-cell">退货经办：　　　　　仓管：</td>
+                    <td colspan="3" class="sig-cell">供方签收：</td>
+                    {% else %}
                     <td colspan="6" class="sig-cell"></td>
-                    <td colspan="3" class="sig-cell">{{ '收货' if order.business_type == '销售出库' else '领料' }}：</td>
+                    <td colspan="3" class="sig-cell">{{ '领用人' if order.business_type == '其他出库' else '领料' }}：</td>
+                    {% endif %}
                 </tr>
                 {% endif %}
             </tfoot>

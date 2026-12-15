@@ -462,7 +462,8 @@ def _build_in_order_excel(order, show_price=None):
         ws[cell].font = body_font
         ws[cell].alignment = left_align
 
-    headers = ['物料编码', '品牌', '物料名称', '规格', '单位', '数量', '单价', '金额', '合同编号']
+    headers = ['物料编码', '品牌', '物料名称', '规格', '单位', '数量',
+               *(['单价', '金额'] if show_price else ['工程名称', '备注']), '合同编号']
     for col, text in enumerate(headers, start=1):
         c = ws.cell(row=3, column=col, value=text)
         c.font = header_font
@@ -489,14 +490,14 @@ def _build_in_order_excel(order, show_price=None):
             ws.cell(row=row, column=7, value=float(getattr(item, 'price', None) or 0)).number_format = '0.00'
             ws.cell(row=row, column=8, value=float(getattr(item, 'amount', None) or 0)).number_format = '0.00'
         else:
-            ws.cell(row=row, column=7, value='')
-            ws.cell(row=row, column=8, value='')
+            ws.cell(row=row, column=7, value=_sanitize_excel_cell(getattr(item, 'project_name', None) or ''))
+            ws.cell(row=row, column=8, value=_sanitize_excel_cell(getattr(item, 'remark', None) or ''))
         ws.cell(row=row, column=9, value=_sanitize_excel_cell(getattr(item, 'contract_no', None) or contract_no or ''))
         for col in range(1, 10):
             c = ws.cell(row=row, column=col)
             c.font = body_font
             c.border = border
-            c.alignment = right_align if col in (6, 7, 8) else center
+            c.alignment = right_align if col == 6 or (show_price and col in (7, 8)) else center
         row += 1
 
     # 预留空白明细行（至少补到第 11 行结束，便于打印/手写补录）
@@ -4754,6 +4755,9 @@ def register_in_order_routes(app):
                              download_name=f'产品入库单_{order.order_no}.xlsx', as_attachment=True,
                              mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         template = resolve_print_template(InOrderPrintTemplate, request.args.get('template_id', type=int))
+        if (template and not price_dimension_enabled() and
+                (template.excel_template_path or '').replace('\\', '/').split('/')[-1] == 'builtin_in_order_default_v2.xlsx'):
+            template = None  # 内置数量版按当前单据生成，保留用户自定义模板。
         if template and template.excel_template_path:
             import os
             from print_fill import build_filled_print_excel, template_file_abspath

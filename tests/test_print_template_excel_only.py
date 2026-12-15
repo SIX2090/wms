@@ -232,9 +232,9 @@ def test_template_file_abspath():
     from print_fill import template_file_abspath
     sf = '/var/app/static'
     assert template_file_abspath('/static/uploads/print_templates/a.xlsx', sf) == \
-        os.path.join(sf, 'uploads/print_templates/a.xlsx')
+        os.path.realpath(os.path.join(sf, 'uploads/print_templates/a.xlsx'))
     assert template_file_abspath('uploads/b.xlsx', sf) == \
-        os.path.join(sf, 'uploads/b.xlsx')
+        os.path.realpath(os.path.join(sf, 'uploads/b.xlsx'))
     assert template_file_abspath('', sf) is None
     assert template_file_abspath(None, sf) is None
 

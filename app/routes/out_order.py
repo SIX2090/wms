@@ -264,10 +264,13 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             # Keep the paper header and signature layout, with actual delivery fields.
             replacements = {'单价': ('来源销售单', 16), '金额': ('备注', 14)}
             columns = [replacements.get(col[0], col) for col in columns]
+    elif not show_price:
+        replacements = {'单价': ('工程名称', 18), '金额': ('备注', 14)}
+        columns = [replacements.get(col[0], col) for col in columns]
     indexes = {name: col for col, (name, _) in enumerate(columns, start=1)}
     last_column = len(columns)
     date_column = indexes['数量']
-    signature_column = indexes.get('单价') or indexes['来源销售单']
+    signature_column = indexes['数量'] + 1
     numeric_columns = {indexes[name] for name in ('数量', '单价', '金额') if name in indexes}
 
     thin = Side(style='thin', color='000000')
@@ -345,6 +348,9 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
                 values['备注'] = getattr(item, 'remark', None) or ''
         if show_brand:
             values['品牌'] = getattr(material, 'brand', None) or ''
+            if not show_price:
+                values['工程名称'] = getattr(item, 'project_name', None) or ''
+                values['备注'] = getattr(item, 'remark', None) or ''
         if box_numbers:
             raw_box = box_numbers.get(item.id, '')
             # 箱体编号用显式字符串单元格（data_type='s'）避免公式求值，同时保留原样箱号文本（如 =001+A）
@@ -388,7 +394,11 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
 
     # 签名栏从单价列起，向右留出签字空间。
     ws.merge_cells(start_row=row, start_column=signature_column, end_row=row, end_column=last_column)
-    ws.cell(row=row, column=signature_column, value='收货：' if business_type == '销售出库' else '领料：').alignment = Alignment(
+    signature = {'销售出库': '收货：', '采购退货出库': '供方签收：', '其他出库': '领用人：'}.get(business_type, '领料：')
+    if business_type == '采购退货出库':
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=signature_column - 1)
+        ws.cell(row=row, column=1, value='退货经办：                  仓管：').font = body_font
+    ws.cell(row=row, column=signature_column, value=signature).alignment = Alignment(
         horizontal='left', vertical='center')
     for col in range(signature_column, last_column + 1):
         ws.cell(row=row, column=col).font = body_font
@@ -2574,6 +2584,9 @@ def register_out_order_routes(app):
         box_numbers = {} if request.args.get('show_box') == '0' else get_out_order_box_numbers(order)
         template_id = request.args.get('template_id', type=int)
         template = None if box_numbers and not template_id else resolve_print_template(OutOrderPrintTemplate, template_id)
+        if (template and (order.business_type != '领料单' or not price_dimension_enabled()) and
+                (template.excel_template_path or '').replace('\\', '/').split('/')[-1] == 'builtin_out_order_default_v2.xlsx'):
+            template = None  # 内置领料模板不适用于其他出库业务或数量版。
         if template and template.excel_template_path:
             import os
             from print_fill import build_filled_print_excel, template_file_abspath
@@ -2767,7 +2780,7 @@ def register_out_order_routes(app):
         from app import price_dimension_enabled
         show_price = price_dimension_enabled()
         ws.title = _out_order_title(export_bt)
-        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
+        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '退货经办' if export_bt == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
         if export_bt:
             query = query.filter(OutOrder.business_type == export_bt)
         else:
@@ -2898,7 +2911,7 @@ def register_out_order_routes(app):
         wb = Workbook()
         ws = wb.active
         ws.title = _out_order_title(order.business_type)
-        ws.append(['单据编号', '日期', _out_order_party_label(order.business_type), '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
+        ws.append(['单据编号', '日期', _out_order_party_label(order.business_type), '退货经办' if order.business_type == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
         if order.items:
             for item in order.items:
                 delivery = sales_delivery_identity(item, order)
