@@ -6,6 +6,7 @@ from flask_login import current_user, login_required
 
 from services.document_stock_audit import stage_order_audit
 from services.price_visibility import (
+    OPENING_PRICE_MAINTENANCE_ROLES,
     PricePurpose,
     can_expose_price,
     can_maintain_opening_price,
@@ -235,9 +236,11 @@ def register_opening_stock_routes(app):
         if not doc:
             abort(404)
 
-        if not can_expose_price(
+        # 账号授权须与保存接口精确匹配，价格策略的大小写兼容不能授予维护权限。
+        role = current_user.role
+        if role not in OPENING_PRICE_MAINTENANCE_ROLES or not can_expose_price(
             PricePurpose.OPENING_MAINTENANCE,
-            getattr(current_user, 'role', None),
+            role,
             price_enabled=price_dimension_enabled(),
         ):
             return render_template('opening_stock_read.html', doc=doc, lines=doc.lines)
@@ -290,7 +293,8 @@ def register_opening_stock_routes(app):
         与列表页同一模板，只是不绑定任何单据；/add 结尾会被前端
         isFormPage() 识别为录入态。
         """
-        if not can_maintain_opening_price(getattr(current_user, 'role', None)):
+        role = current_user.role
+        if role not in OPENING_PRICE_MAINTENANCE_ROLES or not can_maintain_opening_price(role):
             abort(403)
         from app import (
             date,

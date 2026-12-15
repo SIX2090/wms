@@ -132,6 +132,29 @@ def policy_env(monkeypatch):
         w.db.session.remove()
 
 
+@pytest.mark.parametrize('role', [' ADMIN ', 'Warehouse'])
+@pytest.mark.parametrize('page', ['add', 'detail'])
+def test_opening_maintenance_requires_exact_account_role(policy_env, role, page):
+    """历史角色即使可被价格策略规范化，也不能取得仓管的页面权限。"""
+    ids = policy_env
+    with w.app.app_context():
+        actor = w.db.session.get(w.User, ids['wh_user_id'])
+        actor.role = role
+        w.db.session.commit()
+        assert actor.role == role
+        assert not w.price_dimension_enabled()
+    client = _client_for(ids['wh_user_id'])
+    if page == 'add':
+        assert client.get('/opening_stock/add').status_code == 403
+    else:
+        detail = client.get(f"/opening_stock/{ids['os_doc_id']}")
+        assert detail.status_code == 200
+        html = detail.get_data(as_text=True)
+        assert '45.67' not in html and '456.7' not in html
+        assert 'openingStockReadTable' in html and 'saveDocument()' not in html
+    assert client.post('/opening_stock/save', json={}).status_code == 403
+
+
 def test_opening_maintenance_vs_query_under_price_off_and_on(policy_env):
     """核心双口径验证：关价时 admin/warehouse 仍可维护期初计价，finance 与明细查询一律隐价。"""
     ids = policy_env
