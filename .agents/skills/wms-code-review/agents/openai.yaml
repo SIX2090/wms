@@ -1,0 +1,4 @@
+interface:
+  display_name: "代码审查"
+  short_description: "审查 WMS 代码差异及相邻调用方，重点检查权限、事务一致性、兼容性和缺失测试。"
+  default_prompt: "请用 $wms-code-review 审查本次差异，按严重程度列出有证据的缺陷。"

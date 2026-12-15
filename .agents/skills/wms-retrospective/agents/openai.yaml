@@ -1,0 +1,4 @@
+interface:
+  display_name: "任务复盘"
+  short_description: "在 WMS 复杂任务收尾或中断时复盘已验证的经验、失败原因、遗漏的验证及后续可复用做法。"
+  default_prompt: "请用 $wms-retrospective 复盘本次任务，找出能避免重复错误的检查。"

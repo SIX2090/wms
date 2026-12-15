@@ -1,0 +1,4 @@
+interface:
+  display_name: "缺陷修复"
+  short_description: "定位和修复已授权的 WMS 缺陷，复现根因，排查全系统同类问题并验证修复前后差异。"
+  default_prompt: "请用 $wms-bug-fix 复现并修复已报告的缺陷，检查同类入口并验证回归。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "业务流程审计"
+  short_description: "按真实经办角色审计 WMS 单据流转、跨模块衔接和异常路径，区分业务决定与实现缺陷。"
+  default_prompt: "请用 $wms-business-audit 只读审计采购收货到退货的流程，列出证据和未验证项。"

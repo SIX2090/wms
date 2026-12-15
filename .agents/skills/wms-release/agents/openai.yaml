@@ -1,0 +1,4 @@
+interface:
+  display_name: "生产发布"
+  short_description: "核对 WMS 发布条件、版本、部署文件与回滚证据，仅在明确授权后执行对应生产操作。"
+  default_prompt: "请用 $wms-release 只读检查发布条件、版本一致性和回滚准备。"

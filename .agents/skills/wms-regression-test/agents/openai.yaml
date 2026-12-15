@@ -1,0 +1,4 @@
+interface:
+  display_name: "回归测试"
+  short_description: "依据 WMS 修改范围、历史缺陷和相邻业务确定回归用例，检查规则与技能引用是否有效。"
+  default_prompt: "请用 $wms-regression-test 为采购退货补收选取回归用例，核对相邻工单影响。"
