@@ -285,7 +285,9 @@ def test_product_receipt_keeps_its_fixed_twenty_line_pages(print_case):
     assert 'CAB-23' not in pages[0].get_text()
 
 
-def test_opening_stock_prints_only_the_selected_document_and_warehouse(print_case):
+@pytest.mark.parametrize('priced', [False, True])
+def test_opening_stock_prints_only_the_selected_document_and_warehouse(print_case, monkeypatch, priced):
+    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: priced)
     client,docs,_=print_case
     with w.app.app_context():
         other=w.OpeningStockDoc(doc_no='QS-OTHER',warehouse_id=2);w.db.session.add(other);w.db.session.flush()
@@ -303,7 +305,14 @@ def test_opening_stock_prints_only_the_selected_document_and_warehouse(print_cas
     rows=[r for r in sheet.iter_rows() if r[0].value=='PRINT-M']
     total=next(r for r in sheet.iter_rows() if r[0].value=='合计')
     assert len(rows)==2 and sum(float(r[6].value) for r in rows)==float(total[6].value)==5
-    assert sum(float(r[8].value) for r in rows)==float(total[8].value)==16
+    labels = {cell.value for row in sheet.iter_rows() for cell in row}
+    if priced:
+        assert '单价' in text and '金额' in text
+        assert sum(float(r[8].value) for r in rows)==float(total[8].value)==16
+    else:
+        assert '单价' not in text and '金额' not in text
+        assert not {'单价', '金额'} & labels
+        assert len(total) == 8 and all(len(r) == 8 for r in rows)
 
 
 @pytest.mark.parametrize('code',['purchase_order','in_order','out_order'])

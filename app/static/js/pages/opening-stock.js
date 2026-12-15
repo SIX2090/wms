@@ -1195,7 +1195,8 @@ function exportRows() {
             row.spec,
             row.unit,
             row.quantity,
-            row.price,
+            // 保留官方九列回导位置，数量模式不输出单价。
+            window.openingShowPrices ? row.price : '',
             row.remark,
             docDate,
         ].map(csvCell).join(','));

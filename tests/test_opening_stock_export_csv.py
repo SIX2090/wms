@@ -131,7 +131,8 @@ const document = {
 };
 
 // ---- 驱动：灌入 rows 后真实调用模板的 exportRows() ----
-function drive(rowsData, docDate, docNo) {
+function drive(rowsData, docDate, docNo, priced = true) {
+    window.openingShowPrices = priced;
     capturedBlob = null; capturedDownload = null; toasts.length = 0;
     rows = rowsData.slice();
     OPENING_DOC = docNo ? { id: 1, doc_no: docNo, date: docDate } : null;
@@ -195,6 +196,18 @@ console.log(JSON.stringify({
             "（单引号内的 \\\\n 是字面反斜杠+n 而非换行，会让整个 CSV 塌成一行）"
         )
         assert "join('\\n')" in code, "导出应以真实换行符 \\n 拼接"
+
+    def test_quantity_only_csv_keeps_import_positions_but_omits_price(self, js_runtime):
+        import csv
+        output = _run_node(js_runtime, '''
+const result = h.drive([{material_id:1,warehouse_id:7,material_code:'M001',
+    quantity:2,price:87.65,remark:'memo'}], '2026-12-15', 'TEST', false);
+process.stdout.write(result.csv);
+''')
+        header, line = list(csv.reader(output.lstrip('\\ufeff').splitlines()))
+        assert len(header) == len(line) == 9
+        assert line[5:] == ['2', '', 'memo', '2026-12-15']
+        assert '87.65' not in output
 
     def test_t2_header_matches_official_import_template(self):
         """导出表头必须与后端官方导入模板列序一致，否则无法回导。"""

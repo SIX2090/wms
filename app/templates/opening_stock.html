@@ -287,6 +287,7 @@ window.__OPENING_DOC__ = null;
 const warehouseData = {{ (warehouses|map(attribute='id')|list)|tojson }};
 const warehouseNameById = {{ (warehouses|map(attribute='name'))|list|tojson }};
 // BUG-2026-09-16-004：导出需要"仓库编码"（官方导入模板第 1 列），单独建一份 id→code 映射。
+window.openingShowPrices = {{ price_dimension_enabled|tojson }};
 const warehouseCodeById = {
     {% for w in warehouses %}{{ w.id }}: {{ (w.code or '')|tojson }}{% if not loop.last %},{% endif %}{% endfor %}
 };

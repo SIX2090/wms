@@ -917,7 +917,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         'price', 'amount', 'unit_cost', 'total_cost', 'estimated_price',
         'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_amount', 'tax_amount', 'tax_included_amount', 'tax_rate',
     )
-    if not show_price and target_code != 'opening_stock':
+    if not show_price:
         # Rebuild the built-in quantity layout in memory. Keep the stored template intact.
         if target_code != 'purchase_request' and os.path.basename(path) == _builtin_filename(target_code):
             columns = [col for col in spec['columns'] if col[1] not in _HIDE_ITEM_PRICE_FIELDS]
@@ -961,7 +961,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             _project(item, item_fields, {**values[item.id], 'area': stocktake_item_display_location(item)})
             for item in print_items
         ]
-    if not show_price and target_code != 'opening_stock' and print_items is not None:
+    if not show_price and print_items is not None:
         item_hide = {_pf: '' for _pf in _HIDE_ITEM_PRICE_FIELDS if _pf in item_fields}
         if item_hide:
             print_items = [_project(item, item_fields, item_hide) for item in print_items]
