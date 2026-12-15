@@ -18,6 +18,10 @@ function printStockDocumentList(module) {
 }
 
 function exportCurrent(module) {
+    if (module.key === 'bom' && document.getElementById('docTable')) {
+        exportBomRows(module, document.getElementById('docTable'));
+        return;
+    }
     var id = getCurrentRecordId();
     if (id && module.detailExportUrl) {
         window.open(buildModuleUrl(module.detailExportUrl, id), '_blank');
@@ -28,6 +32,30 @@ function exportCurrent(module) {
         return;
     }
     if (!openUrl(buildCurrentFilteredUrl(module.exportUrl), '_blank')) exportVisibleTable(module);
+}
+
+function exportBomRows(module, table) {
+    const priced = table.dataset.showPrices === '1';
+    const headers = ['BOM编号', '产品编码', '版本', '物料编码', '物料名称', '规格', '单位', '用量', '损耗率'];
+    if (priced) headers.push('单价', '成本');
+    headers.push('用途', '备注');
+    const lines = [headers.join(',')];
+    const info = ['order_no', 'product_code', 'version'].map(name =>
+        document.querySelector('[name="' + name + '"]')?.value || '');
+    table.querySelectorAll('tbody tr').forEach(row => {
+        const field = selector => (row.querySelector(selector)?.value || '').trim();
+        const code = field('.material-code');
+        if (!code) return;
+        const unit = row.querySelector('.unit-id');
+        const label = unit?.value ? unit.selectedOptions[0]?.textContent.trim() : field('.material-unit');
+        const cells = info.concat(code, field('.material-name'), field('.material-spec'), label,
+            field('.line-qty'), field('.line-scrap-rate'));
+        if (priced) cells.push(field('.line-price'), field('.line-amount'));
+        cells.push(field('.line-usage'), field('.line-remark'));
+        lines.push(cells.map(csvEscape).join(','));
+    });
+    if (lines.length === 1) return showToast('当前没有可导出的子件', 'warning');
+    downloadBlob('\ufeff' + lines.join('\r\n'), getModuleFilename(module, '导出.csv'), 'text/csv;charset=utf-8');
 }
 
 function openTemplate(module) {
