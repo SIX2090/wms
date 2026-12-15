@@ -177,6 +177,10 @@ class ExcelPrintTemplate(db.Model):
     template_type = db.Column(db.String(20), nullable=False, default='excel')
     excel_template_path = db.Column(db.String(500), nullable=False)
     is_default = db.Column(db.Boolean, default=False)
-    is_active = db.Column(db.Boolean, default=True, server_default=db.text('1'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    @property
+    def is_active(self):
+        from doc_print_excel import is_print_template_active
+        return is_print_template_active(self.id)

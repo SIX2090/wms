@@ -653,8 +653,8 @@ def ensure_sales_out_builtin_templates_sql(cur, static_folder):
             cur.execute(
                 "INSERT INTO excel_print_template"
                 " (name, target_type, target_code, template_type,"
-                "  excel_template_path, is_default, is_active, created_at, updated_at)"
-                " VALUES (?, 'document', 'sales_out', 'excel', ?, ?, 1,"
+                "  excel_template_path, is_default, created_at, updated_at)"
+                " VALUES (?, 'document', 'sales_out', 'excel', ?, ?,"
                 "         datetime('now'), datetime('now'))",
                 (spec['name'], url_path, is_def),
             )
@@ -708,10 +708,6 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
         ).fetchone()
         if tbl is None:
             return
-        cols = {row[1] for row in cur.execute('PRAGMA table_info(excel_print_template)').fetchall()}
-        if 'is_active' not in cols:
-            cur.execute('ALTER TABLE excel_print_template ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1')
-            conn.commit()
 
         from print_fill import template_file_abspath
 
@@ -732,8 +728,8 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                 cur.execute(
                     "INSERT INTO excel_print_template"
                     " (name, target_type, target_code, template_type,"
-                    "  excel_template_path, is_default, is_active, created_at, updated_at)"
-                    " VALUES (?, ?, ?, 'excel', ?, 1, 1,"
+                    "  excel_template_path, is_default, created_at, updated_at)"
+                    " VALUES (?, ?, ?, 'excel', ?, 1,"
                     "         datetime('now'), datetime('now'))",
                     (f'系统默认{label}模板', target_type, code, url_path),
                 )
@@ -793,6 +789,73 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                 pass
 
 
+# ==================== 零库变更启停配置（SystemSetting） ====================
+
+DISABLED_PRINT_TEMPLATE_SETTING_KEY = 'disabled_print_template_ids'
+
+
+def get_disabled_print_template_ids():
+    """读取已停用的 ExcelPrintTemplate ID 集合（复用现有 SystemSetting，零 DDL）。"""
+    import json
+    try:
+        from models.core import SystemSetting
+        row = SystemSetting.query.filter_by(key=DISABLED_PRINT_TEMPLATE_SETTING_KEY).first()
+        if not row or not (row.value or '').strip():
+            return set()
+        data = json.loads(row.value)
+        if not isinstance(data, list):
+            return set()
+        result = set()
+        for item in data:
+            try:
+                tid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if tid > 0:
+                result.add(tid)
+        return result
+    except Exception:  # noqa: BLE001 - 无应用上下文或表缺失时视作全部启用
+        return set()
+
+
+def is_print_template_active(template_or_id, disabled_ids=None):
+    """判断打印模板是否处于启用状态。"""
+    tid = getattr(template_or_id, 'id', template_or_id)
+    if tid is None:
+        return True
+    try:
+        tid_int = int(tid)
+    except (TypeError, ValueError):
+        return True
+    disabled = get_disabled_print_template_ids() if disabled_ids is None else disabled_ids
+    return tid_int not in disabled
+
+
+def set_print_template_active(template_id, active):
+    """更新模板启停状态到 SystemSetting（不自动 commit，由调用方统一提交事务）。"""
+    import json
+    from db import db
+    from models.core import SystemSetting
+
+    tid = int(template_id)
+    disabled = get_disabled_print_template_ids()
+    if active:
+        disabled.discard(tid)
+    else:
+        disabled.add(tid)
+    payload = json.dumps(sorted(disabled), ensure_ascii=False)
+    row = SystemSetting.query.filter_by(key=DISABLED_PRINT_TEMPLATE_SETTING_KEY).first()
+    if row is None:
+        row = SystemSetting(
+            key=DISABLED_PRINT_TEMPLATE_SETTING_KEY,
+            value=payload,
+        )
+        db.session.add(row)
+    else:
+        row.value = payload
+    return bool(active)
+
+
 # ==================== 打印渲染 ====================
 
 def resolve_excel_template(target_type, target_code, template_id=None):
@@ -806,9 +869,9 @@ def resolve_excel_template(target_type, target_code, template_id=None):
         query = ExcelPrintTemplate.query.filter_by(
             target_type=target_type, target_code=target_code
         )
-        is_active_col = getattr(ExcelPrintTemplate, 'is_active', None)
-        if is_active_col is not None and hasattr(is_active_col, 'isnot') and hasattr(query, 'filter'):
-            query = query.filter(is_active_col.isnot(False))
+        disabled_ids = get_disabled_print_template_ids()
+        if disabled_ids and hasattr(query, 'filter') and hasattr(ExcelPrintTemplate, 'id'):
+            query = query.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
         if template_id:
             template = query.filter_by(id=template_id).first()
             if template:

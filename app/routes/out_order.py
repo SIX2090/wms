@@ -2616,9 +2616,14 @@ def register_out_order_routes(app):
                         id=template_id, target_type='document', target_code='sales_out', template_type='excel'
                     ).first()
                 else:
-                    sales_tpl = ExcelPrintTemplate.query.filter_by(
+                    from doc_print_excel import get_disabled_print_template_ids
+                    disabled_ids = get_disabled_print_template_ids()
+                    sales_q = ExcelPrintTemplate.query.filter_by(
                         target_type='document', target_code='sales_out', template_type='excel'
-                    ).filter(ExcelPrintTemplate.is_active.isnot(False)).order_by(
+                    )
+                    if disabled_ids:
+                        sales_q = sales_q.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
+                    sales_tpl = sales_q.order_by(
                         ExcelPrintTemplate.is_default.desc(), ExcelPrintTemplate.id.asc()
                     ).first()
             except Exception:
