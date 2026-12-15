@@ -1,0 +1,4 @@
+interface:
+  display_name: "库存核对"
+  short_description: "核查 WMS 库存、流水、库位与分仓差异，适用于盘点、调拨、期初或报表对账。"
+  default_prompt: "请用 $wms-inventory-check 按两个仓库核对一料多卡板的盘点差异和反提交。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "浏览器验收"
+  short_description: "在隔离环境实际操作 WMS 网页或手机网页，核对交互、请求、保存结果和异常恢复。"
+  default_prompt: "请用 $wms-browser-test 在隔离环境验证切仓后数据刷新与导出一致性。"
