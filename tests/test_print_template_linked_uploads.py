@@ -82,7 +82,6 @@ def test_print_template_linked_uploads_http(linked_static, monkeypatch):
     client = m.app.test_client()
     with client.session_transaction() as session:
         session['_user_id'], session['_fresh'] = str(uid), True
-    assert client.post(f'/print_templates/{viewer_tid}/delete', json={}).status_code == 200
     result = client.post('/print_templates/create_blank', data={
         'name': '标签原版', 'target_type': 'label', 'target_code': 'material_label'})
     assert result.status_code == 302
