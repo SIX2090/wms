@@ -182,9 +182,12 @@ def test_opening_maintenance_vs_query_under_price_off_and_on(policy_env):
         assert refreshed.price == pytest.approx(51.25)
         assert refreshed.amount == pytest.approx(512.50)
 
-    # finance 只读角色关价访问详情走只读页且不泄价，无权进新建页，明细 JSON 不含价格键
+    # finance 只读角色关价访问详情走只读页且不泄价，无权进新建页（页面守卫 302 离开或 403），明细 JSON 不含价格键
     fin_client = _client_for(ids['fin_id'])
-    assert fin_client.get('/opening_stock/add').status_code == 403
+    fin_add = fin_client.get('/opening_stock/add')
+    assert fin_add.status_code in (302, 403)
+    if fin_add.status_code == 302:
+        assert '/opening_stock/add' not in (fin_add.headers.get('Location') or '')
     fin_detail = fin_client.get(f"/opening_stock/{ids['os_doc_id']}")
     assert fin_detail.status_code == 200
     fin_html = fin_detail.get_data(as_text=True)
