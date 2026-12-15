@@ -9,7 +9,7 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && if [ "$BROWSER" = 1 ]; then apt-get install -y --no-install-recommends chromium fonts-noto-cjk; fi \
     && rm -rf /var/lib/apt/lists/*
 COPY source/app/requirements*.txt /opt/requirements/
-RUN pip install --no-cache-dir -r /opt/requirements/requirements-test.txt
+RUN pip install --no-cache-dir -r /opt/requirements/requirements-test.txt --timeout=120
 COPY source/tools/browser_checks/package*.json /opt/wms/tools/browser_checks/
 RUN if [ "$BROWSER" = 1 ]; then npm ci --prefix /opt/wms/tools/browser_checks --ignore-scripts --no-audit --no-fund; fi
 COPY source/ /opt/wms/

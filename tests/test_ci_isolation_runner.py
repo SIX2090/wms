@@ -230,3 +230,17 @@ def test_run_changed_tests_whitelist_and_empty_noop(tmp_path):
 
     with mock.patch.dict(os.environ, {'WMS_CHANGED_TEST_FILES': ''}, clear=False):
         assert changed['main']() == 0
+
+
+def test_ci_dependency_download_timeout():
+    # Only the dependency download gets a longer socket timeout. Do not export
+    # a global timeout into the test environment or ignore installation errors.
+    import shlex
+
+    image = (ROOT / 'scripts/ci-test.Dockerfile').read_text(encoding='utf-8')
+    installs = [shlex.split(line) for line in image.splitlines() if line.startswith('RUN pip install ')]
+    assert installs == [[
+        'RUN', 'pip', 'install', '--no-cache-dir', '-r',
+        '/opt/requirements/requirements-test.txt', '--timeout=120',
+    ]]
+    assert 'PIP_DEFAULT_TIMEOUT' not in image

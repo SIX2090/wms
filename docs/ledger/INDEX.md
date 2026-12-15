@@ -1302,6 +1302,7 @@
 | BUG-2026-12-15-035 | bugs | entries-2026-12.md |
 | BUG-2026-12-15-036 | bugs | entries-2026-12.md |
 | BUG-2026-12-15-037 | bugs | entries-2026-12.md |
+| BUG-2026-12-15-038 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
