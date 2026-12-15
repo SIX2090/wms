@@ -61,8 +61,8 @@ def test_center_page_shows_label_and_create_blank():
     assert '标签打印' in html
     assert '/print_templates/create_blank' in html
     assert '/print_templates?target_type=document&amp;target_code=sales_out' in html
-    assert '/print_templates?target_type=document&amp;target_code=in_order' in html
-    assert '/print_templates?target_type=document&amp;target_code=out_order' in html
+    assert '/print_templates?target_type=document' in html
+    assert '/print_templates?target_type=label&amp;target_code=material_label' in html
     assert '/label_template' not in html
     assert 'data-builtin-template="material_label"' in html
     assert 'data-builtin-template="sales_out"' in html

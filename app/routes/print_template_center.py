@@ -269,6 +269,14 @@ def _apply_template_name(app, req):
 
 
 def register_print_template_center_routes(app):
+    @app.before_request
+    def _block_anonymous_print_template_static():
+        from flask_login import current_user
+        if (request.path or '').replace('\\', '/').startswith('/static/uploads/print_templates/'):
+            if not getattr(current_user, 'is_authenticated', False):
+                return jsonify({'status': 'error', 'msg': '请先登录后再下载打印模板'}), 403
+        return None
+
     @app.route('/print_templates')
     @login_required
     def print_templates():

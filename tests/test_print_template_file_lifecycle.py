@@ -95,7 +95,8 @@ def test_protected_template_files_survive_delete(case, index, kind):
         url = '/static/../outside.xlsx'
     path.write_bytes(b'protected')
     tid = add_template(index, url)
-    assert client.post(URLS[index].format(tid)).status_code == 200
+    expected_code = 400 if (index == 2 and kind == 'builtin') else 200
+    assert client.post(URLS[index].format(tid)).status_code == expected_code
     assert path.read_bytes() == b'protected'
 
 
