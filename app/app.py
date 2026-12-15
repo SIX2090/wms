@@ -28579,10 +28579,16 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
 @app.route('/api/material/all', methods=['GET', 'POST'])
 @web_or_api_required
 def material_all_api():
+    from pydantic import ValidationError
+    from services.lookup_input import MaterialList
+    try:
+        params = MaterialList.model_validate(request.values.to_dict())
+    except ValidationError:
+        return api_json_error('物料查询参数无效', 400)
     # 2026-09-25：默认不给停用物料（物料档案停用后不再出现在新建单据的下拉里）。
     # 历史单据需要连停用物料一起显示时显式传 include_inactive=1。
     _sf = material_selectable_filter(
-        (request.values.get('include_inactive') or '').strip() in ('1', 'true', 'yes'))
+        (params.include_inactive or '').strip() in ('1', 'true', 'yes'))
     _q = Material.query
     if _sf is not None:
         _q = _q.filter(_sf)
@@ -28607,19 +28613,25 @@ MATERIAL_SEARCH_API_LIMIT = 100
 @app.route('/api/material/search', methods=['GET', 'POST'])
 @web_or_api_required
 def material_search_api():
+    from pydantic import ValidationError
+    from services.lookup_input import MaterialSearch
+    try:
+        params = MaterialSearch.model_validate(request.values.to_dict())
+    except ValidationError:
+        return api_json_error('物料查询参数无效', 400)
     # Native scanners use different query names across released APK builds.
     # Keep the canonical `kw`/`keyword` names and accept the common aliases.
     keyword = (
-        request.values.get('kw')
-        or request.values.get('keyword')
-        or request.values.get('q')
-        or request.values.get('code')
+        params.kw
+        or params.keyword
+        or params.q
+        or params.code
         or ''
     ).strip()
     query = Material.query
     # 2026-09-25：联想接口默认排除停用物料（同上，include_inactive=1 可取全量）
     _sf = material_selectable_filter(
-        (request.values.get('include_inactive') or '').strip() in ('1', 'true', 'yes'))
+        (params.include_inactive or '').strip() in ('1', 'true', 'yes'))
     if _sf is not None:
         query = query.filter(_sf)
     if keyword:
@@ -28654,9 +28666,9 @@ def material_search_api():
     total = query.order_by(None).count()
     materials = filtered.limit(MATERIAL_SEARCH_API_LIMIT).all()
     # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
-    _wh_obj, _wh_raw = None, (request.values.get('warehouse') or '').strip()
-    if _wh_raw or request.values.get('warehouse_id'):
-        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw, request.values.get('warehouse_id'))
+    _wh_obj, _wh_raw = None, (params.warehouse or '').strip()
+    if _wh_raw or params.warehouse_id:
+        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw, params.warehouse_id or None)
         if _wh_err: return api_json_error(_wh_err, 400)
     # BUG-2026-09-10-004（性能）：库存聚合与库位分布各预取一次——原实现每个物料
     # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
@@ -28684,7 +28696,7 @@ def material_search_api():
     rows = [api_material_payload(
         material, warehouse=_wh_obj, warehouse_stock_map=_warehouse_stock_map, locations_map=_locations_map,
     ) for material in materials]
-    if request.values.get('quantity_only') == '1':
+    if params.quantity_only == '1':
         for row in rows:
             row.pop('price', None)
     return jsonify({
@@ -28698,8 +28710,14 @@ def material_search_api():
 @app.route('/api/material/info', methods=['GET', 'POST'])
 @web_or_api_required
 def material_info_api():
-    code = material_scan_code(request.values.get('code'))
-    material_id = request.values.get('id', type=int)
+    from pydantic import ValidationError
+    from services.lookup_input import MaterialInfo
+    try:
+        params = MaterialInfo.model_validate(request.values.to_dict())
+    except ValidationError:
+        return api_json_error('物料查询参数无效', 400)
+    code = material_scan_code(params.code)
+    material_id = int(params.id) if params.id else None
 
     material = None
     if code:
@@ -28711,12 +28729,12 @@ def material_info_api():
         return api_error('物料不存在')
 
     # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
-    _wh_obj, _wh_raw = None, (request.values.get('warehouse') or '').strip()
+    _wh_obj, _wh_raw = None, (params.warehouse or '').strip()
     if _wh_raw:
         _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw)
         if _wh_err: return api_json_error(_wh_err, 400)
     data = api_material_payload(material, warehouse=_wh_obj)
-    check_id = request.values.get('check_id', type=int)
+    check_id = int(params.check_id) if params.check_id else None
     if check_id and _wh_obj is not None:
         actor = current_user if current_user.is_authenticated else get_bearer_user()
         if actor and actor.role in ('warehouse', 'admin'):
@@ -28730,26 +28748,6 @@ def material_info_api():
         'success': True,
         'data': data
     })
-
-@app.route('/debug/in_order/<order_no>')
-@login_required
-def debug_in_order(order_no):
-    """Disabled production debug endpoint."""
-    abort(404)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 def calculate_bom_cost_value(bom, refresh_unit_cost=True, *, preserve_recorded_costs=False):
     from services.stock_unit_guard import require_stock_unit

@@ -531,6 +531,12 @@ def _build_in_order_excel(order, show_price=None):
 
 # no-test:reason=路由注册辅助函数，能力由 in_order_* 各路由测试覆盖
 def register_in_order_routes(app):
+    @app.route('/debug/in_order/<order_no>')
+    @login_required
+    def debug_in_order(order_no):
+        """Disabled production debug endpoint."""
+        abort(404)
+
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/api/purchase_in_order/selectable')
     @require_role('warehouse', 'purchase')
@@ -4564,12 +4570,14 @@ def register_in_order_routes(app):
     @login_required
     def batch_print_in_order():
         from app import api_error
-        payload = request.get_json(silent=True) or {}
-        ids = payload.get('ids') or request.form.getlist('ids')
-        if not isinstance(ids, list) or any(not str(i).isascii() or not str(i).isdigit()
-                                            or len(str(i)) > 18 for i in ids):
+        from pydantic import ValidationError
+        from services.lookup_input import InboundSelection
+        payload = request.get_json(silent=True) if request.is_json else {'ids': request.form.getlist('ids')}
+        try:
+            selection = InboundSelection.model_validate(payload)
+        except ValidationError:
             return api_error('入库单编号无效，请重新选择')
-        ids = list(dict.fromkeys(int(i) for i in ids))
+        ids = list(dict.fromkeys(int(i) for i in selection.ids))
         # BUG-2026-09-23-004（A-4/A-5）：本接口此前对「空选」「未找到」返回裸 jsonify
         # （HTTP 200），而同族的 batch_complete / batch_delete 走 api_error（HTTP 400）。
         # 同一类前置校验出现两种契约：前端 batchInOrderAction 恰好只看 body 不看状态码，
@@ -4609,9 +4617,14 @@ def register_in_order_routes(app):
         from openpyxl import Workbook
         from flask import send_file
         from app import api_error
-        payload = request.get_json(silent=True) or {}
-        ids = payload.get('ids') or request.form.getlist('ids')
-        ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
+        from pydantic import ValidationError
+        from services.lookup_input import InboundSelection
+        payload = request.get_json(silent=True) if request.is_json else {'ids': request.form.getlist('ids')}
+        try:
+            selection = InboundSelection.model_validate(payload)
+        except ValidationError:
+            return api_error('入库单编号无效，请重新选择')
+        ids = [int(i) for i in selection.ids]
         # BUG-2026-09-23-004（A-4/A-5）：同 batch_print，统一走 api_error（400）契约。
         if not ids:
             return api_error('请选择要导出的入库单')

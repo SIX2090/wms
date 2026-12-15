@@ -240,6 +240,19 @@ def require_synthetic_memory_database():
     os.environ['WMS_SKIP_STARTUP_BACKUP'] = '1'
 
 
+def load_synthetic_test_app():
+    """Recheck targets at the actual import boundary of the standalone state machines."""
+    from pathlib import Path
+    require_synthetic_memory_database()
+    require_isolated_test_runtime()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+    os.environ.setdefault('WMS_SKIP_DB_UPGRADE', '1')
+    import app as wms
+    if not wms.app.testing or wms.app.config.get('SQLALCHEMY_DATABASE_URI') != 'sqlite:///:memory:':
+        raise SystemExit('安全阻断：状态机验证要求独立内存库')
+    return wms
+
+
 def _require_isolated_test_runtime():
     """Accept only a parent-issued, OS-bound capability in the synthetic LPAC job.
 

@@ -2,20 +2,16 @@
 """Verify inventory checks create reversible adjustment drafts."""
 from __future__ import annotations
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, load_synthetic_test_app
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, load_synthetic_test_app
 require_synthetic_memory_database()
 
-import os, sys
 from datetime import date
-from pathlib import Path
 from werkzeug.security import generate_password_hash
-ROOT = Path(__file__).resolve().parents[1]
 
 def main() -> None:
-    sys.path.insert(0, str(ROOT / "app")); os.environ.setdefault("FLASK_ENV", "testing"); os.environ.setdefault("WMS_SKIP_DB_UPGRADE", "1")
-    import app as wms
+    wms = load_synthetic_test_app()
     wms.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
     with wms.app.app_context():
         wms.db.create_all()
