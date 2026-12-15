@@ -881,6 +881,9 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     overrides = {}
     if target_code == 'opening_stock':
         overrides['total_amount'] = sum(line.amount or 0 for line in order.lines)
+    if target_code == 'adjustment':
+        kind = getattr(order, 'adjustment_type', None)
+        overrides['adjustment_type'] = {'surplus': '盘盈', 'loss': '盘亏'}.get(kind, kind)
     if target_code in ('transfer', 'check', 'requisition', 'adjustment'):
         from app import _print_status_label
         status = getattr(order, 'status', None)

@@ -217,10 +217,8 @@ def _sales_delivery_quantity(order):
     from decimal import Decimal
     from utils import format_quantity
 
-    if order.business_type != '销售出库':
-        return ''
     totals = defaultdict(Decimal)
-    for line in order.items:
+    for line in getattr(order, 'items', None) or []:
         unit = getattr(getattr(getattr(line, 'material', None), 'unit', None), 'name', '') or '未设单位'
         totals[unit] += Decimal(str(line.quantity or 0))
     return ' / '.join(f'{format_quantity(total)} {unit}' for unit, total in totals.items()) or '0'
@@ -287,7 +285,7 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_column)
     ws['A1'] = _out_order_title(getattr(order, 'business_type', None))
-    if business_type == '销售出库' and getattr(order, 'order_no', None):
+    if getattr(order, 'order_no', None):
         ws['A1'] = f"{ws['A1'].value}    单号 {order.order_no}"
         ws.print_title_rows = '1:3'
     ws['A1'].font = title_font
@@ -391,6 +389,13 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
         row += 1
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=signature_column - 1)
         ws.cell(row=row, column=1, value='发货人：                  签收日期：       年    月    日').font = body_font
+
+    else:
+        warehouse_text = getattr(order, 'warehouse', None) or '未登记'
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_column)
+        summary = ws.cell(row=row, column=1, value=f'仓库：{warehouse_text}    数量合计：{_sales_delivery_quantity(order)}')
+        summary.alignment, summary.font = Alignment(horizontal='left', wrap_text=True), header_font
+        row += 1
 
     # 签名栏从单价列起，向右留出签字空间。
     ws.merge_cells(start_row=row, start_column=signature_column, end_row=row, end_column=last_column)

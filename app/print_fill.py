@@ -302,7 +302,7 @@ class _Filler:
                 'unit': next((item.resolve(key) for key in units
                               if key in item.fields and item.resolve(key)), None),
                 'quantity': _num(item.resolve('quantity')),
-            } for item in self.items)
+            } for item in self.items if item.resolve('quantity') not in (None, ''))
         if token == 'total_amount':
             return _fmt(_resolve_path(self.order, ['total_amount']))
         if token in ('print_date', 'today'):
