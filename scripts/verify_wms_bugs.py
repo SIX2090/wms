@@ -353,12 +353,13 @@ def main() -> int:
         "开发配置 SQL_ECHO 默认应关闭，仅由环境变量启用",
     ))
 
+    legacy_migrate_py = read_text("app/legacy_migrate.py")
     checks.append((
         "CONF-004",
         "journal_mode=WAL" in app_py
         and "busy_timeout" in app_py
         and "foreign_keys=ON" in app_py
-        and "BEGIN EXCLUSIVE" in app_py,
+        and "BEGIN EXCLUSIVE" in (app_py + "\n" + legacy_migrate_py),
         "SQLite 应启用 WAL、busy_timeout、外键约束并串行执行启动迁移",
     ))
 
@@ -371,7 +372,7 @@ def main() -> int:
         "采购订单状态必须按已完成入库数量计算，不能把草稿占用量当作已收货量",
     ))
 
-    migration_body = function_body(app_py, "auto_migrate_database")
+    migration_body = function_body(legacy_migrate_py, "auto_migrate_database")
     checks.append((
         "BUG-NEW-016",
         "BEGIN EXCLUSIVE" in migration_body

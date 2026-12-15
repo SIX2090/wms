@@ -16,6 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_TREE = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+LEGACY_MIGRATE_TREE = ast.parse((ROOT / 'app/legacy_migrate.py').read_text(encoding='utf-8-sig'))
 HELPERS = [
     'auto_migrate_database', 'backfill_empty_warehouse_documents',
     'ensure_print_job_columns', 'ensure_excel_print_template_table', 'ensure_department_table',
@@ -41,9 +42,10 @@ def _helpers(tmp_path, uri):
                  'app': app, '_env_flag': lambda *args: False,
                  'startup_db_upgrade_disabled': lambda: False}
     wanted = set(HELPERS) | {'_resolve_sqlite_db_path'}
-    for node in APP_TREE.body:
-        if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), '<isolated-migrations>', 'exec'), namespace)
+    for tree in (APP_TREE, LEGACY_MIGRATE_TREE):
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted:
+                exec(compile(ast.Module(body=[node], type_ignores=[]), '<isolated-migrations>', 'exec'), namespace)
     return namespace, sentinel
 
 

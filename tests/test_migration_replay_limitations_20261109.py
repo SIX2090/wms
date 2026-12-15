@@ -49,7 +49,7 @@ class ReplayLimitations(unittest.TestCase):
         self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='idx_after_backfill'").fetchone())
 
     def test_create_table_as_select_replay_loses_rows(self):
-        source = (Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8-sig')
+        source = (Path(__file__).resolve().parents[1] / 'app/legacy_migrate.py').read_text(encoding='utf-8-sig')
         self.assertIn('CREATE TABLE opening_stock_backup_mw001 AS SELECT', source)
         db = self.db
         db.executescript('CREATE TABLE material(id INTEGER PRIMARY KEY,status TEXT);'

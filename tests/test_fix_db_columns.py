@@ -309,6 +309,8 @@ def test_p15_ddl_matches_app_py_antidrift():
     root = os.path.dirname(os.path.dirname(__file__))
     with open(os.path.join(root, 'app', 'app.py'), encoding='utf-8') as f:
         app_src = f.read()
+    with open(os.path.join(root, 'app', 'legacy_migrate.py'), encoding='utf-8') as f:
+        app_src += '\n' + f.read()
     with open(os.path.join(root, 'app', 'fix_db_columns.py'), encoding='utf-8') as f:
         fix_src = f.read()
 
@@ -375,6 +377,8 @@ def test_p17_ddl_matches_app_py_antidrift():
     root = os.path.dirname(os.path.dirname(__file__))
     with open(os.path.join(root, 'app', 'app.py'), encoding='utf-8') as f:
         app_src = f.read()
+    with open(os.path.join(root, 'app', 'legacy_migrate.py'), encoding='utf-8') as f:
+        app_src += '\n' + f.read()
     with open(os.path.join(root, 'app', 'fix_db_columns.py'), encoding='utf-8') as f:
         fix_src = f.read()
 

@@ -256,9 +256,12 @@ def _static_checks(app_source: Path, route_source: Path) -> dict:
 
     anchors = [node.lineno for node in ast.parse(app_text).body
                if isinstance(node, ast.FunctionDef) and node.name == 'backfill_stock_txn_warehouse_id']
+    truth_doc = _source_text(ROOT / 'INVENTORY_TRUTH.md')
     results['inventory_truth_matches_current_source_anchor'] = (
-        len(anchors) == 1 and f'`app/app.py:{anchors[0]}`' in
-        _source_text(ROOT / 'INVENTORY_TRUTH.md'))
+        len(anchors) == 1 and (
+            '`app/app.py::backfill_stock_txn_warehouse_id`' in truth_doc
+            or f'`app/app.py:{anchors[0]}`' in truth_doc
+        ))
     results['send_image_keeps_loopback_whitelist'] = any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
         and n.func.id == '_wechat_share_helper_url_allowed'

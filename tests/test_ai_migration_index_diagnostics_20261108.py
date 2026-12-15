@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'app' / 'app.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'app' / 'legacy_migrate.py'
 FIRST = {'idx_ai_tool_call_denied', 'idx_ai_tool_call_user_source'}
 SECOND = {'idx_ai_acceptance_snapshot_created', 'idx_ai_evidence_package_dates',
           'idx_ai_evidence_package_decision'}
