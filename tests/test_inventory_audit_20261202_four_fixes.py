@@ -205,7 +205,7 @@ def test_a_diff_01_adjustment_and_check_readonly_export_toolbar(isolated_env, ro
 
 @pytest.mark.parametrize("role", ("finance", "viewer", "production", "user"))
 def test_a_diff_01_sibling_after_sale_and_sales_order_export_visible(isolated_env, role):
-    """全仓同类排查：/after_sale_out 与 /sales 只读角色也可见导出按钮，不可见写按钮。"""
+    """只读入口按各自导出的后台权限显示，禁止显示写按钮。"""
     client = isolated_env["client_for"](role)
 
     aso = BeautifulSoup(client.get("/after_sale_out?embedded=1").get_data(as_text=True), "html.parser")
@@ -213,7 +213,12 @@ def test_a_diff_01_sibling_after_sale_and_sales_order_export_visible(isolated_en
     assert aso.select_one('.wms-entry-toolbar a[href="/after_sale_out/add"]') is None
 
     so = BeautifulSoup(client.get("/sales?embedded=1").get_data(as_text=True), "html.parser")
-    assert so.select_one('.wms-entry-toolbar a[href^="/sales/export?"]') is not None
+    export_link = so.select_one('.wms-entry-toolbar a[href^="/sales/export?"]')
+    if role in ('finance', 'viewer'):
+        assert export_link is not None
+    else:
+        assert export_link is None
+        assert client.get('/sales/export', headers=XHR).status_code == 403
     assert so.select_one('.wms-entry-toolbar a[href="/sales/add"]') is None
 
 

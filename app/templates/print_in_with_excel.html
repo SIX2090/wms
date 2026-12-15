@@ -102,8 +102,8 @@
                     <th>规格</th>
                     <th>单位</th>
                     <th>数量</th>
-                    {% if price_dimension_enabled %}<th>单价</th><th>金额</th>
-                    {% else %}<th>工程名称</th><th>备注</th>{% endif %}
+                    <th>{{ '单价' if price_dimension_enabled else '工程名称' }}</th>
+                    <th>{{ '金额' if price_dimension_enabled else '备注' }}</th>
                     <th>合同编号</th>
                 </tr>
             </thead>

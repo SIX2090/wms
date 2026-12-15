@@ -1,4 +1,22 @@
 /* WMS 单据导出/分享文本构造与最近访问记录模块（从 app.js 拆分） */
+function printStockDocumentList(module) {
+    var listPrint = new URL(module.printListUrl, window.location.origin);
+    listPrint.searchParams.set('document_type', module.key);
+    var filterId = module.key === 'in_order' ? 'inOrderFilterWarehouseId' : 'outOrderFilterWarehouseId';
+    var warehouse = document.getElementById(filterId);
+    if (warehouse) {
+        var applied = new URLSearchParams(window.location.search).get('warehouse_id');
+        if (!warehouse.value || (applied && warehouse.value !== applied) ||
+            (!applied && !warehouse.selectedOptions[0].defaultSelected)) {
+            showToast('请先选择仓库并查询，再打印清单。', 'warning');
+            warehouse.focus();
+            return;
+        }
+        listPrint.searchParams.set('warehouse_id', warehouse.value);
+    }
+    window.open(buildReportPrintUrl(listPrint.pathname + listPrint.search), '_blank');
+}
+
 function exportCurrent(module) {
     var id = getCurrentRecordId();
     if (id && module.detailExportUrl) {

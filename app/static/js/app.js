@@ -1919,21 +1919,7 @@ function printCurrent(module) {
     if (module.printListUrl && !/\/add\/?$/.test(window.location.pathname)) {
         // BUG-2026-10-20-003：显式区分列表清单与已发生统计，不丢当前筛选。
         if (module.key === 'in_order' || module.key === 'out_order') {
-            var listPrint = new URL(module.printListUrl, window.location.origin);
-            listPrint.searchParams.set('document_type', module.key);
-            var filterId = module.key === 'in_order' ? 'inOrderFilterWarehouseId' : 'outOrderFilterWarehouseId';
-            var warehouse = document.getElementById(filterId);
-            if (warehouse) {
-                var applied = new URLSearchParams(window.location.search).get('warehouse_id');
-                if (!warehouse.value || (applied && warehouse.value !== applied) ||
-                    (!applied && !warehouse.selectedOptions[0].defaultSelected)) {
-                    showToast('请先选择仓库并查询，再打印清单。', 'warning');
-                    warehouse.focus();
-                    return;
-                }
-                listPrint.searchParams.set('warehouse_id', warehouse.value);
-            }
-            window.open(buildReportPrintUrl(listPrint.pathname + listPrint.search), '_blank');
+            printStockDocumentList(module);
             return;
         }
         window.open(buildReportPrintUrl(module.printListUrl), '_blank');

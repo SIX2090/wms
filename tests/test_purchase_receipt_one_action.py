@@ -60,7 +60,8 @@ def test_other_receipts_post_both_save_actions(kind):
     'complete_network', 'double_click', 'invalid', 'partial',
     'existing_contract', 'lookup_unavailable', 'unbound_resolution', 'manual_contract',
 ])
-def test_submit_form_one_action(scenario):
+@pytest.mark.parametrize('continuous', [False, True])
+def test_submit_form_one_action(scenario, continuous):
     source = page_source(SOURCE)
     submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\ndocument.addEventListener('click'", 1)[0]
     from tests.test_document_validation_feedback import function
@@ -68,6 +69,7 @@ def test_submit_form_one_action(scenario):
     harness = r'''
 const assert = require('assert');
 const scenario = SCENARIO;
+const continuous = CONTINUOUS;
 const fields = {};
 for (const [name,value] of Object.entries({date:'2026-10-20',supplier_id:'1',warehouse_id:'2',
   business_type:'采购入库',order_id:'',order_no:'IN-TEST',purpose:'',remark:''})) fields[name]={value};
@@ -130,7 +132,7 @@ function confirm(){return true;}
 function clearDraft(){}
 SUBMIT
 async function main(){
- const pending=submitForm(false,true);
+ const pending=submitForm(continuous,true);
  if(scenario==='double_click'){
    submitForm(false,true);
    assert.equal(calls.length,1,'duplicate click must not save twice');
@@ -170,7 +172,7 @@ async function main(){
    assert.equal(calls.length,2);
    assert.equal(calls[1].url,'/in_order/7/complete');
    assert.equal(fields.order_id.value,7);
-   if(['success','double_click','existing_contract','unbound_resolution','manual_contract'].includes(scenario))assert.equal(window.location.href,'/in_order/add');
+   if(['success','double_click','existing_contract','unbound_resolution','manual_contract'].includes(scenario))assert.equal(window.location.href,continuous?'/in_order/add':'/in_order/7');
    else {
      assert.equal(window.location.href,'original','keep the completion problem visible');
      assert.equal(issues.length,1);assert.equal(issues[0].url,'/in_order/7');
@@ -181,7 +183,7 @@ async function main(){
  if(scenario==='save_error'||scenario==='save_network')assert.equal(inOrderSubmitting,false);
 }
 main().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
-'''.replace('SCENARIO', json.dumps(scenario)).replace('SUBMIT', 'window.WMS=WMS;window.showToast=showToast;\n' + (ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8') + '\n' + submit)
+'''.replace('CONTINUOUS', json.dumps(continuous)).replace('SCENARIO', json.dumps(scenario)).replace('SUBMIT', 'window.WMS=WMS;window.showToast=showToast;\n' + (ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8') + '\n' + submit)
     result = subprocess.run([node_binary(), '-e', harness], capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
 

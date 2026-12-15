@@ -102,7 +102,8 @@ const invoke=()=>p.kind==='shared'?ctx.submitForm(true):ctx.submitForm(false,tru
  if(p.scenario==='network')pending[1].reject(Error('网络中断'));else pending[1].resolve(response(p.scenario));
  await first;await settle();timers.splice(0).forEach(t=>t.fn());
  if(p.scenario==='success'){
-  assert.equal(root.children.length,0);assert(ctx.location.href.includes(p.kind==='shared'?'/requisition/add':`/${p.kind}_order/add`));
+  assert.equal(root.children.length,0);if(p.kind==='in')assert.equal(ctx.location.href,'/in_order/7');
+  else assert(ctx.location.href.includes(p.kind==='shared'?'/requisition/add':`/${p.kind}_order/add`));
   invoke();assert.equal(calls.length,2,'successful navigation stays locked');return;
  }
  if(p.scenario==='confirm' && p.kind==='shared'){

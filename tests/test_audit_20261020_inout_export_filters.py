@@ -226,6 +226,8 @@ def test_actual_toolbar_print_passes_filters_to_backend(exports, path, key, expe
     query = '?warehouse_id=1&status=completed&search=轴承&contract_no=C1&project_name=工程一&supplier_name=鑫达&date_start=2026-10-01&sort=total_amount&order=asc&page=99&embedded=1'
     script = 'const window={location:{origin:"http://localhost",pathname:' + json.dumps(path) + ',search:' + json.dumps(query) + '},open(url){process.stdout.write(JSON.stringify(url))}};function getCurrentRecordId(){return null;}\n'
     script += 'const document={getElementById(id){return {value:"1",selectedOptions:[{defaultSelected:true}]};}};\n'
+    actions = (Path(__file__).resolve().parents[1] / 'app/static/js/document-share-and-visits.js').read_text(encoding='utf-8')
+    script += _js_function(actions, 'printStockDocumentList') + '\n'
     script += mapping + _js_function(source, 'buildReportPrintUrl') + '\n' + _js_function(source, 'printCurrent')
     script += '\nprintCurrent({key:' + json.dumps(key) + ',printListUrl:"/report/inout/print"});'
     result = subprocess.run([node, '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)
