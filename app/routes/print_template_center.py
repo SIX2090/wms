@@ -280,17 +280,18 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates')
     @login_required
     def print_templates():
-        from doc_print_excel import is_builtin_template_record
+        from doc_print_excel import get_disabled_print_template_ids, is_builtin_template_record
         model = _model()
         target_type = (request.args.get('target_type') or '').strip()
         target_code = (request.args.get('target_code') or '').strip()
         show_inactive = (request.args.get('show_inactive') or '').strip() == '1'
+        disabled_ids = get_disabled_print_template_ids()
         visible_types = {key: label for key, label in TARGET_TYPES.items() if key != 'list'}
         if target_type == 'list':
             target_type = ''
         query = model.query.filter(model.target_type != 'list')
-        if not show_inactive:
-            query = query.filter(model.is_active.isnot(False))
+        if not show_inactive and disabled_ids:
+            query = query.filter(~model.id.in_(disabled_ids))
         if target_type in visible_types:
             query = query.filter_by(target_type=target_type)
         if target_code:
@@ -301,6 +302,7 @@ def register_print_template_center_routes(app):
             'print_template_center.html', templates=templates,
             target_types=visible_types, selected_type=target_type,
             selected_code=target_code, show_inactive=show_inactive,
+            disabled_ids=disabled_ids,
             is_builtin_template=is_builtin_template_record,
             show_sales_out_builtin=target_type in ('', 'document') and target_code in ('', 'sales_out') and not has_sales_out_db,
             show_purchase_request_builtin=target_type in ('', 'document') and target_code in ('', 'purchase_request'),
@@ -447,8 +449,10 @@ def register_print_template_center_routes(app):
             target_type=template.target_type, target_code=template.target_code, is_default=True
         ).first()
         old_default_id = old_default.id if old_default else None
+        from doc_print_excel import set_print_template_active
         model.query.filter_by(target_type=template.target_type, target_code=template.target_code, is_default=True).update({'is_default': False})
         template.is_default = True
+        set_print_template_active(template.id, True)
         db.session.commit()
         log_operation('设置默认打印模板', f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
         log_audit('set_default_print_template', 'print_template', template.id,
@@ -499,18 +503,20 @@ def register_print_template_center_routes(app):
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
-        old_active = bool(getattr(template, 'is_active', True))
-        template.is_active = (not old_active) if parsed.is_active is None else bool(parsed.is_active)
-        if not template.is_active and template.is_default:
+        from doc_print_excel import is_print_template_active, set_print_template_active
+        old_active = is_print_template_active(template.id)
+        new_active = (not old_active) if parsed.is_active is None else bool(parsed.is_active)
+        set_print_template_active(template.id, new_active)
+        if not new_active and template.is_default:
             template.is_default = False
         db.session.commit()
-        action = '启用打印模板' if template.is_active else '停用打印模板'
+        action = '启用打印模板' if new_active else '停用打印模板'
         log_operation(action, f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
         log_audit('toggle_print_template_active', 'print_template', template.id,
                   target_name=template.name,
                   old_data={'is_active': old_active},
-                  new_data={'is_active': template.is_active})
-        return jsonify({'status': 'success', 'is_active': template.is_active})
+                  new_data={'is_active': new_active})
+        return jsonify({'status': 'success', 'is_active': new_active})
 
     @app.route('/print_templates/<int:template_id>/delete', methods=['POST'])
     @login_required
@@ -532,8 +538,10 @@ def register_print_template_center_routes(app):
             'target_type': template.target_type, 'target_code': template.target_code,
             'is_default': bool(template.is_default),
         }
+        from doc_print_excel import set_print_template_active
         try:
             db.session.delete(template)
+            set_print_template_active(template_id, True)
             db.session.commit()
         except Exception:
             db.session.rollback()

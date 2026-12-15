@@ -76,7 +76,7 @@
   {% endif %}
   {% for template in templates %}
   {% set is_builtin = is_builtin_template(template) if is_builtin_template is defined else false %}
-  {% set is_active = template.is_active is not sameas false %}
+  {% set is_active = template.id not in (disabled_ids or []) %}
   <tr id="template-{{ template.id }}" data-template-id="{{ template.id }}" data-created="{{ template.created_at.isoformat() if template.created_at else '' }}"{% if not is_active %} class="table-secondary text-muted"{% endif %}><td>{{ template.name }}{% if is_builtin %} <span class="badge text-bg-light border">内置</span>{% endif %}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if not is_active %}<span class="badge text-bg-secondary">已停用</span>{% elif print_label and template.id == print_label.id %}<span class="badge text-bg-primary">打印默认</span>{% elif template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td>
     <td class="text-end"><div class="d-flex flex-wrap justify-content-end gap-1">
       <a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>

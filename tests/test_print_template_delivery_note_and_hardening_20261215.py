@@ -311,7 +311,7 @@ def test_ensure_sales_out_builtin_templates_sql(tmp_path):
     cur.execute(
         "CREATE TABLE excel_print_template ("
         " id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, target_type TEXT, target_code TEXT,"
-        " template_type TEXT, excel_template_path TEXT, is_default INTEGER, is_active INTEGER,"
+        " template_type TEXT, excel_template_path TEXT, is_default INTEGER,"
         " created_at TEXT, updated_at TEXT)"
     )
     assert ensure_sales_out_builtin_templates_sql(cur, str(tmp_path)) is True
@@ -364,3 +364,136 @@ def test_fill_delivery_note_excel():
     ws = load_workbook(filled).active
     assert ws['C8'].value == '配电箱-1'
     assert ws['H14'].value in (None, '')
+
+
+def test_get_disabled_print_template_ids():
+    """A9 + 零 DDL 生产兼容：验证 ExcelPrintTemplate 无物理 is_active 列且 get_disabled_print_template_ids 可读。"""
+    from models.print import ExcelPrintTemplate
+    from doc_print_excel import get_disabled_print_template_ids
+    import app as wms_app
+
+    col_names = set(ExcelPrintTemplate.__table__.columns.keys())
+    assert 'is_active' not in col_names
+    with wms_app.app.app_context():
+        assert isinstance(get_disabled_print_template_ids(), set)
+
+
+def test_is_print_template_active():
+    """A9：验证 is_print_template_active 依据停用 ID 集合判断启停。"""
+    from doc_print_excel import is_print_template_active
+
+    assert is_print_template_active(101, disabled_ids={101}) is False
+    assert is_print_template_active(102, disabled_ids={101}) is True
+    assert is_print_template_active(SimpleNamespace(id=101), disabled_ids={101}) is False
+
+
+def test_set_print_template_active():
+    """A9：验证 set_print_template_active 写入 SystemSetting 并可往返启停。"""
+    from doc_print_excel import (
+        get_disabled_print_template_ids,
+        is_print_template_active,
+        set_print_template_active,
+    )
+    import app as wms_app
+
+    with wms_app.app.app_context():
+        orig_ids = get_disabled_print_template_ids()
+        try:
+            assert set_print_template_active(99991, False) is False
+            wms_app.db.session.commit()
+            assert 99991 in get_disabled_print_template_ids()
+            assert is_print_template_active(99991) is False
+            assert is_print_template_active(99992) is True
+
+            assert set_print_template_active(99991, True) is True
+            wms_app.db.session.commit()
+            assert 99991 not in get_disabled_print_template_ids()
+            assert is_print_template_active(99991) is True
+        finally:
+            if 99991 not in orig_ids:
+                set_print_template_active(99991, True)
+                wms_app.db.session.commit()
+
+
+def test_sales_out_print_options_defaults_to_builtin_without_db_rows():
+    """生产 controlled_server 跳过建行时，销售出库打印选项默认预选送货单（6行短版）且可切换 25 行版。"""
+    import app as wms_app
+    from models.print import ExcelPrintTemplate
+
+    with wms_app.app.app_context():
+        admin = wms_app.User.query.filter_by(role='admin').first()
+        if not admin:
+            admin = wms_app.User(username='test_zero_ddl_admin', password_hash='x', role='admin')
+            wms_app.db.session.add(admin)
+            wms_app.db.session.flush()
+        mat = wms_app.Material.query.first()
+        if not mat:
+            unit = wms_app.Unit.query.first()
+            if not unit:
+                unit = wms_app.Unit(code='TAI-ZDDL', name='台')
+                wms_app.db.session.add(unit)
+                wms_app.db.session.flush()
+            mat = wms_app.Material(code='M-ZDDL-01', name='低压配电柜', spec='GGD-600', unit_id=unit.id)
+            wms_app.db.session.add(mat)
+            wms_app.db.session.flush()
+        wh = wms_app.Warehouse.query.first()
+        if not wh:
+            wh = wms_app.Warehouse(name='成品仓ZDDL', code='WH-ZDDL')
+            wms_app.db.session.add(wh)
+            wms_app.db.session.flush()
+        order = wms_app.OutOrder(
+            order_no='SO-ZDDL-001',
+            business_type='销售出库',
+            customer='惠州电控客户',
+            contract_no='HT-ZDDL-888',
+            project_name='一期配电工程',
+            warehouse=wh.name,
+            operator_id=admin.id,
+            status='pending',
+        )
+        wms_app.db.session.add(order)
+        wms_app.db.session.flush()
+        wms_app.db.session.add(wms_app.OutOrderItem(
+            out_order_id=order.id, material_id=mat.id, quantity=2, price=0, amount=0,
+        ))
+        # 临时移除库内 sales_out 记录，模拟生产只读启动跳过 ensure_builtin_excel_doc_templates 的场景
+        saved_rows = ExcelPrintTemplate.query.filter_by(target_code='sales_out').all()
+        backup_specs = [
+            (r.name, r.target_type, r.target_code, r.template_type, r.excel_template_path, r.is_default)
+            for r in saved_rows
+        ]
+        for r in saved_rows:
+            wms_app.db.session.delete(r)
+        wms_app.db.session.commit()
+        order_id = order.id
+        admin_id = admin.id
+
+    try:
+        client = wms_app.app.test_client()
+        with client.session_transaction() as sess:
+            sess['_user_id'] = str(admin_id)
+            sess['_fresh'] = True
+
+        resp = client.get(f'/out_order/{order_id}/print_options')
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert 'value="builtin:sales_out_6" selected' in html
+        assert 'builtin:sales_out_25' in html
+
+        prev6 = client.get(f'/out_order/{order_id}/print_preview?template_id=builtin:sales_out_6')
+        assert prev6.status_code == 200
+        assert 'HT-ZDDL-888' in prev6.get_data(as_text=True)
+
+        prev25 = client.get(f'/out_order/{order_id}/print_preview?template_id=builtin:sales_out_25')
+        assert prev25.status_code == 200
+        assert 'HT-ZDDL-888' in prev25.get_data(as_text=True)
+    finally:
+        with wms_app.app.app_context():
+            for name, tt, tc, tp, ep, is_def in backup_specs:
+                wms_app.db.session.add(ExcelPrintTemplate(
+                    name=name, target_type=tt, target_code=tc,
+                    template_type=tp, excel_template_path=ep, is_default=is_def,
+                ))
+            wms_app.OutOrderItem.query.filter_by(out_order_id=order_id).delete()
+            wms_app.OutOrder.query.filter_by(id=order_id).delete()
+            wms_app.db.session.commit()

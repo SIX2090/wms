@@ -17,9 +17,10 @@ from __future__ import annotations
 import io
 
 from flask import abort, request, send_file
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from routes.batch_import import IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES
+from services.price_visibility import PricePurpose, can_expose_price
 from utils import require_role
 
 
@@ -175,7 +176,11 @@ def register_export_routes(app):
         )
         from db import db
         from utils import _sanitize_excel_cell
-        show_price = price_dimension_enabled()
+        show_price = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
         wb = Workbook()
         ws = wb.active
         ws.title = '入库单'
@@ -273,7 +278,11 @@ def register_export_routes(app):
             price_dimension_enabled,
         )
         from utils import _sanitize_excel_cell
-        show_price = price_dimension_enabled()
+        show_price = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
         wb = Workbook()
         ws = wb.active
         ws.title = '采购申请单'
@@ -360,7 +369,11 @@ def register_export_routes(app):
         from models import DocumentPushLine
         from services.sales_returns import original_return_boxes
         from services.document_contracts import line_terms
-        show_price = price_dimension_enabled()
+        show_price = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
         ws.title = '售后明细'
         ws.append(['单据编号', '日期', '客户', '联系人', '电话', '原因', '物料编码', '物料名称', '规格', '单位', '数量',
                    *(['单价', '金额'] if show_price else []), '状态', '备注', '单据类型', '原退箱号', '实际补发箱号', '合同编号', '工程名称'])

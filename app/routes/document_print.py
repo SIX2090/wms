@@ -33,8 +33,9 @@ def _base_context(code,oid):
 
 def _print_context(code,oid):
     import app as w
-    from doc_print_excel import DOC_EXCEL_PRINT_TYPES
+    from doc_print_excel import DOC_EXCEL_PRINT_TYPES, get_disabled_print_template_ids
     from print_fill import template_file_abspath
+    disabled_ids = get_disabled_print_template_ids()
     _,model,_=_DOCUMENTS[code];order=w.db.session.get(getattr(w,model),oid)
     if order is None or (code == 'adjustment' and order.status == 'deleted'):
         from flask import abort
@@ -48,9 +49,12 @@ def _print_context(code,oid):
                               'adjustment_no','req_no','bom_no','doc_no','issue_no','receive_no') if getattr(order,n,None)),str(oid)))
     if is_sales_out:
         result['settings_url'] = url_for('print_templates', target_type='document', target_code='sales_out')
-        records = w.ExcelPrintTemplate.query.filter_by(
+        sales_query = w.ExcelPrintTemplate.query.filter_by(
             target_type='document', target_code='sales_out', template_type='excel'
-        ).filter(w.ExcelPrintTemplate.is_active.isnot(False)).order_by(
+        )
+        if disabled_ids:
+            sales_query = sales_query.filter(~w.ExcelPrintTemplate.id.in_(disabled_ids))
+        records = sales_query.order_by(
             w.ExcelPrintTemplate.is_default.desc(), w.ExcelPrintTemplate.id.asc()
         ).all()
         if records:
@@ -83,7 +87,9 @@ def _print_context(code,oid):
             result['templates'].append(dict(id=record.id,name=record.name,is_default=bool(record.is_default),
                                             available=bool(path and Path(path).is_file())))
     else:
-        query=w.ExcelPrintTemplate.query.filter_by(target_type='document',target_code=code,template_type='excel').filter(w.ExcelPrintTemplate.is_active.isnot(False))
+        query=w.ExcelPrintTemplate.query.filter_by(target_type='document',target_code=code,template_type='excel')
+        if disabled_ids:
+            query = query.filter(~w.ExcelPrintTemplate.id.in_(disabled_ids))
         records=query.order_by(w.ExcelPrintTemplate.is_default.desc(),w.ExcelPrintTemplate.updated_at.desc()).all()
         for record in records:
             path=template_file_abspath(record.excel_template_path,w.app.static_folder)
@@ -126,6 +132,11 @@ def _print_context(code,oid):
     else:
         default_tpl = next((t for t in result['templates'] if t['is_default'] and t['available']), None)
         result['template_name'] = default_tpl['name'] if default_tpl else '默认版式'
+        if is_sales_out and default_tpl:
+            result['selected_id'] = str(default_tpl['id'])
+            result['download_url'] = url_for(
+                f'document_{code}_print_file', id=oid, template_id=str(default_tpl['id'])
+            )
     return result
 
 

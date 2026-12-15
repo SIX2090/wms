@@ -5,6 +5,12 @@ from flask import abort, g
 from flask_login import current_user, login_required
 
 from services.document_stock_audit import stage_order_audit
+from services.price_visibility import (
+    PricePurpose,
+    can_expose_price,
+    can_maintain_opening_price,
+    filter_price_keys,
+)
 from services.web_document_idempotency import stage_document_response, web_document_idempotent
 from utils import is_read_only_role, require_role
 
@@ -217,6 +223,7 @@ def register_opening_stock_routes(app):
             joinedload,
             location_management_enabled,
             normalize_stock_quantity,
+            price_dimension_enabled,
             render_template,
             round_to_2_decimals,
         )
@@ -228,7 +235,11 @@ def register_opening_stock_routes(app):
         if not doc:
             abort(404)
 
-        if current_user.role not in ('admin', 'warehouse'):
+        if not can_expose_price(
+            PricePurpose.OPENING_MAINTENANCE,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        ):
             return render_template('opening_stock_read.html', doc=doc, lines=doc.lines)
 
         # 明细回填：字段名与前端 rows / collectItems() 保持一致，
@@ -279,7 +290,7 @@ def register_opening_stock_routes(app):
         与列表页同一模板，只是不绑定任何单据；/add 结尾会被前端
         isFormPage() 识别为录入态。
         """
-        if current_user.role not in ('admin', 'warehouse'):
+        if not can_maintain_opening_price(getattr(current_user, 'role', None)):
             abort(403)
         from app import (
             date,
@@ -321,26 +332,32 @@ def register_opening_stock_routes(app):
         if not opening:
             return jsonify({'status': 'error', 'msg': '期初库存记录不存在'}), 404
         material = opening.material
+        expose_prices = can_expose_price(
+            PricePurpose.DOCUMENT_QUERY,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+        record = filter_price_keys({
+            'id': opening.id,
+            'doc_id': opening.doc_id,
+            'material_id': opening.material_id,
+            'warehouse_id': opening.warehouse_id,
+            'warehouse_name': opening.warehouse.name if opening.warehouse else '',
+            'location': getattr(opening, 'location', '') or '',
+            'date': opening.date.isoformat() if opening.date else '',
+            'material_code': material.code if material else '',
+            'material_name': material.name if material else '',
+            'spec': material.spec if material else '',
+            'unit': material.unit.name if material and material.unit else '',
+            'quantity': opening.quantity or 0,
+            # 明细查询遵循统一价格策略（DOCUMENT_QUERY）。管理员、仓管计价使用独立的单据编辑页。
+            'price': opening.price or 0,
+            'amount': opening.amount or 0,
+            'remark': opening.remark or '',
+        }, expose=expose_prices)
         return jsonify({
             'status': 'success',
-            'record': {
-                'id': opening.id,
-                'doc_id': opening.doc_id,
-                'material_id': opening.material_id,
-                'warehouse_id': opening.warehouse_id,
-                'warehouse_name': opening.warehouse.name if opening.warehouse else '',
-                'location': getattr(opening, 'location', '') or '',
-                'date': opening.date.isoformat() if opening.date else '',
-                'material_code': material.code if material else '',
-                'material_name': material.name if material else '',
-                'spec': material.spec if material else '',
-                'unit': material.unit.name if material and material.unit else '',
-                'quantity': opening.quantity or 0,
-                # 明细查询遵循价格开关。管理员、仓管计价使用独立的单据编辑页。
-                **({'price': opening.price or 0, 'amount': opening.amount or 0}
-                   if price_dimension_enabled() else {}),
-                'remark': opening.remark or '',
-            }
+            'record': record,
         })
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
