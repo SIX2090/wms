@@ -79,7 +79,8 @@ def register_after_sale_out_routes(app):
         else:
             return api_error('无效的来源单据类型')
         pagination = query.paginate(page=page, per_page=20, error_out=False)
-        labels = {'draft':'草稿', 'confirmed':'已确认', 'pending':'草稿', 'completed':'已完成'}
+        labels = {'draft':'草稿', 'confirmed':'已确认', 'closed':'已结案',
+                  'cancelled':'已取消', 'pending':'草稿', 'completed':'已完成'}
         return jsonify(status='success', items=[{
             'id':row.id, 'order_no':row.order_no,
             'customer':(row.customer.name if row.customer else '') if kind == 'sales' else (row.customer or ''),

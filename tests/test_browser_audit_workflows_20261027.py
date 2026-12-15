@@ -156,3 +156,20 @@ def test_after_sale_source_options_searches_and_paginates(bom_case):
     data = response.get_json()
     assert data['total'] == 23 and data['total_pages'] == 2 and data['page'] == 2
     assert len(data['items']) == 3
+
+
+def test_after_sale_source_options_translate_closed_and_cancelled(bom_case):
+    from app import db, SalesOrder, Customer
+    client, _ = bom_case
+    customer = Customer(code='LABEL-CUSTOMER', name='状态客户')
+    db.session.add(customer)
+    db.session.flush()
+    labels = {'draft': '草稿', 'confirmed': '已确认', 'closed': '已结案', 'cancelled': '已取消'}
+    for key in labels:
+        db.session.add(SalesOrder(order_no='LABEL-' + key, status=key, customer_id=customer.id))
+    db.session.commit()
+    response = client.get('/after_sale_out/source_options?type=sales&search=LABEL-')
+    assert response.status_code == 200
+    assert {item['order_no']: item['status'] for item in response.get_json()['items']} == {
+        'LABEL-' + key: label for key, label in labels.items()
+    }
