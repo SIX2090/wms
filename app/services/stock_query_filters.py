@@ -101,6 +101,3 @@ def build_stock_material_query(filters, warehouse_stock_map, *, models, alert_st
         )
     sort_col = getattr(Material, filters['sort'], Material.code)
     return query.order_by(sort_col.asc() if filters['order'] == 'asc' else sort_col.desc())
-
-
-# no-test:reason=路由注册辅助函数，能力由 stock_query_* 各路由测试覆盖

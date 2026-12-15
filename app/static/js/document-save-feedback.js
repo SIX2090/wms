@@ -83,6 +83,10 @@ function showDocumentSaveUncertain(root, data) {
                     ? (isReceipt ? '已入库。' : '已完成。')
                     : (isReceipt ? '单据已保留，尚未入库。' : '单据已保留，尚未出库。');
                 hint.textContent = order.order_no + ' ' + status;
+                var saved = order.saved_result;
+                if (isReceipt && saved && saved.auto_requisition_id && saved.auto_requisition_no) {
+                    hint.textContent += ' 首次办理关联领料单 ' + saved.auto_requisition_no + '。';
+                }
                 button.replaceWith(documentNoticeLink(root + '/' + order.id, '查看 ' + order.order_no));
             }).catch(function() {
                 hint.textContent = '暂时无法核对，请恢复网络后再试。';

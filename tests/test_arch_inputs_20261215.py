@@ -43,6 +43,30 @@ class InputContracts(unittest.TestCase):
             with flask.test_request_context(method='POST', data={'ids': ['12', '3']}):
                 self.assertEqual(ns[name](), [12, 3])
 
+    def test_register_stock_query_routes(self):
+        from flask_login import LoginManager, login_required
+        node = _route('app/routes/stock_query.py', 'register_stock_query_routes')
+        ns = dict(login_required=login_required)
+        exec(compile(ast.Module([node], []), 'stock-query', 'exec'), ns)
+        app = Flask(__name__)
+        LoginManager(app).user_loader(lambda uid: None)
+        ns[node.name](app)
+        urls = {r.endpoint: r.rule for r in app.url_map.iter_rules()}
+        self.assertEqual(urls['stock_query'], '/stock_query')
+        self.assertEqual(urls['stock_query_print_not_implemented'], '/stock_query/print')
+        self.assertEqual(app.test_client().get('/stock_query').status_code, 401)
+
+    def test_register_in_order_routes(self):
+        registration = _route('app/routes/in_order.py', 'register_in_order_routes')
+        views = {n.name: list(map(ast.unparse, n.decorator_list)) for n in registration.body
+                 if isinstance(n, ast.FunctionDef)}
+        for name, path in [('add_in_order', '/in_order/add'), ('complete_in_order', '/in_order/<int:id>/complete'),
+                           ('batch_print_in_order', '/in_order/batch_print'),
+                           ('batch_export_in_order', '/in_order/batch_export')]:
+            self.assertEqual(views[name][:3], [f"app.route('{path}', methods=['POST'])",
+                                                "require_role('warehouse')", 'login_required'])
+        self.assertIn('web_document_idempotent', views['add_in_order'])
+
     def test_debug_in_order(self):
         node = _route('app/routes/in_order.py', 'debug_in_order')
         self.assertEqual([ast.unparse(d) for d in node.decorator_list],

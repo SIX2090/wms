@@ -1,5 +1,6 @@
 """Run the actual inbound transaction tail with synthetic boundaries and no WMS import."""
 import ast
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
@@ -43,9 +44,11 @@ class CompletionBoundary(unittest.TestCase):
         events = []
         def hit(label):
             events.append(label)
-            if failure == label:
+            if failure == label or (failure == 'warning' and label == 'config'):
                 raise RuntimeError('synthetic')
         app = Flask(__name__)
+        logger = (patch.object(app.logger, 'warning', side_effect=lambda *a: hit('warning'))
+                  if failure == 'warning' else nullcontext())
         session = Mock()
         session.commit.side_effect = lambda: hit('commit')
         session.rollback.side_effect = lambda: hit('rollback')
@@ -60,7 +63,8 @@ class CompletionBoundary(unittest.TestCase):
                   stage_stock_document_snapshot=lambda *a, **kw: hit('audit'),
                   g=g, json=json, jsonify=jsonify, api_error=lambda msg: (jsonify(msg=msg), 400))
         _compile_tail(ns, batch)
-        with app.test_request_context(), patch.dict(sys.modules, app=w):
+        stderr = patch.object(sys, 'stderr', None) if failure == 'warning' else nullcontext()
+        with app.test_request_context(), patch.dict(sys.modules, app=w), logger, stderr:
             if save:
                 receipt = Obj(response_json='')
                 g.web_document_receipt = (receipt, 'key')
@@ -81,7 +85,7 @@ class CompletionBoundary(unittest.TestCase):
 
     def test_notify_completed_in_order(self):
         for batch in (True, False):
-            for failure in ('config', 'thread', None):
+            for failure in ('config', 'thread', 'warning', None):
                 with self.subTest(batch=batch, failure=failure):
                     result, events = self.exercise(batch, failure)
                     self.assertIn(failure or 'thread', events)

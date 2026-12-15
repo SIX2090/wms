@@ -529,7 +529,6 @@ def _build_in_order_excel(order, show_price=None):
     return output
 
 
-# no-test:reason=路由注册辅助函数，能力由 in_order_* 各路由测试覆盖
 def _notify_completed_in_order(order_id, order_no):
     # The business transaction is final. Keep configuration reads off its session.
     from flask import current_app
@@ -543,8 +542,19 @@ def _notify_completed_in_order(order_id, order_no):
             if config:
                 _async_wechat_share_on_complete(app_ref, config.id, order_id, order_no)
     except Exception as exc:
-        app_ref.logger.warning('入库已完成，即时分享未启动 order_id=%s error=%s',
-                               order_id, type(exc).__name__)
+        try:
+            app_ref.logger.warning('入库已完成，即时分享未启动 order_id=%s error=%s',
+                                   order_id, type(exc).__name__)
+        except Exception:
+            # A broken diagnostic handler cannot change a committed receipt.
+            import sys
+            try:
+                sys.stderr.write(f'WMS notification and logger failed: order_id={order_id}\n')
+            except Exception:
+                # Service processes may have no stderr. Never retry a completed document.
+                return False
+        return False
+    return True
 
 
 def register_in_order_routes(app):
