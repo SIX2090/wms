@@ -128,7 +128,8 @@ class TestOpeningStockDocList:
 
     # ---- T1 列表页只列单据 ----
 
-    def test_t1_list_page_renders_documents(self):
+    def test_t1_list_page_renders_documents(self, monkeypatch):
+        monkeypatch.setattr("app.price_dimension_enabled", lambda: True)
         d1, d2 = self._seed_two_docs()
         no1, no2 = self._doc_no(d1), self._doc_no(d2)
         resp = self.client.get("/opening_stock")
@@ -185,13 +186,23 @@ class TestOpeningStockDocList:
 
     # ---- T6 行数与合计金额正确 ----
 
-    def test_t6_line_count_and_total_amount(self):
+    def test_t6_line_count_and_total_amount(self, monkeypatch):
+        monkeypatch.setattr("app.price_dimension_enabled", lambda: True)
         d1, _ = self._seed_two_docs()
         no1 = self._doc_no(d1)
         resp = self.client.get("/opening_stock")
         html = resp.get_data(as_text=True)
         # d1：1 行，合计 100*5 = 500.00
         assert "500.00" in html, f"单据 {no1} 合计金额应显示 500.00"
+
+    def test_quantity_only_list_has_no_amount(self, monkeypatch):
+        monkeypatch.setattr("app.price_dimension_enabled", lambda: False)
+        d1, _ = self._seed_two_docs()
+        response = self.client.get("/opening_stock")
+        assert response.status_code == 200
+        html = response.get_data(as_text=True)
+        assert self._doc_no(d1) in html and "明细行数" in html
+        assert "合计金额" not in html and "500.00" not in html
 
     # ---- T7 前端静态断言 ----
 

@@ -204,7 +204,7 @@ const result = h.drive([{material_id:1,warehouse_id:7,material_code:'M001',
     quantity:2,price:87.65,remark:'memo'}], '2026-12-15', 'TEST', false);
 process.stdout.write(result.csv);
 ''')
-        header, line = list(csv.reader(output.lstrip('\\ufeff').splitlines()))
+        header, line = list(csv.reader(output.lstrip('\ufeff').splitlines()))
         assert len(header) == len(line) == 9
         assert line[5:] == ['2', '', 'memo', '2026-12-15']
         assert '87.65' not in output

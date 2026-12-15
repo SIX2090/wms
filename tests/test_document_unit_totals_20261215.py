@@ -25,3 +25,4 @@ class DocumentQuantityTotals(unittest.TestCase):
             self.assertEqual(total(lines + [row(4, '')]), '3 套 / 4 未设单位 / 3.5 米')
             self.assertEqual(total(lines, '指定报表合计'), '指定报表合计')
             self.assertEqual(total([]), 0)
+            self.assertEqual(f"合计：{total([])}", "合计：0")

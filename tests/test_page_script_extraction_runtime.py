@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ATTACK = '</script><img src=x onerror="globalThis.injected=1">中文&\'"'
 
 
-def render_scripts(page, edit=False, location=False, value=ATTACK):
+def render_scripts(page, edit=False, location=False, value=ATTACK, priced=False):
     source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf-8')
     if page == 'opening_stock':
         source = source.split('{% block extra_js %}', 1)[1].split('{% endblock %}', 1)[0]
@@ -26,7 +26,7 @@ def render_scripts(page, edit=False, location=False, value=ATTACK):
                           material_code='M001', material_name=value, spec='', unit='pc',
                           quantity=3, price=2, remark=value, location='A01',
                           saved_quantity=3, saved_price=2, saved_amount=6)
-    context = dict(config={'STATIC_VERSION': 'test-v1'}, csrf_token=lambda: 'token',
+    context = dict(price_dimension_enabled=priced, config={'STATIC_VERSION': 'test-v1'}, csrf_token=lambda: 'token',
                    url_for=lambda _endpoint, filename: '/static/' + filename,
                    prefix=value if page == 'print_template_editor' else 'in_order', template_id=42,
                    template_label=value, template_name=value, is_default=False,
@@ -72,6 +72,7 @@ for(const filename of p.files)vm.runInContext(fs.readFileSync(filename,'utf8'),c
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  if(p.page==='opening_stock'){
+   assert.strictEqual(window.openingShowPrices,p.priced);
   document.getElementById('headerWarehouse').value='2';document.getElementById('headerDocDate').value='2026-10-22';
   events.DOMContentLoaded();
   assert.equal(vm.runInContext('DRAFT_SCOPE',ctx),p.edit?'9':'new');
@@ -108,8 +109,9 @@ const flush=()=>new Promise(r=>setImmediate(r));
 
 @pytest.mark.parametrize('edit', [False, True])
 @pytest.mark.parametrize('location', [False, True])
-def test_opening_real_script_bootstrap(edit, location):
-    run_page('opening_stock', edit=edit, location=location)
+@pytest.mark.parametrize('priced', [False, True])
+def test_opening_real_script_bootstrap(edit, location, priced):
+    run_page('opening_stock', edit=edit, location=location, priced=priced)
 
 
 @pytest.mark.parametrize('value', ['in_order', ATTACK])
@@ -117,8 +119,8 @@ def test_print_editor_real_load_edit_save_and_print(value):
     run_page('print_template_editor', value=value)
 
 
-def run_page(page, edit=False, location=False, value=ATTACK):
-    html = render_scripts(page, edit=edit, location=location, value=value)
+def run_page(page, edit=False, location=False, value=ATTACK, priced=False):
+    html = render_scripts(page, edit=edit, location=location, value=value, priced=priced)
     scripts = re.findall(r'<script\b([^>]*)>([\s\S]*?)</script>', html)
     inline = [body for attrs, body in scripts if not re.search(r'\bsrc=', attrs)]
     page_files = []
@@ -137,6 +139,6 @@ def run_page(page, edit=False, location=False, value=ATTACK):
     assert config_index < file_index, 'Server data must exist before business script executes'
     assert all('function ' not in body for body in inline), 'Inline scripts may only inject configuration'
     assert value not in ''.join(inline) if '<' in value else True
-    node_run(dict(page=page, edit=edit, location=location, value=value, inline=inline,
+    node_run(dict(page=page, edit=edit, location=location, value=value, priced=priced, inline=inline,
                   files=page_files,
                   money=str(ROOT / 'app/static/js/money.js')), page)

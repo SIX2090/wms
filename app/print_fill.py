@@ -293,6 +293,8 @@ class _Filler:
         if token == 'total_quantity':
             if self.total_quantity is not None:
                 return self.total_quantity
+            if not self.items:
+                return 0
             # 仅使用模板已获准的快照字段。报表显式传入的合计仍优先。
             from doc_print_excel import _report_print_quantity
             units = ('unit.name', 'unit_name', 'unit', 'material.unit.name')
