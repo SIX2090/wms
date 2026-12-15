@@ -1281,26 +1281,12 @@
 .cb-detail-hidden {
     display: none !important;
 }
-@media screen and (min-width: 769px) and (max-width: 1440px) {
-    .material-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .material-category-panel { display: flex; align-items: center; }
-    .material-category-header { flex: none; gap: 12px; border: 0; }
-    .material-category-panel .material-category-tree {
-        display: flex; flex-wrap: wrap; padding: 4px; max-height: 80px;
-    }
-    .material-list-panel #materialTable tbody td:is([data-column-key="code"], [data-column-key="name"], [data-column-key="brand"],
-        [data-column-key="spec"], [data-column-key="storage_location"]) {
-        max-width: 110px;
-        white-space: normal;
-        overflow-wrap: anywhere;
-    }
-    #materialTable .material-actions-cell { padding-inline: 4px; }
-}
 @media (max-width: 768px) {
-    .material-layout {
+    /* 桌面标签页的内容宽度会扣除导航栏，缩窗时仍保留左侧分类树。 */
+    body:not(.embedded-page) .material-layout {
         grid-template-columns: minmax(0, 1fr);
     }
-    .material-category-tree {
+    body:not(.embedded-page) .material-category-tree {
         max-height: 260px;
     }
     .material-header-actions > .dropdown,

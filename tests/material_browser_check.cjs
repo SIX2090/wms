@@ -211,6 +211,15 @@ async function exercise(browser,fixture,migrated){
  check(state.units.filter(r=>r.code==='CI-UNIT').length===1,'Duplicate unit rows');record.state=state;
  if(migrated)check(state.materials.filter(r=>r.code==='CI-KEYBOARD'&&r.unit_id===2).length===1,'Ordinary keyboard save did not persist the selected unit');
  if(migrated){
+  record.stage='material-desktop-resize';
+  await page.goto(fixture.origin+'/material?embedded=1');
+  for(const width of [1647,1360,1116,710,1647]){
+   await page.setViewportSize({width,height:810});
+   const tree=await page.locator('.material-category-panel').boundingBox();
+   const list=await page.locator('.material-list-panel').boundingBox();
+   check(tree&&list&&tree.width===240&&tree.x+tree.width<=list.x&&tree.y===list.y,
+         'Material category tree moved above the list at embedded width '+width);
+  }
   record.h5=[];record.stage='h5-native-navigation';
   for(const width of [320,375,414]){
    await page.setViewportSize({width,height:820});
@@ -255,6 +264,9 @@ async function exercise(browser,fixture,migrated){
    await page.locator('.h5-function-card').filter({hasText:'物料档案'}).click();
    await page.waitForURL(url=>url.pathname==='/material'&&url.searchParams.get('mobile')==='1');
    check(await page.getByRole('navigation',{name:'手机端主导航',exact:true}).isVisible(),'H5 chrome was lost on material navigation');
+   const tree=await page.locator('.material-category-panel').boundingBox();
+   const list=await page.locator('.material-list-panel').boundingBox();
+   check(tree&&list&&tree.y+tree.height<=list.y,'H5 material categories should stay above the list');
    record.h5.push({width,layout,navigation:true});
    console.log(JSON.stringify({h5_width:width,navigation:true,no_horizontal_overflow:true,account_matches:true}));
   }
