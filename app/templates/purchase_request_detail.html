@@ -167,6 +167,13 @@
                 </div>
                 {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                 <div class="d-flex align-items-center gap-2 flex-wrap">
+                    {% set push = namespace(available=false) %}
+                    {% for item in valid_items %}
+                        {% if item_execution.get(item.id, {}).get('remaining_to_order', item.quantity or 0) > 0 %}
+                            {% set push.available = true %}
+                        {% endif %}
+                    {% endfor %}
+                    {% if push.available %}
                     {% if fallback_suppliers %}
                     <select id="fallbackSupplier" class="form-select form-select-sm w-auto" aria-label="未指定供应商的明细使用">
                         <option value="">缺少供应商的明细请选择供应商</option>
@@ -189,6 +196,9 @@
                             </li>
                         </ul>
                     </div>
+                    {% else %}
+                    <span class="text-muted small">无可下推数量</span>
+                    {% endif %}
                 </div>
                 {% endif %}
             </div>
