@@ -63,3 +63,14 @@ def test_resolve_uses_app_config_when_uri_none():
         assert p == "/cfg/instance/cfg_inventory.db"
     finally:
         flask_app.config["SQLALCHEMY_DATABASE_URI"] = old
+
+
+def test_migration_resolves_the_current_target_on_each_call(monkeypatch):
+    import app as wms
+
+    calls = []
+    for name in ('first', 'second'):
+        with monkeypatch.context() as patch:
+            patch.setattr(wms, '_resolve_sqlite_db_path', lambda label=name: calls.append(label))
+            wms.auto_migrate_database()
+    assert calls == ['first', 'second']

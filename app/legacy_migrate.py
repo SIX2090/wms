@@ -12,21 +12,14 @@ import sqlite3
 
 def auto_migrate_database():
     """自动迁移数据库，添加缺失的字段"""
-    # 运行期惰性绑定 app 模块依赖，避免模块导入期循环导入；
-    # 若合成测试在自定义 globals() 命名空间中直接 exec 本函数，则复用既有符号。
-    _g = globals()
-    if '_resolve_sqlite_db_path' not in _g:
-        import app as _app_mod
-        for _dep_name in (
-            'app',
-            '_resolve_sqlite_db_path',
-            '_create_opening_stock_doc_table',
-            '_backfill_opening_stock_docs',
-            '_opening_stock_legacy_unique_index',
-            '_opening_stock_rebuild_table',
-            '_location_inventory_rebuild_table',
-        ):
-            _g[_dep_name] = getattr(_app_mod, _dep_name)
+    # 每次读取当前入口的依赖，避免缓存前一次调用的库路径解析器。
+    # 直接启动时入口为 __main__，不得重新导入 app 执行第二次初始化。
+    deps = globals()
+    if '_resolve_sqlite_db_path' not in deps:
+        import sys
+        entry = sys.modules.get('app') or sys.modules['__main__']
+        deps = vars(entry)
+    _resolve_sqlite_db_path = deps['_resolve_sqlite_db_path']
     conn = None
     try:
         # 优先使用 Flask config 中的数据库路径，避免与 SQLAlchemy 实际使用的数据库不一致
@@ -35,6 +28,13 @@ def auto_migrate_database():
             return
         if not os.path.exists(db_path):
             return
+
+        app = deps['app']
+        _create_opening_stock_doc_table = deps['_create_opening_stock_doc_table']
+        _backfill_opening_stock_docs = deps['_backfill_opening_stock_docs']
+        _opening_stock_legacy_unique_index = deps['_opening_stock_legacy_unique_index']
+        _opening_stock_rebuild_table = deps['_opening_stock_rebuild_table']
+        _location_inventory_rebuild_table = deps['_location_inventory_rebuild_table']
 
         import sqlite3
         conn = sqlite3.connect(db_path, timeout=60)
