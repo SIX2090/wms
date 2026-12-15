@@ -60,10 +60,13 @@ def test_center_page_shows_label_and_create_blank():
     html = resp.get_data(as_text=True)
     assert '标签打印' in html
     assert '/print_templates/create_blank' in html
-    assert '/in_order_print_template' in html
-    assert '/out_order_print_template' in html
+    assert '/print_templates?target_type=document&amp;target_code=sales_out' in html
+    assert '/print_templates?target_type=document&amp;target_code=in_order' in html
+    assert '/print_templates?target_type=document&amp;target_code=out_order' in html
     assert '/label_template' not in html
     assert 'data-builtin-template="material_label"' in html
+    assert 'data-builtin-template="sales_out"' in html
+    assert 'data-builtin-template="sales_out_25"' in html
     assert 'report_inventory' in html  # 报表编码联动选项
 
 

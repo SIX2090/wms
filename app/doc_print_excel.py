@@ -153,7 +153,7 @@ DOC_EXCEL_PRINT_TYPES = {
                     ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
                     ('数量', 'quantity', 8), ('已回厂', 'returned_quantity', 8),
                     ('损耗', 'loss', 8)],
-        'totals': ('quantity', 'amount'),
+        'totals': ('quantity',),
     },
     'subcontract_issue': {
         'label': '委外发料单',
@@ -176,7 +176,7 @@ DOC_EXCEL_PRINT_TYPES = {
                     ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
                     ('数量', 'quantity', 8), ('报废', 'scrap_quantity', 8),
                     ('单位加工费', 'price', 14), ('加工费金额', 'amount', 14), ('备注', 'remark', 12)],
-        'totals': ('quantity',),
+        'totals': ('quantity', 'amount'),
     },
     'after_sale_out': {
         'label': '售后出库单',
@@ -189,6 +189,17 @@ DOC_EXCEL_PRINT_TYPES = {
                     ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
                     ('单价', 'price', 10), ('金额', 'amount', 10),
                     ('合同编号', 'contract_no', 12), ('备注', 'remark', 12)],
+        'totals': ('quantity', 'amount'),
+    },
+    'sales_out': {
+        'label': '销售送货单',
+        'header': [('客户名称', 'customer'), ('NO', 'contract_no'), ('工程名称', 'project_name'),
+                   ('单据编号', 'order_no'), ('日期', 'date_cn'), ('仓库', 'warehouse'),
+                   ('操作人', 'operator.username')],
+        'columns': [('序号', 'seq', 6), ('箱体编号', 'box_no', 16),
+                    ('设备名称', 'material.name', 22), ('型号规格', 'material.spec', 18),
+                    ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
+                    ('单价', 'price', 10), ('金额', 'amount', 12), ('备注', 'remark', 16)],
         'totals': ('quantity', 'amount'),
     },
 }
@@ -514,6 +525,12 @@ def generate_purchase_request_template():
 
 def generate_builtin_template(target_code):
     """按注册表生成内置默认 .xlsx 模板字节流；未注册的 target_code 返回 None。"""
+    if target_code == 'sales_out':
+        from services.delivery_note_print import generate_delivery_note_template
+        return generate_delivery_note_template(rows_per_page=6)
+    if target_code == 'sales_out_25':
+        from services.delivery_note_print import generate_delivery_note_template
+        return generate_delivery_note_template(rows_per_page=25)
     if target_code == 'purchase_request':
         wb = generate_purchase_request_template()
     elif target_code in DOC_EXCEL_PRINT_TYPES:
@@ -606,6 +623,47 @@ def _default_db_path():
         return None
 
 
+def is_builtin_template_record(template) -> bool:
+    """判断模板记录是否为系统内置出厂基准模板（内置模板不可物理删除，仅可停用/另存为）。"""
+    path = (getattr(template, 'excel_template_path', None) or '').replace('\\', '/')
+    return os.path.basename(path).startswith('builtin_')
+
+
+def ensure_sales_out_builtin_templates_sql(cur, static_folder):
+    """幂等确保两套送货单内置模板（6行短版 + A4整页25行）存在。"""
+    from services.delivery_note_print import DELIVERY_NOTE_BUILTIN_SPECS, generate_delivery_note_template
+    from print_fill import atomic_write_bytes
+    abs_dir = os.path.join(static_folder, 'uploads', 'print_templates')
+    os.makedirs(abs_dir, exist_ok=True)
+    changed = False
+    existing_rows = cur.execute(
+        "SELECT id, name, excel_template_path, is_default FROM excel_print_template"
+        " WHERE target_type='document' AND target_code='sales_out' ORDER BY id"
+    ).fetchall()
+    existing_paths = {(r['excel_template_path'] or '').strip() for r in existing_rows}
+    has_default = any(r['is_default'] for r in existing_rows)
+    for spec in DELIVERY_NOTE_BUILTIN_SPECS:
+        fname = spec['filename']
+        url_path = f'/static/uploads/print_templates/{fname}'
+        fpath = os.path.join(abs_dir, fname)
+        if not os.path.exists(fpath):
+            atomic_write_bytes(fpath, generate_delivery_note_template(rows_per_page=spec['rows_per_page']).read())
+        if url_path not in existing_paths:
+            is_def = 1 if (spec['is_default'] and not has_default) else 0
+            cur.execute(
+                "INSERT INTO excel_print_template"
+                " (name, target_type, target_code, template_type,"
+                "  excel_template_path, is_default, is_active, created_at, updated_at)"
+                " VALUES (?, 'document', 'sales_out', 'excel', ?, ?, 1,"
+                "         datetime('now'), datetime('now'))",
+                (spec['name'], url_path, is_def),
+            )
+            if is_def:
+                has_default = True
+            changed = True
+    return changed
+
+
 def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
     """为所有已注册的单据/列表/报表补齐内置默认 Excel 模板（幂等）。
 
@@ -650,11 +708,17 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
         ).fetchone()
         if tbl is None:
             return
+        cols = {row[1] for row in cur.execute('PRAGMA table_info(excel_print_template)').fetchall()}
+        if 'is_active' not in cols:
+            cur.execute('ALTER TABLE excel_print_template ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1')
+            conn.commit()
 
         from print_fill import template_file_abspath
 
-        changed = False
+        changed = ensure_sales_out_builtin_templates_sql(cur, static_folder)
         for code, target_type, label in registry:
+            if code == 'sales_out':
+                continue
             path = _builtin_template_abspath(static_folder, code)
             if not path:
                 continue
@@ -668,8 +732,8 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
                 cur.execute(
                     "INSERT INTO excel_print_template"
                     " (name, target_type, target_code, template_type,"
-                    "  excel_template_path, is_default, created_at, updated_at)"
-                    " VALUES (?, ?, ?, 'excel', ?, 1,"
+                    "  excel_template_path, is_default, is_active, created_at, updated_at)"
+                    " VALUES (?, ?, ?, 'excel', ?, 1, 1,"
                     "         datetime('now'), datetime('now'))",
                     (f'系统默认{label}模板', target_type, code, url_path),
                 )
@@ -740,7 +804,11 @@ def resolve_excel_template(target_type, target_code, template_id=None):
     try:
         from app import ExcelPrintTemplate
         query = ExcelPrintTemplate.query.filter_by(
-            target_type=target_type, target_code=target_code)
+            target_type=target_type, target_code=target_code
+        )
+        is_active_col = getattr(ExcelPrintTemplate, 'is_active', None)
+        if is_active_col is not None and hasattr(is_active_col, 'isnot') and hasattr(query, 'filter'):
+            query = query.filter(is_active_col.isnot(False))
         if template_id:
             template = query.filter_by(id=template_id).first()
             if template:
@@ -1312,12 +1380,20 @@ def _is_card_label_sheet(ws):
     return False
 
 
-def _fill_card_label_sheet(ws, order, item, date_str, qr_base_url=None):
+def _fill_card_label_sheet(ws, order, item, date_str, qr_base_url=None, show_price=True):
     """按单条物料填充多行标签卡片工作表（支持合并单元格与二维码/条码图）。"""
     from print_fill import (
         _Filler, _embed_placeholder_image, _fmt, _match_image_cell,
         _resolve_path, _PLACEHOLDER_RE, _is_supported_placeholder, PrintFieldError,
     )
+    if not show_price and item is not None:
+        if isinstance(item, dict):
+            item = {**item, 'price': '', 'amount': ''}
+        else:
+            attrs = dict(getattr(item, '__dict__', {}))
+            attrs['price'] = ''
+            attrs['amount'] = ''
+            item = SimpleNamespace(**attrs)
     filler = _Filler(order, [item] if item is not None else [], date_str)
     projected_item = filler.items[0] if filler.items else None
     for row in ws.iter_rows():
@@ -1359,7 +1435,8 @@ def _fill_card_label_sheet(ws, order, item, date_str, qr_base_url=None):
 
 
 def render_label_excel_print(target_code, rows, template_id=None,
-                             static_folder=None, date_str=None, qr_base_url=None):
+                             static_folder=None, date_str=None, qr_base_url=None,
+                             show_price=None):
     """按注册表填充标签 Excel 模板。
 
     - 多行卡片模板（如内置 90×50mm 物料二维码标签）：每物料一张独立工作表，
@@ -1370,6 +1447,12 @@ def render_label_excel_print(target_code, rows, template_id=None,
     spec = LABEL_EXCEL_PRINT_TYPES.get(target_code)
     if spec is None:
         return None
+    if show_price is None:
+        try:
+            from app import price_dimension_enabled
+            show_price = bool(price_dimension_enabled())
+        except Exception:
+            show_price = False
     from datetime import datetime
     from openpyxl import load_workbook
     from print_fill import _Filler  # 复用引擎内核（同包私有工具）
@@ -1382,12 +1465,22 @@ def render_label_excel_print(target_code, rows, template_id=None,
     normalized = []
     for row in rows or []:
         if isinstance(row, dict):
-            normalized.append(SimpleNamespace(**row))
+            row_copy = dict(row)
+            if not show_price:
+                row_copy['price'] = ''
+                row_copy['amount'] = ''
+            normalized.append(SimpleNamespace(**row_copy))
         else:
-            normalized.append(row)
+            if not show_price:
+                attrs = dict(getattr(row, '__dict__', {}))
+                attrs['price'] = ''
+                attrs['amount'] = ''
+                normalized.append(SimpleNamespace(**attrs))
+            else:
+                normalized.append(row)
     order = SimpleNamespace(
         title=spec['label'], operator=SimpleNamespace(username=''),
-        total_amount=0)
+        total_amount=0 if show_price else '')
     fill_date = date_str or datetime.now().strftime('%Y-%m-%d')
     wb = load_workbook(path)
     original_sheets = list(wb.worksheets)
@@ -1396,7 +1489,7 @@ def render_label_excel_print(target_code, rows, template_id=None,
             from services.label_excel_preview import _standard_material_card, fit_label_rows
             standard = _standard_material_card(ws)
             if not normalized:
-                _fill_card_label_sheet(ws, order, None, fill_date, qr_base_url=qr_base_url)
+                _fill_card_label_sheet(ws, order, None, fill_date, qr_base_url=qr_base_url, show_price=show_price)
                 fit_label_rows(ws, standard)
             else:
                 base_title = (ws.title or spec['label'])[:24]
@@ -1408,7 +1501,7 @@ def render_label_excel_print(target_code, rows, template_id=None,
                         copied.print_area = ws.print_area
                     targets.append(copied)
                 for sheet, item in zip(targets, normalized):
-                    _fill_card_label_sheet(sheet, order, item, fill_date, qr_base_url=qr_base_url)
+                    _fill_card_label_sheet(sheet, order, item, fill_date, qr_base_url=qr_base_url, show_price=show_price)
                     fit_label_rows(sheet, standard)
         else:
             _Filler(order, normalized, fill_date).fill(ws)

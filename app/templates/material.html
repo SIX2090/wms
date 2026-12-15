@@ -55,7 +55,7 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="toolbarLabelMenuBtn">
                     <li>
-                        <a class="dropdown-item" href="/print_templates?target_type=label&amp;target_code=material_label" target="_blank" rel="noopener"{% if not can_maintain %} hidden{% endif %}>
+                        <a class="dropdown-item" href="/print_templates?target_type=label&amp;target_code=material_label" target="_blank" rel="noopener">
                             <i class="bi bi-file-earmark-spreadsheet me-2"></i>标签 Excel 模板
                         </a>
                     </li>
@@ -636,7 +636,7 @@
                         <div class="col-md-6">
                             <div class="mb-3">
                                 <label class="form-label" for="add_name">物料名称 *</label>
-                                <input type="text" class="form-control" name="name" id="add_name" maxlength="100" required>
+                                <input type="text" class="form-control" name="name" id="add_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
                     </div>
@@ -809,7 +809,7 @@
                         <div class="col-md-6">
                             <div class="mb-3">
                                 <label class="form-label" for="edit_name">物料名称 *</label>
-                                <input type="text" class="form-control" name="name" id="edit_name" maxlength="100" required>
+                                <input type="text" class="form-control" name="name" id="edit_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
                     </div>

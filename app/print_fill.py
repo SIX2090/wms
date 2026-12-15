@@ -147,14 +147,91 @@ def sanitize_excel_text(value: str) -> str:
     return value
 
 
+_MAX_SHEETS = 20
+_MAX_IMAGE_PIXELS = 25_000_000  # 单张内嵌图片解压像素上限（2500 万像素防图片炸弹）
+_DANGEROUS_XML_MARKERS = (b'<!doctype', b'<!entity')
+_DANGEROUS_ZIP_PATTERNS = (
+    'xl/macrosheets/',
+    'xl/dialogsheets/',
+    'xl/embeddings/',
+    'xl/activex/',
+    'xl/connections.xml',
+    'xl/querytables/',
+    'xl/webextensions/',
+)
+_DANGEROUS_FORMULA_RE = re.compile(
+    r'^\s*=\s*(?:'
+    r'(?:cmd|powershell|wscript|cscript|mshta|rundll32|regsvr32|bash|sh)\s*[|!]'
+    r'|(?:webservice|hyperlink|importxml|importhtml|importdata|importfeed|importrange|rtd|call|register\.id|exec|shell|system)\s*\('
+    r')',
+    re.IGNORECASE,
+)
+
+
+def sanitize_download_filename(name: str, default: str = 'template') -> str:
+    """清洗模板下载文件名，移除路径分隔符与控制字符。"""
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t\x00-\x1f]+', '_', str(name or '')).strip(' .')
+    return (cleaned[:100] or default)
+
+
+def read_stream_limited(stream, max_bytes: int = _MAX_UPLOAD_RAW_BYTES) -> bytes | None:
+    """流式读取上传字节，超出 max_bytes 立即中止返回 None，防止内存 DoS。"""
+    chunks = []
+    total = 0
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+        chunks.append(chunk)
+    return b''.join(chunks)
+
+
+def atomic_write_bytes(target_path: str, data: bytes) -> None:
+    """通过同目录临时文件 + os.replace 原子写入文件，防止半写或损坏。"""
+    import tempfile
+    parent = os.path.dirname(os.path.abspath(target_path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=parent, prefix='.tpl_', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        os.replace(tmp_path, target_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _check_dangerous_formula(text: str) -> str:
+    if not isinstance(text, str):
+        return ''
+    if _DANGEROUS_FORMULA_RE.match(text):
+        return '安全限制：打印模板禁止包含命令执行或外链公式（如 WEBSERVICE/HYPERLINK/CMD）'
+    return ''
+
+
+def _check_media_image_pixels(raw_img: bytes, filename: str) -> str:
+    try:
+        from PIL import Image as PILImage
+        with PILImage.open(io.BytesIO(raw_img)) as im:
+            w, h = im.size
+            if w * h > _MAX_IMAGE_PIXELS:
+                return f'安全限制：模板内嵌图片「{os.path.basename(filename)}」像素过大（>{_MAX_IMAGE_PIXELS}）'
+    except Exception:
+        return ''
+    return ''
+
+
 def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -> str:
     """校验上传的打印模板原始字节，返回错误信息；合法则返回空串。
 
-    覆盖五类问题（含 AUD-021 安全加固）：
-    - 损坏/非 xlsx（openpyxl 打开失败或解压非法）→ 明确报错而非运行时失败
-    - 原始文件 > 10MB / ZIP 条目 > 500 / 流式真实解压字节超 50MB（防伪造 file_size 的 ZIP 炸弹）→ 拒绝
-    - 包含宏（vbaProject）或外部链接（externalLinks/）→ 拒绝
-    - 模板里含引擎不支持的 {占位符} → 拒绝，避免打印时静默输出原文
+    覆盖安全与格式校验（含 XXE/宏/OLE/外部连接/像素炸弹/危险公式拦截）。
     """
     if not raw:
         return '打印模板文件为空'
@@ -169,13 +246,18 @@ def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -
             actual_total = 0
             for info in infos:
                 lower_name = (info.filename or '').replace('\\', '/').lower()
-                if 'vbaproject' in lower_name or lower_name.endswith('.bin') and 'vba' in lower_name:
+                if 'vbaproject' in lower_name or (lower_name.endswith('.bin') and 'vba' in lower_name):
                     return '安全限制：打印模板禁止包含 VBA 宏（请另存为无宏 .xlsx）'
                 if 'externallinks/' in lower_name or 'externallink' in lower_name:
                     return '安全限制：打印模板禁止包含外部工作簿链接'
+                if any(pat in lower_name for pat in _DANGEROUS_ZIP_PATTERNS):
+                    return '安全限制：打印模板禁止包含宏表、嵌入对象（OLE/ActiveX）或外部数据连接'
                 declared_total += info.file_size
                 if declared_total > _MAX_UNCOMPRESSED_BYTES:
                     return '打印模板文件解压后过大，请压缩后重新上传'
+                buf_parts = []
+                is_xml = lower_name.endswith('.xml') or lower_name.endswith('.rels')
+                is_media = lower_name.startswith('xl/media/')
                 with zf.open(info, 'r') as entry:
                     while True:
                         chunk = entry.read(65536)
@@ -184,6 +266,16 @@ def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -
                         actual_total += len(chunk)
                         if actual_total > _MAX_UNCOMPRESSED_BYTES:
                             return '打印模板文件解压后过大，请压缩后重新上传'
+                        if is_xml or is_media:
+                            buf_parts.append(chunk)
+                if is_xml and buf_parts:
+                    xml_lower = b''.join(buf_parts).lower()
+                    if any(marker in xml_lower for marker in _DANGEROUS_XML_MARKERS):
+                        return '安全限制：打印模板 XML 禁止包含 DOCTYPE/ENTITY 声明'
+                elif is_media and buf_parts:
+                    img_err = _check_media_image_pixels(b''.join(buf_parts), lower_name)
+                    if img_err:
+                        return img_err
     except zipfile.BadZipFile:
         return '不是有效的 Excel 文件（仅支持 .xlsx）'
     try:
@@ -193,6 +285,8 @@ def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -
     except Exception:  # noqa: BLE001 开放异常：解析层面的任何失败都按坏文件处理
         return 'Excel 文件损坏或无法解析，请重新上传有效的 .xlsx 模板'
     try:
+        if len(workbook.worksheets) > _MAX_SHEETS:
+            return f'安全限制：打印模板工作表数量不能超过 {_MAX_SHEETS} 个'
         for ws in workbook.worksheets:
             if (ws.max_row or 0) > _MAX_TEMPLATE_ROWS or (ws.max_column or 0) > _MAX_TEMPLATE_COLS:
                 return f'工作表「{ws.title}」规模过大（行>%d 或列>%d），请精简模板' % (
@@ -200,6 +294,9 @@ def validate_template_file(raw: bytes, *, order_fields=None, item_fields=None) -
             for row in ws.iter_rows():
                 for cell in row:
                     if isinstance(cell.value, str):
+                        formula_err = _check_dangerous_formula(cell.value)
+                        if formula_err:
+                            return formula_err
                         for token in _PLACEHOLDER_RE.findall(cell.value):
                             if not _is_supported_placeholder(token, order_fields=order_fields, item_fields=item_fields):
                                 return '模板包含不支持的占位符 {%s}，请使用模板中心列出的展示字段或 %s' % (
@@ -344,14 +441,24 @@ class _Filler:
         return _PLACEHOLDER_RE.sub(_repl, text)
 
     def _set_filled_cell(self, cell, orig, resolver):
-        """填充单元格占位符；非公式模板单元格经占位符替换产生文本时强制标为纯字符串（PC-P2-01）。"""
+        """填充单元格占位符；公式内占位符做双引号转义防逃逸，非公式文本标纯字符串。"""
         if not isinstance(orig, str) or not _PLACEHOLDER_RE.search(orig):
             if cell.value != orig:
                 cell.value = orig
             return
+        if orig.startswith('='):
+            def _formula_safe_resolver(token):
+                val = resolver(token)
+                if val is _KEEP or val is None:
+                    return val
+                if isinstance(val, str):
+                    return val.replace('\r', ' ').replace('\n', ' ').replace('"', '""')
+                return val
+
+            cell.value = self._replace_cell(orig, _formula_safe_resolver)
+            return
         cell.value = self._replace_cell(orig, resolver)
-        # Keep formulas authored in the template; data supplied via placeholders stays literal text.
-        if not orig.startswith('=') and isinstance(cell.value, str):
+        if isinstance(cell.value, str):
             cell.data_type = 's'
             if cell.value and cell.value[0] in _FORMULA_TRIGGER_PREFIXES:
                 cell.quotePrefix = True
@@ -409,11 +516,13 @@ class _Filler:
                 if isinstance(cell.value, str):
                     self._set_filled_cell(cell, cell.value, self.order_value)
 
-        # 3) 明细行扩展
+        # 3) 明细行扩展（安全平移下方合并区、行高与 print_area）
         sample_count = max(0, boundary - template_row - 1 if boundary else 0)
         item_count = len(self.items)
 
         if item_count == 0:
+            if sample_count > 0:
+                _shift_rows_safely(ws, template_row + 1, -sample_count)
             for c, orig in col_cells.items():
                 self._set_filled_cell(ws.cell(template_row, c), orig, lambda t: '')
             self._embed_order_images(ws)
@@ -421,11 +530,9 @@ class _Filler:
 
         capacity = sample_count + 1
         if item_count < capacity:
-            # 删除多余的示例行
-            ws.delete_rows(template_row + item_count, capacity - item_count)
+            _shift_rows_safely(ws, template_row + item_count, -(capacity - item_count))
         elif item_count > capacity:
-            # 在示例块之后（边界行之前）插入缺失行
-            ws.insert_rows(template_row + sample_count + 1, item_count - capacity)
+            _shift_rows_safely(ws, template_row + sample_count + 1, item_count - capacity)
 
         self._write_items(ws, template_row, col_cells, item_count)
         self._embed_order_images(ws)
@@ -459,11 +566,18 @@ class _Filler:
 
     def _write_items(self, ws, template_row, col_cells, item_count):
         template_height = ws.row_dimensions[template_row].height
+        max_col = ws.max_column or max(col_cells.keys(), default=1)
         for index in range(item_count):
             item = self.items[index]
             row_idx = template_row + index
             if template_height:
                 ws.row_dimensions[row_idx].height = template_height
+            if index > 0:
+                for c in range(1, max_col + 1):
+                    if c not in col_cells:
+                        source = ws.cell(template_row, c)
+                        dst = ws.cell(row_idx, c)
+                        dst._style = copy(source._style)
             for c, orig in col_cells.items():
                 cell = ws.cell(row_idx, c)
                 parsed = _match_image_cell(orig)
@@ -479,6 +593,64 @@ class _Filler:
                     )
                 source = ws.cell(template_row, c)
                 cell._style = copy(source._style)
+
+
+def _shift_rows_safely(ws, start_row, delta):
+    """在 start_row 处插入（delta>0）或删除（delta<0）行，并同步平移下方合并区、行高与 print_area。"""
+    if not delta:
+        return
+    from openpyxl.utils import get_column_letter
+    from services.report_print_preview import _print_bounds
+
+    saved_merges = []
+    for rng in list(ws.merged_cells.ranges):
+        if delta > 0:
+            if rng.min_row >= start_row:
+                saved_merges.append((rng.min_row + delta, rng.min_col, rng.max_row + delta, rng.max_col))
+                ws.unmerge_cells(str(rng))
+        else:
+            del_end = start_row + (-delta) - 1
+            if rng.min_row > del_end:
+                saved_merges.append((rng.min_row + delta, rng.min_col, rng.max_row + delta, rng.max_col))
+                ws.unmerge_cells(str(rng))
+            elif rng.max_row >= start_row:
+                ws.unmerge_cells(str(rng))
+
+    saved_heights = {}
+    for r, dim in list((ws.row_dimensions or {}).items()):
+        if dim.height is None:
+            continue
+        if delta > 0 and r >= start_row:
+            saved_heights[r + delta] = dim.height
+            dim.height = None
+        elif delta < 0:
+            del_end = start_row + (-delta) - 1
+            if r > del_end:
+                saved_heights[r + delta] = dim.height
+                dim.height = None
+            elif r >= start_row:
+                dim.height = None
+
+    pa_bounds = _print_bounds(ws)
+    orig_pa = pa_bounds[0] if len(pa_bounds) == 1 else None
+
+    if delta > 0:
+        ws.insert_rows(start_row, delta)
+    else:
+        ws.delete_rows(start_row, -delta)
+
+    for r1, c1, r2, c2 in saved_merges:
+        if r1 >= 1 and r2 >= r1:
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+    for r, h in saved_heights.items():
+        if r >= 1:
+            ws.row_dimensions[r].height = h
+
+    if orig_pa is not None:
+        left, top, right, bottom = orig_pa
+        if bottom >= start_row:
+            new_bottom = max(top, bottom + delta)
+            ws.print_area = f'{get_column_letter(left)}{top}:{get_column_letter(right)}{new_bottom}'
 
 
 def _contains_order_placeholder(text):
@@ -866,6 +1038,9 @@ def _validate_grid_value(value):
     if isinstance(value, str):
         if len(value) > 32767:
             return '单元格文本过长，单格最多 32767 字符'
+        formula_err = _check_dangerous_formula(value)
+        if formula_err:
+            return formula_err
         for token in _PLACEHOLDER_RE.findall(value):
             if not _is_supported_placeholder(token):
                 return '模板包含不支持的占位符 {%s}，请使用模板中心列出的展示字段或 %s' % (
@@ -1205,26 +1380,30 @@ def apply_print_template_grid(template_path, sheets_data):
 
             del_rows = sorted(set(int(x) for x in (sheet.get('del_rows') or [])),
                               reverse=True)
-            # 先执行 unmerges 与合并/删行相交校验，保证被取消合并的单元格在 upserts 写入前已恢复可写，
-            # 防止 openpyxl 对 MergedCell 赋值抛出 read-only AttributeError。
+            del_cols = sorted(set(int(x) for x in (sheet.get('del_cols') or [])),
+                              reverse=True)
             unmerges = _parse_grid_unmerges(sheet.get('unmerges'))
             merges = _parse_grid_merges(sheet.get('merges'))
             apply_merges_after_delete = _apply_grid_merges(
                 ws, unmerges, merges, [r for r in del_rows if r >= 1])
 
-            # 写入单元格值与样式（行删除前基于原始行号）
+            from openpyxl.cell.cell import MergedCell
             for r, cols in sorted(row_map.items()):
                 for c, value in cols.items():
                     cell = ws.cell(r, c)
+                    if isinstance(cell, MergedCell):
+                        continue
                     if value is None or (isinstance(value, str) and value.strip() == ''):
                         cell.value = None
                     else:
                         cell.value = value
             for r, c, style in style_ops:
-                _apply_grid_style(ws.cell(r, c), style)
+                cell = ws.cell(r, c)
+                if isinstance(cell, MergedCell):
+                    continue
+                _apply_grid_style(cell, style)
             if sheet.get('page_setup') is not None:
                 _apply_sheet_page_setup(ws, sheet['page_setup'])
-            # 列宽/行高回写
             from openpyxl.utils import get_column_letter
             for col, width in (sheet.get('col_widths') or {}).items():
                 c = int(col)
@@ -1232,7 +1411,7 @@ def apply_print_template_grid(template_path, sheets_data):
                     raise ValueError(f'列号超出上限：第{c}列')
                 key = get_column_letter(c)
                 if width is not None:
-                    msg = _validate_grid_dimension(width, '列宽', 1, 200)
+                    msg = _validate_grid_dimension(width, '列宽', 0.5, 255)
                     if msg:
                         raise ValueError(f'第{c}列：{msg}')
                     _editable_column_dimension(ws, c)
@@ -1254,17 +1433,49 @@ def apply_print_template_grid(template_path, sheets_data):
                     if dimension is not None:
                         dimension.height = None
                     continue
-                msg = _validate_grid_dimension(height, '行高', 1, 500)
+                msg = _validate_grid_dimension(height, '行高', 1, 409.5)
                 if msg:
                     raise ValueError(f'第{r}行：{msg}')
                 ws.row_dimensions[r].height = float(height)
+            from services.report_print_preview import _print_bounds
+            _orig_pa_bounds = _print_bounds(ws)
+            _orig_pa = _orig_pa_bounds[0] if len(_orig_pa_bounds) == 1 else None
             for r in del_rows:
                 if r < 1:
                     continue
                 ws.delete_rows(r, 1)
             apply_merges_after_delete()
+            if del_cols:
+                saved_col_merges = []
+                for rng in list(ws.merged_cells.ranges):
+                    saved_col_merges.append((rng.min_row, rng.min_col, rng.max_row, rng.max_col))
+                    ws.unmerge_cells(str(rng))
+                del_col_set = {c for c in del_cols if c >= 1}
+                for c in del_cols:
+                    if c < 1:
+                        continue
+                    ws.delete_cols(c, 1)
+                for r1, c1, r2, c2 in saved_col_merges:
+                    kept = [c for c in range(c1, c2 + 1) if c not in del_col_set]
+                    if not kept:
+                        continue
+                    nc1 = kept[0] - sum(1 for d in del_col_set if d < kept[0])
+                    nc2 = kept[-1] - sum(1 for d in del_col_set if d < kept[-1])
+                    if nc1 >= 1 and nc2 >= nc1 and (r2 > r1 or nc2 > nc1):
+                        ws.merge_cells(start_row=r1, start_column=nc1, end_row=r2, end_column=nc2)
             if has_explicit_print_area:
                 ws.print_area = normalized_print_area
+            elif _orig_pa is not None and (del_rows or del_cols):
+                left, top, right, bottom = _orig_pa
+                del_r_cnt = sum(1 for r in del_rows if top <= r <= bottom)
+                del_c_cnt = sum(1 for c in del_cols if left <= c <= right)
+                shift_top = sum(1 for r in del_rows if r < top)
+                shift_left = sum(1 for c in del_cols if c < left)
+                nt = max(1, top - shift_top)
+                nl = max(1, left - shift_left)
+                nb = max(nt, bottom - shift_top - del_r_cnt)
+                nr = max(nl, right - shift_left - del_c_cnt)
+                ws.print_area = f'{get_column_letter(nl)}{nt}:{get_column_letter(nr)}{nb}'
             else:
                 _expand_print_area_if_needed(ws)
         output = io.BytesIO()

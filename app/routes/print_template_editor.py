@@ -157,6 +157,7 @@ class _GridSheetModel(BaseModel):
     print_area: str | None = None
     upserts: list[tuple[int, int, object]] = []
     del_rows: list[int] = []
+    del_cols: list[int] = []
     styles: list[tuple[int, int, _CellStyleModel]] = []
     col_widths: dict[str, float | None] = {}
     row_heights: dict[str, float | None] = {}
@@ -188,14 +189,14 @@ class _GridSheetModel(BaseModel):
                 raise ValueError('单元格值只支持字符串或数值')
         return value
 
-    @field_validator('del_rows', mode='before')
+    @field_validator('del_rows', 'del_cols', mode='before')
     @classmethod
     def validate_del_rows(cls, v):
         value = v or []
         if not isinstance(value, list):
-            raise ValueError('del_rows 必须是数组')
+            raise ValueError('待删除行列必须是数组')
         if any(not isinstance(x, int) or x < 1 for x in value):
-            raise ValueError('待删除行号必须是正整数')
+            raise ValueError('待删除行列号必须是正整数')
         return value
 
     @field_validator('col_widths', 'row_heights', mode='before')
@@ -219,6 +220,7 @@ class _GridSheetModel(BaseModel):
             'page_setup': self.page_setup.model_dump() if self.page_setup else None,
             'upserts': [list(u) for u in self.upserts],
             'del_rows': list(self.del_rows),
+            'del_cols': list(self.del_cols),
             'styles': [[r, c, s.model_dump(exclude_unset=True)]
                        for (r, c, s) in self.styles],
             'col_widths': dict(self.col_widths),
@@ -380,8 +382,12 @@ def _preview_data(prefix, template_id):
         return api_error('模板不存在', 404)
     target_type, target_code = _template_scope(prefix, template)
     try:
-        context = build_preview_context(target_type, target_code,
-                                        report_columns=_template_report_columns(target_type, target_code))
+        from app import price_dimension_enabled
+        context = build_preview_context(
+            target_type, target_code,
+            report_columns=_template_report_columns(target_type, target_code),
+            show_price=price_dimension_enabled(),
+        )
     except Exception as e:  # noqa: BLE001 预览数据失败不给 500 详情
         return api_error(f'预览数据生成失败：{e}', 400)
     return jsonify({

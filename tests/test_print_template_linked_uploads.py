@@ -140,10 +140,18 @@ def test_print_template_name_action_http(linked_static, monkeypatch):
     route = '/print_templates/name_action'
     center = '/print_templates?target_type=label&target_code=material_label'
     builtin = dict(action='save_as', builtin='material_label', name='原标签')
+    # 2026-12-15 业务口径：任意已登录账号可在线新建/另存为/重命名打印模板，仅匿名被拒，
+    # 设为默认/停用/删除限 admin/warehouse。
+    assert client.post(route, json=builtin).status_code in (302, 401)
     with client.session_transaction() as session:
         session['_user_id'], session['_fresh'] = str(viewer), True
-    assert client.post(route, json=builtin).status_code == 403
-    assert 'data-name-action=' not in client.get(center).get_data(as_text=True)
+    assert 'data-name-action=' in client.get(center).get_data(as_text=True)
+    viewer_copy = client.post(route, json=dict(builtin, name='普通员工自建标签'))
+    assert viewer_copy.status_code == 200
+    viewer_tid = viewer_copy.get_json()['template_id']
+    assert client.post(f'/print_templates/{viewer_tid}/set_default').status_code == 403
+    assert client.post(f'/print_templates/{viewer_tid}/toggle_active').status_code == 403
+    assert client.post(f'/print_templates/{viewer_tid}/delete').status_code == 403
     with client.session_transaction() as session:
         session['_user_id'], session['_fresh'] = str(uid), True
     assert client.post(route, json=dict(builtin, action='rename')).status_code == 400

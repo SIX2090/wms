@@ -891,7 +891,7 @@ READ_ONLY_DENY_MSG = '当前账号为只读权限，不能新增、修改或删�
 READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS = frozenset({
     'static', 'login', 'logout', 'change_own_password', 'api_csrf_refresh', 'index', 'favicon',
     'print_templates', 'download_builtin_print_template', 'create_blank_print_template',
-    'upload_print_template', 'download_print_template',
+    'upload_print_template', 'download_print_template', 'print_template_name_action',
     'in_order_print_template_list', 'add_in_order_print_template',
     'out_order_print_template_list', 'add_out_order_print_template',
     'global_print_template_editor_page', 'global_print_template_grid_read',

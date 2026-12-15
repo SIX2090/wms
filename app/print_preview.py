@@ -149,6 +149,12 @@ def _sample_value_for_path(path: str, idx: int):
         return f'DJ20260825{idx:03d}'
     if leaf == 'project_name':
         return '示例工程项目'
+    if leaf == 'date_cn':
+        return datetime.now().strftime('%Y年%m月%d日')
+    if leaf == 'seq':
+        return idx
+    if leaf == 'box_no':
+        return f'AP{idx:02d}'
     if 'date' in leaf or leaf == 'deadline':
         return today
     if leaf == 'username' or leaf == 'picker':
@@ -250,15 +256,23 @@ def _inout_order_preview():
             'print_date': today, 'today': today}
 
 
-def build_preview_context(target_type: str, target_code: str, *, report_columns=()) -> dict:
+def build_preview_context(target_type: str, target_code: str, *, report_columns=(), show_price=None) -> dict:
     """按模板归属类型生成打印预览示例上下文。
 
     target_type: document / list / report / label / in_order / out_order
     未知类型回退为通用空上下文（order/items 仍可用，占位符显示原文）。
     """
+    if show_price is None:
+        show_price = True
     today = datetime.now().strftime('%Y-%m-%d')
     if target_type in ('in_order', 'out_order'):
-        return _inout_order_preview()
+        ctx = _inout_order_preview()
+        if not show_price:
+            ctx['total_amount'] = ''
+            for it in ctx.get('items', []):
+                it['price'] = ''
+                it['amount'] = ''
+        return ctx
 
     order = {}
     item_paths = []
@@ -292,14 +306,41 @@ def build_preview_context(target_type: str, target_code: str, *, report_columns=
             item.update(sequence=index, material_name=f'示例物料{index}', project_name='示例工程')
         while len(items) < 15:
             items.append({**dict.fromkeys(item_paths, ''), 'sequence': len(items) + 1, 'quantity': '', 'project_name': ''})
+    if order:
+        if 'operator' not in order:
+            order['operator'] = {'username': '张三'}
+        if 'date_cn' not in order:
+            order['date_cn'] = datetime.now().strftime('%Y年%m月%d日')
+    total_amount_val = sum((it.get('amount') or 0) for it in items) if items else 375.0
     context = {
         'order': order,
         'items': items,
         'total_quantity': sum(
             (it.get('quantity') or 0) for it in items) if items else 30,
-        'total_amount': sum(
-            (it.get('amount') or 0) for it in items) if items else 375.0,
+        'total_amount': total_amount_val,
+        'amount_words': '',
         'print_date': today,
         'today': today,
     }
+    if target_type == 'document' and target_code == 'sales_out':
+        for it in items:
+            it['price'] = ''
+            it['amount'] = ''
+        context['total_amount'] = ''
+        context['amount_words'] = ''
+    elif not show_price:
+        _price_keys = (
+            'price', 'amount', 'unit_cost', 'total_cost', 'estimated_price',
+            'estimated_amount', 'unit_fee', 'fee_amount', 'untaxed_price',
+            'untaxed_amount', 'tax_amount', 'tax_included_amount', 'tax_rate',
+        )
+        for k in _price_keys:
+            if k in order:
+                order[k] = ''
+        for it in items:
+            for k in _price_keys:
+                if k in it:
+                    it[k] = ''
+        context['total_amount'] = ''
+        context['amount_words'] = ''
     return context

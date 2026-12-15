@@ -60,6 +60,9 @@ def test_generate_builtin_template(target_code):
             assert ws.print_area, f'{target_code}/{ws.title} 卡片标签模板缺少打印区域'
             assert any('{img_qrcode:item.' in t or '{img_barcode:item.' in t for t in texts)
             continue
+        # 销售送货单使用固定格分页引擎 fill_delivery_note_excel，不走通用 insert_rows
+        if target_code == 'sales_out':
+            continue
         item_row = next(
             r for r in range(1, (ws.max_row or 1) + 1)
             if any(isinstance(ws.cell(r, c).value, str)
@@ -115,16 +118,22 @@ def test_ensure_builtin_excel_doc_templates(sandbox):
     db_path, static_folder = sandbox
     dpe.ensure_builtin_excel_doc_templates(db_path, static_folder)
     rows = _snapshot(db_path)
-    assert len(rows) == len(ALL_TARGET_CODES)
+    # sales_out 内置两套送货单（6行短版默认 + A4整页25行非默认），故总行数比目标编码多 1
+    assert len(rows) == len(ALL_TARGET_CODES) + 1
     codes = {r[2] for r in rows}
     assert codes == set(ALL_TARGET_CODES)
     for name, target_type, code, tpl_type, path, is_default in rows:
-        assert name.startswith('系统默认') and name.endswith('模板')
+        if code == 'sales_out':
+            assert name.startswith('送货单（')
+        else:
+            assert name.startswith('系统默认') and name.endswith('模板')
+            assert is_default == 1
         assert tpl_type == 'excel'
-        assert is_default == 1
         assert path.startswith('/static/uploads/print_templates/builtin_')
         rel = path[len('/static/'):]
         assert os.path.exists(os.path.join(static_folder, rel))
+    sales_rows = [r for r in rows if r[2] == 'sales_out']
+    assert len(sales_rows) == 2 and sum(r[5] for r in sales_rows) == 1
 
 
 def test_ensure_is_idempotent(sandbox):

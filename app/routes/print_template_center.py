@@ -116,7 +116,7 @@ class TemplateNameRequest(BaseModel):
     action: Literal['save_as', 'rename']
     name: str
     template_id: int | None = Field(default=None, gt=0, strict=True)
-    builtin: Literal['purchase_request', 'material_label'] | None = None
+    builtin: Literal['purchase_request', 'material_label', 'sales_out', 'sales_out_25'] | None = None
     expected_name: str | None = None
     created_at: str = ''
 
@@ -202,6 +202,8 @@ def _apply_template_name(app, req):
     else:
         code = req.builtin
         category = 'label' if code == 'material_label' else 'document'
+        if code == 'sales_out_25':
+            code = 'sales_out'
     group = model.query.filter_by(target_type=category, target_code=code)
     if group.filter(db.func.trim(model.name) == req.name).first():
         return jsonify(status='error', msg='该业务已有同名模板，请换一个名称'), 409
@@ -216,7 +218,7 @@ def _apply_template_name(app, req):
                     return jsonify(status='error', msg='源模板文件不存在，无法另存为'), 404
                 source = open(path, 'rb')
             else:
-                source = generate_builtin_template(code)
+                source = generate_builtin_template(req.builtin)
                 if source is None:
                     return jsonify(status='error', msg='内置版式暂不可用'), 404
             with source:
@@ -270,22 +272,29 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates')
     @login_required
     def print_templates():
+        from doc_print_excel import is_builtin_template_record
         model = _model()
         target_type = (request.args.get('target_type') or '').strip()
         target_code = (request.args.get('target_code') or '').strip()
+        show_inactive = (request.args.get('show_inactive') or '').strip() == '1'
         visible_types = {key: label for key, label in TARGET_TYPES.items() if key != 'list'}
         if target_type == 'list':
             target_type = ''
         query = model.query.filter(model.target_type != 'list')
+        if not show_inactive:
+            query = query.filter(model.is_active.isnot(False))
         if target_type in visible_types:
             query = query.filter_by(target_type=target_type)
         if target_code:
             query = query.filter_by(target_code=target_code)
         templates = query.order_by(model.target_type, model.target_code, model.is_default.desc(), model.updated_at.desc()).all()
+        has_sales_out_db = any(t.target_code == 'sales_out' for t in templates)
         return render_template(
             'print_template_center.html', templates=templates,
             target_types=visible_types, selected_type=target_type,
-            selected_code=target_code,
+            selected_code=target_code, show_inactive=show_inactive,
+            is_builtin_template=is_builtin_template_record,
+            show_sales_out_builtin=target_type in ('', 'document') and target_code in ('', 'sales_out') and not has_sales_out_db,
             show_purchase_request_builtin=target_type in ('', 'document') and target_code in ('', 'purchase_request'),
             show_material_label_builtin=target_type in ('', 'label') and target_code in ('', 'material_label'),
             code_options={key: value for key, value in _code_options().items() if key != 'list'})
@@ -353,12 +362,10 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates/name_action', methods=['POST'])
     @login_required
     def print_template_name_action():
-        from flask_login import current_user
+        """2026-12-15 用户确认：允许所有已登录用户另存为和重命名打印模板（仅设默认/停用/删除限管理员和仓管）。"""
         from pydantic import ValidationError
         from routes.print_template_editor import _get_template_edit_lock
 
-        if current_user.role not in ('admin', 'warehouse'):
-            return jsonify(status='error', msg='仅管理员或仓管员可操作模板'), 403
         try:
             req = TemplateNameRequest.model_validate(request.get_json(silent=True))
         except ValidationError:
@@ -385,8 +392,10 @@ def register_print_template_center_routes(app):
             return jsonify({'status': 'error', 'msg': f'未注册的业务编码：{target_code}'}), 400
         if not upload or not upload.filename or os.path.splitext(upload.filename)[1].lower() != '.xlsx':
             return jsonify({'status': 'error', 'msg': '仅支持 .xlsx 格式'}), 400
-        from print_fill import validate_template_file
-        raw = upload.read()
+        from print_fill import read_stream_limited, validate_template_file
+        raw = read_stream_limited(upload.stream)
+        if raw is None:
+            return jsonify({'status': 'error', 'msg': '打印模板文件不能超过 10MB'}), 400
         error = validate_template_file(raw)
         if error:
             return jsonify({'status': 'error', 'msg': error}), 400
@@ -443,27 +452,72 @@ def register_print_template_center_routes(app):
     @app.route('/print_templates/<int:template_id>/download')
     @login_required
     def download_print_template(template_id):
+        import io as _io
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
         from doc_print_excel import resolve_template_file_for_read
+        from print_fill import sanitize_download_filename
         path = resolve_template_file_for_read(template, app.static_folder)
         if not path or not os.path.exists(path):
             return jsonify({'status': 'error', 'msg': '模板文件不存在'}), 404
-        return send_file(path, as_attachment=True, download_name=f'{template.name}.xlsx')
+        with open(path, 'rb') as fp:
+            data = fp.read()
+        dl_name = sanitize_download_filename(template.name, default=f'template_{template_id}') + '.xlsx'
+        return send_file(
+            _io.BytesIO(data), as_attachment=True, download_name=dl_name,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+    @app.route('/print_templates/<int:template_id>/toggle_active', methods=['POST'])
+    @login_required
+    def toggle_print_template_active(template_id):
+        from flask_login import current_user
+        from pydantic import BaseModel as _PydanticBaseModel, ValidationError as _PydanticValidationError
+        from app import log_audit, log_operation
+        if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
+            return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可停用或启用打印模板'}), 403
+
+        class _ToggleActivePayload(_PydanticBaseModel):
+            is_active: bool | None = None
+
+        raw_body = request.get_json(silent=True) or {}
+        try:
+            parsed = _ToggleActivePayload(**(raw_body if isinstance(raw_body, dict) else {}))
+        except _PydanticValidationError:
+            return jsonify({'status': 'error', 'msg': '停用/启用参数格式不正确'}), 400
+        model = _model()
+        template = db.session.get(model, template_id)
+        if template is None:
+            return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
+        old_active = bool(getattr(template, 'is_active', True))
+        template.is_active = (not old_active) if parsed.is_active is None else bool(parsed.is_active)
+        if not template.is_active and template.is_default:
+            template.is_default = False
+        db.session.commit()
+        action = '启用打印模板' if template.is_active else '停用打印模板'
+        log_operation(action, f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
+        log_audit('toggle_print_template_active', 'print_template', template.id,
+                  target_name=template.name,
+                  old_data={'is_active': old_active},
+                  new_data={'is_active': template.is_active})
+        return jsonify({'status': 'success', 'is_active': template.is_active})
 
     @app.route('/print_templates/<int:template_id>/delete', methods=['POST'])
     @login_required
     def delete_print_template_center(template_id):
         from flask_login import current_user
         from app import log_audit, log_operation
+        from doc_print_excel import is_builtin_template_record
         if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可删除打印模板'}), 403
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:
             return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
+        if is_builtin_template_record(template):
+            return jsonify({'status': 'error', 'msg': '内置出厂基准模板不可物理删除；如需隐藏请点击「停用」，如需修改请点「另存为」'}), 400
         path = template.excel_template_path
         tpl_meta = {
             'id': template.id, 'name': template.name,

@@ -27,8 +27,8 @@ def _base_context(code,oid):
                 fallback_download_url=url_for(download,id=oid,**query),
                 web_url=url_for('print_purchase_request',id=oid,**web_query) if code=='purchase_request'
                          else f'/{prefix}/{oid}/print'+('?format=html' if web_query else ''),
-                settings_url='/in_order_print_template' if code=='in_order' else '/out_order_print_template'
-                             if code=='out_order' else url_for('print_templates',target_type='document',target_code=code))
+                settings_url=url_for('print_templates', target_type='document') if code in ('in_order', 'out_order')
+                             else url_for('print_templates', target_type='document', target_code=code))
 
 
 def _print_context(code,oid):
@@ -39,30 +39,93 @@ def _print_context(code,oid):
     if order is None or (code == 'adjustment' and order.status == 'deleted'):
         from flask import abort
         abort(404)
+    is_sales_out = (code == 'out_order' and getattr(order, 'business_type', None) == '销售出库')
     result=_base_context(code,oid)
-    result.update(title=DOC_EXCEL_PRINT_TYPES[code]['label'] if code in DOC_EXCEL_PRINT_TYPES
-                  else (order.business_type or ('入库单' if code=='in_order' else '出库单')),
+    result.update(title=('销售出库（送货单）' if is_sales_out else
+                  (DOC_EXCEL_PRINT_TYPES[code]['label'] if code in DOC_EXCEL_PRINT_TYPES
+                  else (order.business_type or ('入库单' if code=='in_order' else '出库单')))),
                   number=next((str(getattr(order,n)) for n in ('order_no','request_no','check_no','transfer_no',
                               'adjustment_no','req_no','bom_no','doc_no','issue_no','receive_no') if getattr(order,n,None)),str(oid)))
-    if code in ('in_order','out_order'):
+    if is_sales_out:
+        result['settings_url'] = url_for('print_templates', target_type='document', target_code='sales_out')
+        records = w.ExcelPrintTemplate.query.filter_by(
+            target_type='document', target_code='sales_out', template_type='excel'
+        ).filter(w.ExcelPrintTemplate.is_active.isnot(False)).order_by(
+            w.ExcelPrintTemplate.is_default.desc(), w.ExcelPrintTemplate.id.asc()
+        ).all()
+        if records:
+            for record in records:
+                path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+                result['templates'].append(dict(id=record.id, name=record.name, is_default=bool(record.is_default),
+                                                available=bool(path and Path(path).is_file())))
+        else:
+            # 只读兜底：未预先初始化数据库记录时直接提供双送货单内置样式选择（不写库）
+            result['templates'].append(dict(id='builtin:sales_out_6', name='送货单（6行短版）', is_default=True, available=True))
+            result['templates'].append(dict(id='builtin:sales_out_25', name='送货单（A4整页25行）', is_default=False, available=True))
+        # 同时兼容已有 OutOrderPrintTemplate 中的自定义模板
+        legacy_records = w.OutOrderPrintTemplate.query.filter_by(template_type='excel').order_by(
+            w.OutOrderPrintTemplate.is_default.desc(), w.OutOrderPrintTemplate.updated_at.desc()
+        ).all()
+        for record in legacy_records:
+            fname = (record.excel_template_path or '').replace('\\', '/').split('/')[-1]
+            if fname == 'builtin_out_order_default_v2.xlsx':
+                continue
+            path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+            result['templates'].append(dict(id=f'legacy:{record.id}', name=f'{record.name}（旧自定义）', is_default=False,
+                                            available=bool(path and Path(path).is_file())))
+    elif code in ('in_order','out_order'):
+        result['settings_url'] = url_for('print_templates', target_type='document')
         model=w.InOrderPrintTemplate if code=='in_order' else w.OutOrderPrintTemplate
         query=model.query.filter_by(template_type='excel')
-    else:query=w.ExcelPrintTemplate.query.filter_by(target_type='document',target_code=code,template_type='excel')
-    records=query.order_by(model.is_default.desc(),model.updated_at.desc()).all() if code in ('in_order','out_order') else query.order_by(w.ExcelPrintTemplate.is_default.desc(),w.ExcelPrintTemplate.updated_at.desc()).all()
-    for record in records:
-        path=template_file_abspath(record.excel_template_path,w.app.static_folder)
-        result['templates'].append(dict(id=record.id,name=record.name,is_default=bool(record.is_default),
-                                        available=bool(path and Path(path).is_file())))
+        records=query.order_by(model.is_default.desc(),model.updated_at.desc()).all()
+        for record in records:
+            path=template_file_abspath(record.excel_template_path,w.app.static_folder)
+            result['templates'].append(dict(id=record.id,name=record.name,is_default=bool(record.is_default),
+                                            available=bool(path and Path(path).is_file())))
+    else:
+        query=w.ExcelPrintTemplate.query.filter_by(target_type='document',target_code=code,template_type='excel').filter(w.ExcelPrintTemplate.is_active.isnot(False))
+        records=query.order_by(w.ExcelPrintTemplate.is_default.desc(),w.ExcelPrintTemplate.updated_at.desc()).all()
+        for record in records:
+            path=template_file_abspath(record.excel_template_path,w.app.static_folder)
+            result['templates'].append(dict(id=record.id,name=record.name,is_default=bool(record.is_default),
+                                            available=bool(path and Path(path).is_file())))
     raw=request.args.get('template_id','').strip()
     if raw:
+        if is_sales_out and raw in ('builtin:sales_out_6', 'builtin:sales_out_25'):
+            chosen = next((t for t in result['templates'] if str(t['id']) == raw), None)
+            result['template_name'] = chosen['name'] if chosen else ('送货单（6行短版）' if raw.endswith('_6') else '送货单（A4整页25行）')
+            return result
+        if is_sales_out and raw.startswith('legacy:') and raw[7:].isdigit():
+            chosen = next((t for t in result['templates'] if str(t['id']) == raw), None)
+            if chosen is None:
+                raise ValueError('所选模板不属于当前单据类型，请重新选择')
+            if not chosen['available']:
+                raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
+            result['template_name'] = chosen['name']
+            leg = w.db.session.get(w.OutOrderPrintTemplate, int(raw[7:]))
+            result['selected_path'] = template_file_abspath(leg.excel_template_path, w.app.static_folder) if leg else None
+            return result
         if not raw.isdigit() or int(raw)<=0:raise ValueError('打印模板参数不正确，请重新选择')
-        chosen=next((t for t in result['templates'] if t['id']==int(raw)),None)
-        if chosen is None:raise ValueError('所选模板不属于当前单据类型，请重新选择')
+        chosen=next((t for t in result['templates'] if str(t['id'])==raw),None)
+        if chosen is None:
+            # 兼容销售出库直接传入旧 OutOrderPrintTemplate 数字 ID
+            if is_sales_out:
+                leg = w.OutOrderPrintTemplate.query.filter_by(id=int(raw), template_type='excel').first()
+                if leg is not None:
+                    path = template_file_abspath(leg.excel_template_path, w.app.static_folder)
+                    if not (path and Path(path).is_file()):
+                        raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
+                    result['template_name'] = leg.name
+                    result['selected_path'] = path
+                    return result
+            raise ValueError('所选模板不属于当前单据类型，请重新选择')
         if not chosen['available']:raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
         result['template_name']=chosen['name']
         selected=next(t for t in records if t.id==int(raw))
         result['selected_path']=template_file_abspath(selected.excel_template_path,w.app.static_folder)
-    else:result['template_name']='默认版式'
+    else:
+        default_tpl = next((t for t in result['templates'] if t['is_default'] and t['available']), None)
+        result['template_name'] = default_tpl['name'] if default_tpl else '默认版式'
     return result
 
 
@@ -76,7 +139,7 @@ def _make_document_print_view(app,code,preview,download=False):
                 from print_fill import validate_template_file
                 if context.get('selected_path'):
                     selected=Path(context['selected_path'])
-                    if selected.stat().st_size>20*1024*1024:raise ValueError('模板文件过大，请精简后打印')
+                    if selected.stat().st_size>10*1024*1024:raise ValueError('模板文件不能超过 10MB，请精简后打印')
                     error=validate_template_file(selected.read_bytes())
                     if error:raise ValueError(error)
                 previous=getattr(g,'document_excel_layout',False)
@@ -84,6 +147,16 @@ def _make_document_print_view(app,code,preview,download=False):
                 try:response=app.make_response(app.view_functions[_DOCUMENTS[code][2]](id))
                 finally:g.document_excel_layout=previous
                 if download:
+                    if response.status_code != 200 or 'spreadsheetml' not in response.mimetype:
+                        err_msg = 'Excel打印文件生成失败，请检查所选模板后重试'
+                        try:
+                            response.direct_passthrough = False
+                            err_json = response.get_json(silent=True) or {}
+                            if err_json.get('msg'):
+                                err_msg = str(err_json['msg'])
+                        finally:
+                            response.close()
+                        raise ValueError(err_msg)
                     response.headers['Cache-Control']='no-store'
                     return response
                 try:
@@ -121,3 +194,34 @@ def register_document_print_routes(app):
             view = login_required(view)
             app.add_url_rule(f'/{prefix}/<int:id>/{suffix}',endpoint=f'document_{code}_{suffix}',
                              view_func=view,methods=['GET'])
+
+    # 为遗留老版 /<prefix>/<id>/print HTML 打印端点统一补齐与 DOC_PRINT_ROLE_MAP 一致的角色读权限
+    _LEGACY_HTML_PRINT_ENDPOINTS = {
+        'print_adjustment': 'adjustment',
+        'print_after_sale_out': 'after_sale_out',
+        'print_bom': 'bom',
+        'print_single_check': 'check',
+        'print_purchase_request': 'purchase_request',
+        'print_single_requisition': 'requisition',
+        'print_sales_order': 'sales_order',
+        'print_subcontract': 'subcontract',
+        'print_subcontract_issue': 'subcontract_issue',
+        'print_subcontract_receive': 'subcontract_receive',
+        'print_single_transfer': 'transfer',
+    }
+
+    @app.before_request
+    def _enforce_legacy_html_print_roles():
+        code = _LEGACY_HTML_PRINT_ENDPOINTS.get(request.endpoint or '')
+        if not code:
+            return None
+        from flask import abort
+        from flask_login import current_user
+        if not current_user.is_authenticated:
+            return None
+        if getattr(current_user, 'role', None) == 'admin':
+            return None
+        allowed = DOC_PRINT_ROLE_MAP.get(code, ('warehouse', 'finance'))
+        if getattr(current_user, 'role', None) not in allowed:
+            abort(403)
+        return None

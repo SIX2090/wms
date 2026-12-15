@@ -17,11 +17,11 @@ _ORDER_LEGACY = frozenset('''id order_no date business_type status warehouse loc
     warehouse.name warehouse.code customer customer.name customer.contact customer.phone
     customer.address supplier.name supplier.contact supplier.phone supplier.address
     purpose remark picker operator.username total_amount title contract_no project_name
-    supplier_name customer_name operator_name amount_words created_at updated_at'''.split())
+    supplier_name customer_name operator_name amount_words date_cn created_at updated_at'''.split())
 _ITEM_LEGACY = frozenset('''material.code material.name material.spec material.brand
     material.storage_location material.unit.name material.category.name unit.name quantity price amount contract_no
     project_name remark box_no batch_no expiry_date code name spec brand unit unit_name
-    category_name supplier_name stock barcode qrcode number sequence material_name
+    category_name supplier_name stock barcode qrcode number sequence seq material_name is_customer_supplied
     warehouse location date order_no supplier customer reason purchase_order.order_no'''.split())
 _NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
 _FORBIDDEN = frozenset('''query metadata registry session password password_hash api_tokens

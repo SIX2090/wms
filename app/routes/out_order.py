@@ -2581,13 +2581,67 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def print_out_order_excel(id):
-        """按用户选定（或默认）Excel 打印模板填充并下载；无模板时回退内置版式。"""
-        from app import OutOrderPrintTemplate, api_error, price_dimension_enabled
+        """按用户选定（或默认）Excel 打印模板填充并下载；销售出库支持 6行短版/A4整页25行 送货单自由切换。"""
+        from app import ExcelPrintTemplate, OutOrderPrintTemplate, api_error, price_dimension_enabled
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
         order = _load_out_order_for_print(id)
         box_numbers = {} if request.args.get('show_box') == '0' else get_out_order_box_numbers(order)
-        template_id = request.args.get('template_id', type=int)
+        raw_tid = (request.args.get('template_id') or '').strip()
+        template_id = int(raw_tid) if raw_tid.isdigit() else None
+
+        # 销售出库单优先走独立 sales_out 送货单双内置模板（6行短版 / A4整页25行）或模板中心自定义送货单
+        if order.business_type == '销售出库' and not raw_tid.startswith('legacy:'):
+            import os
+            from services.delivery_note_print import fill_delivery_note_excel, generate_delivery_note_template
+            from print_fill import sanitize_download_filename, template_file_abspath
+            show_price = price_dimension_enabled()
+            sales_tpl = None
+            if raw_tid in ('builtin:sales_out_6', 'builtin:sales_out_25'):
+                rows_pp = 25 if raw_tid.endswith('_25') else 6
+                tpl_name = '送货单（A4整页25行）' if rows_pp == 25 else '送货单（6行短版）'
+                output = fill_delivery_note_excel(
+                    generate_delivery_note_template(rows_per_page=rows_pp),
+                    order, box_numbers=box_numbers, show_price=show_price,
+                )
+                filename = sanitize_download_filename(f'{tpl_name}_{order.order_no or id}', default='delivery_note') + '.xlsx'
+                return send_file(
+                    output, download_name=filename, as_attachment=True,
+                    mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                )
+            if template_id:
+                sales_tpl = ExcelPrintTemplate.query.filter_by(
+                    id=template_id, target_type='document', target_code='sales_out', template_type='excel'
+                ).first()
+            else:
+                sales_tpl = ExcelPrintTemplate.query.filter_by(
+                    target_type='document', target_code='sales_out', template_type='excel'
+                ).filter(ExcelPrintTemplate.is_active.isnot(False)).order_by(
+                    ExcelPrintTemplate.is_default.desc(), ExcelPrintTemplate.id.asc()
+                ).first()
+            if sales_tpl and sales_tpl.excel_template_path:
+                tpath = template_file_abspath(sales_tpl.excel_template_path, app.static_folder)
+                if tpath and os.path.exists(tpath):
+                    output = fill_delivery_note_excel(tpath, order, box_numbers=box_numbers, show_price=show_price)
+                    filename = sanitize_download_filename(f'{sales_tpl.name or "送货单"}_{order.order_no or id}', default='delivery_note') + '.xlsx'
+                    return send_file(
+                        output, download_name=filename, as_attachment=True,
+                        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    )
+            if not template_id:
+                # 无库内记录时默认使用送货单（6行短版）内置模板
+                output = fill_delivery_note_excel(
+                    generate_delivery_note_template(rows_per_page=6),
+                    order, box_numbers=box_numbers, show_price=show_price,
+                )
+                filename = sanitize_download_filename(f'送货单_{order.order_no or id}', default='delivery_note') + '.xlsx'
+                return send_file(
+                    output, download_name=filename, as_attachment=True,
+                    mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                )
+        if raw_tid.startswith('legacy:') and raw_tid[7:].isdigit():
+            template_id = int(raw_tid[7:])
+
         template = None if box_numbers and not template_id else resolve_print_template(OutOrderPrintTemplate, template_id)
         if (template and (order.business_type != '领料单' or not price_dimension_enabled()) and
                 (template.excel_template_path or '').replace('\\', '/').split('/')[-1] == 'builtin_out_order_default_v2.xlsx'):

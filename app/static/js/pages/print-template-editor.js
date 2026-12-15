@@ -88,7 +88,7 @@
         const slot = document.getElementById('toastSlot');
         const el = document.createElement('div');
         el.className = 'alert alert-' + (type === 'error' ? 'danger' : type) + ' py-2 px-3 mb-2 shadow-sm';
-        el.innerHTML = msg;
+        el.textContent = String(msg == null ? '' : msg);
         slot.appendChild(el);
         setTimeout(() => el.remove(), 3500);
     }
@@ -142,17 +142,7 @@
     }
 
     function previewPrintArea(sh) {
-        const st = sh.S, area = parsePrintAreaRect(st.print_area);
-        // Match print_fill._expand_print_area_if_needed on edited sheets only.
-        if (!area || !sh.orig || sh.orig.print_area !== st.print_area || !buildSheetPayload(sh)) return area;
-        st.rows.forEach((row, r) => row.cells.forEach((cell, c) => {
-            if (!String(cell.t || '').trim() && !(cell.rs > 1 || cell.cs > 1)) return;
-            area.r1 = Math.min(area.r1, r);
-            area.r2 = Math.max(area.r2, r + (cell.rs || 1) - 1);
-            area.c1 = Math.min(area.c1, c);
-            area.c2 = Math.max(area.c2, c + (cell.cs || 1) - 1);
-        }));
-        return area;
+        return parsePrintAreaRect(sh && sh.S ? sh.S.print_area : '');
     }
 
     function updatePrintAreaSummary() {
@@ -614,8 +604,8 @@
         render();
         if (!painterSticky) stopPainter();
     }
-    function pxToWu(px) { return Math.max(1, Math.min(200, Math.round(((px - 5) / 7) * 2) / 2)); }
-    function pxToHu(px) { return Math.max(6, Math.min(500, Math.round(px * 3 / 4))); }
+    function pxToWu(px) { return Math.max(0.5, Math.min(255, Math.round(((px - 5) / 7) * 2) / 2)); }
+    function pxToHu(px) { return Math.max(6, Math.min(409.5, Math.round(px * 3 / 4))); }
     function calcAutoFitWidth(c) {
         let maxLen = 8;
         for (let r = 0; r < R(); r++) {
@@ -690,14 +680,16 @@
     });
     document.addEventListener('mousemove', e => {
         if (!resizeState) return;
+        const wrap = document.getElementById('gridWrap');
+        const zoom = (wrap && parseFloat(wrap.style.zoom)) || 1;
         if (resizeState.type === 'col') {
-            const px = Math.max(24, resizeState.startPx + (e.clientX - resizeState.startX));
+            const px = Math.max(24, resizeState.startPx + (e.clientX - resizeState.startX) / zoom);
             S.cols[resizeState.idx].wu = pxToWu(px);
             const colEl = gridTable.querySelectorAll('colgroup col')[resizeState.idx + 1];
             if (colEl) colEl.style.width = wuToPx(S.cols[resizeState.idx].wu) + 'px';
             document.getElementById('statusInfo').textContent = '列 ' + colLetter(resizeState.idx) + ' 宽度：' + S.cols[resizeState.idx].wu;
         } else {
-            const px = Math.max(16, resizeState.startPx + (e.clientY - resizeState.startY));
+            const px = Math.max(16, resizeState.startPx + (e.clientY - resizeState.startY) / zoom);
             S.rows[resizeState.idx].hu = pxToHu(px);
             const trEl = gridTable.querySelectorAll('tbody tr')[resizeState.idx];
             if (trEl) trEl.style.height = huToPx(S.rows[resizeState.idx].hu) + 'px';
@@ -1131,8 +1123,8 @@
     });
     document.getElementById('tbFontName').onchange = e => setStyleKey('font_name', e.target.value || null);
     document.getElementById('tbFontSize').onchange = e => setStyleKey('font_size', e.target.value ? +e.target.value : null);
-    document.getElementById('tbFontColor').oninput = e => setStyleKey('font_color', e.target.value);
-    document.getElementById('tbBgColor').oninput = e => setStyleKey('bg_color', e.target.value);
+    document.getElementById('tbFontColor').onchange = e => setStyleKey('font_color', e.target.value);
+    document.getElementById('tbBgColor').onchange = e => setStyleKey('bg_color', e.target.value);
     document.getElementById('tbFontColorClear').onclick = () => setStyleKey('font_color', null);
     document.getElementById('tbBgColorClear').onclick = () => setStyleKey('bg_color', null);
     document.getElementById('tbBold').onclick = () => toggleStyleKey('bold');
@@ -1167,7 +1159,7 @@
     document.getElementById('btnColW').onclick = () => {
         const rect = normSel(); if (!rect) return toast('请先选中单元格/列', 'warning');
         const w = +document.getElementById('tbColWidth').value;
-        if (!(w >= 1 && w <= 200)) return toast('请输入 1–200 之间的列宽', 'warning');
+        if (!(w >= 0.5 && w <= 255)) return toast('请输入 0.5–255 之间的列宽', 'warning');
         pushHistory();
         for (let c = rect.c1; c <= rect.c2; c++) S.cols[c].wu = w;
         render();
@@ -1175,7 +1167,7 @@
     document.getElementById('btnRowH').onclick = () => {
         const rect = normSel(); if (!rect) return toast('请先选中单元格/行', 'warning');
         const h = +document.getElementById('tbRowHeight').value;
-        if (!(h >= 1 && h <= 500)) return toast('请输入 1–500 磅的行高', 'warning');
+        if (!(h >= 1 && h <= 409.5)) return toast('请输入 1–409.5 磅的行高', 'warning');
         pushHistory();
         for (let r = rect.r1; r <= rect.r2; r++) S.rows[r].hu = h;
         render();
@@ -1347,7 +1339,7 @@
             document.getElementById('statusInfo').textContent = '已加载 ' + sheets.length + ' 个工作表';
         }).catch(function(err) {
             document.getElementById('statusInfo').textContent = '加载失败';
-            toast(escapeHtml(err.message || '模板网格加载失败'), 'error');
+            toast((err && err.message) || '模板网格加载失败', 'error');
         });
     }
 
@@ -1448,7 +1440,7 @@
                 return { sheet: sh, state, previousArea: sh.S.print_area };
             });
         } catch (err) {
-            return toast(escapeHtml(err.message || '保存失败'), 'error');
+            return toast((err && err.message) || '保存失败', 'error');
         }
         saveInFlight = true;
         const saveButton = document.getElementById('btnSave');
@@ -1468,9 +1460,14 @@
             const hasNewChanges = anyDirty();
             document.getElementById('statusInfo').textContent =
                 (hasNewChanges ? '本次修改已保存，仍有未保存的修改 · ' : '已保存 ') + new Date().toLocaleTimeString();
-            toast(escapeHtml(hasNewChanges ? '本次修改已保存，仍有未保存的修改' : (res.msg || '模板已更新')));
+            toast(hasNewChanges ? '本次修改已保存，仍有未保存的修改' : (res.msg || '模板已更新'));
         }).catch(function(err) {
-            toast(escapeHtml(err.message || '保存失败'), 'error');
+            const msg = (err && err.message) || '保存失败';
+            if ((err && err.status === 409) || /已被其他|版本冲突|过期/.test(msg)) {
+                toast(msg + '（请刷新页面重新加载最新版本后再编辑）', 'error');
+            } else {
+                toast(msg, 'error');
+            }
         }).finally(function() {
             saveInFlight = false;
             saveButton.disabled = wasDisabled;
@@ -1799,7 +1796,7 @@
             previewTarget = res.target_code || '';
             done();
         }).catch(function(err) {
-            toast(escapeHtml(err.message || '预览数据加载失败'), 'error');
+            toast((err && err.message) || '预览数据加载失败', 'error');
         });
     }
     window.addEventListener('resize', () => {

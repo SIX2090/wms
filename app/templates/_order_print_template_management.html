@@ -70,7 +70,7 @@
         <div class="template-actions">
             {% if template.template_type == 'excel' and template.excel_template_path %}
             <a href="{{ manager_path }}/{{ template.id }}/edit" class="btn btn-sm btn-outline-primary">在线编辑</a>
-            <a href="{{ template.excel_template_path }}" class="btn btn-sm btn-outline-secondary" download>下载</a>
+            <a href="{{ manager_path }}/{{ template.id }}/download" class="btn btn-sm btn-outline-secondary" download>下载</a>
             {% endif %}
             {% if can_manage_template_admin %}
             {% if not template.is_default %}
@@ -95,7 +95,7 @@
         <div class="row g-3 align-items-end mb-3">
             <div class="col-sm-8">
                 <label class="form-label" for="templateName">模板名称</label>
-                <input type="text" class="form-control" name="name" id="templateName" required>
+                <input type="text" class="form-control" name="name" id="templateName" required autocomplete="off">
             </div>
             {% if can_manage_template_admin %}
             <div class="col-sm-4">

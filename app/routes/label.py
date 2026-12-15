@@ -220,6 +220,7 @@ def register_label_routes(app):
             template_id=req_template_id,
             static_folder=app.static_folder,
             qr_base_url=request.args.get('qr_base_url'),
+            show_price=show_price,
         )
         if result is None:
             abort(404)
