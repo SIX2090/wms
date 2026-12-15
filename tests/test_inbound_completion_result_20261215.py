@@ -11,13 +11,14 @@ from unittest.mock import Mock, patch
 from flask import Flask, g, jsonify
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = ast.parse((ROOT / 'app/routes/in_order.py').read_text(encoding='utf8'))
-WEB = ast.parse((ROOT / 'app/services/web_document_idempotency.py').read_text(encoding='utf8'))
 
 
 def _compile_tail(ns, batch):
+    # The extracted nodes are sliced below. Never share a mutated tree across scenarios.
+    routes = ast.parse((ROOT / 'app/routes/in_order.py').read_text(encoding='utf8'))
+    web_tree = ast.parse((ROOT / 'app/services/web_document_idempotency.py').read_text(encoding='utf8'))
     name = 'batch_complete_in_order' if batch else 'complete_in_order'
-    fn = next(n for n in ast.walk(ROUTES) if isinstance(n, ast.FunctionDef) and n.name == name)
+    fn = next(n for n in ast.walk(routes) if isinstance(n, ast.FunctionDef) and n.name == name)
     marker = 'stage_stock_document_snapshot' if batch else 'audit_reason'
     # Keep the original exception and commit boundaries including the success return.
     block = next(n for n in ast.walk(fn) if isinstance(n, ast.Try)
@@ -32,9 +33,9 @@ def _compile_tail(ns, batch):
         outer.body = outer.body[outer.body.index(block):]
         base = ast.parse('def finish():\n pass').body[0]
         base.body = [outer]
-    helpers = [n for n in ROUTES.body if isinstance(n, ast.FunctionDef)
+    helpers = [n for n in routes.body if isinstance(n, ast.FunctionDef)
                and n.name == '_notify_completed_in_order']
-    web = [n for n in WEB.body if isinstance(n, ast.FunctionDef)
+    web = [n for n in web_tree.body if isinstance(n, ast.FunctionDef)
            and n.name in ('stage_document_response', '_post_saved_stock')]
     exec(compile(ast.Module(helpers + web + [base], []), name, 'exec'), ns)
 

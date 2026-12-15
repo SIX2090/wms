@@ -15,7 +15,6 @@ from flask import Flask
 from sqlalchemy import create_engine, event
 
 APP = Path(__file__).resolve().parents[1] / 'app'
-TREE = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
 
 
 def _load(name):
@@ -28,17 +27,21 @@ def _load(name):
 def _ops():
     ns = dict(_SQLITE_PRAGMA_REGISTERED=False, db=Obj(), Path=Path, datetime=datetime,
               os=os, __file__=str(APP / 'app.py'))
-    for n in TREE.body:
+    tree = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
+    for n in tree.body:
         if isinstance(n, ast.FunctionDef) and n.name in (
                 '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
                 '_remove_backup_with_sidecars', 'backup_sqlite_on_startup', '_resolve_sqlite_db_path'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
-    return ns
+    dispatch = next(n for n in tree.body if isinstance(n, (ast.With, ast.If))
+                    and any(isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
+                            for x in ast.walk(n)))
+    return ns, compile(ast.Module([dispatch], []), 'backup-dispatch', 'exec')
 
 
 class StartupBoundary(unittest.TestCase):
     def test_set_sqlite_pragma(self):
-        ns = _ops()
+        ns, _ = _ops()
         with tempfile.TemporaryDirectory() as root:
             for url, expected in [('sqlite:///:memory:', 'memory'),
                                   ('sqlite:///' + (Path(root) / 'test.db').as_posix(), 'wal')]:
@@ -60,7 +63,7 @@ class StartupBoundary(unittest.TestCase):
                 self.assertEqual(len(connections), 2)
 
     def test_non_sqlite(self):
-        ns = _ops()
+        ns, _ = _ops()
         ns['db'].engine = Obj(dialect=Obj(name='other'))
         with patch.object(event, 'listens_for') as register:
             ns['_register_sqlite_pragma_listener']()
@@ -68,12 +71,8 @@ class StartupBoundary(unittest.TestCase):
 
     def test_server_database_lease_active(self):
         guard = _load('runtime_guard')
-        ns = _ops()
         # Only execute the actual top-level backup dispatch, excluding independent maintenance.
-        dispatch = next(n for n in TREE.body if isinstance(n, (ast.With, ast.If))
-                        and any(isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
-                                for x in ast.walk(n)))
-        code = compile(ast.Module([dispatch], []), 'backup-dispatch', 'exec')
+        ns, code = _ops()
         with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules, sqlite_snapshot=_load('sqlite_snapshot')):
             local = Path(root) / 'instance'
             local.mkdir()
