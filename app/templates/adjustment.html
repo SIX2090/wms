@@ -140,7 +140,7 @@
                         <td>{{ adjustment.operator.username if adjustment.operator else '-' }}</td>
                         <td>
                             {% if adjustment.status == 'pending' %}
-                            <span class="badge bg-warning">草稿</span>
+                            <span class="badge bg-warning">{{ '已冲回草稿' if adjustment.id in posted_ids else '草稿' }}</span>
                             {% elif adjustment.status == 'completed' %}
                             <span class="badge bg-success">已完成</span>
                             {% elif adjustment.status == 'cancelled' %}

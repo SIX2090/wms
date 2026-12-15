@@ -236,7 +236,7 @@
             {{ page_title or '库存调整单' }}
             {% if adjustment %}
             <span class="badge {{ 'bg-warning text-dark' if adjustment.status == 'pending' else 'bg-success' if adjustment.status == 'completed' else 'bg-secondary' }}">
-                {{ '草稿' if adjustment.status == 'pending' else '已完成' if adjustment.status == 'completed' else '已撤回' if adjustment.status == 'cancelled' else adjustment.status }}
+                {{ ('已冲回草稿' if has_stock_history else '草稿') if adjustment.status == 'pending' else '已完成' if adjustment.status == 'completed' else '已撤回' if adjustment.status == 'cancelled' else adjustment.status }}
             </span>
             {% endif %}
         </h2>

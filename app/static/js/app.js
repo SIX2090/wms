@@ -130,12 +130,10 @@ function toast(message, type, duration) {
     if (bodyNode) {
         bodyNode.textContent = message == null ? '' : String(message);
     }
-
     const remove = function() {
         item.classList.remove('show');
         setTimeout(function() { item.remove(); }, 220);
     };
-
     item.querySelector('.cb-toast-close').addEventListener('click', remove);
     stack.appendChild(item);
     requestAnimationFrame(function() { item.classList.add('show'); });
@@ -143,7 +141,6 @@ function toast(message, type, duration) {
         setTimeout(remove, duration);
     }
 }
-
 // 确认对话框
 function confirmDialog(message, options) {
     options = options || {};
@@ -2946,7 +2943,11 @@ function setupDetailRowSorting(table) {
 document.addEventListener('DOMContentLoaded', function() {
     // 确认及输入框共用事件和键盘边界
     initDialogEvents();
-
+    document.addEventListener('show.bs.modal', function() {
+        document.querySelectorAll('#cbToastStack .cb-toast-warning .cb-toast-body').forEach(function(body) {
+            if (['请选择要删除的记录', '请选择要删除的项'].includes(body.textContent)) body.closest('.cb-toast').remove();
+        });
+    });
     // 嵌入页面链接处理（PC-P1-13：合并重复点击监听，保留 target/download/静态导出与修饰键放行）
     if (isWmsEmbeddedPage()) {
         document.addEventListener('click', function(event) {

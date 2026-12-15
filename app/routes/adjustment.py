@@ -184,7 +184,7 @@ def register_adjustment_routes(app):
             StockTransaction.reference_id.in_([order.id for order in adjustments])).distinct()}
         deletable_ids = {order.id for order in adjustments
                          if _adjustment_delete_error(order, has_history=order.id in posted_ids) is None}
-        return render_template('adjustment.html', adjustments=adjustments, pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page, warehouses=get_warehouse_query_options(), default_warehouse=get_default_warehouse(), deletable_ids=deletable_ids)
+        return render_template('adjustment.html', adjustments=adjustments, pagination=pagination, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page, warehouses=get_warehouse_query_options(), default_warehouse=get_default_warehouse(), deletable_ids=deletable_ids, posted_ids=posted_ids)
 
     @app.route('/adjustment/add', methods=['GET'])
     @login_required
@@ -261,6 +261,7 @@ def register_adjustment_routes(app):
 
         return render_template('adjustment_add.html',
                              adjustment=adjustment,
+                             has_stock_history=adjustment.status == 'pending' and stocktake_adjustment_history(adjustment.id),
                              adjustment_warehouse_id=resolve_inventory_warehouse_id(adjustment.warehouse),
                              order_id=adjustment.id,
                              adjustment_no=adjustment.adjustment_no,
