@@ -2814,7 +2814,7 @@ def register_in_order_routes(app):
     @app.route('/in_order/<int:id>/complete', methods=['POST'])
     @require_role('warehouse')
     @login_required
-    def complete_in_order(id):
+    def complete_in_order(id, *, saved_payload=None):
         """Complete an inbound order and add stock."""
         from sqlalchemy.orm import selectinload
         from app import (DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem,
@@ -3013,6 +3013,16 @@ def register_in_order_routes(app):
                     'auto_requisition_id': auto_requisition.id if auto_requisition else None,
                     'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
                 }
+                if saved_payload is not None:
+                    # Server-owned payload. The receipt and stock share this one commit.
+                    if auto_requisition:
+                        saved_payload.update(
+                            msg=result['msg'],
+                            auto_requisition_id=result['auto_requisition_id'],
+                            auto_requisition_no=result['auto_requisition_no'],
+                        )
+                    stage_document_response(saved_payload)
+                    result = saved_payload
                 response = jsonify(result)
                 db.session.commit()
             except Exception as e:

@@ -53,7 +53,7 @@ class CompletionBoundary(unittest.TestCase):
         query.filter_by.side_effect = lambda **kw: (hit('config'), Obj(first=lambda: Obj(id=4)))[1]
         w = Obj(WechatShareConfig=Obj(query=query), _async_wechat_share_on_complete=lambda *a: hit('thread'))
         order = Obj(id=11, order_no='IN11')
-        ns = dict(app=app, db=Obj(session=session), order=order, id=11, force_submit=False,
+        ns = dict(app=app, saved_payload=None, db=Obj(session=session), order=order, id=11, force_submit=False,
                   auto_requisition=Obj(id=12, order_no='OUT12') if auto else None,
                   WechatShareConfig=w.WechatShareConfig, completed_orders=[], skipped=[],
                   log_operation=lambda *a, **kw: hit('log'), audit_checkpoint=None,
@@ -64,13 +64,18 @@ class CompletionBoundary(unittest.TestCase):
             if save:
                 receipt = Obj(response_json='')
                 g.web_document_receipt = (receipt, 'key')
+                original = ns['stage_document_response']
+                def stage(payload):
+                    hit('receipt')
+                    original(payload)
+                ns['stage_document_response'] = stage
                 def complete(id, **kwargs):
                     ns.update(kwargs)
                     return ns['finish']()
                 app.view_functions['complete_in_order'] = complete
                 result = ns['_post_saved_stock'](order, dict(id=11, order_no='IN11', status='success'),
                                                  'complete_in_order')
-                return app.make_response(result).get_json(), json.loads(receipt.response_json), events
+                return app.make_response(result).get_json(), json.loads(receipt.response_json or '{}'), events
             result = ns['finish']()
             return (result if batch else app.make_response(result).status_code), events
 
@@ -84,6 +89,28 @@ class CompletionBoundary(unittest.TestCase):
                     self.assertEqual(events.count('commit'), 1)
                     self.assertLess(events.index('commit'), events.index('config'))
                     self.assertNotIn('rollback', events)
+
+    def test_first_result_and_receipt(self):
+        for auto in (True, False):
+            body, receipt, events = self.exercise(False, 'thread', save=True, auto=auto)
+            self.assertEqual(body['id'], 11)
+            self.assertEqual(body['order_no'], 'IN11')
+            self.assertIs(body['completed'], True)
+            self.assertEqual(body.get('auto_requisition_id'), 12 if auto else None)
+            self.assertEqual(body.get('auto_requisition_no'), 'OUT12' if auto else None)
+            self.assertEqual('OUT12' in body['msg'], auto)
+            self.assertEqual(receipt, dict(fingerprint='key', response=body))
+            self.assertEqual(events.count('receipt'), 1)
+            self.assertLess(events.index('audit'), events.index('receipt'))
+            self.assertLess(events.index('receipt'), events.index('commit'))
+            self.assertEqual(events.count('commit'), 1)
+
+    def test_receipt_failure_rolls_back(self):
+        body, receipt, events = self.exercise(False, 'receipt', save=True)
+        self.assertEqual(body['status'], 'error')
+        self.assertFalse(receipt)
+        self.assertIn('rollback', events)
+        self.assertNotIn('commit', events)
 
     def test_precommit_failure(self):
         for batch in (True, False):

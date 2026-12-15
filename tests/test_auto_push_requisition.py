@@ -78,6 +78,36 @@ class TestAutoPushRequisition:
         self.client = app_module.app.test_client()
         _login(self.client)
 
+    def test_save_and_complete_replays_link_and_both_signed_movements(self):
+        headers = {'X-Idempotency-Key': 'purchase-and-issue-10'}
+        payload = {
+            'business_type': '采购入库', 'supplier_id': self.supplier_id, 'warehouse': '自动领料仓',
+            'save_and_complete': True, 'auto_push_requisition': True,
+            'items': [{'code': 'AUTO_MAT', 'quantity': 10, 'price': 12}],
+        }
+        first = self.client.post('/in_order/add', json=payload, headers=headers)
+        body = first.get_json()
+        assert first.status_code == 200 and body['status'] == 'success', body
+        assert body['completed'] and body['auto_requisition_no'] in body['msg']
+        assert self.client.post('/in_order/add', json=payload, headers=headers).get_json() == body
+        changed = dict(payload, auto_push_requisition=False)
+        assert self.client.post('/in_order/add', json=changed, headers=headers).status_code == 409
+        lookup = self.client.get('/in_order/save-result', headers=headers).get_json()['data']
+        assert lookup['order_status'] == 'completed'
+        assert lookup['saved_result']['auto_requisition_no'] == body['auto_requisition_no']
+        with app_module.app.app_context():
+            inbound, issue = InOrder.query.one(), OutOrder.query.one()
+            assert (inbound.id, issue.id) == (body['id'], body['auto_requisition_id'])
+            assert issue.order_no == body['auto_requisition_no']
+            assert inbound.status == issue.status == 'completed'
+            assert DocumentPushLine.query.filter_by(
+                source_document_type='purchase_in_order', source_document_id=inbound.id,
+                target_document_type='requisition', target_document_id=issue.id,
+            ).one().pushed_quantity == 10
+            movements = app_module.StockTransaction.query.filter_by(material_id=inbound.items[0].material_id)
+            assert sorted(row.quantity for row in movements) == [-10, 10]
+            assert Material.query.filter_by(code='AUTO_MAT').one().stock == 0
+
     def test_default_is_disabled_and_completion_does_not_create_requisition(self):
         html = self.client.get("/in_order/add").get_data(as_text=True)
         assert 'id="autoPushRequisition"' in html

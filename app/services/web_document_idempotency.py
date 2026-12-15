@@ -129,14 +129,18 @@ def _post_saved_stock(document, payload, complete_endpoint):
     db.session.flush()
     db.session.expire(document, ['items'])
     payload.update(completed=True, msg='已保存并办理')
-    stage_document_response(payload)
-    # 使用服务端固定的办理入口，保留登录和角色装饰器。写锁沿用本次幂等请求或编辑守卫。
-    result = make_response(current_app.view_functions[complete_endpoint](id=document.id))
+    # 入库的自动领料结果要等办理后才确定，由办理视图在提交前落回执。
+    complete = current_app.view_functions[complete_endpoint]
+    if complete_endpoint == 'complete_in_order':
+        result = make_response(complete(id=document.id, saved_payload=payload))
+    else:
+        stage_document_response(payload)
+        result = make_response(complete(id=document.id))
     data = result.get_json(silent=True) or {}
     if result.status_code != 200 or data.get('status') != 'success':
         db.session.rollback()
         return result
-    return jsonify(payload)
+    return result if complete_endpoint == 'complete_in_order' else jsonify(payload)
 
 
 def web_document_save_result(view_name, model):
@@ -152,9 +156,11 @@ def web_document_save_result(view_name, model):
     order = db.session.get(model, saved['id']) if saved and saved.get('id') else None
     if order is None:
         return jsonify(status='success', data=None)
-    return jsonify(status='success', data={
-        'id': order.id, 'order_no': order.order_no, 'order_status': order.status,
-    })
+    data = {'id': order.id, 'order_no': order.order_no, 'order_status': order.status}
+    if view_name == 'add_in_order' and saved.get('auto_requisition_id') and saved.get('auto_requisition_no'):
+        # Historical receipt, not a claim about the current state of the linked order.
+        data['saved_result'] = {key: saved[key] for key in ('auto_requisition_id', 'auto_requisition_no')}
+    return jsonify(status='success', data=data)
 
 
 def native_document_idempotent(endpoint):
