@@ -839,6 +839,8 @@ function calcRow(row) {
     calcTotal();
 }
 function updateCheckTotals(rows) {
+    // The warehouse change handler is shared by transfer, BOM and count forms.
+    if (docType !== 'check') return;
     const groups = new Map();
     for (const row of rows) {
         row.querySelector('.line-diff').value = '';

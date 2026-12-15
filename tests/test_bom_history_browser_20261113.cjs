@@ -54,6 +54,15 @@ let passed = 0, failed = 0;
 function test(name, run) {
     try {run(); passed++; console.log('PASS ' + name);} catch (error) {failed++; console.error('FAIL ' + name + ': ' + error.message);}
 }
+test('warehouse change never looks for stocktake cells on a transfer', () => {
+    const c = setup('transfer');
+    delete c.fields['.line-diff'];
+    delete c.fields['.count-total'];
+    delete c.fields['.system-stock'];
+    const qty = c.fields['.line-qty'].value;
+    c.context.updateCheckTotals(c.rows);
+    assert.equal(c.fields['.line-qty'].value, qty);
+});
 test('open and blur keep full original unit cost', () => {
     const c = setup(); assert.equal(c.fields['.line-price'].value, '1.2345');
     c.fields['.line-price'].fire('blur'); assert.equal(c.fields['.line-price'].value, '1.2345');
