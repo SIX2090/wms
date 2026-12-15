@@ -3908,11 +3908,12 @@ def backup_sqlite_on_startup():
         return
     if (os.environ.get('WMS_SKIP_STARTUP_BACKUP') or '').strip().lower() in ('1', 'true', 'yes'):
         return
-    uri = app.config.get('SQLALCHEMY_DATABASE_URI') or ''
-    prefix = 'sqlite:///'
-    if not uri.startswith(prefix):
+    resolved = _resolve_sqlite_db_path()
+    if not resolved:
         return
-    db_path = Path(uri[len(prefix):]).resolve()
+    db_path = Path(resolved).resolve()
+    if runtime_guard.server_database_lease_active() and not runtime_guard.server_database_lease_active(db_path):
+        raise RuntimeError('启动备份目标与当前数据库租约不一致')
     if not db_path.exists() or db_path.stat().st_size == 0:
         return
     backup_dir = Path(app.config.get('BACKUP_FOLDER') or Path(__file__).resolve().parent / 'backups')

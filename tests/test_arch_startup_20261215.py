@@ -31,7 +31,7 @@ def _ops():
     for n in TREE.body:
         if isinstance(n, ast.FunctionDef) and n.name in (
                 '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
-                '_remove_backup_with_sidecars', 'backup_sqlite_on_startup'):
+                '_remove_backup_with_sidecars', 'backup_sqlite_on_startup', '_resolve_sqlite_db_path'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
     return ns
 
@@ -75,7 +75,9 @@ class StartupBoundary(unittest.TestCase):
                                 for x in ast.walk(n)))
         code = compile(ast.Module([dispatch], []), 'backup-dispatch', 'exec')
         with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules, sqlite_snapshot=_load('sqlite_snapshot')):
-            source = Path(root) / 'source.db'
+            local = Path(root) / 'instance'
+            local.mkdir()
+            source = local / 'synthetic-lease.db'
             conn = sqlite3.connect(source)
             conn.execute('create table stock(q integer)')
             conn.execute('insert into stock values(10)')
@@ -83,8 +85,8 @@ class StartupBoundary(unittest.TestCase):
             conn.close()
             url = 'sqlite:///' + source.as_posix()
             folder = Path(root) / 'copies'
-            app = Flask(__name__)
-            app.config.update(BACKUP_FOLDER=str(folder), SQLALCHEMY_DATABASE_URI=url)
+            app = Flask(__name__, instance_path=str(local))
+            app.config.update(BACKUP_FOLDER=str(folder), SQLALCHEMY_DATABASE_URI='sqlite:///synthetic-lease.db')
             ns.update(app=app, runtime_guard=guard)
             callbacks = []
             with patch.dict(os.environ, WMS_SKIP_STARTUP_BACKUP='0', WMS_NO_DB_TOUCH='1',
@@ -94,6 +96,9 @@ class StartupBoundary(unittest.TestCase):
                 with patch.object(guard.atexit, 'register', callbacks.append):
                     guard.hold_server_database_lease({'DATABASE_URL': url})
                 try:
+                    with patch.dict(app.config, SQLALCHEMY_DATABASE_URI='sqlite:///other-synthetic.db'):
+                        with self.assertRaisesRegex(RuntimeError, '租约不一致'):
+                            exec(code, ns)
                     with patch.dict(os.environ, WMS_SKIP_STARTUP_BACKUP='1'):
                         exec(code, ns)
                         self.assertFalse(folder.exists())

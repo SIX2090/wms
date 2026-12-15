@@ -32,10 +32,11 @@ def acquire_database_lease(path, create_parent=False):
 _server_lease = None
 
 
-def server_database_lease_active():
+def server_database_lease_active(path=None):
     """Only a live lease owned by this process identifies an explicit server startup."""
     return (_server_lease is not None and _server_lease[0] == os.getpid()
-            and not _server_lease[1].closed)
+            and not _server_lease[1].closed
+            and (path is None or Path(path).resolve() == _server_lease[2]))
 
 
 def hold_server_database_lease(environ):
@@ -45,7 +46,7 @@ def hold_server_database_lease(environ):
     if target is not None:
         lease = acquire_database_lease(target, create_parent=True)
         atexit.register(lease.close)
-        _server_lease = (os.getpid(), lease)
+        _server_lease = (os.getpid(), lease, target)
 
 
 def server_database_path(environ):
