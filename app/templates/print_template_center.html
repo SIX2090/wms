@@ -173,6 +173,14 @@ function refreshCodeList(selectEl) {
     var input = form.querySelector('[data-code-target]');
     var list = document.getElementById(input.getAttribute('list'));
     var options = CODE_OPTIONS[selectEl.value] || [];
+    if (input.dataset.suggestedCode && input.value === input.dataset.suggestedCode) {
+        input.value = '';
+    }
+    delete input.dataset.suggestedCode;
+    if (!input.value && selectEl.value === 'label' && options.length === 1) {
+        input.value = options[0].code;
+        input.dataset.suggestedCode = input.value;
+    }
     list.innerHTML = '';
     options.forEach(function (item) {
         var opt = document.createElement('option');
@@ -185,6 +193,8 @@ function refreshCodeList(selectEl) {
     }
 }
 document.querySelectorAll('[data-code-source]').forEach(function (selectEl) {
+    var input = selectEl.closest('form').querySelector('[data-code-target]');
+    input.addEventListener('input', function () { delete input.dataset.suggestedCode; });
     selectEl.addEventListener('change', function () { refreshCodeList(selectEl); });
     refreshCodeList(selectEl);
 });
