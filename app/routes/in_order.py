@@ -530,6 +530,23 @@ def _build_in_order_excel(order, show_price=None):
 
 
 # no-test:reason=路由注册辅助函数，能力由 in_order_* 各路由测试覆盖
+def _notify_completed_in_order(order_id, order_no):
+    # The business transaction is final. Keep configuration reads off its session.
+    from flask import current_app
+    app_ref = current_app._get_current_object()
+    try:
+        from app import WechatShareConfig, _async_wechat_share_on_complete
+        with app_ref.app_context():
+            config = WechatShareConfig.query.filter_by(
+                enabled=True, immediate_on_complete=True, share_in_order=True,
+            ).first()
+            if config:
+                _async_wechat_share_on_complete(app_ref, config.id, order_id, order_no)
+    except Exception as exc:
+        app_ref.logger.warning('入库已完成，即时分享未启动 order_id=%s error=%s',
+                               order_id, type(exc).__name__)
+
+
 def register_in_order_routes(app):
     @app.route('/debug/in_order/<order_no>')
     @login_required
@@ -2801,7 +2818,7 @@ def register_in_order_routes(app):
         """Complete an inbound order and add stock."""
         from sqlalchemy.orm import selectinload
         from app import (DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem,
-                         PurchaseOrder, PurchaseOrderItem, WechatShareConfig,
+                         PurchaseOrder, PurchaseOrderItem,
                          _acquire_order_write_lock, _check_in_order_anomalies, _source_has_active_push,
                          _wechat_share_order, api_error,
                          assert_warehouse_active,
@@ -2985,31 +3002,26 @@ def register_in_order_routes(app):
                     order, deleting=False, operation='complete_in_order',
                     checkpoint=audit_checkpoint, reason=audit_reason,
                 )
+                order_no = order.order_no
+                log_operation('入库', f'入库单：{order_no}', 'in_order', id, commit=False)
+                if auto_requisition:
+                    log_operation('自动完成领料单', f'采购入库单：{order_no} 自动下推领料单：{auto_requisition.order_no}',
+                                  'out_order', auto_requisition.id, commit=False)
+                result = {
+                    'status': 'success',
+                    'msg': '提交成功' if not auto_requisition else f'提交成功，已自动下推并完成领料单 {auto_requisition.order_no}',
+                    'auto_requisition_id': auto_requisition.id if auto_requisition else None,
+                    'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
+                }
+                response = jsonify(result)
                 db.session.commit()
-                share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()
-                if share_now_config:
-                    # 异步执行微信分享（图片渲染 + HTTP 请求），不阻塞完成响应
-                    from app import _async_wechat_share_on_complete
-                    from flask import current_app
-                    _async_wechat_share_on_complete(
-                        current_app._get_current_object(),
-                        share_now_config.id, order.id, order.order_no,
-                    )
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败'}), 500
 
-            log_operation('入库', f'入库单：{order.order_no}', 'in_order', id)
-            if auto_requisition:
-                log_operation('自动完成领料单', f'采购入库单：{order.order_no} 自动下推领料单：{auto_requisition.order_no}', 'out_order', auto_requisition.id)
-            app.logger.info(f'入库单完成：{order.order_no}')
-            return jsonify({
-                'status': 'success',
-                'msg': '提交成功' if not auto_requisition else f'提交成功，已自动下推并完成领料单 {auto_requisition.order_no}',
-                'auto_requisition_id': auto_requisition.id if auto_requisition else None,
-                'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
-            })
+            _notify_completed_in_order(id, order_no)
+            return response
         except Exception as e:
             db.session.rollback()
             app.logger.exception(f'入库单完成异常: order_id={id}, order_no={order.order_no}')
@@ -4083,7 +4095,7 @@ def register_in_order_routes(app):
     def batch_complete_in_order():
         from sqlalchemy.orm import joinedload, selectinload
         from flask_login import current_user
-        from app import (InOrder, InOrderItem, PurchaseOrder, WechatShareConfig,
+        from app import (InOrder, InOrderItem, PurchaseOrder,
                          _acquire_order_write_lock, _check_in_order_anomalies,
                          _wechat_share_order, api_error, assert_warehouse_active,
                          get_default_warehouse, is_future_date,
@@ -4293,21 +4305,15 @@ def register_in_order_routes(app):
                     order, deleting=False, operation='complete_in_order',
                     checkpoint=audit_checkpoint, reason='批量完成入库单',
                 )
+                order_id, order_no = order.id, order.order_no
+                log_operation('入库', f'批量完成入库单：{order_no}', 'in_order', order_id, commit=False)
+                if auto_requisition is not None:
+                    log_operation('自动完成领料单', f'采购入库单：{order_no} 自动下推领料单：{auto_requisition.order_no}',
+                                  'out_order', auto_requisition.id, commit=False)
                 db.session.commit()
                 completed += 1
-                completed_orders.append(order.order_no)
-                log_operation('入库', f'批量完成入库单：{order.order_no}', 'in_order', order.id)
-                if auto_requisition is not None:
-                    log_operation('自动完成领料单', f'采购入库单：{order.order_no} 自动下推领料单：{auto_requisition.order_no}', 'out_order', auto_requisition.id)
-                share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()
-                if share_now_config:
-                    # 异步执行微信分享，不阻塞批量完成响应
-                    from app import _async_wechat_share_on_complete
-                    from flask import current_app
-                    _async_wechat_share_on_complete(
-                        current_app._get_current_object(),
-                        share_now_config.id, order.id, order.order_no,
-                    )
+                completed_orders.append(order_no)
+                _notify_completed_in_order(order_id, order_no)
             except ValueError as e:
                 db.session.rollback()
                 skipped.append(f'{order.order_no}({e})')
