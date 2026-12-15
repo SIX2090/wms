@@ -1,5 +1,6 @@
 """Old schema -> explicit additive upgrade; preserve existing row values."""
 import ast
+from contextlib import closing
 import hashlib
 from pathlib import Path
 import sqlite3
@@ -29,7 +30,7 @@ def old_database(path):
             table._columns.remove(column)
     engine = create_engine('sqlite:///' + path.as_posix())
     metadata.create_all(engine); engine.dispose()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("INSERT INTO material(id,code,name,stock) VALUES(1,'KEEP','保留物料',12.5)")
 
 
@@ -45,7 +46,7 @@ def test_plan_schema_upgrade(tmp_path):
 
 def test_apply_schema_upgrade(tmp_path):
     path = tmp_path / 'old.sqlite'; old_database(path)
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         before = conn.execute('SELECT * FROM material').fetchall()
         assert apply_schema_upgrade(conn, w.db.metadata) >= 3
         assert conn.execute('SELECT * FROM material').fetchall() == before
@@ -67,10 +68,10 @@ def test_upgrade_cli_preview_backup_and_no_bootstrap(tmp_path):
     assert path.read_bytes() == before
     applied = subprocess.run([sys.executable, script, '--db', str(path), '--apply', '--backup', str(backup)], capture_output=True, text=True, encoding='utf-8')
     assert applied.returncode == 0, applied.stderr
-    with sqlite3.connect(backup) as conn:
+    with closing(sqlite3.connect(backup)) as conn, conn:
         assert 'source_purchase_order_id' not in {r[1] for r in conn.execute('PRAGMA table_info(in_order)')}
         assert conn.execute('SELECT stock FROM material').fetchone()[0] == 12.5
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         assert conn.execute('SELECT count(*) FROM user').fetchone()[0] == 0
         assert conn.execute('SELECT count(*) FROM warehouse').fetchone()[0] == 0
 
@@ -137,7 +138,36 @@ def test_known_migration_gaps_have_explicit_upgrade_coverage(tmp_path):
     path = tmp_path / 'gaps.sqlite'
     engine = create_engine('sqlite:///' + path.as_posix())
     metadata.create_all(engine); engine.dispose()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         assert not plan_schema_upgrade(conn, w.db.metadata)['blocked']
         assert apply_schema_upgrade(conn, w.db.metadata) >= len(active)
         assert not plan_schema_upgrade(conn, w.db.metadata)['statements']
+
+
+def test_cli_upgrade_rechecks_schema_and_restorable_snapshot(tmp_path, monkeypatch):
+    from startup_check import verify_schema_or_raise
+    from runtime_guard import acquire_database_lease
+    monkeypatch.delenv('WMS_SCHEMA_CHECK', raising=False)
+    path, backup = tmp_path / '历史.sqlite', tmp_path / '原件.sqlite'
+    old_database(path)
+    command = [sys.executable, str(ROOT / 'scripts/upgrade_schema.py'), '--db', str(path),
+               '--apply', '--backup', str(backup)]
+    before = path.read_bytes()
+    with acquire_database_lease(path):
+        locked = subprocess.run(command, capture_output=True, timeout=60)
+        assert locked.returncode != 0 and not backup.exists() and path.read_bytes() == before
+    result = subprocess.run(command, capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    engine = create_engine('sqlite:///' + path.as_posix())
+    try:
+        assert 'schema-check: ok' in verify_schema_or_raise(w.app, w.db, engine=engine)
+    finally:
+        engine.dispose()
+    restored = tmp_path / 'restored.sqlite'
+    restored.write_bytes(backup.read_bytes())
+    for target in (restored, path):
+        with closing(sqlite3.connect(target)) as conn, conn:
+            assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)
+            assert conn.execute('SELECT stock FROM material').fetchall() == [(12.5,)]
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(in_order)')}
+            assert ('source_purchase_order_id' in columns) == (target == path)

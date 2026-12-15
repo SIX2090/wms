@@ -9,6 +9,7 @@ import stat
 import time
 
 import backup_scheduler
+from runtime_guard import resolve_existing_file
 
 _APP_DIR = Path(__file__).resolve().parent
 # A flattened/offline install must not register an unrelated parent-drive directory.
@@ -56,7 +57,7 @@ def resolve_backup_file(sources, source, filename, protected_paths=()):
     if (not stat.S_ISREG(info.st_mode) or
             getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)):
         raise ValueError('不允许访问备份目录中的链接或非普通文件')
-    resolved = candidate.resolve(strict=True)
+    resolved = resolve_existing_file(candidate)
     if resolved.parent != root:
         raise ValueError('备份路径超出注册目录')
     protected = {os.path.normcase(str(Path(value).resolve())) for value in protected_paths if value}

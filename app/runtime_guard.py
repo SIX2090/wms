@@ -6,6 +6,26 @@ from pathlib import Path
 # Repair task: AUDIT-FULL-20261016-001-F01
 
 
+def resolve_existing_file(path):
+    """Strict resolution, including synthetic Windows profiles without DOS mappings."""
+    try:
+        return path.resolve(strict=True)
+    except PermissionError as denied:
+        if (os.name != 'nt' or getattr(denied, 'winerror', None) != 5 or os.environ.get('FLASK_ENV') != 'testing'
+                or '..' in path.parts):
+            raise
+        # A test setting alone grants nothing. Require the OS-owned LPAC profile,
+        # pin every component, reject reparse points / hard links and check identity.
+        try:
+            from scripts.verify_db_guard import owned_test_file
+            with owned_test_file(path) as checked:
+                if checked == path and checked.samefile(path):
+                    return checked
+        except (ImportError, SystemExit, OSError, ValueError) as error:
+            raise denied from error
+        raise
+
+
 def acquire_database_lease(path, create_parent=False):
     """返回持锁文件句柄；关闭/进程退出自动释放，残留锁文件不表示占用。"""
     target = Path(path).resolve()

@@ -1,4 +1,5 @@
 """Index-only upgrade gaps: synthetic files, read-only startup, atomic repair."""
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -44,10 +45,12 @@ def index_gap(tmp_path):
     path = tmp_path / 'index-gap.sqlite'
     engine = create_engine('sqlite:///' + path.as_posix())
     w.db.metadata.create_all(engine)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("INSERT INTO material(id,code,name,stock) VALUES(1,'KEEP','Keep',12.5)")
         connection.execute('DROP INDEX idx_ai_retry_run')
         connection.execute('DROP INDEX idx_ai_retry_original')
+    # Offline maintenance requires all fixture handles to be closed.
+    engine.dispose()
     yield path, engine
     engine.dispose()
 
@@ -67,7 +70,7 @@ def test_preview_lists_index_only_gap_without_writing(index_gap):
 
 def test_apply_restores_only_missing_indexes_and_is_idempotent(index_gap):
     path, _ = index_gap
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         rows = connection.execute('SELECT * FROM material').fetchall()
         objects = set(connection.execute('SELECT type,name FROM sqlite_master'))
         assert apply_schema_upgrade(connection, w.db.metadata) == 2
@@ -94,10 +97,10 @@ def test_index_only_cli_requires_backup_and_preserves_source_preview(index_gap, 
     assert path.read_bytes() == before
     applied = run('--apply', '--backup', str(backup))
     assert applied.returncode == 0, applied.stderr
-    with sqlite3.connect(backup) as connection:
+    with closing(sqlite3.connect(backup)) as connection, connection:
         assert 'idx_ai_retry_run' not in {row[1] for row in connection.execute('PRAGMA index_list(ai_agent_retry_record)')}
         assert connection.execute('SELECT stock FROM material').fetchone() == (12.5,)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         assert 'idx_ai_retry_run' in {row[1] for row in connection.execute('PRAGMA index_list(ai_agent_retry_record)')}
         assert connection.execute('SELECT stock FROM material').fetchone() == (12.5,)
         assert connection.execute('SELECT count(*) FROM user').fetchone() == (0,)
@@ -128,7 +131,7 @@ def test_same_name_wrong_definition_is_blocked(tmp_path, definition):
     table = Table('existing', metadata, Column('a', Integer), Column('b', Integer))
     Index('ix_expected', table.c.a, table.c.b)
     path = tmp_path / 'wrong.sqlite'
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute('CREATE TABLE existing(a INTEGER,b INTEGER)')
         connection.execute(definition)
         before = connection.execute("SELECT sql FROM sqlite_master WHERE name='ix_expected'").fetchone()
@@ -150,7 +153,7 @@ def test_missing_unique_index_rejects_startup_and_failed_upgrade_rolls_back(tmp_
     table = Table('existing', metadata, Column('id', Integer), Column('code', String), Column('extra', String))
     Index('ix_unique_code', table.c.code, unique=True)
     path = tmp_path / 'unique.sqlite'
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute('CREATE TABLE existing(id INTEGER,code VARCHAR)')
         connection.executemany('INSERT INTO existing VALUES(?,?)', [(1, 'same'), (2, 'same')])
         connection.commit()

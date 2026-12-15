@@ -6,10 +6,11 @@ import sqlite3
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'app'))
 from db import db
 import models  # noqa: F401 -- metadata only, deliberately never import app.py
-from runtime_guard import acquire_database_lease
+from runtime_guard import acquire_database_lease, resolve_existing_file
 from schema_upgrade import plan_schema_upgrade, apply_schema_upgrade
 
 
@@ -19,7 +20,7 @@ def main(argv=None):
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--backup', type=Path)
     args = parser.parse_args(argv)
-    target = args.db.resolve(strict=True)
+    target = resolve_existing_file(args.db)
     if args.apply and (args.backup is None or args.backup.resolve() == target or args.backup.exists()):
         parser.error('--apply 必须指定尚不存在、且不同于源库的 --backup 路径')
     lease = acquire_database_lease(target) if args.apply else None

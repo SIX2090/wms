@@ -316,3 +316,38 @@ def test_infrastructure_verifier_uses_current_route():
     spec = importlib.util.spec_from_file_location('backup_catalog_infra_check', ROOT / 'scripts/verify_infra_fixes.py')
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     assert module.main() == 0
+
+
+def test_resolve_existing_file(tmp_path):
+    marker = make_database(tmp_path / '备份.db')
+    sources = {'manual': {'directory': tmp_path, 'auto_only': False}}
+    resolved = catalog.resolve_backup_file(sources, 'manual', marker.name)
+    assert resolved.samefile(marker)
+    with pytest.raises(ValueError, match='业务数据库'):
+        catalog.resolve_backup_file(sources, 'manual', marker.name, [marker])
+    with pytest.raises(FileNotFoundError):
+        catalog.resolve_backup_file(sources, 'manual', 'missing.db')
+
+
+def test_denied_resolution_never_accepts_an_unproved_path(tmp_path, monkeypatch):
+    from scripts import verify_db_guard
+    marker = make_database(tmp_path / 'marker.db')
+    denied = PermissionError('denied')
+    denied.winerror = 5
+
+    original = Path.resolve
+
+    def refuse(path, strict=False):
+        if path == marker and strict:
+            raise denied
+        return original(path, strict=strict)
+
+    def unowned(*args):
+        raise SystemExit('unowned profile')
+
+    monkeypatch.setattr(Path, 'resolve', refuse)
+    monkeypatch.setattr(verify_db_guard, 'owned_test_file', unowned)
+    with pytest.raises(PermissionError) as failure:
+        catalog.resolve_backup_file({'manual': {'directory': tmp_path, 'auto_only': False}},
+                                    'manual', marker.name)
+    assert failure.value is denied
