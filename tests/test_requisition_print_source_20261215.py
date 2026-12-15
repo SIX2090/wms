@@ -34,3 +34,28 @@ class RequisitionPrintSource(unittest.TestCase):
         self.assertGreater(page.index(code), page.index('function revertOrder('))
         subprocess.run(['node', '-e', "const b={disabled:true};const document={querySelectorAll:s=>s==='[data-revert-ready]'?[b]:[]};"
                         + code + ";require('assert').strictEqual(b.disabled,false);"], check=True, timeout=10)
+
+    def test_readonly_requisition_displays_source_without_writing_back(self):
+        form = (ROOT / 'templates/document_table_form.html').read_text(encoding='utf8')
+        line = Template(next(s for s in form.splitlines() if 'name="production_order"' in s))
+        for readonly, typed, expected in [(True, '', 'GD102'), (False, '', ''), (True, '原值', '原值')]:
+            html = line.render(header={'production_order': typed}, readonly=readonly,
+                               g={'requisition_source_number': 'GD102'})
+            self.assertEqual(BeautifulSoup(html, 'html.parser').input['value'], expected)
+
+    def test_source_picker_enter_starts_first_page_once(self):
+        text = (ROOT / 'templates/after_sale_out_add.html').read_text(encoding='utf8')
+        start = text.index('let sourcePickerKind')
+        setup = text[start:text.index('function clearSourcePicker', start)]
+        code = """
+const calls=[],assert=require('node:assert/strict'),events={};
+const document={getElementById:id=>id==='sourcePickerSearch'?{addEventListener:(k,v)=>events[k]=v}:null};
+function loadSourcePicker(n){calls.push(n);}
+""" + setup + """
+let blocked=0;
+for(const [key,isComposing,keyCode] of [['Enter',true,13],['a',false,65],['Enter',false,229],['Enter',false,13]]) {
+    if(events.keydown) events.keydown({key,isComposing,keyCode,preventDefault(){blocked++},stopPropagation(){}});
+}
+assert.deepEqual(calls,[1]);assert.equal(blocked,1);
+"""
+        subprocess.run(['node', '-e', code], check=True, timeout=10)

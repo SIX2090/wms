@@ -241,7 +241,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">工单</label>
-                        <input type="text" class="form-control" name="production_order" value="{{ header.production_order or '' }}" {% if readonly %}readonly{% endif %}>
+                        <input type="text" class="form-control" name="production_order" value="{{ header.production_order or (g.requisition_source_number if readonly and g is defined else '') or '' }}" {% if readonly %}readonly{% endif %}>
                     </div>
                 </div>
                 <div class="col-md-3">
