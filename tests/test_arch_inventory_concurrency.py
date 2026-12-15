@@ -172,4 +172,3 @@ def test_transfer_and_revert_preserve_stock(receipt_case, bins):
                         warehouse_id=whid, material_id=mid, location=loc).one().quantity == qty
             if bins:
                 assert find_location_ledger_mismatches() == []
-
