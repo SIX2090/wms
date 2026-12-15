@@ -29,12 +29,23 @@ def acquire_database_lease(path, create_parent=False):
     return handle
 
 
+_server_lease = None
+
+
+def server_database_lease_active():
+    """Only a live lease owned by this process identifies an explicit server startup."""
+    return (_server_lease is not None and _server_lease[0] == os.getpid()
+            and not _server_lease[1].closed)
+
+
 def hold_server_database_lease(environ):
     """Hold the selected SQLite file's lease until this server process exits."""
+    global _server_lease
     target = server_database_path(environ)
     if target is not None:
         lease = acquire_database_lease(target, create_parent=True)
         atexit.register(lease.close)
+        _server_lease = (os.getpid(), lease)
 
 
 def server_database_path(environ):

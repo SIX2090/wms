@@ -1,0 +1,116 @@
+"""Isolated ORM events and backup boundary. No WMS application import."""
+import ast
+from datetime import datetime
+import importlib.util
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+from types import SimpleNamespace as Obj
+import unittest
+from unittest.mock import patch
+
+from flask import Flask
+from sqlalchemy import create_engine, event
+
+APP = Path(__file__).resolve().parents[1] / 'app'
+TREE = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, APP / (name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ops():
+    ns = dict(_SQLITE_PRAGMA_REGISTERED=False, db=Obj(), Path=Path, datetime=datetime,
+              os=os, __file__=str(APP / 'app.py'))
+    for n in TREE.body:
+        if isinstance(n, ast.FunctionDef) and n.name in (
+                '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
+                '_remove_backup_with_sidecars', 'backup_sqlite_on_startup'):
+            exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
+    return ns
+
+
+class StartupBoundary(unittest.TestCase):
+    def test_set_sqlite_pragma(self):
+        ns = _ops()
+        with tempfile.TemporaryDirectory() as root:
+            for url, expected in [('sqlite:///:memory:', 'memory'),
+                                  ('sqlite:///' + (Path(root) / 'test.db').as_posix(), 'wal')]:
+                engine = create_engine(url)
+                ns['db'].engine = engine
+                connections = []
+                event.listen(engine, 'connect', lambda *args: connections.append(1))
+                for _ in range(2):
+                    ns['_register_sqlite_pragma_listener']()
+                self.assertFalse(connections)
+                for _ in range(2):
+                    try:
+                        with engine.connect() as conn:
+                            for key, value in [('journal_mode', expected), ('synchronous', 1),
+                                               ('busy_timeout', 30000), ('foreign_keys', 1)]:
+                                self.assertEqual(conn.exec_driver_sql('PRAGMA ' + key).scalar(), value)
+                    finally:
+                        engine.dispose()
+                self.assertEqual(len(connections), 2)
+
+    def test_non_sqlite(self):
+        ns = _ops()
+        ns['db'].engine = Obj(dialect=Obj(name='other'))
+        with patch.object(event, 'listens_for') as register:
+            ns['_register_sqlite_pragma_listener']()
+            register.assert_not_called()
+
+    def test_server_database_lease_active(self):
+        guard = _load('runtime_guard')
+        ns = _ops()
+        # Only execute the actual top-level backup dispatch, excluding independent maintenance.
+        dispatch = next(n for n in TREE.body if isinstance(n, (ast.With, ast.If))
+                        and any(isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
+                                for x in ast.walk(n)))
+        code = compile(ast.Module([dispatch], []), 'backup-dispatch', 'exec')
+        with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules, sqlite_snapshot=_load('sqlite_snapshot')):
+            source = Path(root) / 'source.db'
+            conn = sqlite3.connect(source)
+            conn.execute('create table stock(q integer)')
+            conn.execute('insert into stock values(10)')
+            conn.commit()
+            conn.close()
+            url = 'sqlite:///' + source.as_posix()
+            folder = Path(root) / 'copies'
+            app = Flask(__name__)
+            app.config.update(BACKUP_FOLDER=str(folder), SQLALCHEMY_DATABASE_URI=url)
+            ns.update(app=app, runtime_guard=guard)
+            callbacks = []
+            with patch.dict(os.environ, WMS_SKIP_STARTUP_BACKUP='0', WMS_NO_DB_TOUCH='1',
+                            WMS_STARTUP_BACKUP_MIN_INTERVAL_SECONDS='600'):
+                exec(code, ns)
+                self.assertFalse(folder.exists(), 'plain import created backup')
+                with patch.object(guard.atexit, 'register', callbacks.append):
+                    guard.hold_server_database_lease({'DATABASE_URL': url})
+                try:
+                    with patch.dict(os.environ, WMS_SKIP_STARTUP_BACKUP='1'):
+                        exec(code, ns)
+                        self.assertFalse(folder.exists())
+                    exec(code, ns)
+                    exec(code, ns)
+                    copies = list(folder.glob('*.db'))
+                    self.assertEqual(len(copies), 1)
+                    db = sqlite3.connect(copies[0])
+                    try:
+                        self.assertEqual(db.execute('pragma integrity_check').fetchone(), ('ok',))
+                        self.assertEqual(db.execute('select q from stock').fetchone(), (10,))
+                    finally:
+                        db.close()
+                finally:
+                    callbacks[0]()
+                self.assertFalse(guard.server_database_lease_active())
+
+
+if __name__ == '__main__':
+    unittest.main()
