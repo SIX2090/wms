@@ -232,7 +232,11 @@ def test_T6_schema_alter_statements_stay_in_sync():
     auto_migrate_database（app.py）/ ensure_in_order_item_batch_columns（app.py）/
     fix_db_columns.py 三处必须使用同一批列定义，否则存量库自愈会与迁移分叉。
     """
-    app_src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    app_src = (
+        (APP_DIR / "app.py").read_text(encoding="utf-8")
+        + "\n"
+        + (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8")
+    )
     fix_src = (APP_DIR / "fix_db_columns.py").read_text(encoding="utf-8")
 
     for stmt in (

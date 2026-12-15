@@ -266,16 +266,17 @@ def test_migration_and_ensure_share_same_helpers():
     """防 R6 漂移：建表 DDL 与历史回填在仓库内只有一份实现，
     auto_migrate_database 与 ensure_opening_stock_doc_table 共用。"""
     src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    combined_src = src + "\n" + (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8")
     assert "def _create_opening_stock_doc_table(cursor):" in src
     assert "def _backfill_opening_stock_docs(cursor):" in src
     # DDL 只出现一次（在公共函数内）；若有人复制粘贴第二份即报红
-    assert src.count("CREATE TABLE IF NOT EXISTS opening_stock_doc") == 1
-    assert src.count("INSERT INTO opening_stock_doc") == 1
+    assert combined_src.count("CREATE TABLE IF NOT EXISTS opening_stock_doc") == 1
+    assert combined_src.count("INSERT INTO opening_stock_doc") == 1
     # 两条链路都必须接线到公共函数
-    assert "_create_opening_stock_doc_table(cursor)" in src   # auto_migrate Step 1
-    assert "_backfill_opening_stock_docs(cursor)" in src      # auto_migrate Step 5
-    assert "_create_opening_stock_doc_table(cur)" in src      # ensure 兜底
-    assert "_backfill_opening_stock_docs(cur)" in src         # ensure 兜底
+    assert "_create_opening_stock_doc_table(cursor)" in combined_src   # auto_migrate Step 1
+    assert "_backfill_opening_stock_docs(cursor)" in combined_src      # auto_migrate Step 5
+    assert "_create_opening_stock_doc_table(cur)" in src               # ensure 兜底
+    assert "_backfill_opening_stock_docs(cur)" in src                  # ensure 兜底
     # 启动注册：ensure_opening_stock_doc_table() 必须在 ensure_opening_stock_doc_columns() 之后
     from tests.startup_source_contracts import startup_dispatch_positions
     dispatches = startup_dispatch_positions(src)

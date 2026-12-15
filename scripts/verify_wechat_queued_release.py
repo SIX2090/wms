@@ -185,7 +185,10 @@ def _static_checks() -> dict:
                if isinstance(node, ast.FunctionDef) and node.name == 'backfill_stock_txn_warehouse_id']
     _check(r, 'app_py_source_anchor_is_unique', lambda: len(anchors) == 1)
     _check(r, 'inventory_truth_matches_current_source_anchor',
-           lambda: len(anchors) == 1 and f'`app/app.py:{anchors[0]}`' in _text(DOC))
+           lambda: len(anchors) == 1 and (
+               '`app/app.py::backfill_stock_txn_warehouse_id`' in _text(DOC)
+               or f'`app/app.py:{anchors[0]}`' in _text(DOC)
+           ))
     pause = _text(PAUSE_SRC)
     _check(r, 'pause_guard_still_covers_resend_path',
            lambda: "r'/wechat_share/log/\\d+/resend'" in pause

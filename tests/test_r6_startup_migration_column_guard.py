@@ -34,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+LEGACY_MIGRATE_PY = ROOT / "app" / "legacy_migrate.py"
 
 # auto_migrate_database 中「f-string 动态拼接」的 ALTER 数量（无法静态取列名）。
 # 若这个数字变化，说明有人引入了新的动态形式，必须人工核对是否已被兜底覆盖，
@@ -167,7 +168,8 @@ def test_no_new_column_without_unconditional_ensure():
     存量库上炸——后者请想清楚，前 5 次事故都是这么来的。
     """
     src = APP_PY.read_text(encoding='utf-8')
-    mig_cols, dynamic = _migration_columns(src)
+    mig_src = LEGACY_MIGRATE_PY.read_text(encoding='utf-8')
+    mig_cols, dynamic = _migration_columns(mig_src)
     covered = _unconditional_ensure_columns(src)
     gap = mig_cols - covered
 
@@ -189,8 +191,8 @@ def test_no_new_column_without_unconditional_ensure():
 
 def test_dynamic_alter_count_unchanged():
     """动态 f-string ALTER 数量变化 → 人工核对（它会绕过本闸门）。"""
-    src = APP_PY.read_text(encoding='utf-8')
-    _, dynamic = _migration_columns(src)
+    mig_src = LEGACY_MIGRATE_PY.read_text(encoding='utf-8')
+    _, dynamic = _migration_columns(mig_src)
     assert dynamic == KNOWN_DYNAMIC_ALTERS, (
         f"auto_migrate_database 里动态拼接的 ALTER 数量从 {KNOWN_DYNAMIC_ALTERS} "
         f"变成 {dynamic}：动态列无法静态取列名，请人工确认已有无条件兜底，"
@@ -201,9 +203,22 @@ def test_dynamic_alter_count_unchanged():
 def test_known_gap_documented_not_growing():
     """债务规模只许缩小：记录当前缺口数，防止有人偷偷加列不补兜底。"""
     src = APP_PY.read_text(encoding='utf-8')
-    mig_cols, _ = _migration_columns(src)
+    mig_src = LEGACY_MIGRATE_PY.read_text(encoding='utf-8')
+    mig_cols, _ = _migration_columns(mig_src)
     covered = _unconditional_ensure_columns(src)
     gap = mig_cols - covered
     assert len(KNOWN_GAP) == len(gap), (
         f"KNOWN_GAP 登记 {len(KNOWN_GAP)} 条，实测缺口 {len(gap)} 条，两侧须一致"
     )
+
+
+def test_auto_migrate_database():
+    """卡片 4 回归：auto_migrate_database 已迁入 app/legacy_migrate.py 且 app/app.py 保留薄重导出。"""
+    mig_src = LEGACY_MIGRATE_PY.read_text(encoding='utf-8')
+    app_src = APP_PY.read_text(encoding='utf-8')
+    assert re.search(r'^def auto_migrate_database\(\):', mig_src, re.M)
+    assert not re.search(r'^def auto_migrate_database\(', app_src, re.M)
+    assert 'from legacy_migrate import auto_migrate_database' in app_src
+    # 确认模块顶部零 import app，防止循环导入
+    header = mig_src.split('def auto_migrate_database(', 1)[0]
+    assert 'import app' not in header and 'from app' not in header

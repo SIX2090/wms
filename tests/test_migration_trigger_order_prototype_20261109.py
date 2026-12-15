@@ -69,7 +69,11 @@ class MigrationTriggerOrdering(unittest.TestCase):
             self.addCleanup(guard.stop)
 
     def test_deferring_status_backfill_changes_trigger_dependent_results(self):
-        source = (ROOT / 'app/app.py').read_text(encoding='utf-8')
+        source = (
+            (ROOT / 'app/legacy_migrate.py').read_text(encoding='utf-8')
+            + '\n'
+            + (ROOT / 'app/app.py').read_text(encoding='utf-8')
+        )
         fixture = runpy.run_path(str(ROOT / 'tests/test_ai_migration_full_memory_20261108.py'))
         cls = fixture['FullMigrationMemory']
         results = []

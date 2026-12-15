@@ -21,6 +21,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app' / 'app.py'
+LEGACY_MIGRATE_SOURCE = ROOT / 'app' / 'legacy_migrate.py'
 spec = importlib.util.spec_from_file_location('sqlite_schema_checkpoint', ROOT / 'app/sqlite_schema_checkpoint.py')
 checkpoint_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checkpoint_module)
@@ -156,13 +157,19 @@ class FullMigrationMemory(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.assertTrue(all(not row[2] for row in self.db.execute('PRAGMA database_list')))
         tree = ast.parse(SOURCE.read_text(encoding='utf-8-sig'))
-        self.migration = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
-                              and n.name == 'auto_migrate_database')
+        migration_nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+                           and n.name == 'auto_migrate_database']
+        if migration_nodes:
+            self.migration = migration_nodes[0]
+        else:
+            legacy_tree = ast.parse(LEGACY_MIGRATE_SOURCE.read_text(encoding='utf-8-sig'))
+            self.migration = next(n for n in legacy_tree.body if isinstance(n, ast.FunctionDef)
+                                  and n.name == 'auto_migrate_database')
         helper_names = {'_create_opening_stock_doc_table', '_backfill_opening_stock_docs',
                         '_opening_stock_legacy_unique_index', '_opening_stock_rebuild_table',
                         '_location_inventory_rebuild_table'}
         self.functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                          and (node.name in helper_names or node is self.migration)]
+                          and node.name in helper_names] + [self.migration]
         self.assertEqual(len(self.functions), len(helper_names) + 1)
         synthetic_schema(self.db, self.migration)
 

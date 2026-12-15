@@ -254,7 +254,11 @@ def test_performance_index_declared_in_model_and_migration(index_name):
     故模型侧检索范围扩展为「app/app.py + app/models/*.py」；迁移 DDL 仍留在 app.py。
     断言意图不变：模型侧 + 迁移侧各出现一次。
     """
-    src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    src = (
+        (APP_DIR / "app.py").read_text(encoding="utf-8")
+        + "\n"
+        + (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8")
+    )
     model_src = "\n".join(
         p.read_text(encoding="utf-8")
         for p in sorted((APP_DIR / "models").glob("*.py"))
