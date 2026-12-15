@@ -212,9 +212,9 @@
                 {% elif order.status == 'completed' %}
                 {% if is_issue %}
                 {% from '_issue_revert.html' import summary %}
-                <button class="btn btn-sm btn-outline-warning" id="issueRevert" data-summary="{{ summary(order.order_no, order.warehouse, order.items, push_source) }}" onclick="revertOrder({{ order.id }})"><i class="bi bi-arrow-return-left"></i> 撤销领料</button>
+                <button class="btn btn-sm btn-outline-warning" id="issueRevert" data-summary="{{ summary(order.order_no, order.warehouse, order.items, push_source) }}" disabled data-revert-ready onclick="revertOrder({{ order.id }})"><i class="bi bi-arrow-return-left"></i> 撤销领料</button>
                 {% else %}
-                <button class="btn btn-sm btn-outline-warning" onclick="revertOrder({{ order.id }})">
+                <button class="btn btn-sm btn-outline-warning" disabled data-revert-ready onclick="revertOrder({{ order.id }})">
                     <i class="bi bi-arrow-return-left"></i> 反提交
                 </button>
                 {% endif %}
@@ -1439,6 +1439,8 @@ function revertOrder(id, btn) {
     return (typeof WMS !== 'undefined' && typeof WMS.withActionLock === 'function')
         ? WMS.withActionLock('outOrderRevert:' + id, btn, exec) : exec();
 }
+
+document.querySelectorAll('[data-revert-ready]').forEach(function(button) { button.disabled = false; });
 
 // ==================== 删除单据 ====================
 function deleteOrder(id, btn) {

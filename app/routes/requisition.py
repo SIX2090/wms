@@ -48,6 +48,7 @@ def register_requisition_routes(app):
         from models.documents import SalesOrder, SalesOrderItem, WorkOrder, ProductionRequisition
         from sqlalchemy import or_
         return ProductionRequisition.work_order.has(or_(
+            WorkOrder.work_order_no.like(pattern),
             WorkOrder.source_sales_order.has(or_(SalesOrder.contract_no.like(pattern), SalesOrder.project_name.like(pattern))),
             WorkOrder.source_sales_order_item.has(or_(SalesOrderItem.contract_no.like(pattern), SalesOrderItem.project_name.like(pattern))),
         ))
@@ -66,6 +67,7 @@ def register_requisition_routes(app):
         if sort_by not in allowed_sorts:
             sort_by = 'created_at'
         query = ProductionRequisition.query.options(
+            joinedload(ProductionRequisition.work_order),
             joinedload(ProductionRequisition.operator),
             joinedload(ProductionRequisition.bom),
             selectinload(ProductionRequisition.items).options(
@@ -946,6 +948,7 @@ def register_requisition_routes(app):
         if sort_by not in allowed_sorts:
             sort_by = 'created_at'
         query = ProductionRequisition.query.options(
+            joinedload(ProductionRequisition.work_order),
             joinedload(ProductionRequisition.bom),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit),
@@ -982,7 +985,7 @@ def register_requisition_routes(app):
                         order.req_no,
                         order.date.strftime('%Y-%m-%d') if order.date else '',
                         order.warehouse or '',
-                        order.production_order or '',
+                        order.display_production_order or '',
                         order.purpose or '',
                         order.bom.bom_no if order.bom else '',
                         material.code if material else '',
@@ -997,7 +1000,7 @@ def register_requisition_routes(app):
                         order.location or '', *document_terms(order),
                     ])
             else:
-                rows.append([order.req_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.warehouse or '', order.production_order or '', order.purpose or '', order.bom.bom_no if order.bom else '', '', '', '', '', 0, 0, '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.picker or '', order.location or '', *document_terms(order)])
+                rows.append([order.req_no, order.date.strftime('%Y-%m-%d') if order.date else '', order.warehouse or '', order.display_production_order or '', order.purpose or '', order.bom.bom_no if order.bom else '', '', '', '', '', 0, 0, '草稿' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')), order.remark or '', order.picker or '', order.location or '', *document_terms(order)])
         return _workbook_response(
             'requisitions.xlsx',
             '工单领料',
@@ -1177,7 +1180,7 @@ def register_requisition_routes(app):
                     order.req_no,
                     order.date.strftime('%Y-%m-%d') if order.date else '',
                     order.warehouse or '',
-                    order.production_order or '',
+                    order.display_production_order or '',
                     order.purpose or '',
                     item.material.code if item.material else '',
                     item.material.name if item.material else '',
@@ -1302,8 +1305,8 @@ def register_requisition_routes(app):
 
         order_no = generate_order_no('OI')
         purpose_parts = [f'生产退料：原领料单 {order.req_no}']
-        if (order.production_order or '').strip():
-            purpose_parts.append(f'工单 {order.production_order.strip()}')
+        if (order.display_production_order or '').strip():
+            purpose_parts.append(f'工单 {order.display_production_order.strip()}')
         purpose_text = ' / '.join(purpose_parts)[:200]
         remark_text = (req_payload.remark or '').strip() or f'来源工单领料单 {order.req_no}，请核对实退数量后完成入库'
 

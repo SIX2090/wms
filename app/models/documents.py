@@ -704,6 +704,11 @@ class ProductionRequisition(db.Model):
     bom = db.relationship('BOM', backref='requisitions')  # BOM
     items = db.relationship('ProductionRequisitionItem', backref='requisition')  # Requisition details
 
+    @property
+    def display_production_order(self):
+        saved = (self.production_order or '').strip()
+        return saved or (self.work_order.work_order_no if self.work_order else '')
+
 
 class ProductionRequisitionItem(db.Model):
     """Production requisition item."""

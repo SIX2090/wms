@@ -149,7 +149,7 @@
                             </td>
                             <td>{{ requisition.date }}</td>
                             <td>{{ requisition.warehouse or '-' }}</td>
-                            <td>{{ requisition.production_order or '-' }}</td>
+                            <td>{{ requisition.display_production_order or requisition.production_order or '-' }}</td>
                             <td>{{ requisition.purpose or '-' }}</td>
                             <td>{% if requisition.bom %}{{ requisition.bom.bom_no }} · {{ requisition.bom.product_name }} {{ requisition.bom.version or '' }}{% else %}-{% endif %}</td>
                             <td class="text-center">
