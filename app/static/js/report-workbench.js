@@ -39,8 +39,8 @@
         }
         function outputRestriction() {
             return applied.get('warehouse_id') === '0'
-                ? '全部仓库可查询。打印和导出请先选择一个仓库并查询。'
-                : '请先选择仓库并查询，再打印或导出。';
+                ? '全部仓库可查询。打印和导出请先选择具体仓库并查询。'
+                : '请先选择具体仓库并查询，再打印或导出。';
         }
         function enableOutputs(enabled) {
             preview.disabled = !enabled;
