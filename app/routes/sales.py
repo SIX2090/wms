@@ -853,8 +853,13 @@ def register_sales_routes(app):
             return jsonify({'status': 'error', 'msg': '生成销售出库草稿失败，请稍后重试'}), 500
 
     @app.route('/sales/add')
+    @require_role('warehouse', 'sales')
     @login_required
     def sales_order_add_page():
+        from flask import abort
+        from flask_login import current_user
+        if current_user.role not in ('admin', 'warehouse', 'sales'):
+            abort(403)
         from datetime import date
         from sqlalchemy.orm import joinedload
         from app import (Customer, Employee, Material, generate_sales_order_no,
@@ -1216,6 +1221,10 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_order_edit_page(id):
+        from flask import abort
+        from flask_login import current_user
+        if current_user.role not in ('admin', 'warehouse', 'sales'):
+            abort(403)
         from sqlalchemy.orm import joinedload
         from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem, Warehouse,
                          material_selectable_filter, serialize_material_without_stock)

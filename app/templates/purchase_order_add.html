@@ -117,7 +117,7 @@
 
 <div class="card">
     <div class="card-body">
-        <form id="purchaseOrderForm">
+        <form method="dialog" id="purchaseOrderForm">
             {% if not can_manage_purchase_order %}<p class="text-muted small">当前账号可查看采购订单。制单与保存由采购或管理员办理。</p>{% endif %}
             <fieldset id="purchaseOrderFields"{% if not can_manage_purchase_order %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

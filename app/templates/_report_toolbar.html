@@ -2,7 +2,7 @@
 <div id="reportToolbar" class="flex-wrap align-items-center gap-2 mb-3 no-print wms-responsive-actions"
      role="toolbar" aria-label="报表工具栏" data-report-workbench
      data-report-kind="{{ kind }}" data-export-action="{{ export_action }}"
-     data-export-url="{{ export_url }}" data-warehouse="{{ warehouse or '' }}">
+     data-export-url="{{ export_url }}" data-warehouse="{{ warehouse if warehouse is not none else '' }}">
     <button type="button" class="btn btn-outline-primary btn-sm" id="refreshReportBtn"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
     <button type="button" class="btn btn-outline-success btn-sm" id="exportReportBtn"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</button>
     <details id="reportPrintMenu">

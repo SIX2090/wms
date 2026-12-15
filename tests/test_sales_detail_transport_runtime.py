@@ -107,4 +107,4 @@ def test_empty_selection_keeps_original_warning_and_zero_requests():
 def test_actual_jinja_preserves_existing_roles_and_status_actions(role,status,shipped,expected):
     nodes=Controls(render(role=role,status=status,shipped=shipped)).nodes
     buttons=[a for tag,a in nodes if tag=='button' and a.get('onclick','').startswith(('postAction(','createOutbound(','createSelectedOutbound('))]
-    assert len(buttons)==(expected if role in ('admin','warehouse','purchase','sales') else 0)
+    assert len(buttons)==(expected if role in ('admin','warehouse','sales') else 0)

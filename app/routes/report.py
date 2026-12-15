@@ -602,7 +602,7 @@ def register_report_routes(app):
                          _apply_header_or_item_contract_filters)
         # BUG-2026-10-20-003：默认统计只计已完成；显式 document_type 是列表打印，
         # 允许按当前状态筛选（未筛状态则全状态），并逐行展示状态，避免把草稿当实绩。
-        warehouse, wh_err = resolve_request_warehouse(request.args, include_inactive=True)
+        warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False, include_inactive=True)
         if wh_err:
             return api_error(wh_err, 400)
         document_type = (request.args.get('document_type') or '').strip()

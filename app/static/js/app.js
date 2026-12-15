@@ -1444,6 +1444,7 @@ const WMS_ACTION_MODULES = {
         deleteUrl: '/purchase_request/batch_delete',
         detailDeleteUrl: '/purchase_request/{id}/delete',
         exportUrl: '/purchase_request/export',
+        detailExportUrl: '/purchase_request/{id}/export',
         importUrl: '/purchase_request/import',
         templateUrl: '/export/template/purchase_request'
     },
@@ -1458,6 +1459,7 @@ const WMS_ACTION_MODULES = {
         detailDeleteUrl: '/purchase_order/{id}/delete',
         detailPrintUrl: '/purchase_order/{id}/print_options',
         exportUrl: '/purchase_order/export',
+        detailExportUrl: '/purchase_order/{id}/export',
         importUrl: '/purchase_order/import',
         templateUrl: '/export/template/purchase_order'
     },
@@ -1919,6 +1921,18 @@ function printCurrent(module) {
         if (module.key === 'in_order' || module.key === 'out_order') {
             var listPrint = new URL(module.printListUrl, window.location.origin);
             listPrint.searchParams.set('document_type', module.key);
+            var filterId = module.key === 'in_order' ? 'inOrderFilterWarehouseId' : 'outOrderFilterWarehouseId';
+            var warehouse = document.getElementById(filterId);
+            if (warehouse) {
+                var applied = new URLSearchParams(window.location.search).get('warehouse_id');
+                if (!warehouse.value || (applied && warehouse.value !== applied) ||
+                    (!applied && !warehouse.selectedOptions[0].defaultSelected)) {
+                    showToast('请先选择仓库并查询，再打印清单。', 'warning');
+                    warehouse.focus();
+                    return;
+                }
+                listPrint.searchParams.set('warehouse_id', warehouse.value);
+            }
             window.open(buildReportPrintUrl(listPrint.pathname + listPrint.search), '_blank');
             return;
         }
@@ -1951,7 +1965,7 @@ function csvEscape(value) {
 }
 
 function exportVisibleTable(module) {
-    var table = document.querySelector('table');
+    var table = document.querySelector('#itemTable, #docTable') || document.querySelector('table');
     if (!table) {
         showToast('当前页面没有可导出的表格', 'warning');
         return;

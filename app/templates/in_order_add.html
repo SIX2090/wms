@@ -44,7 +44,7 @@
     {% else %}
     <div class="d-flex gap-2 wms-entry-secondary-actions">
         {% if can_create_in and business_type == '采购入库' %}
-        <button type="button" class="btn btn-success" data-wms-save-complete="1" data-wms-save-complete-label="保存" onclick="submitForm(false, true)" title="保存单据并完成入库，成功后继续新增采购入库单">
+        <button type="button" class="btn btn-success" data-wms-save-complete="1" data-wms-save-complete-label="保存" onclick="submitForm(false, true)" title="完成入库后查看本单，连续录单请用保存并新增">
             <i class="bi bi-check-circle"></i> 保存
         </button>
         {% elif can_create_in %}
@@ -56,7 +56,7 @@
         <a data-wms-back href="{{ return_list_url or '/in_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
-        {% if can_create_in and business_type != '采购入库' %}
+        {% if can_create_in %}
         <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">
             <i class="bi bi-plus-square"></i> 保存并新增
         </button>
@@ -70,7 +70,7 @@
 {% endif %}
 <div class="card">
     <div class="card-body">
-        <form id="addForm">
+        <form method="dialog" id="addForm">
             {% if not can_create_in %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" data-draft-ignore="1" name="order_id" value="{{ order_id or '' }}">
@@ -573,10 +573,8 @@
         if (form) {
             form.addEventListener('input', markDirty);
             form.addEventListener('change', markDirty);
-            form.addEventListener('submit', function() {
-                clearDraft();
-                clearInterval(autoSaveTimer);
-            });
+            // 仅显式保存并收到回执后清草稿，阻止扫码回车触发浏览器原生提交。
+            form.addEventListener('submit', function(event) { event.preventDefault(); });
         }
 
         // 接入全站统一 DocumentDraft（顶部非侵入恢复横幅 + 与 DocumentGrid 右键删行/粘贴联动）

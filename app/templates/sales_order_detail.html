@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% set uses_date_picker = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
-{% set can_manage_sales = current_user.role in ['admin', 'warehouse', 'purchase', 'sales'] %}
+{% set can_manage_sales = current_user.role in ['admin', 'warehouse', 'sales'] %}
 {% set default_sales_list_url = url_for('sales_order_list') %}
 {% set sales_return_url = filtered_list_return(default_sales_list_url) if filtered_list_return is defined else default_sales_list_url %}
 {% set has_from_list = request is defined and request.args.get('from_list') %}
 {% block title %}销售订单 {{ order.order_no }}{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_sales %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }}{% if not can_manage_sales %} wms-read-only-actionbar{% endif %}{% if current_user.role not in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %} wms-no-export-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
@@ -46,7 +46,9 @@
                 {% if current_user.role in ('admin', 'warehouse', 'sales') %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_equipment_page', id=order.id, from_product_receipt=receipt_handoff.receipt.id if receipt_handoff else None) }}">逐台设备与发货</a>
                 {% endif %}
+                {% if current_user.role in ('admin', 'warehouse', 'sales', 'finance') %}
                 {{ document_print_menu('sales_order', order.id) }}
+                {% endif %}
                 {% if current_user.role in ['admin', 'warehouse'] and order.shipment_status in ['partial', 'shipped', 'closed'] %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales_return_new', sales_id=order.id) }}">发起销售退货</a>
                 {% endif %}

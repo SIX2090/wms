@@ -156,6 +156,38 @@ def register_purchase_request_routes(app):
             execution_stats=execution_stats,
         )
 
+    @app.route('/purchase_request/<int:id>/export')
+    @login_required
+    def export_purchase_request_detail(id):
+        from sqlalchemy.orm import joinedload
+        from app import (Material, PurchaseRequest, PurchaseRequestItem, _workbook_response,
+                         build_purchase_request_execution, price_dimension_enabled,
+                         purchase_request_item_has_material)
+        order = PurchaseRequest.query.options(
+            joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material).joinedload(Material.unit),
+            joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.unit),
+        ).get_or_404(id)
+        items = [item for item in order.items if purchase_request_item_has_material(item)]
+        execution = build_purchase_request_execution(items, order)
+        prices = price_dimension_enabled()
+        rows = []
+        for index, item in enumerate(items, 1):
+            material = item.material
+            unit = item.unit or (material.unit if material else None)
+            progress = execution[item.id]
+            rows.append([
+                order.request_no, index, item.material_code or (material.code if material else ''),
+                item.material_name or (material.name if material else ''),
+                item.spec or (material.spec if material else ''), unit.name if unit else '',
+                item.quantity, progress['ordered_quantity'], progress['remaining_to_order'],
+                str(order.expected_date or ''), item.contract_no, item.project_name,
+                *([item.estimated_price, item.estimated_amount] if prices else []), item.remark,
+            ])
+        return _workbook_response(
+            f'purchase_request_{order.request_no}.xlsx', '采购申请明细',
+            ['申请编号', '行号', '物料编码', '物料名称', '规格', '单位', '申请数量', '已转采购', '未转采购',
+             '期望到货日', '合同编号', '工程名称', *(['预估单价', '预估金额'] if prices else []), '备注'], rows)
+
     @app.route('/purchase_request/<int:id>')
     @login_required
     def purchase_request_detail(id):

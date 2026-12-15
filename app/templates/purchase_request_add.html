@@ -134,7 +134,7 @@
 
 <div class="card">
     <div class="card-body">
-        <form id="addForm">
+        <form method="dialog" id="addForm">
             {% if not can_manage_purchase_request %}<p class="alert alert-info py-2 small">当前账号仅支持查阅采购申请，新增与保存由采购或管理员办理。</p>{% endif %}
             <fieldset id="purchaseRequestFields"{% if not can_manage_purchase_request %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

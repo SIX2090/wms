@@ -958,8 +958,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                 if (completeRes && completeRes.status === 'success') {
                     showDocumentSavedToast('已入库 ' + (data.order_no || '') +
                         (completeRes.auto_requisition_id ? '。' + completeRes.msg : ''));
-                    const destination = businessType === '采购入库' ? '/in_order/add' :
-                        (saveAndNew ? returnAddUrl : `/in_order/${data.id}`);
+                    const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
                     window.location.href = typeof preserveEmbeddedUrl === 'function'
                         ? preserveEmbeddedUrl(destination) : destination;
                 } else {

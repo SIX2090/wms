@@ -6,7 +6,7 @@ def collect_stock_print_data(args):
     """Use the screen's full filtered query and warehouse ledger, never its page limit."""
     from app import get_warehouse_stock_quantities, resolve_request_warehouse
     from routes.stock_query import build_stock_material_query, get_stock_query_filters
-    warehouse, error = resolve_request_warehouse(args)
+    warehouse, error = resolve_request_warehouse(args, allow_default=False)
     if error:
         raise ValueError(error)
     quantities = get_warehouse_stock_quantities(warehouse)

@@ -2,9 +2,14 @@
     'use strict';
 
     var shell = document.getElementById('mobileRequisitionShell');
-    if (!shell || !global.WMS || !global.WMS.api) {
+    if (!shell || shell.dataset.bound === '1') return;
+    if (!global.WMS || !global.WMS.api) {
+        var feedback = document.getElementById('reqScanFeedback');
+        feedback.hidden = false;
+        feedback.textContent = '领料功能加载失败，请刷新页面重试。';
         return;
     }
+    shell.dataset.bound = '1';
 
     var locationEnabled = shell.dataset.locationEnabled === '1';
     var initialReqNo = (shell.dataset.initialReqNo || '').trim();
@@ -234,17 +239,25 @@
         }
     }
 
+    var taskSequence = 0;
     function loadTasks() {
+        var sequence = ++taskSequence;
+        pendingListContainer.textContent = workOrderListContainer.textContent = '正在加载领料任务…';
+        tabBadgePending.textContent = tabBadgeWorkOrders.textContent = '…';
         var q = (searchFilter.value || '').trim();
         var wh = (warehouseFilter.value || '').trim();
         return global.WMS.api.get('/mobile/api/requisition/tasks', {
             query: { q: q, warehouse: wh }
         }).then(function(data) {
+            if (sequence !== taskSequence) return;
             taskState = data || { pending_requisitions: [], work_orders: [] };
             renderTaskLists();
             return taskState;
         }).catch(function(err) {
-            setFeedback((err && err.message) || '加载领料任务失败', 'err');
+            if (sequence !== taskSequence) return;
+            tabBadgePending.textContent = tabBadgeWorkOrders.textContent = '-';
+            pendingListContainer.textContent = workOrderListContainer.textContent =
+                (err && err.message) || '加载领料任务失败，请点击刷新重试。';
         });
     }
 

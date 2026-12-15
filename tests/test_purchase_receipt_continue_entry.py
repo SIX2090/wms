@@ -1,4 +1,4 @@
-"""Execute the completion callbacks: only successful purchase receipts open a fresh form."""
+"""Execute the completion callbacks: only explicit continuous entry opens a fresh form."""
 import json
 from pathlib import Path
 import shutil
@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize('page', ['add', 'detail'])
 @pytest.mark.parametrize('kind', ['采购入库', '产品入库', '其他入库'])
 @pytest.mark.parametrize('status', ['success', 'error', 'warning'])
-def test_completion_navigation(page, kind, status):
+@pytest.mark.parametrize('continuous', [True, False])
+def test_completion_navigation(page, kind, status, continuous):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js required to execute browser completion callbacks')
@@ -42,18 +43,19 @@ function showAnomalyWarning() {warned++;}
 function showConfirm() {return Promise.resolve(true);}
 function csrfFetch() {return Promise.resolve({json: () => Promise.resolve(response)});}
 const data = {id: 7};
-const saveAndNew = false;
-const returnAddUrl = '/in_order/add?type=product';
+const saveAndNew = ''' + json.dumps(continuous) + ''';
+const returnAddUrl = ''' + json.dumps('/in_order/add' if kind == '采购入库' else '/in_order/add?type=product') + ''';
 ''' + f'const businessType = {json.dumps(kind)}; const response = {json.dumps(dict(status=status, anomalies=[]))};\n' + helper + '\nconst WMS = window.WMS; WMS.api = {postRaw: () => Promise.resolve(response)};\n' + action + '''
 setImmediate(() => process.stdout.write(JSON.stringify({url: window.location.href, cleared, reloaded, warned, issues})));
 '''
     result = subprocess.run([node, '-e', script], text=True, encoding='utf-8', capture_output=True, check=True)
     actual = json.loads(result.stdout)
-    if status == 'success' and kind == '采购入库':
+    if status == 'success' and kind == '采购入库' and page == 'add' and continuous:
         assert actual['url'] == '/in_order/add'
         assert actual['cleared'] == (1 if page == 'add' else 0)
     elif page == 'add':
-        assert actual['url'] == ('/in_order/7' if status == 'success' else 'original')
+        target = '/in_order/add?type=product' if continuous else '/in_order/7'
+        assert actual['url'] == (target if status == 'success' else 'original')
         assert actual['cleared'] == 1
         if status != 'success':
             assert len(actual['issues']) == 1

@@ -37,6 +37,11 @@
             var warehouse = applied.get('warehouse_id');
             return !!warehouse && warehouse !== '0';
         }
+        function outputRestriction() {
+            return applied.get('warehouse_id') === '0'
+                ? '全部仓库可查询。打印和导出请先选择一个仓库并查询。'
+                : '请先选择仓库并查询，再打印或导出。';
+        }
         function enableOutputs(enabled) {
             preview.disabled = !enabled;
             download.classList.toggle('disabled', !enabled);
@@ -49,7 +54,7 @@
                 return false;
             }
             if (!allowOutput()) {
-                status.textContent = '请选择具体仓库并查询后再输出报表。';
+                status.textContent = outputRestriction();
                 return false;
             }
             return true;
@@ -90,7 +95,7 @@
                 ready = true;
                 download.href = outputUrl('download');
                 enableOutputs(allowOutput());
-                status.textContent = allowOutput() ? '输出当前已查询条件的全部结果；模板文件为 Excel。' : '请选择具体仓库并查询后再打印。';
+                status.textContent = allowOutput() ? '输出当前已查询条件的全部结果；模板文件为 Excel。' : outputRestriction();
             } catch (error) {
                 if (token !== requestId) return;
                 status.textContent = (error.message || '打印模板加载失败') + '，请重新加载。';

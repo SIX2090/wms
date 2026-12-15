@@ -172,10 +172,13 @@ class TestInoutExportWarehouseScope(_BaseExport):
         assert [row[7] for row in in_rows] == [20], in_rows
         assert [row[7] for row in out_rows] == [7], out_rows
 
-    def test_inout_print_default_warehouse_fallback(self):
-        self._setup(with_default=True)
+    def test_inout_print_requires_explicit_default_warehouse(self):
+        wh_a_id, _, _ = self._setup(with_default=True)
         client = _make_client()
-        resp = client.get("/report/inout/print")
+        for path in ("/report/inout/print", "/report/inout/export"):
+            missing = client.get(path)
+            assert missing.status_code == 400 and "请选择仓库" in missing.get_json()["msg"]
+        resp = client.get(f"/report/inout/print?warehouse_id={wh_a_id}")
         wb = _read_xlsx(resp)
         _, in_rows = _sheet_rows(wb, "入库统计")
         _, out_rows = _sheet_rows(wb, "领料统计")

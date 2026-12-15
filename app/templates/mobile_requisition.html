@@ -538,6 +538,9 @@
 }
 </style>
 
+{% endblock %}
+{% block extra_js %}
+{{ super() }}
 <script src="{{ url_for('static', filename='cdn/zxing-library-0.23.0.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-requisition.js') }}?v={{ static_asset_version('js/mobile-requisition.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

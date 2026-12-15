@@ -105,7 +105,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
     </div>
 
     <div class="doc-body">
-        <form {% if doc_type == 'check' and (readonly or linked_adjustments) %}data-wms-no-delete{% endif %} id="docForm" class="doc-form {{ 'readonly-mask' if readonly else '' }}">
+        <form method="dialog" {% if doc_type == 'check' and (readonly or linked_adjustments) %}data-wms-no-delete{% endif %} id="docForm" class="doc-form {{ 'readonly-mask' if readonly else '' }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">

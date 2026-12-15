@@ -156,7 +156,7 @@
             当前已开启「销售出库必须关联销售订单」。请<a href="{{ url_for('sales_outbound_selection_page') }}" class="alert-link">从销售订单选单</a>。管理员关闭此设置后可直接录入无订单的销售出库。
         </div>
         {% endif %}
-        <form id="addForm">
+        <form method="dialog" id="addForm">
             {% if not can_create_out %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" data-draft-ignore="1" name="order_id" value="{{ order_id or '' }}">

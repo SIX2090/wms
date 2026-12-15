@@ -882,6 +882,40 @@ def register_purchase_order_routes(app):
             app.logger.error(f'保存采购单失败: {e}')
             return api_error('保存失败，请稍后重试')
 
+    @app.route('/purchase_order/<int:id>/export')
+    @purchase_order_read_required
+    @login_required
+    def export_purchase_order_detail(id):
+        from sqlalchemy.orm import joinedload
+        from app import (Material, PurchaseOrder, PurchaseOrderItem, _workbook_response,
+                         build_purchase_order_execution, price_dimension_enabled)
+        from services.document_contracts import line_terms
+        order = PurchaseOrder.query.options(
+            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit)
+        ).get_or_404(id)
+        execution = build_purchase_order_execution(order)
+        prices = price_dimension_enabled()
+        rows = []
+        for index, item in enumerate(order.items, 1):
+            material = item.material
+            progress = execution[item.id]
+            rows.append([
+                order.order_no, index, order.supplier.name if order.supplier else '',
+                material.code if material else '', material.name if material else '',
+                material.spec if material else '', material.unit.name if material and material.unit else '',
+                item.quantity, progress['completed_quantity'], progress['returned_quantity'],
+                progress['pending_receive_quantity'],
+                0 if order.status == 'closed' else round(max(item.quantity - progress['fulfilled_quantity'], 0), 4),
+                progress['remaining_to_push'], str(order.expected_date or ''),
+                str(item.confirmed_receipt_date or ''), item.confirmed_receipt_quantity,
+                *line_terms(item, order)[1:], *([item.price, item.amount] if prices else []), item.remark,
+            ])
+        return _workbook_response(
+            f'purchase_order_{order.order_no}.xlsx', '采购订单明细',
+            ['采购单号', '行号', '供应商', '物料编码', '物料名称', '规格', '单位', '采购数量', '已入库',
+             '已退货', '待办入库', '未入库', '可下推', '预计到货日', '确认到货日', '确认到货量',
+             '合同编号', '工程名称', *(['单价', '金额'] if prices else []), '备注'], rows)
+
     @app.route('/purchase_order/<int:id>')
     @purchase_order_read_required
     @login_required
