@@ -13,7 +13,7 @@ from werkzeug.security import generate_password_hash
 ROOT=Path(__file__).resolve().parents[1]
 
 def main() -> None:
-    sys.path.insert(0,str(ROOT/"app")); os.environ.setdefault("FLASK_ENV","testing"); os.environ.setdefault("WMS_SKIP_DB_UPGRADE","1")
+    sys.path.insert(0,str(ROOT/"app")); os.environ.setdefault("FLASK_ENV","testing"); os.environ.setdefault("WMS_SKIP_DB_UPGRADE","1"); os.environ.setdefault("WMS_ALLOW_INSECURE_COOKIE","1")
     import app as wms
     from ai.models import AIConversation, AIMessage
     wms.app.config.update(TESTING=True,WTF_CSRF_ENABLED=False)

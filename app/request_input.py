@@ -1,5 +1,6 @@
 """Typed document and round26 JSON boundaries; never echo invalid input values."""
 # AI_FIX_TASK: AI-BROWSER-AUDIT-FIX-20261101-002
+from typing import Any
 import math
 import json
 
@@ -339,3 +340,92 @@ class AdjustmentSaveInput(BaseModel):
         if self.order_id is not None and self.id is not None and self.order_id != self.id:
             raise ValueError('Conflicting document identifiers')
         return self
+
+
+class AgentBudgetCheckInput(BaseModel):
+    """AI-R13 Agent 预算检查输入契约（兼容历史附加字段）。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    max_steps: int = Field(default=20)
+    max_duration_seconds: int = Field(default=600)
+    max_tool_calls: int = Field(default=50)
+    deadline_iso: str | None = None
+    concurrency_key: str | None = None
+    started_at_iso: str | None = None
+    current_steps: int = Field(default=0)
+    current_tool_calls: int = Field(default=0)
+    now_iso: str | None = None
+
+
+class AgentConcurrencyLockInput(BaseModel):
+    """AI-R13 Agent 并发互斥锁输入契约。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    action: str | None = 'acquire'
+    concurrency_key: str | None = ''
+    run_id: str | None = ''
+    lock_ttl_seconds: int = Field(default=600)
+
+
+class AgentCircuitBreakerInput(BaseModel):
+    """AI-R13 Provider 熔断器输入契约。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    action: str | None = 'check'
+    provider_name: str | None = ''
+    threshold: int = Field(default=5)
+    cooldown_seconds: int = Field(default=60)
+    success: bool = False
+    failure_reason: str | None = None
+
+
+class AgentHumanConfirmationInput(BaseModel):
+    """AI-R13 人工确认请求输入契约。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    action: str | None = 'request'
+    run_id: str | None = ''
+    confirm_action: str | None = ''
+    step_no: int = Field(default=0)
+    target_type: str | None = ''
+    target_id: int | str | None = None
+    reason: str | None = ''
+    decision: str | None = ''
+
+
+class AgentRetryRecordInput(BaseModel):
+    """AI-R13 重试记录输入契约。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    action: str | None = 'list'
+    original_run_id: str | None = ''
+    retry_run_id: str | None = ''
+    retry_reason: str | None = ''
+    original_evidence: dict[str, Any] | None = None
+    retry_count: int = Field(default=1)
+
+
+class AgentValidateSafetyInput(BaseModel):
+    """AI-R13 安全停止校验输入契约（兼容历史附加字段）。"""
+
+    model_config = ConfigDict(extra='ignore')
+
+    max_steps: int = Field(default=20)
+    max_duration_seconds: int = Field(default=600)
+    max_tool_calls: int = Field(default=50)
+    deadline_iso: str | None = None
+    concurrency_key: str | None = None
+    started_at_iso: str | None = None
+    current_steps: int = Field(default=0)
+    current_tool_calls: int = Field(default=0)
+    now_iso: str | None = None
+    actions: list[str] | None = None
+    was_stopped: bool | None = None
+    user_role: str | None = 'admin'
+    action_check: str | None = 'read'
+    allowed_roles: list[str] | tuple[str, ...] | None = None

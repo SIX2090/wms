@@ -14,6 +14,7 @@ APP_DIR = ROOT / "app"
 os.chdir(APP_DIR)
 sys.path.insert(0, str(APP_DIR))
 os.environ.setdefault("WMS_BOOTSTRAP_PASSWORD", "admin")
+os.environ.setdefault("WMS_ALLOW_INSECURE_COOKIE", "1")
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["WMS_DATABASE_URI"] = "sqlite:///:memory:"
 
