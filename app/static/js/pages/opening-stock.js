@@ -51,6 +51,17 @@ function warehouseOptionsHtml(selectedId) {
     return opts.join('');
 }
 
+// 新录数量和单价与期初保存接口同为两位。保留未填、非法值供校验，历史快照不参与改写。
+function openingEntryValue(value) {
+    if (value === '' || value == null || !Number.isFinite(Number(value)) || Number(value) < 0) return value;
+    return window.WMSMoney.round(Number(value));
+}
+
+function commitOpeningNumber(index, input) {
+    input.value = openingEntryValue(input.value);
+    updateField(index, input.getAttribute('data-field'), input.value);
+}
+
 function renderRows() {
     if (window.openingStockDocumentGrid && typeof window.openingStockDocumentGrid.clearSelection === 'function') {
         window.openingStockDocumentGrid.clearSelection();
@@ -62,6 +73,10 @@ function renderRows() {
         updateTotal();
         return;
     }
+    rows.forEach(row => {
+        row.quantity = openingEntryValue(row.quantity);
+        row.price = openingEntryValue(row.price);
+    });
     gridBody.innerHTML = rows.map((row, index) => `
         <tr data-index="${index}" data-saved-state="${row.line_id ? 'saved' : 'unsaved'}" title="${row.line_id ? '已建账（右键「删除行」将立即回冲库存）' : '尚未保存'}">
             <td class="text-center" data-column-key="select"><input type="checkbox" class="opening-row-check" data-index="${index}"${selectedFlags[index] ? ' checked' : ''} onchange="onRowCheckToggle(${index}, this.checked)" aria-label="勾选第 ${index + 1} 行"></td>
@@ -72,8 +87,8 @@ function renderRows() {
             <td data-column-key="material_name"><input value="${escapeHtml(row.material_name || '')}" readonly></td>
             <td data-column-key="spec"><input value="${escapeHtml(row.spec || '')}" readonly></td>
             <td data-column-key="unit"><input value="${escapeHtml(row.unit || '')}" readonly></td>
-            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);"></td>
-            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);"></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(amountOf(row), false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="${escapeHtml(row.remark || '')}" oninput="updateField(${index}, 'remark', this.value);"></td>
         </tr>
@@ -961,8 +976,8 @@ function parsePasteLines(text, defaultDate) {
         result.items.push({
             material_id: material.id,
             warehouse_id: wh ? wh.id : '',
-            quantity: qty,
-            price: prc,
+            quantity: openingEntryValue(qty),
+            price: openingEntryValue(prc),
             remark: remark || '',
             date: rowDate || defaultDate || '',
         });
@@ -1356,8 +1371,8 @@ function appendOpeningRowInPlace() {
             <td data-column-key="material_name"><input value="" readonly></td>
             <td data-column-key="spec"><input value="" readonly></td>
             <td data-column-key="unit"><input value="" readonly></td>
-            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="" oninput="updateField(${index}, 'quantity', this.value);"></td>
-            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);"></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(0, false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="" oninput="updateField(${index}, 'remark', this.value);"></td>
         </tr>`;
@@ -1428,7 +1443,7 @@ function initOpeningStockDocumentGrid() {
             setValue: function(tr, _cell, ctrl, val) {
                 const idx = Number(tr.dataset.index);
                 ctrl.value = val;
-                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'quantity', val);
+                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl);
             }
         },
         {
@@ -1441,7 +1456,7 @@ function initOpeningStockDocumentGrid() {
             setValue: function(tr, _cell, ctrl, val) {
                 const idx = Number(tr.dataset.index);
                 ctrl.value = val;
-                if (Number.isInteger(idx) && rows[idx]) updateField(idx, 'price', val);
+                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl);
             }
         },
         { key: 'amount', label: '期初余额', readonly: true, headerAliases: ['金额', '余额'] },
@@ -1498,7 +1513,7 @@ function initOpeningStockDocumentGrid() {
                 material_name: mat.name || '',
                 spec: mat.spec || '',
                 unit: mat.unit || '',
-                price: nextPrice
+                price: openingEntryValue(nextPrice)
             };
             const setInput = (key, val) => {
                 const td = tr.querySelector('td[data-column-key="' + key + '"] input');

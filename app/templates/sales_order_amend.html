@@ -10,7 +10,7 @@
   <form id="salesAmendment" data-url="{{ url_for('sales_order_amend', id=order.id) }}">
     <div class="row g-3 mb-3">
       <div class="col-md-3"><label for="amendDelivery" class="form-label">承诺交期</label>
-        <input id="amendDelivery" type="date" class="form-control" value="{{ order.delivery_date or '' }}">
+        <input id="amendDelivery" type="date" data-original="{{ order.delivery_date or '' }}" class="form-control" value="{{ order.delivery_date or '' }}">
       </div>
       <div class="col-md-9"><label for="amendReason" class="form-label">变更原因</label>
         <input id="amendReason" class="form-control" maxlength="200" required>
@@ -74,7 +74,7 @@ document.getElementById('salesAmendment')?.addEventListener('submit', async func
     try {
         const result = await WMS.api.postRaw(this.dataset.url, {
             reason: document.getElementById('amendReason').value,
-            ...(delivery.value === delivery.defaultValue ? {} : {delivery_date: delivery.value || null}),
+            ...(delivery.value === delivery.dataset.original ? {} : {delivery_date: delivery.value || null}),
             items: items
         });
         if (result.status !== 'success') throw new Error(result.msg);

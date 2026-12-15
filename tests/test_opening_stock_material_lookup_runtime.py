@@ -50,6 +50,27 @@ async function finish(index,kind='search',scenario='success',custom){if(scenario
 const saves=()=>calls.filter(c=>c.url==='/opening_stock/save');
 function paste(text='WA,M001,2,0,fixture row,2026-10-23'){el('pasteImportText').value=text;ctx.confirmPasteImport();}
 (async()=>{
+ if(p.action==='precision'){
+  const row=el('openingGridBody').children[0];
+  const find=row.querySelector.bind(row);
+  // The fixture parses inputs only, without the enclosing td.amount.
+  row.querySelector=s=>s==='.amount input'?row.children[row.children.indexOf(find('input[data-field="price"]'))+1]:find(s);
+  for(const [field,value,expected] of [['quantity','1.235','1.24'],['price','12.344','12.34']]){
+   const input=find('input[data-field="'+field+'"]');
+   input.value=value;input.fire('input');input.fire('change');
+   assert.equal(String(input.value),expected);
+   assert.equal(Number(ctx.collectItems()[0][field]),Number(expected));
+  }
+  assert.equal(el('totalAmount').textContent,'¥15.30');
+  return;
+ }
+ if(p.action==='precision_paste'){
+  paste('WA,M001,1.235,12.344');await settle();await finish(0,'lookup');
+  assert.equal(saves().length,1);
+  assert.equal(saves()[0].body.items[0].quantity,1.24);
+  assert.equal(saves()[0].body.items[0].price,12.34);
+  return;
+ }
  if(p.action==='search'){
   type(0,'M001');searchTick();await settle();assert.equal(calls.length,1);assert(calls[0].url.includes('/api/material/search?keyword=M001'));
   if(p.scenario==='clear'){type(0,'');const before=el('materialMenu').innerHTML;await finish(0);assert.equal(el('materialMenu').innerHTML,before,'cleared input cannot be repopulated by old results');return;}
@@ -141,3 +162,8 @@ def test_success_envelope_with_invalid_items_never_saves():
 
 def test_existing_opening_rows_require_confirmation_and_cancel_keeps_inventory_untouched():
     run('replacement_cancel')
+
+
+@pytest.mark.parametrize('action',['precision','precision_paste'])
+def test_opening_stock_entry_matches_posted_precision(action):
+    run(action)

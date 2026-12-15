@@ -83,7 +83,7 @@ def js_runtime(tmp_path_factory):
     src = _template_src()
     funcs = "\n\n".join(
         _extract_function(src, n)
-        for n in ("csvCell", "splitCsvLine", "parsePasteLines", "exportRows",
+        for n in ("openingEntryValue", "csvCell", "splitCsvLine", "parsePasteLines", "exportRows",
                   # BUG-2026-09-16-012：parsePasteLines 的物料解析改走缓存，
                   # 这两个缓存函数同样是模板真实实现，一并抽取执行
                   "cacheMaterial", "findMaterialByCode")
@@ -91,7 +91,9 @@ def js_runtime(tmp_path_factory):
 
     harness = tmp_path_factory.mktemp("os_export") / "harness.js"
     harness.write_text(
-        funcs
+        "const window = {};\n"
+        + (APP_DIR / "static/js/money.js").read_text(encoding="utf-8")
+        + "\n" + funcs
         + """
 
 // ---- 模板数据源的等价替身（仅数据，不含逻辑）----
