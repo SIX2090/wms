@@ -27,7 +27,7 @@ class AmendmentLine(BaseModel):
 
 class AmendmentRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=200)
-    delivery_date: date | None
+    delivery_date: date | None = None
     items: list[AmendmentLine] = Field(default_factory=list, max_length=1000)
 
 
@@ -118,7 +118,8 @@ def register_sales_fulfillment_routes(app):
                 raise ValueError('请填写变更原因，且每条明细只能变更一次')
             requested = {line.id: (float(line.quantity), float(line.price) if line.price is not None else None)
                          for line in payload.items}
-            before, after = amend_confirmed_sale(order, payload.delivery_date, requested, price_dimension_enabled())
+            delivery_date = payload.delivery_date if 'delivery_date' in payload.model_fields_set else order.delivery_date
+            before, after = amend_confirmed_sale(order, delivery_date, requested, price_dimension_enabled())
         except ValidationError:
             db.session.rollback()
             return jsonify(status='error', msg='请核对变更原因、日期、数量和单价'), 400

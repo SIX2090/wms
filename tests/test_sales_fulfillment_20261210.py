@@ -317,3 +317,31 @@ def test_statement_return_source(fulfillment_component):
             type('Link', (), {'source_document_id': 1, 'source_document_no': 'OUT-6',
                               'target_document_no': 'RETURN-2'})(), None)])[3] == '原出库明细缺失、未完成或关联不一致'
         assert statement_return_source(detail, [])[3] == ''
+
+
+def test_amend_quantity_preserves_unset_delivery_date(fulfillment_component, monkeypatch):
+    app = fulfillment_component
+    with app.app_context():
+        db.session.get(OutOrder, 2).status = 'cancelled'
+        db.session.commit()
+    client, token = _signed_client(app, 1)
+    path = '/sales/1/amend'
+    response = client.post(path, headers={HEADER: token}, json={
+        'reason': '只改数量', 'items': [{'id': 1, 'quantity': 9}],
+    })
+    assert response.status_code == 200, response.json
+    with app.app_context():
+        assert db.session.get(SalesOrder, 1).delivery_date == date(2026, 12, 20)
+        assert db.session.get(SalesOrderItem, 1).quantity == 9
+        assert db.session.get(SalesOrderItem, 1).price == 113
+    client, token = _signed_client(app, 1)
+    response = client.post(path, headers={HEADER: token}, json={
+        'reason': '客户暂未确定新交期', 'delivery_date': None,
+    })
+    assert response.status_code == 200, response.json
+    with app.app_context():
+        assert db.session.get(SalesOrder, 1).delivery_date is None
+        assert db.session.get(SalesOrderItem, 1).quantity == 9
+    monkeypatch.setattr('app.price_dimension_enabled', lambda: False)
+    html = client.get(path).get_data(as_text=True)
+    assert '部分发货后改价' not in html and '含税单价' not in html
