@@ -397,6 +397,7 @@ def test_set_print_template_active():
     import app as wms_app
 
     with wms_app.app.app_context():
+        wms_app.db.create_all()
         orig_ids = get_disabled_print_template_ids()
         try:
             assert set_print_template_active(99991, False) is False
@@ -421,6 +422,7 @@ def test_sales_out_print_options_defaults_to_builtin_without_db_rows():
     from models.print import ExcelPrintTemplate
 
     with wms_app.app.app_context():
+        wms_app.db.create_all()
         admin = wms_app.User.query.filter_by(role='admin').first()
         if not admin:
             admin = wms_app.User(username='test_zero_ddl_admin', password_hash='x', role='admin')
