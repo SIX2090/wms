@@ -1717,12 +1717,13 @@
 - 同类点已排查及回归：核查模板中心、入/出库与标签打印链路、在线网格编辑器、11个遗留 HTML 打印路由及全站8个基础资料 `name="name"` 表单。新增 `tests/test_print_template_delivery_note_and_hardening_20261215.py`，并更新 `test_print_template_center.py` 与 `test_print_template_linked_uploads.py` 适配新业务口径；在独立隔离库完成全套打印测试与真机 Chrome `1366×768` 端到端实测，lint 0 违规。
 - 生效确认：待确认，生产需重启 WMS 服务生效。未部署生产，未修改线上数据库。
 
-### BUG-2026-12-15-025: 入库批量输出未校验载荷形状
-
-- 根因与危害：数组触发属性异常，导出将字符串拆成多个单号，非法元素可能静默丢弃。
-- 修复及同类点：核查入库批量打印、导出、物料查询和旧端参数。两处输出共用 ID 列表校验，保留表单与原数量上限，物料查询保留别名。
-- 回归：test_arch_inputs_20261215.py，旧解析对数组抛 AttributeError，新解析 400，回退复现。其他单种选择协议仍需分别验证。
-- 生效确认：待确认。隔离候选，应用级回归与目标 CI 待验，未部署。
+### BUG-2026-12-15-025: 入库完成与即时分享异常耦合、整单保存丢失自动领料回执及采购超收写锁内 N+1 查询
+- 审计编号：技术架构审计 A01 / A02 / A05（卡片 3）。修前：① `complete_in_order` 与 `batch_complete_in_order` 在 `db.session.commit()` 后仍在同一 `try` 内查询微信即时分享配置与启动线程，异常时将已提交成功的单据误返 500 或同时塞入 `skipped`；② 采购入库整单保存（`save_and_complete=True` + `auto_push_requisition=True`）时 `_post_saved_stock` 在完成前暂存基础回执并丢弃完成视图返回的 `auto_requisition_id` / `auto_requisition_no` / `msg`，导致首次保存与同幂等键重试均无法展示自动领料结果；③ `check_purchase_over_receive_for_order` 在写锁内按 `source_purchase_order_item_id` 循环逐行 `SUM` 查询其他入库关联量，存在 N+1 锁内放大。
+- 根因与同类排查：全仓排查 `_async_wechat_share_on_complete`、`immediate_on_complete`、`_post_saved_stock`（9 处消费点）与 `check_purchase_over_receive_for_order`（单张、批量、移动端 3 处入口），确认即时分享仅存在于入库单张/批量两处，自动领料回执仅采购入库产生，其他 8 处整单保存保持原响应不变。
+- 修复：① `app/routes/in_order.py` 将单张与批量完成后的微信即时分享查询与线程派发移出主提交 `try` 块，失败仅清理只读会话并记 warning 日志，绝不推翻已提交结果或塞入 `skipped`；② `app/services/web_document_idempotency.py` 新增 `merge_staged_document_response`，由 `complete_in_order` 在唯一 `db.session.commit()` 前将 `auto_requisition_id` / `auto_requisition_no` 与对应提示原子写入幂等回执，`_post_saved_stock` 与 `web_document_save_result` 同步合并透传；③ `app/services/in_order_completion.py` 将写锁内逐行 `SUM` 改为单条 `GROUP BY` 批量查询。
+- 验证：新增 `tests/test_card3_in_order_feedback_and_perf.py` 与 `tests/test_card3_unit_isolation.py`，本地完成不依赖 `app` 导入的隔离单测、R8 隔离副本红→绿回退验证及四项静态门禁（0 违规）；完整 Flask HTTP 端到端回归交目标提交远端 `WMS CI` 实跑验收。
+- 合并复核：与 026、027、029 同源。保留分块聚合与独立分享会话，操作记录和最终回执均在业务提交前写入。保留原回查字段，并区分首次领料结果与当前单据状态。不在完成后补提交。
+- 生效确认：待确认（未改 Jinja 模板，未执行生产部署与服务重启）。
 
 ### BUG-2026-12-15-026: 入库提交后即时分享异常导致误报失败
 
@@ -1775,3 +1776,18 @@
 - 同类点已排查：检查验证入口、Stage 6、上层测试和独立脚本。Windows 在受证明的进程内重跑原脚本的导入前检查与完整 main，测试另用独立内存引擎，恢复配置与环境。Linux 保留原子进程。未更改身份校验、冒烟运行器、权限或验证清单。
 - 回归：test_verify_wms_bugs_gate.py 验证实际预上线输出与总门禁结果，test_ai_stage6_prelaunch_fail_closed_20261108.py 保留未授权导入拒绝。Windows LPAC 总门禁退出 0，原不具证明的子进程仍被拒绝。
 - 生效确认：待确认。仅隔离验证，目标 CI、生产部署与现场均未验。
+
+### BUG-2026-12-15-033: 入库批量输出未校验载荷形状
+
+- 编号对照：原本地提交 183516918 暂用 025，远端已占用该编号，合并后改为 033。
+- 根因与危害：数组触发属性异常，导出将字符串拆成多个单号，非法元素可能静默丢弃。
+- 修复及同类点：核查入库批量打印、导出、物料查询和旧端参数。两处输出共用 ID 列表校验，保留表单与原数量上限，物料查询保留别名。
+- 回归：test_arch_inputs_20261215.py，旧解析对数组抛 AttributeError，新解析 400，回退复现。其他单种选择协议仍需分别验证。
+- 生效确认：待确认。隔离候选，应用级回归与目标 CI 待验，未部署。
+
+### BUG-2026-12-15-034: 入库隔离测试替换全局服务模块后未恢复
+
+- 根因与危害：两处直接清理 Python 模块缓存并重新导入，使模拟回执数据库与完成服务污染后续用例。混跑时新增身份断言复现三处错误。
+- 修复与同类点：检索服务模块、包属性、动态导入和通用测试，两个服务改用单测私有模块对象。通知检查沿单张和批量的真实调用继续核对提交顺序、异常处理与跳过结果。
+- 回归：test_card3_unit_isolation.py 逐例核对缓存和包属性身份，联跑真实入库、自动领料、采购超收、回执及失败回滚测试。
+- 生效确认：待确认。仅测试环境，未部署生产。

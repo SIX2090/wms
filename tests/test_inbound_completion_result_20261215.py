@@ -36,7 +36,7 @@ def _compile_tail(ns, batch):
     helpers = [n for n in routes.body if isinstance(n, ast.FunctionDef)
                and n.name == '_notify_completed_in_order']
     web = [n for n in web_tree.body if isinstance(n, ast.FunctionDef)
-           and n.name in ('stage_document_response', '_post_saved_stock')]
+           and n.name in ('stage_document_response', 'merge_staged_document_response', '_post_saved_stock')]
     exec(compile(ast.Module(helpers + web + [base], []), name, 'exec'), ns)
 
 

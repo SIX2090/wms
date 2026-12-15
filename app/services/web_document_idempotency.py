@@ -120,6 +120,23 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
                                       ensure_ascii=False)
 
 
+def merge_staged_document_response(extra_fields, *, payload=None):
+    """完成阶段只合入实际产生的领料结果，和库存一起提交。"""
+    if payload is None:
+        pending = getattr(g, 'web_document_receipt', None)
+        if pending is None or not extra_fields:
+            return
+        receipt, _ = pending
+        payload = json.loads(receipt.response_json or '{}').get('response')
+        if not isinstance(payload, dict):
+            return
+    if extra_fields.get('auto_requisition_id') and extra_fields.get('auto_requisition_no'):
+        payload.update({key: extra_fields[key] for key in (
+            'auto_requisition_id', 'auto_requisition_no', 'msg',
+        ) if key in extra_fields})
+    stage_document_response(payload)
+
+
 def _post_saved_stock(document, payload, complete_endpoint):
     """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
     from flask import current_app, make_response
@@ -160,6 +177,7 @@ def web_document_save_result(view_name, model):
     if view_name == 'add_in_order' and saved.get('auto_requisition_id') and saved.get('auto_requisition_no'):
         # Historical receipt, not a claim about the current state of the linked order.
         data['saved_result'] = {key: saved[key] for key in ('auto_requisition_id', 'auto_requisition_no')}
+        data.update(data['saved_result'])  # 兼容原回查接口的平铺字段。
     return jsonify(status='success', data=data)
 
 

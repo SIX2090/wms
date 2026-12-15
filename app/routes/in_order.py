@@ -51,7 +51,7 @@ from db import db
 from services.document_detail import document_list_return
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
 from services.web_document_idempotency import web_document_save_result
-from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
+from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, merge_staged_document_response
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
 
@@ -3026,12 +3026,8 @@ def register_in_order_routes(app):
                 if saved_payload is not None:
                     # Server-owned payload. The receipt and stock share this one commit.
                     if auto_requisition:
-                        saved_payload.update(
-                            msg=result['msg'],
-                            auto_requisition_id=result['auto_requisition_id'],
-                            auto_requisition_no=result['auto_requisition_no'],
-                        )
-                    stage_document_response(saved_payload)
+                        result['msg'] = f'已保存并办理，已自动下推并完成领料单 {auto_requisition.order_no}'
+                    merge_staged_document_response(result, payload=saved_payload)
                     result = saved_payload
                 response = jsonify(result)
                 db.session.commit()
