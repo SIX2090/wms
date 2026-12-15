@@ -480,6 +480,14 @@ def register_check_routes(app):
             default_warehouse=get_default_warehouse(),
         )
 
+    @app.route('/inventory_check/add')
+    @app.route('/inventory_check')
+    @app.route('/check/add', methods=['GET'])
+    @login_required
+    def check_legacy_page():
+        from app import _render_check_form
+        return _render_check_form()
+
     @app.route('/check/<int:id>')
     @login_required
     def check_detail(id):

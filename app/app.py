@@ -29509,12 +29509,9 @@ def _serialize_adjustment_item_for_form(item, stock_map):
 # ==================== Inventory check management ====================
 
 
-@app.route('/inventory_check/add')
-@app.route('/inventory_check')
-@app.route('/check/add', methods=['GET'])
-@login_required
-def check_legacy_page():
-    return _render_check_form()
+# check_legacy_page（/inventory_check/add、/inventory_check、/check/add GET）
+# 已迁入 app/routes/check.py（register_check_routes），原位保留薄重导出别名。
+check_legacy_page = app.view_functions['check_legacy_page']
 
 
 
@@ -38511,7 +38508,13 @@ def api_ai_agent_budget_check():
 
     校验 max_steps/max_duration/max_tool_calls/deadline；超预算安全停止。
     """
+    from pydantic import ValidationError
+    from request_input import AgentBudgetCheckInput
     data = request.get_json(silent=True) or {}
+    try:
+        req = AgentBudgetCheckInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
     try:
         from ai.agents.budget_control import (
             BudgetConfig as _BC_Config,
@@ -38519,16 +38522,16 @@ def api_ai_agent_budget_check():
             validate_no_infinite_loop as _bc_no_loop,
         )
         config = _BC_Config(
-            max_steps=int(data.get('max_steps', 20)),
-            max_duration_seconds=int(data.get('max_duration_seconds', 600)),
-            max_tool_calls=int(data.get('max_tool_calls', 50)),
-            deadline_iso=data.get('deadline_iso'),
-            concurrency_key=data.get('concurrency_key'),
+            max_steps=req.max_steps,
+            max_duration_seconds=req.max_duration_seconds,
+            max_tool_calls=req.max_tool_calls,
+            deadline_iso=req.deadline_iso,
+            concurrency_key=req.concurrency_key,
         )
-        started_at_iso = data.get('started_at_iso') or datetime.now().isoformat()
-        current_steps = int(data.get('current_steps', 0))
-        current_tool_calls = int(data.get('current_tool_calls', 0))
-        now_iso = data.get('now_iso') or datetime.now().isoformat()
+        started_at_iso = req.started_at_iso or datetime.now().isoformat()
+        current_steps = req.current_steps
+        current_tool_calls = req.current_tool_calls
+        now_iso = req.now_iso or datetime.now().isoformat()
         result = _bc_check(
             config,
             current_steps=current_steps,
@@ -38557,10 +38560,16 @@ def api_ai_agent_concurrency_lock():
 
     同 concurrency_key 同时只能有一个 Agent 运行；含 TTL 防死锁。
     """
+    from pydantic import ValidationError
+    from request_input import AgentConcurrencyLockInput
     data = request.get_json(silent=True) or {}
-    action = (data.get('action') or 'acquire').lower()
-    concurrency_key = (data.get('concurrency_key') or '').strip()
-    run_id = (data.get('run_id') or '').strip()
+    try:
+        req = AgentConcurrencyLockInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+    action = (req.action or 'acquire').lower()
+    concurrency_key = (req.concurrency_key or '').strip()
+    run_id = (req.run_id or '').strip()
     if not concurrency_key or not run_id:
         return jsonify({'status': 'error', 'msg': 'concurrency_key 和 run_id 必填'}), 400
     try:
@@ -38575,7 +38584,7 @@ def api_ai_agent_concurrency_lock():
                 config, run_id,
                 acquire_fn=_ai_bc_acquire_lock,
                 query_fn=_ai_bc_query_lock,
-                lock_ttl_seconds=int(data.get('lock_ttl_seconds', 600)),
+                lock_ttl_seconds=req.lock_ttl_seconds,
             )
             return jsonify({
                 'status': 'success' if ok else 'locked',
@@ -38600,9 +38609,15 @@ def api_ai_agent_circuit_breaker():
 
     连续失败达到阈值触发熔断；冷却期后半开允许试探性调用。
     """
+    from pydantic import ValidationError
+    from request_input import AgentCircuitBreakerInput
     data = request.get_json(silent=True) or {}
-    action = (data.get('action') or 'check').lower()
-    provider_name = (data.get('provider_name') or '').strip()
+    try:
+        req = AgentCircuitBreakerInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+    action = (req.action or 'check').lower()
+    provider_name = (req.provider_name or '').strip()
     if not provider_name:
         return jsonify({'status': 'error', 'msg': 'provider_name 必填'}), 400
     try:
@@ -38619,12 +38634,12 @@ def api_ai_agent_circuit_breaker():
         if breaker is None:
             breaker = _BC_Breaker(
                 provider_name=provider_name,
-                threshold=int(data.get('threshold', 5)),
-                cooldown_seconds=int(data.get('cooldown_seconds', 60)),
+                threshold=req.threshold,
+                cooldown_seconds=req.cooldown_seconds,
             )
         if action == 'record':
-            success = bool(data.get('success', False))
-            failure_reason = data.get('failure_reason')
+            success = req.success
+            failure_reason = req.failure_reason
             breaker = _bc_record(
                 breaker,
                 success=success,
@@ -38657,9 +38672,15 @@ def api_ai_agent_human_confirmation():
 
     自动提交业务单据次数为 0：submit/audit/approve/complete/close/void/delete 必须人工确认。
     """
+    from pydantic import ValidationError
+    from request_input import AgentHumanConfirmationInput
     data = request.get_json(silent=True) or {}
-    action = (data.get('action') or 'request').lower()
-    run_id = (data.get('run_id') or '').strip()
+    try:
+        payload = AgentHumanConfirmationInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+    action = (payload.action or 'request').lower()
+    run_id = (payload.run_id or '').strip()
     if not run_id:
         return jsonify({'status': 'error', 'msg': 'run_id 必填'}), 400
     try:
@@ -38670,7 +38691,7 @@ def api_ai_agent_human_confirmation():
             AUTO_SUBMIT_FORBIDDEN_ACTIONS,
         )
         if action == 'request':
-            confirm_action = (data.get('confirm_action') or '').strip()
+            confirm_action = (payload.confirm_action or '').strip()
             if not confirm_action:
                 return jsonify({'status': 'error', 'msg': 'confirm_action 必填'}), 400
             # 校验动作是否在禁止列表（防止误调用）
@@ -38682,11 +38703,11 @@ def api_ai_agent_human_confirmation():
                 }), 400
             req = _bc_request(
                 run_id=run_id,
-                step_no=int(data.get('step_no', 0)),
+                step_no=payload.step_no,
                 action=confirm_action,
-                target_type=data.get('target_type', ''),
-                target_id=data.get('target_id'),
-                reason=data.get('reason', ''),
+                target_type=payload.target_type or '',
+                target_id=payload.target_id,
+                reason=payload.reason or '',
                 save_fn=_ai_bc_save_human_confirmation,
             )
             return jsonify({
@@ -38695,7 +38716,7 @@ def api_ai_agent_human_confirmation():
                 'msg': '已发起人工确认请求，等待确认',
             })
         elif action == 'decide':
-            decision = (data.get('decision') or '').strip()
+            decision = (payload.decision or '').strip()
             if decision not in ('confirmed', 'rejected'):
                 return jsonify({'status': 'error', 'msg': 'decision 必须是 confirmed 或 rejected'}), 400
             ok, msg, updated = _bc_resume(
@@ -38727,8 +38748,14 @@ def api_ai_agent_retry_record():
 
     重试保留原证据：原运行步骤结果和工具调用记录必须保留。
     """
+    from pydantic import ValidationError
+    from request_input import AgentRetryRecordInput
     data = request.get_json(silent=True) or {}
-    action = (data.get('action') or 'list').lower()
+    try:
+        req = AgentRetryRecordInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+    action = (req.action or 'list').lower()
     try:
         from ai.agents.budget_control import (
             create_retry_record as _bc_create_retry,
@@ -38736,17 +38763,17 @@ def api_ai_agent_retry_record():
             validate_retry_preserves_evidence as _bc_validate_retry,
         )
         if action == 'create':
-            original_run_id = (data.get('original_run_id') or '').strip()
-            retry_run_id = (data.get('retry_run_id') or '').strip()
+            original_run_id = (req.original_run_id or '').strip()
+            retry_run_id = (req.retry_run_id or '').strip()
             if not original_run_id or not retry_run_id:
                 return jsonify({'status': 'error', 'msg': 'original_run_id 和 retry_run_id 必填'}), 400
-            original_evidence = data.get('original_evidence') or {}
+            original_evidence = req.original_evidence or {}
             record = _bc_create_retry(
                 original_run_id=original_run_id,
                 retry_run_id=retry_run_id,
-                retry_reason=data.get('retry_reason', ''),
+                retry_reason=req.retry_reason or '',
                 original_evidence=original_evidence,
-                retry_count=int(data.get('retry_count', 1)),
+                retry_count=req.retry_count,
                 save_fn=_ai_bc_save_retry_record,
             )
             # 校验证据保留
@@ -38758,7 +38785,7 @@ def api_ai_agent_retry_record():
                 'evidence_msg': msg,
             })
         elif action == 'list':
-            original_run_id = (data.get('original_run_id') or '').strip()
+            original_run_id = (req.original_run_id or '').strip()
             if not original_run_id:
                 return jsonify({'status': 'error', 'msg': 'original_run_id 必填'}), 400
             records = _bc_list_retry(original_run_id, query_fn=_ai_bc_query_retry_records)
@@ -38779,7 +38806,13 @@ def api_ai_agent_retry_record():
 @require_role('admin')
 def api_ai_agent_validate_safety():
     """AI-R13 安全停止校验端点（一次性校验多项验收）。"""
+    from pydantic import ValidationError
+    from request_input import AgentValidateSafetyInput
     data = request.get_json(silent=True) or {}
+    try:
+        req = AgentValidateSafetyInput.model_validate(data)
+    except ValidationError:
+        return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
     try:
         from ai.agents.budget_control import (
             BudgetConfig as _BC_Config,
@@ -38791,16 +38824,16 @@ def api_ai_agent_validate_safety():
             validate_permission_boundary as _bc_perm,
         )
         config = _BC_Config(
-            max_steps=int(data.get('max_steps', 20)),
-            max_duration_seconds=int(data.get('max_duration_seconds', 600)),
-            max_tool_calls=int(data.get('max_tool_calls', 50)),
-            deadline_iso=data.get('deadline_iso'),
-            concurrency_key=data.get('concurrency_key'),
+            max_steps=req.max_steps,
+            max_duration_seconds=req.max_duration_seconds,
+            max_tool_calls=req.max_tool_calls,
+            deadline_iso=req.deadline_iso,
+            concurrency_key=req.concurrency_key,
         )
-        started_at_iso = data.get('started_at_iso') or datetime.now().isoformat()
-        current_steps = int(data.get('current_steps', 0))
-        current_tool_calls = int(data.get('current_tool_calls', 0))
-        now_iso = data.get('now_iso') or datetime.now().isoformat()
+        started_at_iso = req.started_at_iso or datetime.now().isoformat()
+        current_steps = req.current_steps
+        current_tool_calls = req.current_tool_calls
+        now_iso = req.now_iso or datetime.now().isoformat()
         budget_result = _bc_check(
             config,
             current_steps=current_steps,
@@ -38811,13 +38844,13 @@ def api_ai_agent_validate_safety():
         ok_loop, msg_loop = _bc_no_loop(
             config, current_steps, started_at_iso, current_tool_calls, now_iso=now_iso
         )
-        actions = data.get('actions') or []
+        actions = req.actions or []
         ok_submit, msg_submit, violations = _bc_no_submit(actions)
-        was_stopped = bool(data.get('was_stopped', not budget_result.passed))
+        was_stopped = req.was_stopped if req.was_stopped is not None else (not budget_result.passed)
         ok_safety, msg_safety = _bc_safety_stop(budget_result, was_stopped)
-        user_role = data.get('user_role', 'admin')
-        action_check = (data.get('action_check') or 'read').strip()
-        allowed_roles = tuple(data.get('allowed_roles', ('admin',)))
+        user_role = req.user_role or 'admin'
+        action_check = (req.action_check or 'read').strip()
+        allowed_roles = tuple(req.allowed_roles) if req.allowed_roles is not None else ('admin',)
         ok_perm, msg_perm = _bc_perm(user_role, action_check, allowed_roles)
         return jsonify({
             'status': 'success',

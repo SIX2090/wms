@@ -10,6 +10,7 @@ import os
 import sys
 
 # 添加 app 目录到路径
+os.environ.setdefault("WMS_ALLOW_INSECURE_COOKIE", "1")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
 
 from app import app, db
