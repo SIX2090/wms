@@ -930,3 +930,6 @@ POST_SPLIT_BUGS['BUG-2026-12-15-022'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-15-023'] = 'fixed'
 
 POST_SPLIT_BUGS['BUG-2026-12-15-024'] = 'fixed'
+
+# Local software changes. Deployment and application-level acceptance are tracked separately.
+POST_SPLIT_BUGS.update({f'BUG-2026-12-15-{number:03}': 'fixed' for number in range(25, 30)})
