@@ -187,17 +187,21 @@ def check_purchase_over_receive_for_order(order):
         code_by_source[sid] = item.material.code if item.material else str(item.material_id)
 
     from services.purchase_fulfillment import purchase_return_disposition_totals
-    replacements = purchase_return_disposition_totals(qty_by_source.keys(), 'replace')
+    # Both aggregates run under the caller's original write lock. Include drafts,
+    # exclude this document, and keep validation in first-seen line order below.
+    source_ids = list(qty_by_source)
+    replacements, linked = {}, {}
+    source_id = InOrderItem.source_purchase_order_item_id
+    for offset in range(0, len(source_ids), 400):
+        chunk = source_ids[offset:offset + 400]
+        replacements.update(purchase_return_disposition_totals(chunk, 'replace'))
+        linked.update(db.session.query(source_id, sa_func.sum(InOrderItem.quantity)).filter(
+            source_id.in_(chunk), InOrderItem.in_order_id != order.id,
+        ).group_by(source_id).all())
+
     for sid, this_order_qty in qty_by_source.items():
         source_item = source_by_id[sid]
-        other_linked_qty = float(
-            db.session.query(sa_func.coalesce(sa_func.sum(InOrderItem.quantity), 0))
-            .filter(
-                InOrderItem.source_purchase_order_item_id == sid,
-                InOrderItem.in_order_id != order.id,
-            )
-            .scalar() or 0
-        )
+        other_linked_qty = float(linked.get(sid) or 0)
         other_reserved = max(
             other_linked_qty - float(replacements.get(sid, 0)),
             max(0.0, float(source_item.received_quantity or 0) - this_order_qty),
