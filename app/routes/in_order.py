@@ -2969,6 +2969,17 @@ def register_in_order_routes(app):
             if req_err:
                 db.session.rollback()
                 return api_error(req_err)
+            if auto_requisition:
+                from services.web_document_idempotency import merge_staged_document_response
+                merge_staged_document_response({
+                    'auto_requisition_id': auto_requisition.id,
+                    'auto_requisition_no': auto_requisition.order_no,
+                    'msg': f'已保存并办理，已自动下推并完成领料单 {auto_requisition.order_no}',
+                })
+            committed_order_id = order.id
+            committed_order_no = order.order_no
+            auto_req_id = auto_requisition.id if auto_requisition else None
+            auto_req_no = auto_requisition.order_no if auto_requisition else None
             try:
                 audit_reason = '完成入库单'
                 if force_submit:
@@ -2980,29 +2991,34 @@ def register_in_order_routes(app):
                     checkpoint=audit_checkpoint, reason=audit_reason,
                 )
                 db.session.commit()
-                share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()
-                if share_now_config:
-                    # 异步执行微信分享（图片渲染 + HTTP 请求），不阻塞完成响应
-                    from app import _async_wechat_share_on_complete
-                    from flask import current_app
-                    _async_wechat_share_on_complete(
-                        current_app._get_current_object(),
-                        share_now_config.id, order.id, order.order_no,
-                    )
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败'}), 500
 
-            log_operation('入库', f'入库单：{order.order_no}', 'in_order', id)
-            if auto_requisition:
-                log_operation('自动完成领料单', f'采购入库单：{order.order_no} 自动下推领料单：{auto_requisition.order_no}', 'out_order', auto_requisition.id)
-            app.logger.info(f'入库单完成：{order.order_no}')
+            try:
+                share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()
+                if share_now_config:
+                    # 异步执行微信分享（图片渲染 + HTTP 请求），不阻塞完成响应；失败仅记日志不推翻已提交单据
+                    from app import _async_wechat_share_on_complete
+                    from flask import current_app
+                    _async_wechat_share_on_complete(
+                        current_app._get_current_object(),
+                        share_now_config.id, committed_order_id, committed_order_no,
+                    )
+            except Exception as share_exc:
+                db.session.rollback()
+                app.logger.warning(f'入库单完成后触发微信即时分享失败（单据已提交）: order_id={committed_order_id}, err={share_exc}')
+
+            log_operation('入库', f'入库单：{committed_order_no}', 'in_order', id)
+            if auto_req_id:
+                log_operation('自动完成领料单', f'采购入库单：{committed_order_no} 自动下推领料单：{auto_req_no}', 'out_order', auto_req_id)
+            app.logger.info(f'入库单完成：{committed_order_no}')
             return jsonify({
                 'status': 'success',
-                'msg': '提交成功' if not auto_requisition else f'提交成功，已自动下推并完成领料单 {auto_requisition.order_no}',
-                'auto_requisition_id': auto_requisition.id if auto_requisition else None,
-                'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
+                'msg': '提交成功' if not auto_req_id else f'提交成功，已自动下推并完成领料单 {auto_req_no}',
+                'auto_requisition_id': auto_req_id,
+                'auto_requisition_no': auto_req_no,
             })
         except Exception as e:
             db.session.rollback()
@@ -4283,31 +4299,45 @@ def register_in_order_routes(app):
                 if req_err:
                     raise ValueError(req_err)
                 # 每张单据独立 commit，保证单点失败仅回滚自身，不影响后续单据
+                committed_order_id = order.id
+                committed_order_no = order.order_no
+                auto_req_id = auto_requisition.id if auto_requisition is not None else None
+                auto_req_no = auto_requisition.order_no if auto_requisition is not None else None
                 stage_stock_document_snapshot(
                     order, deleting=False, operation='complete_in_order',
                     checkpoint=audit_checkpoint, reason='批量完成入库单',
                 )
                 db.session.commit()
                 completed += 1
-                completed_orders.append(order.order_no)
-                log_operation('入库', f'批量完成入库单：{order.order_no}', 'in_order', order.id)
-                if auto_requisition is not None:
-                    log_operation('自动完成领料单', f'采购入库单：{order.order_no} 自动下推领料单：{auto_requisition.order_no}', 'out_order', auto_requisition.id)
+                completed_orders.append(committed_order_no)
+            except ValueError as e:
+                db.session.rollback()
+                skipped.append(f'{order.order_no}({e})')
+                continue
+            except Exception as e:
+                db.session.rollback()
+                skipped.append(f'{order.order_no}(错误)')
+                continue
+            try:
+                log_operation('入库', f'批量完成入库单：{committed_order_no}', 'in_order', committed_order_id)
+                if auto_req_id is not None:
+                    log_operation('自动完成领料单', f'采购入库单：{committed_order_no} 自动下推领料单：{auto_req_no}', 'out_order', auto_req_id)
+            except Exception as log_exc:
+                db.session.rollback()
+                app.logger.warning(f'批量入库完成后记操作日志失败（单据已提交）: order_id={committed_order_id}, err={log_exc}')
+            try:
                 share_now_config = WechatShareConfig.query.filter_by(enabled=True, immediate_on_complete=True, share_in_order=True).first()
                 if share_now_config:
-                    # 异步执行微信分享，不阻塞批量完成响应
+                    # 异步执行微信分享，不阻塞批量完成响应；失败仅记日志不把已提交单据记入 skipped
                     from app import _async_wechat_share_on_complete
                     from flask import current_app
                     _async_wechat_share_on_complete(
                         current_app._get_current_object(),
-                        share_now_config.id, order.id, order.order_no,
+                        share_now_config.id, committed_order_id, committed_order_no,
                     )
-            except ValueError as e:
+            except Exception as share_exc:
                 db.session.rollback()
-                skipped.append(f'{order.order_no}({e})')
-            except Exception as e:
-                db.session.rollback()
-                skipped.append(f'{order.order_no}(错误)')
+                app.logger.warning(f'批量入库完成后触发微信即时分享失败（单据已提交）: order_id={committed_order_id}, err={share_exc}')
         msg = f'批量审核完成，共审核 {completed} 张入库单'
         if completed and skipped and completed_orders:
             msg += f'（成功：{", ".join(completed_orders[:10])}）'

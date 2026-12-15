@@ -187,17 +187,24 @@ def check_purchase_over_receive_for_order(order):
         code_by_source[sid] = item.material.code if item.material else str(item.material_id)
 
     from services.purchase_fulfillment import purchase_return_disposition_totals
-    replacements = purchase_return_disposition_totals(qty_by_source.keys(), 'replace')
+    source_ids = list(qty_by_source.keys())
+    replacements = purchase_return_disposition_totals(source_ids, 'replace')
+    other_linked_query = (
+        db.session.query(
+            InOrderItem.source_purchase_order_item_id,
+            sa_func.coalesce(sa_func.sum(InOrderItem.quantity), 0),
+        )
+        .filter(InOrderItem.source_purchase_order_item_id.in_(source_ids))
+    )
+    if getattr(order, 'id', None) is not None:
+        other_linked_query = other_linked_query.filter(InOrderItem.in_order_id != order.id)
+    other_linked_by_source = {
+        sid: float(total or 0)
+        for sid, total in other_linked_query.group_by(InOrderItem.source_purchase_order_item_id).all()
+    }
     for sid, this_order_qty in qty_by_source.items():
         source_item = source_by_id[sid]
-        other_linked_qty = float(
-            db.session.query(sa_func.coalesce(sa_func.sum(InOrderItem.quantity), 0))
-            .filter(
-                InOrderItem.source_purchase_order_item_id == sid,
-                InOrderItem.in_order_id != order.id,
-            )
-            .scalar() or 0
-        )
+        other_linked_qty = other_linked_by_source.get(sid, 0.0)
         other_reserved = max(
             other_linked_qty - float(replacements.get(sid, 0)),
             max(0.0, float(source_item.received_quantity or 0) - this_order_qty),

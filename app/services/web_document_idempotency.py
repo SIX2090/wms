@@ -120,6 +120,23 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
                                       ensure_ascii=False)
 
 
+def merge_staged_document_response(extra_fields):
+    """在唯一业务事务提交前，把完成阶段产出的联动结果合入待落盘的幂等回执。"""
+    if not extra_fields:
+        return
+    pending = getattr(g, 'web_document_receipt', None)
+    if pending is None:
+        return
+    receipt, fingerprint = pending
+    saved = json.loads(receipt.response_json or '{}')
+    response = saved.get('response')
+    if not isinstance(response, dict):
+        return
+    response.update(extra_fields)
+    receipt.response_json = json.dumps({'fingerprint': fingerprint, 'response': response},
+                                      ensure_ascii=False)
+
+
 def _post_saved_stock(document, payload, complete_endpoint):
     """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
     from flask import current_app, make_response
@@ -136,6 +153,28 @@ def _post_saved_stock(document, payload, complete_endpoint):
     if result.status_code != 200 or data.get('status') != 'success':
         db.session.rollback()
         return result
+    if data.get('auto_requisition_id'):
+        auto_req_no = data.get('auto_requisition_no')
+        merged = {
+            'auto_requisition_id': data['auto_requisition_id'],
+            'auto_requisition_no': auto_req_no,
+            'msg': (
+                f'已保存并办理，已自动下推并完成领料单 {auto_req_no}'
+                if auto_req_no else (data.get('msg') or payload['msg'])
+            ),
+        }
+        payload.update(merged)
+        pending = getattr(g, 'web_document_receipt', None)
+        if pending is not None:
+            receipt, fingerprint = pending
+            saved = json.loads(receipt.response_json or '{}')
+            saved_resp = saved.get('response') if isinstance(saved, dict) else None
+            if saved_resp != payload:
+                receipt.response_json = json.dumps(
+                    {'fingerprint': fingerprint, 'response': payload},
+                    ensure_ascii=False,
+                )
+                db.session.commit()
     return jsonify(payload)
 
 
@@ -152,9 +191,13 @@ def web_document_save_result(view_name, model):
     order = db.session.get(model, saved['id']) if saved and saved.get('id') else None
     if order is None:
         return jsonify(status='success', data=None)
-    return jsonify(status='success', data={
+    result_data = {
         'id': order.id, 'order_no': order.order_no, 'order_status': order.status,
-    })
+    }
+    if saved.get('auto_requisition_id'):
+        result_data['auto_requisition_id'] = saved['auto_requisition_id']
+        result_data['auto_requisition_no'] = saved.get('auto_requisition_no')
+    return jsonify(status='success', data=result_data)
 
 
 def native_document_idempotent(endpoint):
