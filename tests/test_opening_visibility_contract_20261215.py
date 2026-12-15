@@ -6,24 +6,32 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
+from flask import Flask, request, jsonify
 from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[1] / 'app'
 
 
 def _functions():
-    ns = dict(vars(decimal), math=math)
+    ns = dict(vars(decimal), math=math, app=Flask(__name__))
     for path, names in (
-        ('utils.py', ('round_money_product', 'round_to_2_decimals', 'normalize_stock_quantity')),
+        ('utils.py', ('round_money_product', 'round_to_2_decimals', 'normalize_stock_quantity',
+                      'read_only_path_denied', 'is_read_only_role')),
         ('app.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line',
-                    'price_dimension_enabled')),
+                    'price_dimension_enabled', 'enforce_read_only_role')),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf8'))
         for n in tree.body:
             if isinstance(n, ast.FunctionDef) and n.name in names:
                 exec(compile(ast.Module([n], []), path, 'exec'), ns)
-            if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'STOCK_COMPARE_EPSILON':
-                ns['STOCK_COMPARE_EPSILON'] = ast.literal_eval(n.value)
+            if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) in {
+                'STOCK_COMPARE_EPSILON', 'READ_ONLY_ROLES', 'READ_ONLY_DENIED_PREFIXES',
+                'READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS', 'WRITE_RESTRICTED_ROLES', 'READ_ONLY_DENY_MSG',
+                'READ_ONLY_ALLOWED_POST_ENDPOINTS', 'WRITE_RESTRICTED_SELF_GATED_ENDPOINTS',
+                '_LOW_PRIV_ALLOWED_ENDPOINTS', '_LOW_PRIV_FORBIDDEN_EXPORT_PATHS',
+                '_USER_FORBIDDEN_REPORT_PREFIXES', '_ROLE_FORBIDDEN_EXPORT_PREFIXES',
+            }:
+                exec(compile(ast.Module([n], []), path, 'exec'), ns)
     return ns
 
 
@@ -31,6 +39,37 @@ class OpeningContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ops = _functions()
+
+    def test_web_and_bearer_write_gate(self):
+        app = self.ops['app']
+        app.add_url_rule('/opening_stock', 'opening_stock_list', lambda: 'ok')
+        app.add_url_rule('/opening_stock/save', 'save_opening_stock_doc', lambda: 'ok', methods=['POST'])
+        ns = self.ops
+        ns.update(request=request, jsonify=jsonify, wants_json_error_response=lambda: True)
+        for role in ('finance', 'viewer', 'user', 'warehouse', 'admin'):
+            actor = SimpleNamespace(is_authenticated=True, role=role)
+            for bearer in (True, False):
+                ns.update(current_user=None if bearer else actor,
+                          _resolve_bearer_user_silent=lambda: actor if bearer else None)
+                with app.test_request_context('/opening_stock/save', method='POST'):
+                    result = ns['enforce_read_only_role']()
+                    if role in ('warehouse', 'admin'):
+                        self.assertIsNone(result)
+                    else:
+                        self.assertEqual(app.make_response(result).status_code, 403)
+                if role == 'finance':
+                    with app.test_request_context('/opening_stock'):
+                        self.assertIsNone(ns['enforce_read_only_role']())
+                    with app.test_request_context('/system_settings'):
+                        self.assertEqual(app.make_response(ns['enforce_read_only_role']()).status_code, 403)
+
+    def test_signed_rounding(self):
+        calc = self.ops['round_money_product']
+        for qty, price, expected in [(0, 100, 0), (1, 1.005, 1.01), (0.001, 10, 0.01), (2, 1.2345, 2.47)]:
+            self.assertEqual(calc(qty, price), expected)
+            self.assertEqual(calc(-qty, price), -expected)
+        with self.assertRaises(ValueError):
+            calc(1, 'NaN')
 
     def test_readonly_table(self):
         template = (ROOT / 'templates/opening_stock_read.html').read_text(encoding='utf8')
