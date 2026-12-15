@@ -183,7 +183,7 @@ def test_opening_maintenance_vs_query_under_price_off_and_on(policy_env):
         assert rec['quantity'] == 10
         assert 'price' not in rec and 'amount' not in rec
 
-    # warehouse 在关价状态下提交保存更新期初单价为 51.25 仍须生效
+    # warehouse 在关价状态下经正常单据页带乐观锁版本提交保存，更新期初单价为 51.25 仍须生效
     wh_client = _client_for(ids['wh_user_id'])
     save_resp = document_post(wh_client, '/opening_stock/save', json={
         'doc_id': ids['os_doc_id'],
