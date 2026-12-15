@@ -192,15 +192,15 @@ def test_opening_maintenance_vs_query_under_price_off_and_on(policy_env):
     assert fin_detail.status_code == 200
     fin_html = fin_detail.get_data(as_text=True)
     assert '51.25' not in fin_html and '512.5' not in fin_html
-    fin_line = fin_client.get(f"/opening_stock/line/{ids['os_line_id']}").get_json()['record']
-    assert 'price' not in fin_line and 'amount' not in fin_line
+    fin_line_resp = fin_client.get(f"/opening_stock/line/{ids['os_line_id']}")
+    assert fin_line_resp.status_code in (302, 403)
 
     # 2) 开启全局价格（price_dimension_enabled='1'）：查询接口立即恢复展示最新计价
     with w.app.app_context():
         w.set_system_setting('price_dimension_enabled', '1')
         w.db.session.commit()
 
-    for uid in (ids['admin_id'], ids['fin_id']):
+    for uid in (ids['admin_id'], ids['wh_user_id']):
         rec_on = _client_for(uid).get(f"/opening_stock/line/{ids['os_line_id']}").get_json()['record']
         assert rec_on['price'] == pytest.approx(51.25)
         assert rec_on['amount'] == pytest.approx(512.50)
