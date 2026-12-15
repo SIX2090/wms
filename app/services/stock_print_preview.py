@@ -4,13 +4,19 @@ from pathlib import Path
 
 def collect_stock_print_data(args):
     """Use the screen's full filtered query and warehouse ledger, never its page limit."""
-    from app import get_warehouse_stock_quantities, resolve_request_warehouse
+    from app import get_warehouse_stock_quantities, resolve_request_warehouse, inventory_alert_enabled, _alert_status_for
+    from services.report_material_category import report_category_clause
+    from models import master_data
     from services.stock_query_filters import build_stock_material_query, get_stock_query_filters
     warehouse, error = resolve_request_warehouse(args, allow_default=False)
     if error:
         raise ValueError(error)
     quantities = get_warehouse_stock_quantities(warehouse)
-    materials = build_stock_material_query(get_stock_query_filters(args), quantities).all()
+    filters = get_stock_query_filters(args, inventory_alert_enabled=inventory_alert_enabled)
+    materials = build_stock_material_query(
+        filters, quantities, models=master_data,
+        alert_status=_alert_status_for, category_clause=report_category_clause,
+    ).all()
     return warehouse, materials, quantities
 
 

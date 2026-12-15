@@ -18,7 +18,22 @@ from flask import jsonify, render_template, request
 from flask_login import login_required
 
 from db import db
-from services.stock_query_filters import build_stock_material_query, get_stock_query_filters
+from services import stock_query_filters
+from services.report_material_category import report_category_clause
+
+
+def get_stock_query_filters(args):
+    from app import inventory_alert_enabled
+    return stock_query_filters.get_stock_query_filters(args, inventory_alert_enabled=inventory_alert_enabled)
+
+
+def build_stock_material_query(filters, warehouse_stock_map):
+    from models import master_data
+    from app import _alert_status_for
+    return stock_query_filters.build_stock_material_query(
+        filters, warehouse_stock_map, models=master_data,
+        alert_status=_alert_status_for, category_clause=report_category_clause,
+    )
 
 
 def register_stock_query_routes(app):

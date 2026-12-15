@@ -1,10 +1,8 @@
 """Common inventory list and full-print selection. No HTTP or pagination policy."""
-from db import db
 
 
-def get_stock_query_filters(args):
+def get_stock_query_filters(args, *, inventory_alert_enabled):
     """Normalize the existing inventory-list filters for both screen and print."""
-    from app import inventory_alert_enabled
     sort_by = args.get('sort', 'code')
     sort_order = args.get('order', 'asc')
     allowed_sorts = {'code', 'name', 'spec', 'stock', 'min_stock', 'price', 'created_at', 'category_id', 'supplier_id'}
@@ -30,10 +28,12 @@ def get_stock_query_filters(args):
     }
 
 
-def build_stock_material_query(filters, warehouse_stock_map):
+def build_stock_material_query(filters, warehouse_stock_map, *, models, alert_status, category_clause):
     """Reuse list candidates/order; callers choose pagination or the full result."""
     from sqlalchemy.orm import joinedload
-    from app import Material, Supplier, MaterialCategory, Unit, _alert_status_for
+    from sqlalchemy import or_
+    Material, Supplier = models.Material, models.Supplier
+    MaterialCategory, Unit = models.MaterialCategory, models.Unit
 
     def _base_query(with_options):
         q = Material.query
@@ -41,7 +41,7 @@ def build_stock_material_query(filters, warehouse_stock_map):
             q = q.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier))
         if filters['search']:
             search_like = f"%{filters['search']}%"
-            q = q.filter(db.or_(
+            q = q.filter(or_(
                 Material.code.like(search_like), Material.name.like(search_like),
                 Material.spec.like(search_like), Material.purpose.like(search_like),
                 Supplier.name.like(search_like), MaterialCategory.name.like(search_like),
@@ -50,8 +50,7 @@ def build_stock_material_query(filters, warehouse_stock_map):
                 MaterialCategory, Material.category_id == MaterialCategory.id
             ).outerjoin(Unit, Material.unit_id == Unit.id)
         if filters['category_id']:
-            from services.report_material_category import report_category_clause
-            cat_clause = report_category_clause(filters['category_id'])
+            cat_clause = category_clause(filters['category_id'])
             if cat_clause is not None:
                 q = q.filter(cat_clause)
         return q
@@ -64,11 +63,11 @@ def build_stock_material_query(filters, warehouse_stock_map):
             Material.id, Material.min_stock, Material.reorder_point).all()
         if filters['stock_filter'] == 'low':
             matched = [mid for mid, ms, rp in candidates
-                       if _alert_status_for(warehouse_stock_map.get(mid) or 0, ms, rp)
+                       if alert_status(warehouse_stock_map.get(mid) or 0, ms, rp)
                        in ('low', 'danger')]
         else:
             matched = [mid for mid, ms, rp in candidates
-                       if _alert_status_for(warehouse_stock_map.get(mid) or 0, ms, rp)
+                       if alert_status(warehouse_stock_map.get(mid) or 0, ms, rp)
                        not in ('low', 'danger')]
         hit = set(matched)
         miss = [mid for mid, _ms, _rp in candidates if mid not in hit]

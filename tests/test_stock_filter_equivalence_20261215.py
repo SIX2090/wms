@@ -1,10 +1,8 @@
 """Warehouse selection and complete print ordering on synthetic SQLite."""
 import ast
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, declarative_base, relationship
@@ -43,19 +41,22 @@ class StockFilterContracts(unittest.TestCase):
         deps = SimpleNamespace(Material=Material, Supplier=Tag, MaterialCategory=Tag, Unit=Tag,
                                inventory_alert_enabled=lambda: False, _alert_status_for=None)
         try:
-            with Session(engine) as session, patch.dict(sys.modules, app=deps):
+            with Session(engine) as session:
                 Material.query = session.query(Material)
                 session.add_all(Material(id=i, code=f'M{i:03}') for i in range(1, 104))
                 session.commit()
-                filters = ns['get_stock_query_filters'](MultiDict({'sort': 'stock', 'order': 'desc'}))
+                filters = ns['get_stock_query_filters'](MultiDict({'sort': 'stock', 'order': 'desc'}),
+                                                        inventory_alert_enabled=deps.inventory_alert_enabled)
                 for winner in (1, 103):
-                    query = ns['build_stock_material_query'](filters, {winner: 9, 51: -1})
+                    query = ns['build_stock_material_query'](filters, {winner: 9, 51: -1},
+                                                             models=deps, alert_status=None, category_clause=None)
                     ids = [m.id for m in query.all()]
                     pages = [m.id for i in range(0, 103, 20) for m in query.offset(i).limit(20)]
                     self.assertEqual(pages, ids)
                     self.assertEqual(len(set(ids)), 103)
                     self.assertEqual((ids[0], ids[-1]), (winner, 51))
-                invalid = ns['get_stock_query_filters'](MultiDict({'order': 'bad', 'sort': 'bad'}))
+                invalid = ns['get_stock_query_filters'](MultiDict({'order': 'bad', 'sort': 'bad'}),
+                                                        inventory_alert_enabled=deps.inventory_alert_enabled)
                 self.assertEqual((invalid['sort'], invalid['order']), ('code', 'asc'))
         finally:
             engine.dispose()
