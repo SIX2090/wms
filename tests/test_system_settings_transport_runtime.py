@@ -40,6 +40,17 @@ class FD{constructor(form){this.values=[];if(formFailure)throw Error('fixture Fo
 const document={getElementById:id=>byId[id]||null,querySelector:s=>s.includes('meta')?{content:'fixture-csrf'}:null,querySelectorAll:()=>[],addEventListener(){}};
 const escape=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const ctx={document,Headers,FormData:FD,location:{origin:'http://fixture',href:'/original',reload:()=>reloaded++},bootstrap:{Modal:class{show(){byId.initBusinessDataModal.fire('shown.bs.modal');}}},escapeHtml:escape,wmsGlobalErrorToast(){},setTimeout:(fn,delay)=>timers.push({fn,delay}),showToast:(message,type)=>toasts.push({message,type}),confirm:message=>{confirms.push(message);return p.scenario!=='cancel';},fetch:(url,options)=>{requests.push({url,options});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};ctx.window=ctx;
+const controls = selector => {
+ const token = selector.split(' .')[1];
+ if(!token || !selector.startsWith('#systemSettingsForm ')) return [];
+ const result=[];
+ for(const n of nodes.slice(nodes.indexOf(byId.systemSettingsForm)+1)){
+  if(n.id==='saveSettingsBtn')break;
+  if((n.attrs.class||'').split(/\s+/).includes(token))result.push(n);
+ }
+ return result;
+};
+document.querySelectorAll=controls;
 vm.createContext(ctx);vm.runInContext(p.interceptor,ctx);vm.runInContext(p.legacy,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.script,ctx);
 const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
 const stats={business:[{label:'<literal>',count:2}],business_items:[],inventory:[],logs:[],ai:[],master:[{label:'master',count:3}],user_count:1};
@@ -52,6 +63,14 @@ function inputs(valid=true){byId.initAdminPassword.value='  fixture password &+ 
 function assertFD(request,init=false){assert.equal(request.options.method,'POST');assert.equal(new Headers(request.options.headers).get('X-CSRFToken'),'fixture-csrf');assert.equal(new Headers(request.options.headers).get('X-Requested-With'),'XMLHttpRequest');assert.equal(request.options.credentials,'same-origin');assert(request.options.body instanceof FD);assert.equal(new Headers(request.options.headers).get('Content-Type'),null);const body=request.options.body;if(init){assert.equal(body.get('admin_password'),'  fixture password &+  ');assert.equal(body.get('confirm_phrase'),'初始化业务数据');assert.equal(body.get('include_master_data'),p.include?'1':'0');assert.equal(body.get('preview_token'),p.include?'fixture-clear':'fixture-keep');}else{assert.equal(body.get('ai_llm_api_key'),'');assert.equal(body.get('ai_llm_base_url'),'  https://fixture.invalid/v1?x=1&y=2  ');assert.equal(body.get('ai_llm_enabled'),'1');assert.equal(body.get('test_type'),p.action==='vision'?'vision':null);assert.equal(body.get('csrf_token'),'fixture-csrf');}}
 function noSuccess(){assert(!toasts.some(t=>t.type==='success'),'HTTP or business failure must not report success');assert.equal(reloaded,0);assert(!timers.some(t=>[500,1500].includes(t.delay)));}
 (async()=>{
+ if(p.action==='summary'){
+  const groups=controls('#systemSettingsForm .settings-card');
+  const fields=controls('#systemSettingsForm .setting-control');
+  assert(groups.length>1 && groups.includes(byId.lowStockDigestCard));
+  assert.equal(Number(byId.settingsGroupTotal?.textContent),groups.length);
+  assert.equal(Number(byId.settingsFieldTotal?.textContent),fields.length);
+  return;
+ }
  if(['save','text','vision'].includes(p.action)){
   if(p.scenario==='form')formFailure=true;
   write();await settle();
@@ -85,16 +104,18 @@ function noSuccess(){assert(!toasts.some(t=>t.type==='success'),'HTTP or busines
 '''
 
 
-def render():
+def render(digest=False):
     source=(ROOT/'app/templates/system_settings.html').read_text(encoding='utf-8')
     env=Environment(loader=DictLoader({'page':source,'base.html':'{% block content %}{% endblock %}{% block extra_js %}{% endblock %}'}),autoescape=True)
     group=NS(key='ai_assistant',icon='',title='Fixture',description='',settings=[NS(key='ai_llm_api_key',type='secret',has_value=True,wide=False,label='Secret',remark=''),NS(key='ai_llm_base_url',type='text',value='  https://fixture.invalid/v1?x=1&y=2  ',wide=False,label='Endpoint',remark=''),NS(key='ai_llm_enabled',type='bool',checked=True,wide=False,label='Enabled',remark='')])
-    html=env.get_template('page').render(setting_groups=[group],csrf_token=lambda:'fixture-csrf',url_for=lambda *args,**kwargs:'/fixture')
+    extra = dict(low_stock_digest_config=NS(enabled=False, time='09:00', exclude_in_transit=False,
+                 share_wecom_configured=False, reuse_share_wecom=False, wecom_webhook='')) if digest else {}
+    html=env.get_template('page').render(**extra,setting_groups=[group],csrf_token=lambda:'fixture-csrf',url_for=lambda *args,**kwargs:'/fixture')
     return html
 
 
 def run(action,scenario='success',include=True,script_override=None):
-    html=render()
+    html=render(digest=action=='summary')
     base=(ROOT/'app/templates/base.html').read_text(encoding='utf-8')
     script=re.search(r'<script>(.*?)</script>',html,re.S);assert script
     start=base.index('    (function() {\n        var csrfToken =')
@@ -159,3 +180,7 @@ def test_rendered_init_copy_matches_preservation_and_reset_contract():
 
 def test_checkbox_changed_during_init_failure_updates_preview_before_human_retry():
     run('init','checkbox_retry',include=False)
+
+
+def test_settings_counts_include_digest_fields_but_exclude_maintenance():
+    run('summary')

@@ -112,20 +112,15 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('system_runtime_status') }}"><i class="bi bi-info-circle"></i> 发布与运行状态</a>
 </div>
 
-{% set ns = namespace(total_settings=0) %}
-{% for group in setting_groups %}
-    {% set ns.total_settings = ns.total_settings + group.settings|length %}
-{% endfor %}
-
 <form id="systemSettingsForm" class="settings-layout" method="post">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="settings-summary">
         <div class="settings-summary-item">
-            <div class="settings-summary-value">{{ setting_groups|length }}</div>
-            <div class="settings-summary-label">常规参数分组</div>
+            <div class="settings-summary-value" id="settingsGroupTotal">—</div>
+            <div class="settings-summary-label">参数分组</div>
         </div>
         <div class="settings-summary-item">
-            <div class="settings-summary-value">{{ ns.total_settings }}</div>
+            <div class="settings-summary-value" id="settingsFieldTotal">—</div>
             <div class="settings-summary-label">系统参数</div>
         </div>
         <div class="settings-summary-item">
@@ -359,6 +354,11 @@
 
 {% block extra_js %}
 <script>
+// 缺货提醒有独立布局。按表单实际渲染的卡片和参数统计，排除表单外的维护操作。
+document.getElementById('settingsGroupTotal').textContent =
+    document.querySelectorAll('#systemSettingsForm .settings-card').length;
+document.getElementById('settingsFieldTotal').textContent =
+    document.querySelectorAll('#systemSettingsForm .setting-control').length;
 let settingsWriteBusy = false;
 async function performSettingsRequest(button, url, buildData, options) {
     if (settingsWriteBusy) return;
