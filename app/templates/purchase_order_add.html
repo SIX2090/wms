@@ -219,32 +219,40 @@
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script>
-const materials = {{ materials|tojson }};
-const suppliers = {{ suppliers|tojson }};
-let activeDropdown = null;
-let activeSupplierDropdown = null;
-const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};
-const initialItems = [
+{% set _po_initial_items = [] %}
 {% if order %}
 {% for item in order.items %}
-    {
-        line_id: {{ item.id }},
-        amount: {{ (item.amount if price_dimension_enabled else none)|tojson }},
-        material_id: {{ item.material_id }},
-        material_code: {{ item.material.code|tojson if item.material else '""' }},
-        material_name: {{ item.material.name|tojson if item.material else '""' }},
-        spec: {{ item.material.spec|tojson if item.material else '""' }},
-        unit_name: {{ item.material.unit.name|tojson if item.material and item.material.unit else '""' }},
-        quantity: {{ item.quantity|tojson }},
-        price: {{ (item.price if price_dimension_enabled else none)|tojson }},
-        contract_no: {{ (item.contract_no or order.contract_no or '')|tojson }},
-        project_name: {{ (item.project_name or order.project_name or '')|tojson }},
-        remark: {{ (item.remark or '')|tojson }}
-    }{{ "," if not loop.last else "" }}
+{% set _ = _po_initial_items.append({
+    "line_id": item.id,
+    "amount": (item.amount if price_dimension_enabled else none),
+    "material_id": item.material_id,
+    "material_code": (item.material.code if item.material else ""),
+    "material_name": (item.material.name if item.material else ""),
+    "spec": (item.material.spec if item.material else ""),
+    "unit_name": (item.material.unit.name if item.material and item.material.unit else ""),
+    "quantity": item.quantity,
+    "price": (item.price if price_dimension_enabled else none),
+    "contract_no": (item.contract_no or order.contract_no or ""),
+    "project_name": (item.project_name or order.project_name or ""),
+    "remark": (item.remark or "")
+}) %}
 {% endfor %}
 {% endif %}
-];
+<script type="application/json" id="purchase-order-add-config">{{ {
+    "materials": materials,
+    "suppliers": suppliers,
+    "initialTotalAmount": (order.total_amount if order and price_dimension_enabled else none),
+    "initialItems": _po_initial_items
+}|tojson }}</script>
+<script>
+const _poAddCfgEl = document.getElementById('purchase-order-add-config');
+const _poAddCfg = _poAddCfgEl ? JSON.parse(_poAddCfgEl.textContent || '{}') : {};
+const materials = Array.isArray(_poAddCfg.materials) ? _poAddCfg.materials : [];
+const suppliers = Array.isArray(_poAddCfg.suppliers) ? _poAddCfg.suppliers : [];
+let activeDropdown = null;
+let activeSupplierDropdown = null;
+const initialTotalAmount = _poAddCfg.initialTotalAmount !== undefined ? _poAddCfg.initialTotalAmount : null;
+const initialItems = Array.isArray(_poAddCfg.initialItems) ? _poAddCfg.initialItems : [];
 
 function getMaterialUnit(material) {
     if (!material || !material.unit) return '';

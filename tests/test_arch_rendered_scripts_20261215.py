@@ -9,16 +9,15 @@ from jinja2 import Environment, StrictUndefined
 
 ROOT = Path(__file__).resolve().parents[1]
 LINT = runpy.run_path(str(ROOT / 'scripts/lint_no_raw_post_fetch.py'))
-PAGES = """after_sale_out_add
-document_table_form in_order_detail opening_stock out_order_add
-out_order_detail print_batch_labels purchase_order_add
-purchase_request_add report_view
-subcontract subcontract_detail
-subcontract_issue subcontract_receive""".split()
-CLEANED_PURE_JS_PAGES = """_autoprint_script adjustment_add after_sale_out_detail
-in_order_push mobile_app_qr_landing print_routing print_template_editor
+PAGES = """document_table_form in_order_detail opening_stock out_order_add
+out_order_detail print_batch_labels report_view
+subcontract subcontract_detail""".split()
+CLEANED_PURE_JS_PAGES = """_autoprint_script adjustment_add after_sale_out_add
+after_sale_out_detail in_order_push mobile_app_qr_landing print_routing
+print_template_editor purchase_order_add purchase_request_add
 purchase_request_detail report_dashboard sales_order_add sales_order_detail
-sales_order_edit sales_reconciliation_report work_order_add work_order_detail""".split()
+sales_order_edit sales_reconciliation_report subcontract_issue
+subcontract_receive work_order_add work_order_detail""".split()
 
 
 def _context(active):
@@ -76,7 +75,7 @@ class RenderedScripts(unittest.TestCase):
                         self.assertEqual(list(LINT['_fetch_positions'](script)), [])
             self.assertGreater(found, 0, page)
             count += found
-        self.assertGreaterEqual(count, 16)
+        self.assertGreaterEqual(count, 11)
         for page in CLEANED_PURE_JS_PAGES:
             tpl_path = ROOT / 'app/templates' / (page + '.html')
             self.assertEqual(LINT['scan_template_file'](tpl_path, ROOT), [], page)

@@ -81,7 +81,10 @@ def run_callback(scenario, role='warehouse', location=True, edit=False, line_id=
     html = render_page(role, location, edit)
     names = ['clearAfterSaleOutValidation', 'collectAfterSaleOutRows', 'collectAfterSaleOutErrors',
              'showAfterSaleOutValidation', 'focusAfterSaleOutError', 'submitForm']
-    prefix = '\n'.join(re.findall(r'(?:const canEditAfterSaleOut = [^;]+;|let afterSaleOutSaveBusy = false;)', html))
+    cfg_match = re.search(r'<script type="application/json" id="after-sale-out-add-config">([\s\S]*?)</script>', html)
+    assert cfg_match
+    can_edit = bool(json.loads(cfg_match.group(1)).get('canEditAfterSaleOut'))
+    prefix = f'const canEditAfterSaleOut = {json.dumps(can_edit)};\nlet afterSaleOutSaveBusy = false;'
     script = prefix + '\n' + '\n'.join(function(html, name) for name in names)
     program = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),p=JSON.parse(fs.readFileSync(0,'utf8'));

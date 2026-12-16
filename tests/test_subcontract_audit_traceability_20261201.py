@@ -1,5 +1,6 @@
 """委外详情随单追溯与报表状态文字的隔离回归。"""
 
+import json
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
 
@@ -34,7 +35,11 @@ def test_subcontract_detail_links_exact_child_document(client, kind, model, numb
     assert parse_qs(path.query) == {'search': [number], 'detail_id': [str(child_id)], 'embedded': ['1']}
     listing = client.get(link['href'])
     assert listing.status_code == 200
-    assert f'showDetail({child_id});' in listing.get_data(as_text=True)
+    listing_html = listing.get_data(as_text=True)
+    cfg_id = f'subcontract-{kind}-config'
+    cfg_node = BeautifulSoup(listing_html, 'html.parser').find('script', id=cfg_id, attrs={'type': 'application/json'})
+    assert cfg_node is not None and json.loads(cfg_node.string or '{}').get('detailId') == child_id
+    assert 'showDetail(' in listing_html
     detail = client.get(f'/subcontract/{kind}/{child_id}')
     assert detail.status_code == 200 and number in detail.get_data(as_text=True)
 

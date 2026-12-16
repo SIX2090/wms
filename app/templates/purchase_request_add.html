@@ -246,12 +246,23 @@
 <script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="purchase-request-add-config">{{ {
+    "materials": materials,
+    "units": units,
+    "suppliers": suppliers,
+    "initialItems": initial_items|default([]),
+    "initialTotalAmount": (order.total_amount if order and price_dimension_enabled else none),
+    "priceDimensionEnabled": price_dimension_enabled|default(false)
+}|tojson }}</script>
 <script>
-const materials = {{ materials|tojson }};
-const units = {{ units|tojson }};
-const suppliers = {{ suppliers|tojson }};
-const initialItems = {{ initial_items|default([])|tojson }};
-const initialTotalAmount = {{ (order.total_amount if order and price_dimension_enabled else none)|tojson }};
+const _prAddCfgEl = document.getElementById('purchase-request-add-config');
+const _prAddCfg = _prAddCfgEl ? JSON.parse(_prAddCfgEl.textContent || '{}') : {};
+const materials = Array.isArray(_prAddCfg.materials) ? _prAddCfg.materials : [];
+const units = Array.isArray(_prAddCfg.units) ? _prAddCfg.units : [];
+const suppliers = Array.isArray(_prAddCfg.suppliers) ? _prAddCfg.suppliers : [];
+const initialItems = Array.isArray(_prAddCfg.initialItems) ? _prAddCfg.initialItems : [];
+const initialTotalAmount = _prAddCfg.initialTotalAmount !== undefined ? _prAddCfg.initialTotalAmount : null;
+const priceDimensionEnabled = !!_prAddCfg.priceDimensionEnabled;
 
 function requestLineId(row) {
     const original = row._requestOriginal;
@@ -352,8 +363,8 @@ function addNewRow(insertBeforeRow = null, data = {}) {
         <td data-column-key="unit"><input type="text" class="form-control unit-name" readonly></td>
         <td class="num-col" data-column-key="stock"><input type="text" class="form-control material-stock" readonly></td>
         <td class="num-col" data-column-key="quantity"><input type="number" class="form-control quantity" min="0" step="0.01"></td>
-        <td class="num-col" data-column-key="estimated_price"{% if not price_dimension_enabled %} hidden{% endif %}><input type="number" class="form-control estimated-price" min="0" step="0.01"></td>
-        <td class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}><input type="text" class="form-control estimated-amount" readonly></td>
+        <td class="num-col" data-column-key="estimated_price"${(typeof priceDimensionEnabled !== 'undefined' && !priceDimensionEnabled) ? ' hidden' : ''}><input type="number" class="form-control estimated-price" min="0" step="0.01"></td>
+        <td class="amount-col" data-column-key="estimated_amount"${(typeof priceDimensionEnabled !== 'undefined' && !priceDimensionEnabled) ? ' hidden' : ''}><input type="text" class="form-control estimated-amount" readonly></td>
         <td data-column-key="supplier">
             <div class="supplier-input">
                 <input type="text" class="form-control supplier-name" autocomplete="off">

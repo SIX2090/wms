@@ -76,7 +76,9 @@ def test_purchase_request_line_fields_save_edit_reopen_and_clear(case, mode):
             ('HT-001', '一号工程'), ('HT-002', '二号工程')]
         assert w.db.session.get(w.PurchaseRequest, request_id).total_amount == 31
     page = client.get(f'/purchase_request/{request_id}/edit').get_data(as_text=True)
-    initial = json.loads(re.search(r'const initialItems = (.*?);', page)[1])
+    cfg_match = re.search(r'<script type="application/json" id="purchase-request-add-config">([\s\S]*?)</script>', page)
+    assert cfg_match
+    initial = json.loads(cfg_match.group(1))['initialItems']
     assert [(x['contract_no'], x['project_name']) for x in initial] == [('HT-001', '一号工程'), ('HT-002', '二号工程')]
     assert [x['remark'] for x in initial] == ['第一行手工备注', '第二行手工备注']
     body['request_id'] = request_id

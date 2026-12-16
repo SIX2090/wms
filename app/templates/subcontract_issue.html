@@ -274,8 +274,22 @@
 <script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js', v=STATIC_VERSION) }}"></script>
+{% set _sc_issue_units = [] %}
+{% for unit in units %}
+{% set _ = _sc_issue_units.append({"id": unit.id, "name": unit.name}) %}
+{% endfor %}
+{% set _sc_issue_detail_id = request.args.get('detail_id')|int if request is defined and request.args else 0 %}
+<script type="application/json" id="subcontract-issue-config">{{ {
+    "units": _sc_issue_units,
+    "readonly": (not can_manage_subcontract),
+    "detailId": _sc_issue_detail_id
+}|tojson }}</script>
 <script>
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07）
+var _scIssueCfgEl = document.getElementById('subcontract-issue-config');
+var _scIssueCfg = _scIssueCfgEl ? JSON.parse(_scIssueCfgEl.textContent || '{}') : {};
+var _scIssueUnits = Array.isArray(_scIssueCfg.units) ? _scIssueCfg.units : [];
+var _scIssueReadonly = !!_scIssueCfg.readonly;
 
 // 物料缓存
 var materialsCache = [];
@@ -297,6 +311,14 @@ loadMaterials();
 
 // 添加明细行
 function addItemRow() {
+    var esc = typeof escapeHtml === 'function' ? escapeHtml : function(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) {
+            return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+        });
+    };
+    var unitOptionsHtml = _scIssueUnits.map(function(unit) {
+        return '<option value="' + esc(unit.id) + '">' + esc(unit.name) + '</option>';
+    }).join('');
     var row = `
     <tr>
         <td data-column-key="material_code">
@@ -307,9 +329,7 @@ function addItemRow() {
         <td data-column-key="unit">
             <select class="form-control form-control-sm" name="unit_id">
                 <option value="">请选择</option>
-                {% for unit in units %}
-                <option value="{{ unit.id }}">{{ unit.name }}</option>
-                {% endfor %}
+                ${unitOptionsHtml}
             </select>
         </td>
         <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
@@ -421,7 +441,7 @@ if (window.WMS && window.WMS.DocumentGrid) {
     window.subcontractIssueDocumentGrid = window.WMS.DocumentGrid.attach({
         table: 'itemTable',
         bodyId: 'itemTableBody',
-        readonly: {{ (not can_manage_subcontract)|tojson }},
+        readonly: _scIssueReadonly,
         columns: [
             { key: 'material_code', label: '物料编码/名称', selector: '[name="material_code"]', headerAliases: ['物料编码', '编码', '料号'] },
             { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
@@ -481,7 +501,7 @@ if (window.WMS && window.WMS.DocumentDraft) {
         scope: 'subcontract_issue:new',
         form: 'addForm',
         bodyId: 'itemTableBody',
-        readonly: {{ (not can_manage_subcontract)|tojson }},
+        readonly: _scIssueReadonly,
         createRow: addItemRow,
         recalcTotal: function() {
             if (window.WMS && window.WMS.refreshQuantityTotals) window.WMS.refreshQuantityTotals('itemTable');
@@ -594,10 +614,9 @@ function showDetail(id) {
     });
 }
 
-{% set detail_id = request.args.get('detail_id')|int %}
-{% if detail_id %}
-$(function () { showDetail({{ detail_id|tojson }}); });
-{% endif %}
+if (_scIssueCfg.detailId) {
+    $(function () { showDetail(_scIssueCfg.detailId); });
+}
 
 // 完成发料
 function completeIssue(id, button) {
