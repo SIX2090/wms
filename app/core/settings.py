@@ -20,6 +20,8 @@ DEFAULT_ACCOUNT_LOCK_MINUTES = 30
 
 _SYSTEM_SETTING_GROUPS: list[dict] = []
 _SYSTEM_SETTING_DEFINITIONS: dict[str, dict] = {}
+SYSTEM_SETTING_GROUPS = _SYSTEM_SETTING_GROUPS
+SYSTEM_SETTING_DEFINITIONS = _SYSTEM_SETTING_DEFINITIONS
 
 
 def register_system_setting_groups(groups: list[dict]) -> dict[str, dict]:

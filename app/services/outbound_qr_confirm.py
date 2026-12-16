@@ -114,14 +114,14 @@ def _safe_confirm_csrf_token(token_hash: str, secret_key: str) -> str:
 
 def register_outbound_qr_system_settings() -> list[str]:
     """幂等向 SYSTEM_SETTING_GROUPS 与 SYSTEM_SETTING_DEFINITIONS 注册 4 项手机出库扫码确认配置。"""
-    import app as app_mod
+    from core import settings as settings_mod
 
     existing_group = next(
-        (g for g in app_mod.SYSTEM_SETTING_GROUPS if g.get('key') == OUTBOUND_QR_SETTING_GROUP_KEY),
+        (g for g in settings_mod.SYSTEM_SETTING_GROUPS if g.get('key') == OUTBOUND_QR_SETTING_GROUP_KEY),
         None,
     )
     if existing_group is None:
-        app_mod.SYSTEM_SETTING_GROUPS.append({
+        settings_mod.SYSTEM_SETTING_GROUPS.append({
             'key': OUTBOUND_QR_SETTING_GROUP_KEY,
             'title': '手机出库扫码确认',
             'description': '控制手机端生产领料与其他出库的微信扫码确认、应急直接出库通道与二维码有效期。',
@@ -130,15 +130,15 @@ def register_outbound_qr_system_settings() -> list[str]:
     registered_keys = []
     for item in OUTBOUND_QR_SETTING_DEFINITIONS:
         key = item['key']
-        if key not in app_mod.SYSTEM_SETTING_DEFINITIONS:
-            app_mod.SYSTEM_SETTING_DEFINITIONS[key] = dict(item)
+        if key not in settings_mod.SYSTEM_SETTING_DEFINITIONS:
+            settings_mod.SYSTEM_SETTING_DEFINITIONS[key] = dict(item)
         registered_keys.append(key)
     return registered_keys
 
 
 def get_outbound_qr_config() -> dict:
     """读取手机出库扫码确认的 4 项开关与有效期配置。"""
-    from app import get_system_setting
+    from core.settings import get_system_setting
 
     qr_enabled = get_system_setting('mobile_outbound_qr_confirm_enabled', '1') == '1'
     allow_req_direct = get_system_setting('mobile_outbound_allow_direct_fallback', '1') == '1'
@@ -267,7 +267,7 @@ def _is_trusted_fallback_host(hostname: str | None) -> bool:
 
 def resolve_public_confirm_base_url(request_root: str) -> str:
     """解析微信扫码确认链接基地址：WMS_PUBLIC_URL 环境变量 > 系统设置 > 受信任请求根地址。"""
-    from app import get_system_setting
+    from core.settings import get_system_setting
 
     explicit_candidates = (
         (os.environ.get('WMS_PUBLIC_URL') or '').strip(),

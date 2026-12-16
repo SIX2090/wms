@@ -73,8 +73,8 @@ def setup(fail_business):
     # log_operation 内部调用 get_request_ip()；不提供实现时 NameError 会被
     # 其 try/except 吞掉，结果「删除成功但审计永不落库」——本用例正是在守这一点，
     # 因此必须提取真实实现，而不是塞一个恒真替身。
-    functions = [extract_function('app/app.py', 'get_request_ip'),
-                 extract_function('app/app.py', 'log_operation'),
+    functions = [extract_function('app/core/audit.py', 'get_request_ip'),
+                 extract_function('app/core/audit.py', 'log_operation'),
                  extract_function('app/routes/in_order.py', 'delete_in_order_item')]
     module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
     exec(compile(module, '<synthetic source extraction>', 'exec'), namespace)

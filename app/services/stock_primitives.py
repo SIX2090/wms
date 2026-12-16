@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from flask import current_app
+from flask import current_app, g, has_request_context
 from flask_login import current_user
 from sqlalchemy import case, func, select, update as sa_update
 
@@ -947,9 +947,110 @@ def _opening_stock_line_transaction_ids(line):
     return [row.id for row in rows], ''
 
 
+def is_warehouse_active(warehouse_name):
+    """BUG-F02-04 修复：判断名称/编码对应的仓库是否处于启用状态。
+    返回 (active: bool, message: str)
+    - 名称/编码为空时返回 (True, '') 视作不启用库位管理时的宽松模式
+    - 找不到对应仓库返回 (False, '仓库 {name} 不存在，请先在仓库主数据中维护')
+    - 状态非 active 返回 (False, '仓库 {name} 已停用，禁止新单据')
+    """
+    if not warehouse_name:
+        return True, ''
+    try:
+        wh = resolve_warehouse_text(warehouse_name, strict=True)
+    except WarehouseIdentityError as exc:
+        return False, str(exc)
+    if not wh:
+        return False, f'仓库 {warehouse_name} 不存在，请先在仓库主数据中维护'
+    if (wh.status or 'active') != 'active':
+        return False, f'仓库 {warehouse_name} 已停用，禁止新单据（停用仓库的历史库存保留，可在查询/报表中查看）'
+    return True, ''
+
+
+def assert_warehouse_active(warehouse_name, allow_empty=True):
+    """BUG-F02-04 修复：若仓库被停用/不存在，返回 (False, message)；
+    返回 (True, '') 表示可继续。allow_empty=True 时空值视为通过。"""
+    if not warehouse_name and allow_empty:
+        return True, ''
+    ok, msg = is_warehouse_active(warehouse_name)
+    return ok, msg
+
+
+def prefer_default_warehouse():
+    """录单时是否优先自动带出默认仓库。"""
+    return get_system_setting_bool('prefer_default_warehouse', True)
+
+
+def get_default_warehouse():
+    """返回当前启用的默认仓库；未设置或不启用自动带出时返回 None。"""
+    if not prefer_default_warehouse():
+        return None
+    return Warehouse.query.filter_by(status='active', is_default=True).first()
+
+
+def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=None):
+    """获取单据写锁并重新读取状态，避免多 worker 并发重复处理同一张单据。
+
+    SQLite 用 BEGIN IMMEDIATE 串行化写事务；其它数据库用 SELECT ... FOR UPDATE 行锁。
+    必须在已通过外层 status 检查后调用，本函数再次确认 status 未被并发请求修改。
+
+    expected_status 可为单个字符串或字符串序列（如 ('pending', 'completed')），
+    用于允许在多种状态间执行（例如 delete_in_order）。
+
+    eager_load 可为单个 LoaderOption 或 LoaderOption 列表，用于预加载关联
+    （如 selectinload(InOrder.items).selectinload(InOrderItem.material)），
+    消除循环内 N+1 查询。
+
+    返回 (order, ok)：
+    - ok=True：调用方继续在已加锁的事务中执行库存操作。
+    - ok=False：单据已被删除、状态已被修改或锁获取失败；session 已 rollback，调用方应直接返回错误。
+    """
+    if isinstance(expected_status, (list, tuple, set)):
+        expected_set = set(expected_status)
+    else:
+        expected_set = {expected_status}
+    # 统一 eager_load 为列表，支持单个选项或列表
+    if eager_load is None:
+        eager_loads = []
+    elif isinstance(eager_load, (list, tuple)):
+        eager_loads = list(eager_load)
+    else:
+        eager_loads = [eager_load]
+    try:
+        if db.engine.dialect.name == 'sqlite':
+            # Only skip BEGIN IMMEDIATE when the active session already owns a write transaction.
+            native_state = db.session().info.get('native_request')
+            native_owns_tx = bool(native_state and native_state.get('atomic'))
+            if not (native_owns_tx or (has_request_context() and (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)))):
+                db.session.rollback()
+                db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            order = (db.session.get(model_cls, record_id, options=eager_loads, populate_existing=True)
+                     if eager_loads else db.session.get(model_cls, record_id, populate_existing=True))
+        else:
+            query = model_cls.query.with_for_update()
+            if eager_loads:
+                query = query.options(*eager_loads)
+            order = query.get(record_id)
+        if not order:
+            db.session.rollback()
+            return None, False
+        if order.status not in expected_set:
+            db.session.rollback()
+            return order, False
+        return order, True
+    except Exception:
+        db.session.rollback()
+        return None, False
+
+
 __all__ = [
     'ReportFilterError',
     'get_active_warehouses',
+    'is_warehouse_active',
+    'assert_warehouse_active',
+    'prefer_default_warehouse',
+    'get_default_warehouse',
+    '_acquire_order_write_lock',
     '_alert_status_for',
     'resolve_request_warehouse',
     '_stock_location_from_warehouse',

@@ -39,7 +39,7 @@ def main():
 
     root = Path(__file__).resolve().parents[1]
     trees = {name: ast.parse((root / name).read_text(encoding='utf-8-sig'))
-             for name in ('app/app.py', 'app/routes/in_order.py', 'app/routes/mobile.py')}
+             for name in ('app/app.py', 'app/core/audit.py', 'app/routes/in_order.py', 'app/routes/mobile.py')}
 
     def function(filename, name):
         found = [n for n in ast.walk(trees[filename]) if isinstance(n, ast.FunctionDef) and n.name == name]
@@ -69,7 +69,7 @@ def main():
                        'current_user': types.SimpleNamespace(is_authenticated=True, id=1),
                        'OperationLog': lambda **values: values, 'app': self.app}
             module = ast.fix_missing_locations(ast.Module(
-                body=[function('app/app.py', 'get_request_ip'), function('app/app.py', 'log_operation')],
+                body=[function('app/core/audit.py', 'get_request_ip'), function('app/core/audit.py', 'log_operation')],
                 type_ignores=[]))
             exec(compile(module, '<synthetic-operation-log>', 'exec'), self.ns)
 

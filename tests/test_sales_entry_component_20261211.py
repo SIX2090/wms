@@ -92,13 +92,13 @@ def sales_component(monkeypatch):
     source = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
     for name in ('api_sales_order_selectable', 'enforce_read_only_role', 'validate_sales_outbound_warehouse',
                  '_has_active_product_sales_source', 'sales_outbound_remaining_check',
-                 'recalculate_sales_order', 'sync_sales_order_shipment', '_acquire_order_write_lock'):
+                 'recalculate_sales_order', 'sync_sales_order_shipment'):
         route = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name)
         route.decorator_list = []
         exec(compile(ast.Module(body=[route], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)
     primitives_source = ast.parse((ROOT / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
     for name in ('_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
-                 'add_stock', 'deduct_stock_atomic'):
+                 'add_stock', 'deduct_stock_atomic', '_acquire_order_write_lock'):
         fn = next(node for node in primitives_source.body if isinstance(node, ast.FunctionDef) and node.name == name)
         fn.decorator_list = []
         exec(compile(ast.Module(body=[fn], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)

@@ -103,7 +103,7 @@ def _family():
 
 def _identity(family):
     """Resolve parent identity; inline row IDs must never be treated as headers."""
-    import app as w
+    import models as w
     data = request.args if request.method == 'GET' else (
         request.get_json(silent=True) if request.is_json else request.form)
     if not isinstance(data, dict) and not hasattr(data, 'get'):
@@ -276,7 +276,7 @@ def page_revision():
         return {}
     if not identity:
         return {}
-    import app as w
+    import models as w
     order = db.session.get(getattr(w, DOCUMENTS[family][0]), identity)
     if order is None:
         return {}
@@ -303,7 +303,7 @@ def guarded_document_write(view, *args, **kwargs):
                        msg='单据标识格式不正确或不一致，请刷新核对后重试'), 400
     if not identity:
         return view(*args, **kwargs)
-    import app as w
+    import models as w
     orphan_line = identity == -2 and family == 'opening_stock'
     model = w.OpeningStock if orphan_line else getattr(w, DOCUMENTS[family][0])
     relationship = None if orphan_line else DOCUMENTS[family][1]

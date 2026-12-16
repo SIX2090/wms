@@ -108,7 +108,7 @@ def test_import_and_fix_empty_fields_audit_and_bounds_ast():
 
 def test_merge_material_syncs_primary_image_and_redundant_fields_ast():
     """P1-5: merge_material_duplicates syncs primary image, BOM.product_code and PurchaseRequestItem fields."""
-    preview_src = _extract_func_source(APP_PY, "material_merge_preview")
+    preview_src = _extract_func_source(ROOT / "app" / "services" / "material_merge_preview.py", "material_merge_preview")
     assert "tables['bom']" in preview_src
     merge_src = _extract_func_source(APP_PY, "merge_material_duplicates")
     assert "from utils import sync_material_primary_image" in merge_src

@@ -25,13 +25,13 @@ def complete_requisition_in_tx(
     from flask import current_app
     from sqlalchemy.orm import selectinload
 
-    from app import (
-        ProductionRequisition,
+    from core.audit import log_operation
+    from core.settings import location_management_enabled
+    from models import ProductionRequisition
+    from services.stock_primitives import (
         _acquire_order_write_lock,
         assert_warehouse_active,
         get_default_warehouse,
-        location_management_enabled,
-        log_operation,
     )
     from services.document_edit_guard import document_row_revision, verify_document_revision
     from services.document_stock_audit import (

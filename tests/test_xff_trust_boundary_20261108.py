@@ -45,7 +45,7 @@ class XffTrustBoundary(unittest.TestCase):
         self.request = types.SimpleNamespace(remote_addr='127.0.0.1', headers={})
         self.app = types.SimpleNamespace(config={'TRUSTED_PROXIES': ['127.0.0.1']})
         self.namespace = {'request': self.request, 'current_app': self.app, 'ipaddress': ipaddress}
-        self.get_ip = _source_function(ROOT / 'app' / 'app.py', 'get_request_ip', self.namespace)
+        self.get_ip = _source_function(ROOT / 'app' / 'core' / 'audit.py', 'get_request_ip', self.namespace)
 
     def resolve(self, peer, header, trusted):
         self.request.remote_addr = peer

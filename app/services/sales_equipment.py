@@ -19,7 +19,7 @@ def sales_equipment_box_key(box_no):
 
 
 def _receipt_identity(line, item_id):
-    from app import _acquire_order_write_lock, resolve_inventory_warehouse_id
+    from services.stock_primitives import _acquire_order_write_lock, resolve_inventory_warehouse_id
 
     parent_id = db.session.query(InOrderItem.in_order_id).filter_by(id=item_id).scalar()
     if parent_id is None:

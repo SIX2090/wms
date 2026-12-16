@@ -108,7 +108,7 @@ def _visible_receipt(endpoint, response):
         return response
     if response is None or not 200 <= response.status_code < 300:
         return response
-    from app import price_dimension_enabled
+    from core.settings import price_dimension_enabled
     if price_dimension_enabled():
         return response
     body = response.get_json()

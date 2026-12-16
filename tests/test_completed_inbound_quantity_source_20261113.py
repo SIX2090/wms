@@ -11,7 +11,8 @@ synthetic_login=LoginManager(app)
 @synthetic_login.user_loader
 def synthetic_user_loader(user_id):
     return db.session.get(ns['User'],int(user_id))
-for name in ('api_error','get_default_warehouse','resolve_item_contract'):
+extract('app/services/stock_primitives.py','get_default_warehouse')
+for name in ('api_error','resolve_item_contract'):
     extract('app/app.py',name)
 extract('app/services/document_stock_audit.py','stage_order_audit')
 extract('app/services/document_stock_audit.py','snapshot_audit_row')

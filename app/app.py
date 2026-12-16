@@ -3376,6 +3376,8 @@ SYSTEM_SETTING_DEFINITIONS = {
 # 卡片 7：系统设置与开关读写已抽离至零 app 依赖底座 app/core/settings.py，
 # 此处注册分组元数据并保留全部原位重导出别名，确保历史调用方零破坏。
 from core.settings import (  # noqa: E402
+    SYSTEM_SETTING_DEFINITIONS as _core_system_setting_definitions,
+    SYSTEM_SETTING_GROUPS as _core_system_setting_groups,
     account_lock_minutes,
     allow_negative_location_stock,
     allow_negative_stock,
@@ -3402,6 +3404,8 @@ from core.settings import (  # noqa: E402
 )
 
 register_system_setting_groups(SYSTEM_SETTING_GROUPS)
+SYSTEM_SETTING_GROUPS = _core_system_setting_groups
+SYSTEM_SETTING_DEFINITIONS = _core_system_setting_definitions
 
 
 # 以下薄转发把 app.get_system_setting 透传给 core.settings，兼容历史 monkeypatch app.get_system_setting 的单测。
@@ -4140,42 +4144,15 @@ def get_warehouse_query_options():
     """Include inactive warehouses when filtering historical documents."""
     return Warehouse.query.order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
 
-def is_warehouse_active(warehouse_name):
-    """BUG-F02-04 修复：判断名称/编码对应的仓库是否处于启用状态。
-    返回 (active: bool, message: str)
-    - 名称/编码为空时返回 (True, '') 视作不启用库位管理时的宽松模式
-    - 找不到对应仓库返回 (False, '仓库 {name} 不存在，请先在仓库主数据中维护')
-    - 状态非 active 返回 (False, '仓库 {name} 已停用，禁止新单据')
-    """
-    if not warehouse_name:
-        return True, ''
-    try:
-        wh = resolve_warehouse_text(warehouse_name, strict=True)
-    except WarehouseIdentityError as exc:
-        return False, str(exc)
-    if not wh:
-        return False, f'仓库 {warehouse_name} 不存在，请先在仓库主数据中维护'
-    if (wh.status or 'active') != 'active':
-        return False, f'仓库 {warehouse_name} 已停用，禁止新单据（停用仓库的历史库存保留，可在查询/报表中查看）'
-    return True, ''
-
-def assert_warehouse_active(warehouse_name, allow_empty=True):
-    """BUG-F02-04 修复：若仓库被停用/不存在，返回 (False, message)；
-    返回 (True, '') 表示可继续。allow_empty=True 时空值视为通过。"""
-    if not warehouse_name and allow_empty:
-        return True, ''
-    ok, msg = is_warehouse_active(warehouse_name)
-    return ok, msg
-
-def prefer_default_warehouse():
-    """录单时是否优先自动带出默认仓库。"""
-    return get_system_setting_bool('prefer_default_warehouse', True)
-
-def get_default_warehouse():
-    """返回当前启用的默认仓库；未设置或不启用自动带出时返回 None。"""
-    if not prefer_default_warehouse():
-        return None
-    return Warehouse.query.filter_by(status='active', is_default=True).first()
+# 卡片 9A（第 4 批）：仓库启用状态校验、默认仓库解析与单据写锁已迁入零 app 依赖底座
+# app/services/stock_primitives.py；此处保留原位薄重导出别名以兼容历史调用方与测试。
+from services.stock_primitives import (  # noqa: E402
+    _acquire_order_write_lock,
+    assert_warehouse_active,
+    get_default_warehouse,
+    is_warehouse_active,
+    prefer_default_warehouse,
+)
 
 
 def serialize_material_with_stock(material, warehouse, stock_map=None, *, quantity_only=False):
@@ -5615,42 +5592,9 @@ def load_user(user_id):
         return None
     return user
 
-def get_request_ip():
-    """Resolve XFF from the trusted peer toward the first untrusted hop."""
-    remote_addr = request.remote_addr or ''
-    if '%' in remote_addr:
-        return remote_addr
-    try:
-        remote_ip = ipaddress.ip_address(remote_addr)
-    except ValueError:
-        return remote_addr
-    trusted = set()
-    for configured_ip in current_app.config.get('TRUSTED_PROXIES', []) or []:
-        try:
-            configured_ip = configured_ip.strip()
-            if '%' not in configured_ip:
-                trusted.add(ipaddress.ip_address(configured_ip))
-        except (AttributeError, ValueError):
-            continue
-    if remote_ip not in trusted:
-        return remote_addr
-    forwarded_for = request.headers.get('X-Forwarded-For', '')
-    if not forwarded_for:
-        return remote_addr
-    try:
-        parts = [part.strip() for part in forwarded_for.split(',')]
-        if any('%' in part for part in parts):
-            return remote_addr
-        chain = [ipaddress.ip_address(part) for part in parts]
-    except ValueError:
-        return remote_addr
-    # 按追加顺序从最近的代理开始；遇到第一个不可信地址即停止。
-    candidate = remote_ip
-    for hop in reversed(chain):
-        if candidate not in trusted:
-            break
-        candidate = hop
-    return str(candidate)
+# 卡片 9A（第 4 批）：请求 IP 解析与操作日志审计已抽离至零 app 依赖底座 app/core/audit.py；
+# 此处保留原位薄重导出别名以兼容历史调用方与测试。
+from core.audit import get_request_ip, log_operation  # noqa: E402
 
 # 卡片 7：重定向安全校验、令牌哈希、Bearer 认证与通用角色装饰器已抽离至
 # 零 app 依赖底座 app/core/auth.py；此处保留原位重导出，且通过 lambda 薄绑定
@@ -5717,42 +5661,7 @@ register_user_auth_routes(app)
 register_native_api_routes(app)
 
 # ==================== Operation ====================
-def log_operation(operation_type, operation_content, target_type=None, target_id=None, *, occurred_at=None, commit=True):
-    """Write an operation log record (AUD-037: supports Bearer token actor fallback)."""
-    try:
-        actor = None
-        if current_user and current_user.is_authenticated:
-            actor = current_user
-        else:
-            resolver = globals().get('_resolve_bearer_user_silent')
-            if callable(resolver):
-                actor = resolver()
-        if actor is None:
-            return
-
-        log = OperationLog(
-            user_id=actor.id,
-            operation_type=operation_type or '其他操作',
-            operation_content=operation_content or '',
-            target_type=target_type,
-            target_id=target_id,
-            ip_address=get_request_ip() if request else None
-        )
-        if occurred_at is not None:
-            log.created_at = occurred_at
-        db.session.add(log)
-        if not commit:
-            return
-        try:
-            db.session.commit()
-        except Exception as e:
-            db.session.rollback()
-            app.logger.error(f'数据库操作失败: {e}')
-    except Exception as e:
-        if not commit:
-            raise
-        db.session.rollback()
-        app.logger.error(f'log_operation failed: {e}')
+# log_operation 已抽离至零 app 依赖底座 app/core/audit.py 并在上方重导出。
 
 def get_recent_operation_logs(target_type, target_id, limit=10, *, document_created_at=None):
     """IO-AUDIT-FIX-2026-07-27 m-07: 只读查询某单据最近 N 条操作日志.
@@ -7777,112 +7686,14 @@ def reuse_material_by_name_spec(code, name, spec=None, brand=None, warnings=None
 # 一个物料只允许存在一个物料编号。重复的两个编码必须**合并成一个**，而不是
 # 「停用其中一个」—— 停用后档案与编号仍在库里，仍是一物两码（2026-09-25 业务口径）。
 #
-# 全库实测（1261 条物料）共 22 张表引用 material_id，漏掉任何一张都会留下指向
-# 已删除物料的孤儿行。新增引用表必须同步下面的常量，
-# test_material_merge_covers_all_ref_tables 会拦住漏改。
-MATERIAL_MERGE_REF_TABLES = (
-    'adjustment_order_item',
-    'after_sale_out_order_item',
-    'ai_document_item',
-    'bom_item',
-    'in_order_item',
-    'inventory_check_item',
-    'inventory_check_scan_item',
-    'material_image',
-    'out_order_item',
-    'production_requisition_item',
-    'project_bom_item',
-    'purchase_order_item',
-    'purchase_request_item',
-    'sales_order_item',
-    'stock_transaction',
-    'subcontract_issue_item',
-    'subcontract_item',
-    'subcontract_receive_item',
-    'transfer_order_item',
-    'work_order',
-    'work_order_material',
-    'mrp_run_item',
+# 卡片 9A（第 4 批）：物料合并引用表清单、合并对校验与影响面预览已收口至
+# 零 app 依赖模块 app/services/material_merge_preview.py；此处保留原位薄重导出别名。
+from services.material_merge_preview import (  # noqa: E402
+    MATERIAL_MERGE_QUANTITY_TABLES,
+    MATERIAL_MERGE_REF_TABLES,
+    _material_merge_check_pair,
+    material_merge_preview,
 )
-
-# 需要「按维度合并数量」而不是简单改指的表：
-# - location_inventory：同一 (物料, 仓库, 库位) 只允许一条；
-# - opening_stock：同一 (物料, 仓库, 单据) 受唯一约束 uix_opening_stock_line_doc 限制，
-#   直接改指会在同单据同仓库下触发 IntegrityError。
-MATERIAL_MERGE_QUANTITY_TABLES = ('location_inventory', 'opening_stock')
-
-
-def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
-    """合并前校验：存在性/单位；属性差异由人工确认。返回 (target, source)。"""
-    target = db.session.get(Material, target_id)
-    source = db.session.get(Material, source_id)
-    if not target or not source:
-        raise ValueError('物料不存在')
-    if target.id == source.id:
-        raise ValueError('不能把物料合并到它自己')
-    if target.unit_id != source.unit_id:
-        raise ValueError('库存单位不一致，不能直接累加数量；需先核对换算及历史数量后另行处理。')
-    _k = _material_dedupe_key
-    if not identity_confirmed and (_k(source.name), _k(source.spec), _k(source.brand)) != (
-            _k(target.name), _k(target.spec), _k(target.brand)):
-        raise ValueError(
-            '两个物料的名称/规格/品牌不一致，需要人工确认是否同一物料。'
-            '请在合并窗口核对差异并勾选人工确认，不必先修改档案。')
-    engineering = db.metadata.tables.get('project_bom_item')
-    if engineering is not None:
-        conflict = db.session.query(engineering.c.revision_id).filter(
-            engineering.c.material_id.in_((target.id, source.id)),
-        ).group_by(engineering.c.revision_id).having(
-            db.func.count(db.distinct(engineering.c.material_id)) > 1,
-        ).first()
-        if conflict:
-            raise ValueError('两种物料同时出现在同一工程 BOM 版本中，不能直接合并，请核对历史用料')
-    from services.material_merge_preview import check_material_merge_bom
-    check_material_merge_bom(target, source)
-    return target, source
-
-def material_merge_preview(target_id, source_id, allow_identity_difference=False):
-    """合并前的影响面统计（**只读**）：把影响摆出来，UI 上做二次确认。
-
-    合并会改写历史单据的物料指向（单据上显示的编号会变成保留的那一个），
-    不可逆，所以必须先看得见影响、再让人点头。
-    """
-    from sqlalchemy import func as sa_func
-    from sqlalchemy import select as sa_select
-
-    target, source = _material_merge_check_pair(target_id, source_id, allow_identity_difference)
-    tables = {}
-    for name in tuple(MATERIAL_MERGE_REF_TABLES) + tuple(MATERIAL_MERGE_QUANTITY_TABLES) + ('ai_material_alias',):
-        tbl = db.metadata.tables.get(name)
-        if tbl is None or 'material_id' not in tbl.c:
-            continue
-        n = db.session.execute(
-            sa_select(sa_func.count()).select_from(tbl).where(
-                tbl.c.material_id == source.id)
-        ).scalar() or 0
-        if n:
-            tables[name] = n
-    bom_tbl = db.metadata.tables.get('bom')
-    if bom_tbl is not None and 'product_code' in bom_tbl.c and source.code:
-        bom_n = db.session.execute(
-            sa_select(sa_func.count()).select_from(bom_tbl).where(
-                bom_tbl.c.product_code == source.code)
-        ).scalar() or 0
-        if bom_n:
-            tables['bom'] = bom_n
-    return {
-        'target': {'id': target.id, 'code': target.code, 'name': target.name,
-                   'spec': target.spec or '', 'brand': target.brand or '',
-                   'storage_location': target.storage_location or '',
-                   'stock': float(format_quantity(target.stock or 0) or 0), 'unit': target.unit.name if target.unit else '', 'status': target.status},
-        'source': {'id': source.id, 'code': source.code, 'name': source.name,
-                   'spec': source.spec or '', 'brand': source.brand or '',
-                   'storage_location': source.storage_location or '',
-                   'stock': float(format_quantity(source.stock or 0) or 0), 'unit': source.unit.name if source.unit else '', 'status': source.status},
-        'stock_after': float(format_quantity(float(target.stock or 0) + float(source.stock or 0)) or 0),
-        'tables': tables,
-        'total_rows': sum(tables.values()),
-    }
 
 def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_confirmed=False):
     """把 source 物料合并进 target 物料 —— **一个物料只保留一个物料编号**。
@@ -26099,59 +25910,7 @@ def _check_in_order_anomalies(order):
     return anomalies
 
 
-def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=None):
-    """获取单据写锁并重新读取状态，避免多 worker 并发重复处理同一张单据。
-
-    SQLite 用 BEGIN IMMEDIATE 串行化写事务；其它数据库用 SELECT ... FOR UPDATE 行锁。
-    必须在已通过外层 status 检查后调用，本函数再次确认 status 未被并发请求修改。
-
-    expected_status 可为单个字符串或字符串序列（如 ('pending', 'completed')），
-    用于允许在多种状态间执行（例如 delete_in_order）。
-
-    eager_load 可为单个 LoaderOption 或 LoaderOption 列表，用于预加载关联
-    （如 selectinload(InOrder.items).selectinload(InOrderItem.material)），
-    消除循环内 N+1 查询。
-
-    返回 (order, ok)：
-    - ok=True：调用方继续在已加锁的事务中执行库存操作。
-    - ok=False：单据已被删除、状态已被修改或锁获取失败；session 已 rollback，调用方应直接返回错误。
-    """
-    if isinstance(expected_status, (list, tuple, set)):
-        expected_set = set(expected_status)
-    else:
-        expected_set = {expected_status}
-    # 统一 eager_load 为列表，支持单个选项或列表
-    if eager_load is None:
-        eager_loads = []
-    elif isinstance(eager_load, (list, tuple)):
-        eager_loads = list(eager_load)
-    else:
-        eager_loads = [eager_load]
-    try:
-        if db.engine.dialect.name == 'sqlite':
-            # Only skip BEGIN IMMEDIATE when the active session already owns a write transaction.
-            native_state = db.session().info.get('native_request')
-            native_owns_tx = bool(native_state and native_state.get('atomic'))
-            if not (native_owns_tx or (has_request_context() and (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)))):
-                db.session.rollback()
-                db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
-            order = (db.session.get(model_cls, record_id, options=eager_loads, populate_existing=True)
-                     if eager_loads else db.session.get(model_cls, record_id, populate_existing=True))
-        else:
-            query = model_cls.query.with_for_update()
-            if eager_loads:
-                query = query.options(*eager_loads)
-            order = query.get(record_id)
-        if not order:
-            db.session.rollback()
-            return None, False
-        if order.status not in expected_set:
-            db.session.rollback()
-            return order, False
-        return order, True
-    except Exception:
-        db.session.rollback()
-        return None, False
+# _acquire_order_write_lock 已迁入 app/services/stock_primitives.py 并在上方重导出。
 
 
 

@@ -83,7 +83,7 @@ def main():
                 'api_json_error': lambda msg, code: (jsonify({'status': 'error', 'msg': msg}), code),
                 '_ensure_login_schema': lambda: None,
             }
-            compile_into(ns, extract('app/app.py', 'get_request_ip'),
+            compile_into(ns, extract('app/core/audit.py', 'get_request_ip'),
                          extract('app/app.py', 'add_login_log'),
                          extract('app/app.py', 'log_audit'),
                          extract('app/rate_limit.py', '_prune'),

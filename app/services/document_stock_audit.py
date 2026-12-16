@@ -7,7 +7,9 @@ from flask_login import current_user
 
 def stage_order_audit(operation, order, *, old=None, new=None, reason=None, actor=None, target_name=None,
                       target_type=None):
-    from app import OperationAudit, db, get_request_ip
+    from core.audit import get_request_ip
+    from db import db
+    from models import OperationAudit
 
     user = current_user if actor is None else actor
     db.session.add(OperationAudit(
@@ -27,7 +29,8 @@ def snapshot_audit_row(row):
 
 
 def stock_document_audit_checkpoint(order, *, reference_type=None, created=False):
-    from app import StockTransaction, db
+    from db import db
+    from models import StockTransaction
 
     kind = reference_type or order.__tablename__
     last_movement_id = db.session.query(db.func.max(StockTransaction.id)).filter(
@@ -40,7 +43,7 @@ def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None
                                   previous_status=None, after_movement_id=None, checkpoint=None,
                                   reference_type=None, target_name=None, reason=None, warehouse=None,
                                   deleted_header=None):
-    from app import StockTransaction
+    from models import StockTransaction
 
     kind = reference_type or order.__tablename__
     name = target_name if target_name is not None else order.order_no
@@ -60,7 +63,8 @@ def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None
     if deleting:
         # Cancelled adjustments retain their ledger. Other drafts physically remove it.
         if kind != 'adjustment' and snapshot['movements']:
-            from app import db, location_management_enabled
+            from core.settings import location_management_enabled
+            from db import db
             from services.draft_stock_guard import validate_draft_movements
             legacy_owners = {}
             if any(row['warehouse_id'] is None for row in snapshot['movements']):

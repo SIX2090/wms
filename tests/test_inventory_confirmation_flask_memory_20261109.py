@@ -33,12 +33,15 @@ def main():
     original_import = builtins.__import__
     fake_app = types.ModuleType('app')
     sys.modules['app'] = fake_app
+    sys.modules['models'] = fake_app
     def guarded_import(name, *args, **kwargs):
         level = args[3] if len(args) > 3 else kwargs.get('level', 0)
         if level == 0 and (name == 'app' or name.startswith('app.')):
             if name == 'app' and sys.modules.get('app') is fake_app:
                 return fake_app
             deny()
+        if level == 0 and name == 'models' and sys.modules.get('models') is fake_app:
+            return fake_app
         return original_import(name, *args, **kwargs)
     builtins.__import__ = guarded_import
     original_connect = sqlite3.connect
@@ -191,7 +194,7 @@ def main():
     input_nodes = [n for n in input_tree.body if isinstance(n, ast.ClassDef) and n.name == 'CheckCompleteInput']
     assert len(input_nodes) == 1
     funcs = [('app/utils.py', 'round_to_2_decimals'), ('app/utils.py', 'normalize_stock_quantity'),
-             ('app/app.py', '_acquire_order_write_lock'), ('app/app.py', '_create_adjustment_drafts_from_check'),
+             ('app/services/stock_primitives.py', '_acquire_order_write_lock'), ('app/app.py', '_create_adjustment_drafts_from_check'),
              ('app/services/warehouse_scope.py', '_warehouse_document_match_clause'),
              ('app/services/warehouse_identity.py', 'warehouse_aliases'),
              ('app/services/stocktake.py', 'grouped_stocktake_counts'),

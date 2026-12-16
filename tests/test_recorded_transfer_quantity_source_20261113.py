@@ -16,10 +16,10 @@ from sqlalchemy import case
 ns.update(case=case,g=g,has_request_context=has_request_context)
 ns['current_user'].username='synthetic'
 for name in ('resolve_inventory_warehouse_id','add_stock_transaction','_stock_location_from_warehouse',
-             'update_location_inventory','add_location_inventory_atomic','deduct_location_inventory_atomic'):
+             'update_location_inventory','add_location_inventory_atomic','deduct_location_inventory_atomic',
+             '_acquire_order_write_lock','is_warehouse_active','assert_warehouse_active'):
     extract('app/services/stock_primitives.py',name)
-for name in ('_acquire_order_write_lock','log_audit','is_warehouse_active','assert_warehouse_active'):
-    extract('app/app.py',name)
+extract('app/app.py','log_audit')
 extract('app/services/warehouse_identity.py','resolve_warehouse_text')
 for name in ('_transfer_quantity_net','apply_transfer_pair','_recorded_transfer_phases','_check_recorded_transfer_completion','_reverse_recorded_transfer_stock'):
     extract('app/services/warehouse_stock_service.py',name)

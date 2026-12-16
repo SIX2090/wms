@@ -8,8 +8,46 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import select
 
 from db import db
+from models import BOM, BOMItem, Material
+from services.material_lookup import _material_dedupe_key
+from utils import format_quantity
 
 PREVIEW_MAX_AGE = 300
+
+# 全库实测（1261 条物料）共 22 张表引用 material_id，漏掉任何一张都会留下指向
+# 已删除物料的孤儿行。新增引用表必须同步下面的常量，
+# test_material_merge_covers_all_ref_tables 会拦住漏改。
+MATERIAL_MERGE_REF_TABLES = (
+    'adjustment_order_item',
+    'after_sale_out_order_item',
+    'ai_document_item',
+    'bom_item',
+    'in_order_item',
+    'inventory_check_item',
+    'inventory_check_scan_item',
+    'material_image',
+    'out_order_item',
+    'production_requisition_item',
+    'project_bom_item',
+    'purchase_order_item',
+    'purchase_request_item',
+    'sales_order_item',
+    'stock_transaction',
+    'subcontract_issue_item',
+    'subcontract_item',
+    'subcontract_receive_item',
+    'transfer_order_item',
+    'work_order',
+    'work_order_material',
+    'mrp_run_item',
+)
+
+# 需要「按维度合并数量」而不是简单改指的表：
+# - location_inventory：同一 (物料, 仓库, 库位) 只允许一条；
+# - opening_stock：同一 (物料, 仓库, 单据) 受唯一约束 uix_opening_stock_line_doc 限制，
+#   直接改指会在同单据同仓库下触发 IntegrityError。
+MATERIAL_MERGE_QUANTITY_TABLES = ('location_inventory', 'opening_stock')
+
 
 class MergePreviewChanged(ValueError):
     """The previous review no longer authorizes this operation."""
@@ -17,7 +55,6 @@ class MergePreviewChanged(ValueError):
 
 def check_material_merge_bom(target, source):
     """合并两个节点会把它们之间任一方向的有向路径闭合成环。"""
-    from app import BOM, BOMItem, Material
 
     versions = {target.code: set(), source.code: set()}
     for code, version in db.session.execute(
@@ -53,11 +90,83 @@ def check_material_merge_bom(target, source):
                 pending.extend(children.get(code, ()))
 
 
+def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
+    """合并前校验：存在性/单位；属性差异由人工确认。返回 (target, source)。"""
+    target = db.session.get(Material, target_id)
+    source = db.session.get(Material, source_id)
+    if not target or not source:
+        raise ValueError('物料不存在')
+    if target.id == source.id:
+        raise ValueError('不能把物料合并到它自己')
+    if target.unit_id != source.unit_id:
+        raise ValueError('库存单位不一致，不能直接累加数量；需先核对换算及历史数量后另行处理。')
+    _k = _material_dedupe_key
+    if not identity_confirmed and (_k(source.name), _k(source.spec), _k(source.brand)) != (
+            _k(target.name), _k(target.spec), _k(target.brand)):
+        raise ValueError(
+            '两个物料的名称/规格/品牌不一致，需要人工确认是否同一物料。'
+            '请在合并窗口核对差异并勾选人工确认，不必先修改档案。')
+    engineering = db.metadata.tables.get('project_bom_item')
+    if engineering is not None:
+        conflict = db.session.query(engineering.c.revision_id).filter(
+            engineering.c.material_id.in_((target.id, source.id)),
+        ).group_by(engineering.c.revision_id).having(
+            db.func.count(db.distinct(engineering.c.material_id)) > 1,
+        ).first()
+        if conflict:
+            raise ValueError('两种物料同时出现在同一工程 BOM 版本中，不能直接合并，请核对历史用料')
+    check_material_merge_bom(target, source)
+    return target, source
+
+
+def material_merge_preview(target_id, source_id, allow_identity_difference=False):
+    """合并前的影响面统计（**只读**）：把影响摆出来，UI 上做二次确认。
+
+    合并会改写历史单据的物料指向（单据上显示的编号会变成保留的那一个），
+    不可逆，所以必须先看得见影响、再让人点头。
+    """
+    from sqlalchemy import func as sa_func
+    from sqlalchemy import select as sa_select
+
+    target, source = _material_merge_check_pair(target_id, source_id, allow_identity_difference)
+    tables = {}
+    for name in tuple(MATERIAL_MERGE_REF_TABLES) + tuple(MATERIAL_MERGE_QUANTITY_TABLES) + ('ai_material_alias',):
+        tbl = db.metadata.tables.get(name)
+        if tbl is None or 'material_id' not in tbl.c:
+            continue
+        n = db.session.execute(
+            sa_select(sa_func.count()).select_from(tbl).where(
+                tbl.c.material_id == source.id)
+        ).scalar() or 0
+        if n:
+            tables[name] = n
+    bom_tbl = db.metadata.tables.get('bom')
+    if bom_tbl is not None and 'product_code' in bom_tbl.c and source.code:
+        bom_n = db.session.execute(
+            sa_select(sa_func.count()).select_from(bom_tbl).where(
+                bom_tbl.c.product_code == source.code)
+        ).scalar() or 0
+        if bom_n:
+            tables['bom'] = bom_n
+    return {
+        'target': {'id': target.id, 'code': target.code, 'name': target.name,
+                   'spec': target.spec or '', 'brand': target.brand or '',
+                   'storage_location': target.storage_location or '',
+                   'stock': float(format_quantity(target.stock or 0) or 0), 'unit': target.unit.name if target.unit else '', 'status': target.status},
+        'source': {'id': source.id, 'code': source.code, 'name': source.name,
+                   'spec': source.spec or '', 'brand': source.brand or '',
+                   'storage_location': source.storage_location or '',
+                   'stock': float(format_quantity(source.stock or 0) or 0), 'unit': source.unit.name if source.unit else '', 'status': source.status},
+        'stock_after': float(format_quantity(float(target.stock or 0) + float(source.stock or 0)) or 0),
+        'tables': tables,
+        'total_rows': sum(tables.values()),
+    }
+
+
 def _signer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='material-merge-preview-v1')
 
 def _fingerprint(preview):
-    from app import Material, MATERIAL_MERGE_REF_TABLES, MATERIAL_MERGE_QUANTITY_TABLES
     pair = sorted((preview['source']['id'], preview['target']['id']))
     digest = hashlib.sha256(json.dumps(preview, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8'))
     names = (Material.__tablename__, 'ai_material_alias') + tuple(MATERIAL_MERGE_REF_TABLES) + tuple(MATERIAL_MERGE_QUANTITY_TABLES)
@@ -83,7 +192,6 @@ def issue_merge_preview(preview, keep_alias=True):
 
 def require_merge_preview(token, target_id, source_id, keep_alias, identity_confirmed):
     """Verify consent and recheck under the same write transaction as merging."""
-    from app import Material, material_merge_preview
     message = '预览已变化或失效，请重新预览并确认合并影响。'
     expected = {'source': source_id, 'target': target_id,
                 'actor': str(current_user.get_id()), 'keep_alias': bool(keep_alias)}
