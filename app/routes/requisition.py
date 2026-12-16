@@ -306,8 +306,22 @@ def register_requisition_routes(app):
                     requisition.requisition_kind = 'supplement'
             response_payload = {'status':'success','msg':'保存成功','id':requisition.id,'order_no':requisition.req_no}
             if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                from services.web_document_idempotency import _post_saved_stock
-                return _post_saved_stock(requisition, response_payload, 'complete_requisition')
+                from services.requisition_completion import complete_requisition_in_tx
+                from services.web_document_idempotency import prepare_saved_stock
+                denied = prepare_saved_stock(requisition)
+                if denied is not None:
+                    return denied
+                ok, result, message, code = complete_requisition_in_tx(
+                    requisition.id, already_locked=True, commit=False)
+                if not ok:
+                    db.session.rollback()
+                    return api_error(message, code)
+                log_operation('工单领料完成', f"工单领料单：{result['req_no']}", 'requisition',
+                              result['id'], commit=False)
+                response_payload.update(completed=True, msg='已保存并办理')
+                stage_document_response(response_payload)
+                db.session.commit()
+                return jsonify(response_payload)
             stage_document_response(response_payload, stock_family='requisition', stock_document=requisition)
             db.session.commit()
             log_operation('保存工单领料单', f'工单领料单：{requisition.req_no}', 'requisition', requisition.id)
