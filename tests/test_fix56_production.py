@@ -115,7 +115,23 @@ const WMS = {withActionLock:(key,btn,cb)=>cb(), api:{post:async(url,body)=>{
     def test_work_order_status_in_mrp(self):
         source = template('mrp_workbench')
         self.assertNotIn('{{ wo.status }}', source)
-        self.assertIn('work_order_status_label(wo.status)', source)
+        self.assertIn("{% with kind='work_order', candidates=work_page.items %}", source)
+        self.assertEqual(source.count("{% include '_mrp_candidates.html' %}"), 2)
+        candidates = template('_mrp_candidates')
+        self.assertNotIn('{{ wo.status }}', candidates)
+        self.assertIn('work_order_status_label(wo.status)', candidates)
+        from jinja2 import Environment, FileSystemLoader, StrictUndefined
+        env = Environment(loader=FileSystemLoader(TEMPLATES), undefined=StrictUndefined)
+        env.filters['quantity'] = str
+        import runpy
+        codes = runpy.run_path(str(TEMPLATES.parent / 'services/work_order_service.py'))
+        wo = SimpleNamespace(id=7, status='draft', work_order_no='WO-7', material=None,
+                             planned_quantity=2, completed_quantity=0, issue_warehouse=None, planned_end_date=None)
+        row = env.get_template('_mrp_candidates.html').render(
+            candidates=[wo], kind='work_order', work_order_status_label=codes['work_order_status_label'],
+            url_for=lambda endpoint, id: f'/{endpoint}/{id}')
+        self.assertIn('<td>草稿</td>', row)
+        self.assertNotIn('<td>draft</td>', row)
         self.assertIn('work_order_status_label=work_order_status_label',
                       (TEMPLATES.parent / 'routes/mrp.py').read_text(encoding='utf-8'))
         self.assertIn('data-disable-auto-resize="true"', source)
