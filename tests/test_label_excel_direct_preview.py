@@ -234,3 +234,73 @@ def test_label_stock_scope_through_workbook(excel_label_case, second):
     with app.app_context():
         assert StockTransaction.query.count() == before
         assert db.session.get(Material, mid).stock == 2 + second
+
+
+@pytest.mark.parametrize('endpoint', ['batch_print', 'excel_preview', 'batch_print_excel'])
+def test_numeric_label_warehouse_alias_does_not_switch_store(excel_label_case, endpoint):
+    from app import Warehouse, StockTransaction
+    from services.warehouse_stock_service import apply_stock_delta
+    from openpyxl import load_workbook
+    import io
+    client, tid, mids, path = excel_label_case
+    mid = int(mids.split(',')[0])
+    book = load_workbook(path)
+    book.active['A3'] = 'Q={item.stock}'
+    book.save(path)
+    book.close()
+    with app.app_context():
+        mat = db.session.get(Material, mid)
+        for i, name, qty in [(1, '2', 2), (2, '乙仓', 5)]:
+            wh = Warehouse(id=i, code=f'WH{i}', name=name, status='active')
+            db.session.add(wh)
+            db.session.flush()
+            assert apply_stock_delta(mat, qty, transaction_type='in', warehouse=wh,
+                                     operator_id=User.query.first().id)[0]
+        db.session.commit()
+    def result(**params):
+        return client.get('/label/' + endpoint, query_string=dict(ids=mid, template_id=tid, **params))
+    assert result(warehouse='2').status_code == 400
+    for scope, wid, qty in [({'warehouse_text': '2'}, 1, 2), ({'warehouse_id': '2'}, 2, 5),
+                            ({'warehouse': '1'}, 1, 2)]:
+        r = result(**scope)
+        assert r.status_code == 200
+        if endpoint == 'batch_print':
+            assert f'name="warehouse_id" value="{wid}"' in r.text
+        elif endpoint == 'excel_preview':
+            assert f'Q={qty}' in [c['text'] for c in r.json['labels'][0]['cells']]
+        else:
+            book = load_workbook(io.BytesIO(r.data))
+            assert book.active['A3'].value == f'Q={qty}'
+            book.close()
+    with app.app_context():
+        assert [(r.warehouse_id, r.quantity) for r in StockTransaction.query.order_by(StockTransaction.id)] == [(1, 2), (2, 5)]
+
+
+@pytest.mark.parametrize('conflict', [True, False])
+def test_label_repeated_source_material_copies(excel_label_case, conflict):
+    from app import Warehouse, InOrder, InOrderItem
+    from tests.template_config import read_config
+    client, tid, mids, path = excel_label_case
+    mid = int(mids.split(',')[0])
+    with app.app_context():
+        order = InOrder(order_no='SYN-LABEL', status='pending', warehouse='甲')
+        db.session.add_all([order, Warehouse(id=1, code='A', name='甲'), Warehouse(id=2, code='B', name='乙')])
+        db.session.flush()
+        for i in (11, 12):
+            db.session.add(InOrderItem(id=i, in_order_id=order.id, material_id=mid, quantity=9, price=0, amount=0))
+        db.session.commit()
+    page = client.get('/print_in_order_labels?ids=11,12' + ('&warehouse_id=2' if conflict else ''))
+    if conflict:
+        assert page.status_code == 400
+        return
+    assert page.status_code == 200
+    rows = read_config(page.text, 'labelConfigData')['materials']
+    assert [(row['id'], row.get('copies')) for row in rows] == [(mid, 2)]
+    for copies in (2, 3):
+        query = dict(template_id=tid, ids=str(mid), in_item_ids='11,12', copies=str(copies))
+        assert len(client.get('/label/excel_preview', query_string=query).json['labels']) == copies
+        import io
+        from openpyxl import load_workbook
+        book = load_workbook(io.BytesIO(client.get('/label/batch_print_excel', query_string=query).data))
+        assert len(book.worksheets) == copies
+        book.close()

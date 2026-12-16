@@ -1537,7 +1537,7 @@ function sendToPrintStation(jobType, targetId) {
 
 function printLabel(materialId) {
     window.open(outDetailConfig.labels + '?ids=' + materialId +
-        '&warehouse=' + encodeURIComponent(outDetailConfig.warehouse), '_blank');
+        '&warehouse_text=' + encodeURIComponent(outDetailConfig.warehouse), '_blank');
 }
 
 // ==================== AI异常分析 ====================

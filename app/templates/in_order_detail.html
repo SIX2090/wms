@@ -1565,7 +1565,7 @@ function sendToPrintStation(jobType, targetId) {
 
 function printLabel(materialId) {
     window.open(inDetailConfig.labels + '?ids=' + materialId +
-        '&warehouse=' + encodeURIComponent(inDetailConfig.warehouse), '_blank');
+        '&warehouse_text=' + encodeURIComponent(inDetailConfig.warehouse), '_blank');
 }
 
 // ==================== 成品转为销售出库草稿 ====================

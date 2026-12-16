@@ -26,27 +26,32 @@ def _label_stock_context(materials, *, source_items=None):
     from sqlalchemy.orm import joinedload
     from db import db
     from services.material_label import resolve_label_material_stocks
-    from services.warehouse_identity import resolve_warehouse_text
+    from services.warehouse_identity import WarehouseIdentityError, resolve_warehouse_text
 
-    keys = ('warehouse_id', 'warehouse', 'in_item_ids')
+    keys = ('warehouse_id', 'warehouse', 'warehouse_text', 'in_item_ids')
     inputs = [(key, value.strip()) for key in keys for value in request.args.getlist(key)]
     if inputs and not current_user.is_authenticated:
         abort(403, description='签名标签不允许另选仓库或来源单')
-    if len(inputs) > 1:
+    if len(inputs) > 1 or (inputs and source_items is not None):
         abort(400, description='请只指定一个标签库存来源')
     key, value = inputs[0] if inputs else (None, '')
-    if key in ('warehouse_id', 'warehouse'):
+    if key in ('warehouse_id', 'warehouse', 'warehouse_text'):
+        # 单据仓名可能全为数字。旧链接兼容数字 ID，但指向两仓时必须拒绝。
         wh = None
-        if value.isascii() and value.isdecimal() and len(value) <= 18:
+        if key != 'warehouse_text' and value.isascii() and value.isdecimal() and len(value) <= 18:
             wh = db.session.get(Warehouse, int(value))
-        if key == 'warehouse' and wh is None:
-            wh = resolve_warehouse_text(value)
+        if key != 'warehouse_id':
+            try:
+                named = resolve_warehouse_text(value, strict=True)
+            except WarehouseIdentityError:
+                abort(400, description='仓库名称或编码有歧义，请按仓库 ID 选择')
+            if named and wh and named.id != wh.id:
+                abort(400, description='仓库名称与编号指向不同仓库，请重新选择')
+            wh = named or wh
         if wh is None or wh.status != 'active':
             abort(400, description='请选择有效且唯一的启用仓库')
         return resolve_label_material_stocks(materials, warehouse=wh), {'warehouse_id': wh.id}
     if key == 'in_item_ids':
-        if source_items is not None:
-            abort(400, description='请勿重复指定标签来源')
         raw = value.split(',')
         if len(raw) > 500 or not all(v.isascii() and v.isdecimal() and len(v) <= 18 for v in raw):
             abort(400, description='入库明细编号无效')

@@ -4835,12 +4835,18 @@ def register_in_order_routes(app):
             ).filter(InOrderItem.id.in_(item_ids)).all()
             if item_ids else []
         )
-        materials = [item.material for item in items if item.material]
-        stock_by_material, label_scope = _label_stock_context(materials, source_items=items)
+        from collections import Counter
+        # 原单每行默认一张，预览、下载和补打共用按物料汇总的份数。
+        by_item = {item.id: item for item in items}
+        ordered = [by_item[key] for key in dict.fromkeys(item_ids) if key in by_item]
+        counts = Counter(item.material_id for item in ordered if item.material)
+        by_material = {item.material_id: item.material for item in ordered if item.material}
+        materials = list(by_material.values())
+        stock_by_material, label_scope = _label_stock_context(materials, source_items=ordered)
         # 与 print_batch_labels 保持一致：传入 materials_data 以便前端 MATERIALS 正确初始化。
         materials_data = [
             {
-                'id': m.id,
+                'id': m.id, 'copies': counts[m.id],
                 'code': m.code or '',
                 'brand': m.brand or '',
                 **material_label_qr(m.code),
@@ -4858,7 +4864,7 @@ def register_in_order_routes(app):
             for m in materials
         ]
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
-                               label_scope=label_scope,
+                               label_scope=label_scope, label_total=sum(counts.values()),
                                show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
