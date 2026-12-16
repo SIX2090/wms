@@ -57,6 +57,11 @@ def test_price_sensitive_analysis_and_cards(query_case):
             assert 'A001' in slow and ('当前参考价估值' in slow) == enabled
             performance = wms._ai_stage4_supplier_performance_report(days=30)
             assert '合成供应商' in performance and ('9,876.54' in performance) == enabled
+            from ai.history import visible_ai_history_content
+            from ai.idempotency import contains_replay_price
+            for report in (slow, performance, category_reply, month):
+                assert (visible_ai_history_content('assistant', report, prices=False) != report) == enabled
+                assert contains_replay_price(json.dumps({'reply': report})) == enabled
             for response, marker, money in [
                 (wms._ai_supplier_profile_response('合成供应商', force=True), '合成供应商', '9,876.54'),
                 (wms._ai_exception_workbench_response('异常工作台', force=True), 'A001', '1,080.00'),
@@ -66,6 +71,7 @@ def test_price_sensitive_analysis_and_cards(query_case):
                 data = json.dumps(response.get_json(), ensure_ascii=False)
                 assert marker in data, marker
                 assert (money in data) == enabled, marker
+                assert contains_replay_price(data) == enabled, marker
                 if not enabled:
                     assert '7,654.32' not in data and '金额' not in data
             assert query_case[7].total_amount == pytest.approx(9876.54)
@@ -224,3 +230,15 @@ def test_contains_replay_price():
     assert contains_replay_price(''.join('data: ' + json.dumps({'type': 'token', 'content': part})
                                           + '\n\n' for part in ['1', '40', '元']))
     assert not contains_replay_price(json.dumps({'cards': [{'quantity': 140}], 'reply': '单号 140'}))
+
+
+@pytest.mark.parametrize('header', ['采购金额', '当前参考价估值'])
+def test_price_table_history_and_stream_replay(header):
+    from ai.history import visible_ai_history_content
+    from ai.idempotency import contains_replay_price
+    text = f'| 物料 | {header} | 备注 |\n|---|---:|---|\n| A001 | 9,876.54 | 待办 |'
+    stream = ''.join('data: ' + json.dumps({'type': 'token', 'content': part})
+                     + '\n\n' for part in (text[:9], text[9:]))
+    assert contains_replay_price(stream)
+    assert '9,876.54' not in visible_ai_history_content('assistant', text, prices=False)
+    assert text == visible_ai_history_content('assistant', text, prices=True)

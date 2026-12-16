@@ -8,7 +8,13 @@ import re
 def visible_ai_history_content(role, content, *, prices):
     if prices or role != 'assistant' or not content:
         return content
-    if re.search(r'[¥￥]|\d\s*元(?!件|素)|(?:金额|单价|总价|价值|货值|加工费)\s*[:：约为]?\s*[-+]?\d', content):
+    # 旧版 Markdown 的估值、采购金额列没有货币符号，标题与数值不在同一行。
+    if re.search(
+        r'[¥￥]|\d\s*元(?!件|素)|采购价异常|'
+        r'\|[^|\r\n]{0,32}(?:金额|单价|估值|总价|加工费)\s*\||'
+        r'(?:金额|单价|总价|价值|货值|加工费)\s*[:：约为]?\s*[-+]?\d',
+        content,
+    ):
         return '价格显示已关闭，历史计价回复已隐藏。'
     return content
 
