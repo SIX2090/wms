@@ -223,6 +223,50 @@ def _sales_order_matches_warehouse(so, target_wh):
     return (so.warehouse or '').strip() == target_wh.name
 
 
+def _candidate_page(kind, page=1, keyword='', warehouse=None):
+    """只加载一页候选，与历史运算分页分开。提交时仍由算料逻辑重新验单。"""
+    from sqlalchemy import func, or_
+    from sqlalchemy.orm import joinedload, selectinload
+    from models import Customer, Material, SalesOrder, WorkOrder
+
+    if kind == 'sales_order':
+        query = SalesOrder.query.options(
+            joinedload(SalesOrder.customer), selectinload(SalesOrder.items)
+        ).filter(SalesOrder.status == 'confirmed', SalesOrder.shipment_status != 'shipped')
+        if warehouse:
+            query = query.filter(or_(
+                SalesOrder.warehouse_id == warehouse.id,
+                db.and_(SalesOrder.warehouse_id.is_(None), func.trim(SalesOrder.warehouse) == warehouse.name),
+            ))
+        if keyword:
+            query = query.filter(or_(
+                SalesOrder.order_no.contains(keyword, autoescape=True),
+                SalesOrder.customer.has(Customer.name.contains(keyword, autoescape=True)),
+                SalesOrder.warehouse.contains(keyword, autoescape=True),
+                db.cast(SalesOrder.delivery_date, db.String).contains(keyword, autoescape=True),
+            ))
+        query = query.order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.desc())
+    else:
+        query = WorkOrder.query.options(
+            joinedload(WorkOrder.material), joinedload(WorkOrder.issue_warehouse)
+        ).filter(WorkOrder.status.in_(['draft', 'released', 'in_progress']))
+        if warehouse:
+            query = query.filter(WorkOrder.issue_warehouse_id == warehouse.id)
+        if keyword:
+            from models import Warehouse
+            query = query.filter(or_(
+                WorkOrder.work_order_no.contains(keyword, autoescape=True),
+                WorkOrder.material.has(or_(Material.code.contains(keyword, autoescape=True),
+                                           Material.name.contains(keyword, autoescape=True))),
+                WorkOrder.issue_warehouse.has(Warehouse.name.contains(keyword, autoescape=True)),
+                db.cast(WorkOrder.planned_end_date, db.String).contains(keyword, autoescape=True),
+                WorkOrder.status.in_([status for status in ('draft', 'released', 'in_progress')
+                                      if keyword in work_order_status_label(status)]),
+            ))
+        query = query.order_by(WorkOrder.planned_end_date.asc(), WorkOrder.id.desc())
+    return query.paginate(page=page, per_page=50, error_out=False)
+
+
 # no-test:reason=路由注册辅助函数，能力由 mrp_* 各路由测试覆盖
 def register_mrp_routes(app):
     @app.route('/mrp')
@@ -230,13 +274,25 @@ def register_mrp_routes(app):
     @login_required
     def mrp_workbench():
         from sqlalchemy.orm import joinedload
-        from app import (
-            MrpRun,
-            SalesOrder,
-            SalesOrderItem,
-            WorkOrder,
-            get_active_warehouses,
-        )
+        from app import MrpRun, WorkOrder, get_active_warehouses
+        from models import Warehouse
+
+        if 'candidate_kind' in request.args:
+            kind = request.args['candidate_kind']
+            page = request.args.get('candidate_page', 1, type=int)
+            if kind not in ('work_order', 'sales_order') or not 1 <= page <= 2147483647:
+                return jsonify(status='error', msg='请选择有效的来源和页码'), 400
+            warehouse = None
+            if request.args.get('warehouse_id'):
+                wid = request.args.get('warehouse_id', type=int)
+                warehouse = db.session.get(Warehouse, wid) if wid and 0 < wid < 2**63 else None
+                if not warehouse or warehouse.status != 'active':
+                    return jsonify(status='error', msg='请选择有效仓库'), 400
+            result = _candidate_page(kind, page, request.args.get('q', '').strip(), warehouse)
+            html = render_template('_mrp_candidates.html', kind=kind, candidates=result.items,
+                                   work_order_status_label=work_order_status_label)
+            return jsonify(status='success', page=result.page, page_size=result.per_page,
+                           total=result.total, total_pages=result.pages, html=html)
 
         page = max(1, request.args.get('page', 1, type=int))
         runs_page = (
@@ -248,29 +304,8 @@ def register_mrp_routes(app):
             .paginate(page=page, per_page=15, error_out=False)
         )
 
-        sales_orders = (
-            SalesOrder.query.options(
-                joinedload(SalesOrder.customer),
-                joinedload(SalesOrder.items).joinedload(SalesOrderItem.material),
-            )
-            .filter(
-                SalesOrder.status == 'confirmed',
-                SalesOrder.shipment_status != 'shipped',
-            )
-            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.desc())
-            .limit(1000)
-            .all()
-        )
-        work_orders = (
-            WorkOrder.query.options(
-                joinedload(WorkOrder.material),
-                joinedload(WorkOrder.issue_warehouse),
-            )
-            .filter(WorkOrder.status.in_(['draft', 'released', 'in_progress']))
-            .order_by(WorkOrder.planned_end_date.asc(), WorkOrder.id.desc())
-            .limit(1000)
-            .all()
-        )
+        sales_page = _candidate_page('sales_order')
+        work_page = _candidate_page('work_order')
         warehouses = get_active_warehouses()
         from app import BOM, SubcontractOrder
         receipts = [
@@ -289,8 +324,8 @@ def register_mrp_routes(app):
             'mrp_workbench.html', supply_options=receipts, bom_choices={code: rows for code, rows in choices.items()
                                               if code and len(rows) > 1},
             runs_page=runs_page,
-            sales_orders=sales_orders,
-            work_orders=work_orders,
+            sales_page=sales_page,
+            work_page=work_page,
             work_order_status_label=work_order_status_label,
             warehouses=warehouses,
             scope_labels=MRP_SCOPE_LABELS,

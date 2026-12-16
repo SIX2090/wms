@@ -60,7 +60,7 @@
         </div>
         <div class="col-md-3">
           <label class="form-label small fw-bold">库存核算仓库</label>
-          <select id="mrpWarehouseId" class="form-select form-select-sm">
+          <select id="mrpWarehouseId" onchange="resetMrpWarehouse()" class="form-select form-select-sm">
             <option value="">全部仓库（汇总现存与占用）</option>
             {% for wh in warehouses %}
             <option value="{{ wh.id }}">{{ wh.name }}（{{ wh.code }}）</option>
@@ -97,13 +97,13 @@
         </div>
       </div>
 
-      <div id="panelSalesOrder" class="mb-3">
+      <div id="panelSalesOrder" data-kind="sales_order" data-selector=".mrp-so-chk" data-page="1" class="mb-3">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-          <span class="small fw-bold">选择已确认待发货销售订单（{{ sales_orders|length }} 张可选）</span>
+          <span class="small fw-bold">选择已确认待发货销售订单（<span data-total>{{ sales_page.total }}</span> 张可选）</span>
           <div class="d-flex align-items-center gap-2">
-            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤销售单号/客户..." oninput="filterMrpTableRows('#panelSalesOrder tbody tr', this.value)">
+            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤销售单号/客户..." oninput="searchMrpCandidates('panelSalesOrder', this.value)">
             <div class="btn-group btn-group-sm">
-              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选</button>
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选本页</button>
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', false)">清空</button>
             </div>
           </div>
@@ -115,30 +115,27 @@
               <tr><th style="width:40px;">选</th><th>销售单号</th><th>客户</th><th>仓库</th><th>交期</th><th>明细数</th></tr>
             </thead>
             <tbody>
-              {% for so in sales_orders %}
-              <tr>
-                <td class="text-center"><input type="checkbox" class="form-check-input mrp-so-chk" value="{{ so.id }}" data-order-no="{{ so.order_no }}" onchange="updateMrpSelection()"></td>
-                <td><a href="{{ url_for('sales_order_detail', id=so.id) }}" target="_blank" rel="noopener">{{ so.order_no }}</a></td>
-                <td>{{ so.customer.name if so.customer else '-' }}</td>
-                <td>{{ so.warehouse or '-' }}</td>
-                <td>{{ so.delivery_date.strftime('%Y-%m-%d') if so.delivery_date else '-' }}</td>
-                <td>{{ so.items|length }} 行</td>
-              </tr>
-              {% else %}
-              <tr><td colspan="6" class="text-center text-muted py-3">暂无已确认待发货销售订单</td></tr>
-              {% endfor %}
+              {% with kind='sales_order', candidates=sales_page.items %}
+                {% include '_mrp_candidates.html' %}
+              {% endwith %}
             </tbody>
           </table>
         </div>
+        <div class="d-flex align-items-center justify-content-end gap-2 mt-1 small">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-prev disabled onclick="loadMrpCandidates('panelSalesOrder', -1)">上一页</button>
+          <span data-pages aria-live="polite">第 1 / {{ sales_page.pages or 1 }} 页</span>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-next {% if not sales_page.has_next %}disabled{% endif %} onclick="loadMrpCandidates('panelSalesOrder', 1)">下一页</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm d-none" data-retry onclick="loadMrpCandidates('panelSalesOrder', 0)">重试</button>
+        </div>
       </div>
 
-      <div id="panelWorkOrder" class="mb-3 d-none">
+      <div id="panelWorkOrder" data-kind="work_order" data-selector=".mrp-wo-chk" data-page="1" class="mb-3 d-none">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-          <span class="small fw-bold">选择未结案生产工单（{{ work_orders|length }} 张可选）</span>
+          <span class="small fw-bold">选择未结案生产工单（<span data-total>{{ work_page.total }}</span> 张可选）</span>
           <div class="d-flex align-items-center gap-2">
-            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤工单号/物料..." oninput="filterMrpTableRows('#panelWorkOrder tbody tr', this.value)">
+            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤工单号/物料..." oninput="searchMrpCandidates('panelWorkOrder', this.value)">
             <div class="btn-group btn-group-sm">
-              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选</button>
+              <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选本页</button>
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', false)">清空</button>
             </div>
           </div>
@@ -150,21 +147,17 @@
               <tr><th style="width:40px;">选</th><th>工单号</th><th>成品物料</th><th>计划/已完工</th><th>发料仓</th><th>计划完工日</th><th>状态</th></tr>
             </thead>
             <tbody>
-              {% for wo in work_orders %}
-              <tr>
-                <td class="text-center"><input type="checkbox" class="form-check-input mrp-wo-chk" value="{{ wo.id }}" data-order-no="{{ wo.work_order_no }}" onchange="updateMrpSelection()"></td>
-                <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
-                <td>{{ wo.material.code if wo.material else '' }} · {{ wo.material.name if wo.material else '' }}</td>
-                <td>{{ wo.planned_quantity|quantity }} / {{ (wo.completed_quantity or 0)|quantity }}</td>
-                <td>{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }}</td>
-                <td>{{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}</td>
-                <td>{{ work_order_status_label(wo.status) }}</td>
-              </tr>
-              {% else %}
-              <tr><td colspan="7" class="text-center text-muted py-3">暂无未结案生产工单</td></tr>
-              {% endfor %}
+              {% with kind='work_order', candidates=work_page.items %}
+                {% include '_mrp_candidates.html' %}
+              {% endwith %}
             </tbody>
           </table>
+        </div>
+        <div class="d-flex align-items-center justify-content-end gap-2 mt-1 small">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-prev disabled onclick="loadMrpCandidates('panelWorkOrder', -1)">上一页</button>
+          <span data-pages aria-live="polite">第 1 / {{ work_page.pages or 1 }} 页</span>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-next {% if not work_page.has_next %}disabled{% endif %} onclick="loadMrpCandidates('panelWorkOrder', 1)">下一页</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm d-none" data-retry onclick="loadMrpCandidates('panelWorkOrder', 0)">重试</button>
         </div>
       </div>
 
@@ -284,14 +277,84 @@ function filterMrpTableRows(selector, keyword) {
   });
   updateMrpSelection();
 }
+const mrpSelections = new Map();
+function selectedMrpOrders(selector) {
+  if (!mrpSelections.has(selector)) mrpSelections.set(selector, new Map());
+  const chosen = mrpSelections.get(selector);
+  document.querySelectorAll(selector).forEach(cb => {
+    if (cb.checked) chosen.set(cb.value, cb.dataset.orderNo);
+    else chosen.delete(cb.value);
+  });
+  return chosen;
+}
 function updateMrpSelection() {
   document.querySelectorAll('.mrp-selection').forEach(function(summary) {
-    const selected = Array.from(document.querySelectorAll(summary.dataset.selector + ':checked'));
-    const hidden = selected.filter(cb => cb.closest('tr')?.classList.contains('d-none')).length;
-    summary.textContent = '已选 ' + selected.length + ' 张' +
+    const selector = summary.dataset.selector;
+    const selected = selectedMrpOrders(selector);
+    const visible = Array.from(document.querySelectorAll(selector + ':checked'))
+      .filter(cb => !cb.closest('tr')?.classList.contains('d-none')).length;
+    const hidden = selected.size - visible;
+    summary.textContent = '已选 ' + selected.size + ' 张' +
       (hidden ? '（筛选隐藏 ' + hidden + ' 张，仍参与算料）' : '') +
-      (selected.length ? '：' + selected.map(cb => cb.dataset.orderNo).join('、') : '');
+      (selected.size ? '：' + Array.from(selected.values()).join('、') : '');
   });
+}
+function searchMrpCandidates(id, keyword) {
+  filterMrpTableRows('#' + id + ' tbody tr', keyword);
+  loadMrpCandidates(id, 0, 200);
+}
+function loadMrpCandidates(id, step, delay = 0) {
+  const panel = document.getElementById(id);
+  const page = step ? Number(panel.dataset.page) + step : 1;
+  const query = new URLSearchParams({
+    candidate_kind: panel.dataset.kind, candidate_page: page,
+    q: panel.querySelector('input[type=text]').value,
+    warehouse_id: document.getElementById('mrpWarehouseId').value,
+  });
+  const rows = panel.querySelector('tbody');
+  const prev = panel.querySelector('[data-prev]');
+  const next = panel.querySelector('[data-next]');
+  const pages = panel.querySelector('[data-pages]');
+  const retry = panel.querySelector('[data-retry]');
+  const selector = panel.dataset.selector;
+  selectedMrpOrders(selector);
+  rows.replaceChildren();
+  updateMrpSelection();
+  prev.disabled = next.disabled = true;
+  retry.classList.add('d-none');
+  pages.textContent = '正在查询…';
+  panel.querySelector('[data-total]').textContent = '…';
+  clearTimeout(panel.loadTimer);
+  const serial = panel.requestNumber = (panel.requestNumber || 0) + 1;
+  panel.loadTimer = setTimeout(async function() {
+    try {
+      const data = await WMS.api.getRaw('/mrp?' + query.toString());
+      if (panel.requestNumber !== serial) return;
+      if (!data || data.status !== 'success' || typeof data.html !== 'string') throw new Error();
+      // 仅使用同源 Jinja 转义后的候选行，状态只保留业务 ID 与显示单号。
+      rows.innerHTML = data.html;
+      panel.dataset.page = String(data.page);
+      panel.querySelector('[data-total]').textContent = data.total;
+      pages.textContent = '第 ' + data.page + ' / ' + (data.total_pages || 1) + ' 页';
+      prev.disabled = data.page <= 1;
+      next.disabled = data.page >= data.total_pages;
+      rows.querySelectorAll(selector).forEach(cb => {
+        cb.checked = mrpSelections.get(selector).has(cb.value);
+      });
+      updateMrpSelection();
+    } catch (error) {
+      if (panel.requestNumber !== serial) return;
+      pages.textContent = '候选单据加载失败';
+      retry.classList.remove('d-none');
+    }
+  }, delay);
+}
+function resetMrpWarehouse() {
+  for (const id of ['panelSalesOrder', 'panelWorkOrder']) {
+    const panel = document.getElementById(id);
+    selectAllBoxes(panel.dataset.selector, false);
+    loadMrpCandidates(id, 0);
+  }
 }
 function toggleMrpScope() {
   const val = document.querySelector('input[name="mrpScope"]:checked')?.value || 'sales_order';
@@ -304,6 +367,7 @@ function toggleMrpScope() {
   }
 }
 function selectAllBoxes(sel, checked) {
+  if (!checked) mrpSelections.delete(sel);
   document.querySelectorAll(sel).forEach(function(cb) {
     if (checked && cb.closest('tr')?.classList.contains('d-none')) return;
     cb.checked = checked;
@@ -412,17 +476,13 @@ function submitMrpRun() {
     manual_items: []
   };
   if (scope === 'sales_order') {
-    document.querySelectorAll('.mrp-so-chk:checked').forEach(function(cb) {
-      payload.sales_order_ids.push(Number(cb.value));
-    });
+    payload.sales_order_ids = Array.from(selectedMrpOrders('.mrp-so-chk').keys(), Number);
     if (payload.sales_order_ids.length === 0) {
       showToast('请至少选择一张已确认销售订单', 'warning', 4000);
       return;
     }
   } else if (scope === 'work_order') {
-    document.querySelectorAll('.mrp-wo-chk:checked').forEach(function(cb) {
-      payload.work_order_ids.push(Number(cb.value));
-    });
+    payload.work_order_ids = Array.from(selectedMrpOrders('.mrp-wo-chk').keys(), Number);
     if (payload.work_order_ids.length === 0) {
       showToast('请至少选择一张未结案生产工单', 'warning', 4000);
       return;

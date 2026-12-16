@@ -1,0 +1,28 @@
+{% if kind == 'sales_order' %}
+              {% for so in candidates %}
+              <tr>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-so-chk" value="{{ so.id }}" data-order-no="{{ so.order_no }}" onchange="updateMrpSelection()"></td>
+                <td><a href="{{ url_for('sales_order_detail', id=so.id) }}" target="_blank" rel="noopener">{{ so.order_no }}</a></td>
+                <td>{{ so.customer.name if so.customer else '-' }}</td>
+                <td>{{ so.warehouse or '-' }}</td>
+                <td>{{ so.delivery_date.strftime('%Y-%m-%d') if so.delivery_date else '-' }}</td>
+                <td>{{ so.items|length }} 行</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="text-center text-muted py-3">暂无已确认待发货销售订单</td></tr>
+              {% endfor %}
+{% else %}
+              {% for wo in candidates %}
+              <tr>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-wo-chk" value="{{ wo.id }}" data-order-no="{{ wo.work_order_no }}" onchange="updateMrpSelection()"></td>
+                <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
+                <td>{{ wo.material.code if wo.material else '' }} · {{ wo.material.name if wo.material else '' }}</td>
+                <td>{{ wo.planned_quantity|quantity }} / {{ (wo.completed_quantity or 0)|quantity }}</td>
+                <td>{{ wo.issue_warehouse.name if wo.issue_warehouse else '-' }}</td>
+                <td>{{ wo.planned_end_date.strftime('%Y-%m-%d') if wo.planned_end_date else '-' }}</td>
+                <td>{{ work_order_status_label(wo.status) }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="7" class="text-center text-muted py-3">暂无未结案生产工单</td></tr>
+              {% endfor %}
+{% endif %}
