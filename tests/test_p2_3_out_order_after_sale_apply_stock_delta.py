@@ -53,8 +53,9 @@ RAW_PRIMITIVES = (
     "update_location_inventory(", "deduct_location_inventory_atomic(",
 )
 CONVERGED = {
-    "out_order.py": (OUT_SRC, ("complete_out_order", "revert_out_order",
-                               "batch_complete_out_order")),
+    "out_order.py": (OUT_SRC, ("revert_out_order", "batch_complete_out_order")),
+    "out_order_completion.py": ((APP_DIR / "services" / "out_order_completion.py").read_text(encoding="utf-8"),
+                                ("post_out_order_in_transaction",)),
     "after_sale_out.py": (ASO_SRC, ("revert_after_sale_out_order",)),
     "after_sale_completion.py": ((APP_DIR / "services" / "after_sale_completion.py").read_text(encoding="utf-8"),
                                  ("post_after_sale_in_transaction",)),

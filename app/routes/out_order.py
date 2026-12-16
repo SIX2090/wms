@@ -36,6 +36,7 @@ from flask_login import login_required
 from db import db
 from services.sales_fulfillment import sales_delivery_identity
 from services.document_detail import document_list_return, get_out_order_box_numbers
+from services.out_order_completion import post_out_order_in_transaction
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
 from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import (web_document_idempotent,
@@ -1588,8 +1589,7 @@ def register_out_order_routes(app):
                     'return_add_url': _OUT_ORDER_URLS.get(order.business_type, _OUT_ORDER_URLS['领料单'])[0],
                 }
                 if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                    from services.web_document_idempotency import _post_saved_stock
-                    return _post_saved_stock(order, result, 'complete_out_order')
+                    return _finish_saved_out_order(order, result)
                 stage_document_response(result, stock_family='out_order', stock_document=order)
                 db.session.commit()
             except Exception as e:
@@ -1936,22 +1936,25 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def complete_out_order(id):
-        from app import (OutOrder, Warehouse, _acquire_order_write_lock,
-                         _check_out_order_anomalies, allow_negative_stock,
-                         api_error, assert_warehouse_active,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         is_future_date, location_management_enabled,
-                         log_operation, normalize_stock_quantity,
-                         recalculate_order_total,
-                         sales_outbound_remaining_check,
-                         purchase_return_remaining_check,
-                         sync_sales_order_shipment,
-                         validate_sales_outbound_warehouse)
-        # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口。
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import apply_stock_delta
+        from models.documents import OutOrder
+        return _finish_out_order(OutOrder.query.get_or_404(id))
+
+    @require_role('warehouse')
+    def _finish_saved_out_order(order, payload):
+        # 生产账号只能保存领料草稿，不能借整单办理取得仓管权限。
+        from services.web_document_idempotency import prepare_saved_stock
+        denied = prepare_saved_stock(order)
+        if denied is not None:
+            return denied
+        return _finish_out_order(order, saved_payload=payload)
+
+    def _finish_out_order(order, *, saved_payload=None):
+        from app import (_check_out_order_anomalies, api_error, is_future_date, log_operation,
+                         purchase_return_remaining_check, sales_outbound_remaining_check,
+                         sync_sales_order_shipment, validate_sales_outbound_warehouse)
+        from models.documents import OutOrder
+        from services.stock_primitives import _acquire_order_write_lock, get_default_warehouse
         from sqlalchemy.orm import selectinload
-        order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
             return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
         if is_future_date(order.date):
@@ -1975,7 +1978,7 @@ def register_out_order_routes(app):
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
-            locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending', selectinload(OutOrder.items))
+            locked, ok = _acquire_order_write_lock(OutOrder, order.id, 'pending', selectinload(OutOrder.items))
             if not ok:
                 return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
             order = locked
@@ -1987,99 +1990,31 @@ def register_out_order_routes(app):
                     db.session.rollback()
                     return jsonify(status='warning', msg='检测到异常，请确认是否继续提交',
                                    anomalies=anomalies, order_status='pending')
-            audit_checkpoint = stock_document_audit_checkpoint(order)
-            if not order.items:
-                db.session.rollback()
-                return api_error('请至少添加一条出库明细' if order.business_type == '销售出库' else '请至少添加一条领料明细')
-            # 加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃。
-            if not order.warehouse:
-                default_wh = get_default_warehouse()
-                if default_wh:
-                    order.warehouse = default_wh.name
-            if not order.warehouse:
-                db.session.rollback()
-                return api_error('请选择仓库')
-            # BUG-2026-08-16-021：完成前复核仓库 active（销售出库走专属校验，其余走通用断言）
-            if order.business_type != '销售出库':
-                wh_ok, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
-                if not wh_ok:
-                    db.session.rollback()
-                    return api_error(wh_err or '仓库已停用，请先切换有效仓库')
-            # SALES-AUDIT-008：草稿保存后仓库可能被停用，完成前必须复核
-            # active 状态（对照 PUR-AUDIT-003 的 in_order.py:1389 修复模式）。
-            if order.business_type == '销售出库':
-                wh_ok, wh_err = validate_sales_outbound_warehouse(order)
-                if not wh_ok:
-                    db.session.rollback()
-                    return api_error(wh_err or '仓库已停用，请先切换有效仓库')
-            # P1-BUGFIX: 库位管理启用时 location 必填（AGENTS.md 规则二）
-            if location_management_enabled() and not (order.location or '').strip():
-                db.session.rollback()
-                return api_error('库位管理已启用，请选择库位')
-            # P2-3 收敛：use_location 判定下沉到 apply_stock_delta 内部。
-            # SALES-AUDIT-006：完成前校验每条有来源的明细数量不超过销售订单行
-            # 未发货数量，防止"生成小数量草稿→编辑改大→完成"超量出库。
-            if order.business_type == '销售出库':
-                remaining_ok, remaining_err = sales_outbound_remaining_check(order)
-                if not remaining_ok:
-                    db.session.rollback()
-                    return api_error(remaining_err or '出库数量超过销售订单未发货数量')
-            # P1-7 / D-01 / D-02 采购退货出库：完成前整单全要素校验（加锁后调用，含开关重检）。
-            if order.business_type == '采购退货出库':
-                remaining_ok, remaining_err = purchase_return_remaining_check(order, check_requires_order=True)
-                if not remaining_ok:
-                    db.session.rollback()
-                    return api_error(remaining_err or '退货数量超过采购入库单可退数量')
-                from services.purchase_fulfillment import apply_purchase_return_reservations
-                error = apply_purchase_return_reservations(order)
-                if error:
-                    db.session.rollback()
-                    return api_error(error)
-            stock_error = _out_order_stock_error(order)
-            if stock_error:
-                db.session.rollback()
-                return api_error(stock_error)
-            for item in order.items:
-                if not item.material_id:
-                    continue
-                material_code = item.material.code if item.material else str(item.material_id)
-                # P2-3 收敛：总账+流水+库位账经单点入口，delta 取负（出库）。
-                # 原 deduct_location_inventory_atomic 与入口内部 update_location_inventory
-                # 同参同仓（仓库 id 由入口统一解析，失败语义一致）。
-                ok, err = apply_stock_delta(
-                    item.material, -(item.quantity or 0),
-                    transaction_type='out',
-                    reference_type='out_order',
-                    reference_id=order.id,
-                    warehouse=order.warehouse,
-                    location=order.location,
-                )
-                if not ok:
-                    db.session.rollback()
-                    return api_error(err or f'物料 {material_code} 库存不足')
-            order.status = 'completed'
-            sync_sales_order_shipment(order, quantity_sign=1)
-            if order.business_type == '采购退货出库':
-                from services.report_detail_summary import sync_purchase_orders_for_return_out_order
-                sync_purchase_orders_for_return_out_order(order)
-            recalculate_order_total(order)
-            audit_reason = '完成出库单'
-            if force_submit:
-                ignored_dups = [a.get('existing_order') for a in _check_out_order_anomalies(order) if a.get('existing_order')]
-                if ignored_dups:
-                    audit_reason = f'完成出库单（人工确认忽略疑似重复提醒：{"、".join(ignored_dups[:3])}）'
-            stage_stock_document_snapshot(
-                order, deleting=False, operation='complete_out_order',
-                checkpoint=audit_checkpoint, reason=audit_reason,
+            error = post_out_order_in_transaction(
+                order, force_submit=force_submit, check_anomalies=_check_out_order_anomalies,
+                validate_sales_outbound_warehouse=validate_sales_outbound_warehouse,
+                sales_outbound_remaining_check=sales_outbound_remaining_check,
+                purchase_return_remaining_check=purchase_return_remaining_check,
+                stock_error_for=_out_order_stock_error, sync_sales_order_shipment=sync_sales_order_shipment,
             )
+            if error:
+                db.session.rollback()
+                return api_error(error)
+            title, number = _out_order_title(order.business_type), order.order_no
+            log_operation(f'完成{order.business_type or "领料单"}', f'出库单：{number}', 'out_order', order.id,
+                          commit=False)
+            if saved_payload is not None:
+                saved_payload.update(completed=True, msg='已保存并办理')
+                stage_document_response(saved_payload)
             db.session.commit()
-            log_operation(f'完成{order.business_type or "领料单"}', f'出库单：{order.order_no}', 'out_order', id)
-            app.logger.info(f'{_out_order_title(order.business_type)}完成：{order.order_no}')
-            return jsonify({'status': 'success', 'msg': '提交成功'})
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'出库单完成失败：{e}')
             return api_error('提交失败，请稍后重试')
+        app.logger.info(f'{title}完成：{number}')
+        if saved_payload is not None:
+            return jsonify(saved_payload)
+        return jsonify({'status': 'success', 'msg': '提交成功'})
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/out_order/<int:id>/revert', methods=['POST'])
