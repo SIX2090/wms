@@ -69,7 +69,9 @@ def test_nonempty_check_uses_the_locked_reloaded_lines(scene, monkeypatch):
             w.db.session.expire(row, ['items'])
             observed.append(len(row.items))
         return row, ok
+    import services.stock_primitives as sp
     monkeypatch.setattr(w, '_acquire_order_write_lock', locked_without_lines)
+    monkeypatch.setattr(sp, '_acquire_order_write_lock', locked_without_lines)
     response = post(client, f'/requisition/{rid}/complete')
     assert observed == [0], 'injected real SQL deletion must occur after the lock'
     assert response.status_code == 400 and '明细' in response.json['msg'], response.json

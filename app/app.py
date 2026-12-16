@@ -3376,8 +3376,6 @@ SYSTEM_SETTING_DEFINITIONS = {
 # 卡片 7：系统设置与开关读写已抽离至零 app 依赖底座 app/core/settings.py，
 # 此处注册分组元数据并保留全部原位重导出别名，确保历史调用方零破坏。
 from core.settings import (  # noqa: E402
-    SYSTEM_SETTING_DEFINITIONS as _core_system_setting_definitions,
-    SYSTEM_SETTING_GROUPS as _core_system_setting_groups,
     account_lock_minutes,
     allow_negative_location_stock,
     allow_negative_stock,
@@ -3403,9 +3401,7 @@ from core.settings import (  # noqa: E402
     set_system_setting,
 )
 
-register_system_setting_groups(SYSTEM_SETTING_GROUPS)
-SYSTEM_SETTING_GROUPS = _core_system_setting_groups
-SYSTEM_SETTING_DEFINITIONS = _core_system_setting_definitions
+register_system_setting_groups(SYSTEM_SETTING_GROUPS, SYSTEM_SETTING_DEFINITIONS)
 
 
 # 以下薄转发把 app.get_system_setting 透传给 core.settings，兼容历史 monkeypatch app.get_system_setting 的单测。

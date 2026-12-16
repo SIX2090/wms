@@ -24,14 +24,25 @@ SYSTEM_SETTING_GROUPS = _SYSTEM_SETTING_GROUPS
 SYSTEM_SETTING_DEFINITIONS = _SYSTEM_SETTING_DEFINITIONS
 
 
-def register_system_setting_groups(groups: list[dict]) -> dict[str, dict]:
-    """注册系统设置分组定义并返回扁平化的 key -> definition 映射。"""
-    _SYSTEM_SETTING_GROUPS.clear()
-    _SYSTEM_SETTING_GROUPS.extend(groups)
-    _SYSTEM_SETTING_DEFINITIONS.clear()
-    for group in _SYSTEM_SETTING_GROUPS:
-        for setting in group.get('settings', ()):
-            _SYSTEM_SETTING_DEFINITIONS[setting['key']] = setting
+def register_system_setting_groups(groups: list[dict], definitions: dict[str, dict] | None = None) -> dict[str, dict]:
+    """注册系统设置分组定义并返回扁平化的 key -> definition 映射。
+
+    若调用方传入 groups / definitions 容器，则绑定为共享引用，避免二次赋值破坏静态契约，
+    同时保证后续通过 core.settings.SYSTEM_SETTING_GROUPS 增补配置时所有调用方立即可见。
+    """
+    global _SYSTEM_SETTING_GROUPS, _SYSTEM_SETTING_DEFINITIONS
+    global SYSTEM_SETTING_GROUPS, SYSTEM_SETTING_DEFINITIONS
+    if groups is not _SYSTEM_SETTING_GROUPS:
+        _SYSTEM_SETTING_GROUPS = groups
+        SYSTEM_SETTING_GROUPS = groups
+    if definitions is not None:
+        _SYSTEM_SETTING_DEFINITIONS = definitions
+        SYSTEM_SETTING_DEFINITIONS = definitions
+    else:
+        _SYSTEM_SETTING_DEFINITIONS.clear()
+        for group in _SYSTEM_SETTING_GROUPS:
+            for setting in group.get('settings', ()):
+                _SYSTEM_SETTING_DEFINITIONS[setting['key']] = setting
     return _SYSTEM_SETTING_DEFINITIONS
 
 

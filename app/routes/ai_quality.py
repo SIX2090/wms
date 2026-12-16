@@ -1,4 +1,5 @@
 # AI_FIX_TASK: AI-R15-FIX-20261216-001
+# AI_TASK: AI-R15-FIX-20261216-001
 """AI-R15 质量看板和 AI-R17 上线验收的管理员只读接口。"""
 from flask import jsonify, request
 from flask_login import login_required
