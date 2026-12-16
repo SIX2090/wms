@@ -53,7 +53,7 @@ def test_chart_pages_load_once_before_initializing(page, count, with_units):
     node = shutil.which('node')
     assert node, 'Node.js is required to verify chart initialization'
     scripts = re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S)
-    runtime = """
+    runtime = r"""
 const vm = require('vm');
 const calls = [], events = [];
 const selectors = {};
@@ -65,12 +65,16 @@ if (process.argv[2] === 'yes') {
     };
   }
 }
+const jsonBlocks = {};
 const context = vm.createContext({document: {
-  getElementById: id => id.endsWith('Chart') ? {id} : (selectors[id] || null),
+  getElementById: id => id.endsWith('Chart') ? {id} : (selectors[id] || jsonBlocks[id] || null),
   addEventListener: (event, callback) => events.push(callback)
 }});
 for (const [attributes, source] of JSON.parse(process.argv[1])) {
-  if (attributes.includes('chart.umd')) {
+  if (/type\s*=\s*["']application\/json["']/i.test(attributes)) {
+    const idMatch = attributes.match(/\bid\s*=\s*["']([^"']+)["']/i);
+    if (idMatch) jsonBlocks[idMatch[1]] = {textContent: source};
+  } else if (attributes.includes('chart.umd')) {
     context.Chart = function(canvas, config) {
       this.data = config.data;
       this.update = () => { this.updated = true; };

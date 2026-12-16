@@ -48,6 +48,7 @@ def node_run(payload, scenario):
     script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const p=JSON.parse(process.argv[1]),els=new Map(),events={},calls=[],messages=[];
+for(const [id,text] of Object.entries(p.jsonNodes||{})){const node=el(id);node.textContent=text;els.set(id,node);}
 function el(id='') {return {id,innerHTML:'',textContent:'',value:'',style:{},dataset:{},hidden:true,tagName:'INPUT',
  children:[],classList:{add(){},remove(){},toggle(){}},addEventListener(n,f){this[n]=f;},
  appendChild(c){this.children.push(c);},querySelectorAll(){return [];},querySelector(){return el();},
@@ -122,7 +123,17 @@ def test_print_editor_real_load_edit_save_and_print(value):
 def run_page(page, edit=False, location=False, value=ATTACK, priced=False):
     html = render_scripts(page, edit=edit, location=location, value=value, priced=priced)
     scripts = re.findall(r'<script\b([^>]*)>([\s\S]*?)</script>', html)
-    inline = [body for attrs, body in scripts if not re.search(r'\bsrc=', attrs)]
+    json_nodes = {}
+    inline = []
+    for attrs, body in scripts:
+        if re.search(r'\bsrc=', attrs):
+            continue
+        if re.search(r'\btype\s*=\s*["\']application/json["\']', attrs, re.I):
+            id_match = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
+            if id_match:
+                json_nodes[id_match.group(1)] = body
+            continue
+        inline.append(body)
     page_files = []
     config_index = None
     file_index = None
@@ -139,6 +150,7 @@ def run_page(page, edit=False, location=False, value=ATTACK, priced=False):
     assert config_index < file_index, 'Server data must exist before business script executes'
     assert all('function ' not in body for body in inline), 'Inline scripts may only inject configuration'
     assert value not in ''.join(inline) if '<' in value else True
+    assert value not in ''.join(json_nodes.values()) if '<' in value else True
     node_run(dict(page=page, edit=edit, location=location, value=value, priced=priced, inline=inline,
-                  files=page_files,
+                  jsonNodes=json_nodes, files=page_files,
                   money=str(ROOT / 'app/static/js/money.js')), page)
