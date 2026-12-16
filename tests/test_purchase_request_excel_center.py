@@ -49,7 +49,8 @@ def test_generate_purchase_request_template():
     assert sheet['A1'].value == '广东惠电科技发展有限公司'
     assert sheet['A2'].value == '材料申请单'
     assert [c.value for c in sheet[5]] == ['序号', '合同编号', '名称', '规格', '单位', '数量', '备注']
-    assert sheet['A21'].value == '制表：余国珍'
+    assert sheet['A21'].value == '制表：{order.operator.username}'
+    assert '余国珍' not in str(sheet['A21'].value)
     assert sheet['F21'].value == '日期：{order.date}'
     assert sheet.page_setup.orientation == 'portrait'
     assert str(sheet.page_setup.paperSize) == sheet.PAPERSIZE_A4
@@ -70,14 +71,14 @@ def test_render_purchase_request_excel(tmp_path, count, pages):
     content = dpe.generate_builtin_template('purchase_request')
     assert content is not None
     template.write_bytes(content.read())
-    order = SimpleNamespace(date=date(2026, 11, 5))
+    order = SimpleNamespace(date=date(2026, 11, 5), operator=SimpleNamespace(username='张计划'))
     items = [SimpleNamespace(material_name=f'材料{i}', material=None, spec='', unit=None, quantity=i + .5,
                              contract_no=f'HT-{i:03}', project_name='不进入备注的工程', remark=f'备注{i:03}') for i in range(count)]
     book = load_workbook(dpe.render_purchase_request_excel(str(template), order, items))
     assert len(book.worksheets) == pages
     for page, sheet in enumerate(book.worksheets):
         assert sheet['A1'].value == '广东惠电科技发展有限公司'
-        assert sheet['A21'].value == '制表：余国珍' and sheet['F21'].value == '日期：2026-11-05'
+        assert sheet['A21'].value == '制表：张计划' and sheet['F21'].value == '日期：2026-11-05'
         assert [sheet.cell(r, 1).value for r in range(6, 21)] == list(range(page * 15 + 1, page * 15 + 16))
         for row in sheet.iter_rows():
             assert not any(isinstance(c.value, str) and '{item.' in c.value for c in row)

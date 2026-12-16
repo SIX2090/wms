@@ -77,9 +77,23 @@ def _client():
     return client
 
 
+def test_legacy_template_routes_redirect_to_unified_center():
+    """默认访问旧入/出库打印模板管理页应 302 统一收口到唯一「打印模板中心」。"""
+    client = _client()
+    r_in = client.get('/in_order_print_template')
+    assert r_in.status_code == 302
+    assert '/print_templates' in r_in.headers['Location']
+    assert 'target_type=document' in r_in.headers['Location'] and 'target_code=in_order' in r_in.headers['Location']
+
+    r_out = client.get('/out_order_print_template?embedded=1')
+    assert r_out.status_code == 302
+    assert '/print_templates' in r_out.headers['Location']
+    assert 'target_code=out_order' in r_out.headers['Location'] and 'embedded=1' in r_out.headers['Location']
+
+
 def test_in_order_template_page_full_field_list():
     client = _client()
-    resp = client.get('/in_order_print_template')
+    resp = client.get('/in_order_print_template?legacy=1')
     assert resp.status_code == 200
     html = resp.data.decode('utf-8')
     for token in IN_ORDER_TOKENS:
@@ -89,7 +103,7 @@ def test_in_order_template_page_full_field_list():
 def test_in_order_template_page_no_navigation_hint():
     """页面导航浮窗已移除（JS 创建函数、CSS 类、调用均不存在）。"""
     client = _client()
-    resp = client.get('/in_order_print_template')
+    resp = client.get('/in_order_print_template?legacy=1')
     assert resp.status_code == 200
     html = resp.data.decode('utf-8')
     assert '页面导航' not in html
@@ -99,7 +113,7 @@ def test_in_order_template_page_no_navigation_hint():
 
 def test_out_order_template_page_full_field_list():
     client = _client()
-    resp = client.get('/out_order_print_template')
+    resp = client.get('/out_order_print_template?legacy=1')
     assert resp.status_code == 200
     html = resp.data.decode('utf-8')
     for token in OUT_ORDER_TOKENS:
@@ -121,7 +135,7 @@ def test_template_management_shows_available_templates_before_secondary_controls
         m.db.session.commit()
 
     url = f'{order_url}_print_template'
-    response = client.get(url)
+    response = client.get(url, query_string={'legacy': 1})
     assert response.status_code == 200
     page = BeautifulSoup(response.data, 'html.parser')
     assert page.select_one('#currentTemplateName').get_text(strip=True) == '已设默认的合成模板'
@@ -159,7 +173,7 @@ def test_template_management_shows_available_templates_before_secondary_controls
         )
 
     response = client.get(url, query_string={
-        'search': '普通', 'status': 'normal', 'sort': 'name', 'order': 'asc', 'embedded': 1,
+        'legacy': 1, 'search': '普通', 'status': 'normal', 'sort': 'name', 'order': 'asc', 'embedded': 1,
     })
     assert response.status_code == 200
     filtered = BeautifulSoup(response.data, 'html.parser')
@@ -176,7 +190,7 @@ def test_template_management_shows_available_templates_before_secondary_controls
 
     switched = client.post(f'{url}/2/set_default')
     assert switched.status_code == 200 and switched.json['status'] == 'success'
-    refreshed = BeautifulSoup(client.get(url).data, 'html.parser')
+    refreshed = BeautifulSoup(client.get(url, query_string={'legacy': 1}).data, 'html.parser')
     assert refreshed.select_one('#currentTemplateName').get_text(strip=True) == '普通的合成模板'
     with m.app.app_context():
         assert [row.id for row in model.query.filter_by(is_default=True).all()] == [2]
@@ -186,7 +200,7 @@ def test_template_management_shows_available_templates_before_secondary_controls
 def test_template_management_identifies_empty_and_most_recent_fallback(order_url, model):
     client = _client()
     url = f'{order_url}_print_template'
-    empty = BeautifulSoup(client.get(url).data, 'html.parser')
+    empty = BeautifulSoup(client.get(url, query_string={'legacy': 1}).data, 'html.parser')
     assert empty.select_one('#currentTemplateName').get_text(strip=True) == '未设置'
 
     with m.app.app_context():
@@ -195,7 +209,7 @@ def test_template_management_identifies_empty_and_most_recent_fallback(order_url
             model(name='较新的合成模板', is_default=False, updated_at=datetime(2026, 1, 2)),
         ])
         m.db.session.commit()
-    fallback = BeautifulSoup(client.get(url).data, 'html.parser')
+    fallback = BeautifulSoup(client.get(url, query_string={'legacy': 1}).data, 'html.parser')
     name = fallback.select_one('#currentTemplateName')
     assert name.get_text(strip=True) == '较新的合成模板'
     assert '未设默认' in fallback.get_text(' ', strip=True)

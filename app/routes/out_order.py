@@ -2767,6 +2767,13 @@ def register_out_order_routes(app):
     @app.route('/out_order_print_template')
     @login_required
     def out_order_print_template_list():
+        # 全系统统一收口至唯一「打印模板中心」（显式 ?legacy=1 保留历史模板只读/兼容回退）
+        if (request.args.get('legacy') or '').strip() != '1':
+            from flask import redirect, url_for
+            params = {'target_type': 'document', 'target_code': 'out_order'}
+            if (request.args.get('embedded') or '').strip() == '1':
+                params['embedded'] = '1'
+            return redirect(url_for('print_templates', **params))
         from app import OutOrderPrintTemplate, _print_template_query_from_args
         from utils import get_default_print_template
         query, filters, sort_by, sort_order = _print_template_query_from_args(OutOrderPrintTemplate)

@@ -4911,12 +4911,13 @@ def register_in_order_routes(app):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
         from app import InOrderItem, Material, price_dimension_enabled
-        from services.material_label import material_label_qr
+        from services.material_label import material_label_qr, resolve_label_material_stocks
         show_price = price_dimension_enabled()
         ids = request.args.get('ids', '').split(',')
         item_ids = [int(item_id) for item_id in ids if item_id.strip().isdigit()]
         items = (
             InOrderItem.query.options(
+                joinedload(InOrderItem.in_order),
                 joinedload(InOrderItem.material).joinedload(Material.unit),
                 joinedload(InOrderItem.material).joinedload(Material.category),
                 joinedload(InOrderItem.material).joinedload(Material.supplier),
@@ -4924,6 +4925,15 @@ def register_in_order_routes(app):
             if item_ids else []
         )
         materials = [item.material for item in items if item.material]
+        warehouse_by_material = {
+            item.material.id: item.in_order.warehouse
+            for item in items
+            if item.material and item.in_order and item.in_order.warehouse
+        }
+        warehouse_param = (request.args.get('warehouse_id') or request.args.get('warehouse') or '').strip() or None
+        stock_by_material = resolve_label_material_stocks(
+            materials, warehouse=warehouse_param, warehouse_by_material=warehouse_by_material,
+        )
         # 与 print_batch_labels 保持一致：传入 materials_data 以便前端 MATERIALS 正确初始化。
         materials_data = [
             {
@@ -4936,7 +4946,7 @@ def register_in_order_routes(app):
                 'storage_location': getattr(m, 'storage_location', None) or '',
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
-                'stock': format_quantity(m.stock or 0),
+                'stock': format_quantity(stock_by_material.get(m.id, 0.0)),
                 'price': (str(m.price) if m.price else '') if show_price else '',
                 'barcode': m.code or '',
                 'date': datetime.now().strftime('%Y-%m-%d'),
@@ -4951,6 +4961,13 @@ def register_in_order_routes(app):
     @app.route('/in_order_print_template')
     @login_required
     def in_order_print_template_list():
+        # 全系统统一收口至唯一「打印模板中心」（显式 ?legacy=1 保留历史模板只读/兼容回退）
+        if (request.args.get('legacy') or '').strip() != '1':
+            from flask import redirect, url_for
+            params = {'target_type': 'document', 'target_code': 'in_order'}
+            if (request.args.get('embedded') or '').strip() == '1':
+                params['embedded'] = '1'
+            return redirect(url_for('print_templates', **params))
         from app import InOrderPrintTemplate, _print_template_query_from_args
         from utils import get_default_print_template
         query, filters, sort_by, sort_order = _print_template_query_from_args(InOrderPrintTemplate)

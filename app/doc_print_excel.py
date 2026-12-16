@@ -354,7 +354,7 @@ def generate_purchase_request_template():
             cell.border = _BORDER
             ws.row_dimensions[row].height = 20
     ws.row_dimensions[5].height = 22
-    ws.cell(21, 1, '制表：余国珍').font = Font(name='宋体', size=10, bold=True)
+    ws.cell(21, 1, '制表：{order.operator.username}').font = Font(name='宋体', size=10, bold=True)
     ws.cell(21, 6, '日期：{order.date}').font = Font(name='宋体', size=10, bold=True)
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = 'portrait'
@@ -408,6 +408,7 @@ def generate_builtin_template(target_code):
 
 _BUILTIN_LAYOUT_VERSIONS = {
     'after_sale_out': 'exchange_v2',
+    'purchase_request': 'dynamic_operator_v2',
     'subcontract_receive': 'fee_location_v3',
     'report_warehouse_monthly': 'fee_v2',
     'requisition': 'location_v2',

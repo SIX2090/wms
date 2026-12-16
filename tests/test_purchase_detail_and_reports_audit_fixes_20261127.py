@@ -592,8 +592,10 @@ def test_integration_rbac_blocks_viewer_and_user_allows_authorized_roles():
         c = _client_as(w, env["user_ids"][role])
         assert c.get(f"/in_order/{in_id}").status_code == 302
         assert c.get(f"/in_order/{in_id}/print_excel", headers=json_hdr).status_code == 403
-        # 2026-12-07 用户拍板：所有已登录用户均可打开并编辑 Excel 打印模板
-        assert c.get("/in_order_print_template").status_code == 200
+        # 2026-12-07 用户拍板：所有已登录用户均可打开并编辑 Excel 打印模板（老路由自动跳至唯一模板中心）
+        r_tpl = c.get("/in_order_print_template")
+        assert r_tpl.status_code == 302 and "/print_templates" in r_tpl.headers["Location"]
+        assert c.get("/in_order_print_template", follow_redirects=True).status_code == 200
         assert c.get(f"/out_order/{out_id}").status_code == 302
         assert c.get("/purchase_report").status_code == 302
         assert c.get(f"/report/api/in_detail?warehouse_id={env['wh_a_id']}", headers=json_hdr).status_code == 403
@@ -613,7 +615,7 @@ def test_integration_rbac_blocks_viewer_and_user_allows_authorized_roles():
     assert "返回" in html and "栏目设置" in html
     assert 'data-document-action="completeOrder"' not in html and 'id="batchDeleteBtn"' not in html
     assert 'id="editHeaderModal"' not in html and 'class="editable-cell"' not in html
-    assert c_fin.get("/in_order_print_template").status_code == 200
+    assert c_fin.get("/in_order_print_template", follow_redirects=True).status_code == 200
     assert c_fin.get("/purchase_report").status_code == 200
     assert c_fin.get("/report/api/purchase_order_execution?warehouse_id=0").status_code == 200
 

@@ -292,3 +292,91 @@ def test_generic_print_routes_sales_quote_and_unified_center_for_in_out(tmp_path
     out_prev = client.get(f'/out_order/{out_id}/print_preview?template_id=center:{tpl_out_id}')
     assert out_prev.status_code == 200
     assert '中心定制领料单样式' in out_prev.get_data(as_text=True)
+
+
+# ==================== 4. 剩余3项打印遗留清零（BUG-2026-12-16-010） ====================
+
+def test_resolve_label_material_stocks():
+    """A9 + R2：标签库存严格按仓库流水聚合，多仓隔离不串仓，绝不裸读 Material.stock 总账。"""
+    import app as wms_app
+    from services.material_label import resolve_label_material_stocks
+
+    assert resolve_label_material_stocks([]) == {}
+
+    with wms_app.app.app_context():
+        wms_app.db.create_all()
+        admin = wms_app.User.query.filter_by(role='admin').first()
+        if not admin:
+            admin = wms_app.User(username='lbl_stk_admin', password_hash='x', role='admin')
+            wms_app.db.session.add(admin)
+            wms_app.db.session.flush()
+        unit = wms_app.Unit.query.filter_by(name='件').first() or wms_app.Unit.query.filter_by(code='U-LBL').first()
+        if not unit:
+            unit = wms_app.Unit(code='U-LBL', name='件')
+            wms_app.db.session.add(unit)
+        wh_a = wms_app.Warehouse.query.filter_by(code='WH-LBL-A').first()
+        if not wh_a:
+            wh_a = wms_app.Warehouse(code='WH-LBL-A', name='标签测试仓A', status='active')
+            wms_app.db.session.add(wh_a)
+        wh_b = wms_app.Warehouse.query.filter_by(code='WH-LBL-B').first()
+        if not wh_b:
+            wh_b = wms_app.Warehouse(code='WH-LBL-B', name='标签测试仓B', status='active')
+            wms_app.db.session.add(wh_b)
+        wms_app.db.session.flush()
+
+        # 故意将 Material.stock 总账设为错误值 999，验证绝不会读出 999
+        mat = wms_app.Material.query.filter_by(code='M-LBL-MULTI').first()
+        if not mat:
+            mat = wms_app.Material(code='M-LBL-MULTI', name='多仓标签物料', spec='S-90', unit_id=unit.id, stock=999)
+            wms_app.db.session.add(mat)
+            wms_app.db.session.flush()
+        else:
+            mat.stock = 999
+            wms_app.StockTransaction.query.filter_by(material_id=mat.id).delete()
+        wms_app.db.session.add_all([
+            wms_app.StockTransaction(material_id=mat.id, transaction_type='in', quantity=12,
+                                     warehouse_id=wh_a.id, location=wh_a.name, operator_id=admin.id),
+            wms_app.StockTransaction(material_id=mat.id, transaction_type='in', quantity=5,
+                                     warehouse_id=wh_b.id, location=wh_b.name, operator_id=admin.id),
+        ])
+        in_ord = wms_app.InOrder(
+            order_no='IN-LBL-B1', business_type='采购入库',
+            warehouse=wh_b.name, operator_id=admin.id, status='completed',
+        )
+        wms_app.db.session.add(in_ord)
+        wms_app.db.session.flush()
+        in_item = wms_app.InOrderItem(in_order_id=in_ord.id, material_id=mat.id, quantity=5, price=0, amount=0)
+        wms_app.db.session.add(in_item)
+        wms_app.db.session.commit()
+
+        # 1) 显式指定仓 A / 仓 B：严格隔离不串仓
+        assert resolve_label_material_stocks([mat], warehouse=wh_a.id)[mat.id] == 12.0
+        assert resolve_label_material_stocks([mat], warehouse=wh_b.name)[mat.id] == 5.0
+        # 2) 按来源单仓库映射：精准命中仓 B
+        assert resolve_label_material_stocks([mat], warehouse_by_material={mat.id: wh_b.name})[mat.id] == 5.0
+        # 3) 未指定仓库：全仓流水之和 12 + 5 = 17（绝非脏总账 999）
+        assert resolve_label_material_stocks([mat])[mat.id] == 17.0
+
+        admin_id, mat_id, wh_a_id, wh_b_id, in_item_id = admin.id, mat.id, wh_a.id, wh_b.id, in_item.id
+
+    client = wms_app.app.test_client()
+    with client.session_transaction() as sess:
+        sess['_user_id'] = str(admin_id)
+        sess['_fresh'] = True
+
+    r_a = client.get(f'/label/batch_print?ids={mat_id}&warehouse_id={wh_a_id}')
+    assert r_a.status_code == 200
+    html_a = r_a.get_data(as_text=True)
+    assert '"stock": "12"' in html_a and '"stock": "999"' not in html_a
+
+    r_in_lbl = client.get(f'/print_in_order_labels?ids={in_item_id}')
+    assert r_in_lbl.status_code == 200
+    html_in_lbl = r_in_lbl.get_data(as_text=True)
+    assert '"stock": "5"' in html_in_lbl and '"stock": "999"' not in html_in_lbl
+
+    # 老模板管理地址默认 302 跳转至唯一打印模板中心
+    for old_path, code in (('/in_order_print_template', 'in_order'), ('/out_order_print_template', 'out_order')):
+        resp = client.get(old_path)
+        assert resp.status_code == 302
+        assert '/print_templates' in resp.headers['Location']
+        assert f'target_code={code}' in resp.headers['Location']
