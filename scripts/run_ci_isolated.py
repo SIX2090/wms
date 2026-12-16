@@ -61,7 +61,7 @@ def source_member(name):
         return False
     if any(part.startswith('.env') for part in path.parts):
         return False
-    return not re.search(r'\.(db|sqlite|sqlite3|bak|dump|sql|log)(-|\.|$)', path.name, re.I)
+    return not re.search(r'\.(db|sqlite|sqlite3|bak|dump|sql|log|pyc|pyo)(-|\.|$)', path.name, re.I)
 
 
 def export_source(repo, revision, target):

@@ -13,6 +13,9 @@ RUN pip install --no-cache-dir -r /opt/requirements/requirements-test.txt --time
 COPY source/tools/browser_checks/package*.json /opt/wms/tools/browser_checks/
 RUN if [ "$BROWSER" = 1 ]; then npm ci --prefix /opt/wms/tools/browser_checks --ignore-scripts --no-audit --no-fund; fi
 COPY source/ /opt/wms/
+# Compile only the exported source, without importing the application. Python
+# verifies the source hash on import, including in the disposable smoke copy.
+RUN python -I -m compileall -q -f --invalidation-mode checked-hash /opt/wms/app
 COPY baseline/ /opt/wms-baseline/
 COPY request.json /opt/wms-ci-request.json
 RUN mkdir -p /work /run/wms-proof /opt/wms/output /opt/wms/app/instance \

@@ -115,10 +115,12 @@ def serve_isolated(root, listener, lease):
     from scripts.linux_test_runtime import require_subprocess_boundary
     require_subprocess_boundary()
     # Copy program files so import-time relative files cannot modify the checkout.
+    # The exporter excludes host bytecode. Only the image's checked-hash
+    # caches travel with the matching sources into this fresh directory.
     program = root / 'program'
     shutil.copytree(REPO_ROOT / 'app', program,
                     ignore=shutil.ignore_patterns('instance', 'logs', 'uploads', 'backups',
-                                                 '__pycache__', '*.db', '*.db-*', '.env*',
+                                                 '*.db', '*.db-*', '.env*',
                                                  'android-native-wms', '.venv', 'venv'))
     sys.path[:0] = [str(program), str(REPO_ROOT)]
     os.chdir(root)

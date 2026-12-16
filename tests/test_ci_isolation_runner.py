@@ -64,7 +64,9 @@ def test_mismatched_ownership_or_host_mount_is_rejected(change):
 
 @pytest.mark.parametrize('name', ['app/instance/inventory.db', 'backups/copy.bak', 'app/logs/app.log',
                                   '.env', 'app/.env.production', 'outputs/private.xlsx',
-                                  '.git/config', 'app/static/uploads/private.png', 'saved.sqlite3-wal'])
+                                  '.git/config', 'app/static/uploads/private.png', 'saved.sqlite3-wal',
+                                  'app/__pycache__/app.cpython-311.pyc', 'app/models.pyc',
+                                  'scripts/old.PYO'])
 def test_non_source_names_are_excluded_before_blob_reads(name):
     assert not runner['source_member'](name)
 
@@ -244,3 +246,48 @@ def test_ci_dependency_download_timeout():
         '/opt/requirements/requirements-test.txt', '--timeout=120',
     ]]
     assert 'PIP_DEFAULT_TIMEOUT' not in image
+
+
+def test_ci_build_compiles_only_checked_source(tmp_path, monkeypatch):
+    # Exercise a same-length edit with the original timestamp.
+    import compileall
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import cache_from_source
+    import shlex
+
+    image = (ROOT / 'scripts/ci-test.Dockerfile').read_text(encoding='utf-8')
+    commands = [shlex.split(line) for line in image.splitlines()
+                if line.startswith('RUN python ') and 'compileall' in line]
+    assert commands == [['RUN', 'python', '-I', '-m', 'compileall', '-q', '-f',
+                         '--invalidation-mode', 'checked-hash', '/opt/wms/app']]
+    assert image.index('COPY source/ /opt/wms/') < image.index(' -m compileall ')
+    src = tmp_path / 'synthetic.py'
+    src.write_text('value = 1234\n', encoding='utf-8')
+    stamp = src.stat().st_mtime_ns
+    monkeypatch.setattr(sys, 'argv', [*commands[0][4:-1], str(tmp_path)])
+    assert compileall.main()
+    cache = Path(cache_from_source(str(src)))
+    assert int.from_bytes(cache.read_bytes()[4:8], 'little') == 3
+    loader = SourceFileLoader('synthetic', str(src))
+    assert 1234 in loader.get_code('synthetic').co_consts
+    src.write_text('value = 5678\n', encoding='utf-8')
+    os.utime(src, ns=(stamp, stamp))
+    assert 5678 in loader.get_code('synthetic').co_consts
+
+
+def test_smoke_copies_image_cache_but_excludes_private_state():
+    import ast
+    import shutil
+
+    tree = ast.parse((ROOT / 'scripts/run_smoke_in_ci.py').read_text(encoding='utf-8'))
+    serve = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'serve_isolated')
+    copy, = (n for n in ast.walk(serve) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == 'shutil.copytree')
+    ignore = next(kw.value for kw in copy.keywords if kw.arg == 'ignore')
+    assert ast.unparse(ignore.func) == 'shutil.ignore_patterns'
+    excluded = shutil.ignore_patterns(*(ast.literal_eval(arg) for arg in ignore.args))
+    private = {'instance', 'logs', 'uploads', 'backups', 'a.db', 'a.db-wal', '.env.local',
+               'android-native-wms', '.venv', 'venv'}
+    assert excluded('.', private | {'app.py', '__pycache__'}) == private
+    assert not runner['source_member']('app/__pycache__/fake.cpython-311.pyc')
+    assert runner['source_member']('app/models/core.py')
