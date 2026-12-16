@@ -1,7 +1,7 @@
 """Deterministic read-only answers for existing assistant queries.
 
 AI_TASK: AI-C01
-Fix: AI-C01-FIX-PRICE-20261216-001
+AI_TASK: AI-C01-FIX-PRICE-20261216-001
 Fix: AI-C01-FIX-TEXT-QUERIES-20261101-001
 Only query facts are inherited from recent user turns. Never inherit an action,
 assistant instruction, or confirmation; this module cannot create documents.
