@@ -427,6 +427,7 @@ def test_kitting_includes_work_order_scrap_rate(monkeypatch):
     fake_app.get_warehouse_stock_quantities = lambda _: {1: 10}
     fake_app.get_committed_quantities = lambda _: {}
     monkeypatch.setitem(sys.modules, 'app', fake_app)
+    monkeypatch.setitem(sys.modules, 'services.stock_primitives', fake_app)
     material = SimpleNamespace(code='A', name='material', spec='', unit=None, status='active')
     item = SimpleNamespace(material_id=1, material=material, quantity=1, scrap_rate=0.1, unit=None, usage='')
     bom = SimpleNamespace(id=1, bom_no='B', product_code='P', product_name='product', version='1', items=[item])

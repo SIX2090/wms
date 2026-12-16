@@ -159,7 +159,7 @@ def test_get_committed_quantities():
 
 def test_t6_derived_readonly():
     """T6: 派生函数只读——函数体不得出现 db.session.add/commit。"""
-    src = (APP_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")
+    src = (APP_DIR / "services" / "stock_primitives.py").read_text(encoding="utf-8", errors="ignore")
     m = re.search(r"^def get_committed_quantities\(", src, re.M)
     assert m, "函数必须存在"
     rest = src[m.start():]
