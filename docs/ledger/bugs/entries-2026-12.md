@@ -1890,3 +1890,10 @@
 - 修复与同类点已排查：严格保持零 DDL 及历史旧模板下载/编辑/打印 100% 兼容。① `app/doc_print_excel.py` 将采购申请内置模板 `A21` 改为动态占位符 `制表：{order.operator.username}`，并在 `_BUILTIN_LAYOUT_VERSIONS` 登记 `'purchase_request': 'dynamic_operator_v2'` 自动淘汰磁盘旧出厂缓存；② `app/routes/in_order.py::in_order_print_template_list` 与 `app/routes/out_order.py::out_order_print_template_list` 默认 `302` 重定向至 `/print_templates?target_type=document&target_code=in_order|out_order`（透传 `embedded=1`，仅显式 `?legacy=1` 保留历史模板只读兼容查看），历史下载/网格编辑/JSON 路由保持可用；③ `app/services/material_label.py` 新增公共服务 `resolve_label_material_stocks(materials, warehouse=None, warehouse_by_material=None)`（显式传仓严格单仓隔离、入库明细标签按来源入库单仓库聚合、跨仓无参按 `StockTransaction` 汇总全仓流水之和），同步改造 `app/routes/label.py` 全部 3 处路由及 `app/routes/in_order.py::print_in_order_labels` 清零裸 `m.stock`。版本号递增至 `2026.12.319`。
 - 回归：同步更新 `tests/test_purchase_request_excel_center.py`、`tests/test_print_template_pages.py`、`tests/test_purchase_detail_and_reports_audit_fixes_20261127.py`，并在 `tests/test_unified_print_registry_20261216.py` 新增 `test_resolve_label_material_stocks`（A9 单测 + 多仓隔离/不读脏总账 + 入库单标签 + 老入口 302 重定向端到端）；通过语法校验、`lint_wms_rules.py --staged`、`--full-a11`、`lint_no_raw_post_fetch.py`、`check_guidance.py` 与三项远端 CI 验收。
 - 生效确认：待确认（推送并完成三项远端 CI 全绿及生产独立封存部署后更新）。
+
+### BUG-2026-12-16-011: U01 物料合并可使普通 BOM 自引、成环或产生重复版本
+
+- 根因与影响：合并会同时改写成品编码和子件引用，原校验只排查工程 BOM 冲突。两个物料存在上下级关系时，合并会让配方回指自身。同版本的两套配方也可能变成同一个产品版本。
+- 修复及同类点已排查：在 `_material_merge_check_pair` 复用 `check_material_merge_bom`，覆盖两种预览、写锁内复核和直接合并。按普通 BOM 编辑口径检查所有状态的同版本及直接自引，双向遍历启用和历史空状态的跨级关系。保持工程 BOM、人工确认、库存及别名规则不变，不改存量配方。
+- 回归：`tests/test_material_merge_bom_guard.py` 覆盖双向直连、停用自引、跨级、同版本、预览后新增路径、直接合并和合法异版本共用子件。拒绝时比对档案、配方、别名、流水和库位账快照。隔离 Chrome 双向预览均提示循环并禁用确认。
+- 生效确认：待确认。仅用合成数据验收，未部署生产。

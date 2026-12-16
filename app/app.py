@@ -7837,6 +7837,8 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         ).first()
         if conflict:
             raise ValueError('两种物料同时出现在同一工程 BOM 版本中，不能直接合并，请核对历史用料')
+    from services.material_merge_preview import check_material_merge_bom
+    check_material_merge_bom(target, source)
     return target, source
 
 def material_merge_preview(target_id, source_id, allow_identity_difference=False):

@@ -14,6 +14,45 @@ PREVIEW_MAX_AGE = 300
 class MergePreviewChanged(ValueError):
     """The previous review no longer authorizes this operation."""
 
+
+def check_material_merge_bom(target, source):
+    """合并两个节点会把它们之间任一方向的有向路径闭合成环。"""
+    from app import BOM, BOMItem, Material
+
+    versions = {target.code: set(), source.code: set()}
+    for code, version in db.session.execute(
+        select(BOM.product_code, BOM.version).where(BOM.product_code.in_((target.code, source.code)))
+    ):
+        versions[code].add(version)
+    if versions[target.code] & versions[source.code]:
+        raise ValueError('合并后同一产品将存在同版本 BOM，请先核对两个物料的 BOM 版本。')
+    if not any(versions.values()):
+        return
+
+    # 与普通 BOM 编辑一致，停用配方也禁止直接自引。跨级检查只沿启用及历史空状态的边。
+    edges = select(BOM.product_code, Material.code).select_from(BOM).join(
+        BOMItem, BOMItem.bom_id == BOM.id
+    ).join(Material, Material.id == BOMItem.material_id).where(
+        db.or_(BOM.status == 'active', BOM.status.is_(None),
+               db.and_(BOM.product_code == source.code, BOMItem.material_id == target.id),
+               db.and_(BOM.product_code == target.code, BOMItem.material_id == source.id))
+    )
+    children = {}
+    for parent, child in db.session.execute(edges):
+        children.setdefault(parent.strip().lower(), set()).add(child.strip().lower())
+    a, b = source.code.strip().lower(), target.code.strip().lower()
+    for start, end in ((a, b), (b, a)):
+        pending = list(children.get(start, ()))
+        visited = set()
+        while pending:
+            code = pending.pop()
+            if code == end:
+                raise ValueError('合并后普通 BOM 将循环引用，请先核对两个物料的上下级关系。')
+            if code not in visited:
+                visited.add(code)
+                pending.extend(children.get(code, ()))
+
+
 def _signer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='material-merge-preview-v1')
 
