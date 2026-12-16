@@ -34,7 +34,7 @@ def register_system_setting_groups(groups: list[dict]) -> dict[str, dict]:
 
 
 def get_system_setting(key, default=''):
-    """读取系统设置项（请求内走 flask.g 缓存，非请求上下文直查表）。"""
+    """读取系统设置项（请求内首次一次性预载全表到 flask.g 缓存，避免同请求十余次零碎查表）。"""
     cache = None
     if has_request_context():
         cache = getattr(g, '_system_setting_cache', None)
@@ -44,7 +44,31 @@ def get_system_setting(key, default=''):
         elif key in cache:
             value = cache[key]
             return default if value is None else value
+        elif getattr(g, '_system_setting_cache_loaded', False):
+            return default
     from models import SystemSetting
+
+    # 真实 SQLAlchemy 请求上下文：1 次查全表（仅十余行）装满同请求缓存，零跨请求脏读
+    if (
+        cache is not None
+        and not getattr(g, '_system_setting_cache_loaded', False)
+        and callable(getattr(SystemSetting.query, 'all', None))
+    ):
+        try:
+            rows = SystemSetting.query.all()
+            if all(hasattr(r, 'key') and hasattr(r, 'value') for r in rows):
+                for row in rows:
+                    cache[row.key] = row.value
+                g._system_setting_cache_loaded = True
+                value = cache.get(key)
+                return default if value is None else value
+        except OperationalError as exc:
+            db.session.rollback()
+            if 'system_setting' in str(exc):
+                if has_app_context():
+                    current_app.logger.warning('System settings table is missing; using default for %s.', key)
+                return default
+            raise
 
     try:
         setting = SystemSetting.query.filter_by(key=key).first()

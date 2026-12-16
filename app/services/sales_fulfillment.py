@@ -191,26 +191,44 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     return original, _amendment_snapshot(order)
 
 
-def sales_dispatch_snapshot(warehouse, *, stock=None):
-    """按草稿和交期返回本仓现存、各单可用量和该单之前的占用需求。"""
-    from app import get_warehouse_stock_quantities
+def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
+    """按草稿和交期返回本仓现存、各单可用量和该单之前的占用需求。
 
+    传入 material_ids 时仅扫描相关物料的分仓库存与需求，避免选单页触发整仓历史流水全表扫描。
+    """
+    scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None}) if material_ids is not None else None
     if stock is None:
-        stock = get_warehouse_stock_quantities(warehouse)
+        if scoped_ids is not None:
+            try:
+                from services.stock_primitives import get_warehouse_stock_quantities_for_materials
+                stock = get_warehouse_stock_quantities_for_materials(warehouse, material_ids=scoped_ids)
+            except ImportError:
+                from app import get_warehouse_stock_quantities
+                stock = get_warehouse_stock_quantities(warehouse)
+        else:
+            from app import get_warehouse_stock_quantities
+            stock = get_warehouse_stock_quantities(warehouse)
     remaining = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
-    demands = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, db.func.sum(remaining))
-               .join(SalesOrderItem).filter(SalesOrder.status == 'confirmed',
-                    SalesOrder.shipment_status.in_(('pending', 'partial')), remaining > 0,
-                    warehouse_id_or_legacy_text(SalesOrder, warehouse))
+    demands_q = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, db.func.sum(remaining))
+                 .join(SalesOrderItem).filter(SalesOrder.status == 'confirmed',
+                      SalesOrder.shipment_status.in_(('pending', 'partial')), remaining > 0,
+                      warehouse_id_or_legacy_text(SalesOrder, warehouse)))
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return stock, {}, {}
+        demands_q = demands_q.filter(SalesOrderItem.material_id.in_(scoped_ids))
+    demands = (demands_q
                .group_by(SalesOrder.id, SalesOrder.delivery_date, SalesOrderItem.material_id)
                .order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.id.asc()).all())
-    pending = (db.session.query(SalesOrderItem.sales_order_id, OutOrderItem.material_id, db.func.sum(OutOrderItem.quantity))
-               .select_from(OutOrderItem).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
-               .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
-               .filter(OutOrder.status == 'pending', OutOrder.business_type == '销售出库',
-                       OutOrder.warehouse.in_(warehouse_aliases(warehouse)),
-                       OutOrderItem.material_id == SalesOrderItem.material_id)
-               .group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id).all())
+    pending_q = (db.session.query(SalesOrderItem.sales_order_id, OutOrderItem.material_id, db.func.sum(OutOrderItem.quantity))
+                 .select_from(OutOrderItem).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
+                 .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
+                 .filter(OutOrder.status == 'pending', OutOrder.business_type == '销售出库',
+                         OutOrder.warehouse.in_(warehouse_aliases(warehouse)),
+                         OutOrderItem.material_id == SalesOrderItem.material_id))
+    if scoped_ids is not None:
+        pending_q = pending_q.filter(SalesOrderItem.material_id.in_(scoped_ids))
+    pending = pending_q.group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id).all()
     demand_by_source = {(order_id, material_id): quantity for order_id, material_id, quantity in demands}
     held = {key: min(demand_by_source[key], max(0, quantity))
             for order_id, material_id, quantity in pending

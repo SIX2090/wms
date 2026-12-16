@@ -129,3 +129,51 @@ def _purchase_returned_quantity_by_source_item(source_item_ids):
         for sid, qty in rows
         if round_to_2_decimals(qty or 0) > STOCK_COMPARE_EPSILON
     }
+
+
+def find_pending_sales_outbounds_for_orders(orders):
+    """批量查询多张销售订单各自最新的待处理销售出库草稿 {sales_order_id: OutOrder}，消除 N+1 子查询。"""
+    order_list = [o for o in (orders or ()) if o is not None and getattr(o, 'id', None) is not None]
+    if not order_list:
+        return {}
+    order_ids = [o.id for o in order_list]
+    purpose_to_order_id = {f'来源销售订单 {o.order_no}': o.id for o in order_list if getattr(o, 'order_no', None)}
+    best = {}
+
+    def _consider(so_id, draft):
+        if so_id is None or draft is None:
+            return
+        prev = best.get(so_id)
+        if prev is None or draft.id > prev.id:
+            best[so_id] = draft
+
+    # 1) 表头 source_sales_order_id 或历史 purpose 命中
+    header_conds = [OutOrder.source_sales_order_id.in_(order_ids)]
+    if purpose_to_order_id:
+        header_conds.append(OutOrder.purpose.in_(list(purpose_to_order_id.keys())))
+    for draft in OutOrder.query.filter(
+        OutOrder.status == 'pending',
+        db.or_(*header_conds),
+    ).order_by(OutOrder.id.desc()).all():
+        if draft.source_sales_order_id in order_ids:
+            _consider(draft.source_sales_order_id, draft)
+        if draft.purpose in purpose_to_order_id:
+            _consider(purpose_to_order_id[draft.purpose], draft)
+
+    # 2) 明细行 source_sales_order_item_id 命中（跨单选单场景）
+    line_rows = (
+        db.session.query(SalesOrderItem.sales_order_id, OutOrder)
+        .select_from(OutOrderItem)
+        .join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
+        .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
+        .filter(
+            OutOrder.status == 'pending',
+            SalesOrderItem.sales_order_id.in_(order_ids),
+        )
+        .order_by(OutOrder.id.desc())
+        .all()
+    )
+    for so_id, draft in line_rows:
+        _consider(so_id, draft)
+
+    return best

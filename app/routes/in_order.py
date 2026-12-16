@@ -1378,7 +1378,7 @@ def register_in_order_routes(app):
         from sqlalchemy.orm import joinedload
         from app import (Contract, Customer, Material, Supplier, Unit, generate_order_no,
                          get_active_warehouses, get_default_warehouse,
-                         get_warehouse_stock_quantities, location_management_enabled,
+                         get_warehouse_stock_quantities_for_materials, location_management_enabled,
                          serialize_customer, serialize_material_with_stock, serialize_supplier,
                          serialize_unit, validate_inventory_warehouse)
         from app import InOrder, InOrderItem
@@ -1441,7 +1441,10 @@ def register_in_order_routes(app):
             stock_warehouse, _wh_err = validate_inventory_warehouse(prefill_warehouse.strip())
             if stock_warehouse:
                 prefill_warehouse = stock_warehouse.name
-        stock_map = get_warehouse_stock_quantities(stock_warehouse) if stock_warehouse else None
+        stock_map = (
+            get_warehouse_stock_quantities_for_materials(stock_warehouse, [m.id for m in materials])
+            if stock_warehouse else None
+        )
         order_date = datetime.now().strftime('%Y-%m-%d')
         from app import price_dimension_enabled
         prices_visible = price_dimension_enabled()

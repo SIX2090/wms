@@ -161,8 +161,9 @@ def register_sales_fulfillment_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_selection_availability():
-        from app import (find_pending_sales_outbound_by_source_line, get_committed_quantities, get_warehouse_stock_quantities,
-                         validate_sales_warehouse)
+        from app import get_committed_quantities, validate_sales_warehouse
+        from services.document_detail import find_pending_sales_outbounds_for_orders
+        from services.sales_fulfillment import sales_dispatch_snapshot
 
         ids = set(request.args.getlist('order_id', type=int))
         if len(ids) > 100 or any(not 0 < identity < 2**63 for identity in ids):
@@ -170,20 +171,43 @@ def register_sales_fulfillment_routes(app):
         orders = (SalesOrder.query.filter(SalesOrder.id.in_(ids), SalesOrder.status == 'confirmed',
                                           SalesOrder.shipment_status.notin_(('closed', 'shipped')))
                   .options(selectinload(SalesOrder.items)).all())
-        warehouse_cache = {}
-        result = {}
+        if not orders:
+            return jsonify(status='success', items={})
+
+        # 1) 一次性批量查出所有待发订单关联的待处理草稿，消除循环内 N+1 双层子查询
+        draft_by_order = find_pending_sales_outbounds_for_orders(orders)
+
+        # 2) 按仓库汇总本批次涉及的物料集合，避免整仓全表流水扫描
+        resolved_orders = []
+        materials_by_wh = {}
         for order in orders:
             warehouse, error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
             if error:
                 continue
+            resolved_orders.append((order, warehouse))
+            mat_set = materials_by_wh.setdefault(warehouse.id, set())
+            for row in order.items:
+                if row.material_id is not None:
+                    mat_set.add(row.material_id)
+
+        warehouse_cache = {}
+        result = {}
+        for order, warehouse in resolved_orders:
             if warehouse.id not in warehouse_cache:
-                from services.sales_fulfillment import sales_dispatch_snapshot
-                stock, dispatch, _ = sales_dispatch_snapshot(warehouse)
-                warehouse_cache[warehouse.id] = (stock, dispatch, get_committed_quantities(warehouse.id))
-            stock, dispatch, committed = warehouse_cache[warehouse.id]
-            draft = find_pending_sales_outbound_by_source_line(order)
-            numbers = sales_warehouse_availability(warehouse, {row.material_id for row in order.items},
-                                                   order=order, stock=stock, committed=committed, dispatch=dispatch)
+                wh_mats = materials_by_wh.get(warehouse.id) or set()
+                stock, dispatch, _ = sales_dispatch_snapshot(warehouse, material_ids=wh_mats)
+                warehouse_cache[warehouse.id] = [stock, dispatch, None]
+            entry = warehouse_cache[warehouse.id]
+            stock, dispatch, committed = entry
+            order_mat_ids = {row.material_id for row in order.items}
+            # 仅当存在未被 dispatch 覆盖的订单行时，才惰性加载全仓 committed
+            if committed is None and any((order.id, mid) not in dispatch for mid in order_mat_ids):
+                committed = get_committed_quantities(warehouse.id)
+                entry[2] = committed
+            draft = draft_by_order.get(order.id)
+            numbers = sales_warehouse_availability(warehouse, order_mat_ids,
+                                                   order=order, stock=stock,
+                                                   committed=(committed or {}), dispatch=dispatch)
             for item in order.items:
                 row = numbers[item.material_id]
                 remaining = sales_quantity(item.quantity - (item.shipped_quantity or 0))

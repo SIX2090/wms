@@ -908,7 +908,7 @@ def register_out_order_routes(app):
         from flask_login import current_user
         from app import (Customer, InOrder, Material, OutOrder, OutOrderItem, Supplier, Unit,
                          generate_order_no, get_active_warehouses,
-                         get_default_warehouse, get_warehouse_stock_quantities,
+                         get_default_warehouse, get_warehouse_stock_quantities_for_materials,
                          location_management_enabled, price_dimension_enabled, purchase_return_requires_order,
                          sales_outbound_requires_order,
                          serialize_customer, serialize_material_with_stock,
@@ -926,8 +926,6 @@ def register_out_order_routes(app):
             _mat_q = _mat_q.filter(Material.status != 'inactive')
         materials = _mat_q.order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
-        customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
-        suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         order = None
         if order_id:
             order = OutOrder.query.options(
@@ -948,6 +946,15 @@ def register_out_order_routes(app):
         is_other_out = order.business_type == '其他出库' if order else order_type in ('other', 'other_out')
         # P1-7 / D-05 采购退货出库：type=purchase_return 进入；使用供应商选择器并关联来源采购入库单。
         is_purchase_return = order.business_type == '采购退货出库' if order else order_type in ('purchase_return', 'return_out')
+        # 按出库业务类型按需加载往来档案，避免销售出库页拉取无用全量供应商或领料单拉取全量客户/供应商
+        customers = (
+            Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
+            if (is_sale_order or is_other_out) else []
+        )
+        suppliers = (
+            Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
+            if is_purchase_return else []
+        )
         departments = _out_order_departments(order)
         warehouses = get_active_warehouses()
         order_no = order.order_no if order else generate_order_no(
@@ -994,7 +1001,10 @@ def register_out_order_routes(app):
             stock_warehouse, _wh_err = validate_inventory_warehouse(prefill_warehouse.strip())
             if stock_warehouse:
                 prefill_warehouse = stock_warehouse.name
-        stock_map = get_warehouse_stock_quantities(stock_warehouse) if stock_warehouse else None
+        stock_map = (
+            get_warehouse_stock_quantities_for_materials(stock_warehouse, [m.id for m in materials])
+            if stock_warehouse else None
+        )
         entry_type = '其他出库' if is_other_out else ('销售出库' if is_sale_order else ('采购退货出库' if is_purchase_return else '领料单'))
         return_add_url, return_list_url = _OUT_ORDER_URLS[entry_type]
         return render_template('out_order_add.html',
