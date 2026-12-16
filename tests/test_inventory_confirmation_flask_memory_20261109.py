@@ -209,7 +209,7 @@ def main():
              ('app/services/document_stock_audit.py', 'stock_document_audit_checkpoint'),
              ('app/services/document_stock_audit.py', 'stage_stock_document_snapshot'),
              ('app/services/stocktake.py', 'validate_stocktake_adjustment'),
-             ('app/routes/adjustment.py', 'post_adjustment_in_transaction'),
+             ('app/services/adjustment_completion.py', 'post_adjustment_in_transaction'),
              ('app/routes/check.py', 'complete_check')]
     settings = {'location': False, 'inspect_lock': False, 'locked_out': False}
     env = {'app': app, 'db': db, 'g': g, 'has_request_context': has_request_context,

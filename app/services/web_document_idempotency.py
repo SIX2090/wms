@@ -137,14 +137,22 @@ def merge_staged_document_response(extra_fields, *, payload=None):
     stage_document_response(payload)
 
 
-def _post_saved_stock(document, payload, complete_endpoint):
-    """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
-    from flask import current_app, make_response
+def prepare_saved_stock(document):
+    """只在持有新单回执或编辑写锁时办理，强制读取本次更新的明细。"""
     if not (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)):
         db.session.rollback()
         return jsonify(status='error', msg='请刷新页面，使用带请求编号或单据版本的整单保存'), 409
     db.session.flush()
     db.session.expire(document, ['items'])
+    return None
+
+
+def _post_saved_stock(document, payload, complete_endpoint):
+    """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
+    from flask import current_app, make_response
+    denied = prepare_saved_stock(document)
+    if denied is not None:
+        return denied
     payload.update(completed=True, msg='已保存并办理')
     # 入库的自动领料结果要等办理后才确定，由办理视图在提交前落回执。
     complete = current_app.view_functions[complete_endpoint]

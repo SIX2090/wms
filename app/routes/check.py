@@ -1030,11 +1030,13 @@ def register_check_routes(app):
 
             check.status = 'completed'
             if complete_input.post_differences and drafts:
-                from routes.adjustment import post_adjustment_in_transaction
+                from app import validate_inventory_warehouse
+                from services.adjustment_completion import post_adjustment_in_transaction
                 db.session.flush()
                 for order in drafts:
                     order.remark = f'由盘点单 {check.check_no} 完成时自动过账'
-                    error = post_adjustment_in_transaction(order)
+                    error = post_adjustment_in_transaction(
+                        order, validate_inventory_warehouse=validate_inventory_warehouse)
                     if error:
                         db.session.rollback()
                         return api_error(f'盘点未完成，全部差异已回滚。{error}')

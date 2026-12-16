@@ -29,61 +29,11 @@ from flask import jsonify, render_template, request
 from flask_login import current_user, login_required
 
 from db import db
+from services.adjustment_completion import complete_pending_adjustment
 from services.import_validation import InactiveMaterialImportError
-from services.stocktake import STOCKTAKE_SOURCES, stocktake_adjustment_history, validate_stocktake_adjustment
+from services.stocktake import STOCKTAKE_SOURCES, stocktake_adjustment_history
 from services.web_document_idempotency import web_document_idempotent, stage_document_response
 from utils import require_role
-
-
-def post_adjustment_in_transaction(adjustment):
-    """调用方持有写锁或新建本单。失败返回原因，由调用方统一回滚。"""
-    from datetime import date
-    from app import assert_warehouse_active, location_management_enabled, validate_inventory_warehouse
-    from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-    from services.warehouse_stock_service import apply_stock_delta
-
-    if adjustment.status != 'pending':
-        return '只有草稿状态的调整单可以完成'
-    if adjustment.date and adjustment.date > date.today():
-        return '调整日期不能晚于今天'
-    warehouse_ok, message = assert_warehouse_active(adjustment.warehouse, allow_empty=False)
-    if not warehouse_ok:
-        return message
-    if not adjustment.items:
-        return '调整单没有明细，无法完成'
-    warehouse, error = validate_inventory_warehouse(adjustment.warehouse)
-    error = error or validate_stocktake_adjustment(adjustment, warehouse)
-    if error:
-        return error
-    use_location = location_management_enabled()
-    for item in adjustment.items:
-        if not item.material_id or not item.material:
-            return '调整单物料不存在，请核对明细'
-        if use_location and not (item.location or '').strip():
-            return f'库位管理已启用，物料 {item.material.code or item.material_id} 请填写库位'
-
-    checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')
-    for item in adjustment.items:
-        quantity = item.quantity or 0
-        if not quantity:
-            continue
-        ok, error = apply_stock_delta(
-            item.material, quantity,
-            transaction_type='adjustment_in' if quantity > 0 else 'adjustment_out',
-            reference_type='adjustment', reference_id=adjustment.id,
-            remark=item.reason or adjustment.remark or '',
-            warehouse=adjustment.warehouse, location=item.location,
-        )
-        if not ok:
-            return error or '调整库存失败'
-
-    adjustment.status = 'completed'
-    stage_stock_document_snapshot(
-        adjustment, deleting=False, operation='complete_adjustment',
-        checkpoint=checkpoint, reason='完成库存调整',
-        reference_type='adjustment', target_name=adjustment.adjustment_no,
-    )
-    return None
 
 
 _DELETABLE_ADJUSTMENT_STATUSES = ('pending', 'cancelled')
@@ -659,8 +609,11 @@ def register_adjustment_routes(app):
             db.session.flush()
             response_payload = {'status': 'success', 'msg': '保存成功', 'id': adjustment.id, 'adjustment_no': adjustment.adjustment_no}
             if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                from services.web_document_idempotency import _post_saved_stock
-                return _post_saved_stock(adjustment, response_payload, 'complete_adjustment')
+                from services.web_document_idempotency import prepare_saved_stock
+                denied = prepare_saved_stock(adjustment)
+                if denied is not None:
+                    return denied
+                return _finish_adjustment(adjustment, saved_payload=response_payload)
             stage_document_response(response_payload, stock_family='adjustment', stock_document=adjustment)
             db.session.commit()
 
@@ -676,29 +629,25 @@ def register_adjustment_routes(app):
     @require_role('warehouse')
     @login_required
     def complete_adjustment(id):
-        from sqlalchemy.orm import selectinload
-        from app import AdjustmentOrder, _acquire_order_write_lock, api_error, log_operation
-        adjustment = AdjustmentOrder.query.get_or_404(id)
-        if adjustment.status != 'pending':
-            return api_error('只有草稿状态的调整单可以完成')
-        if not adjustment.items:
-            return api_error('调整单没有明细，无法完成')
-        if not adjustment.warehouse:
-            return api_error('调整单未指定仓库，无法完成')
+        from models.documents import AdjustmentOrder
+        return _finish_adjustment(AdjustmentOrder.query.get_or_404(id))
 
+    def _finish_adjustment(adjustment, *, saved_payload=None):
+        from app import api_error, log_operation, validate_inventory_warehouse
         try:
-            # 加写锁并重新读取状态，避免多 worker 并发重复调整库存
-            locked, ok = _acquire_order_write_lock(AdjustmentOrder, id, 'pending', selectinload(AdjustmentOrder.items))
-            if not ok:
-                return api_error('该调整单已提交，不能重复操作')
-            adjustment = locked
-            error = post_adjustment_in_transaction(adjustment)
+            error = complete_pending_adjustment(
+                adjustment, validate_inventory_warehouse=validate_inventory_warehouse)
             if error:
                 db.session.rollback()
                 return api_error(error)
+            log_operation('完成库存调整', f'调整单：{adjustment.adjustment_no}', 'adjustment',
+                          adjustment.id, commit=False)
+            if saved_payload is not None:
+                saved_payload.update(completed=True, msg='已保存并办理')
+                stage_document_response(saved_payload)
             db.session.commit()
-            log_operation('完成库存调整', f'调整单：{adjustment.adjustment_no}', 'adjustment', id)
-            return jsonify({'status': 'success', 'msg': '库存调整已完成'})
+            return jsonify(saved_payload if saved_payload is not None else
+                           {'status': 'success', 'msg': '库存调整已完成'})
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'库存调整完成失败: {e}')
