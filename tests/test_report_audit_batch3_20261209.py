@@ -131,7 +131,7 @@ def test_sync_purchase_orders_for_return_out_order():
 def test_batch3_purchase_reports_backend_contracts():
     """批次 3 采购全系后端契约：退货闭环、closed 清零、逾期真 SQL、价格分析与既有列锁保护。"""
     # 1. update_purchase_order_status 扣除采购退货并刷新状态
-    po_status_src = _get_func_source('app/app.py', 'update_purchase_order_status')
+    po_status_src = _get_func_source('app/services/purchase_fulfillment.py', 'update_purchase_order_status')
     assert "'采购退货出库'" in po_status_src
     assert 'source_in_order_item_id' in po_status_src
 

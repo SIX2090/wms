@@ -193,9 +193,9 @@ def main():
                      extracted('app/utils.py', 'round_to_2_decimals'),
                      extracted('app/utils.py', 'normalize_stock_quantity'),
                      extracted('app/services/warehouse_stock_service.py', '_recorded_quantity_matches'),
-                     extracted('app/app.py', '_purchase_reservation_error'),
+                     extracted('app/services/purchase_fulfillment.py', '_purchase_reservation_error'),
                      extracted('app/core/audit.py', 'log_operation'),
-                     extracted('app/app.py', 'update_purchase_order_status'),
+                     extracted('app/services/purchase_fulfillment.py', 'update_purchase_order_status'),
                      extracted('app/utils.py', 'recalculate_order_total'),
                      extracted('app/routes/in_order.py', 'delete_in_order_item'),
                      extracted('app/routes/in_order.py', 'in_order_item_delete_alias')]

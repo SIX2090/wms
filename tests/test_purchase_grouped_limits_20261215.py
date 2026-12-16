@@ -83,7 +83,10 @@ def _run(count, *, repeat=1, strict=True, qty=2, linked=8, received=0, dispositi
             w = Obj(InOrderItem=Receipt, OutOrder=Return, OutOrderItem=ReturnLine,
                     db=Obj(session=session, func=sa.func), STOCK_COMPARE_EPSILON=1e-6,
                     round_to_2_decimals=rounding, should_block_purchase_over_receive=lambda: strict)
-            modules = {'app': w, 'services.purchase_fulfillment': Obj(purchase_return_disposition_totals=totals)}
+            totals.__globals__.update(vars(w))
+            modules = {'models': w, 'db': w, 'utils': w,
+                       'services.purchase_fulfillment': Obj(purchase_return_disposition_totals=totals,
+                                                            should_block_purchase_over_receive=w.should_block_purchase_over_receive)}
             with patch.dict(sys.modules, modules):
                 for _ in range(repeat):
                     statements.clear()

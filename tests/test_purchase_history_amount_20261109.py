@@ -64,3 +64,31 @@ def test_reopening_only_refreshes_status_and_keeps_historical_money(money_case):
     assert order.status == 'partial'
     assert (order.total_amount, w.db.session.get(w.PurchaseOrderItem, iid).amount) == (7.77, 7.77)
     unchanged_inventory(c)
+
+def test_update_purchase_order_status(money_case):
+    from services.purchase_fulfillment import update_purchase_order_status
+
+    w = money_case.w
+    oid, iid, _, _ = history(money_case, 7.77, completed=True)
+    order = w.db.session.get(w.PurchaseOrder, oid)
+    assert order.status == 'pending'
+    update_purchase_order_status(order)
+    assert (order.status, order.total_amount) == ('partial', 7.77)
+    w.db.session.flush()
+    w.db.session.rollback()
+    w.db.session.remove()
+    assert w.db.session.get(w.PurchaseOrder, oid).status == 'pending'
+    assert w.db.session.get(w.PurchaseOrderItem, iid).amount == 7.77
+    unchanged_inventory(money_case)
+
+
+@pytest.mark.parametrize('strict,mode,expected', [
+    (True, 'forbid', True), (True, 'warn', False),
+    (False, 'forbid', False), (False, 'warn', False),
+])
+def test_should_block_purchase_over_receive(strict, mode, expected, monkeypatch):
+    from services import purchase_fulfillment
+
+    monkeypatch.setattr(purchase_fulfillment, 'purchase_receipt_strict_order', lambda: strict)
+    monkeypatch.setattr(purchase_fulfillment, 'purchase_over_receive_control_mode', lambda: mode)
+    assert purchase_fulfillment.should_block_purchase_over_receive() is expected

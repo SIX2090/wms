@@ -115,9 +115,8 @@ def main():
         extract('app/services/document_stock_audit.py', name)
     for name in ('_recorded_quantity_matches', '_reverse_recorded_opening_stock'):
         extract('app/services/warehouse_stock_service.py', name)
-    if any(isinstance(node, ast.FunctionDef) and node.name == '_purchase_reservation_error'
-           for node in ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig')).body):
-        extract('app/app.py', '_purchase_reservation_error')
+    extract('app/services/purchase_fulfillment.py', '_purchase_reservation_error')
+    extract('app/services/purchase_fulfillment.py', 'update_purchase_order_status')
     return_path = 'app/services/sales_returns.py'
     return_tree = ast.parse((root / return_path).read_text(encoding='utf-8-sig'))
     constants = [node for node in return_tree.body if isinstance(node, ast.Assign)
@@ -134,7 +133,7 @@ def main():
                  '_opening_stock_line_transaction_ids'):
         extract('app/services/stock_primitives.py', name)
     extract('app/core/audit.py', 'log_operation')
-    for name in ('update_purchase_order_status', '_clean_int',
+    for name in ('_clean_int',
                  '_opening_stock_negative_hint',
                  '_reverse_opening_stock_line', '_apply_scan_to_batch'):
         extract('app/app.py', name)

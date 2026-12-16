@@ -90,14 +90,9 @@ def sync_purchase_orders_for_return_out_order(out_order):
     """采购退货出库单完成或反提交后，同步刷新关联来源采购订单状态。"""
     if not out_order or getattr(out_order, 'business_type', None) != '采购退货出库':
         return []
-    from app import (
-        InOrder,
-        InOrderItem,
-        PurchaseOrder,
-        PurchaseOrderItem,
-        db,
-        update_purchase_order_status,
-    )
+    from db import db
+    from models import InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem
+    from services.purchase_fulfillment import update_purchase_order_status
 
     db.session.flush()
     in_item_ids = {

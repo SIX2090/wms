@@ -1,6 +1,13 @@
 """Purchase receipt commitments and stock-neutral order fulfillment changes."""
 from collections import defaultdict
 
+from sqlalchemy import func
+
+from core.settings import purchase_receipt_strict_order, purchase_over_receive_control_mode
+from db import db
+from models import InOrder, InOrderItem, OutOrder, OutOrderItem, PurchaseOrder, PurchaseOrderItem
+from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_money_product, round_to_2_decimals
+
 
 RETURN_DISPOSITIONS = frozenset({'replace', 'terminate'})
 
@@ -8,7 +15,6 @@ RETURN_DISPOSITIONS = frozenset({'replace', 'terminate'})
 # no-test:reason=test_apply_purchase_return_reservations 直接核对分处置的已完成退货聚合
 def purchase_return_disposition_totals(item_ids, disposition):
     """Completed returns grouped by their explicit original purchase order line."""
-    from app import InOrderItem, OutOrder, OutOrderItem, db
 
     return dict(db.session.query(
         InOrderItem.source_purchase_order_item_id, db.func.sum(OutOrderItem.quantity),
@@ -24,7 +30,6 @@ def purchase_return_disposition_totals(item_ids, disposition):
 # no-test:reason=采购退货完成场景经 test_apply_purchase_return_reservations 验证原采购行映射
 def purchase_return_sources(order):
     """Map explicitly linked procurement lines to returned quantities."""
-    from app import InOrderItem, db, round_to_2_decimals
 
     quantities = defaultdict(float)
     for row in order.items:
@@ -40,8 +45,6 @@ def purchase_return_sources(order):
 
 def apply_purchase_return_reservations(order, *, reverse=False):
     """Release replacement capacity on completion and reclaim it on reversal."""
-    from app import PurchaseOrderItem, STOCK_COMPARE_EPSILON, _locked_purchase_push_items
-    from app import _purchase_reservation_error, round_to_2_decimals
     from services.purchase_return_validation import validate_purchase_return_order
 
     mode = getattr(order, 'purchase_return_disposition', None)
@@ -83,7 +86,6 @@ def apply_purchase_return_reservations(order, *, reverse=False):
 # no-test:reason=test_work_order_purchase_followup 直接核对到仓累计收货
 def purchase_receipt_totals_in_warehouse(item_ids, warehouse):
     """Cumulative posted purchases at the commitment's destination."""
-    from app import InOrder, InOrderItem, db
 
     return dict(db.session.query(
         InOrderItem.source_purchase_order_item_id, db.func.sum(InOrderItem.quantity),
@@ -110,3 +112,129 @@ def purchase_change_quantity(current, reserved, fulfilled, requested, *, termina
     if requested < floor:
         raise ValueError('订单数量不能低于已履约数量和入库草稿占用量')
     return requested
+
+
+def _locked_purchase_push_items(condition):
+    """在读取待占用余量前锁定来源行，锁随本次下推事务释放（AUD-013：SQLite 避免 DEFERRED 读升级死锁）。"""
+    from flask import g, has_request_context
+    from sqlalchemy.orm import selectinload
+    query = PurchaseOrderItem.query.filter(condition)
+    if db.engine.dialect.name == 'sqlite':
+        has_receipt = has_request_context() and getattr(g, 'web_document_receipt', None) is not None
+        if not has_receipt:
+            # 若尚无写事务/幂等凭据，先清理可能打开的 DEFERRED 读事务再 BEGIN IMMEDIATE，防止并发升级死锁 500
+            db.session.rollback()
+            conn = db.session.connection()
+            driver = getattr(conn.connection, 'driver_connection', conn.connection)
+            if not getattr(driver, 'in_transaction', False):
+                conn.exec_driver_sql('BEGIN IMMEDIATE')
+        else:
+            # 保留已写入的幂等凭据：用原值 UPDATE 获取写锁
+            query.update({PurchaseOrderItem.received_quantity: PurchaseOrderItem.received_quantity},
+                         synchronize_session=False)
+    return (query.options(selectinload(PurchaseOrderItem.purchase_order).selectinload(PurchaseOrder.supplier),
+                          selectinload(PurchaseOrderItem.material))
+            .order_by(PurchaseOrderItem.id).populate_existing().with_for_update().all())
+
+
+def _purchase_reservation_error(source_item, saved_quantity=None):
+    """Validate a server-owned PO counter/old row before an actual reservation write."""
+    from services.warehouse_stock_service import _recorded_quantity_matches
+
+    if source_item is None:
+        return None
+    try:
+        reserved = float(source_item.received_quantity or 0)
+        if not _recorded_quantity_matches(reserved, normalize_stock_quantity(reserved)):
+            return '历史采购预留数量超过两位精度，无法证明本次变动数量，请先核对原始单据'
+        if saved_quantity is not None:
+            saved = float(saved_quantity or 0)
+            if not _recorded_quantity_matches(saved, normalize_stock_quantity(saved)):
+                return '历史入库明细数量超过两位精度，无法证明本行原采购预留，请先核对原始单据'
+    except (TypeError, ValueError, OverflowError):
+        return '历史采购预留数量无效，无法安全变动，请先核对原始单据'
+    return None
+
+
+def should_block_purchase_over_receive():
+    return purchase_receipt_strict_order() and purchase_over_receive_control_mode() == 'forbid'
+
+
+def update_purchase_order_status(order):
+    if not order:
+        return
+    if order.status == 'closed':
+        return
+    items = list(order.items or [])
+    if not items:
+        order.status = 'pending'
+        order.total_amount = 0
+        return
+    total_amount = 0
+    received_qty = 0
+    all_lines_received = True
+    completed_by_item = {}
+    item_ids = [item.id for item in items if item.id]
+    if item_ids:
+        # 扣除已完成采购退货出库量，使全收后发生退货的采购单可自动回落至 partial/pending。
+        # 局部导入 sqlalchemy.case 并按 globals 探测 OutOrder 模型，兼容仅含入库原型表的孤立 AST 测试。
+        _out_order_cls = globals().get('OutOrder')
+        _out_item_cls = globals().get('OutOrderItem')
+        if _out_order_cls is not None and _out_item_cls is not None:
+            from sqlalchemy import case as _sa_case
+            returned_by_in_item = db.session.query(
+                _out_item_cls.source_in_order_item_id.label('in_item_id'),
+                func.coalesce(func.sum(_out_item_cls.quantity), 0).label('ret_qty'),
+            ).join(_out_order_cls, _out_item_cls.out_order_id == _out_order_cls.id).filter(
+                _out_order_cls.business_type == '采购退货出库',
+                _out_order_cls.status == 'completed',
+                _out_item_cls.source_in_order_item_id.isnot(None),
+            )
+            disposition = getattr(_out_order_cls, 'purchase_return_disposition', None)
+            if disposition is not None:
+                returned_by_in_item = returned_by_in_item.filter(
+                    db.or_(disposition.is_(None), disposition != 'terminate'),
+                )
+            returned_by_in_item = returned_by_in_item.group_by(_out_item_cls.source_in_order_item_id).subquery()
+            net_in_qty = _sa_case(
+                (InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0) > 0,
+                 InOrderItem.quantity - func.coalesce(returned_by_in_item.c.ret_qty, 0)),
+                else_=0,
+            )
+            completed_rows = db.session.query(
+                InOrderItem.source_purchase_order_item_id,
+                func.coalesce(func.sum(net_in_qty), 0),
+            ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
+                returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
+            ).filter(
+                InOrderItem.source_purchase_order_item_id.in_(item_ids),
+                InOrder.status == 'completed',
+            ).group_by(InOrderItem.source_purchase_order_item_id).all()
+        else:
+            completed_rows = db.session.query(
+                InOrderItem.source_purchase_order_item_id,
+                func.coalesce(func.sum(InOrderItem.quantity), 0),
+            ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
+                InOrderItem.source_purchase_order_item_id.in_(item_ids),
+                InOrder.status == 'completed',
+            ).group_by(InOrderItem.source_purchase_order_item_id).all()
+        completed_by_item = {
+            item_id: round_to_2_decimals(quantity or 0)
+            for item_id, quantity in completed_rows
+        }
+    for item in items:
+        # Receipt/status changes must not reprice authored historical amounts.
+        # New-order writers already set amount; only a missing legacy value is derived.
+        if item.amount is None:
+            item.amount = round_money_product(item.quantity or 0, item.price or 0)
+        total_amount += item.amount or 0
+        completed = completed_by_item.get(item.id, 0)
+        received_qty += completed
+        all_lines_received = all_lines_received and completed + STOCK_COMPARE_EPSILON >= (item.quantity or 0)
+    order.total_amount = round_to_2_decimals(total_amount)
+    if received_qty <= 0:
+        order.status = 'pending'
+    elif all_lines_received:
+        order.status = 'completed'
+    else:
+        order.status = 'partial'

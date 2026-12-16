@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from models import DocumentPushLine
+
 
 def check_inbound_materials(order):
     """Recheck live material status after acquiring the receipt write lock."""
@@ -41,7 +43,8 @@ def check_supplied_receipt_order(order):
 def find_pending_in_orders_for_purchase_order(purchase_order_id):
     """查询与采购订单关联（表头或明细行级）且尚未完成的采购入库草稿列表（按 ID 升序去重）。"""
     from sqlalchemy import or_
-    from app import InOrder, InOrderItem, PurchaseOrderItem, db
+    from db import db
+    from models import InOrder, InOrderItem, PurchaseOrderItem
 
     if not purchase_order_id:
         return []
@@ -70,7 +73,9 @@ def get_purchase_order_completed_receipt_signature(purchase_order_id):
     供关单锁前/锁后比对，防止 partial -> partial 场景下并发完成入库与关单同时成功。
     """
     from sqlalchemy import func as sa_func, or_
-    from app import InOrder, InOrderItem, PurchaseOrderItem, db, round_to_2_decimals
+    from db import db
+    from models import InOrder, InOrderItem, PurchaseOrderItem
+    from utils import round_to_2_decimals
 
     if not purchase_order_id:
         return (0, 0.0)
@@ -108,7 +113,8 @@ def check_purchase_order_not_closed_for_inbound(order, *, lock_purchase_orders=T
     不自动删除草稿，也不自动重开采购订单；发现任一关联采购订单为 closed 时返回
     (False, 提示先重新打开采购单的中文错误信息)。
     """
-    from app import PurchaseOrder, PurchaseOrderItem, db
+    from db import db
+    from models import PurchaseOrder, PurchaseOrderItem
 
     if not order:
         return True, None
@@ -158,13 +164,10 @@ def check_purchase_order_not_closed_for_inbound(order, *, lock_purchase_orders=T
 def check_purchase_over_receive_for_order(order):
     """Validate purchase over-receive limits for a pending inbound order under write lock."""
     from sqlalchemy import func as sa_func
-    from app import (
-        InOrderItem,
-        STOCK_COMPARE_EPSILON,
-        db,
-        round_to_2_decimals,
-        should_block_purchase_over_receive,
-    )
+    from db import db
+    from models import InOrderItem
+    from services.purchase_fulfillment import should_block_purchase_over_receive
+    from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
     has_po_source = any(
         getattr(item, 'source_purchase_order_item_id', None) and getattr(item, 'source_purchase_order_item', None)
@@ -217,7 +220,8 @@ def check_purchase_over_receive_for_order(order):
 
 def sync_in_order_purchase_order_statuses(order):
     """Recalculate statuses for every purchase order linked at header or item level."""
-    from app import PurchaseOrder, update_purchase_order_status
+    from models import PurchaseOrder
+    from services.purchase_fulfillment import update_purchase_order_status
 
     affected_ids = set()
     if getattr(order, 'source_purchase_order_id', None):
@@ -234,24 +238,16 @@ def sync_in_order_purchase_order_statuses(order):
     return pos
 
 
-def execute_auto_push_requisition(order, actor=None, *, reason='采购入库自动完成领料'):
+def execute_auto_push_requisition(order, actor=None, *, generate_order_no, reason='采购入库自动完成领料'):
     """Create and post the paired completed requisition inside the caller's locked transaction.
 
     Returns (auto_requisition, error_message). Does NOT commit or rollback; the caller
     owns transaction commit/rollback so inbound + requisition + audit remain atomic.
     """
     from flask_login import current_user
-    from app import (
-        DocumentPushLine,
-        OutOrder,
-        OutOrderItem,
-        _source_has_active_push,
-        db,
-        generate_order_no,
-        recalculate_order_total,
-        round_money_product,
-        round_to_2_decimals,
-    )
+    from db import db
+    from models import DocumentPushLine, OutOrder, OutOrderItem
+    from utils import recalculate_order_total, round_money_product, round_to_2_decimals
     from services.document_stock_audit import (
         stage_stock_document_snapshot,
         stock_document_audit_checkpoint,
@@ -339,3 +335,13 @@ def execute_auto_push_requisition(order, actor=None, *, reason='采购入库自�
         reason=reason,
     )
     return auto_requisition, None
+
+
+def _active_in_order_push_lines(order_id):
+    return DocumentPushLine.query.filter_by(
+        source_document_id=order_id, status='active'
+    ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order', 'sales_return')))
+
+
+def _source_has_active_push(order_id):
+    return _active_in_order_push_lines(order_id).first() is not None

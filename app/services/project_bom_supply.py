@@ -175,7 +175,7 @@ def _project_request_lines(contract_id):
 
 
 def _purchase_coverage(revision, warehouse, required_date):
-    from app import _purchase_completed_receipts_subquery
+    from services.purchase_execution import _purchase_completed_receipts_subquery
 
     versions = _work_versions(revision.contract_id, _revision_work_id(revision)).with_entities(ProjectBOMRevision.id)
     lines_query = _project_request_lines(revision.contract_id).filter(
@@ -251,7 +251,7 @@ def _empty_supply():
 
 
 def _single_project(revision, warehouse, required_date):
-    from app import get_committed_quantities, get_warehouse_stock_quantities_for_materials
+    from services.stock_primitives import get_committed_quantities, get_warehouse_stock_quantities_for_materials
 
     balances = project_issue_quantities(revision)
     coverage = _purchase_coverage(revision, warehouse, required_date)

@@ -172,10 +172,9 @@ def test_calculate_project_shortages(project, monkeypatch):
     second = _save(contract, user, first, [_line('A', 108)])
     stock = {mid: 25}
     covered = {mid: dict(unordered=5, inbound=10, received=0, other_supply=0)}
-    monkeypatch.setitem(sys.modules, 'app', SimpleNamespace(
-        get_committed_quantities=lambda _: {},
-        get_warehouse_stock_quantities_for_materials=lambda _, **kw: stock,
-    ))
+    from services import stock_primitives
+    monkeypatch.setattr(stock_primitives, 'get_committed_quantities', lambda _: {})
+    monkeypatch.setattr(stock_primitives, 'get_warehouse_stock_quantities_for_materials', lambda _, **kw: stock)
     monkeypatch.setattr(supply, '_net_issued', lambda _: ({mid: 60}, {}))
     monkeypatch.setattr(supply, '_purchase_coverage', lambda *args: covered)
     warehouse = SimpleNamespace(id=1)

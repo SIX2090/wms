@@ -198,7 +198,10 @@ def test_check_purchase_over_receive_uses_single_group_by_query_on_sqlite(monkey
     # 来源行 25 有 2 件退货补发量（可再多收 2 件）
     fake_pf_mod.purchase_return_disposition_totals = lambda sids, mode: {25: 2.0}
 
-    monkeypatch.setitem(sys.modules, "app", fake_app_mod)
+    fake_pf_mod.should_block_purchase_over_receive = fake_app_mod.should_block_purchase_over_receive
+    fake_app_mod.DocumentPushLine = object
+    for module in ("models", "db", "utils"):
+        monkeypatch.setitem(sys.modules, module, fake_app_mod)
     monkeypatch.setitem(sys.modules, "services.purchase_fulfillment", fake_pf_mod)
     comp = _isolated_service("in_order_completion")
 

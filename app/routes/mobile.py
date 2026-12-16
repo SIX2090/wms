@@ -1243,8 +1243,8 @@ def register_mobile_routes(app):
         from sqlalchemy.orm import selectinload
         from flask import current_app
         from app import (InOrder, InOrderItem, OutOrder, OutOrderItem, PurchaseOrderItem, StockTransaction,
-                         assert_warehouse_active, current_user, db, get_bearer_user, get_default_warehouse,
-                         is_future_date, jsonify, location_management_enabled, log_operation,
+                         assert_warehouse_active, current_user, db, generate_order_no, get_bearer_user,
+                         get_default_warehouse, is_future_date, jsonify, location_management_enabled, log_operation,
                          normalize_stock_quantity, request, round_to_2_decimals,
                          validate_purchase_in_order_source, validate_sales_outbound_warehouse,
                          _acquire_order_write_lock)
@@ -1396,7 +1396,7 @@ def register_mobile_routes(app):
                     sync_work_order_execution_from_db(order.source_work_order_id)
                 if order.auto_push_requisition:
                     auto_requisition, req_err = execute_auto_push_requisition(
-                        order, actor=actor, reason='手机确认入库自动完成领料',
+                        order, actor=actor, generate_order_no=generate_order_no, reason='手机确认入库自动完成领料',
                     )
                     if req_err:
                         db.session.rollback()

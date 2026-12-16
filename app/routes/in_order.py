@@ -3000,7 +3000,7 @@ def register_in_order_routes(app):
                 from services.work_order_sync import sync_work_order_execution_from_db
                 sync_work_order_execution_from_db(order.source_work_order_id)
             auto_requisition, req_err = execute_auto_push_requisition(
-                order, actor=current_user, reason='采购入库自动完成领料',
+                order, actor=current_user, generate_order_no=generate_order_no, reason='采购入库自动完成领料',
             )
             if req_err:
                 db.session.rollback()
@@ -4117,7 +4117,7 @@ def register_in_order_routes(app):
         from app import (InOrder, InOrderItem, PurchaseOrder,
                          _acquire_order_write_lock, _check_in_order_anomalies,
                          _wechat_share_order, api_error, assert_warehouse_active,
-                         get_default_warehouse, is_future_date,
+                         generate_order_no, get_default_warehouse, is_future_date,
                          location_management_enabled, log_operation, round_to_2_decimals,
                          sales_return_remaining_check,
                          update_purchase_order_status,
@@ -4315,7 +4315,7 @@ def register_in_order_routes(app):
                     from services.work_order_sync import sync_work_order_execution_from_db
                     sync_work_order_execution_from_db(order.source_work_order_id)
                 auto_requisition, req_err = execute_auto_push_requisition(
-                    order, actor=current_user, reason='批量采购入库自动完成领料',
+                    order, actor=current_user, generate_order_no=generate_order_no, reason='批量采购入库自动完成领料',
                 )
                 if req_err:
                     raise ValueError(req_err)

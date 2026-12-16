@@ -181,7 +181,8 @@ def test_a02_save_and_complete_auto_requisition_replay_and_save_result(card3_env
 def test_a05_over_receive_check_batches_source_item_queries(card3_env, monkeypatch):
     """A05：严格禁止超收时，多来源行采购入库完成仅发 1 条 GROUP BY 查询且仍拦截超收。"""
     client, ids = card3_env
-    monkeypatch.setattr(w, "should_block_purchase_over_receive", lambda: True)
+    from services import purchase_fulfillment
+    monkeypatch.setattr(purchase_fulfillment, "should_block_purchase_over_receive", lambda: True)
 
     with w.app.app_context():
         po = w.PurchaseOrder(
