@@ -515,7 +515,19 @@
   {% endif %}
 
 </div>
+<script type="application/json" id="sales-order-detail-config">{{ {
+  "salesReturnUrl": sales_return_url,
+  "createOutboundUrl": url_for("create_sales_outbound_draft", id=order.id),
+  "createWorkOrderUrl": url_for("create_work_order_from_sales", id=order.id),
+  "closeSalesOrderUrl": url_for("close_sales_order", id=order.id),
+  "reopenSalesOrderUrl": url_for("reopen_sales_order", id=order.id),
+  "aiAnomalyUrl": url_for("api_ai_sales_order_anomaly_analysis", id=order.id)
+}|tojson }}</script>
 <script>
+function getSalesOrderDetailConfig() {
+  const el = document.getElementById('sales-order-detail-config');
+  return el ? JSON.parse(el.textContent || '{}') : {};
+}
 function runSalesDetailAction(action) {
   return WMS.runDocumentAction('salesOrderDetail', action);
 }
@@ -532,7 +544,7 @@ function postAction(url, msg, data) {
       if (!confirmed) return;
       return WMS.api.postRaw(url, data).then(function(d) {
         if (d && d.status === 'success') {
-          if (d.msg && d.msg.indexOf('删除') >= 0) location.href = {{ sales_return_url|tojson }};
+          if (d.msg && d.msg.indexOf('删除') >= 0) location.href = getSalesOrderDetailConfig().salesReturnUrl || '/sales';
           else {
             showToast(d.msg || '操作成功', 'success');
             return waitForSalesDetailNavigation(function() { location.reload(); });
@@ -553,7 +565,7 @@ function shipmentFields(fields) {
 function createOutbound() {
   const fields = shipmentFields({});
   if (!fields) return;
-  return postAction('{{ url_for('create_sales_outbound_draft', id=order.id) }}', '生成销售出库草稿？生成后仍需仓库人工完成出库。', fields.location ? fields : undefined);
+  return postAction(getSalesOrderDetailConfig().createOutboundUrl, '生成销售出库草稿？生成后仍需仓库人工完成出库。', fields.location ? fields : undefined);
 }
 function createWorkOrders() {
   bootstrap.Modal.getOrCreateInstance(document.getElementById('woPlanModal')).show();
@@ -585,7 +597,7 @@ function submitWorkPlan(event) {
     planned_end_date: document.getElementById('woEnd').value || null};
   return runSalesDetailAction(function() {
     error.textContent = '';
-    return WMS.api.postRaw('{{ url_for('create_work_order_from_sales', id=order.id) }}', payload).then(function(d) {
+    return WMS.api.postRaw(getSalesOrderDetailConfig().createWorkOrderUrl, payload).then(function(d) {
       if (d && d.status === 'success') {
         return waitForSalesDetailNavigation(function() {
           if (d.redirect_url) location.href = d.redirect_url;
@@ -608,7 +620,7 @@ function submitCloseSalesOrder() {
   const modal = modalEl ? bootstrap.Modal.getInstance(modalEl) : null;
   if (modal) modal.hide();
   return runSalesDetailAction(function() {
-    return WMS.api.postRaw('{{ url_for('close_sales_order', id=order.id) }}', { reason: reason }).then(function(d) {
+    return WMS.api.postRaw(getSalesOrderDetailConfig().closeSalesOrderUrl, { reason: reason }).then(function(d) {
       if (d && d.status === 'success') {
         showToast(d.msg || '销售订单已尾差结案', 'success');
         return waitForSalesDetailNavigation(function() { location.reload(); });
@@ -618,7 +630,7 @@ function submitCloseSalesOrder() {
   });
 }
 function reopenSalesOrder() {
-  return postAction('{{ url_for('reopen_sales_order', id=order.id) }}', '确认重新打开此已结案销售订单，恢复未发余量继续发货？');
+  return postAction(getSalesOrderDetailConfig().reopenSalesOrderUrl, '确认重新打开此已结案销售订单，恢复未发余量继续发货？');
 }
 function createSelectedOutbound() {
   return runSalesDetailAction(function() {
@@ -647,7 +659,7 @@ function createSelectedOutbound() {
     if (!fields) return;
     return showConfirm('按选定数量生成销售出库草稿？生成后仍需仓库人工完成出库。', { title: '生成出库草稿' }).then(function(confirmed) {
       if (!confirmed) return;
-      return WMS.api.postRaw('{{ url_for('create_sales_outbound_draft', id=order.id) }}', fields).then(function(result) {
+      return WMS.api.postRaw(getSalesOrderDetailConfig().createOutboundUrl, fields).then(function(result) {
         if (result && result.status === 'success') {
           showToast(result.msg || '生成成功', 'success');
           return waitForSalesDetailNavigation(function() {
@@ -664,7 +676,7 @@ function showAiAnomalyAnalysis() {
   const body = document.getElementById('aiAnomalyBody');
   body.innerHTML = '<div class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm"></div> AI 正在分析销售订单异常...</div>';
   modal.show();
-  WMS.api.getRaw('{{ url_for("api_ai_sales_order_anomaly_analysis", id=order.id) }}').then(function(res) {
+  WMS.api.getRaw(getSalesOrderDetailConfig().aiAnomalyUrl).then(function(res) {
     if (res.status === 'success' && res.data) {
       const d = res.data;
       // XSS 防护：AI 分析结果（kind/message/summary/order_no/status）必须经 escapeHtml 转义

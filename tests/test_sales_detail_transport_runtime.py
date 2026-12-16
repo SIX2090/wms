@@ -47,7 +47,7 @@ const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(re
 const requests=[],pending=[],dialogs=[],timers=[],messages=[];let reloaded=0,sessions=0;
 const buttons=p.buttons.map(attrs=>({attrs,disabled:false,getAttribute(k){return this.attrs[k]??null;},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}}));
 const inputs=p.inputs.map(attrs=>({dataset:{itemId:attrs['data-item-id']},value:p.scenario==='empty'?'':'2.50'}));
-const document={getElementById:id=>{assert.equal(id,'salesDispatchBin');return null;},querySelector:()=>({content:'fixture-token'}),querySelectorAll:selector=>selector.includes('selected-outbound-quantity')?inputs:buttons.filter(b=>b.attrs['data-document-action']===(selector.match(/data-document-action="([^"]+)"/)||[])[1]),addEventListener(){}};
+const document={getElementById:id=>{if(id==='sales-order-detail-config')return p.configJson?{textContent:p.configJson}:null;assert.equal(id,'salesDispatchBin');return null;},querySelector:()=>({content:'fixture-token'}),querySelectorAll:selector=>selector.includes('selected-outbound-quantity')?inputs:buttons.filter(b=>b.attrs['data-document-action']===(selector.match(/data-document-action="([^"]+)"/)||[])[1]),addEventListener(){}};
 const ctx={document,Headers,FormData:class{},location:{href:'/original',reload:()=>reloaded++},setTimeout:(fn,delay)=>timers.push({fn,delay}),showToast:(m,t)=>messages.push({m,t}),showConfirm:(m,o)=>new Promise(resolve=>dialogs.push({resolve,m,o})),confirm:()=>{sessions++;return false;},fetch:(url,options)=>{requests.push({url,options});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};ctx.window=ctx;
 vm.createContext(ctx);
 // Content runs before base footer installs HTTP/action helpers. No top-level dependency allowed.
@@ -81,7 +81,8 @@ def execute(action,scenario):
     buttons=[a for tag,a in nodes if tag=='button' and a.get('onclick','').startswith(('postAction(','createOutbound(','createSelectedOutbound('))]
     inputs=[a for tag,a in nodes if tag=='input' and 'selected-outbound-quantity' in a.get('class','')]
     base=(ROOT/'app/templates/base.html').read_text(encoding='utf-8')
-    payload=dict(action=action,scenario=scenario,buttons=buttons,inputs=inputs,script=re.search(r'<script>(.*?)</script>',html,re.S).group(1),legacy='\n'.join(function(base,name) for name in ['getCsrfToken','csrfFetch','csrfPost']),api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helper=(ROOT/'app/static/js/document-action.js').read_text(encoding='utf-8'))
+    config_match=re.search(r'<script type="application/json" id="sales-order-detail-config">([\s\S]*?)</script>',html)
+    payload=dict(action=action,scenario=scenario,buttons=buttons,inputs=inputs,configJson=config_match.group(1) if config_match else None,script=re.search(r'<script>(.*?)</script>',html,re.S).group(1),legacy='\n'.join(function(base,name) for name in ['getCsrfToken','csrfFetch','csrfPost']),api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helper=(ROOT/'app/static/js/document-action.js').read_text(encoding='utf-8'))
     result=subprocess.run([node,'--max-old-space-size=64','-e',PROGRAM],input=json.dumps(payload),capture_output=True,text=True,encoding='utf-8',timeout=15)
     assert result.returncode==0,result.stdout+result.stderr
 

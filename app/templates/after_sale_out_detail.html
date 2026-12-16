@@ -176,28 +176,40 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<span id="after-sale-out-detail-config" hidden data-doc-label="{{ doc_label }}" data-price-enabled="{{ '1' if price_dimension_enabled else '0' }}"></span>
 <script>
 // 初始化Excel导入导出
 document.addEventListener('DOMContentLoaded', function() {
+    var cfgEl = document.getElementById('after-sale-out-detail-config');
+    var docLabel = (cfgEl && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
+    var priceEnabled = !!(cfgEl && cfgEl.getAttribute('data-price-enabled') === '1');
+    var columns = [
+        {label: '物料编码', field: 'material_code', required: true, example: 'MAT001'},
+        {label: '物料名称', field: 'material_name', required: false, example: '螺丝'},
+        {label: '规格', field: 'spec', required: false, example: 'M6*20'},
+        {label: '单位', field: 'unit', required: false, example: '个'},
+        {label: '当前库存', field: 'stock', required: false, example: '100'},
+        {label: '数量', field: 'quantity', required: true, example: '100'}
+    ];
+    if (priceEnabled) {
+        columns.push(
+            {label: '单价', field: 'price', required: false, example: '0.5'},
+            {label: '金额', field: 'amount', required: false, example: '50.00'}
+        );
+    }
     new ExcelImportExport({
         tableId: 'itemTable',
-        fileName: '{{ doc_label }}明细',
-        columns: [
-            {label: '物料编码', field: 'material_code', required: true, example: 'MAT001'},
-            {label: '物料名称', field: 'material_name', required: false, example: '螺丝'},
-            {label: '规格', field: 'spec', required: false, example: 'M6*20'},
-            {label: '单位', field: 'unit', required: false, example: '个'},
-            {label: '当前库存', field: 'stock', required: false, example: '100'},
-            {label: '数量', field: 'quantity', required: true, example: '100'}{% if price_dimension_enabled %},
-            {label: '单价', field: 'price', required: false, example: '0.5'},
-            {label: '金额', field: 'amount', required: false, example: '50.00'}{% endif %}
-        ]
+        fileName: docLabel + '明细',
+        columns: columns
     });
 });
 
 function completeOrder(id) {
+    var cfgEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+        ? document.getElementById('after-sale-out-detail-config') : null;
+    var docLabel = (cfgEl && typeof cfgEl.getAttribute === 'function' && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
     return WMS.runDocumentAction('completeOrder', function() {
-        return showConfirm('确认完成此{{ doc_label }}？完成后将扣减库存。').then(function(ok) {
+        return showConfirm('确认完成此' + docLabel + '？完成后将扣减库存。').then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/complete`, {})
             .then(data => {
@@ -213,8 +225,11 @@ function completeOrder(id) {
 }
 
 function revertOrder(id, btn) {
+    var cfgEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+        ? document.getElementById('after-sale-out-detail-config') : null;
+    var docLabel = (cfgEl && typeof cfgEl.getAttribute === 'function' && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
     return WMS.withActionLock('afterSaleRevert:' + id, btn, function() {
-        return showConfirm('确认反提交该{{ doc_label }}？反提交后库存将恢复。').then(function(ok) {
+        return showConfirm('确认反提交该' + docLabel + '？反提交后库存将恢复。').then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/revert`)
             .then(data => {
@@ -231,8 +246,11 @@ function revertOrder(id, btn) {
 
 // 复制单据
 function copyOrder(id, btn) {
+    var cfgEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+        ? document.getElementById('after-sale-out-detail-config') : null;
+    var docLabel = (cfgEl && typeof cfgEl.getAttribute === 'function' && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
     return WMS.withActionLock('afterSaleCopy:' + id, btn, function() {
-        return showConfirm('确定要复制该{{ doc_label }}吗？系统会生成一张新的售后出库草稿。', {title: '复制{{ doc_label }}'}).then(function(ok) {
+        return showConfirm('确定要复制该' + docLabel + '吗？系统会生成一张新的售后出库草稿。', {title: '复制' + docLabel}).then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/copy`)
             .then(data => {
@@ -255,8 +273,11 @@ function copyOrder(id, btn) {
 
 // 删除单据
 function deleteOrder(id, btn) {
+    var cfgEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+        ? document.getElementById('after-sale-out-detail-config') : null;
+    var docLabel = (cfgEl && typeof cfgEl.getAttribute === 'function' && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
     return WMS.withActionLock('afterSaleDelete:' + id, btn, function() {
-        return showConfirm('确定要删除该{{ doc_label }}吗？此操作不可恢复。', {title: '删除{{ doc_label }}'}).then(function(ok) {
+        return showConfirm('确定要删除该' + docLabel + '吗？此操作不可恢复。', {title: '删除' + docLabel}).then(function(ok) {
             if (!ok) return;
             return WMS.api.postRaw(`/after_sale_out/${id}/delete`)
             .then(data => {

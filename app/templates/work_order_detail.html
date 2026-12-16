@@ -483,7 +483,22 @@
 {% block extra_js %}
 {{ super() }}
 <script src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="work-order-detail-config">{{ {
+  "deleteUrl": url_for("work_order_delete", id=order.id),
+  "listUrl": url_for("work_order_list"),
+  "closeUrl": url_for("work_order_close", id=order.id),
+  "createChildUrl": url_for("create_child_work_order", id=order.id),
+  "createRequisitionUrl": url_for("create_requisition_from_work_order", id=order.id),
+  "createReturnInUrl": url_for("create_return_in_from_work_order", id=order.id),
+  "createFinishedInUrl": url_for("create_finished_in_from_work_order", id=order.id),
+  "updateUrl": url_for("work_order_update", id=order.id),
+  "syncProgressOnReturn": (order.status != 'draft')
+}|tojson }}</script>
 <script>
+const WO_DETAIL_CONFIG = (function() {
+  const el = document.getElementById('work-order-detail-config');
+  return el ? JSON.parse(el.textContent || '{}') : {};
+})();
 document.addEventListener('DOMContentLoaded', function() {
   const extraInput = document.getElementById('woExtraMatSearch');
   const extraDropdown = document.getElementById('woExtraMatDropdown');
@@ -520,9 +535,9 @@ function woPostAction(url, confirmMsg, payload) {
 function woDeleteDraft() {
   showConfirm('确定删除此生产工单草稿？删除后不可恢复。', { title: '删除草稿' }).then(function(ok) {
     if (!ok) return;
-    WMS.api.postRaw('{{ url_for("work_order_delete", id=order.id) }}', {}).then(function(res) {
+    WMS.api.postRaw(WO_DETAIL_CONFIG.deleteUrl, {}).then(function(res) {
       if (res && res.status === 'success') {
-        location.href = '{{ url_for("work_order_list") }}';
+        location.href = WO_DETAIL_CONFIG.listUrl;
       } else {
         showToast((res && res.msg) || '删除失败', 'danger', 4000);
       }
@@ -541,7 +556,7 @@ function submitCloseWo() {
   const reason = (document.getElementById('woCloseReasonInput')?.value || '').trim();
   const el = document.getElementById('closeWoModal');
   const modal = el ? bootstrap.Modal.getInstance(el) : null;
-  WMS.api.postRaw('{{ url_for("work_order_close", id=order.id) }}', { reason: reason }).then(function(res) {
+  WMS.api.postRaw(WO_DETAIL_CONFIG.closeUrl, { reason: reason }).then(function(res) {
     if (res && res.status === 'success') {
       if (modal) modal.hide();
       showToast(res.msg || '已结案', 'success');
@@ -585,7 +600,7 @@ function submitChildWorkOrder() {
     return;
   }
   if (btn) btn.disabled = true;
-  WMS.api.postRaw('{{ url_for("create_child_work_order", id=order.id) }}', {
+  WMS.api.postRaw(WO_DETAIL_CONFIG.createChildUrl, {
     issue_warehouse_id: Number(document.getElementById('woChildIssueWh')?.value || 0),
     receipt_warehouse_id: Number(document.getElementById('woChildReceiptWh')?.value || 0),
     remark: (document.getElementById('woChildRemark')?.value || '').trim(),
@@ -622,7 +637,7 @@ function submitSupplementReq() {
   const extraMid = Number(document.getElementById('woExtraMatId')?.value || 0);
   const extraQty = Number(document.getElementById('woExtraMatQty')?.value || 0);
   if (extraMid > 0 && extraQty > 0) items.push({ material_id: extraMid, quantity: extraQty });
-  WMS.api.postRaw('{{ url_for("create_requisition_from_work_order", id=order.id) }}', {
+  WMS.api.postRaw(WO_DETAIL_CONFIG.createRequisitionUrl, {
     requisition_kind: 'supplement',
     over_issue_reason: reason,
     items: items,
@@ -656,7 +671,7 @@ function submitWoReturnIn() {
     const mid = Number(inp.dataset.materialId || 0);
     if (mid > 0 && q > 0) items.push({ material_id: mid, quantity: q });
   });
-  WMS.api.postRaw('{{ url_for("create_return_in_from_work_order", id=order.id) }}', {
+  WMS.api.postRaw(WO_DETAIL_CONFIG.createReturnInUrl, {
     remark: remark,
     items: items,
   }).then(function(res) {
@@ -684,7 +699,7 @@ function submitFinishedIn() {
   if (btn) btn.disabled = true;
   const qty = Number(document.getElementById('woFinishedQtyInput')?.value || 0);
   const remark = (document.getElementById('woFinishedRemarkInput')?.value || '').trim();
-  WMS.api.postRaw('{{ url_for("create_finished_in_from_work_order", id=order.id) }}', {
+  WMS.api.postRaw(WO_DETAIL_CONFIG.createFinishedInUrl, {
     quantity: qty,
     remark: remark,
   }).then(function(res) {
@@ -706,7 +721,7 @@ if (editForm) {
   editForm.addEventListener('submit', function(e) {
     e.preventDefault();
     const fd = new FormData(editForm);
-    WMS.api.postRaw('{{ url_for("work_order_update", id=order.id) }}', {
+    WMS.api.postRaw(WO_DETAIL_CONFIG.updateUrl, {
       planned_quantity: Number(fd.get('planned_quantity')),
       bom_id: fd.get('bom_id') ? Number(fd.get('bom_id')) : null,
       issue_warehouse_id: Number(fd.get('issue_warehouse_id')),
@@ -728,7 +743,7 @@ if (editForm) {
   });
 }
 (function() {
-  if ({{ (order.status != 'draft')|tojson }}) {
+  if (WO_DETAIL_CONFIG.syncProgressOnReturn) {
     const loadedAt = Date.now();
     let leftPage = false;
     function markLeft() { leftPage = true; }

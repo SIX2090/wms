@@ -89,13 +89,20 @@
 {% block extra_js %}
 {{ super() }}
 <script src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% set _wo_boms_payload = [] %}
+{% for b in boms %}
+{% set _ = _wo_boms_payload.append({"id": b.id, "bom_no": b.bom_no or "", "product_code": b.product_code or "", "product_name": b.product_name or "", "version": b.version or "1.0"}) %}
+{% endfor %}
+<script type="application/json" id="work-order-add-config">{{ {
+  "boms": _wo_boms_payload,
+  "addUrl": url_for("work_order_add"),
+  "listUrl": url_for("work_order_list")
+}|tojson }}</script>
 <script>
 (function() {
-  const activeBoms = [
-    {% for b in boms %}
-    { id: {{ b.id }}, bom_no: {{ (b.bom_no or '')|tojson }}, product_code: {{ (b.product_code or '')|tojson }}, product_name: {{ (b.product_name or '')|tojson }}, version: {{ (b.version or '1.0')|tojson }} }{{ ',' if not loop.last else '' }}
-    {% endfor %}
-  ];
+  const cfgEl = document.getElementById('work-order-add-config');
+  const pageCfg = cfgEl ? JSON.parse(cfgEl.textContent || '{}') : {};
+  const activeBoms = Array.isArray(pageCfg.boms) ? pageCfg.boms : [];
   const matIdInput = document.getElementById('woMaterialId');
   const matSearchInput = document.getElementById('woMaterialSearch');
   const matDropdown = document.getElementById('woMaterialDropdown');
@@ -206,10 +213,10 @@
         remark: fd.get('remark') || '',
       };
       form.dataset.saving = '1';
-      WMS.api.postRaw('{{ url_for("work_order_add") }}', payload).then(function(res) {
+      WMS.api.postRaw(pageCfg.addUrl || '/work_order/add', payload).then(function(res) {
         if (res && res.status === 'success') {
           showToast(res.msg || '创建成功', 'success');
-          location.href = res.redirect_url || '{{ url_for("work_order_list") }}';
+          location.href = res.redirect_url || pageCfg.listUrl || '/work_order';
         } else {
           delete form.dataset.saving;
           showToast((res && res.msg) || '保存失败', 'danger', 4000);
