@@ -17,6 +17,7 @@ revert_issue / complete_receive / revert_receive，含 1 处旧包装 deduct_sto
 """
 from __future__ import annotations
 
+import ast
 import os
 import sys
 from pathlib import Path
@@ -48,6 +49,7 @@ app_module.app.config["WTF_CSRF_ENABLED"] = False
 
 SRC = (APP_DIR / "routes" / "subcontract.py").read_text(encoding="utf-8")
 
+SERVICE = (APP_DIR / "services" / "subcontract_completion.py").read_text(encoding="utf-8")
 WAREHOUSE = "委外仓"
 LOCATION = "C-01"
 RAW_PRIMITIVES = (
@@ -141,7 +143,7 @@ def client():
 
 def test_subcontract_has_no_raw_stock_primitives():
     """subcontract.py 不再裸调任何库存原语（P2-3 批 4 收敛结论）。"""
-    for lineno, line in enumerate(SRC.splitlines(), start=1):
+    for lineno, line in enumerate((SRC + "\n" + SERVICE).splitlines(), start=1):
         if line.strip().startswith("#"):
             continue
         for prim in RAW_PRIMITIVES:
@@ -152,9 +154,13 @@ def test_subcontract_has_no_raw_stock_primitives():
 def test_converged_routes_import_apply_stock_delta():
     """6 个库存写入路由函数都必须经唯一入口（顶级包 services 导入）。"""
     for func in CONVERGED_ROUTES:
-        start = SRC.index(f"def {func}(")
-        nxt = SRC.find("    @app.route", start)
-        body = SRC[start:nxt] if nxt != -1 else SRC[start:]
+        service_functions = {
+            "complete_subcontract_issue": "post_subcontract_issue_in_transaction",
+        }
+        target = service_functions.get(func, func)
+        source = SERVICE if func in service_functions else SRC
+        body, = [ast.get_source_segment(source, node) for node in ast.walk(ast.parse(source))
+                 if isinstance(node, ast.FunctionDef) and node.name == target]
         assert "from services.warehouse_stock_service import apply_stock_delta" in body, (
             f"{func} 未按顶级包 services 导入 apply_stock_delta")
 

@@ -30,6 +30,7 @@ from flask_login import current_user, login_required
 from db import db
 from services.document_stock_audit import (stage_order_audit, stage_stock_document_snapshot,
                                            stock_document_audit_checkpoint)
+from services.subcontract_completion import post_subcontract_issue_in_transaction
 from services.import_validation import InactiveMaterialImportError
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
 from services.web_document_idempotency import (web_document_idempotent,
@@ -2088,8 +2089,11 @@ def register_subcontract_routes(app):
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '委外发料单创建成功', 'id': issue.id}
                 if request.form.get('save_and_complete') == '1':
-                    from services.web_document_idempotency import _post_saved_stock
-                    return _post_saved_stock(issue, response_payload, 'complete_subcontract_issue')
+                    from services.web_document_idempotency import prepare_saved_stock
+                    denied = prepare_saved_stock(issue)
+                    if denied is not None:
+                        return denied
+                    return _finish_subcontract_issue(issue, saved_payload=response_payload)
                 stage_document_response(response_payload, stock_family='subcontract_issue', stock_document=issue)
                 db.session.commit()
             except Exception as e:
@@ -2251,15 +2255,13 @@ def register_subcontract_routes(app):
     @login_required
     def complete_subcontract_issue(id):
         """完成委外发料"""
+        from models.documents import SubcontractIssue
+        return _finish_subcontract_issue(SubcontractIssue.query.get_or_404(id))
+
+    def _finish_subcontract_issue(issue, *, saved_payload=None):
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractIssue, _acquire_order_write_lock,
-                         allow_negative_stock, api_error, assert_warehouse_active,
-                         get_warehouse_stock_quantities, is_stock_sufficient,
-                         log_operation, normalize_stock_quantity,
-                         validate_inventory_warehouse)
-        # P2-3 收敛：库存三账写入唯一入口。
-        from services.warehouse_stock_service import apply_stock_delta
-        issue = SubcontractIssue.query.get_or_404(id)
+        from app import (SubcontractIssue, _acquire_order_write_lock, api_error, assert_warehouse_active,
+                         log_operation, validate_inventory_warehouse)
         if issue.status != 'pending':
             return api_error('只有待发料状态可以完成发料')
 
@@ -2275,10 +2277,11 @@ def register_subcontract_routes(app):
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
-            locked, ok = _acquire_order_write_lock(SubcontractIssue, id, 'pending', selectinload(SubcontractIssue.items))
+            locked, ok = _acquire_order_write_lock(SubcontractIssue, issue.id, 'pending', selectinload(SubcontractIssue.items))
             if not ok:
                 return api_error('该委外发料单已提交，不能重复操作')
             issue = locked
+            parent_order = None
             if issue.subcontract_order_id:
                 from app import SubcontractOrder
                 parent_order = SubcontractOrder.query.filter_by(id=issue.subcontract_order_id).with_for_update().first()
@@ -2292,69 +2295,29 @@ def register_subcontract_routes(app):
             if not issue.items:
                 db.session.rollback()
                 return api_error('发料单没有明细，无法完成')
-            # 先检查库存是否充足
-            warehouse_obj, warehouse_err = validate_inventory_warehouse(issue.warehouse)
-            if warehouse_err:
-                db.session.rollback()
-                return api_error(warehouse_err)
-            warehouse_stock = get_warehouse_stock_quantities(warehouse_obj)
-            required_by_material = {}
-            materials_by_id = {}
-            for item in issue.items:
-                error = _subcontract_material_error(item.material, item.unit_id)
+            try:
+                error = post_subcontract_issue_in_transaction(
+                    issue, parent_order, validate_inventory_warehouse=validate_inventory_warehouse,
+                    material_error=_subcontract_material_error,
+                )
                 if error:
                     db.session.rollback()
-                    return api_error(error)
-                if item.material:
-                    required_by_material[item.material_id] = required_by_material.get(item.material_id, 0) + normalize_stock_quantity(item.quantity or 0)
-                    materials_by_id[item.material_id] = item.material
-            if not allow_negative_stock():
-                for material_id, required_quantity in required_by_material.items():
-                    material = materials_by_id[material_id]
-                    current_stock = normalize_stock_quantity(warehouse_stock.get(material_id, 0) or 0)
-                    if not is_stock_sufficient(current_stock, required_quantity):
-                        db.session.rollback()
-                        return jsonify({
-                            'status': 'error',
-                            'msg': f'物料 {material.code} 库存不足：当前库存 {current_stock:.2f}，需要 {required_quantity:.2f}'
-                        })
-
-            # 扣减库存（P2-3 收敛：经单点入口，原子扣减与库位同步由入口内部完成，
-            # 并发超卖与失败仍标记 completed 的防护语义保留；
-            # 库位键 issue.location or issue.warehouse 与 BUG-2026-08-16-001 逐字一致）
-            audit_checkpoint = stock_document_audit_checkpoint(issue)
-            for item in issue.items:
-                if item.material:
-                    ok, error_msg = apply_stock_delta(
-                        item.material, -(item.quantity or 0),
-                        transaction_type='subcontract_issue',
-                        reference_type='subcontract_issue',
-                        reference_id=issue.id,
-                        warehouse=issue.warehouse,
-                        location=issue.location,
-                    )
-                    if not ok:
-                        db.session.rollback()
-                        return api_error(error_msg or '库存扣减失败')
-
-            issue.status = 'completed'
-            if issue.subcontract_order_id and parent_order.status == 'pending':
-                parent_order.status = 'processing'
-            try:
-                stage_stock_document_snapshot(
-                    issue, deleting=False, operation='complete_subcontract_issue', checkpoint=audit_checkpoint,
-                    target_name=issue.issue_no, reason='完成委外发料',
-                )
+                    return api_error(*error)
+                log_operation('完成委外发料', f'发料单：{issue.issue_no}', 'subcontract_issue', issue.id, commit=False)
+                if saved_payload is not None:
+                    saved_payload.update(completed=True, msg='已保存并办理')
+                    stage_document_response(saved_payload)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return api_error('提交失败，请稍后重试')
-
-            log_operation('完成委外发料', f'发料单：{issue.issue_no}', 'subcontract_issue', id)
+            if saved_payload is not None:
+                return jsonify(saved_payload)
             return jsonify({'status': 'success', 'msg': '委外发料完成，库存已扣减'})
-        except Exception as e:
+        except Exception:
             db.session.rollback()
+            app.logger.exception('委外发料失败')
             return api_error('操作失败，请稍后重试')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
