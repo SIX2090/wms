@@ -54,7 +54,7 @@ def main():
                  'inspect': lambda *_args, **_kwargs: None, 'STOCK_COMPARE_EPSILON': 1e-6}
     functions = [extract('app/utils.py', 'round_to_2_decimals'),
                  extract('app/utils.py', 'round_money_product'),
-                 extract('app/app.py', 'recalculate_sales_order')]
+                 extract('app/services/sales_fulfillment.py', 'recalculate_sales_order')]
     exec(compile(ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[])),
                  '<synthetic-source>', 'exec'), namespace)
     report = extract('app/services/sales_report_print.py', 'sales_summary_context')

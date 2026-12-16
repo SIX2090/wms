@@ -210,15 +210,7 @@ def _sales_edit_number_unchanged(value, saved, missing_display=0):
     return value == shown
 
 
-def _sales_edit_financial_values(quantity, price, tax_rate, *, included_amount=None):
-    rate = tax_rate if tax_rate is not None else 0.13
-    rate = max(rate, 0)
-    included = (round_money_product(quantity or 0, price or 0) if included_amount is None
-                else float(included_amount))
-    untaxed = round_to_2_decimals(included / (1 + rate))
-    return {'amount': included, 'tax_included_amount': included, 'untaxed_amount': untaxed,
-            'tax_amount': round_to_2_decimals(included - untaxed),
-            'untaxed_price': round((price or 0) / (1 + rate), 4) if quantity > 0 else 0}
+from services.sales_fulfillment import _sales_edit_financial_values
 
 
 _SALES_ORDER_SORT_FIELDS = {'order_no', 'date', 'delivery_date', 'status', 'total_amount', 'created_at'}

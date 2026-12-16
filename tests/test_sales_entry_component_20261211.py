@@ -90,6 +90,10 @@ def sales_component(monkeypatch):
                          resolve_item_contract=lambda order, **kwargs: (None, order.contract_no, ''),
                          log_operation=lambda *args: None)
     source = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+    source.body.extend(ast.parse((ROOT / 'app/services/sales_fulfillment.py').read_text(encoding='utf-8-sig')).body)
+    shim.get_warehouse_stock_quantities_for_materials = lambda wh, material_ids: {
+        key: qty for key, qty in canonical_stock(wh).items() if key in material_ids
+    }
     for name in ('api_sales_order_selectable', 'enforce_read_only_role', 'validate_sales_outbound_warehouse',
                  '_has_active_product_sales_source', 'sales_outbound_remaining_check',
                  'recalculate_sales_order', 'sync_sales_order_shipment'):

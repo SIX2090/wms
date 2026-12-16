@@ -57,6 +57,15 @@ def fulfillment_component(monkeypatch):
     shim.__dict__.update(round_money_product=round_money_product, round_to_2_decimals=round_to_2_decimals)
     code = (ROOT / 'app' / 'app.py').read_text(encoding='utf-8-sig')
     original = ast.parse(code)
+    original.body.extend(ast.parse((ROOT / 'app/services/sales_fulfillment.py').read_text(encoding='utf-8-sig')).body)
+    from services import stock_primitives
+    monkeypatch.setattr(stock_primitives, 'get_warehouse_stock_quantities', shim.get_warehouse_stock_quantities)
+    monkeypatch.setattr(stock_primitives, 'get_committed_quantities', shim.get_committed_quantities)
+    monkeypatch.setattr(stock_primitives, 'get_warehouse_stock_quantities_for_materials',
+                        lambda wh, material_ids: {
+                            mid: qty for mid, qty in shim.get_warehouse_stock_quantities(wh).items()
+                            if mid in material_ids
+                        })
     for name in ('recalculate_sales_order', 'enforce_read_only_role'):
         function = next(node for node in original.body if isinstance(node, ast.FunctionDef) and node.name == name)
         function.decorator_list = []

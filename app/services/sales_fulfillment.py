@@ -11,7 +11,7 @@ from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine, 
                     InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, WorkOrder)
 from services.sales_returns import RETURN_KIND
 from services.warehouse_identity import warehouse_aliases, warehouse_id_or_legacy_text
-from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
+from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
 
 
 def sales_delivery_identity(item, order):
@@ -100,8 +100,6 @@ def sales_production_dependencies(order):
 
 def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     """Amend in the caller's locked transaction and return the audit snapshots."""
-    from app import recalculate_sales_order
-    from routes.sales import _sales_edit_financial_values
 
     if order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
         raise ValueError('只可变更仍有待发货的已确认销售订单')
@@ -198,18 +196,11 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
     """
     scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None}) if material_ids is not None else None
     if stock is None:
-        from app import get_warehouse_stock_quantities
+        from services.stock_primitives import (
+            get_warehouse_stock_quantities, get_warehouse_stock_quantities_for_materials,
+        )
         if scoped_ids is not None:
-            try:
-                import services.stock_primitives as stock_primitives_mod
-                if get_warehouse_stock_quantities is stock_primitives_mod.get_warehouse_stock_quantities:
-                    stock = stock_primitives_mod.get_warehouse_stock_quantities_for_materials(
-                        warehouse, material_ids=scoped_ids,
-                    )
-                else:
-                    stock = get_warehouse_stock_quantities(warehouse)
-            except ImportError:
-                stock = get_warehouse_stock_quantities(warehouse)
+            stock = get_warehouse_stock_quantities_for_materials(warehouse, material_ids=scoped_ids)
         else:
             stock = get_warehouse_stock_quantities(warehouse)
     remaining = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
@@ -254,7 +245,7 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
 
 def sales_warehouse_availability(warehouse, material_ids, *, order=None, stock=None, committed=None, dispatch=None):
     """Compute per-material quantities in the chosen warehouse, with an optional own order."""
-    from app import get_committed_quantities, get_warehouse_stock_quantities
+    from services.stock_primitives import get_committed_quantities, get_warehouse_stock_quantities
 
     if stock is None:
         stock = get_warehouse_stock_quantities(warehouse)
@@ -401,3 +392,99 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
             'review': '；'.join(review), 'references': references[line.id],
         })
     return rows
+
+
+def recalculate_sales_order(order, *, recalculate_amounts=True):
+    """重新计算销售订单的金额、税额和发货状态。
+
+    - price 视为含税单价；tax_included_amount = quantity * price
+    - untaxed_price = price / (1 + tax_rate)；untaxed_amount = tax_included_amount / (1 + tax_rate)
+    - tax_amount = tax_included_amount - untaxed_amount
+    - amount 字段保留为含税金额，兼容旧逻辑
+    - 仅刷新发货进度时保留已存单头、明细金额和税额（包括 0），仅补算 None
+    - 既存单头/明细差异不自动更正；发货金额沿用数量乘单价，未发金额基于保留的单头
+    """
+    from sqlalchemy import inspect
+    state = inspect(order, raiseerr=False)
+    if state is not None and state.persistent:
+        state.session.flush()
+        state.session.expire(order, ['items'])
+    total_included = 0
+    total_untaxed = 0
+    total_tax = 0
+    shipped_total_qty = 0
+    total_quantity = 0
+    shipped_amount = 0
+    for item in order.items:
+        qty = max(item.quantity or 0, 0)
+        price = item.price or 0
+        if (recalculate_amounts or item.amount is None or item.tax_included_amount is None
+                or item.untaxed_amount is None or item.tax_amount is None or item.untaxed_price is None):
+            tax_rate = item.tax_rate if item.tax_rate is not None else 0.13
+            if tax_rate < 0:
+                tax_rate = 0
+            # 历史同义含税字段只补缺失，沿详情/打印的主字段及旧0占位兼容约定。
+            stored_included = None
+            if not recalculate_amounts:
+                stored_included = item.tax_included_amount
+                if not stored_included and item.amount is not None:
+                    stored_included = item.amount
+            included = (float(stored_included) if not recalculate_amounts and stored_included is not None
+                        else round_money_product(qty, price))
+            untaxed = round_to_2_decimals(included / (1 + tax_rate)) if (1 + tax_rate) > 0 else included
+            tax = round_to_2_decimals(included - untaxed)
+            untaxed_price = round(price / (1 + tax_rate), 4) if (1 + tax_rate) > 0 and qty > 0 else 0
+            if recalculate_amounts or item.untaxed_price is None:
+                item.untaxed_price = untaxed_price
+            if recalculate_amounts or item.untaxed_amount is None:
+                item.untaxed_amount = untaxed
+            if recalculate_amounts or item.tax_amount is None:
+                item.tax_amount = tax
+            if recalculate_amounts or item.tax_included_amount is None:
+                item.tax_included_amount = included
+            if recalculate_amounts or item.amount is None:
+                item.amount = included  # 兼容旧逻辑：amount = 含税金额
+        total_included += float(item.tax_included_amount or item.amount or 0)
+        total_untaxed += float(item.untaxed_amount or 0)
+        total_tax += float(item.tax_amount or 0)
+        item.shipped_quantity = min(max(item.shipped_quantity or 0, 0), qty)
+        total_quantity += qty
+        shipped_total_qty += item.shipped_quantity or 0
+        shipped_amount += round_money_product(item.shipped_quantity or 0, price)
+    if recalculate_amounts or order.total_amount is None:
+        order.total_amount = round_to_2_decimals(total_included)
+    if recalculate_amounts or order.untaxed_amount is None:
+        order.untaxed_amount = round_to_2_decimals(total_untaxed)
+    if recalculate_amounts or order.tax_amount is None:
+        order.tax_amount = round_to_2_decimals(total_tax)
+    if not recalculate_amounts:
+        total_included = float(order.total_amount or 0)
+    order.shipped_amount = round_to_2_decimals(shipped_amount)
+    order.remaining_amount = round_to_2_decimals(total_included - shipped_amount)
+    # SALES-AUDIT-001：partial/shipped 分支同样不得覆盖 cancelled 或人工尾差结案状态，
+    # 否则「确认→下推草稿→取消/结案订单→刷新」会让已取消或已结案订单被静默复活
+    if order.status == 'closed' and order.shipment_status == 'closed':
+        return
+    if total_quantity <= 0 or shipped_total_qty <= 0:
+        order.shipment_status = 'pending'
+        if order.status not in ('draft', 'cancelled'):
+            order.status = 'confirmed'
+    elif shipped_total_qty + STOCK_COMPARE_EPSILON >= total_quantity:
+        order.shipment_status = 'shipped'
+        if order.status not in ('draft', 'cancelled'):
+            order.status = 'closed'
+    else:
+        order.shipment_status = 'partial'
+        if order.status not in ('draft', 'cancelled'):
+            order.status = 'confirmed'
+
+
+def _sales_edit_financial_values(quantity, price, tax_rate, *, included_amount=None):
+    rate = tax_rate if tax_rate is not None else 0.13
+    rate = max(rate, 0)
+    included = (round_money_product(quantity or 0, price or 0) if included_amount is None
+                else float(included_amount))
+    untaxed = round_to_2_decimals(included / (1 + rate))
+    return {'amount': included, 'tax_included_amount': included, 'untaxed_amount': untaxed,
+            'tax_amount': round_to_2_decimals(included - untaxed),
+            'untaxed_price': round((price or 0) / (1 + rate), 4) if quantity > 0 else 0}

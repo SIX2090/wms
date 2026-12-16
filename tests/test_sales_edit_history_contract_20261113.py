@@ -60,9 +60,10 @@ class SalesEditHistoryContract(unittest.TestCase):
                        log_operation=lambda *args: None, _sales_stock_shortage_warnings=lambda *args, **kwargs: [])
         nodes = functions('app/utils.py', ('parse_float_value', 'round_to_2_decimals', 'round_money_product'))
         cls.env['get_system_setting_bool'] = lambda key: key == 'batch_management_enabled'
-        nodes += functions('app/app.py', ('recalculate_sales_order', 'resolve_document_batch_no'))
+        nodes += functions('app/services/sales_fulfillment.py', ('recalculate_sales_order', '_sales_edit_financial_values'))
+        nodes += functions('app/app.py', ('resolve_document_batch_no',))
         nodes += functions('app/routes/sales.py', ('_sales_edit_line_id', '_sales_edit_number_unchanged',
-                           '_sales_edit_financial_values', 'sales_order_edit'))
+                           'sales_order_edit'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.
         import runpy
         cls.env['sales_quantity'] = runpy.run_path(str(ROOT / 'app/services/sales_report_analytics.py'))['sales_quantity']

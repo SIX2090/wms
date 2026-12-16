@@ -163,7 +163,7 @@ def synthetic_backend_tax():
 
     rounding = extract(ROOT / 'app/utils.py', 'round_to_2_decimals')
     product = extract(ROOT / 'app/utils.py', 'round_money_product')
-    recalculate = extract(ROOT / 'app/app.py', 'recalculate_sales_order')
+    recalculate = extract(ROOT / 'app/services/sales_fulfillment.py', 'recalculate_sales_order')
     recalculate.body = [node for node in recalculate.body if not (
         isinstance(node, ast.ImportFrom) and node.module == 'sqlalchemy')]
     scope = {'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'localcontext': localcontext, 'math': math,

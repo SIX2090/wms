@@ -7,6 +7,7 @@ import pytest
 
 @pytest.mark.parametrize('module', [
     'services.inventory_replenishment', 'services.sales_report_print', 'services.purchase_followup',
+    'services.sales_fulfillment',
     'services.purchase_execution', 'services.report_filters', 'core.wecom',
     'services.purchase_fulfillment', 'services.in_order_completion',
     'services.report_detail_summary', 'services.project_bom_supply',
