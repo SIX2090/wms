@@ -237,6 +237,22 @@ def test_batch2_monthly_turnover_stocktake_and_opening_contracts():
     assert 'abs(qty) > 1e-9' not in opening_route_src
 
 
+def test_stock_query_category_filter_contract():
+    """库存列表和打印必须沿用同一分类解析与分类树过滤。"""
+    from werkzeug.datastructures import MultiDict
+    from services.stock_query_filters import get_stock_query_filters
+
+    for raw, expected in [('uncategorized', 'uncategorized'), (' uncategorized ', 'uncategorized'),
+                          ('7', 7), ('0', ''), ('-1', ''), ('invalid', ''), ('', '')]:
+        parsed = get_stock_query_filters(MultiDict({'category_id': raw}), inventory_alert_enabled=lambda: False)
+        assert parsed['category_id'] == expected, raw
+
+    sq_py = _read_text('app/routes/stock_query.py')
+    assert 'report_category_clause' in sq_py
+    filters_py = _read_text('app/services/stock_query_filters.py')
+    assert "raw_category == 'uncategorized'" in filters_py
+
+
 def test_batch2_templates_dashboard_and_summary_contracts():
     """模板交互、仪表盘细节、库存查询分类/两档高亮及出入库汇总分向键契约。"""
     rv_html = _read_text('app/templates/report_view.html')
@@ -250,10 +266,6 @@ def test_batch2_templates_dashboard_and_summary_contracts():
     assert 'table-danger' in sq_html and 'table-warning' in sq_html
     # 确认「安全库存」在「最低库存」之后，不影响第 8 列库存索引
     assert sq_html.index("sort_th('库存'") < sq_html.index("sort_th('最低库存'") < sq_html.index('<th>安全库存</th>')
-
-    sq_py = _read_text('app/routes/stock_query.py')
-    assert 'report_category_clause' in sq_py
-    assert "raw_category == 'uncategorized'" in sq_py
 
     idx_html = _read_text('app/templates/index.html')
     assert "order.department.name if order.department else (order.customer or '未填写领用对象')" in idx_html
@@ -446,3 +458,13 @@ class TestBatch2EndToEnd:
             assert 'M-TREE' in parent_html and 'M-UNCAT' not in parent_html
             uncat_html = client.get(f'/stock_query?warehouse_id={wh.id}&category_id=uncategorized').get_data(as_text=True)
             assert 'M-UNCAT' in uncat_html and 'M-TREE' not in uncat_html
+
+            # 打印预览与全量 Excel 共用数据入口，不能混入另一分类的物料。
+            from services.stock_print_preview import collect_stock_print_data
+            from werkzeug.datastructures import MultiDict
+
+            for category, code in [(str(parent_cat.id), 'M-TREE'), ('uncategorized', 'M-UNCAT')]:
+                args = MultiDict({'warehouse_id': str(wh.id), 'category_id': category})
+                warehouse, materials, _ = collect_stock_print_data(args)
+                assert warehouse.id == wh.id
+                assert [item.code for item in materials] == [code]
