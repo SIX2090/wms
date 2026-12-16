@@ -5,15 +5,17 @@ from dataclasses import replace
 def _media_actor():
     # Match _web_or_api_required: a session takes precedence over a Bearer token.
     from flask_login import current_user
-    from app import get_bearer_user
+    from core.auth import get_bearer_user
     return current_user if current_user.is_authenticated else get_bearer_user()
 
 
 def _media_access_error(capability, *, provider=False):
     """Check actual identity without committing the caller's review transaction."""
     from flask import current_app, jsonify
-    from app import (db, _ai_global_enabled, _ai_rollout_mode,
-                     _ai_allowed_user_ids, _ai_record_rollout_denied_audit)
+    from db import db
+    from ai.ops.rollout_runtime import (
+        _ai_global_enabled, _ai_rollout_mode, _ai_allowed_user_ids, _ai_record_rollout_denied_audit,
+    )
     from ai.policies import is_ai_capability_allowed_for_role
     from ai.ops.rollout_control import evaluate_rollout_access
 
@@ -53,10 +55,9 @@ def _media_access_error(capability, *, provider=False):
     return None
 
 
-def _media_vision_attempt(capability, denied_responses, *args, **kwargs):
-    from app import _ai_call_llm_vision
+def _media_vision_attempt(capability, denied_responses, *args, call_vision, **kwargs):
     denied = _media_access_error(capability, provider=True)
     if denied is not None:
         denied_responses.append(denied)
         return None, None, 'AI 权限或功能开关已变化'
-    return _ai_call_llm_vision(*args, **kwargs)
+    return call_vision(*args, **kwargs)

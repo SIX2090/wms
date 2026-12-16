@@ -5344,7 +5344,12 @@ web_or_api_role_required = make_web_or_api_role_required(lambda: get_bearer_user
 def mobile_api_idempotent(endpoint):
     """Native clients share fenced content replay and atomic business/result commits."""
     from services.native_request_idempotency import native_request_idempotent
-    return native_request_idempotent(endpoint)
+    from routes import native_api
+
+    def _check_capability(user, capability, *, drafts):
+        return native_api._mobile_capability_allowed(user, capability, drafts=drafts)
+
+    return native_request_idempotent(endpoint, capability_allowed=_check_capability)
 
 # 用户/认证/管理员控制台/操作审计（user_auth）域路由：register-on-app 模式，在此注册，
 # endpoint 名与 app.py 原实现一致。依赖 role_required 装饰器，须在其定义之后注册。
@@ -7959,62 +7964,7 @@ def _ai_record_capability_audit(capability, allowed, *, reason='', source='api',
     else:
         tool_call.source = source or tool_call.source or 'api'
 
-def _ai_record_rollout_denied_audit(decision, source='api'):
-    """AI-R17-F01：灰度拒绝写入 AIRolloutAudit 审计表 + AIToolCall.denied_reason。
-
-    F01 要求：灰度拒绝必须记录用户、角色、能力、原因、请求来源和时间，
-    不保存密钥或完整敏感原文。
-    """
-    # AI_TASK: AI-R17-F01
-    from ai.ops.rollout_control import build_rollout_audit_record, validate_no_sensitive_in_audit
-    import uuid
-    audit_id = f'r17f01-{uuid.uuid4().hex[:16]}'
-    record = build_rollout_audit_record(
-        audit_id=audit_id,
-        user_id=decision.user_id,
-        role=decision.role,
-        capability=decision.capability,
-        reason=decision.reason,
-        stage=decision.stage,
-        source=source,
-    )
-    # 脱敏校验：审计记录不得包含密钥或敏感原文
-    ok, _msg = validate_no_sensitive_in_audit(record)
-    if not ok:
-        # 降级为通用原因，不写入原始 reason
-        record = build_rollout_audit_record(
-            audit_id=audit_id,
-            user_id=decision.user_id,
-            role=decision.role,
-            capability=decision.capability,
-            reason='灰度拒绝（原因已脱敏）',
-            stage=decision.stage,
-            source=source,
-        )
-    audit_row = AIRolloutAudit(
-        audit_id=record.audit_id,
-        user_id=record.user_id,
-        role=record.role,
-        capability=record.capability,
-        reason=record.reason,
-        stage=record.stage,
-        source=record.source,
-        created_at=record.created_at,
-    )
-    db.session.add(audit_row)
-    # 同时回写最新一次 AIToolCall 的拒绝详情（如有）
-    run_id = getattr(g, 'ai_run_id', None)
-    if run_id:
-        tool_call = AIToolCall.query.filter_by(
-            ai_run_id=run_id,
-            tool_name=decision.capability,
-        ).first()
-        if tool_call:
-            tool_call.denied_reason = record.reason
-            tool_call.denied_stage = record.stage
-            tool_call.source = record.source
-            tool_call.user_id = decision.user_id or tool_call.user_id
-            tool_call.role = decision.role or tool_call.role
+from ai.ops.rollout_runtime import _ai_record_rollout_denied_audit
 
 def _ai_capability_allowed(capability, *, source='api', audit=True):
     """AI-R17-F01：能力权限判定主流程。
@@ -11354,32 +11304,16 @@ def _ai_rule_based_response(message):
         '我可以查库存、查单号、查今日概况、查待处理、查库存异常、查物料流水，也可以生成各类单据草稿。示例：查 A001 库存；查 IN26050001；今天概况；查 A001 流水；生成领料单 A001 20；从A仓库转到B仓库 M001 100；盘点 M001 M002；报废 M001 5；盘盈 A002 10。'
     )
 
-def _ai_feature_enabled(key, default=True):
-    return get_system_setting_bool(key, bool(default))
+from ai.ops.rollout_runtime import _ai_feature_enabled
 
-def _ai_global_enabled():
-    return _ai_feature_enabled('ai_feature_global_enabled', True)
+from ai.ops.rollout_runtime import _ai_global_enabled
 
 def _ai_degrade_local_only():
     return _ai_feature_enabled('ai_degrade_local_only', False)
 
-def _ai_rollout_mode():
-    """AI-R17-F01：返回归一化后的灰度模式（off/allowlist/role/all，默认 off）。
+from ai.ops.rollout_runtime import _ai_rollout_mode
 
-    旧值 admin_only/read_only/read_draft 通过 rollout_control.normalize_mode 自动映射：
-    admin_only→off，read_only/read_draft→role，all→all。
-    """
-    # AI_TASK: AI-R17-F01
-    from ai.ops.rollout_control import normalize_mode, DEFAULT_MODE
-    raw_mode = get_system_setting('ai_feature_rollout_mode', DEFAULT_MODE)
-    return normalize_mode(raw_mode)
-
-def _ai_allowed_user_ids():
-    """AI-R17-F01：从系统设置读取灰度白名单用户 ID 列表。"""
-    # AI_TASK: AI-R17-F01
-    from ai.ops.rollout_control import parse_allowed_user_ids
-    raw = get_system_setting('ai_feature_allowed_user_ids', '')
-    return parse_allowed_user_ids(raw)
+from ai.ops.rollout_runtime import _ai_allowed_user_ids
 
 def _ai_force_fallback():
     """AI-R17-F01：Provider 紧急回滚（降级为人工流程）是否开启。"""
@@ -34197,7 +34131,8 @@ document_type可选：in_order（入库/送货）、out_order（出库/领料）
         denied_responses = []
         def _call_authorized_vision():
             return _media_vision_attempt(
-                'document_recognition', denied_responses, prompt, [{'data_url': data_url}])
+                'document_recognition', denied_responses, prompt, [{'data_url': data_url}],
+                call_vision=_ai_call_llm_vision)
 
         # 调用视觉模型
         # AI_TASK: AI-R05

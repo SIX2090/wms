@@ -122,8 +122,12 @@ def _visible_receipt(endpoint, response):
     return response
 
 
-def native_request_idempotent(endpoint):
+def native_request_idempotent(endpoint, *, capability_allowed=None):
     """Replay exact content and atomically commit every native business result."""
+    ai_replay = endpoint in ('voice_out_draft', 'voice_intent', 'assistant_chat')
+    if ai_replay and not callable(capability_allowed):
+        raise ValueError('AI 回执必须提供当前权限检查')
+
     def decorator(view):
         @wraps(view)
         def wrapped(user, *args, **kwargs):
@@ -166,20 +170,19 @@ def native_request_idempotent(endpoint):
                 return _error('请求暂未保存，请保留原请求编号重试')
             if state is None:
                 if (replay is not None and 200 <= replay.status_code < 300
-                        and endpoint in ('voice_out_draft', 'voice_intent', 'assistant_chat')):
+                        and ai_replay):
                     # The view's capability checks do not run on a receipt hit.
                     # Reuse those current checks before disclosing saved AI
                     # output; keep the original receipt intact for a later
                     # authorized retry, without executing the model again.
-                    from routes.native_api import _mobile_capability_allowed
                     capability = 'voice_out_draft' if endpoint == 'voice_out_draft' else 'knowledge_base'
-                    allowed = _mobile_capability_allowed(
+                    allowed = capability_allowed(
                         user, capability, drafts=endpoint == 'voice_out_draft')
                     body = replay.get_json(silent=True) or {}
                     data = body.get('data') if isinstance(body, dict) else None
                     if (allowed and endpoint == 'voice_intent' and isinstance(data, dict)
                             and data.get('action') == 'voice_out_draft'):
-                        allowed = _mobile_capability_allowed(user, 'voice_out_draft', drafts=True)
+                        allowed = capability_allowed(user, 'voice_out_draft', drafts=True)
                     if not allowed:
                         return _error('当前 AI 权限或功能开关已变化，无法读取该历史结果，请先核对权限', 403)
                 return _visible_receipt(endpoint, replay)

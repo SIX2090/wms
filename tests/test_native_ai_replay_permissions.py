@@ -101,3 +101,11 @@ def test_visible_receipt_voice_matches(native_case, monkeypatch):
         match = reply.json['data']['matches'][0]
         assert match['code'] == 'B2-M' and 'price' not in match
     assert w.OutOrder.query.count() == 0
+
+
+@pytest.mark.parametrize('endpoint', ['voice_out_draft', 'voice_intent', 'assistant_chat'])
+def test_native_ai_replay_requires_explicit_permission_check(endpoint):
+    from services.native_request_idempotency import native_request_idempotent
+    with pytest.raises(ValueError, match='AI 回执必须提供当前权限检查'):
+        native_request_idempotent(endpoint)
+    assert callable(native_request_idempotent('print_queue_create_job'))

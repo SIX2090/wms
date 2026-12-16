@@ -162,7 +162,8 @@ def api_document_ocr_excel():
 
         denied_responses = []
         reply, extracted, error = _media_vision_attempt(
-            'document_recognition', denied_responses, prompt, [{'data_url': data_url}])
+            'document_recognition', denied_responses, prompt, [{'data_url': data_url}],
+            call_vision=_ai_call_llm_vision)
         if denied_responses:
             return denied_responses[-1]
         if error:
