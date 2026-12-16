@@ -145,7 +145,7 @@ def test_batch3_purchase_reports_backend_contracts():
         assert 'deduct_returns=True' in body, f'{fn_name} 必须扣除采购退货'
 
     # 3. _purchase_completed_receipts_subquery 支持 end_date 截断退货子查询
-    receipts_src = _get_func_source('app/app.py', '_purchase_completed_receipts_subquery')
+    receipts_src = _get_func_source('app/services/purchase_execution.py', '_purchase_completed_receipts_subquery')
     assert "OutOrder.date <= filters['end_date']" in receipts_src
 
     # 4. closed 采购单未入库清零（内存行 + 3 个 SQL 路径）

@@ -4181,26 +4181,7 @@ def serialize_material_without_stock(material):
     return data
 
 
-def resolve_active_sales_warehouse(value=None, warehouse_id=None):
-    """Resolve a sales warehouse from its ID, name, or code.
-
-    New sales documents must resolve to an active master record. The legacy
-    warehouse name is still written for compatibility with existing stock
-    documents and reports.
-    """
-    if warehouse_id:
-        try:
-            warehouse = db.session.get(Warehouse, int(warehouse_id))
-        except (TypeError, ValueError):
-            warehouse = None
-        if warehouse and warehouse.status == 'active':
-            return warehouse
-        return None
-    normalized = (value or '').strip()
-    if not normalized:
-        return None
-    warehouse = resolve_warehouse_text(normalized)
-    return warehouse if warehouse and warehouse.status == 'active' else None
+from services.stock_primitives import resolve_active_sales_warehouse
 
 def validate_sales_warehouse(value=None, warehouse_id=None):
     warehouse = resolve_active_sales_warehouse(value, warehouse_id)
@@ -4983,163 +4964,7 @@ def is_future_date(order_date, today=None):
     except TypeError:
         return False
 
-def build_purchase_request_execution(valid_items, request_order=None):
-    item_ids = [item.id for item in valid_items if item.id]
-    ordered_by_item = {item_id: 0 for item_id in item_ids}
-    received_by_item = {item_id: 0 for item_id in item_ids}
-    if item_ids:
-        from sqlalchemy import case as sa_case
-        # BUG-2026-10-29-015 / PC-P1-01（2026-11-26 拍板）：
-        # 未关闭采购单按整行采购量占用申请额度；已关闭采购单仅保留已完成实收量，
-        # 释放未收货余量，防止关闭部分入库采购单后实收清零引发超额重复采购。
-        receipts = _purchase_completed_receipts_subquery(order_ids=select(
-            PurchaseOrderItem.purchase_order_id).where(
-                PurchaseOrderItem.purchase_request_item_id.in_(item_ids)))
-        effective_ordered = sa_case(
-            (PurchaseOrder.status == 'closed', func.coalesce(receipts.c.received_quantity, 0)),
-            else_=PurchaseOrderItem.quantity,
-        )
-        rows = db.session.query(
-            PurchaseOrderItem.purchase_request_item_id,
-            func.coalesce(func.sum(effective_ordered), 0),
-            func.coalesce(func.sum(receipts.c.received_quantity), 0),
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
-            receipts, receipts.c.item_id == PurchaseOrderItem.id,
-        ).filter(
-            PurchaseOrderItem.purchase_request_item_id.in_(item_ids),
-        ).group_by(PurchaseOrderItem.purchase_request_item_id).all()
-        for item_id, ordered_qty, received_qty in rows:
-            ordered_by_item[item_id] = round(ordered_qty or 0, 4)
-            received_by_item[item_id] = round(received_qty or 0, 4)
-
-    # BUG-2026-09-22-016：手工建单（采购单新增/编辑保存、Excel 导入、复制采购单）
-    # 的三条落库路径**都不写** purchase_request_item_id（见 purchase_order.py 的
-    # 566/842/357 三处 PurchaseOrderItem(...) 构造），于是上面按
-    # purchase_request_item_id 聚合的 ordered_by_item 对它们恒为 0 ——
-    # 采购申请详情页的「已下推/未下推」永远显示满额未下推，同一申请可被**反复下推**
-    # （实测：申请 100 → 手工采购 100 → 再次下推又生成 100，实际采购 200）。
-    #
-    # 兜底口径：把这些「挂在同一采购申请下、但明细未标记来源行」的采购量，
-    # 按 **material_id** 回填到本申请的同物料申请行上。
-    #
-    # 两条关联线索都要用，缺一不可：
-    #   ① purchase_order.purchase_request_id == 本申请（显式来源，最可靠）；
-    #   ② 该采购单下推自本申请但表头字段缺失的历史数据 —— 用
-    #      remark 反查（下推生成的备注固定为 '由采购申请 {request_no} 下推生成'，
-    #      见 routes/purchase_request.py 下推路径），兼容早期版本未写表头字段的单据。
-    # 两者取并集，且只取 purchase_request_item_id IS NULL 的明细（已显式关联的不重复计）。
-    #
-    # 分摊口径（**按行序先到先得**，已与产品确认）：同一物料在本申请里出现多行时
-    # （如两行各 50），把手工采购量依次填满第 1 行、剩余才进第 2 行 —— 与下推接口
-    # 按行分配时的直觉一致，结果确定可复现；平均分摊会产生「每行都不是整数」且
-    # 与实际采购行为对不上的账面，更难解释。
-    #
-    # 刻意不做的事：不因为这条兜底去回写 purchase_request_item_id ——
-    # 手工单本来就与具体申请行无绑定关系，硬写会篡改用户没表达过的意图，
-    # 也会让「编辑采购单」在整批重建明细时丢掉该字段（重回本 BUG）。
-    if item_ids:
-        request_ids = set()
-        # 优先用调用方显式传入的申请单（最可靠）；否则从明细的 FK 上取。
-        if request_order is not None and getattr(request_order, 'id', None):
-            request_ids.add(request_order.id)
-        else:
-            for item in valid_items:
-                rid = getattr(item, 'purchase_request_id', None)
-                if rid:
-                    request_ids.add(rid)
-        request_nos = set()
-        if request_order is not None and getattr(request_order, 'request_no', None):
-            request_nos.add(request_order.request_no)
-        else:
-            for request_id in request_ids:
-                req = db.session.get(PurchaseRequest, request_id)
-                if req is not None and req.request_no:
-                    request_nos.add(req.request_no)
-
-        or_clauses = [PurchaseOrder.purchase_request_id.in_(request_ids)] if request_ids else []
-        if request_nos:
-            # 历史数据线索：备注里带本申请单号（用 like 而非等值，容忍备注前后缀）。
-            for request_no in request_nos:
-                or_clauses.append(PurchaseOrder.remark.like(f'%{request_no}%'))
-
-        if or_clauses:
-            from sqlalchemy import case as sa_case
-            receipts = _purchase_completed_receipts_subquery(order_ids=select(
-                PurchaseOrder.id).where(db.or_(*or_clauses)))
-            effective_unlinked_ordered = sa_case(
-                (PurchaseOrder.status == 'closed', func.coalesce(receipts.c.received_quantity, 0)),
-                else_=PurchaseOrderItem.quantity,
-            )
-            unlinked_rows = db.session.query(
-                PurchaseOrderItem.material_id,
-                func.coalesce(func.sum(effective_unlinked_ordered), 0),
-                func.coalesce(func.sum(receipts.c.received_quantity), 0),
-            ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
-                receipts, receipts.c.item_id == PurchaseOrderItem.id,
-            ).filter(
-                db.or_(*or_clauses),
-                PurchaseOrderItem.purchase_request_item_id.is_(None),
-                PurchaseOrderItem.material_id.in_(
-                    [item.material_id for item in valid_items if item.material_id]
-                ),
-            ).group_by(PurchaseOrderItem.material_id).all()
-
-            unlinked_by_material = {}
-            for material_id, qty, received_qty in unlinked_rows:
-                unlinked_by_material[material_id] = {
-                    'ordered': round(qty or 0, 4),
-                    'received': round(received_qty or 0, 4),
-                }
-
-            # 按行序先到先得：同一物料的多行申请按 id 升序依次取用兜底额度。
-            for material_id in list(unlinked_by_material.keys()):
-                bucket = unlinked_by_material[material_id]
-                remaining_ordered = bucket['ordered']
-                remaining_received = bucket['received']
-                same_material_items = sorted(
-                    (it for it in valid_items if it.material_id == material_id and it.id),
-                    key=lambda it: it.id,
-                )
-                for item in same_material_items:
-                    if remaining_ordered <= STOCK_COMPARE_EPSILON:
-                        break
-                    if item.id not in ordered_by_item:
-                        continue
-                    take = min(remaining_ordered, max(
-                        round(item.quantity or 0, 4) - ordered_by_item[item.id], 0))
-                    if take <= STOCK_COMPARE_EPSILON:
-                        continue
-                    ordered_by_item[item.id] = round(ordered_by_item[item.id] + take, 4)
-                    remaining_ordered = round(remaining_ordered - take, 4)
-                    # 已入库量按同比例（不超过已计下推量）回填，保证
-                    # remaining_to_receive = ordered - received 不出现负数。
-                    take_received = min(remaining_received, take)
-                    if take_received > STOCK_COMPARE_EPSILON:
-                        received_by_item[item.id] = round(received_by_item.get(item.id, 0) + take_received, 4)
-                        remaining_received = round(remaining_received - take_received, 4)
-
-    execution = {}
-    for item in valid_items:
-        request_qty = round(item.quantity or 0, 4)
-        ordered_qty = round(ordered_by_item.get(item.id, 0), 4)
-        received_qty = round(received_by_item.get(item.id, 0), 4)
-        remaining_to_order = round(max(request_qty - ordered_qty, 0), 4)
-        remaining_to_receive = round(max(ordered_qty - received_qty, 0), 4)
-        if received_qty + STOCK_COMPARE_EPSILON >= request_qty and request_qty > 0:
-            status = 'completed'
-        elif ordered_qty > 0 or received_qty > 0:
-            status = 'partial'
-        else:
-            status = 'pending'
-        execution[item.id] = {
-            'request_quantity': request_qty,
-            'ordered_quantity': ordered_qty,
-            'received_quantity': received_qty,
-            'remaining_to_order': remaining_to_order,
-            'remaining_to_receive': remaining_to_receive,
-            'status': status,
-        }
-    return execution
+from services.purchase_execution import build_purchase_request_execution
 
 def build_purchase_order_execution(order):
     items = list(order.items or [])
@@ -5220,43 +5045,10 @@ def _purchase_in_transit_line_expr():
     return case((quantity <= received, 0), else_=quantity - received)
 
 
-def _purchase_pending_draft_receipts_subquery(order_ids=None):
-    """按采购订单明细统计待完成入库草稿占用数量，避免将草稿占用误算为已完成实收。"""
-    q = select(
-        InOrderItem.source_purchase_order_item_id.label('item_id'),
-        func.coalesce(func.sum(InOrderItem.quantity), 0).label('draft_quantity'),
-    ).join(InOrder, InOrderItem.in_order_id == InOrder.id).where(
-        InOrder.status == 'pending',
-        InOrderItem.source_purchase_order_item_id.isnot(None),
-    )
-    if order_ids is not None:
-        q = q.join(
-            PurchaseOrderItem,
-            InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
-        ).where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
-    return q.group_by(InOrderItem.source_purchase_order_item_id).subquery()
+from services.purchase_execution import _purchase_pending_draft_receipts_subquery
 
 
-def _purchase_pending_receipt_line_expr(completed_col, draft_col, returned_col=None):
-    """行级采购待收表达式：有效采购订单尚未完成实收的数量（AUD-009a）。
-
-    - 存在关联待完成入库草稿时，扣除草稿占用，只按已完成实收扣减订购量；
-    - 存在已完成采购退货冲减（returned > 0）时，直接以扣除退货后的真实净实收 completed 为准，
-      防止未同步扣减的 PurchaseOrderItem.received_quantity 把退货后的在途量顶回 0；
-    - 无退货且无关联入库单的历史直写数据（draft=0 且 completed=0）兼容沿用 received_quantity。
-    """
-    quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
-    reserved = func.coalesce(PurchaseOrderItem.received_quantity, 0)
-    completed = func.coalesce(completed_col, 0)
-    draft = func.coalesce(draft_col, 0)
-    returned = func.coalesce(returned_col, 0) if returned_col is not None else 0
-    net_without_draft = case((reserved > draft, reserved - draft), else_=0)
-    effective_received = case(
-        (returned > STOCK_COMPARE_EPSILON, completed),
-        (completed >= net_without_draft, completed),
-        else_=net_without_draft,
-    )
-    return case((quantity <= effective_received, 0), else_=quantity - effective_received)
+from services.purchase_execution import _purchase_pending_receipt_line_expr
 
 
 def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial'),
@@ -6010,25 +5802,7 @@ def _material_normal_stock_filter():
     )
 
 
-def _material_alert_status_values(material, stock=None):
-    """返回 (stock, min_stock, safety_stock, alert_status)。
-
-    AI-CI-GREEN-005-F04：`stock` 可由调用方显式传入（用于**仓库级**数量判定，
-    见 A11：`get_warehouse_stock_quantities()`）。不传时回退物料主档的全局
-    `material.stock`，供 AI 报告/基础资料等全局视角使用。
-
-    alert_status：disabled / low / danger / normal（见上方两级口径说明）。
-    """
-    if not inventory_alert_enabled():
-        return material.stock or 0, 0, 0, 'disabled'
-    min_stock = material.min_stock or 0
-    safety_stock = max(material.reorder_point or 0, min_stock)
-    if stock is None:
-        # 调用方没有仓库上下文（AI 报表/基础资料等全局视角）时才回退总账；凡有仓库
-        # 上下文者一律显式传 stock=get_warehouse_stock_quantities(...).get(id, 0)。
-        stock = material.stock or 0  # stock-truth:reason=全局视角回退总账，非业务校验
-    alert_status = _alert_status_for(stock, min_stock, material.reorder_point)
-    return stock, min_stock, safety_stock, alert_status
+from services.stock_primitives import _material_alert_status_values
 
 def _alert_filter_warehouse(raw_id):
     if raw_id is None or str(raw_id).strip() in ('', '0'):
@@ -24472,31 +24246,14 @@ def _wechat_share_send_image(config, image_path):
 # 机制：POST https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=XXX，
 # image 类型直接传 base64+md5（≤2MB）即原生图，markdown 类型发文本；国内 endpoint 直连。
 # 相比本机助手：摆脱"微信窗口必须常开+不能切窗口"的结构性限制；图片内联直发不过第三方图床。
-_WECOM_WEBHOOK_HOST = 'qyapi.weixin.qq.com'
-_WECOM_WEBHOOK_PATH = '/cgi-bin/webhook/send'
+from core.wecom import _WECOM_WEBHOOK_HOST, _WECOM_WEBHOOK_PATH
 _WECOM_IMAGE_MAX_BYTES = 2 * 1024 * 1024  # 企业微信 image 单张 ≤ 2MB
 
 
-def _wechat_share_wecom_webhook():
-    """读取已配置的企业微信机器人 webhook（存 system_setting，免迁移）。空串=未配置。"""
-    return str(get_system_setting('wechat_share_wecom_webhook', '') or '').strip()
+from core.wecom import _wechat_share_wecom_webhook
 
 
-def _wechat_share_wecom_webhook_allowed(webhook_url):
-    """webhook 仅允许企业微信官方 send 端点（https + qyapi 主机 + 固定路径）。
-
-    webhook 含密钥 key，若允许配置成任意外网地址，key 会随请求泄露给第三方，
-    第三方即可借此向群内任意发消息/图片。对标 _wechat_share_helper_url_allowed。
-    """
-    try:
-        parsed = urlparse(str(webhook_url or '').strip())
-    except Exception:
-        return False
-    if parsed.scheme != 'https':
-        return False
-    if (parsed.hostname or '').lower() != _WECOM_WEBHOOK_HOST:
-        return False
-    return parsed.path.rstrip('/') == _WECOM_WEBHOOK_PATH
+from core.wecom import _wechat_share_wecom_webhook_allowed
 
 
 def _wechat_share_wecom_image_bytes(image_path):
@@ -28741,51 +28498,13 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'export': (request.args.get('export') or '').strip().lower(),
     }
 
-def _keyword_tokens(keyword):
-    return [token for token in str(keyword or '').split() if token]
+from services.report_filters import _keyword_tokens
 
-def _material_filter_clause(keyword):
-    clauses = []
-    for token in _keyword_tokens(keyword):
-        clauses.append(db.or_(
-            Material.code.icontains(token, autoescape=True),
-            Material.name.icontains(token, autoescape=True),
-            Material.spec.icontains(token, autoescape=True),
-        ))
-    return db.and_(*clauses) if clauses else None
+from services.report_filters import _material_filter_clause
 
-def _document_warehouse_scope(model, filters):
-    """单据表仓库过滤的唯一入口（R6 收口，2026-09-25）。
+from services.report_filters import _document_warehouse_scope
 
-    此前报表链路有 7 处手写 `match_any = [X.warehouse == filters['warehouse']]`
-    重复片段，是「仓库」根因（台账 198 次，第一大来源）反复复发的温床：
-    修一处漏一处。现统一委托 services.warehouse_scope.document_warehouse_filter。
-
-    返回 SQLAlchemy 条件；无条件时返回 None，调用方须跳过过滤
-    （不得改成 filter(True) 之类的等价写法，以免语义漂移）。
-    """
-    from services.warehouse_scope import document_warehouse_filter
-    if filters.get('warehouse_id'):
-        warehouse = db.session.execute(
-            select(Warehouse.id, Warehouse.name, Warehouse.code)
-            .where(Warehouse.id == filters['warehouse_id'])).one_or_none()
-        if warehouse is None:
-            return db.false()
-        aliases = warehouse_aliases(warehouse)
-        if set(aliases) != {v.strip() for v in (warehouse.name, warehouse.code) if v and v.strip()}:
-            raise ReportFilterError('仓库名称与其他仓库编码重名，历史单据归属待核，请先核对仓库档案')
-        return model.warehouse.in_(aliases)
-    return document_warehouse_filter(
-        model, filters.get('warehouse'), filters.get('warehouse_code'))
-
-def _supplier_filter_clause(keyword):
-    clauses = []
-    for token in _keyword_tokens(keyword):
-        clauses.append(db.or_(
-            Supplier.code.icontains(token, autoescape=True),
-            Supplier.name.icontains(token, autoescape=True),
-        ))
-    return db.and_(*clauses) if clauses else None
+from services.report_filters import _supplier_filter_clause
 
 
 def _apply_order_partner_text_filter(query, order_model, keyword=''):
@@ -30536,230 +30255,9 @@ def _collect_ledger_rows(filters):
             row.pop('amount', None)  # 只移除行金额，台账 summary.amount 表示期末结存数量。
     return rows
 
-def _purchase_order_item_query(filters):
-    """采购执行明细带全部筛选条件的 query（不含排序/分页）。
+from services.purchase_execution import _purchase_order_item_query
 
-    BUG-2026-09-07-011：Supplier/Unit/PurchaseRequest 统一 outerjoin（排序映射用；
-    supplier 关键词筛选原为 INNER JOIN，outerjoin+filter 语义等价）；
-    排序移交给调用方（内存路径默认排序 / SQL 分页路径排序映射）。
-    """
-    query = PurchaseOrderItem.query.join(PurchaseOrder).join(Material, PurchaseOrderItem.material_id == Material.id)\
-        .outerjoin(Supplier, PurchaseOrder.supplier_id == Supplier.id)\
-        .outerjoin(Unit, Material.unit_id == Unit.id)\
-        .outerjoin(PurchaseRequest, PurchaseOrder.purchase_request_id == PurchaseRequest.id)
-    if filters.get('start_date'):
-        query = query.filter(PurchaseOrder.date >= filters['start_date'])
-    if filters.get('end_date'):
-        query = query.filter(PurchaseOrder.date <= filters['end_date'])
-    if filters.get('supplier_id'):
-        query = query.filter(PurchaseOrder.supplier_id == filters['supplier_id'])
-    supplier_clause = _supplier_filter_clause(filters.get('supplier'))
-    if supplier_clause is not None:
-        # BUG-2026-09-07-011：Supplier 已在查询构造时统一 outerjoin，此处只过滤
-        query = query.filter(supplier_clause)
-    if filters.get('status'):
-        query = query.filter(PurchaseOrder.status == filters['status'])
-    material_clause = _material_filter_clause(filters.get('material_code'))
-    if material_clause is not None:
-        query = query.filter(material_clause)
-    # 采购订单本身不记录仓库；以来源采购入库明细或入库单主表关联的
-    # 入库单仓库作为报表归属口径。未发生入库的采购订单尚无可确认的
-    # 仓库归属，因此不纳入。
-    #
-    # BUG-2026-09-22-014：入库单 warehouse 字段存在「仓库名 / 仓库编码」
-    # 两种历史写法——Web 端 in_order_add.html 下拉 value 取 warehouse.name，
-    # 移动端 native_api 取 payload.warehouse_code（如 WH-TEST）。此前这里
-    # 只用仓库名单边等值匹配，导致移动端录入的采购入库单全部落在过滤条件
-    # 之外，采购执行/供应商汇总/物料汇总/价格分析四张报表恒为「当前条件下
-    # 没有数据」。与仓库内其余报表一致改为 名称 OR 编码 双匹配（R6 同根因
-    # 收敛；同型修复见 BUG-2026-08-17-002 / BUG-2026-08-18-004）。
-    if filters.get('purchase_scope') in ('expected', 'unknown'):
-        # 按计划到仓选来源行；实收跨仓合并一次，避免在另一仓收货后仍催整单。
-        query = query.filter(PurchaseOrder.status.notin_(('draft', 'closed', 'completed', 'cancelled')))
-        if filters.get('purchase_scope') == 'unknown':
-            return query.filter(PurchaseOrderItem.confirmed_warehouse_id.is_(None)) if filters.get('all_warehouses') else query.filter(db.false())
-        if not filters.get('all_warehouses'):
-            return query.filter(PurchaseOrderItem.confirmed_warehouse_id == filters.get('warehouse_id'))
-        return query.filter(PurchaseOrderItem.confirmed_warehouse_id.isnot(None))
-    if filters.get('warehouse') and not filters.get('all_warehouses'):
-        match_clause = _document_warehouse_scope(InOrder, filters)
-        query = query.outerjoin(
-            InOrderItem,
-            InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
-        ).outerjoin(
-            InOrder,
-            db.or_(
-                InOrderItem.in_order_id == InOrder.id,
-                InOrder.source_purchase_order_id == PurchaseOrder.id,
-            ),
-        ).filter(match_clause).distinct()
-    return query
-
-def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_returns=False):
-    """Completed inbound facts, including old header-only links, without per-row queries.
-
-    Explicit source-line links win. Legacy rows without a source line are assigned
-    once in receipt-ID/order-line-ID order within the same order and material.
-    The last order line retains historical over-receipts instead of hiding them.
-    Allocation precedes warehouse filtering so splitting warehouses never duplicates
-    a legacy receipt. When deduct_returns=True (purchase reports), completed
-    「采购退货出库」 quantities are deducted from net receipts and exposed as
-    returned_quantity. This only reads facts; it never repairs or rewrites documents.
-    """
-    if order_ids is None and filters is not None:
-        allowed = _purchase_order_item_query(filters).with_entities(
-            PurchaseOrderItem.purchase_order_id.label('order_id')).distinct().subquery()
-        order_ids = select(allowed.c.order_id)
-    if deduct_returns:
-        disposition = getattr(OutOrder, 'purchase_return_disposition', literal(None))
-        return_query = select(
-            OutOrderItem.source_in_order_item_id.label('in_item_id'),
-            func.sum(OutOrderItem.quantity).label('returned_quantity'),
-            func.sum(case((disposition == 'terminate', OutOrderItem.quantity), else_=0)).label('terminated_quantity'),
-            func.sum(case((disposition == 'replace', OutOrderItem.quantity), else_=0)).label('replacement_quantity'),
-        ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).where(
-            OutOrder.business_type == '采购退货出库',
-            OutOrder.status == 'completed',
-            OutOrderItem.source_in_order_item_id.isnot(None),
-        )
-        if filters and filters.get('end_date'):
-            return_query = return_query.where(OutOrder.date <= filters['end_date'])
-        returned_by_in_item = return_query.group_by(OutOrderItem.source_in_order_item_id).cte()
-        ret_col = func.coalesce(returned_by_in_item.c.returned_quantity, 0)
-        net_in_qty = case(
-            (InOrderItem.quantity - ret_col > 0, InOrderItem.quantity - ret_col),
-            else_=0,
-        )
-        linked_query = select(
-            InOrderItem.source_purchase_order_item_id.label('item_id'),
-            InOrder.warehouse.label('warehouse'),
-            func.sum(net_in_qty).label('received_quantity'),
-            func.sum(ret_col).label('returned_quantity'),
-            func.sum(func.coalesce(returned_by_in_item.c.terminated_quantity, 0)).label('terminated_quantity'),
-            func.sum(func.coalesce(returned_by_in_item.c.replacement_quantity, 0)).label('replacement_quantity'),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).join(
-            PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
-        ).outerjoin(
-            returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
-        ).where(
-            InOrder.status == 'completed',
-            InOrderItem.source_purchase_order_item_id.isnot(None),
-        )
-    else:
-        returned_by_in_item = None
-        linked_query = select(
-            InOrderItem.source_purchase_order_item_id.label('item_id'),
-            InOrder.warehouse.label('warehouse'),
-            func.sum(InOrderItem.quantity).label('received_quantity'),
-            literal(0.0).label('returned_quantity'),
-            literal(0.0).label('terminated_quantity'),
-            literal(0.0).label('replacement_quantity'),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).join(
-            PurchaseOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
-        ).where(
-            InOrder.status == 'completed',
-            InOrderItem.source_purchase_order_item_id.isnot(None),
-        )
-    if order_ids is not None:
-        linked_query = linked_query.where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
-    linked = linked_query.group_by(InOrderItem.source_purchase_order_item_id, InOrder.warehouse).cte()
-    direct = select(linked.c.item_id, func.sum(linked.c.received_quantity).label('quantity')).group_by(linked.c.item_id).cte()
-    available = func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(direct.c.quantity, 0)
-    capacity_query = select(
-        PurchaseOrderItem.id.label('item_id'), PurchaseOrderItem.purchase_order_id.label('order_id'),
-        PurchaseOrderItem.material_id.label('material_id'),
-        case((available > 0, available), else_=0).label('capacity'),
-    ).outerjoin(direct, direct.c.item_id == PurchaseOrderItem.id)
-    if order_ids is not None:
-        capacity_query = capacity_query.where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
-    capacity = capacity_query.cte()
-    partition = [capacity.c.order_id, capacity.c.material_id]
-    ranges = select(
-        capacity.c.item_id, capacity.c.order_id, capacity.c.material_id,
-        func.coalesce(func.sum(capacity.c.capacity).over(
-            partition_by=partition, order_by=capacity.c.item_id, rows=(None, -1)), 0).label('start_qty'),
-        func.sum(capacity.c.capacity).over(
-            partition_by=partition, order_by=capacity.c.item_id, rows=(None, 0)).label('end_qty'),
-        func.row_number().over(partition_by=partition, order_by=capacity.c.item_id.desc()).label('reverse_row'),
-    ).cte()
-    if deduct_returns:
-        legacy_ret = func.coalesce(returned_by_in_item.c.returned_quantity, 0)
-        legacy_net = case(
-            (InOrderItem.quantity - legacy_ret > 0, InOrderItem.quantity - legacy_ret),
-            else_=0,
-        )
-        legacy_query = select(
-            InOrderItem.id.label('receipt_id'), InOrder.source_purchase_order_id.label('order_id'),
-            InOrderItem.material_id.label('material_id'), InOrder.warehouse.label('warehouse'),
-            legacy_net.label('quantity'),
-            legacy_ret.label('returned_quantity'),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
-            returned_by_in_item, returned_by_in_item.c.in_item_id == InOrderItem.id,
-        ).where(
-            InOrder.status == 'completed', InOrder.source_purchase_order_id.isnot(None),
-            InOrderItem.source_purchase_order_item_id.is_(None),
-            db.or_(legacy_net > 0, legacy_ret > 0),
-        )
-    else:
-        legacy_query = select(
-            InOrderItem.id.label('receipt_id'), InOrder.source_purchase_order_id.label('order_id'),
-            InOrderItem.material_id.label('material_id'), InOrder.warehouse.label('warehouse'),
-            InOrderItem.quantity.label('quantity'),
-            literal(0.0).label('returned_quantity'),
-        ).join(InOrder, InOrderItem.in_order_id == InOrder.id).where(
-            InOrder.status == 'completed', InOrder.source_purchase_order_id.isnot(None),
-            InOrderItem.source_purchase_order_item_id.is_(None), InOrderItem.quantity > 0,
-        )
-    if order_ids is not None:
-        legacy_query = legacy_query.where(InOrder.source_purchase_order_id.in_(order_ids))
-    legacy = legacy_query.cte()
-    legacy_ranges = select(
-        *legacy.c,
-        func.sum(legacy.c.quantity).over(partition_by=[legacy.c.order_id, legacy.c.material_id],
-                                       order_by=legacy.c.receipt_id, rows=(None, 0)).label('end_qty'),
-    ).cte()
-    legacy_start = legacy_ranges.c.end_qty - legacy_ranges.c.quantity
-    lower = case((ranges.c.start_qty > legacy_start, ranges.c.start_qty), else_=legacy_start)
-    upper = case((ranges.c.reverse_row == 1, legacy_ranges.c.end_qty),
-                 (ranges.c.end_qty < legacy_ranges.c.end_qty, ranges.c.end_qty), else_=legacy_ranges.c.end_qty)
-    # AUD-020：历史单头关联采购退货按分配比例准确投影，不再硬编码 0.0
-    allocated_qty = case((upper > lower, upper - lower), else_=0.0)
-    allocated_ret = case(
-        (db.and_(legacy_ranges.c.quantity > 0, upper > lower),
-         allocated_qty * legacy_ranges.c.returned_quantity / legacy_ranges.c.quantity),
-        (db.and_(legacy_ranges.c.quantity <= 0, legacy_ranges.c.returned_quantity > 0, ranges.c.reverse_row == 1),
-         legacy_ranges.c.returned_quantity),
-        else_=0.0,
-    )
-    allocated = select(
-        ranges.c.item_id, legacy_ranges.c.warehouse,
-        func.sum(allocated_qty).label('received_quantity'),
-        func.sum(allocated_ret).label('returned_quantity'),
-        literal(0.0).label('terminated_quantity'),
-        literal(0.0).label('replacement_quantity'),
-    ).select_from(ranges.join(legacy_ranges, db.and_(
-        ranges.c.order_id == legacy_ranges.c.order_id, ranges.c.material_id == legacy_ranges.c.material_id,
-    ))).where(
-        db.or_(
-            upper > lower,
-            db.and_(legacy_ranges.c.quantity <= 0, legacy_ranges.c.returned_quantity > 0, ranges.c.reverse_row == 1),
-        )
-    ).group_by(ranges.c.item_id, legacy_ranges.c.warehouse)
-    receipts = union_all(
-        select(linked.c.item_id, linked.c.warehouse, linked.c.received_quantity, linked.c.returned_quantity,
-               linked.c.terminated_quantity, linked.c.replacement_quantity),
-        allocated,
-    ).subquery()
-    query = select(
-        receipts.c.item_id,
-        func.round(func.sum(receipts.c.received_quantity), 2).label('received_quantity'),
-        func.round(func.sum(receipts.c.returned_quantity), 2).label('returned_quantity'),
-        func.round(func.sum(receipts.c.terminated_quantity), 2).label('terminated_quantity'),
-        func.round(func.sum(receipts.c.replacement_quantity), 2).label('replacement_quantity'),
-    )
-    if filters is not None and not filters.get('all_warehouses') and filters.get('purchase_scope') not in ('expected', 'unknown'):
-        query = query.where(_document_warehouse_scope(receipts.c, filters))
-    return query.group_by(receipts.c.item_id).subquery()
+from services.purchase_execution import _purchase_completed_receipts_subquery
 
 
 def _purchase_commitment_posted():
@@ -37867,16 +37365,9 @@ def create_sqlite_online_backup(source_path, backup_path):
 def generate_sales_order_no():
     return generate_order_no('SO')
 
-def sales_status_label(status):
-    return {
-        'draft': '草稿',
-        'confirmed': '已确认',
-        'closed': '已完成',
-        'cancelled': '已取消',
-    }.get(status, status or '-')
+from services.sales_report_print import sales_status_label
 
-def sales_shipment_status_label(status):
-    return {'pending': '待发货', 'partial': '部分发货', 'shipped': '已发货', 'closed': '已结案'}.get(status, status or '-')
+from services.sales_report_print import sales_shipment_status_label
 
 def recalculate_sales_order(order, *, recalculate_amounts=True):
     """重新计算销售订单的金额、税额和发货状态。
@@ -38608,81 +38099,11 @@ def api_ai_sales_draft_check(id):
 
 
 
-def _require_report_warehouse():
-    """SALES-AUDIT-007：报表仓库必填门禁。
+from services.sales_report_print import _require_report_warehouse
 
-    依据 AGENTS.md「库存查询、出入库报表、库存台账的查询入口必须将仓库
-    作为必填条件，后端未收到仓库参数时返回空结果或 400」。
+from services.sales_report_print import _sales_report_orders
 
-    解析顺序：warehouse_id > warehouse 名称 > 默认仓库。
-    返回 (warehouse, error_msg)：
-    - 成功：(Warehouse 实例, None)
-    - 失败：(None, '请选择仓库')
-    """
-    warehouse_id = request.args.get('warehouse_id', type=int)
-    if warehouse_id:
-        wh = db.session.get(Warehouse, warehouse_id)
-        if wh:
-            return wh, None
-    warehouse_name = (request.args.get('warehouse') or '').strip()
-    if warehouse_name:
-        wh = resolve_active_sales_warehouse(warehouse_name)
-        if wh:
-            return wh, None
-    default_wh = get_default_warehouse()
-    if default_wh:
-        return default_wh, None
-    return None, '请选择仓库'
-
-def _sales_report_orders():
-    """Return the common filtered order set used by sales execution reports."""
-    # SALES-AUDIT-007：仓库必填，未提供且无默认仓库时返回空列表
-    required_wh, _ = _require_report_warehouse()
-    if not required_wh:
-        return []
-    query = SalesOrder.query.filter(SalesOrder.status.is_distinct_from('cancelled'))
-    # AUD-007：销售执行与价格分析默认排除草稿订单（显式 status=all 或 status=draft 才包含草稿；兼容历史 NULL 状态）
-    status_filter = (request.args.get('status') or '').strip().lower()
-    if status_filter == 'draft':
-        query = query.filter(SalesOrder.status == 'draft')
-    elif status_filter and status_filter != 'all':
-        query = query.filter(SalesOrder.status == status_filter)
-    elif status_filter != 'all':
-        query = query.filter(SalesOrder.status.is_distinct_from('draft'))
-    date_start = request.args.get('date_start') or ''
-    date_end = request.args.get('date_end') or ''
-    customer_id = request.args.get('customer_id', type=int)
-    material_code = (request.args.get('material_code') or '').strip()
-    if date_start:
-        parsed = parse_date_value(date_start)
-        if parsed:
-            query = query.filter(SalesOrder.date >= parsed)
-    if date_end:
-        parsed = parse_date_value(date_end)
-        if parsed:
-            query = query.filter(SalesOrder.date <= parsed)
-    if customer_id:
-        query = query.filter(SalesOrder.customer_id == customer_id)
-    query = query.filter(warehouse_id_or_legacy_text(SalesOrder, required_wh))
-    if material_code:
-        query = query.join(SalesOrderItem).join(Material).filter(
-            db.or_(Material.code.ilike(f'%{material_code}%'), Material.name.ilike(f'%{material_code}%'))
-        ).distinct()
-    return query.options(
-        joinedload(SalesOrder.customer),
-        selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
-    ).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
-
-def _sales_report_filters_context():
-    required_wh, _ = _require_report_warehouse()
-    return {
-        'date_start': request.args.get('date_start') or '',
-        'date_end': request.args.get('date_end') or '',
-        'customer_id': request.args.get('customer_id', type=int) or '',
-        'material_code': request.args.get('material_code') or '',
-        'warehouse_id': required_wh.id if required_wh else '',
-        'warehouse': required_wh.name if required_wh else '',
-    }
+from services.sales_report_print import _sales_report_filters_context
 
 
 from services.document_edit_guard import document_row_revision as _document_row_revision

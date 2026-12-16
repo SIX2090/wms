@@ -229,10 +229,10 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "_PURCHASE_ORDER_REPORT_TYPES" in filters_body and "all_warehouses" in filters_body
     assert "web_print" in filters_body
 
-    _, po_query_body = _get_func(APP_PY, "_purchase_order_item_query")
+    _, po_query_body = _get_func(APP_PY.parent / "services/purchase_execution.py", "_purchase_order_item_query")
     assert "not filters.get('all_warehouses')" in po_query_body
 
-    _, receipts_body = _get_func(APP_PY, "_purchase_completed_receipts_subquery")
+    _, receipts_body = _get_func(APP_PY.parent / "services/purchase_execution.py", "_purchase_completed_receipts_subquery")
     assert "deduct_returns=False" in receipts_body
     assert "'采购退货出库'" in receipts_body
     assert "source_in_order_item_id" in receipts_body

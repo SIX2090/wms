@@ -364,3 +364,54 @@ def test_real_ai_draft_check_preserves_zero_rate_without_document_writes(sales_c
     assert data['sales_order']['lines'][0]['tax_rate'] == expected
     with m.app.app_context():
         assert _financial_document_snapshot() == before
+
+
+def test_sales_status_label():
+    from services.sales_report_print import sales_status_label
+    assert m.sales_status_label is sales_status_label
+    assert [sales_status_label(x) for x in ('draft', 'confirmed', 'closed', 'cancelled', '', 'legacy')] == [
+        '草稿', '已确认', '已完成', '已取消', '-', 'legacy']
+
+
+def test_sales_shipment_status_label():
+    from services.sales_report_print import sales_shipment_status_label
+    assert m.sales_shipment_status_label is sales_shipment_status_label
+    assert [sales_shipment_status_label(x) for x in ('pending', 'partial', 'shipped', 'closed', None, 'legacy')] == [
+        '待发货', '部分发货', '已发货', '已结案', '-', 'legacy']
+
+
+def test_resolve_active_sales_warehouse(sales_case):
+    from services.stock_primitives import resolve_active_sales_warehouse
+    assert m.resolve_active_sales_warehouse is resolve_active_sales_warehouse
+    with m.app.test_request_context():
+        wh = m.db.session.get(m.Warehouse, sales_case['ids']['warehouse'])
+        assert resolve_active_sales_warehouse(' SA ') is wh
+        assert resolve_active_sales_warehouse(wh.name) is wh
+        assert resolve_active_sales_warehouse('SB', str(wh.id)) is wh
+        assert resolve_active_sales_warehouse('SA', 'broken') is None
+        wh.status = 'inactive'
+        m.db.session.flush()
+        assert resolve_active_sales_warehouse(warehouse_id=wh.id) is None
+        assert resolve_active_sales_warehouse('SA') is None
+
+
+def test_prefer_default_warehouse(sales_case):
+    from services.stock_primitives import prefer_default_warehouse
+    assert m.prefer_default_warehouse is prefer_default_warehouse
+    with m.app.test_request_context():
+        assert prefer_default_warehouse() is True
+        m.set_system_setting('prefer_default_warehouse', '0')
+        assert prefer_default_warehouse() is False
+
+
+def test_get_default_warehouse(sales_case):
+    from services.stock_primitives import get_default_warehouse
+    assert m.get_default_warehouse is get_default_warehouse
+    with m.app.test_request_context():
+        assert get_default_warehouse() is None
+        wh = m.db.session.get(m.Warehouse, sales_case['ids']['warehouse'])
+        wh.is_default = True
+        m.db.session.flush()
+        assert get_default_warehouse() is wh
+        m.set_system_setting('prefer_default_warehouse', '0')
+        assert get_default_warehouse() is None

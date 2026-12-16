@@ -29,6 +29,7 @@ _IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TE
 def test_aud009a_purchase_pending_receipt_and_short_delivery_contracts_ast():
     """Part A（离线契约）：验证采购待收子查询、短交业务依据函数及补货页文案。"""
     src = APP_PY.read_text(encoding='utf-8')
+    src += '\n' + (APP_DIR / 'services/purchase_execution.py').read_text(encoding='utf-8')
     tree = ast.parse(src)
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     for name in (

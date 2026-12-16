@@ -1,4 +1,12 @@
 """Dated purchasing supply for production material requirements."""
+from db import db
+from models import Material, PurchaseOrder, PurchaseOrderItem, Warehouse, WorkOrder, WorkOrderMaterial
+from services.purchase_execution import (
+    _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
+    _purchase_pending_receipt_line_expr,
+)
+from services.stock_primitives import get_warehouse_stock_quantities
+from sqlalchemy import select
 from collections import defaultdict
 from datetime import date
 
@@ -35,8 +43,6 @@ def allocate_purchase_supply(demands, stock_map, commitments, *, today):
 # no-test:reason=test_work_order_purchase_followup 直接核对到货承诺及跨仓隔离
 def purchase_followup_supply(material_ids, warehouse):
     """Read confirmed and unconfirmed supply while preserving warehouse boundaries."""
-    from app import PurchaseOrder, PurchaseOrderItem, _purchase_completed_receipts_subquery
-    from app import _purchase_pending_draft_receipts_subquery, _purchase_pending_receipt_line_expr, db, select
     from services.purchase_fulfillment import purchase_receipt_totals_in_warehouse, remaining_confirmed_receipt
 
     order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
@@ -51,7 +57,6 @@ def purchase_followup_supply(material_ids, warehouse):
     ).filter(PurchaseOrder.id.in_(order_ids), PurchaseOrderItem.material_id.in_(material_ids)).all()
     targets = [warehouse] if warehouse is not None else []
     if warehouse is None:
-        from app import Warehouse
         warehouse_ids = {item.confirmed_warehouse_id for item, *_ in rows if item.confirmed_warehouse_id}
         if warehouse_ids:
             targets = Warehouse.query.filter(Warehouse.id.in_(warehouse_ids), Warehouse.status == 'active').all()
@@ -81,7 +86,6 @@ def purchase_followup_supply(material_ids, warehouse):
 def work_order_purchase_followup(warehouse):
     """Build live material commitments for open work orders issuing from this warehouse."""
     from sqlalchemy.orm import joinedload, selectinload
-    from app import Material, WorkOrder, WorkOrderMaterial, get_warehouse_stock_quantities
     from services.inventory_replenishment import get_material_in_transit_quantities
 
     orders = WorkOrder.query.options(

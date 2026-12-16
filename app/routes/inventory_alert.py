@@ -398,7 +398,7 @@ def register_inventory_alert_routes(app):
     @login_required
     @web_document_idempotent
     def create_purchase_request_from_alert_route():
-        from app import inventory_alert_enabled, log_operation
+        from app import generate_order_no, inventory_alert_enabled, log_operation
 
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
@@ -420,6 +420,7 @@ def register_inventory_alert_routes(app):
         warehouse_name = (body.warehouse_name or '').strip()
         try:
             order = create_purchase_request_from_alert(
+                generate_order_no=generate_order_no, log_operation=log_operation,
                 items_payload=items,
                 operator_id=current_user.id,
                 applicant=applicant,

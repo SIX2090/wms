@@ -51,14 +51,15 @@ class ProductionPages(unittest.TestCase):
         self.assertRegex(routes, r'PurchaseRequestItem\([^)]*quantity=qty,')
 
     def test_purchase_execution_preserves_fractional_remainder(self):
+        purchase = (TEMPLATES.parent / 'services/purchase_execution.py').read_text(encoding='utf-8')
         app = (TEMPLATES.parent / 'app.py').read_text(encoding='utf-8')
         utils = (TEMPLATES.parent / 'utils.py').read_text(encoding='utf-8')
         env = dict(math=math, Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP,
                    InvalidOperation=InvalidOperation, STOCK_COMPARE_EPSILON=1e-6)
         for source, name in [(utils, 'format_quantity'), (utils, 'round_to_2_decimals'),
-                             (app, 'build_purchase_request_execution'), (app, 'build_purchase_order_execution')]:
+                             (purchase, 'build_purchase_request_execution'), (app, 'build_purchase_order_execution')]:
             start = source.index('def ' + name + '(')
-            exec(source[start:source.index('\ndef ', start)], env)
+            exec(source[start:].split('\ndef ', 1)[0], env)
         for qty in (1.235, 12.345, 1234.567, 0.0001):
             line = SimpleNamespace(id=None, quantity=qty, received_quantity=0)
             req = env['build_purchase_request_execution']([line])[None]

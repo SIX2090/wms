@@ -264,6 +264,7 @@ def test_create_purchase_request_from_alert():
         from flask_login import login_user
         login_user(db.session.get(User, fx['users']['purchase']))
         order = repl_svc.create_purchase_request_from_alert(
+                generate_order_no=app_module.generate_order_no, log_operation=app_module.log_operation,
             items_payload=[{'material_id': fx['m_low'], 'quantity': 30, 'remark': '紧急补货'}],
             operator_id=fx['users']['purchase'],
             applicant='采购员',
@@ -286,12 +287,14 @@ def test_create_purchase_request_from_alert():
         # 停用物料必须被拒
         with pytest.raises(ValueError, match='停用'):
             repl_svc.create_purchase_request_from_alert(
+                generate_order_no=app_module.generate_order_no, log_operation=app_module.log_operation,
                 items_payload=[{'material_id': fx['m_inactive'], 'quantity': 5}],
                 operator_id=fx['users']['purchase'],
             )
         # 数量 <= 0 必须被拒
         with pytest.raises(ValueError, match='大于 0'):
             repl_svc.create_purchase_request_from_alert(
+                generate_order_no=app_module.generate_order_no, log_operation=app_module.log_operation,
                 items_payload=[{'material_id': fx['m_low'], 'quantity': 0}],
                 operator_id=fx['users']['purchase'],
             )

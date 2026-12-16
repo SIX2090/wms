@@ -31,6 +31,8 @@ def deny(*_args, **_kwargs):
 
 def load_nodes(path, names, namespace):
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
+    if path == ROOT / 'app/app.py' and '_wechat_share_wecom_webhook_allowed' in names:
+        tree.body.extend(ast.parse((ROOT / 'app/core/wecom.py').read_text(encoding='utf-8')).body)
     nodes = [node for node in tree.body
              if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     for node in nodes:

@@ -1,6 +1,12 @@
 """Shared sales-report page collectors and read-only template outputs."""
 from __future__ import annotations
 
+from core.settings import price_dimension_enabled
+from models import (
+    Customer, Employee, ExcelPrintTemplate, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
+    SalesOrder, SalesOrderItem, StockTransaction, Warehouse,
+)
+from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 from services.sales_report_analytics import sales_quantity
 from utils import round_money_product
 import io
@@ -13,6 +19,9 @@ from types import SimpleNamespace
 from flask import current_app, flash, jsonify, redirect, request, url_for
 
 from services.warehouse_identity import warehouse_id_or_legacy_text
+from services.stock_primitives import get_default_warehouse, resolve_active_sales_warehouse
+from sqlalchemy.orm import joinedload, selectinload
+from utils import parse_date_value
 from db import db
 
 
@@ -139,7 +148,6 @@ def _reconciliation_completed_items_by_order(orders):
     - Every OutOrderItem.id is counted at most once per order.
     """
     from sqlalchemy.orm import selectinload
-    from app import OutOrder, OutOrderItem, SalesOrderItem
     order_ids = [order.id for order in orders if order and order.id]
     items_by_order = {oid: [] for oid in order_ids}
     outbounds_by_order = {oid: {} for oid in order_ids}
@@ -215,10 +223,6 @@ def _reconciliation_warehouse_issue(order, selected, aliases, completed_outbound
 def sales_reconciliation_context():
     from sqlalchemy import func
     from sqlalchemy.orm import selectinload
-    from app import (
-        Customer, SalesOrder, SalesOrderItem, StockTransaction, Warehouse,
-        _require_report_warehouse, STOCK_COMPARE_EPSILON, round_to_2_decimals,
-    )
     warehouse_id = request.args.get('warehouse_id', type=int)
     customer_id = request.args.get('customer_id', type=int)
     selected_warehouse, _wh_err = _require_report_warehouse()
@@ -410,11 +414,6 @@ def sales_summary_context():
     from datetime import date, datetime
     from types import SimpleNamespace
     from sqlalchemy.orm import joinedload, selectinload
-    from app import (
-        Customer, Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-        SalesOrder, SalesOrderItem, Warehouse, _require_report_warehouse,
-        price_dimension_enabled, round_to_2_decimals, sales_status_label,
-    )
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
     drill_customer_id = request.args.get('customer_id', type=int)
@@ -767,10 +766,6 @@ def sales_outflow_context():
     from decimal import Decimal, ROUND_HALF_UP
     import re
     from sqlalchemy.orm import joinedload, selectinload
-    from app import (
-        InOrder, InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
-        Warehouse, _require_report_warehouse, round_to_2_decimals, sales_status_label,
-    )
     from services.sales_report_analytics import sales_outflow_tax_amounts
     date_start = request.args.get('date_start') or date.today().replace(day=1).isoformat()
     date_end = request.args.get('date_end') or date.today().isoformat()
@@ -955,7 +950,6 @@ def sales_trend_context():
     from datetime import date
     from decimal import Decimal, ROUND_HALF_UP
     from sqlalchemy.orm import selectinload
-    from app import InOrder, SalesOrder, Warehouse, _require_report_warehouse
     from services.sales_report_analytics import add_sales_trend_return, compute_sales_trend_growth, sales_trend_month
     months_back = request.args.get('months', 12, type=int)
     months_back = max(1, min(months_back, 60))
@@ -1069,11 +1063,6 @@ def sales_trend_context():
 def sales_execution_context():
     from services.document_contracts import document_terms
     from sqlalchemy.orm import selectinload
-    from app import (
-        Customer, InOrder, InOrderItem, SalesOrder, Warehouse, db,
-        _sales_report_filters_context, _sales_report_orders,
-        round_to_2_decimals, sales_status_label,
-    )
     from services.sales_report_analytics import (
         compute_sales_execution_metrics, filter_sales_items_by_material_keyword,
     )
@@ -1188,7 +1177,6 @@ def sales_execution_context():
 
 def _sales_execution_payload(filters, rows, *, line_view):
     """Reuse filtered execution rows across the screen, Excel and print."""
-    from app import Customer, Warehouse, sales_status_label
 
     totals = _execution_amounts_by_currency(rows)
     single = totals[0] if len(totals) == 1 and all(row['currency'] for row in rows) else {}
@@ -1216,12 +1204,7 @@ def _execution_amounts_by_currency(rows):
             for currency, totals in sorted(groups.items())]
 
 
-
 def sales_price_context():
-    from app import (
-        Customer, SalesOrder, Warehouse, _sales_report_filters_context,
-        _sales_report_orders, price_dimension_enabled,
-    )
     from services.sales_report_analytics import (
         compute_sales_price_analysis_rows, filter_sales_items_by_material_keyword,
     )
@@ -1277,8 +1260,6 @@ SALES_CONTEXT_BUILDERS = {
 
 def collect_sales_report_print(report_kind):
     """Select a page grain explicitly, collecting every row independently of pagination."""
-    from app import (_require_report_warehouse, price_dimension_enabled,
-                     sales_status_label, sales_shipment_status_label)
     from doc_print_excel import SALES_REPORT_PRINT_SPECS
     if report_kind not in SALES_CONTEXT_BUILDERS:
         raise ValueError('不支持的销售报表')
@@ -1400,7 +1381,6 @@ def collect_sales_report_print(report_kind):
 
 def resolve_sales_report_print_template(target_code):
     """Resolve only this report's selected template, keeping stale defaults harmless."""
-    from app import ExcelPrintTemplate
     from print_fill import template_file_abspath
     query = ExcelPrintTemplate.query.filter_by(target_type='report',
         target_code=target_code, template_type='excel')
@@ -1485,3 +1465,95 @@ def render_sales_report_excel(title, columns, rows, template_path=None, print_sc
         return output
     finally:
         workbook.close()
+
+
+def sales_status_label(status):
+    return {
+        'draft': '草稿',
+        'confirmed': '已确认',
+        'closed': '已完成',
+        'cancelled': '已取消',
+    }.get(status, status or '-')
+
+
+def sales_shipment_status_label(status):
+    return {'pending': '待发货', 'partial': '部分发货', 'shipped': '已发货', 'closed': '已结案'}.get(status, status or '-')
+
+
+def _require_report_warehouse():
+    """SALES-AUDIT-007：报表仓库必填门禁。
+
+    依据 AGENTS.md「库存查询、出入库报表、库存台账的查询入口必须将仓库
+    作为必填条件，后端未收到仓库参数时返回空结果或 400」。
+
+    解析顺序：warehouse_id > warehouse 名称 > 默认仓库。
+    返回 (warehouse, error_msg)：
+    - 成功：(Warehouse 实例, None)
+    - 失败：(None, '请选择仓库')
+    """
+    warehouse_id = request.args.get('warehouse_id', type=int)
+    if warehouse_id:
+        wh = db.session.get(Warehouse, warehouse_id)
+        if wh:
+            return wh, None
+    warehouse_name = (request.args.get('warehouse') or '').strip()
+    if warehouse_name:
+        wh = resolve_active_sales_warehouse(warehouse_name)
+        if wh:
+            return wh, None
+    default_wh = get_default_warehouse()
+    if default_wh:
+        return default_wh, None
+    return None, '请选择仓库'
+
+
+def _sales_report_orders():
+    """Return the common filtered order set used by sales execution reports."""
+    # SALES-AUDIT-007：仓库必填，未提供且无默认仓库时返回空列表
+    required_wh, _ = _require_report_warehouse()
+    if not required_wh:
+        return []
+    query = SalesOrder.query.filter(SalesOrder.status.is_distinct_from('cancelled'))
+    # AUD-007：销售执行与价格分析默认排除草稿订单（显式 status=all 或 status=draft 才包含草稿；兼容历史 NULL 状态）
+    status_filter = (request.args.get('status') or '').strip().lower()
+    if status_filter == 'draft':
+        query = query.filter(SalesOrder.status == 'draft')
+    elif status_filter and status_filter != 'all':
+        query = query.filter(SalesOrder.status == status_filter)
+    elif status_filter != 'all':
+        query = query.filter(SalesOrder.status.is_distinct_from('draft'))
+    date_start = request.args.get('date_start') or ''
+    date_end = request.args.get('date_end') or ''
+    customer_id = request.args.get('customer_id', type=int)
+    material_code = (request.args.get('material_code') or '').strip()
+    if date_start:
+        parsed = parse_date_value(date_start)
+        if parsed:
+            query = query.filter(SalesOrder.date >= parsed)
+    if date_end:
+        parsed = parse_date_value(date_end)
+        if parsed:
+            query = query.filter(SalesOrder.date <= parsed)
+    if customer_id:
+        query = query.filter(SalesOrder.customer_id == customer_id)
+    query = query.filter(warehouse_id_or_legacy_text(SalesOrder, required_wh))
+    if material_code:
+        query = query.join(SalesOrderItem).join(Material).filter(
+            db.or_(Material.code.ilike(f'%{material_code}%'), Material.name.ilike(f'%{material_code}%'))
+        ).distinct()
+    return query.options(
+        joinedload(SalesOrder.customer),
+        selectinload(SalesOrder.items).joinedload(SalesOrderItem.material),
+    ).order_by(SalesOrder.date.desc(), SalesOrder.id.desc()).all()
+
+
+def _sales_report_filters_context():
+    required_wh, _ = _require_report_warehouse()
+    return {
+        'date_start': request.args.get('date_start') or '',
+        'date_end': request.args.get('date_end') or '',
+        'customer_id': request.args.get('customer_id', type=int) or '',
+        'material_code': request.args.get('material_code') or '',
+        'warehouse_id': required_wh.id if required_wh else '',
+        'warehouse': required_wh.name if required_wh else '',
+    }

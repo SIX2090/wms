@@ -12,6 +12,15 @@
 # - 预警转出的采购申请恒为 pending（待审批草稿），不越权自动审批或下推采购单。
 from __future__ import annotations
 
+from core.settings import get_system_setting, inventory_alert_enabled, set_system_setting
+from core.wecom import _wechat_share_wecom_webhook, _wechat_share_wecom_webhook_allowed
+from models import (
+    Material, Notification, PurchaseOrder, PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem,
+    Supplier,
+)
+from services.purchase_execution import _purchase_completed_receipts_subquery, build_purchase_request_execution
+from services.stock_primitives import _material_alert_status_values, get_warehouse_stock_quantities
+from utils import parse_date_value, parse_float_value
 from datetime import date, datetime
 import json
 import logging
@@ -24,6 +33,7 @@ from sqlalchemy.orm import joinedload
 
 from db import db
 from services.runtime_status import external_operations_paused
+from services.warehouse_material_scope import get_warehouse_scoped_material_ids
 from utils import (
     inventory_alert_status_label,
     round_money_product,
@@ -56,7 +66,6 @@ def parse_digest_time(raw_time, default='09:00'):
 
 def get_low_stock_digest_config():
     """读取定时缺货提醒配置（存 SystemSetting，免迁移）。"""
-    from app import _wechat_share_wecom_webhook, get_system_setting
 
     enabled = str(get_system_setting(DIGEST_ENABLED_KEY, '1') or '1').strip() == '1'
     raw_time = str(get_system_setting(DIGEST_TIME_KEY, '09:00') or '09:00').strip()
@@ -93,7 +102,6 @@ def get_low_stock_digest_config():
 
 
 def _webhook_is_safe(webhook_url):
-    from app import _wechat_share_wecom_webhook_allowed
 
     text = str(webhook_url or '').strip()
     if not text:
@@ -112,7 +120,6 @@ def _webhook_is_safe(webhook_url):
 
 def save_low_stock_digest_config(form_data):
     """校验并保存定时缺货提醒配置（写入 session，不 commit）。返回变更项名称列表。"""
-    from app import get_system_setting, set_system_setting
 
     enabled = '1' if str(form_data.get(DIGEST_ENABLED_KEY, '')).strip() == '1' else '0'
     raw_time = (form_data.get(DIGEST_TIME_KEY) or '09:00').strip()
@@ -151,7 +158,6 @@ def save_low_stock_digest_config(form_data):
 
 def get_low_stock_digest_status():
     """读取最近一次缺货提醒执行摘要。"""
-    from app import get_system_setting
 
     raw = str(get_system_setting(DIGEST_LAST_STATUS_KEY, '') or '').strip()
     if not raw:
@@ -164,7 +170,6 @@ def get_low_stock_digest_status():
 
 
 def _save_digest_status(status_payload):
-    from app import set_system_setting
 
     compact = {
         'run_at': str(status_payload.get('run_at') or ''),
@@ -189,14 +194,6 @@ def get_material_in_transit_quantities(material_ids=None):
 
     返回 ``{material_id: {'po_qty': float, 'pr_qty': float, 'total': float}}``。
     """
-    from app import (
-        PurchaseOrder,
-        PurchaseOrderItem,
-        PurchaseRequest,
-        PurchaseRequestItem,
-        _purchase_completed_receipts_subquery,
-        build_purchase_request_execution,
-    )
 
     id_filter = None
     if material_ids is not None:
@@ -281,8 +278,6 @@ def compute_replenishment_items(
     in_transit_map=None,
 ):
     """计算库存预警物料的在途覆盖情况与建议补货量（净缺口）。"""
-    from app import Material, _material_alert_status_values, get_warehouse_stock_quantities
-    from routes.inventory_alert import _warehouse_scoped_material_ids
 
     if materials is None:
         query = Material.query.options(
@@ -299,7 +294,7 @@ def compute_replenishment_items(
     if warehouse is not None and warehouse_quantities is None:
         warehouse_quantities = get_warehouse_stock_quantities(warehouse)
     if warehouse is not None and scoped_material_ids is None:
-        scoped_material_ids = _warehouse_scoped_material_ids(warehouse, warehouse_quantities)
+        scoped_material_ids = get_warehouse_scoped_material_ids(warehouse, warehouse_quantities=warehouse_quantities)
 
     if in_transit_map is None:
         in_transit_map = get_material_in_transit_quantities([m.id for m in materials])
@@ -387,18 +382,9 @@ def create_purchase_request_from_alert(
     reason='',
     warehouse_name='',
     commit=True,
+    *, generate_order_no, log_operation,
 ):
     """由库存预警明细创建 pending 态采购申请单（绝不自动审批/下单）。"""
-    from app import (
-        Material,
-        PurchaseRequest,
-        PurchaseRequestItem,
-        Supplier,
-        generate_order_no,
-        log_operation,
-        parse_date_value,
-        parse_float_value,
-    )
 
     if not isinstance(items_payload, list) or not items_payload:
         raise ValueError('请至少选择一个需要补货的物料')
@@ -623,7 +609,6 @@ def send_low_stock_wecom_markdown(webhook_url, markdown_content):
 def run_low_stock_digest(force=False, trigger_source='scheduler'):
     """执行一次每日缺货汇总提醒（站内汇总通知 + 可选企业微信群推送）。"""
     import os
-    from app import Notification, _wechat_share_wecom_webhook, inventory_alert_enabled
 
     now_text = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     if not inventory_alert_enabled():

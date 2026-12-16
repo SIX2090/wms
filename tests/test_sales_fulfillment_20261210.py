@@ -238,12 +238,10 @@ def test_sales_execution_context_groups_money_and_filters_order_lines(fulfillmen
     from services.sales_report_print import sales_execution_context
 
     app = fulfillment_component
-    shim = sys.modules['app']
-    shim.__dict__.update(
-        Customer=Customer, InOrder=InOrder, InOrderItem=InOrderItem, Warehouse=Warehouse,
-        sales_status_label=str, _sales_report_filters_context=lambda: {'warehouse_id': 1},
-        _sales_report_orders=lambda: SalesOrder.query.order_by(SalesOrder.id).all(),
-    )
+    from services import sales_report_print
+    monkeypatch.setattr(sales_report_print, '_sales_report_filters_context', lambda: {'warehouse_id': 1})
+    monkeypatch.setattr(sales_report_print, '_sales_report_orders',
+                        lambda: SalesOrder.query.order_by(SalesOrder.id).all())
     with app.app_context():
         original = db.session.get(SalesOrder, 1)
         original.currency = 'CNY'

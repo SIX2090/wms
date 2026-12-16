@@ -1075,3 +1075,46 @@ __all__ = [
     'add_stock_transaction',
     '_opening_stock_line_transaction_ids',
 ]
+
+
+def resolve_active_sales_warehouse(value=None, warehouse_id=None):
+    """Resolve a sales warehouse from its ID, name, or code.
+
+    New sales documents must resolve to an active master record. The legacy
+    warehouse name is still written for compatibility with existing stock
+    documents and reports.
+    """
+    if warehouse_id:
+        try:
+            warehouse = db.session.get(Warehouse, int(warehouse_id))
+        except (TypeError, ValueError):
+            warehouse = None
+        if warehouse and warehouse.status == 'active':
+            return warehouse
+        return None
+    normalized = (value or '').strip()
+    if not normalized:
+        return None
+    warehouse = resolve_warehouse_text(normalized)
+    return warehouse if warehouse and warehouse.status == 'active' else None
+
+
+def _material_alert_status_values(material, stock=None):
+    """返回 (stock, min_stock, safety_stock, alert_status)。
+
+    AI-CI-GREEN-005-F04：`stock` 可由调用方显式传入（用于**仓库级**数量判定，
+    见 A11：`get_warehouse_stock_quantities()`）。不传时回退物料主档的全局
+    `material.stock`，供 AI 报告/基础资料等全局视角使用。
+
+    alert_status：disabled / low / danger / normal（见上方两级口径说明）。
+    """
+    if not inventory_alert_enabled():
+        return material.stock or 0, 0, 0, 'disabled'
+    min_stock = material.min_stock or 0
+    safety_stock = max(material.reorder_point or 0, min_stock)
+    if stock is None:
+        # 调用方没有仓库上下文（AI 报表/基础资料等全局视角）时才回退总账；凡有仓库
+        # 上下文者一律显式传 stock=get_warehouse_stock_quantities(...).get(id, 0)。
+        stock = material.stock or 0  # stock-truth:reason=全局视角回退总账，非业务校验
+    alert_status = _alert_status_for(stock, min_stock, material.reorder_point)
+    return stock, min_stock, safety_stock, alert_status
