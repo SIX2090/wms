@@ -2938,26 +2938,34 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/<int:id>')
     @login_required
     def subcontract_receive_detail_fragment(id):
-        from app import SubcontractReceive
+        from app import SubcontractReceive, price_dimension_enabled
         from markupsafe import escape as html_escape
+        from services.price_visibility import PricePurpose, can_expose_price
         receive = SubcontractReceive.query.get_or_404(id)
+        show_price = can_expose_price(PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled())
+        fee_headers = (
+            '<th class="text-end">单位加工费</th><th class="text-end">加工费金额</th>' if show_price else ''
+        )
         rows = [
             f'<p class="mb-2">收货单号：{html_escape(receive.receive_no)}</p>',
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
-            '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">收货数量</th><th class="text-end">报废数量</th><th>单位</th><th class="text-end">单位加工费</th><th class="text-end">加工费金额</th></tr></thead><tbody>'
+            '<thead><tr><th>物料编码</th><th>物料名称</th><th class="text-end">收货数量</th>'
+            f'<th class="text-end">报废数量</th><th>单位</th>{fee_headers}</tr></thead><tbody>'
         ]
         for item in receive.items:
+            fees = (
+                f'<td class="text-end">{item.price or 0:.2f}</td>'
+                f'<td class="text-end">{item.amount or 0:.2f}</td>'
+            ) if show_price else ''
             rows.append(
                 f'<tr><td>{html_escape(item.material.code) if item.material else ""}</td>'
                 f'<td>{html_escape(item.material.name) if item.material else ""}</td>'
                 f'<td class="text-end">{item.quantity or 0:.2f}</td>'
                 f'<td class="text-end">{item.scrap_quantity or 0:.2f}</td>'
-                f'<td>{html_escape(item.unit.name) if item.unit else ""}</td>'
-                f'<td class="text-end">{item.price or 0:.2f}</td>'
-                f'<td class="text-end">{item.amount or 0:.2f}</td></tr>'
+                f'<td>{html_escape(item.unit.name) if item.unit else ""}</td>{fees}</tr>'
             )
         if not receive.items:
-            rows.append('<tr><td colspan="7" class="text-center text-muted">暂无明细</td></tr>')
+            rows.append(f'<tr><td colspan="{7 if show_price else 5}" class="text-center text-muted">暂无明细</td></tr>')
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
