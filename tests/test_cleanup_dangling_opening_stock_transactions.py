@@ -135,11 +135,13 @@ def test_startup_wiring_and_delete_semantics_static():
     tbl_call = dispatches['ensure_opening_stock_doc_table']
     clean_call = dispatches['cleanup_dangling_opening_stock_transactions']
     assert clean_call > tbl_call
-    # 删除语义：物理删除该行流水
-    assert "StockTransaction.query.filter_by(" in src
-    assert "reference_id=line.id" in src
+    # 删除语义：物理删除该行流水（行流水查证原语已迁入 services/stock_primitives.py）
+    primitives_src = (APP_DIR / "services" / "stock_primitives.py").read_text(encoding="utf-8")
+    assert "StockTransaction.query.filter_by(" in primitives_src
+    assert "reference_id=line.id" in primitives_src
     # 旧的"追加回冲流水（remark=reason,）"代码实现不得复活
     assert "remark=reason," not in src
+    assert "remark=reason," not in primitives_src
     # 清理 SQL 必须排除新增物料初始库存流水
     assert "新增物料初始库存" in src
 

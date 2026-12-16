@@ -34,6 +34,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 LINT = os.path.join(ROOT, 'scripts', 'lint_wms_rules.py')
 TRUTH = os.path.join(ROOT, 'INVENTORY_TRUTH.md')
 APP_PY = os.path.join(ROOT, 'app', 'app.py')
+STOCK_PRIMITIVES_PY = os.path.join(ROOT, 'app', 'services', 'stock_primitives.py')
 
 PASSED = []
 FAILED = []
@@ -53,6 +54,7 @@ def check(name, cond, detail=''):
 lint_src = read(LINT)
 truth_src = read(TRUTH) if os.path.exists(TRUTH) else ''
 app_src = read(APP_PY)
+primitives_src = read(STOCK_PRIMITIVES_PY)
 
 print('=== T1 A11 规则已注册 ===')
 check('T1a 存在 RuleA11 类', 'class RuleA11NoRawGlobalStockCheck(Rule)' in lint_src)
@@ -133,11 +135,11 @@ check('T8c 引用 WMS_BUG_BASELINE.md', 'WMS_BUG_BASELINE.md' in truth_src)
 
 print('\n=== T9 收口函数未被架空 ===')
 check('T9a 存在 get_warehouse_stock_quantities',
-      'def get_warehouse_stock_quantities(warehouse):' in app_src)
-check('T9b 文档写明"绝不回退全局"', '绝不回退全局' in app_src)
-check('T9c 仍保留单仓兜底分支', 'if Warehouse.query.count() == 1:' in app_src)
+      'def get_warehouse_stock_quantities(warehouse):' in primitives_src)
+check('T9b 文档写明"绝不回退全局"', '绝不回退全局' in primitives_src)
+check('T9c 仍保留单仓兜底分支', 'if Warehouse.query.count() == 1:' in primitives_src)
 check('T9d 仍保留 _material_stock_unattributed 兜底',
-      'def _material_stock_unattributed(material_id):' in app_src)
+      'def _material_stock_unattributed(material_id):' in primitives_src)
 
 print('\n=== T11 A11 分类器实跑行为（强于字符串匹配）===')
 # 直接 import 规则类，用真实代码片段验证判定结果。
