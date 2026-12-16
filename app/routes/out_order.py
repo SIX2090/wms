@@ -2011,7 +2011,12 @@ def register_out_order_routes(app):
             db.session.rollback()
             app.logger.error(f'出库单完成失败：{e}')
             return api_error('提交失败，请稍后重试')
-        app.logger.info(f'{title}完成：{number}')
+        # 库存、操作审计和回执已经提交。诊断日志故障不能把成功改报失败。
+        try:
+            app.logger.info(f'{title}完成：{number}')
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('出库已提交，记录完成信息失败，单号=%s', number)
         if saved_payload is not None:
             return jsonify(saved_payload)
         return jsonify({'status': 'success', 'msg': '提交成功'})

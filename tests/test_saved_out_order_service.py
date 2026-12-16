@@ -165,3 +165,38 @@ def test_production_can_create_issue_draft_but_not_complete(stores):
     with w.app.app_context():
         assert w.OutOrder.query.one().status == 'pending'
         assert not w.StockTransaction.query.filter_by(reference_type='out_order').count()
+
+
+@pytest.mark.parametrize('direct', [True, False])
+def test_out_order_log_failure_after_commit(stores, monkeypatch, direct):
+    client, a, b, mid = stores
+    key = 'post-commit-log'
+    payload = _out_order()
+    payload['save_and_complete'] = direct
+    messages = []
+    original = w.app.logger.info
+
+    def injected(msg, *args, **kwargs):
+        if '完成：' in str(msg):
+            messages.append(msg)
+            raise OSError('synthetic log write failure')
+        return original(msg, *args, **kwargs)
+
+    headers = {'X-Idempotency-Key': key}
+    if not direct:
+        saved = _post(client, URL, payload, key)
+    with monkeypatch.context() as patch:
+        patch.setattr(w.app.logger, 'info', injected)
+        result = (client.post(URL, json=payload, headers=headers) if direct else
+                  client.post(f"/out_order/{saved['id']}/complete", json={}))
+    assert len(messages) == 1
+    assert _balances(mid) == {a: 7, b: 2}
+    with w.app.app_context():
+        assert w.OutOrder.query.one().status == 'completed'
+        assert w.StockTransaction.query.filter_by(reference_type='out_order').one().quantity == -3
+        assert w.OperationAudit.query.filter_by(operation='complete_out_order').count() == 1
+    if direct:
+        replay = _post(client, URL, payload, key)
+        assert replay['completed'] and _balances(mid) == {a: 7, b: 2}
+        assert result.json == replay
+    assert result.status_code == 200 and result.json['status'] == 'success'
