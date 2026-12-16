@@ -131,7 +131,12 @@ def test_float_point_one_and_point_two_use_normal_compatible_path(self):
 def route_result(self,kind,order,batch=False):
     route=ns['batch_revert_in_order'] if batch else ns['revert_'+kind+'_order']
     with app.test_request_context('/synthetic-only',method='POST',json={'ids':[order.id]}):
-        with patch.dict(ns,request=actual_request):
+        # Use the real source model registered on this harness's in-memory SQLAlchemy instance.
+        import sys
+        from types import ModuleType
+        documents = ModuleType('models.documents')
+        documents.OutboundConfirmToken = ns['OutboundConfirmToken']
+        with patch.dict(sys.modules, {'models.documents': documents}), patch.dict(ns,request=actual_request):
             result=route() if batch else route(order.id)
     result=result[0] if isinstance(result,tuple) else result
     return result.get_json() if hasattr(result,'get_json') else result
@@ -301,7 +306,16 @@ def test_real_route_{name}(self):
     elif mode=='per_line_normalized':
         values=[sign*1.01,sign*1.01]
     order,_=self.recorded_order(kind,location_on={location_on},quantities=quantities,recorded=values)
+    if kind=='out':
+        token=ns['OutboundConfirmToken'](out_order_id=order.id,token_hash='synthetic-confirmed',
+            status='confirmed',created_by=1,expires_at=ns['datetime'].now()+ns['timedelta'](hours=1))
+        db.session.add(token)
+        db.session.commit()
+        token_id=token.id
     payload=self.route_result(kind,order,batch={batch})
+    if kind=='out':
+        db.session.expire_all()
+        self.assertEqual(db.session.get(ns['OutboundConfirmToken'],token_id).status,'reverted')
     self.assertEqual(payload['status'],'success',payload)
     if {batch}:
         self.assertEqual(payload['reverted'],1,payload)
