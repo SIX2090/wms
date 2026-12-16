@@ -108,6 +108,7 @@
             </div>
           </div>
         </div>
+        <div class="mrp-selection small text-break mb-1" data-selector=".mrp-so-chk" aria-live="polite" style="max-height: 5em; overflow-y: auto;">已选 0 张</div>
         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
           <table class="table table-sm table-bordered align-middle mb-0">
             <thead class="table-light">
@@ -116,7 +117,7 @@
             <tbody>
               {% for so in sales_orders %}
               <tr>
-                <td class="text-center"><input type="checkbox" class="form-check-input mrp-so-chk" value="{{ so.id }}"></td>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-so-chk" value="{{ so.id }}" data-order-no="{{ so.order_no }}" onchange="updateMrpSelection()"></td>
                 <td><a href="{{ url_for('sales_order_detail', id=so.id) }}" target="_blank" rel="noopener">{{ so.order_no }}</a></td>
                 <td>{{ so.customer.name if so.customer else '-' }}</td>
                 <td>{{ so.warehouse or '-' }}</td>
@@ -142,6 +143,7 @@
             </div>
           </div>
         </div>
+        <div class="mrp-selection small text-break mb-1" data-selector=".mrp-wo-chk" aria-live="polite" style="max-height: 5em; overflow-y: auto;">已选 0 张</div>
         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
           <table class="table table-sm table-bordered align-middle mb-0">
             <thead class="table-light">
@@ -150,7 +152,7 @@
             <tbody>
               {% for wo in work_orders %}
               <tr>
-                <td class="text-center"><input type="checkbox" class="form-check-input mrp-wo-chk" value="{{ wo.id }}"></td>
+                <td class="text-center"><input type="checkbox" class="form-check-input mrp-wo-chk" value="{{ wo.id }}" data-order-no="{{ wo.work_order_no }}" onchange="updateMrpSelection()"></td>
                 <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
                 <td>{{ wo.material.code if wo.material else '' }} · {{ wo.material.name if wo.material else '' }}</td>
                 <td>{{ wo.planned_quantity|quantity }} / {{ (wo.completed_quantity or 0)|quantity }}</td>
@@ -280,6 +282,16 @@ function filterMrpTableRows(selector, keyword) {
     const text = (tr.textContent || '').toLowerCase();
     tr.classList.toggle('d-none', !text.includes(kw));
   });
+  updateMrpSelection();
+}
+function updateMrpSelection() {
+  document.querySelectorAll('.mrp-selection').forEach(function(summary) {
+    const selected = Array.from(document.querySelectorAll(summary.dataset.selector + ':checked'));
+    const hidden = selected.filter(cb => cb.closest('tr')?.classList.contains('d-none')).length;
+    summary.textContent = '已选 ' + selected.length + ' 张' +
+      (hidden ? '（筛选隐藏 ' + hidden + ' 张，仍参与算料）' : '') +
+      (selected.length ? '：' + selected.map(cb => cb.dataset.orderNo).join('、') : '');
+  });
 }
 function toggleMrpScope() {
   const val = document.querySelector('input[name="mrpScope"]:checked')?.value || 'sales_order';
@@ -293,9 +305,10 @@ function toggleMrpScope() {
 }
 function selectAllBoxes(sel, checked) {
   document.querySelectorAll(sel).forEach(function(cb) {
-    if (cb.closest('tr')?.classList.contains('d-none')) return;
+    if (checked && cb.closest('tr')?.classList.contains('d-none')) return;
     cb.checked = checked;
   });
+  updateMrpSelection();
 }
 function addManualRow() {
   const tbody = document.getElementById('manualDemandBody');
