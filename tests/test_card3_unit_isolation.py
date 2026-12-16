@@ -92,8 +92,8 @@ def test_merge_staged_document_response(monkeypatch):
     assert "OUT-088" in stored["response"]["msg"]
 
 
-def test_post_saved_stock_merges_auto_requisition_and_preserves_plain_payload(monkeypatch):
-    """A02：_post_saved_stock 合并自动领料字段并同步持久化回执；无自动领料时保持原载荷。"""
+def test_stage_saved_inbound_response(monkeypatch):
+    """A02：实际领料与普通入库分别回放，处理回执本身不提交事务。"""
     commits = []
 
     class FakeSession:
@@ -112,30 +112,20 @@ def test_post_saved_stock_merges_auto_requisition_and_preserves_plain_payload(mo
     mod = _load_idempotency_module(monkeypatch, SimpleNamespace(session=FakeSession()))
     flask_app = Flask(__name__)
 
-    @flask_app.route("/fake/complete_with_auto/<int:id>", methods=["POST"])
-    def complete_in_order(id, *, saved_payload):
-        # 模拟 complete_in_order 在唯一 commit 前合并回执，再返回自动领料字段
-        mod.merge_staged_document_response(
-            {
-                "auto_requisition_id": 77,
-                "auto_requisition_no": "OUT-077",
-                "msg": "已保存并办理，已自动下推并完成领料单 OUT-077",
-            },
-            payload=saved_payload,
-        )
-        return jsonify(saved_payload)
-
-    @flask_app.route("/fake/complete_plain/<int:id>", methods=["POST"])
-    def complete_plain(id):
-        return jsonify({"status": "success", "msg": "提交成功", "auto_requisition_id": None, "auto_requisition_no": None})
+    def stage(doc, result):
+        assert mod.prepare_saved_stock(doc) is None
+        payload = {"status": "success", "msg": "保存成功", "id": doc.id, "order_no": doc.order_no}
+        mod.stage_saved_inbound_response(payload, result)
+        return jsonify(payload)
 
     doc = SimpleNamespace(id=5, order_no="IN-005")
     receipt_auto = SimpleNamespace(status_code=0, response_json="")
     with flask_app.test_request_context("/in_order/add", method="POST"):
         g.web_document_receipt = (receipt_auto, "fp-auto")
-        resp = mod._post_saved_stock(
-            doc, {"status": "success", "msg": "保存成功", "id": 5, "order_no": "IN-005"}, "complete_in_order"
-        )
+        resp = stage(doc, {
+            "auto_requisition_id": 77, "auto_requisition_no": "OUT-077",
+            "msg": "已保存并办理，已自动下推并完成领料单 OUT-077",
+        })
         first_json = resp.get_json()
     replayed_json = json.loads(receipt_auto.response_json)["response"]
     assert first_json["completed"] is True
@@ -148,13 +138,14 @@ def test_post_saved_stock_merges_auto_requisition_and_preserves_plain_payload(mo
     receipt_plain = SimpleNamespace(status_code=0, response_json="")
     with flask_app.test_request_context("/in_order/add", method="POST"):
         g.web_document_receipt = (receipt_plain, "fp-plain")
-        resp_plain = mod._post_saved_stock(
-            doc, {"status": "success", "msg": "保存成功", "id": 5, "order_no": "IN-005"}, "complete_plain"
-        )
+        resp_plain = stage(doc, {"status": "success", "msg": "提交成功",
+                                 "auto_requisition_id": None, "auto_requisition_no": None})
         plain_json = resp_plain.get_json()
     assert plain_json["completed"] is True
     assert plain_json["msg"] == "已保存并办理"
     assert "auto_requisition_id" not in plain_json
+    assert json.loads(receipt_plain.response_json)["response"] == plain_json
+    assert not commits
 
 
 def test_check_purchase_over_receive_uses_single_group_by_query_on_sqlite(monkeypatch):
@@ -246,6 +237,12 @@ def test_in_order_complete_wechat_share_isolated_from_commit_try():
         if isinstance(node, ast.FunctionDef) and node.name in ("complete_in_order", "batch_complete_in_order")
     }
     assert set(funcs.keys()) == {"complete_in_order", "batch_complete_in_order"}
+    route = funcs.pop("complete_in_order")
+    assert ast.unparse(route.body[-1]) == "return _finish_in_order(id)"
+    for extra in ("db.session.commit", "_notify_completed_in_order", "_async_wechat_share_on_complete", "WechatShareConfig"):
+        assert extra not in ast.unparse(route)
+    funcs["_finish_in_order"] = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                                      and n.name == "_finish_in_order")
 
     notify = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_notify_completed_in_order")
     for fname, fnode in funcs.items():

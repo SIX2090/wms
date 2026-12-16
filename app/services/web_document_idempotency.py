@@ -147,25 +147,10 @@ def prepare_saved_stock(document):
     return None
 
 
-def _post_saved_stock(document, payload, complete_endpoint):
-    """整单保存只 flush。办理入口按原角色和库存规则校验，唯一一次业务提交同时写入回执。"""
-    from flask import current_app, make_response
-    denied = prepare_saved_stock(document)
-    if denied is not None:
-        return denied
+def stage_saved_inbound_response(payload, result):
+    """只在过账和自动领料都成功后写入原单和实际领料结果。"""
     payload.update(completed=True, msg='已保存并办理')
-    # 入库的自动领料结果要等办理后才确定，由办理视图在提交前落回执。
-    complete = current_app.view_functions[complete_endpoint]
-    if complete_endpoint == 'complete_in_order':
-        result = make_response(complete(id=document.id, saved_payload=payload))
-    else:
-        stage_document_response(payload)
-        result = make_response(complete(id=document.id))
-    data = result.get_json(silent=True) or {}
-    if result.status_code != 200 or data.get('status') != 'success':
-        db.session.rollback()
-        return result
-    return result if complete_endpoint == 'complete_in_order' else jsonify(payload)
+    merge_staged_document_response(result, payload=payload)
 
 
 def web_document_save_result(view_name, model):

@@ -51,7 +51,7 @@ from db import db
 from services.document_detail import document_list_return
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
 from services.web_document_idempotency import web_document_save_result
-from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, merge_staged_document_response
+from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, stage_saved_inbound_response
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
 
@@ -555,6 +555,133 @@ def _notify_completed_in_order(order_id, order_no):
                 return False
         return False
     return True
+
+
+def _finish_in_order(id, *, saved_payload=None):
+    """普通入库和销售退货共用的事务边界，调用方已校验仓管权限。"""
+    from flask import current_app as app
+    from flask_login import current_user
+    from sqlalchemy.orm import selectinload
+    from models import InOrder, InOrderItem, PurchaseOrderItem
+    from app import (_acquire_order_write_lock, _check_in_order_anomalies, api_error,
+                     generate_order_no, get_default_warehouse, is_future_date,
+                     log_operation, sales_return_remaining_check, validate_purchase_in_order_source)
+    from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
+    from services.in_order_completion import post_in_order_in_transaction
+    # 预加载 items + material，消除 _check_in_order_anomalies 中的 N+1 查询
+    order = InOrder.query.options(
+        selectinload(InOrder.items).selectinload(InOrderItem.material)
+    ).get_or_404(id)
+    if order.status != 'pending':
+        return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
+
+    if is_future_date(order.date):
+        return jsonify({'status': 'error', 'msg': '入库日期不能晚于今天，请先修改单据日期'}), 400
+    if not order.items:
+        return api_error('请至少添加一条入库明细')
+    # 锁内统一复核停用物料及销售退货来源，普通入库仍提前拦截。
+    if order.business_type != '销售退货入库':
+        for _in_item in order.items:
+            if _in_item.material and (getattr(_in_item.material, 'status', 'active') or 'active') != 'active':
+                return api_error(f'物料 {_in_item.material.code} 已停用，禁止完成入库')
+    # BUG-2026-08-02-009 修复：仓库是入库单必填字段，与库位管理是否启用无关。
+    # 锁前只做 fast-path 读校验（不修改 order 对象），实际赋值放到加锁后完成。
+    # 因为 _acquire_order_write_lock 在 SQLite 分支会 db.session.rollback()，
+    # 锁前的 order.warehouse 修改会被丢弃，导致存量无仓库 pending 单据完成时
+    # 以 warehouse=NULL 落库 + 库位库存不同步。
+    if not order.warehouse and not get_default_warehouse():
+        return api_error('入库单必须填写仓库')
+    valid_source, source_msg = validate_purchase_in_order_source(order)
+    if not valid_source:
+        return api_error(source_msg)
+    from services.in_order_completion import check_purchase_order_not_closed_for_inbound
+    po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=False)
+    if not po_open_ok:
+        return api_error(po_open_msg)
+
+    force_submit = request.args.get('force', '').lower() in ('true', '1', 'yes')
+
+    try:
+        # 加写锁并重新读取状态，避免多 worker 并发重复入库。
+        # 预加载 items.material + items.source_purchase_order_item.purchase_order，
+        # 消除循环内逐条 lazy-load 导致的 N+1 查询（每条明细省 3 次查询）。
+        locked, ok = _acquire_order_write_lock(InOrder, id, 'pending', [
+            selectinload(InOrder.items).selectinload(InOrderItem.material),
+            selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
+        ])
+        if not ok:
+            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
+        order = locked
+        if not force_submit:
+            anomalies = _check_in_order_anomalies(order)
+            payload = request.get_json(silent=True)
+            force_submit = duplicate_warnings_confirmed(anomalies, payload if isinstance(payload, dict) else {})
+            if anomalies and not force_submit:
+                db.session.rollback()
+                return jsonify(status='warning', msg='检测到异常，请确认是否继续提交',
+                               anomalies=anomalies, order_status='pending')
+        if getattr(order, 'source_work_order_id', None):
+            from services.work_order_sync import check_work_order_allows_execution_change
+            wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='完成入库')
+            if not wo_ok:
+                db.session.rollback()
+                return api_error(wo_msg, 400)
+        audit_checkpoint = stock_document_audit_checkpoint(order)
+        auto_requisition, error = post_in_order_in_transaction(
+            order, actor=current_user, generate_order_no=generate_order_no,
+            supplied_receipt_error=_supplied_receipt_error, sales_return_remaining_check=sales_return_remaining_check,
+        )
+        if error:
+            db.session.rollback()
+            return api_error(error)
+        try:
+            audit_reason = '完成入库单'
+            if force_submit:
+                ignored_dups = [a.get('existing_order') for a in _check_in_order_anomalies(order) if a.get('existing_order')]
+                if ignored_dups:
+                    audit_reason = f'完成入库单（人工确认忽略疑似重复提醒：{"、".join(ignored_dups[:3])}）'
+            stage_stock_document_snapshot(
+                order, deleting=False, operation='complete_in_order',
+                checkpoint=audit_checkpoint, reason=audit_reason,
+            )
+            order_no = order.order_no
+            log_operation('入库', f'入库单：{order_no}', 'in_order', id, commit=False)
+            if auto_requisition:
+                log_operation('自动完成领料单', f'采购入库单：{order_no} 自动下推领料单：{auto_requisition.order_no}',
+                              'out_order', auto_requisition.id, commit=False)
+            result = {
+                'status': 'success',
+                'msg': '提交成功' if not auto_requisition else f'提交成功，已自动下推并完成领料单 {auto_requisition.order_no}',
+                'auto_requisition_id': auto_requisition.id if auto_requisition else None,
+                'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
+            }
+            if saved_payload is not None:
+                # Server-owned payload. The receipt and stock share this one commit.
+                if auto_requisition:
+                    result['msg'] = f'已保存并办理，已自动下推并完成领料单 {auto_requisition.order_no}'
+                stage_saved_inbound_response(saved_payload, result)
+                result = saved_payload
+            response = jsonify(result)
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f'数据库操作失败: {e}')
+            return jsonify({'status': 'error', 'msg': '操作失败'}), 500
+
+        _notify_completed_in_order(id, order_no)
+        return response
+    except Exception as e:
+        db.session.rollback()
+        app.logger.exception(f'入库单完成异常: order_id={id}, order_no={order.order_no}')
+        return api_error('提交失败，请稍后重试')
+
+
+def _finish_saved_in_order(order, payload):
+    from services.web_document_idempotency import prepare_saved_stock
+    denied = prepare_saved_stock(order)
+    if denied is not None:
+        return denied
+    return _finish_in_order(order.id, saved_payload=payload)
 
 
 def register_in_order_routes(app):
@@ -2044,8 +2171,7 @@ def register_in_order_routes(app):
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no}
                 if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                    from services.web_document_idempotency import _post_saved_stock
-                    return _post_saved_stock(order, response_payload, 'complete_in_order')
+                    return _finish_saved_in_order(order, response_payload)
                 stage_document_response(response_payload, stock_family='in_order', stock_document=order)
                 db.session.commit()
             except Exception as e:
@@ -2827,224 +2953,8 @@ def register_in_order_routes(app):
     @app.route('/in_order/<int:id>/complete', methods=['POST'])
     @require_role('warehouse')
     @login_required
-    def complete_in_order(id, *, saved_payload=None):
-        """Complete an inbound order and add stock."""
-        from sqlalchemy.orm import selectinload
-        from app import (DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem,
-                         PurchaseOrder, PurchaseOrderItem,
-                         _acquire_order_write_lock, _check_in_order_anomalies, _source_has_active_push,
-                         _wechat_share_order, api_error,
-                         assert_warehouse_active,
-                         generate_order_no, get_default_warehouse, is_future_date,
-                         location_management_enabled, log_operation,
-                         recalculate_order_total,
-                         round_to_2_decimals, sales_return_remaining_check,
-                         update_purchase_order_status, validate_purchase_in_order_source)
-        # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口，替代裸调
-        # add_stock / deduct_stock_atomic + update_location_inventory 双写。
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import apply_stock_delta
-        from flask_login import current_user
-        # 预加载 items + material，消除 _check_in_order_anomalies 中的 N+1 查询
-        order = InOrder.query.options(
-            selectinload(InOrder.items).selectinload(InOrderItem.material)
-        ).get_or_404(id)
-        if order.status != 'pending':
-            return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
-
-        if is_future_date(order.date):
-            return jsonify({'status': 'error', 'msg': '入库日期不能晚于今天，请先修改单据日期'}), 400
-        if not order.items:
-            return api_error('请至少添加一条入库明细')
-        # 锁内统一复核停用物料及销售退货来源，普通入库仍提前拦截。
-        if order.business_type != '销售退货入库':
-            for _in_item in order.items:
-                if _in_item.material and (getattr(_in_item.material, 'status', 'active') or 'active') != 'active':
-                    return api_error(f'物料 {_in_item.material.code} 已停用，禁止完成入库')
-        # BUG-2026-08-02-009 修复：仓库是入库单必填字段，与库位管理是否启用无关。
-        # 锁前只做 fast-path 读校验（不修改 order 对象），实际赋值放到加锁后完成。
-        # 因为 _acquire_order_write_lock 在 SQLite 分支会 db.session.rollback()，
-        # 锁前的 order.warehouse 修改会被丢弃，导致存量无仓库 pending 单据完成时
-        # 以 warehouse=NULL 落库 + 库位库存不同步。
-        if not order.warehouse and not get_default_warehouse():
-            return api_error('入库单必须填写仓库')
-        valid_source, source_msg = validate_purchase_in_order_source(order)
-        if not valid_source:
-            return api_error(source_msg)
-        from services.in_order_completion import check_purchase_order_not_closed_for_inbound
-        po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=False)
-        if not po_open_ok:
-            return api_error(po_open_msg)
-
-        force_submit = request.args.get('force', '').lower() in ('true', '1', 'yes')
-
-        try:
-            # 加写锁并重新读取状态，避免多 worker 并发重复入库。
-            # 预加载 items.material + items.source_purchase_order_item.purchase_order，
-            # 消除循环内逐条 lazy-load 导致的 N+1 查询（每条明细省 3 次查询）。
-            locked, ok = _acquire_order_write_lock(InOrder, id, 'pending', [
-                selectinload(InOrder.items).selectinload(InOrderItem.material),
-                selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
-            ])
-            if not ok:
-                return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
-            order = locked
-            if not force_submit:
-                anomalies = _check_in_order_anomalies(order)
-                payload = request.get_json(silent=True)
-                force_submit = duplicate_warnings_confirmed(anomalies, payload if isinstance(payload, dict) else {})
-                if anomalies and not force_submit:
-                    db.session.rollback()
-                    return jsonify(status='warning', msg='检测到异常，请确认是否继续提交',
-                                   anomalies=anomalies, order_status='pending')
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import check_work_order_allows_execution_change
-                wo_ok, wo_msg = check_work_order_allows_execution_change(order.source_work_order_id, action_label='完成入库')
-                if not wo_ok:
-                    db.session.rollback()
-                    return api_error(wo_msg, 400)
-            audit_checkpoint = stock_document_audit_checkpoint(order)
-            if not order.items:
-                db.session.rollback()
-                return api_error('请至少添加一条入库明细')
-            from services.device_quantities import equipment_document_error
-            from services.in_order_completion import check_inbound_materials
-            ownership_error = check_inbound_materials(order) or _supplied_receipt_error(order) or equipment_document_error(order)
-            if ownership_error:
-                db.session.rollback()
-                return api_error(ownership_error)
-            # 加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃。
-            # 未填写时若开启“录单优先取默认仓库”，自动带入默认仓库。
-            if not order.warehouse:
-                default_wh = get_default_warehouse()
-                if default_wh:
-                    order.warehouse = default_wh.name
-            if not order.warehouse:
-                db.session.rollback()
-                return api_error('入库单必须填写仓库')
-            # PUR-AUDIT-003：草稿保存后仓库可能被停用，完成前必须复核 active 状态
-            wh_ok, wh_msg = assert_warehouse_active(order.warehouse, allow_empty=False)
-            if not wh_ok:
-                db.session.rollback()
-                return api_error(wh_msg)
-            # P1-BUGFIX: 库位管理启用时 location 必填（AGENTS.md 规则二）
-            if location_management_enabled() and not (order.location or '').strip():
-                db.session.rollback()
-                return api_error('库位管理已启用，请选择库位')
-            # P1-5 销售退货入库：防超退真闸（加锁后校验，关闭"两单并发完成同一
-            # 原行都通过锁前校验"的竞态窗口。pending 单不在已退量聚合内，不自斥）
-            if order.business_type == '销售退货入库':
-                ret_ok, ret_msg = sales_return_remaining_check(order, require_shipment=True)
-                if not ret_ok:
-                    db.session.rollback()
-                    return api_error(ret_msg)
-            if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
-                    or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
-                from services.work_order_sync import check_work_order_return_remaining
-                wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
-                if not wo_ret_ok:
-                    db.session.rollback()
-                    return api_error(wo_ret_msg)
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import check_work_order_finished_receipt
-
-                finish_error = check_work_order_finished_receipt(order)
-                if finish_error:
-                    db.session.rollback()
-                    return api_error(finish_error)
-            from services.in_order_completion import (
-                check_purchase_order_not_closed_for_inbound,
-                check_purchase_over_receive_for_order,
-            )
-            po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=True)
-            if not po_open_ok:
-                db.session.rollback()
-                return api_error(po_open_msg)
-            po_ok, po_msg = check_purchase_over_receive_for_order(order)
-            if not po_ok:
-                db.session.rollback()
-                return api_error(po_msg)
-            # BUG-2026-08-04-015 修复：移除 is_recompleted 递增。
-            # 反提交（revert_in_order）不再释放 received_quantity 预留，
-            # 因此重新完成时无需再次递增，避免 反提交→编辑→重新完成 双计数。
-            # 采购单 received_quantity 由 /in_order/add 保存、update_completed、
-            # delete_in_order 处维护，完成仅代表库存入账，不改变接收数量。
-            affected_purchase_order_ids = set()
-            # P2-3 收敛：库位开关判定下沉到 apply_stock_delta 内部（请求级缓存，
-            # 与 BUG-2026-08-23-002 提升开关到循环外的优化等效）。
-            for item in order.items:
-                if item.material:
-                    ok, err = apply_stock_delta(
-                        item.material, item.quantity or 0,
-                        transaction_type='in',
-                        reference_type='in_order',
-                        reference_id=order.id,
-                        warehouse=order.warehouse,
-                        location=order.location,
-                    )
-                    if not ok:
-                        db.session.rollback()
-                        return api_error(err or '库存增加失败')
-                if item.source_purchase_order_item:
-                    if item.source_purchase_order_item.purchase_order:
-                        affected_purchase_order_ids.add(item.source_purchase_order_item.purchase_order.id)
-
-            order.status = 'completed'
-            order.total_amount = round_to_2_decimals(sum((item.amount or 0) for item in order.items))
-            from services.in_order_completion import (
-                execute_auto_push_requisition,
-                sync_in_order_purchase_order_statuses,
-            )
-            sync_in_order_purchase_order_statuses(order)
-            if getattr(order, 'source_work_order_id', None):
-                from services.work_order_sync import sync_work_order_execution_from_db
-                sync_work_order_execution_from_db(order.source_work_order_id)
-            auto_requisition, req_err = execute_auto_push_requisition(
-                order, actor=current_user, generate_order_no=generate_order_no, reason='采购入库自动完成领料',
-            )
-            if req_err:
-                db.session.rollback()
-                return api_error(req_err)
-            try:
-                audit_reason = '完成入库单'
-                if force_submit:
-                    ignored_dups = [a.get('existing_order') for a in _check_in_order_anomalies(order) if a.get('existing_order')]
-                    if ignored_dups:
-                        audit_reason = f'完成入库单（人工确认忽略疑似重复提醒：{"、".join(ignored_dups[:3])}）'
-                stage_stock_document_snapshot(
-                    order, deleting=False, operation='complete_in_order',
-                    checkpoint=audit_checkpoint, reason=audit_reason,
-                )
-                order_no = order.order_no
-                log_operation('入库', f'入库单：{order_no}', 'in_order', id, commit=False)
-                if auto_requisition:
-                    log_operation('自动完成领料单', f'采购入库单：{order_no} 自动下推领料单：{auto_requisition.order_no}',
-                                  'out_order', auto_requisition.id, commit=False)
-                result = {
-                    'status': 'success',
-                    'msg': '提交成功' if not auto_requisition else f'提交成功，已自动下推并完成领料单 {auto_requisition.order_no}',
-                    'auto_requisition_id': auto_requisition.id if auto_requisition else None,
-                    'auto_requisition_no': auto_requisition.order_no if auto_requisition else None,
-                }
-                if saved_payload is not None:
-                    # Server-owned payload. The receipt and stock share this one commit.
-                    if auto_requisition:
-                        result['msg'] = f'已保存并办理，已自动下推并完成领料单 {auto_requisition.order_no}'
-                    merge_staged_document_response(result, payload=saved_payload)
-                    result = saved_payload
-                response = jsonify(result)
-                db.session.commit()
-            except Exception as e:
-                db.session.rollback()
-                app.logger.error(f'数据库操作失败: {e}')
-                return jsonify({'status': 'error', 'msg': '操作失败'}), 500
-
-            _notify_completed_in_order(id, order_no)
-            return response
-        except Exception as e:
-            db.session.rollback()
-            app.logger.exception(f'入库单完成异常: order_id={id}, order_no={order.order_no}')
-            return api_error('提交失败，请稍后重试')
+    def complete_in_order(id):
+        return _finish_in_order(id)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/in_order/<int:id>/update_completed', methods=['POST'])

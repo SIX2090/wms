@@ -197,7 +197,11 @@ def test_p0_d2_locks_copy_to_out_and_backend_guards_ast():
     assert "InvalidFileException" in batch_add_body and "zipfile.BadZipFile" in batch_add_body
     assert "Material.code.in_(" in batch_add_body
 
-    _, complete_body = _get_func(IN_ORDER_PY, "complete_in_order")
+    _, route = _get_func(IN_ORDER_PY, "complete_in_order")
+    _, finish = _get_func(IN_ORDER_PY, "_finish_in_order")
+    assert "_finish_in_order(id)" in route
+    assert finish.index("_acquire_order_write_lock(") < finish.index("post_in_order_in_transaction(")
+    _, complete_body = _get_func(ROOT / "app/services/in_order_completion.py", "post_in_order_in_transaction")
     assert "check_purchase_over_receive_for_order(order)" in complete_body
 
     for fn_name in ("delete_in_order", "revert_in_order"):

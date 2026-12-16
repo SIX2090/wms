@@ -238,6 +238,10 @@ def test_p0_2_p0_3_completion_paths_share_service_ast():
         assert f"def {fn}(" in svc_src
 
     single_src = _extract_func_source(IN_ORDER_ROUTE, "complete_in_order")
+    assert "_finish_in_order(id)" in single_src
+    finish_src = _extract_func_source(IN_ORDER_ROUTE, "_finish_in_order")
+    assert "post_in_order_in_transaction(" in finish_src
+    single_src += finish_src + _extract_func_source(COMPLETION_SVC, "post_in_order_in_transaction")
     batch_src = _extract_func_source(IN_ORDER_ROUTE, "batch_complete_in_order")
     mobile_src = _extract_func_source(MOBILE_ROUTE, "mobile_scan_draft_confirm")
 

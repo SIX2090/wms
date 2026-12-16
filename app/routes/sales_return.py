@@ -214,8 +214,8 @@ def register_sales_return_routes(app):
             response = dict(status='success', id=order.id, order_no=order.order_no,
                             redirect_url=url_for('in_order_detail', id=order.id))
             if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                from services.web_document_idempotency import _post_saved_stock
-                return _post_saved_stock(order, response, 'complete_in_order')
+                from routes.in_order import _finish_saved_in_order
+                return _finish_saved_in_order(order, response)
             stage_document_response(response, stock_family='in_order', stock_document=order)
             db.session.add(OperationLog(user_id=current_user.id, operation_type='保存销售退货草稿',
                                         operation_content=f'{shipment.order_no} → {order.order_no}',

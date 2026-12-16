@@ -17,7 +17,7 @@ def _compile_tail(ns, batch):
     # The extracted nodes are sliced below. Never share a mutated tree across scenarios.
     routes = ast.parse((ROOT / 'app/routes/in_order.py').read_text(encoding='utf8'))
     web_tree = ast.parse((ROOT / 'app/services/web_document_idempotency.py').read_text(encoding='utf8'))
-    name = 'batch_complete_in_order' if batch else 'complete_in_order'
+    name = 'batch_complete_in_order' if batch else '_finish_in_order'
     fn = next(n for n in ast.walk(routes) if isinstance(n, ast.FunctionDef) and n.name == name)
     marker = 'stage_stock_document_snapshot' if batch else 'audit_reason'
     # Keep the original exception and commit boundaries including the success return.
@@ -36,7 +36,7 @@ def _compile_tail(ns, batch):
     helpers = [n for n in routes.body if isinstance(n, ast.FunctionDef)
                and n.name == '_notify_completed_in_order']
     web = [n for n in web_tree.body if isinstance(n, ast.FunctionDef)
-           and n.name in ('stage_document_response', 'merge_staged_document_response', 'prepare_saved_stock', '_post_saved_stock')]
+           and n.name in ('stage_document_response', 'merge_staged_document_response', 'prepare_saved_stock', 'stage_saved_inbound_response')]
     exec(compile(ast.Module(helpers + web + [base], []), name, 'exec'), ns)
 
 
@@ -74,12 +74,9 @@ class CompletionBoundary(unittest.TestCase):
                     hit('receipt')
                     original(payload)
                 ns['stage_document_response'] = stage
-                def complete(id, **kwargs):
-                    ns.update(kwargs)
-                    return ns['finish']()
-                app.view_functions['complete_in_order'] = complete
-                result = ns['_post_saved_stock'](order, dict(id=11, order_no='IN11', status='success'),
-                                                 'complete_in_order')
+                self.assertIsNone(ns['prepare_saved_stock'](order))
+                ns['saved_payload'] = dict(id=11, order_no='IN11', status='success')
+                result = ns['finish']()
                 return app.make_response(result).get_json(), json.loads(receipt.response_json or '{}'), events
             result = ns['finish']()
             return (result if batch else app.make_response(result).status_code), events

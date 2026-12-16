@@ -345,3 +345,89 @@ def _active_in_order_push_lines(order_id):
 
 def _source_has_active_push(order_id):
     return _active_in_order_push_lines(order_id).first() is not None
+
+
+def post_in_order_in_transaction(order, *, actor, generate_order_no, supplied_receipt_error,
+                                 sales_return_remaining_check):
+    """持有单据写锁后办理入库及自动领料。返回领料单和错误，调用方决定提交或回滚。"""
+    from core.settings import location_management_enabled
+    from services.stock_primitives import assert_warehouse_active, get_default_warehouse
+    from services.warehouse_stock_service import apply_stock_delta
+    from utils import round_to_2_decimals
+    if not order.items:
+        return None, '请至少添加一条入库明细'
+    from services.device_quantities import equipment_document_error
+    ownership_error = check_inbound_materials(order) or supplied_receipt_error(order) or equipment_document_error(order)
+    if ownership_error:
+        return None, ownership_error
+    # 加锁后再做仓库赋值与必填校验，避免锁前修改被 rollback 丢弃。
+    # 未填写时若开启“录单优先取默认仓库”，自动带入默认仓库。
+    if not order.warehouse:
+        default_wh = get_default_warehouse()
+        if default_wh:
+            order.warehouse = default_wh.name
+    if not order.warehouse:
+        return None, '入库单必须填写仓库'
+    # PUR-AUDIT-003：草稿保存后仓库可能被停用，完成前必须复核 active 状态
+    wh_ok, wh_msg = assert_warehouse_active(order.warehouse, allow_empty=False)
+    if not wh_ok:
+        return None, wh_msg
+    # P1-BUGFIX: 库位管理启用时 location 必填（AGENTS.md 规则二）
+    if location_management_enabled() and not (order.location or '').strip():
+        return None, '库位管理已启用，请选择库位'
+    # P1-5 销售退货入库：防超退真闸（加锁后校验，关闭"两单并发完成同一
+    # 原行都通过锁前校验"的竞态窗口。pending 单不在已退量聚合内，不自斥）
+    if order.business_type == '销售退货入库':
+        ret_ok, ret_msg = sales_return_remaining_check(order, require_shipment=True)
+        if not ret_ok:
+            return None, ret_msg
+    if (getattr(order, 'source_work_order_id', None) or getattr(order, 'source_project_requisition_id', None)
+            or (getattr(order, 'purpose', '') or '').startswith('生产退料：原领料单 ')):
+        from services.work_order_sync import check_work_order_return_remaining
+        wo_ret_ok, wo_ret_msg = check_work_order_return_remaining(order)
+        if not wo_ret_ok:
+            return None, wo_ret_msg
+    if getattr(order, 'source_work_order_id', None):
+        from services.work_order_sync import check_work_order_finished_receipt
+
+        finish_error = check_work_order_finished_receipt(order)
+        if finish_error:
+            return None, finish_error
+    po_open_ok, po_open_msg = check_purchase_order_not_closed_for_inbound(order, lock_purchase_orders=True)
+    if not po_open_ok:
+        return None, po_open_msg
+    po_ok, po_msg = check_purchase_over_receive_for_order(order)
+    if not po_ok:
+        return None, po_msg
+    # BUG-2026-08-04-015 修复：移除 is_recompleted 递增。
+    # 反提交（revert_in_order）不再释放 received_quantity 预留，
+    # 因此重新完成时无需再次递增，避免 反提交→编辑→重新完成 双计数。
+    # 采购单 received_quantity 由 /in_order/add 保存、update_completed、
+    # delete_in_order 处维护，完成仅代表库存入账，不改变接收数量。
+    # P2-3 收敛：库位开关判定下沉到 apply_stock_delta 内部（请求级缓存，
+    # 与 BUG-2026-08-23-002 提升开关到循环外的优化等效）。
+    for item in order.items:
+        if item.material:
+            ok, err = apply_stock_delta(
+                item.material, item.quantity or 0,
+                transaction_type='in',
+                reference_type='in_order',
+                reference_id=order.id,
+                warehouse=order.warehouse,
+                location=order.location,
+            )
+            if not ok:
+                return None, err or '库存增加失败'
+
+    order.status = 'completed'
+    order.total_amount = round_to_2_decimals(sum((item.amount or 0) for item in order.items))
+    sync_in_order_purchase_order_statuses(order)
+    if getattr(order, 'source_work_order_id', None):
+        from services.work_order_sync import sync_work_order_execution_from_db
+        sync_work_order_execution_from_db(order.source_work_order_id)
+    auto_requisition, req_err = execute_auto_push_requisition(
+        order, actor=actor, generate_order_no=generate_order_no, reason='采购入库自动完成领料',
+    )
+    if req_err:
+        return None, req_err
+    return auto_requisition, None

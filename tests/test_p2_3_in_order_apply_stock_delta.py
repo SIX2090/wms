@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from tests.document_revision_client import document_post
+import ast
 import os
 import re
 import sys
@@ -58,7 +59,15 @@ CONVERGED_ROUTES = (
 )
 
 
+IN_SERVICE = (APP_DIR / "services" / "in_order_completion.py").read_text(encoding="utf-8")
+
+
 def _route_source(func_name):
+    if func_name == "complete_in_order":
+        service, = [ast.get_source_segment(IN_SERVICE, node)
+                    for node in ast.parse(IN_SERVICE).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "post_in_order_in_transaction"]
+        return service
     """截取单个路由函数的源码块（到下一个 @app.route 为止），用于按函数断言。"""
     start = IN_ORDER_SRC.index(f"def {func_name}(")
     nxt = IN_ORDER_SRC.find("    @app.route", start)
@@ -150,7 +159,7 @@ def client():
 
 def test_in_order_has_no_raw_stock_primitives():
     """in_order.py 不再裸调任何库存原语（P2-3 批 2 收敛结论）。"""
-    for lineno, line in enumerate(_code_lines(IN_ORDER_SRC), start=1):
+    for lineno, line in enumerate(_code_lines(IN_ORDER_SRC + "\n" + IN_SERVICE), start=1):
         for prim in RAW_PRIMITIVES:
             assert prim not in line, (
                 f"in_order.py 第 {lineno} 行仍在裸调 {prim}，必须改道 apply_stock_delta")
