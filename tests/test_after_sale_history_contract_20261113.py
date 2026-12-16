@@ -149,7 +149,9 @@ class AfterSaleHistoryContract(unittest.TestCase):
         self.case();before=self.snapshot();self.payload['items'][0]['code']='MISSING';self.assertEqual(self.post()[1],400);self.assertEqual(self.snapshot(),before)
     def test_complete_and_revert_do_not_recalculate_financial_fields(self):
         tree=ast.parse((ROOT/'app/routes/after_sale_out.py').read_text(encoding='utf-8-sig'))
-        for name in('complete_after_sale_out_order','revert_after_sale_out_order'):
+        tree.body.extend(ast.parse((ROOT/'app/services/after_sale_completion.py').read_text(encoding='utf-8-sig')).body)
+        for name in ('complete_after_sale_out_order','_finish_after_sale','post_after_sale_in_transaction',
+                     'revert_after_sale_out_order'):
             fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name==name)
             writes={t.attr for n in ast.walk(fn) if isinstance(n,ast.Assign) for t in n.targets if isinstance(t,ast.Attribute)}
             self.assertFalse(writes&{'quantity','price','amount','total_amount'},(name,writes))

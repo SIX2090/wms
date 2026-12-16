@@ -25,6 +25,7 @@ from flask import g, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
 from db import db
+from services.after_sale_completion import post_after_sale_in_transaction
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
@@ -540,8 +541,11 @@ def register_after_sale_out_routes(app):
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no}
                 if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                    from services.web_document_idempotency import _post_saved_stock
-                    return _post_saved_stock(order, response_payload, 'complete_after_sale_out_order')
+                    from services.web_document_idempotency import prepare_saved_stock
+                    denied = prepare_saved_stock(order)
+                    if denied is not None:
+                        return denied
+                    return _finish_after_sale(order, saved_payload=response_payload)
                 stage_document_response(response_payload, stock_family='after_sale_out', stock_document=order)
                 db.session.commit()
             except Exception as e:
@@ -559,158 +563,29 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def complete_after_sale_out_order(id):
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from app import (AfterSaleOutOrder, Warehouse, _acquire_order_write_lock, allow_negative_stock,
-                         api_error, assert_warehouse_active,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         is_stock_sufficient, location_management_enabled, log_operation,
-                         normalize_stock_quantity,
-                         _material_stock_unattributed)
-        from app import DocumentPushLine, InOrder, Material
-        from services.sales_returns import RETURN_KIND, exchange_return_error
-        # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口。
-        from services.warehouse_stock_service import apply_stock_delta
-        from sqlalchemy.orm import selectinload
-        order = AfterSaleOutOrder.query.get_or_404(id)
+        from models.documents import AfterSaleOutOrder
+        return _finish_after_sale(AfterSaleOutOrder.query.get_or_404(id))
+
+    def _finish_after_sale(order, *, saved_payload=None):
+        from app import api_error, log_operation
         try:
-            if order.status != 'pending':
-                return api_error('该售后出库单已提交，不能重复操作')
-            if not order.items:
-                return api_error('请至少添加一条售后出库明细')
-
-            locked, ok = _acquire_order_write_lock(
-                AfterSaleOutOrder, id, 'pending', selectinload(AfterSaleOutOrder.items)
-            )
-            if not ok:
-                return jsonify({'status': 'error', 'msg': '该售后出库单状态已变化，不能重复完成'}), 409
-            order = locked
-            exchange_links = DocumentPushLine.query.filter_by(
-                source_document_type=RETURN_KIND, target_document_type='after_sale_out',
-                target_document_id=order.id, status='active',
-            ).all()
-            if exchange_links:
-                source_ids = {link.source_document_id for link in exchange_links}
-                target_ids = {link.target_item_id for link in exchange_links}
-                source = (db.session.get(InOrder, next(iter(source_ids))) if len(source_ids) == 1 else None)
-                source_items = {item.id: item for item in source.items} if source else {}
-                if (not source or len(exchange_links) != len(order.items) or
-                        target_ids != {item.id for item in order.items} or any(
-                            link.target_document_no != order.order_no or link.source_document_no != source.order_no
-                            or link.source_item_id not in source_items for link in exchange_links)):
-                    db.session.rollback()
-                    return api_error('补发单与原退货明细的关联待核，请先核对原单', 409)
-                reason = exchange_return_error(source, [source_items[link.source_item_id] for link in exchange_links],
-                                               order.customer_id)
-                if reason:
-                    db.session.rollback()
-                    return api_error(reason, 409)
-            from services.device_quantities import check_device_quantity
-            try:
-                links_by_item = {link.target_item_id: link for link in exchange_links}
-                for item in order.items:
-                    link = links_by_item.get(item.id)
-                    original = source_items[link.source_item_id] if link else None
-                    check_device_quantity(item.material, item.quantity, serialized=bool(original and original.box_no))
-                    if original and (original.box_no or item.replacement_box_no):
-                        from services.sales_returns import check_replacement_box
-                        check_replacement_box(original, item.material_id, item.replacement_box_no, exclude_item_id=item.id)
-                    if original:
-                        check_device_quantity(original.material, item.quantity, serialized=bool(original.box_no))
-            except ValueError as error:
+            error = post_after_sale_in_transaction(order)
+            if error:
                 db.session.rollback()
-                return api_error(str(error), 400)
-            from datetime import date as _today_date
-            if order.date and order.date > _today_date.today():
-                db.session.rollback()
-                return api_error('出库日期不能晚于今天')
-
-            # BUG-2026-08-02-006 修复：售后出库完成时仓库必填校验，与出库单一致。
-            # 存量未填仓库的 pending 单据完成时先自动带入默认仓库，无默认仓库才拒绝。
-            if not order.warehouse:
-                default_wh = get_default_warehouse()
-                if default_wh:
-                    order.warehouse = default_wh.name
-            if not order.warehouse:
-                db.session.rollback()
-                return api_error('请选择仓库')
-
-            wh_ok, wh_err = assert_warehouse_active(order.warehouse, allow_empty=False)
-            if not wh_ok:
-                db.session.rollback()
-                return api_error(wh_err or '仓库已停用，请先切换有效仓库')
-
-            # P1-BUGFIX: 库位管理启用时 location 必填（AGENTS.md 规则二）
-            if location_management_enabled() and not (order.location or '').strip():
-                db.session.rollback()
-                return api_error('库位管理已启用，请选择库位')
-
-            # BUG-2026-09-19-001：完成校验改为按「单据仓库」口径（get_warehouse_stock_quantities），
-            # 不再用全局 Material.stock —— 否则 A 仓库存会掩护 B 仓超卖（A11 / R2，
-            # BUG-2026-08-16-009 同类）。兜底：库存全部来自无法归属仓库的历史遗留流水时
-            # （warehouse_id/location 全空），仓库级必然查不到，回退全局口径，避免
-            # "有库存却拒绝完成"（BUG-2026-08-18-002 同类，R2 历史脏数据兼容）。
-            wh_name = (order.warehouse or '').strip()
-            from services.warehouse_identity import resolve_warehouse_text
-            wh_obj = resolve_warehouse_text(wh_name, strict=True) if wh_name else None
-            warehouse_stock = get_warehouse_stock_quantities(wh_obj) if wh_obj else None
-            # BUG-2026-10-17-013-F01：按物料合计校验，避免多行同物料逐行通过、
-            # 合计超过单仓库存（审计 I2）。
-            required_by_material = {}
-            for item in order.items:
-                required_by_material[item.material_id] = (
-                    required_by_material.get(item.material_id, 0)
-                    + normalize_stock_quantity(item.quantity or 0))
-            for material_id, quantity in required_by_material.items():
-                material = db.session.get(Material, material_id)
-                if material:
-                    if warehouse_stock is not None:
-                        current_stock = normalize_stock_quantity(warehouse_stock.get(material.id, 0))
-                        if (not is_stock_sufficient(current_stock, quantity)
-                                and _material_stock_unattributed(material.id)):
-                            # stock-truth: reason=无法归属仓库的历史遗留库存兜底，与 deduct_stock_atomic 口径一致
-                            current_stock = normalize_stock_quantity(material.stock or 0)
-                    else:
-                        # stock-truth: reason=仓库名无法解析为仓库档案（脏数据），回退全局口径保持原行为
-                        current_stock = normalize_stock_quantity(material.stock or 0)
-                    if not allow_negative_stock() and not is_stock_sufficient(current_stock, quantity):
-                        db.session.rollback()
-                        return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
-
-            audit_checkpoint = stock_document_audit_checkpoint(order)
-            for item in order.items:
-                material = db.session.get(Material, item.material_id)
-                if material:
-                    # P2-3 收敛：总账+流水+库位账经单点入口，delta 取负（出库）。
-                    # 库位键口径与存量逐字一致（(order.location or '').strip() or warehouse）。
-                    ok, error_msg = apply_stock_delta(
-                        material, -(item.quantity or 0),
-                        transaction_type='after_sale_out',
-                        reference_type='after_sale_out_order',
-                        reference_id=order.id,
-                        remark=f'After-sales outbound order {order.order_no}',
-                        warehouse=order.warehouse,
-                        location=order.location,
-                    )
-                    if not ok:
-                        db.session.rollback()
-                        return api_error(error_msg or '库存扣减失败')
-
-            order.status = 'completed'
-            try:
-                stage_stock_document_snapshot(
-                    order, deleting=False, operation='complete_after_sale_out',
-                    checkpoint=audit_checkpoint, reason='完成售后出库',
-                )
-                db.session.commit()
-            except Exception as e:
-                db.session.rollback()
-                app.logger.error(f'数据库操作失败: {e}')
-                return api_error('提交失败，请稍后重试')
+                return api_error(*error)
             label = _out_label(order)
-            log_operation(label + '完成', f'{label}：{order.order_no}', 'after_sale_out_order', order.id)
+            log_operation(label + '完成', f'{label}：{order.order_no}', 'after_sale_out_order', order.id,
+                          commit=False)
+            if saved_payload is not None:
+                saved_payload.update(completed=True, msg='已保存并办理')
+                stage_document_response(saved_payload)
+            db.session.commit()
+            if saved_payload is not None:
+                return jsonify(saved_payload)
             return jsonify({'status': 'success', 'msg': '提交成功'})
-        except Exception as e:
+        except Exception:
             db.session.rollback()
+            app.logger.exception('售后出库提交失败')
             return api_error('提交失败，请稍后重试')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

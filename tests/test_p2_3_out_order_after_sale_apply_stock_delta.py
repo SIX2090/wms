@@ -55,8 +55,9 @@ RAW_PRIMITIVES = (
 CONVERGED = {
     "out_order.py": (OUT_SRC, ("complete_out_order", "revert_out_order",
                                "batch_complete_out_order")),
-    "after_sale_out.py": (ASO_SRC, ("complete_after_sale_out_order",
-                                    "revert_after_sale_out_order")),
+    "after_sale_out.py": (ASO_SRC, ("revert_after_sale_out_order",)),
+    "after_sale_completion.py": ((APP_DIR / "services" / "after_sale_completion.py").read_text(encoding="utf-8"),
+                                 ("post_after_sale_in_transaction",)),
 }
 
 

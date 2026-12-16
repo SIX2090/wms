@@ -124,8 +124,8 @@ def test_warehouse_disabled_before_posting_lock(file_accounts, monkeypatch, kind
             w.db.session.commit()
             oid = order.id
 
-    from services import transfer_completion
-    owner = transfer_completion if kind == 'transfer' else w
+    from services import after_sale_completion, transfer_completion
+    owner = {'transfer': transfer_completion, 'after_sale_out': after_sale_completion}.get(kind, w)
     lock = owner._acquire_order_write_lock
     changed = []
     def disable_then_lock(*args, **kwargs):
